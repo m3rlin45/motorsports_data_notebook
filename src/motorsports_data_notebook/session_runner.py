@@ -376,7 +376,6 @@ def _generate_comparison_images(
     # Determine channels to extract
     throttle_ch = channel_names.get("throttle", "")
     brake_ch = channel_names.get("brake", "")
-    speed_ch = channel_names.get("gps_speed", "")
     lat_ch = channel_names["gps_latitude"]
     lon_ch = channel_names["gps_longitude"]
     steering_ch = channel_names.get("steering", "")
@@ -388,7 +387,7 @@ def _generate_comparison_images(
 
     extract_chs = list(
         dict.fromkeys(
-            ["distance_m", speed_ch, throttle_ch, brake_ch, lat_ch, lon_ch]
+            ["distance_m", "speed_kmh", throttle_ch, brake_ch, lat_ch, lon_ch]
             + ([steering_ch] if has_steering else [])
             + ([lateral_g_ch] if has_lateral_g else [])
             + ([inline_g_ch] if has_inline_g else [])
@@ -414,7 +413,7 @@ def _generate_comparison_images(
 
         lap_data: dict[str, np.ndarray] = {
             "distance_m": dist_arr,
-            "speed": aligned[speed_ch].column(speed_ch).to_numpy(),
+            "speed": aligned["speed_kmh"].column("speed_kmh").to_numpy(),
             "throttle": aligned[throttle_ch].column(throttle_ch).to_numpy(),
             "brake": aligned[brake_ch].column(brake_ch).to_numpy(),
             "lat": aligned[lat_ch].column(lat_ch).to_numpy(),
