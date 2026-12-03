@@ -832,7 +832,7 @@ requires-dist = [
     { name = "libibt", specifier = ">=0.2.0" },
     { name = "libxrk", specifier = ">=0.14.1" },
     { name = "matplotlib", specifier = ">=3.9.0" },
-    { name = "mcp", specifier = ">=1.2.0" },
+    { name = "mcp", specifier = ">=2.0.0,<3" },
     { name = "numpy", specifier = ">=2.0.0,<3.0.0" },
     { name = "pandas", specifier = ">=2.0.0,<4.0.0" },
     { name = "plotly", specifier = ">=6.0.0,<7.0.0" },
