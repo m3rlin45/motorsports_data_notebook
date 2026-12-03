@@ -15,6 +15,17 @@ repo_root = spec_dir.parent
 sys.path.insert(0, str(src_dir))
 sys.path.insert(0, str(repo_root / "src"))
 
+# tkinterdnd2 keeps its Tcl 9 libraries in separate "<platform>-tcl9" folders,
+# which the PyInstaller hook does not collect.
+import tkinterdnd2
+
+tkdnd_dir = Path(tkinterdnd2.__file__).parent / "tkdnd"
+tkdnd_tcl9 = [
+    (str(d), f"tkinterdnd2/tkdnd/{d.name}")
+    for d in tkdnd_dir.glob("*-tcl9")
+    if d.name.startswith({"linux": "linux", "win32": "win", "darwin": "osx"}[sys.platform])
+]
+
 a = Analysis(
     [str(src_dir / "inferno_analyzer" / "main.py")],
     pathex=[str(src_dir), str(repo_root / "src")],
@@ -27,6 +38,7 @@ a = Analysis(
             str(repo_root / "src" / "motorsports_data_notebook" / "data"),
             "motorsports_data_notebook/data",
         ),
+        *tkdnd_tcl9,
     ],
     hiddenimports=[
         # Matplotlib backend
