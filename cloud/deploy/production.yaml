@@ -1,0 +1,85 @@
+# The production run (#449 A2), in Cloud Build, in production's project, as the pipeline's identity.
+# It is started by the project's trigger (infra/bootstrap/frame.yaml), which has checked that the
+# commit may run here, and it is read from that commit: what a run does is the commit's own.
+#
+# Each step is a script in cloud/deploy/steps/. A step's id is what the workflow on GitHub
+# reports when a run fails; the log stays here, in the project.
+
+steps:
+  - id: fetch
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    env:
+      - REPOSITORY=$_REPOSITORY
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      # The commit graph, and of the files only cloud/ and infra/.
+      git clone --quiet --filter=blob:none --no-checkout "$REPOSITORY" src
+      git -C src sparse-checkout set cloud infra
+      git -C src checkout --quiet "$COMMIT"
+      mkdir -p run
+
+  - id: order
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/order.sh]
+
+  - id: infra
+    name: ghcr.io/opentofu/opentofu:1.13.11
+    dir: src
+    entrypoint: sh
+    args: [cloud/deploy/steps/infra.sh]
+
+  - id: resolve
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/resolve.sh]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/deploy.sh]
+
+  - id: check
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/check.sh]
+
+  - id: traffic
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/traffic.sh]
+
+  - id: hosting
+    name: mirror.gcr.io/library/node:22-bookworm
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/hosting.sh]
+
+  - id: settled
+    name: ghcr.io/opentofu/opentofu:1.13.11
+    dir: src
+    entrypoint: sh
+    args: [cloud/deploy/steps/settled.sh]
+
+tags:
+  - pipeline
+  - run-$_RUN
+
+timeout: 1800s
+
+options:
+  # The log is kept in Cloud Logging, in the project, and nowhere else.
+  logging: CLOUD_LOGGING_ONLY
+  # The frame passes the same substitutions to every environment; not every one is used in each.
+  substitutionOption: ALLOW_LOOSE
+  # Every step knows its environment and its commit (and runs in src/, the commit's files).
+  env:
+    - ENVIRONMENT=$_ENVIRONMENT
+    - COMMIT=$_COMMIT
+    - TAG=$_TAG
