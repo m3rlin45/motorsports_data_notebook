@@ -32,3 +32,13 @@ variable "image_readers" {
   type        = list(string)
   default     = []
 }
+
+variable "hosting_off_switch_bytes_per_day" {
+  description = <<-EOT
+    The Hosting off switch (#449 A5): when Hosting has sent more than this many bytes in a day,
+    the site is disabled until the operator turns it back on. 10 GB is about $1.50 of transfer.
+    Lowered in staging to test the switch.
+  EOT
+  type        = number
+  default     = 10000000000
+}
