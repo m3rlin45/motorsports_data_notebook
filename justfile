@@ -222,6 +222,20 @@ cs-publish-linux:
     cd desktop_app_cs && dotnet publish App/InfernoAnalyzer.App.csproj -c Release -r linux-x64 --self-contained \
         -p:InfernoSelfExtract=true
 
+# Cloud server (cloud/) — the first deploy, issue #449
+cloud-build:
+    cd cloud && dotnet build InfernoCloud.slnx
+
+cloud-test:
+    cd cloud && dotnet test InfernoCloud.slnx
+
+cloud-format:
+    cd cloud && dotnet format InfernoCloud.slnx
+
+# Run the server locally: http://localhost:8080/health and /version (the root page is Hosting's, in cloud/web/)
+cloud-run:
+    cd cloud && PORT=8080 dotnet run --project Server/InfernoCloud.Server.csproj
+
 # Wheel building
 build-wheel:
     #!/usr/bin/env bash

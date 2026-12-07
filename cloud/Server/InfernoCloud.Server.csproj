@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>InfernoCloud.Server</RootNamespace>
+    <!--
+      The commit the image was built from, passed by the image build (`-p:InfernoCommit=<sha>`).
+      It is compiled into the assembly and not read from the environment, so that production,
+      which runs the image staging ran, answers the same commit whatever its deploy sets.
+    -->
+    <InfernoCommit Condition="'$(InfernoCommit)' == ''">dev</InfernoCommit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="Commit" Value="$(InfernoCommit)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="InfernoCloud.Tests" />
+  </ItemGroup>
+
+</Project>
