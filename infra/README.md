@@ -24,7 +24,9 @@ infra/
   modules/platform/       everything inside a project, in OpenTofu
   envs/staging/           staging's settings and state
   envs/production/        production's settings and state
-  bootstrap/              made once by hand: bootstrap.sh, and the frame its trigger runs
+  bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
+                          turning a disabled site back on
+  spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
 .github/workflows/
   build-cloud.yml               builds and tests; holds no identity in Google Cloud
   cloud-deploy-staging.yml      asks staging for a run, once master's workflows have passed
@@ -146,6 +148,37 @@ The zone is at DNSimple and the owner makes each change (#449 A3).
 - **The apex**, once staging's name has gone through and production serves at its own address:
   the seven steps of #449 A3, with `inferno.racing` and `www.inferno.racing` (redirecting to the
   apex) added to `hosting_domains` in `infra/envs/production/main.tf`.
+
+### 5. Spend limits
+
+Three things bound what a bad day costs (#449 A5). The budget alert of step 1 tells and stops
+nothing; the other two act.
+
+**The Cloud Run spend cap**, a month's limit on each project's Cloud Run spend, after which new
+requests are refused until the next month. It belongs to the billing account, so it is set under
+the owner's login and not by the pipeline. The amounts are in `infra/spend_caps.json`:
+
+```bash
+infra/bootstrap/spend_cap.sh set   staging --billing-account BILLING_ID
+infra/bootstrap/spend_cap.sh check staging --billing-account BILLING_ID
+```
+
+`check` fails when what is set differs from the file or the cap is not armed. A cap that has acted
+and been lifted by hand does not act again that month unless its amount is raised, and the service
+takes up to an hour to come back.
+
+**The Hosting off switch**, declared in OpenTofu (`modules/platform/off_switch.tf`). When Hosting
+has sent more than 10 GB in a day, an alert starts a workflow that disables the site: it serves
+nothing, and a flood on the page is an outage and not a bill. The service's own `run.app` address
+is not affected. The site stays off until the operator turns it back on, once the cause is known:
+
+```bash
+infra/bootstrap/hosting_on.sh staging
+```
+
+A deploy does not turn it back on: while the site is disabled, a run fails at its `hosting` step,
+and the issue it opens says so. To test the switch in staging, lower
+`hosting_off_switch_bytes_per_day` for staging, merge, send that much, and turn the site back on.
 
 ## Rules for changes
 
