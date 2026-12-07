@@ -1,0 +1,12 @@
+{
+  "inferno-racing-staging": {
+    "service": "services/152E-C115-5142",
+    "currency": "JPY",
+    "units": "16000"
+  },
+  "inferno-racing-prod": {
+    "service": "services/152E-C115-5142",
+    "currency": "JPY",
+    "units": "16000"
+  }
+}
