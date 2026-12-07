@@ -1,0 +1,62 @@
+name: Deploy Cloud (production)
+
+# Releases a published release to production (#449 A2; #433, rulings 44 and 52). It is the
+# repository's one release: the release that publishes the notebook site and attaches the desktop
+# apps also releases the cloud.
+#
+# GitHub Actions only starts the run and reads its result. The run is in Cloud Build, in
+# production's project: it builds nothing and takes the image staging ran for the release's commit.
+# This workflow proves itself to Google Cloud with a short-lived token that is accepted only for a
+# release of a version tag from this file as that tag has it; no key is stored. Publishing a
+# release is the gate on production (#442 J5).
+#
+# Until production's project exists (infra/bootstrap/bootstrap.sh) the repository has no
+# CLOUD_PRODUCTION_PROJECT_NUMBER and this workflow does nothing.
+#
+# The file's name is part of what Google Cloud checks: renaming it means running the bootstrap again.
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  deploy:
+    if: vars.CLOUD_PRODUCTION_PROJECT_NUMBER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    concurrency:
+      group: cloud-deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    env:
+      PROJECT_ID: inferno-racing-prod
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: cloud/deploy/github
+          persist-credentials: false
+
+      - name: Sign in to Google Cloud as this workflow
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: projects/${{ vars.CLOUD_PRODUCTION_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/github-actions
+
+      - name: Ask production for a run and wait for its result
+        id: run
+        run: cloud/deploy/github/run.sh production "$PROJECT_ID" "$GITHUB_SHA" "$TAG"
+
+      - name: Open, update or close the issue that says production is broken
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ steps.run.outputs.result }}
+          STEP: ${{ steps.run.outputs.step }}
+          URL: ${{ steps.run.outputs.url }}
+        run: cloud/deploy/github/report.sh production "$GITHUB_SHA" "${RESULT:-failed}" "${STEP:-the workflow, before a run was asked for}" "$URL"

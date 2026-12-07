@@ -1,0 +1,90 @@
+# The frame: the build that an environment's trigger runs when GitHub Actions asks for a deploy
+# (#449 A2, A4). It is made by hand with the trigger (bootstrap.sh) and is the one part of a run
+# that does not come from the commit being deployed. It does two things:
+#
+#   1. vouch: checks that the commit GitHub named is one this environment may run. A commit's own
+#      pipeline runs as the project's owner and cannot vouch for itself, so the check is here.
+#   2. start: hands over to that commit's own pipeline (cloud/deploy/<environment>.yaml), as a
+#      second build, and ends. The workflow on GitHub finds that build by the run's tag.
+#
+# The repository is public and is read anonymously: Cloud Build holds no connection to GitHub.
+#
+# Substitutions, set on the trigger: _ENVIRONMENT, _REPOSITORY and _PIPELINE_ACCOUNT are fixed;
+# _COMMIT, _TAG and _RUN come from the message (see bootstrap.sh).
+
+steps:
+  - id: vouch
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    env:
+      - ENVIRONMENT=$_ENVIRONMENT
+      - REPOSITORY=$_REPOSITORY
+      - COMMIT=$_COMMIT
+      - TAG=$_TAG
+      - RUN=$_RUN
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit id: '$COMMIT'"; exit 1; }
+      [[ "$RUN" =~ ^[0-9]+-[0-9]+$ ]] || { echo "not a run key: '$RUN'"; exit 1; }
+
+      # Commits and trees only; a file is fetched when it is read.
+      git clone --quiet --filter=blob:none --no-checkout "$REPOSITORY" /workspace/vouch
+      cd /workspace/vouch
+
+      # Every environment: the commit is on master.
+      if ! git merge-base --is-ancestor "$COMMIT" origin/master; then
+        echo "commit $COMMIT is not on master"
+        exit 1
+      fi
+
+      case "$ENVIRONMENT" in
+        staging)
+          ;;
+        production)
+          # A release: the commit is the one a version tag names.
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: '$TAG'"; exit 1; }
+          tagged="$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}")" \
+            || { echo "tag $TAG does not exist"; exit 1; }
+          [[ "$tagged" == "$COMMIT" ]] || { echo "tag $TAG names $tagged, not $COMMIT"; exit 1; }
+          ;;
+        *)
+          echo "unknown environment '$ENVIRONMENT'"
+          exit 1
+          ;;
+      esac
+
+      git show "$COMMIT:cloud/deploy/$ENVIRONMENT.yaml" > /workspace/pipeline.yaml
+      echo "vouched: $COMMIT may run in $ENVIRONMENT"
+
+  - id: start
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    env:
+      - ENVIRONMENT=$_ENVIRONMENT
+      - REPOSITORY=$_REPOSITORY
+      - COMMIT=$_COMMIT
+      - TAG=$_TAG
+      - RUN=$_RUN
+      - PIPELINE_ACCOUNT=$_PIPELINE_ACCOUNT
+      - PROJECT_ID=$PROJECT_ID
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      gcloud builds submit --no-source --async \
+        --project="$PROJECT_ID" \
+        --region=global \
+        --config=/workspace/pipeline.yaml \
+        --service-account="projects/$PROJECT_ID/serviceAccounts/$PIPELINE_ACCOUNT" \
+        --substitutions="_ENVIRONMENT=$ENVIRONMENT,_REPOSITORY=$REPOSITORY,_COMMIT=$COMMIT,_TAG=$TAG,_RUN=$RUN" \
+        --format='value(id)'
+
+tags:
+  - frame
+  - run-$_RUN
+
+timeout: 600s
+
+options:
+  # A build that runs as an account of ours keeps its log in Cloud Logging, in the project.
+  logging: CLOUD_LOGGING_ONLY

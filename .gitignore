@@ -72,3 +72,13 @@ desktop_app_driver/.wine_build/
 
 # Session analysis state
 .session-analysis/
+
+# OpenTofu (infra/): state and variable files never enter the repository (#449 A4). The state
+# is in each environment's bucket; nothing needs a variable file.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log

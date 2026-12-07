@@ -55,3 +55,28 @@ jobs:
       - name: Show the container's log
         if: always()
         run: docker logs server
+
+  # The infrastructure and the deploy scripts, checked without touching Google Cloud: OpenTofu's
+  # formatting and validity (no state is read), and the shell scripts.
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+
+      - name: Check OpenTofu formatting
+        run: tofu fmt -check -recursive -diff infra/
+
+      - name: Validate each environment
+        run: |
+          for environment in staging production; do
+            tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="infra/envs/$environment" validate
+          done
+
+      - name: Check the shell scripts
+        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh
