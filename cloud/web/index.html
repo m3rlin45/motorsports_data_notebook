@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Inferno Racing</title>
+    <style>
+      /* The logo is drawn for a white ground, so the page is white in every colour scheme. */
+      html { background: #fff; color: #111; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+      }
+      header { text-align: center; padding: 1.5rem; }
+      img { display: block; width: min(34rem, 86vw); height: auto; margin: 0 auto; }
+      h1 { margin: 1rem 0 0; font-size: clamp(1.75rem, 5vw, 2.75rem); font-weight: 600; letter-spacing: 0.04em; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="/logo.png" alt="Inferno Racing logo" width="2067" height="1417">
+      <h1>Inferno Racing</h1>
+    </header>
+  </body>
+</html>
