@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Server/InfernoCloud.Server.csproj" />
+  <Project Path="Tests/InfernoCloud.Tests.csproj" />
+</Solution>

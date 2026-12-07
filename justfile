@@ -222,6 +222,32 @@ cs-publish-linux:
     cd desktop_app_cs && dotnet publish App/InfernoAnalyzer.App.csproj -c Release -r linux-x64 --self-contained \
         -p:InfernoSelfExtract=true
 
+# Cloud server (cloud/) — the first deploy, issue #449
+cloud-build:
+    cd cloud && dotnet build InfernoCloud.slnx
+
+cloud-test:
+    cd cloud && dotnet test InfernoCloud.slnx
+
+cloud-format:
+    cd cloud && dotnet format InfernoCloud.slnx
+
+# Run the server locally: http://localhost:8080/health and /version (the root page is Hosting's, in cloud/web/)
+cloud-run:
+    cd cloud && PORT=8080 dotnet run --project Server/InfernoCloud.Server.csproj
+
+# OpenTofu's formatting and validity for both environments (reads no state), and the deploy scripts.
+# Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml).
+cloud-infra-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tofu fmt -check -recursive -diff infra/
+    for environment in staging production; do
+        tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly > /dev/null
+        tofu -chdir="infra/envs/$environment" validate
+    done
+    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh
+
 # Wheel building
 build-wheel:
     #!/usr/bin/env bash

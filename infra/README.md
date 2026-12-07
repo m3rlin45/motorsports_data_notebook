@@ -1,0 +1,205 @@
+# Cloud infrastructure and releases
+
+The cloud system's first deploy (issue #449): one service in Google Cloud, in two environments,
+released from this repository. Staging follows master; production follows releases.
+
+| | Staging | Production |
+|---|---|---|
+| Project | `inferno-racing-staging` | `inferno-racing-prod` |
+| Released by | a merge to master whose workflows all pass | publishing a release |
+| Site | `staging.inferno.racing` | `inferno.racing`, `www.inferno.racing` |
+| Hosting's own address | `inferno-racing-staging.web.app` | `inferno-racing-prod.web.app` |
+
+Everything runs in Tokyo (`asia-northeast1`).
+
+## Where things are
+
+```
+cloud/                  the server, its tests, its image, the root page
+  deploy/staging.yaml     a run in staging: the steps Cloud Build takes, in order
+  deploy/production.yaml  a run in production
+  deploy/steps/           one script per step
+  deploy/github/          what the workflows on GitHub run: the gate, asking for a run, the issue
+infra/
+  modules/platform/       everything inside a project, in OpenTofu
+  envs/staging/           staging's settings and state
+  envs/production/        production's settings and state
+  bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
+                          turning a disabled site back on
+  spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
+.github/workflows/
+  build-cloud.yml               builds and tests; holds no identity in Google Cloud
+  cloud-deploy-staging.yml      asks staging for a run, once master's workflows have passed
+  cloud-deploy-production.yml   asks production for a run, when a release is published
+```
+
+## How a release runs
+
+1. **GitHub Actions asks.** The deploy workflow signs in to Google Cloud with a short-lived token
+   that Google accepts only from that workflow file, on master (staging) or on a release's version
+   tag (production). No key is stored anywhere. The token carries two rights: to publish a message
+   on the project's `deploy-requests` topic, and to read a build's state. The message names a
+   commit; it can say nothing else.
+2. **The frame vouches** (`bootstrap/frame.yaml`). The project's trigger runs it for each
+   message. It reads this repository anonymously, checks that the commit is on master (and, in
+   production, that it is the commit a version tag names), and starts that commit's own pipeline.
+   Cloud Build has no connection to GitHub.
+3. **The pipeline runs** (`cloud/deploy/<environment>.yaml`), as the project's pipeline identity:
+   - `fetch` the commit; `order`: stop, changing nothing, if a newer commit is already serving;
+   - `infra`: `tofu apply`;
+   - `image` (staging): build the image once, tagged by its commit, and push it;
+     `resolve` (production): find the image staging ran for this commit, and stop if there is none;
+   - `deploy` the revision with no traffic; `check` that its `/version` answers this commit;
+     move the `traffic`;
+   - release the page to `hosting`;
+   - `settled`: a second `tofu plan` must find nothing to change.
+4. **GitHub Actions reads the result**: the build's state and the step that failed, never its log.
+   A failed run opens the issue "Cloud deploy failing: <environment>", assigned to the owner; a
+   later failure is a comment on it; the next run that passes closes it.
+
+The log of a run is in Cloud Logging, in the project:
+`https://console.cloud.google.com/cloud-build/builds?project=<project>`.
+
+## Made once by hand
+
+What the pipeline cannot make for itself, since it runs inside it. Staging first, then production.
+Each step needs the owner's go-ahead: a project is billable and its id can never be changed.
+
+### 1. The projects and their pipelines
+
+Signed in to Google Cloud as the owner (`gcloud auth login`):
+
+```bash
+infra/bootstrap/bootstrap.sh staging --organization ORG_ID --billing-account BILLING_ID
+```
+
+`ORG_ID` and `BILLING_ID` are read with `gcloud organizations list` and
+`gcloud billing accounts list`. They are not secrets, and they are not written into this
+repository either: pass them on the command line and do not commit what the script prints.
+
+The script makes the project, turns on the first APIs, and makes the state bucket, the pipeline's
+identity, GitHub's link, the topic, the trigger and a budget alert of ¥3,000 a month. It can be run
+again at any time; it has to be run again after a change to `bootstrap/frame.yaml` or to the
+script, and after a deploy workflow is renamed.
+
+### 1a. The first run, started by hand
+
+A run needs its commit on master, since the frame refuses any other. Until the workflows have
+proved themselves, a run is started by hand, under the owner's login, by publishing the message a
+workflow would publish:
+
+```bash
+gcloud pubsub topics publish deploy-requests --project inferno-racing-staging \
+  --message '{"commit": "FULL_COMMIT_ID_ON_MASTER", "tag": "", "run": "1-1"}'
+```
+
+The two builds it starts (the frame, then the pipeline) are in the console's Cloud Build history.
+
+Once such a run has passed, tell the repository the project's number, which switches the deploy
+workflow on:
+
+```bash
+gh variable set CLOUD_STAGING_PROJECT_NUMBER --body NUMBER -R m3rlin45/motorsports_data_notebook
+```
+
+(`CLOUD_PRODUCTION_PROJECT_NUMBER` for production.) Without the variable a deploy workflow does
+nothing. Set it only after a run has passed: from then on every merge is run, and a run that
+fails opens an issue.
+
+### 2. After production's project exists
+
+Staging's repository holds the images, and production reads them. Before production's first
+release, add production's two readers to `image_readers` in `infra/envs/staging/main.tf` and merge
+(the bootstrap prints the first; both exist once production's bootstrap has run):
+
+```hcl
+image_readers = [
+  "serviceAccount:service-PROD_NUMBER@serverless-robot-prod.iam.gserviceaccount.com",
+  "serviceAccount:pipeline@inferno-racing-prod.iam.gserviceaccount.com",
+]
+```
+
+### 3. Release tags
+
+The ruleset on master does not cover tags. A second ruleset makes `v*` tags immovable, so that a
+release's tag keeps naming the commit that was released (#442 J5). Nobody is exempt; a tag is
+made, as today, by whoever may publish a release.
+
+```bash
+gh api -X POST repos/m3rlin45/motorsports_data_notebook/rulesets --input - <<'JSON'
+{
+  "name": "protect release tags",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+  "rules": [{ "type": "deletion" }, { "type": "non_fast_forward" }, { "type": "update" }]
+}
+JSON
+```
+
+### 4. The domain
+
+The zone is at DNSimple and the owner makes each change (#449 A3).
+
+- **Staging.** Add `staging.inferno.racing` to `hosting_domains` in `infra/envs/staging/main.tf`
+  and merge. The run's `infra` step prints `hosting_dns_records`: the records Hosting asks for.
+  The owner adds those and no others. Then check
+  `curl -4 https://staging.inferno.racing/version` and the same with `-6`.
+- **The apex**, once staging's name has gone through and production serves at its own address:
+  the seven steps of #449 A3, with `inferno.racing` and `www.inferno.racing` (redirecting to the
+  apex) added to `hosting_domains` in `infra/envs/production/main.tf`.
+
+### 5. Spend limits
+
+Three things bound what a bad day costs (#449 A5). The budget alert of step 1 tells and stops
+nothing; the other two act.
+
+**The Cloud Run spend cap**, a month's limit on each project's Cloud Run spend, after which new
+requests are refused until the next month. It belongs to the billing account, so it is set under
+the owner's login and not by the pipeline. The amounts are in `infra/spend_caps.json`:
+
+```bash
+infra/bootstrap/spend_cap.sh set   staging --billing-account BILLING_ID
+infra/bootstrap/spend_cap.sh check staging --billing-account BILLING_ID
+```
+
+`check` fails when what is set differs from the file or the cap is not armed. A cap that has acted
+and been lifted by hand does not act again that month unless its amount is raised, and the service
+takes up to an hour to come back.
+
+**The Hosting off switch**, declared in OpenTofu (`modules/platform/off_switch.tf`). When Hosting
+has sent more than 10 GB in a day, an alert starts a workflow that disables the site: it serves
+nothing, and a flood on the page is an outage and not a bill. The service's own `run.app` address
+is not affected. The site stays off until the operator turns it back on, once the cause is known:
+
+```bash
+infra/bootstrap/hosting_on.sh staging
+```
+
+A deploy does not turn it back on: while the site is disabled, a run fails at its `hosting` step,
+and the issue it opens says so. To test the switch in staging, lower
+`hosting_off_switch_bytes_per_day` for staging, merge, send that much, and turn the site back on.
+
+## Rules for changes
+
+- **Nothing here holds a secret.** No key, token or password is in the repository, in the state or
+  in a script, and no service-account key is ever created. State and variable files are ignored by
+  the repository (`.gitignore`).
+- **OpenTofu declares everything inside a project except what the bootstrap made**, and never
+  adopts those. Every access rule in `modules/platform` is one member of one role: a rule that owns
+  a whole policy would remove the pipeline's own role.
+- **OpenTofu ignores the service's image and traffic**, which the deploy steps set, so that an
+  apply does not undo a deploy or a rollback.
+- **The pipeline applies with no approval step.** A change to `infra/` is applied to staging when
+  it is merged and to production when a release is published.
+- **The frame is the one part of a run that is not the commit's own.** Keep it to vouching and
+  handing over; what a run does belongs in `cloud/deploy/`.
+- **A build's log never leaves the project.** Nothing may copy it to GitHub Actions or to an
+  issue: the repository is public, and a plan names every account and bucket.
+
+## Checks without Google Cloud
+
+```bash
+just cloud-test          # the server's tests
+just cloud-infra-check   # OpenTofu's formatting and validity, and the shell scripts
+```

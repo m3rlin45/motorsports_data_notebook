@@ -1,0 +1,82 @@
+name: Build Cloud Server
+
+# Builds and tests the cloud server (cloud/, issue #449) on pull requests and on master. It holds no
+# identity in Google Cloud and starts nothing there: a merge is released by "Deploy Cloud (staging)",
+# which waits for this workflow, among every other, to pass.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Check formatting
+        working-directory: cloud
+        run: dotnet format InfernoCloud.slnx --verify-no-changes
+
+      - name: Run tests
+        working-directory: cloud
+        run: dotnet test InfernoCloud.slnx --verbosity normal
+
+  # The image Cloud Build will build for this commit, built here the same way and asked for its two
+  # routes, so that a broken Dockerfile fails a pull request and not staging's run.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --build-arg COMMIT="$GITHUB_SHA" -t inferno-cloud-server cloud/
+
+      - name: Ask the container for its two routes
+        run: |
+          docker run --detach --name server --publish 8080:8080 --env PORT=8080 inferno-cloud-server
+          for _ in $(seq 1 30); do
+            if curl --silent --fail --output /dev/null http://localhost:8080/health; then break; fi
+            sleep 1
+          done
+          test "$(curl --silent --fail http://localhost:8080/health)" = '{"status":"ok"}'
+          test "$(curl --silent --fail http://localhost:8080/version)" = "{\"commit\":\"$GITHUB_SHA\"}"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:8080/)" = 404
+
+      - name: Show the container's log
+        if: always()
+        run: docker logs server
+
+  # The infrastructure and the deploy scripts, checked without touching Google Cloud: OpenTofu's
+  # formatting and validity (no state is read), and the shell scripts.
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+
+      - name: Check OpenTofu formatting
+        run: tofu fmt -check -recursive -diff infra/
+
+      - name: Validate each environment
+        run: |
+          for environment in staging production; do
+            tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="infra/envs/$environment" validate
+          done
+
+      - name: Check the shell scripts
+        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh

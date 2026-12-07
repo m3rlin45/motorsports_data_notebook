@@ -1,0 +1,26 @@
+# The Hosting off switch (#449 A5). Started by the traffic alert, through its Pub/Sub topic.
+# It disables the Hosting site, which then serves nothing until the operator turns it back on
+# (infra/bootstrap/hosting_on.sh). SITE_ID is filled in by OpenTofu.
+main:
+  params: [event]
+  steps:
+    - read:
+        assign:
+          - notice: ${json.decode(base64.decode(event.data.message.data))}
+    - decide:
+        # The alert also sends a message when its incident closes: only an open one acts.
+        switch:
+          - condition: ${default(map.get(notice, ["incident", "state"]), "") != "open"}
+            return: "not an open incident: nothing done"
+    - disable:
+        call: http.post
+        args:
+          url: https://firebasehosting.googleapis.com/v1beta1/sites/SITE_ID/releases
+          auth:
+            type: OAuth2
+          body:
+            type: SITE_DISABLE
+            message: Switched off by the traffic alert
+        result: release
+    - done:
+        return: ${release.body.name}
