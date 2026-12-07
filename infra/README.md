@@ -25,7 +25,7 @@ infra/
   envs/staging/           staging's settings and state
   envs/production/        production's settings and state
   bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
-                          turning a disabled site back on
+                          turning a disabled site back on; the DNS records a name needs
   spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
 .github/workflows/
   build-cloud.yml               builds and tests; holds no identity in Google Cloud
@@ -142,8 +142,8 @@ JSON
 The zone is at DNSimple and the owner makes each change (#449 A3).
 
 - **Staging.** Add `staging.inferno.racing` to `hosting_domains` in `infra/envs/staging/main.tf`
-  and merge. The run's `infra` step prints `hosting_dns_records`: the records Hosting asks for.
-  The owner adds those and no others. Then check
+  and merge. `infra/bootstrap/dns_records.sh staging` then lists the records Hosting asks for and
+  the state of the name. The owner adds those and no others. Then check
   `curl -4 https://staging.inferno.racing/version` and the same with `-6`.
 - **The apex**, once staging's name has gone through and production serves at its own address:
   the seven steps of #449 A3, with `inferno.racing` and `www.inferno.racing` (redirecting to the

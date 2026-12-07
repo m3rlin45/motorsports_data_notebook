@@ -46,8 +46,8 @@ module "platform" {
 
   project_id = local.project_id
 
-  # Staging's name (#449 A3). The owner makes the DNS records that the output
-  # `hosting_dns_records` lists; until then Hosting holds the name and serves nothing at it.
+  # Staging's name (#449 A3). The owner makes the DNS records that
+  # infra/bootstrap/dns_records.sh lists; until then Hosting holds the name and serves nothing at it.
   hosting_domains = [
     { name = "staging.inferno.racing" },
   ]
@@ -67,8 +67,4 @@ output "image_repository" {
 
 output "hosting_url" {
   value = module.platform.hosting_url
-}
-
-output "hosting_dns_records" {
-  value = module.platform.hosting_dns_records
 }
