@@ -46,8 +46,11 @@ module "platform" {
 
   project_id = local.project_id
 
-  # Added once the site answers at its own address: staging.inferno.racing (#449 A3).
-  hosting_domains = []
+  # Staging's name (#449 A3). The owner makes the DNS records that the output
+  # `hosting_dns_records` lists; until then Hosting holds the name and serves nothing at it.
+  hosting_domains = [
+    { name = "staging.inferno.racing" },
+  ]
 
   # Added once production's project exists: its Cloud Run service agent and its pipeline, which
   # take the image staging ran from this repository (#449 A2).
