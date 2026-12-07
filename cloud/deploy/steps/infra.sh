@@ -6,4 +6,3 @@
 cd "infra/envs/$ENVIRONMENT" || exit 1
 tofu init -input=false -no-color
 tofu apply -input=false -no-color -auto-approve -lock-timeout=120s
-tofu output -no-color

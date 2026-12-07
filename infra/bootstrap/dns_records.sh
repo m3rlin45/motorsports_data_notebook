@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Lists the DNS records Firebase Hosting asks for, and the state of each name (#449 A3). Run from
+# the operator's machine under the owner's Google login, after a name has been added to
+# `hosting_domains` and merged:
+#
+#   infra/bootstrap/dns_records.sh staging|production
+#
+# It reads and changes nothing. The owner makes the records at the DNS host.
+
+set -euo pipefail
+
+case "${1:-}" in
+  staging) readonly PROJECT_ID="inferno-racing-staging" ;;
+  production) readonly PROJECT_ID="inferno-racing-prod" ;;
+  *)
+    sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
+
+# The login's token is held in memory for this run and is never printed or written.
+curl --silent --show-error --fail-with-body \
+  --header "Authorization: Bearer $(gcloud auth print-access-token)" \
+  --header "x-goog-user-project: ${PROJECT_ID}" \
+  "https://firebasehosting.googleapis.com/v1beta1/projects/${PROJECT_ID}/sites/${PROJECT_ID}/customDomains" \
+  | jq --raw-output '
+    def records(updates): [updates.desired[]?.records[]? | "    \(.requiredAction)  \(.domainName)  \(.type)  \(.rdata)"];
+    if (.customDomains // []) == [] then "no custom domain" else
+    .customDomains[] |
+      "\(.name | sub(".*/"; ""))",
+      "  host: \(.hostState // "-")   ownership: \(.ownershipState // "-")   certificate: \(.cert.state // "-")",
+      "  records to make:",
+      (records(.requiredDnsUpdates // {}) | if . == [] then "    none" else .[] end),
+      "  optional, to have the certificate before the name is switched:",
+      (records(.cert.verification.dns // {}) | if . == [] then "    none" else .[] end),
+      ""
+    end'

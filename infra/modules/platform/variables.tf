@@ -13,8 +13,9 @@ variable "hosting_domains" {
   description = <<-EOT
     The names Firebase Hosting serves the site at, beside its own web.app address (#449 A3).
     A name with a redirect_target answers with a redirect to that name and serves nothing itself.
-    Adding a name here only asks Hosting for it: the owner then makes the DNS records that the
-    output `hosting_dns_records` lists.
+    Adding a name here only asks Hosting for it: the owner then makes the DNS records that
+    infra/bootstrap/dns_records.sh lists. (They are not an output: what Hosting asks for and the
+    state of a name change by themselves, and an output that follows them makes every plan differ.)
   EOT
   type = list(object({
     name            = string

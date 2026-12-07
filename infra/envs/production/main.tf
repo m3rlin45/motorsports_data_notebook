@@ -61,7 +61,3 @@ output "image_repository" {
 output "hosting_url" {
   value = module.platform.hosting_url
 }
-
-output "hosting_dns_records" {
-  value = module.platform.hosting_dns_records
-}
