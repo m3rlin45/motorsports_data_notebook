@@ -236,6 +236,18 @@ cloud-format:
 cloud-run:
     cd cloud && PORT=8080 dotnet run --project Server/InfernoCloud.Server.csproj
 
+# OpenTofu's formatting and validity for both environments (reads no state), and the deploy scripts.
+# Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml).
+cloud-infra-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tofu fmt -check -recursive -diff infra/
+    for environment in staging production; do
+        tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly > /dev/null
+        tofu -chdir="infra/envs/$environment" validate
+    done
+    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh
+
 # Wheel building
 build-wheel:
     #!/usr/bin/env bash
