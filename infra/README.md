@@ -137,6 +137,10 @@ A release's tag cannot be moved (step 3). A run that failed for a reason that is
 (a new project's delays, an outage) is run again on the same release: re-run the workflow's run
 on GitHub. A failure that needs a change to the code needs a new version.
 
+A new project's first run does fail that way, once: production's (v1.4.1) was refused at `infra`
+when it made the off switch's trigger, minutes after the identities it needs, and the same run
+started again passed.
+
 ### 3. Release tags
 
 The ruleset on master does not cover tags. A second ruleset makes `v*` tags immovable, so that a
@@ -164,8 +168,12 @@ The zone is at DNSimple and the owner makes each change (#449 A3).
   the state of the name. The owner adds those and no others. Then check
   `curl -4 https://staging.inferno.racing/version` and the same with `-6`.
 - **The apex**, once staging's name has gone through and production serves at its own address:
-  the seven steps of #449 A3, with `inferno.racing` and `www.inferno.racing` (redirecting to the
-  apex) added to `hosting_domains` in `infra/envs/production/main.tf`.
+  the steps of #449 A3, with `inferno.racing` and `www.inferno.racing` (redirecting to the
+  apex) added to `hosting_domains` in `infra/envs/production/main.tf`. The apex is a DNSimple
+  ALIAS, today to GitHub Pages. The cutover is one edit of it, to `inferno-racing-prod.web.app`
+  (owner, 2026-12-08): the name is never without an answer, it gets Hosting's IPv4 and IPv6
+  addresses as staging's CNAME does, and going back is the same edit. An ALIAS cannot share a
+  name with A or AAAA records, so plain records would mean deleting it first.
 
 ### 5. Spend limits
 
