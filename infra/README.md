@@ -102,22 +102,40 @@ workflow on:
 gh variable set CLOUD_STAGING_PROJECT_NUMBER --body NUMBER -R m3rlin45/motorsports_data_notebook
 ```
 
-(`CLOUD_PRODUCTION_PROJECT_NUMBER` for production.) Without the variable a deploy workflow does
-nothing. Set it only after a run has passed: from then on every merge is run, and a run that
-fails opens an issue.
+Without the variable a deploy workflow does nothing. Set it only after a run has passed: from
+then on every merge is run, and a run that fails opens an issue. Production has no run by hand
+before its first release (step 2a).
 
 ### 2. After production's project exists
 
-Staging's repository holds the images, and production reads them. Before production's first
-release, add production's two readers to `image_readers` in `infra/envs/staging/main.tf` and merge
-(the bootstrap prints the first; both exist once production's bootstrap has run):
+Staging's repository holds the images, and production reads them: `image_readers` in
+`infra/envs/staging/main.tf` names production's Cloud Run service agent and its pipeline (the
+bootstrap prints the first; both exist once production's bootstrap has run). That change has to
+be merged and released in staging before production's first run, or production is refused the
+image.
 
-```hcl
-image_readers = [
-  "serviceAccount:service-PROD_NUMBER@serverless-robot-prod.iam.gserviceaccount.com",
-  "serviceAccount:pipeline@inferno-racing-prod.iam.gserviceaccount.com",
-]
+### 2a. Production's first release, and every release after
+
+A run in production needs a version tag, since the frame refuses any other commit, so production
+has no first run by hand: its first run is its first release. Before the first one, tell the
+repository production's project number, or publishing the release does nothing in the cloud:
+
+```bash
+gh variable set CLOUD_PRODUCTION_PROJECT_NUMBER --body NUMBER -R m3rlin45/motorsports_data_notebook
 ```
+
+Before publishing any release, check that staging has run the commit to be released. Production
+builds nothing and takes staging's image for the commit; a commit whose staging run was skipped
+(one of its other workflows failed) or failed has none, and its release stops at `resolve`:
+
+```bash
+gcloud artifacts docker images describe \
+  asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server:staging-FULL_COMMIT_ID
+```
+
+A release's tag cannot be moved (step 3). A run that failed for a reason that is not the commit's
+(a new project's delays, an outage) is run again on the same release: re-run the workflow's run
+on GitHub. A failure that needs a change to the code needs a new version.
 
 ### 3. Release tags
 
