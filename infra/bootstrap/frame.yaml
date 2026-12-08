@@ -10,7 +10,9 @@
 # The repository is public and is read anonymously: Cloud Build holds no connection to GitHub.
 #
 # Substitutions, set on the trigger: _ENVIRONMENT, _REPOSITORY and _PIPELINE_ACCOUNT are fixed;
-# _COMMIT, _TAG and _RUN come from the message (see bootstrap.sh).
+# _COMMIT, _TAG and _RUN come from the message (see bootstrap.sh). The vouch step holds each of
+# the three to a fixed form; frame_test.sh runs its script against requests it must refuse and
+# requests it must accept. A field added to the message needs its form checked there too.
 
 steps:
   - id: vouch
@@ -25,8 +27,24 @@ steps:
       #!/usr/bin/env bash
       set -euo pipefail
 
+      # What the message said is checked whole, before anything is done with it: each field is
+      # one of a fixed form and nothing else. The fields are handed on to the pipeline as they
+      # are (the start step), so a field that could hold anything could say anything.
       [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit id: '$COMMIT'"; exit 1; }
       [[ "$RUN" =~ ^[0-9]+-[0-9]+$ ]] || { echo "not a run key: '$RUN'"; exit 1; }
+      case "$ENVIRONMENT" in
+        staging)
+          # Staging follows master: a request names a commit and no tag.
+          [[ -z "$TAG" ]] || { echo "staging takes no tag: '$TAG'"; exit 1; }
+          ;;
+        production)
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: '$TAG'"; exit 1; }
+          ;;
+        *)
+          echo "unknown environment '$ENVIRONMENT'"
+          exit 1
+          ;;
+      esac
 
       # Commits and trees only; a file is fetched when it is read.
       git clone --quiet --filter=blob:none --no-checkout "$REPOSITORY" /workspace/vouch
@@ -38,21 +56,12 @@ steps:
         exit 1
       fi
 
-      case "$ENVIRONMENT" in
-        staging)
-          ;;
-        production)
-          # A release: the commit is the one a version tag names.
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: '$TAG'"; exit 1; }
-          tagged="$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}")" \
-            || { echo "tag $TAG does not exist"; exit 1; }
-          [[ "$tagged" == "$COMMIT" ]] || { echo "tag $TAG names $tagged, not $COMMIT"; exit 1; }
-          ;;
-        *)
-          echo "unknown environment '$ENVIRONMENT'"
-          exit 1
-          ;;
-      esac
+      if [[ "$ENVIRONMENT" == production ]]; then
+        # A release: the commit is the one the version tag names.
+        tagged="$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}")" \
+          || { echo "tag $TAG does not exist"; exit 1; }
+        [[ "$tagged" == "$COMMIT" ]] || { echo "tag $TAG names $tagged, not $COMMIT"; exit 1; }
+      fi
 
       git show "$COMMIT:cloud/deploy/$ENVIRONMENT.yaml" > /workspace/pipeline.yaml
       echo "vouched: $COMMIT may run in $ENVIRONMENT"
