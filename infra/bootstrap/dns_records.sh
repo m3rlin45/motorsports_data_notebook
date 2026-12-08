@@ -36,7 +36,9 @@ curl --silent --show-error --fail-with-body \
       "  host: \(.hostState // "-")   ownership: \(.ownershipState // "-")   certificate: \(.cert.state // "-")",
       "  records to make or remove:",
       (records(.requiredDnsUpdates // {}) | if . == [] then "    none" else .[] end),
-      "  optional, to have the certificate before the name is switched:",
-      (records(.cert.verification.dns // {}) | if . == [] then "    none" else .[] end),
+      (if (.cert.state // "") | IN("CERT_ACTIVE", "CERT_PROPAGATING") then empty else
+        "  optional, to have the certificate before the name is switched:",
+        (records(.cert.verification.dns // {}) | if . == [] then "    none" else .[] end)
+      end),
       ""
     end'

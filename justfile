@@ -246,8 +246,9 @@ cloud-infra-check:
         tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly > /dev/null
         tofu -chdir="infra/envs/$environment" validate
     done
-    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh
+    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh
     infra/bootstrap/frame_test.sh
+    cloud/deploy/tests/deploy_test.sh
 
 # Wheel building
 build-wheel:
