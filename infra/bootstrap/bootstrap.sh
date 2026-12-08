@@ -291,8 +291,9 @@ variable="CLOUD_$(tr '[:lower:]' '[:upper:]' <<<"$ENVIRONMENT")_PROJECT_NUMBER"
 cat <<EOF
 Project number: ${PROJECT_NUMBER}
 
-The ${ENVIRONMENT} workflow does nothing until the repository knows that number. Set it only
-once a run started by hand has passed (infra/README.md), or every merge opens a failure issue:
+The ${ENVIRONMENT} workflow does nothing until the repository knows that number. When to set it
+is in infra/README.md: in staging once a run started by hand has passed (from then on every merge
+is run), in production before the first release:
 
   gh variable set ${variable} --body ${PROJECT_NUMBER} -R ${REPOSITORY}
 

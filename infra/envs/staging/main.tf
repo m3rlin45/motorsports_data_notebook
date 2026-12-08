@@ -52,9 +52,12 @@ module "platform" {
     { name = "staging.inferno.racing" },
   ]
 
-  # Added once production's project exists: its Cloud Run service agent and its pipeline, which
-  # take the image staging ran from this repository (#449 A2).
-  image_readers = []
+  # Production's Cloud Run service agent and its pipeline, which take the image staging ran from
+  # this repository (#449 A2). Production builds nothing.
+  image_readers = [
+    "serviceAccount:service-113795248249@serverless-robot-prod.iam.gserviceaccount.com",
+    "serviceAccount:pipeline@inferno-racing-prod.iam.gserviceaccount.com",
+  ]
 }
 
 output "service_url" {
