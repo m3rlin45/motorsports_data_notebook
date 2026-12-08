@@ -137,6 +137,10 @@ A release's tag cannot be moved (step 3). A run that failed for a reason that is
 (a new project's delays, an outage) is run again on the same release: re-run the workflow's run
 on GitHub. A failure that needs a change to the code needs a new version.
 
+A new project's first run does fail that way, once: production's (v1.4.1) was refused at `infra`
+when it made the off switch's trigger, minutes after the identities it needs, and the same run
+started again passed.
+
 ### 3. Release tags
 
 The ruleset on master does not cover tags. A second ruleset makes `v*` tags immovable, so that a

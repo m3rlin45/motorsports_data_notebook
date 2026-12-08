@@ -40,9 +40,11 @@ resource "google_project_service_identity" "off_switch" {
   depends_on = [google_project_service.off_switch_api]
 }
 
-# A new identity's role takes a minute or two to be honoured: staging's first apply was refused
-# at the trigger ("caller does not have required permission to use project") right after the
-# identities were made, and passed when run again. The wait happens once, when they are made.
+# A new identity's role takes some minutes to be honoured: staging's first apply was refused at
+# the trigger ("caller does not have required permission to use project") right after the
+# identities were made, and passed when run again. The wait happens once, when they are made, and
+# it is not always enough: production's first apply waited it out and was refused all the same,
+# and passed when its run was started again five minutes later (infra/README.md, step 2a).
 resource "time_sleep" "off_switch_identities_settle" {
   create_duration = "120s"
 
