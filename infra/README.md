@@ -43,7 +43,9 @@ infra/
 2. **The frame vouches** (`bootstrap/frame.yaml`). The project's trigger runs it for each
    message. It reads this repository anonymously, checks that the commit is on master (and, in
    production, that it is the commit a version tag names), and starts that commit's own pipeline.
-   Cloud Build has no connection to GitHub.
+   Cloud Build has no connection to GitHub. Before it does anything with a message it holds
+   each field to one fixed form (a commit id; a run key; no tag in staging, a version tag in
+   production), and `bootstrap/frame_test.sh` runs that check against requests it must refuse.
 3. **The pipeline runs** (`cloud/deploy/<environment>.yaml`), as the project's pipeline identity:
    - `fetch` the commit; `order`: stop, changing nothing, if a newer commit is already serving;
    - `infra`: `tofu apply`;

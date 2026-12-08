@@ -80,3 +80,6 @@ jobs:
 
       - name: Check the shell scripts
         run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh
+
+      - name: Test the frame's vouch step
+        run: infra/bootstrap/frame_test.sh
