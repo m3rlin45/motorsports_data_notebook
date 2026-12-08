@@ -20,6 +20,7 @@ cloud/                  the server, its tests, its image, the root page
   deploy/production.yaml  a run in production
   deploy/steps/           one script per step
   deploy/github/          what the workflows on GitHub run: the gate, asking for a run, the issue
+  deploy/tests/           the steps and the issue script run against stand-ins for gcloud and gh
 infra/
   modules/platform/       everything inside a project, in OpenTofu
   envs/staging/           staging's settings and state
@@ -54,7 +55,9 @@ infra/
    - `deploy` the revision with no traffic; `check` that its `/version` answers this commit;
      move the `traffic`;
    - release the page to `hosting`;
-   - `settled`: a second `tofu plan` must find nothing to change.
+   - `settled`: a second `tofu plan` must find nothing to change;
+   - `mark` (staging): the image gets the tag `staging-<commit>`, which is what production
+     looks for. It is last, so only a commit whose whole run passed can be released.
 4. **GitHub Actions reads the result**: the build's state and the step that failed, never its log.
    A failed run opens the issue "Cloud deploy failing: <environment>", assigned to the owner; a
    later failure is a comment on it; the next run that passes closes it.
@@ -127,8 +130,10 @@ gh variable set CLOUD_PRODUCTION_PROJECT_NUMBER --body NUMBER -R m3rlin45/motors
 ```
 
 Before publishing any release, check that staging has run the commit to be released. Production
-builds nothing and takes staging's image for the commit; a commit whose staging run was skipped
-(one of its other workflows failed) or failed has none, and its release stops at `resolve`:
+builds nothing and takes staging's image for the commit. A commit has none, and its release stops
+at `resolve`, when its staging run was skipped (one of its other workflows failed), when that run
+failed at any step, or when the commit was never the tip of a push: of several commits merged
+together only the last is run. Release the tip of a merge.
 
 ```bash
 gcloud artifacts docker images describe \
@@ -172,10 +177,12 @@ The zone is at DNSimple and the owner makes each change (#449 A3).
 - **The apex**, once staging's name has gone through and production serves at its own address:
   the steps of #449 A3, with `inferno.racing` and `www.inferno.racing` (redirecting to the
   apex) added to `hosting_domains` in `infra/envs/production/main.tf`. The apex is a DNSimple
-  ALIAS, today to GitHub Pages. The cutover is one edit of it, to `inferno-racing-prod.web.app`
-  (owner, 2026-12-08): the name is never without an answer, it gets Hosting's IPv4 and IPv6
-  addresses as staging's CNAME does, and going back is the same edit. An ALIAS cannot share a
-  name with A or AAAA records, so plain records would mean deleting it first.
+  ALIAS. It pointed at GitHub Pages, and the cutover (2026-12-08) was one edit of it, to
+  `inferno-racing-prod.web.app`: the name was never without an answer, it gets Hosting's IPv4
+  and IPv6 addresses as staging's CNAME does, and going back is the same edit. An ALIAS cannot
+  share a name with A or AAAA records, so plain records would have meant deleting it first.
+  With the ownership TXT and the `_acme-challenge` TXT records in place first, Hosting issued
+  the certificates before the names pointed at it.
 
 ### 5. Spend limits
 
@@ -242,5 +249,6 @@ As tested in staging on 2026-12-08 (the limit lowered to 20 MB, 28 MB sent in 22
 
 ```bash
 just cloud-test          # the server's tests
-just cloud-infra-check   # OpenTofu's formatting and validity, and the shell scripts
+just cloud-infra-check   # OpenTofu's formatting and validity, the shell scripts, and the tests of
+                         # the frame, the steps and the issue script
 ```

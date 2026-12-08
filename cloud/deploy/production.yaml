@@ -56,7 +56,9 @@ steps:
     args: [cloud/deploy/steps/traffic.sh]
 
   - id: hosting
-    name: mirror.gcr.io/library/node:22-bookworm
+    # An exact version, not the moving "22": the mirror is a cache of Docker Hub and is not
+    # known to keep a digest, so the name is the narrowest tag there is.
+    name: mirror.gcr.io/library/node:22.22.3-bookworm
     dir: src
     entrypoint: bash
     args: [cloud/deploy/steps/hosting.sh]

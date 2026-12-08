@@ -32,7 +32,8 @@ steps:
     args: [cloud/deploy/steps/infra.sh]
 
   - id: image
-    name: gcr.io/cloud-builders/docker
+    # Named by digest (docker 20.10.24): the builder's tags are moved when Google rebuilds it.
+    name: gcr.io/cloud-builders/docker@sha256:3aec31447a9396fe31802f3fcc2f12ce5898070fc501bb6a2b91932d6686b8b0
     dir: src
     entrypoint: bash
     args: [cloud/deploy/steps/image.sh]
@@ -56,7 +57,9 @@ steps:
     args: [cloud/deploy/steps/traffic.sh]
 
   - id: hosting
-    name: mirror.gcr.io/library/node:22-bookworm
+    # An exact version, not the moving "22": the mirror is a cache of Docker Hub and is not
+    # known to keep a digest, so the name is the narrowest tag there is.
+    name: mirror.gcr.io/library/node:22.22.3-bookworm
     dir: src
     entrypoint: bash
     args: [cloud/deploy/steps/hosting.sh]
@@ -66,6 +69,12 @@ steps:
     dir: src
     entrypoint: sh
     args: [cloud/deploy/steps/settled.sh]
+
+  - id: mark
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/mark.sh]
 
 tags:
   - pipeline

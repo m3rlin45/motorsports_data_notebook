@@ -79,7 +79,10 @@ jobs:
           done
 
       - name: Check the shell scripts
-        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh
+        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh
 
       - name: Test the frame's vouch step
         run: infra/bootstrap/frame_test.sh
+
+      - name: Test the steps and the issue script against stand-ins
+        run: cloud/deploy/tests/deploy_test.sh
