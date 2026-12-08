@@ -1544,7 +1544,7 @@ wheels = [
 
 [[package]]
 name = "motorsports-data-notebook"
-version = "1.4.0"
+version = "1.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "ipywidgets" },
