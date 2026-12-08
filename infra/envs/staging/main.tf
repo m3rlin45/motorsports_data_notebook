@@ -52,10 +52,6 @@ module "platform" {
     { name = "staging.inferno.racing" },
   ]
 
-  # Lowered to 20 MB for the test of the off switch (#449 A5), and put back to the default
-  # (10 GB) by the change that records what the test measured.
-  hosting_off_switch_bytes_per_day = 20000000
-
   # Added once production's project exists: its Cloud Run service agent and its pipeline, which
   # take the image staging ran from this repository (#449 A2).
   image_readers = []
