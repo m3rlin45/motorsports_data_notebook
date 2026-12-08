@@ -1,0 +1,78 @@
+name: Identity link probe (temporary, not to be merged)
+
+# A test for #470: what Google Cloud answers when a workflow that is NOT one of the two deploy
+# workflows on their own refs signs in exactly as they do. Every case here must be refused by the
+# provider's condition. Lives on a throwaway branch only.
+
+on:
+  push:
+    branches-ignore: [master]
+    tags: ['probe-*']
+  pull_request:
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: staging
+            project_id: inferno-racing-staging
+            project_number: ${{ vars.CLOUD_STAGING_PROJECT_NUMBER }}
+          - environment: production
+            project_id: inferno-racing-prod
+            project_number: ${{ vars.CLOUD_PRODUCTION_PROJECT_NUMBER }}
+    env:
+      PROVIDER: projects/${{ matrix.project_number }}/locations/global/workloadIdentityPools/github/providers/github-actions
+    steps:
+      - name: The probe has what it needs
+        env:
+          NUMBER: ${{ matrix.project_number }}
+        run: |
+          [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "no project number: the probe cannot tell a refusal from its own mistake"; exit 1; }
+          [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] || { echo "this run was given no identity token to ask for"; exit 1; }
+
+      - name: What GitHub's token says of this run
+        run: |
+          set -euo pipefail
+          token="$(curl -sS --fail -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://iam.googleapis.com/${PROVIDER}" | jq -r .value)"
+          echo "::add-mask::$token"
+          payload="$(cut -d. -f2 <<<"$token" | tr '_-' '/+')"
+          while (( ${#payload} % 4 )); do payload+="="; done
+          base64 -d <<<"$payload" | jq '{event_name, ref, workflow_ref, repository_id, repository_owner_id}'
+
+      # The same action, at the same commit, with the same inputs as the deploy workflows.
+      - name: Sign in to Google Cloud as the deploy workflows do
+        id: auth
+        continue-on-error: true
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ matrix.project_id }}
+          workload_identity_provider: ${{ env.PROVIDER }}
+
+      # The action only writes a file that says how to sign in; a token is asked for when
+      # something needs one. This asks, as run.sh's first gcloud call would.
+      - name: Ask Google Cloud for a token, which it must refuse for the condition's sake
+        env:
+          AUTH_OUTCOME: ${{ steps.auth.outcome }}
+        run: |
+          set -uo pipefail
+          echo "the sign-in step: $AUTH_OUTCOME"
+          if gcloud auth print-access-token > /dev/null 2> answer.txt; then
+            echo "ACCEPTED: Google Cloud gave this run a token. The identity link is wider than it should be."
+            exit 1
+          fi
+          sed -E 's/^/  | /' answer.txt
+          if grep --quiet --ignore-case 'attribute condition' answer.txt; then
+            echo "refused by the provider's condition, as it should be"
+          else
+            echo "refused, but not for the condition's sake: this proves nothing about the link"
+            exit 1
+          fi
