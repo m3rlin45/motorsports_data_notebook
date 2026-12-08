@@ -46,8 +46,12 @@ module "platform" {
 
   project_id = local.project_id
 
-  # Added at the apex's cutover: inferno.racing, and www redirecting to it (#449 A3).
-  hosting_domains = []
+  # The apex's cutover (#449 A3): the product's site, and www redirecting to it. The owner makes
+  # the DNS records that infra/bootstrap/dns_records.sh lists, in the order of the cutover's steps.
+  hosting_domains = [
+    { name = "inferno.racing" },
+    { name = "www.inferno.racing", redirect_target = "inferno.racing" },
+  ]
 }
 
 output "service_url" {
