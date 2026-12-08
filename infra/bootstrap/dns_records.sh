@@ -24,14 +24,17 @@ curl --silent --show-error --fail-with-body \
   --header "x-goog-user-project: ${PROJECT_ID}" \
   "https://firebasehosting.googleapis.com/v1beta1/projects/${PROJECT_ID}/sites/${PROJECT_ID}/customDomains" \
   | jq --raw-output '
-    # A record that is already as Hosting wants it carries no action and is not listed.
-    def records(updates): [updates.desired[]?.records[]? | select(.requiredAction != null)
+    # Hosting names an action on what it wants and does not find (ADD) and on what it finds and
+    # does not want (REMOVE: address records of another host at the name, for one). A record that
+    # is already as Hosting wants it carries no action and is not listed.
+    def records(updates): [(updates.desired[]?, updates.discovered[]?) | .records[]?
+      | select(.requiredAction != null)
       | "    \(.requiredAction)  \(.domainName)  \(.type)  \(.rdata)"];
     if (.customDomains // []) == [] then "no custom domain" else
     .customDomains[] |
-      "\(.name | sub(".*/"; ""))",
+      "\(.name | sub(".*/"; ""))\(if .redirectTarget then "  (redirects to \(.redirectTarget))" else "" end)",
       "  host: \(.hostState // "-")   ownership: \(.ownershipState // "-")   certificate: \(.cert.state // "-")",
-      "  records to make:",
+      "  records to make or remove:",
       (records(.requiredDnsUpdates // {}) | if . == [] then "    none" else .[] end),
       "  optional, to have the certificate before the name is switched:",
       (records(.cert.verification.dns // {}) | if . == [] then "    none" else .[] end),
