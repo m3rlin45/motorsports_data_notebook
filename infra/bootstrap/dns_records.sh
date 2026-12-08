@@ -24,7 +24,9 @@ curl --silent --show-error --fail-with-body \
   --header "x-goog-user-project: ${PROJECT_ID}" \
   "https://firebasehosting.googleapis.com/v1beta1/projects/${PROJECT_ID}/sites/${PROJECT_ID}/customDomains" \
   | jq --raw-output '
-    def records(updates): [updates.desired[]?.records[]? | "    \(.requiredAction)  \(.domainName)  \(.type)  \(.rdata)"];
+    # A record that is already as Hosting wants it carries no action and is not listed.
+    def records(updates): [updates.desired[]?.records[]? | select(.requiredAction != null)
+      | "    \(.requiredAction)  \(.domainName)  \(.type)  \(.rdata)"];
     if (.customDomains // []) == [] then "no custom domain" else
     .customDomains[] |
       "\(.name | sub(".*/"; ""))",

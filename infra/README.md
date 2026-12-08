@@ -180,6 +180,19 @@ A deploy does not turn it back on: while the site is disabled, a run fails at it
 and the issue it opens says so. To test the switch in staging, lower
 `hosting_off_switch_bytes_per_day` for staging, merge, send that much, and turn the site back on.
 
+As tested in staging on 2026-12-08 (the limit lowered to 20 MB, 28 MB sent in 22 s):
+
+- **The site was off 16.5 minutes after the traffic.** 14.5 of them were Hosting's metric
+  arriving (in batches, some 7 and 14 minutes late), 2 the alert and the workflow. The limit is
+  therefore passed by whatever a flood sends in a quarter of an hour.
+- Both names of the site answered 404; the service's own address kept answering. A run started
+  meanwhile failed at `hosting` and opened the issue, and the next run that passed closed it.
+- **The switch acts once, and is then unarmed for up to a day.** The alert reports when it opens
+  and not again while it stays open, and it stays open for as long as the last day's bytes are
+  over the limit. With the site turned back on, the same traffic sent again was not stopped. So
+  turn a site back on only once the traffic has gone, and know that nothing stops a second flood
+  until the day's sum has fallen back under the limit. Arming it again sooner is not built.
+
 ## Rules for changes
 
 - **Nothing here holds a secret.** No key, token or password is in the repository, in the state or
