@@ -226,8 +226,14 @@ cs-publish-linux:
 cloud-build:
     cd cloud && dotnet build InfernoCloud.slnx
 
+# The tests of the roles script and of the migration runner need a real PostgreSQL 18: this starts
+# a throwaway one (cloud/Tests/postgres.sh; needs initdb and pg_ctl), runs the tests and stops it.
 cloud-test:
-    cd cloud && dotnet test InfernoCloud.slnx
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'cloud/Tests/postgres.sh stop' EXIT
+    export INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
+    dotnet test cloud/InfernoCloud.slnx
 
 cloud-format:
     cd cloud && dotnet format InfernoCloud.slnx
@@ -251,7 +257,7 @@ cloud-infra-check:
         tofu -chdir="infra/envs/$environment" validate
         tofu -chdir="infra/envs/$environment" test
     done
-    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh
+    shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
     infra/bootstrap/frame_test.sh
     cloud/deploy/tests/deploy_test.sh
 

@@ -82,3 +82,4 @@ desktop_app_driver/.wine_build/
 *.tfvars.json
 *.tfplan
 crash.log
+cloud/Tests/.postgres/

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- How every program of the image reaches the main database (#434 B10): where, as whom, and
+       with what as the password. -->
+  <PropertyGroup>
+    <RootNamespace>InfernoCloud.Data</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+  </ItemGroup>
+
+</Project>

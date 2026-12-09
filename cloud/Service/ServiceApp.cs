@@ -1,9 +1,12 @@
 using System.Text.Json.Serialization;
+using InfernoCloud.Data;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace InfernoCloud.Service;
 
@@ -15,7 +18,10 @@ namespace InfernoCloud.Service;
 /// </summary>
 public static class ServiceApp
 {
-    /// <summary>A builder that listens where Cloud Run says and can write the two answers.</summary>
+    /// <summary>
+    /// A builder that listens where Cloud Run says, can write the two answers, and holds the
+    /// service's connections to the database where the environment has one.
+    /// </summary>
     public static WebApplicationBuilder CreateBuilder(string[] args)
     {
         var builder = WebApplication.CreateSlimBuilder(args);
@@ -27,6 +33,20 @@ public static class ServiceApp
         if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
         {
             builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+        }
+
+        // Production runs this image with no database until its switch is on (#433, ruling 57):
+        // without the settings nothing is registered, and the service starts and answers as before.
+        if (DatabaseSettings.FromEnvironment() is { } database)
+        {
+            builder.Services.AddSingleton<MetadataToken>();
+            builder.Services.AddSingleton(services =>
+                Database.Open(
+                    database,
+                    ConnectionBudget.ServicePool,
+                    services.GetRequiredService<MetadataToken>().GetAsync
+                )
+            );
         }
 
         return builder;
@@ -43,7 +63,13 @@ public static class ServiceApp
     /// commit, so the name is what tells a run that a container was started as the service it was
     /// deployed to be, and that a site's rule reaches the service it is in front of.
     /// </param>
-    /// <remarks>No path ends in "z": Cloud Run keeps some of those for itself.</remarks>
+    /// <remarks>
+    /// <para>No path ends in "z": Cloud Run keeps some of those for itself.</para>
+    /// <para>
+    /// Where the service has a database, <c>/health</c> signs in to it and says so, and answers
+    /// 503 if it cannot: a run then gives no traffic to a revision that cannot reach its database.
+    /// </para>
+    /// </remarks>
     public static WebApplication MapPipelineRoutes(this WebApplication app, string service)
     {
         // No answer may be kept by a cache in front of the service: a deploy is checked by reading
@@ -56,14 +82,48 @@ public static class ServiceApp
             }
         );
 
-        app.MapGet("/health", () => new Health("ok", service));
+        app.MapGet(
+            "/health",
+            async (IServiceProvider services, ILoggerFactory logs, CancellationToken cancel) =>
+            {
+                if (services.GetService<NpgsqlDataSource>() is not { } database)
+                {
+                    return Results.Json(new Health("ok", service, null), ServiceJson.Default.Health);
+                }
+
+                try
+                {
+                    await using var command = database.CreateCommand("select 1");
+                    await command.ExecuteScalarAsync(cancel);
+                    return Results.Json(new Health("ok", service, "ok"), ServiceJson.Default.Health);
+                }
+                catch (NpgsqlException failure)
+                {
+                    // The reason goes to the service's log, which stays in the project: the answer
+                    // is public and says only that it failed.
+                    logs.CreateLogger("InfernoCloud.Health").LogError(failure, "The database refused the health check.");
+                    return Results.Json(
+                        new Health("failed", service, "failed"),
+                        ServiceJson.Default.Health,
+                        statusCode: StatusCodes.Status503ServiceUnavailable
+                    );
+                }
+            }
+        );
         app.MapGet("/version", () => new VersionInfo(BuildInfo.Commit));
         return app;
     }
 }
 
-/// <summary>The answer of <c>GET /health</c>: that the service is up, and which one it is.</summary>
-internal sealed record Health(string Status, string Service);
+/// <summary>
+/// The answer of <c>GET /health</c>: that the service is up, which one it is and, where it has a
+/// database, that it signed in to it. A service with no database does not mention one.
+/// </summary>
+internal sealed record Health(
+    string Status,
+    string Service,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Database
+);
 
 /// <summary>The answer of <c>GET /version</c>: the commit the image was built from.</summary>
 internal sealed record VersionInfo(string Commit);
