@@ -52,6 +52,12 @@ module "platform" {
     { name = "inferno.racing" },
     { name = "www.inferno.racing", redirect_target = "inferno.racing" },
   ]
+
+  # Production's switch (#433, ruling 57; #434 B10). Off, production has nothing #434 adds: no
+  # sign-in service, no second site, and its run takes no step for them. This one line is turned
+  # on by the owner's word, with `sign_in_domains = [{ name = "auth.inferno.racing" }]` beside it,
+  # once the whole of #434 works in staging.
+  identity = false
 }
 
 output "service_url" {
@@ -64,4 +70,13 @@ output "image_repository" {
 
 output "hosting_url" {
   value = module.platform.hosting_url
+}
+
+# Read by the run's steps (cloud/deploy/steps/infra.sh).
+output "services" {
+  value = module.platform.services
+}
+
+output "sites" {
+  value = module.platform.sites
 }

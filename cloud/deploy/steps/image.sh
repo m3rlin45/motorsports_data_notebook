@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the server's image, once per commit, tagged by the commit, and pushes it (staging only).
+# Builds the services' one image, once per commit, tagged by the commit, and pushes it (staging only).
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 

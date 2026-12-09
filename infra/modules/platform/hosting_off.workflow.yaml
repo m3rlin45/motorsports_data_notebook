@@ -1,26 +1,56 @@
 # The Hosting off switch (#449 A5). Started by the traffic alert, through its Pub/Sub topic.
-# It disables the Hosting site, which then serves nothing until the operator turns it back on
-# (infra/bootstrap/hosting_on.sh). SITE_ID is filled in by OpenTofu.
+# It disables every Hosting site of the project (#434 B10: the alert sums them all and names
+# none), which then serve nothing until the operator turns them back on
+# (infra/bootstrap/hosting_on.sh). The list of sites, below, is filled in by OpenTofu.
 main:
   params: [event]
   steps:
     - read:
         assign:
           - notice: ${json.decode(base64.decode(event.data.message.data))}
+          - sites: SITE_IDS
+          - disabled: []
     - decide:
         # The alert also sends a message when its incident closes: only an open one acts.
         switch:
           - condition: ${default(map.get(notice, ["incident", "state"]), "") != "open"}
             return: "not an open incident: nothing done"
-    - disable:
-        call: http.post
-        args:
-          url: https://firebasehosting.googleapis.com/v1beta1/sites/SITE_ID/releases
-          auth:
-            type: OAuth2
-          body:
-            type: SITE_DISABLE
-            message: Switched off by the traffic alert
-        result: release
-    - done:
-        return: ${release.body.name}
+    - each_site:
+        # A site that cannot be disabled does not keep the next one on: every site is tried, and
+        # the run fails afterwards unless every one was disabled. A site counts only once Hosting
+        # has answered its release, so nothing here depends on what the handler of a failure does.
+        for:
+          value: site
+          in: ${sites}
+          steps:
+            - disable:
+                try:
+                  steps:
+                    - release:
+                        call: http.post
+                        args:
+                          url: ${"https://firebasehosting.googleapis.com/v1beta1/sites/" + site + "/releases"}
+                          auth:
+                            type: OAuth2
+                          body:
+                            type: SITE_DISABLE
+                            message: Switched off by the traffic alert
+                        result: release
+                    - released:
+                        assign:
+                          - disabled: ${list.concat(disabled, site)}
+                except:
+                  as: problem
+                  steps:
+                    - go_on:
+                        assign:
+                          - last_problem: ${problem}
+    - all_off:
+        switch:
+          - condition: ${len(disabled) == len(sites)}
+            return: ${disabled}
+    - left_on:
+        raise:
+          message: some sites could not be disabled and are still on
+          sites: ${sites}
+          disabled: ${disabled}

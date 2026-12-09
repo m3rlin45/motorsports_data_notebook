@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Turns a Hosting site back on after the off switch disabled it (#449 A5). Run from the operator's
-# machine under the owner's Google login, once the cause of the traffic is known:
+# Turns the Hosting sites back on after the off switch disabled them (#449 A5). Run from the
+# operator's machine under the owner's Google login, once the cause of the traffic is known:
 #
 #   infra/bootstrap/hosting_on.sh staging|production
 #
-# The off switch releases the site as "disabled". This releases again the last version the site
-# served before that. Until it is run, a deploy does not turn the site on either: the pipeline's
-# hosting step stops while the site is disabled (cloud/deploy/steps/hosting.sh).
+# The off switch releases every site of the project as "disabled". This releases again, on each
+# site that is disabled, the last version it served before that. Until it is run, a deploy does not
+# turn a site on either: the pipeline's hosting step stops while one is disabled
+# (cloud/deploy/steps/hosting.sh).
 
 set -euo pipefail
 
@@ -19,8 +20,7 @@ case "${1:-}" in
     ;;
 esac
 
-# The project's default site has the project's id.
-readonly API="https://firebasehosting.googleapis.com/v1beta1/sites/${PROJECT_ID}"
+readonly API="https://firebasehosting.googleapis.com/v1beta1"
 
 # The login's token is held in memory for this run and is never printed or written.
 call() {
@@ -32,15 +32,27 @@ call() {
     --header "Content-Type: application/json" "$@"
 }
 
-releases="$(call GET "${API}/releases?pageSize=25")"
-if [[ "$(jq --raw-output '.releases[0].type // "-"' <<<"$releases")" != SITE_DISABLE ]]; then
-  echo "${PROJECT_ID}: the site is not disabled"
-  exit 0
-fi
+# Every site of the project: the default one, whose id is the project's, and any other.
+sites="$(call GET "${API}/projects/${PROJECT_ID}/sites" | jq --raw-output '.sites[]?.name | sub(".*/"; "")')"
+[[ -n "$sites" ]] || { echo "${PROJECT_ID}: no Hosting site"; exit 1; }
 
-version="$(jq --raw-output '[.releases[] | select(.type != "SITE_DISABLE")][0].version.name // empty' <<<"$releases")"
-[[ -n "$version" ]] || { echo "no earlier release to go back to: run a deploy"; exit 1; }
+left=0
+for site in $sites; do
+  releases="$(call GET "${API}/sites/${site}/releases?pageSize=25")"
+  if [[ "$(jq --raw-output '.releases[0].type // "-"' <<<"$releases")" != SITE_DISABLE ]]; then
+    echo "${site}: not disabled"
+    continue
+  fi
 
-call POST "${API}/releases?versionName=${version}" \
-  --data '{"message": "Turned back on by the operator"}' | jq --raw-output '"released: \(.name)"'
-echo "${PROJECT_ID}: the site is on again"
+  version="$(jq --raw-output '[.releases[] | select(.type != "SITE_DISABLE")][0].version.name // empty' <<<"$releases")"
+  if [[ -z "$version" ]]; then
+    echo "${site}: no earlier release to go back to: run a deploy"
+    left=1
+    continue
+  fi
+
+  call POST "${API}/sites/${site}/releases?versionName=${version}" \
+    --data '{"message": "Turned back on by the operator"}' | jq --raw-output '"released: \(.name)"'
+  echo "${site}: on again"
+done
+exit "$left"

@@ -1,12 +1,26 @@
 {
-  "hosting": {
-    "public": "web",
-    "ignore": ["firebase.json", "**/.*"],
-    "rewrites": [
-      {
-        "source": "**",
-        "run": { "serviceId": "server", "region": "asia-northeast1" }
-      }
-    ]
-  }
+  "hosting": [
+    {
+      "target": "server",
+      "public": "web",
+      "ignore": ["firebase.json", "**/.*"],
+      "rewrites": [
+        {
+          "source": "**",
+          "run": { "serviceId": "server", "region": "asia-northeast1" }
+        }
+      ]
+    },
+    {
+      "target": "signin",
+      "public": "signin_web",
+      "ignore": ["firebase.json", "**/.*"],
+      "rewrites": [
+        {
+          "source": "**",
+          "run": { "serviceId": "signin", "region": "asia-northeast1" }
+        }
+      ]
+    }
+  ]
 }

@@ -4,3 +4,6 @@ obj/
 .vs/
 # Firebase's local cache (the CLI writes it beside firebase.json)
 .firebase/
+
+# The sites of one environment, written by the hosting step (cloud/deploy/steps/hosting.sh)
+.firebaserc
