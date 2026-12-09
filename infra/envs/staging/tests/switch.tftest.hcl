@@ -53,3 +53,65 @@ run "the_off_switch_covers_every_site" {
     error_message = "The sign-in host's name is not on the sign-in host's site."
   }
 }
+
+# The module with the switch on: the database as #434 B10 declares it. Each line here is a rule
+# that a later change could drop without any plan complaining.
+run "the_database_is_as_declared" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id = "example"
+    identity   = true
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.main[0].database_version == "POSTGRES_18"
+      && google_sql_database_instance.main[0].settings[0].edition == "ENTERPRISE"
+      && google_sql_database_instance.main[0].settings[0].tier == "db-f1-micro"
+    )
+    error_message = "The database is not PostgreSQL 18 on the smallest size, with its edition written out."
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.main[0].root_password == null
+      && google_sql_database_instance.main[0].root_password_wo == null
+    )
+    error_message = "The database's built-in user is given a password."
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.main[0].settings[0].connector_enforcement == "REQUIRED"
+      && google_sql_database_instance.main[0].settings[0].ip_configuration[0].ssl_mode == "ENCRYPTED_ONLY"
+      && length(google_sql_database_instance.main[0].settings[0].ip_configuration[0].authorized_networks) == 0
+    )
+    error_message = "The database accepts a connection that does not come through Google's proxy."
+  }
+
+  assert {
+    condition = {
+      for flag in google_sql_database_instance.main[0].settings[0].database_flags : flag.name => flag.value
+      } == {
+      "cloudsql.iam_authentication"       = "on"
+      "log_parameter_max_length"          = "0"
+      "log_parameter_max_length_on_error" = "0"
+    }
+    error_message = "The database's flags are not: sign-in by service account on, statement parameters never logged."
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.main[0].deletion_protection
+      && google_sql_database_instance.main[0].settings[0].deletion_protection_enabled
+      && google_sql_database_instance.main[0].settings[0].backup_configuration[0].enabled
+      && google_sql_database_instance.main[0].settings[0].backup_configuration[0].point_in_time_recovery_enabled
+    )
+    error_message = "The database can be deleted, or has no backups with point-in-time recovery."
+  }
+}

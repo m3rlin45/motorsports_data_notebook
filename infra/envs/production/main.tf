@@ -80,3 +80,7 @@ output "services" {
 output "sites" {
   value = module.platform.sites
 }
+
+output "database" {
+  value = module.platform.database
+}
