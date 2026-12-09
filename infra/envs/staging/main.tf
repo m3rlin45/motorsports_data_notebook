@@ -61,10 +61,6 @@ module "platform" {
     { name = "auth.staging.inferno.racing" },
   ]
 
-  # Lowered to test the off switch over both sites (#434, slice 1; infra/README.md, "Spend
-  # limits"). To be taken out again once the test is done.
-  hosting_off_switch_bytes_per_day = 20000000
-
   # Production's Cloud Run service agent and its pipeline, which take the image staging ran from
   # this repository (#449 A2). Production builds nothing.
   image_readers = [
@@ -92,4 +88,8 @@ output "services" {
 
 output "sites" {
   value = module.platform.sites
+}
+
+output "database" {
+  value = module.platform.database
 }

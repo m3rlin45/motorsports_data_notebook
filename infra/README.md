@@ -45,6 +45,27 @@ environment's plan (absent, not declared and disabled), and its run takes no ste
 Turning production's switch on is the owner's word, when the whole of #434 works in staging
 (#434, slice 9): `identity = true` and `sign_in_domains`, merged and released.
 
+## The database
+
+One Cloud SQL for PostgreSQL 18 instance in an environment that has #434 (`modules/platform/database.tf`,
+behind the switch; #434 B10): the instance `main`, and in it the one database, `inferno`.
+
+- **Staging's is the smallest size** (#433, ruling 60): shared-core, about 25 connections, outside
+  Cloud SQL's SLA, about ¥2,000 a month with its 10 GB disk. Production's size is ruled when
+  production is switched on.
+- **No password exists.** The built-in `postgres` user is given none and cannot sign in; a login is
+  a service account signing in with its own token.
+- **Nothing connects to the instance's address directly.** It has a public address with no
+  network authorized, and a connection must come through Google's proxy
+  (`connector_enforcement`), which is what Cloud Run's own Cloud SQL socket is (owner, 2026-12-09,
+  in place of a private address on a network of our own, which the plan's "TLS set explicitly"
+  would have needed). The encryption is the proxy's; who may use the proxy is an access rule of
+  the project.
+- **Statement parameters are never logged**, by two flags of the instance, so that no token's
+  hash reaches a log (#443 K10.1).
+- Backups nightly with point-in-time recovery, seven of each kept. It cannot be deleted by a plan
+  or through the API until both protections are taken off, knowingly.
+
 ## Where things are
 
 ```
