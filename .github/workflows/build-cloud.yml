@@ -15,6 +15,22 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The roles script and the migration runner are tested on a real PostgreSQL of the version the
+    # environments run (cloud/Tests/TestCluster.cs). It holds nothing and trusts every connection.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      INFERNO_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Database=postgres
     steps:
       - uses: actions/checkout@v4
 
@@ -63,6 +79,17 @@ jobs:
             echo "$service answers"
           done
 
+      # The database's two steps are in the image too. With no database named, each says so and
+      # fails: it is never "nothing to do".
+      - name: Start each of the database's steps, which refuses to run without a database
+        run: |
+          for step in guard migrate; do
+            if docker run --rm inferno-cloud schema/InfernoCloud.Schema.dll "$step" > "$step.log" 2>&1; then
+              echo "$step passed with no database"; exit 1
+            fi
+            grep --fixed-strings 'No database: DATABASE_INSTANCE is not set.' "$step.log"
+          done
+
       - name: Start the image with no command, which is the web server
         run: |
           docker run --detach --name default --publish 8080:8080 --env PORT=8080 inferno-cloud
@@ -106,7 +133,7 @@ jobs:
           done
 
       - name: Check the shell scripts
-        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh
+        run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
 
       - name: Test the frame's vouch step
         run: infra/bootstrap/frame_test.sh

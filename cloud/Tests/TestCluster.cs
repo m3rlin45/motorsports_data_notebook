@@ -1,0 +1,120 @@
+using InfernoCloud.Data;
+using InfernoCloud.Schema;
+using Npgsql;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>
+/// The tests that need a real PostgreSQL run one after another: roles belong to the whole server,
+/// not to a database, so two tests cannot each have their own.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class DatabaseCollection : ICollectionFixture<TestCluster>
+{
+    public const string Name = "database";
+}
+
+/// <summary>
+/// A PostgreSQL 18 server the tests may do anything to, found by <see cref="Variable"/>
+/// (<c>just cloud-test</c> starts one; CI has a container), dressed as Cloud SQL dresses an
+/// instance: an admin role that can make roles and is not a superuser, and logins that something
+/// else made (on Cloud SQL, its API through OpenTofu).
+/// </summary>
+public sealed class TestCluster
+{
+    /// <summary>The variable that holds a superuser's connection string to the test server.</summary>
+    public const string Variable = "INFERNO_TEST_POSTGRES";
+
+    /// <summary>The stand-in for Cloud SQL's <c>cloudsqlsuperuser</c>: it can make roles, and is no superuser.</summary>
+    public const string Admin = "cloud_admin";
+
+    public const string Database = "inferno_test";
+
+    /// <summary>The logins, named as Cloud SQL names a service account's.</summary>
+    public static readonly Logins Logins = new(
+        Setup: "setup@example.iam",
+        Migrator: "migrator@example.iam",
+        Server: "server@example.iam",
+        SignIn: "signin@example.iam"
+    );
+
+    private readonly NpgsqlConnectionStringBuilder superuser;
+
+    public TestCluster()
+    {
+        var text =
+            Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } given
+                ? given
+                : throw new InvalidOperationException(
+                    $"{Variable} is not set: these tests need a PostgreSQL 18 they may do anything to. "
+                        + "`just cloud-test` starts one and sets it."
+                );
+        superuser = new NpgsqlConnectionStringBuilder(text) { Pooling = false };
+    }
+
+    /// <summary>
+    /// The server as a new Cloud SQL instance is before the first run: the admin role, the
+    /// logins, an empty database that the admin role owns, and nothing of ours.
+    /// </summary>
+    public async Task ResetAsync(CancellationToken cancel)
+    {
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        await using (var drop = server.CreateCommand($"drop database if exists {Database} with (force)"))
+        {
+            await drop.ExecuteNonQueryAsync(cancel);
+        }
+
+        var statements = new List<string>();
+        // Members first, then what they were members of.
+        statements.AddRange(Logins.All.Select(login => $"drop role if exists \"{login}\""));
+        statements.Add($"drop role if exists {Roles.Migrator}");
+        statements.Add($"drop role if exists {Admin}");
+        statements.Add($"create role {Admin} nologin createrole createdb");
+        statements.AddRange(Logins.All.Select(login => $"create role \"{login}\" login"));
+        // The admin role can manage the logins something else made. It cannot be given that over
+        // the setup login, which is its own member: PostgreSQL refuses the loop.
+        statements.AddRange(
+            Logins.Others.Select(login => $"grant \"{login}\" to {Admin} with admin true, inherit false, set false")
+        );
+        statements.Add($"grant {Admin} to \"{Logins.Setup}\" with inherit false, set true");
+        foreach (var statement in statements)
+        {
+            await using var command = server.CreateCommand(statement);
+            await command.ExecuteNonQueryAsync(cancel);
+        }
+
+        await using var create = server.CreateCommand($"create database {Database} owner {Admin}");
+        await create.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <summary>A pool of one connection to the test database, signed in as <paramref name="login"/>.</summary>
+    public NpgsqlDataSource As(string login, TimeSpan? commandTimeout = null, bool errorDetail = false) =>
+        InfernoCloud.Data.Database.Open(
+            new DatabaseSettings(superuser.Host!, Database, login, superuser.Port),
+            poolSize: 1,
+            commandTimeout: commandTimeout,
+            errorDetail: errorDetail
+        );
+
+    /// <summary>The test database as the server's superuser: to look, and to change things by hand.</summary>
+    public NpgsqlDataSource AsSuperuser() =>
+        NpgsqlDataSource.Create(
+            new NpgsqlConnectionStringBuilder(superuser.ConnectionString) { Database = Database }.ConnectionString
+        );
+}
+
+/// <summary>Short forms for the tests' own statements.</summary>
+internal static class Sql
+{
+    public static async Task<T> ScalarAsync<T>(this NpgsqlDataSource database, string query, CancellationToken cancel)
+    {
+        await using var command = database.CreateCommand(query);
+        return (T)(await command.ExecuteScalarAsync(cancel))!;
+    }
+
+    public static async Task RunAsync(this NpgsqlDataSource database, string statement, CancellationToken cancel)
+    {
+        await using var command = database.CreateCommand(statement);
+        await command.ExecuteNonQueryAsync(cancel);
+    }
+}

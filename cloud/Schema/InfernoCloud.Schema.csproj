@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The two steps a run takes on the database before it deploys (#434 B10; #433, ruling 73):
+       `guard`, which sets the roles, and `migrate`, which applies the numbered files. One program
+       with two commands, each run as a Cloud Run job under a login of its own. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>InfernoCloud.Schema</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Data\InfernoCloud.Data.csproj" />
+  </ItemGroup>
+
+  <!-- The migration files travel inside the program, each under its own file name. -->
+  <ItemGroup>
+    <EmbeddedResource Include="migrations\*.sql" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="InfernoCloud.Tests" />
+  </ItemGroup>
+
+</Project>

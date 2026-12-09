@@ -1,0 +1,230 @@
+using InfernoCloud.Schema;
+using Npgsql;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>
+/// The <c>migrate</c> step on a real PostgreSQL 18 (#434 B10; #443 K10.5): the numbered files in
+/// one transaction, all of a release or none.
+/// </summary>
+[Collection(DatabaseCollection.Name)]
+public sealed class MigratorTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static readonly MigrationFile First = new(1, "first", "create table operator.first (id integer primary key);");
+
+    private static readonly MigrationFile Second = new(
+        2,
+        "second",
+        "create table operator.second (id integer primary key);\nalter table operator.first add column name text;"
+    );
+
+    /// <summary>A new instance after its first <c>guard</c>.</summary>
+    private async Task SetUp()
+    {
+        await cluster.ResetAsync(Cancel);
+        await using var setup = cluster.As(TestCluster.Logins.Setup);
+        Assert.True(await Guard.RunAsync(setup, TestCluster.Logins, TestCluster.Admin, _ => { }, Cancel));
+    }
+
+    private async Task<IReadOnlyList<string>> Migrate(params MigrationFile[] files)
+    {
+        var said = new List<string>();
+        await using var migrator = cluster.As(TestCluster.Logins.Migrator, TimeSpan.Zero, errorDetail: true);
+        await Migrator.RunAsync(migrator, files, said.Add, Cancel);
+        return said;
+    }
+
+    private async Task<string> Tables()
+    {
+        await using var look = cluster.AsSuperuser();
+        return await look.ScalarAsync<string>(
+            """
+            select coalesce(string_agg(tablename || ':' || tableowner, ',' order by tablename), '')
+            from pg_tables where schemaname = 'operator'
+            """,
+            Cancel
+        );
+    }
+
+    [Fact]
+    public async Task WithNoFileItMakesTheVersionTableAndNothingElse()
+    {
+        await SetUp();
+
+        var lines = await Migrate();
+
+        Assert.Equal(["The database is at version 0, as the files are. Nothing changed."], lines);
+        Assert.Equal("schema_version:migrator", await Tables());
+    }
+
+    [Fact]
+    public async Task FilesAreAppliedInOrderOnceAndRecordedWithTheirHashes()
+    {
+        await SetUp();
+
+        var lines = await Migrate(First, Second);
+
+        Assert.Equal(["Applying 0001_first.", "Applying 0002_second.", "The database is at version 2."], lines);
+        Assert.Equal("first:migrator,schema_version:migrator,second:migrator", await Tables());
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            $"1 first {First.Hash},2 second {Second.Hash}",
+            await look.ScalarAsync<string>(
+                "select string_agg(concat_ws(' ', version, name, hash), ',' order by version) from operator.schema_version",
+                Cancel
+            )
+        );
+
+        Assert.Equal(["The database is at version 2, as the files are. Nothing changed."], await Migrate(First, Second));
+    }
+
+    [Fact]
+    public async Task AFileThatFailsLeavesNothingOfTheRelease()
+    {
+        await SetUp();
+        await Migrate(First);
+        var broken = new MigrationFile(3, "broken", "create table operator.third (id integer); select 1 / 0;");
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(First, Second, broken));
+
+        // The run's log names the file and the database's own reason.
+        Assert.StartsWith("File 0003_broken failed (22012 division by zero", failure.Message);
+        Assert.Equal("first:migrator,schema_version:migrator", await Tables());
+    }
+
+    [Theory]
+    [InlineData("create table operator.kept (id integer); commit;")]
+    [InlineData("create table operator.kept (id integer); rollback;")]
+    [InlineData("create table operator.kept (id integer); savepoint mine;")]
+    [InlineData("create table operator.kept (id integer); end; create table operator.after (id integer);")]
+    public async Task AFileCannotEndTheTransaction(string text)
+    {
+        await SetUp();
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(new MigrationFile(1, "ends", text)));
+
+        Assert.StartsWith("File 0001_ends failed (0A000 EXECUTE of transaction commands is not implemented", failure.Message);
+        Assert.Equal("", await Tables());
+    }
+
+    [Theory]
+    [InlineData("set local role none;", "role")]
+    [InlineData("set local search_path = operator;", "search path")]
+    [InlineData("set local lock_timeout = 0;", "lock timeout")]
+    public async Task AFileMustLeaveTheRoleTheTimeoutAndTheSearchPathAsItFoundThem(string text, string what)
+    {
+        await SetUp();
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() =>
+            Migrate(new MigrationFile(1, "wanders", text))
+        );
+
+        Assert.Contains("0001_wanders left the transaction as", failure.Message);
+        Assert.Contains(what, failure.Message);
+        Assert.Equal("", await Tables());
+    }
+
+    [Fact]
+    public async Task AFileRunsWithNoSearchPath_SoEveryNameSaysItsSchema()
+    {
+        await SetUp();
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() =>
+            Migrate(new MigrationFile(1, "unqualified", "create table somewhere (id integer);"))
+        );
+
+        Assert.StartsWith("File 0001_unqualified failed (3F000 no schema has been selected to create in", failure.Message);
+    }
+
+    [Fact]
+    public async Task AnAppliedFileThatWasEditedOrRenamedStopsTheRun()
+    {
+        await SetUp();
+        await Migrate(First);
+
+        var edited = await Assert.ThrowsAsync<MigrationException>(() =>
+            Migrate(First with { Text = First.Text + " -- tidied" }, Second)
+        );
+        var renamed = await Assert.ThrowsAsync<MigrationException>(() => Migrate(First with { Name = "start" }, Second));
+
+        Assert.Contains("a released file is never edited or renamed", edited.Message);
+        Assert.Contains("a released file is never edited or renamed", renamed.Message);
+        Assert.Equal("first:migrator,schema_version:migrator", await Tables());
+    }
+
+    [Fact]
+    public async Task ADatabaseAheadOfTheFilesStopsTheRun()
+    {
+        await SetUp();
+        await Migrate(First, Second);
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(First));
+
+        Assert.Contains("The database is ahead of the files: it has applied 0002_second", failure.Message);
+    }
+
+    [Fact]
+    public async Task FilesWithAGapInTheirNumbersStopTheRunBeforeItConnects()
+    {
+        await SetUp();
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(First, Second with { Version = 3 }));
+
+        Assert.Contains("not numbered 1, 2, 3 with no gap", failure.Message);
+        Assert.Equal("", await Tables());
+    }
+
+    /// <summary>The deploy's lock is the version table, which no other login can take or read.</summary>
+    [Fact]
+    public async Task OnlyTheMigratorsRoleReachesTheVersionTable()
+    {
+        await SetUp();
+        await Migrate(First);
+        await using var server = cluster.As(TestCluster.Logins.Server);
+
+        foreach (var statement in new[] { "select * from operator.schema_version", "lock table operator.schema_version" })
+        {
+            // A lock is taken inside a transaction, as the runner takes it.
+            await using var connection = await server.OpenConnectionAsync(Cancel);
+            await using var transaction = await connection.BeginTransactionAsync(Cancel);
+            await using var command = new NpgsqlCommand(statement, connection);
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Cancel));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+    }
+
+    [Fact]
+    public async Task TheFilesThisProgramShipsApplyToANewInstance()
+    {
+        await SetUp();
+        var shipped = MigrationFile.Shipped();
+
+        var lines = await Migrate([.. shipped]);
+
+        Assert.EndsWith(
+            shipped.Count == 0 ? "Nothing changed." : $"The database is at version {shipped.Count}.",
+            lines[^1]
+        );
+    }
+
+    [Theory]
+    [InlineData("0001_account.sql", 1, "account")]
+    [InlineData("0042_team_people_and_access.sql", 42, "team_people_and_access")]
+    public void AFileIsNamedByItsNumberAndWhatItAdds(string fileName, int version, string name)
+    {
+        var file = MigrationFile.Parse(fileName, "select 1;");
+
+        Assert.Equal((version, name), (file.Version, file.Name));
+    }
+
+    [Theory]
+    [InlineData("1_account.sql")]
+    [InlineData("0001-account.sql")]
+    [InlineData("0001_Account.sql")]
+    [InlineData("0001_account.sql.orig")]
+    [InlineData("account.sql")]
+    public void AnyOtherNameIsRefused(string fileName) =>
+        Assert.Throws<FormatException>(() => MigrationFile.Parse(fileName, "select 1;"));
+}
