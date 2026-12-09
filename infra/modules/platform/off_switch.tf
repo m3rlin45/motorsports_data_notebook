@@ -1,8 +1,11 @@
 # The Hosting off switch (#449 A5; #435 C5; #442).
 #
 # Transfer through Hosting is billed by the byte and cannot be spend-capped. An alert on the bytes
-# Hosting has sent starts a workflow that disables the site, so that a flood on the page is an
-# outage and not a bill. The site stays off until the operator turns it back on.
+# Hosting has sent starts a workflow that disables the sites, so that a flood on a page is an
+# outage and not a bill. They stay off until the operator turns them back on.
+#
+# One switch for the project (#434 B10): the alert sums every site's bytes and names none, so the
+# workflow disables every site there is, whichever one was flooded.
 #
 #   alert  ->  notification channel  ->  topic  ->  Eventarc trigger  ->  workflow  ->  Hosting
 
@@ -58,7 +61,7 @@ resource "time_sleep" "off_switch_identities_settle" {
 resource "google_service_account" "hosting_off" {
   project      = var.project_id
   account_id   = "hosting-off-switch"
-  display_name = "The Hosting off switch (can disable the site)"
+  display_name = "The Hosting off switch (can disable the sites)"
 }
 
 resource "google_project_iam_custom_role" "hosting_off" {
@@ -79,12 +82,12 @@ resource "google_workflows_workflow" "hosting_off" {
   project         = var.project_id
   region          = var.region
   name            = "hosting-off-switch"
-  description     = "Disables the Hosting site when the traffic alert fires (#449 A5)."
+  description     = "Disables every Hosting site when the traffic alert fires (#449 A5)."
   service_account = google_service_account.hosting_off.id
   source_contents = replace(
     file("${path.module}/hosting_off.workflow.yaml"),
-    "SITE_ID",
-    google_firebase_hosting_site.site.site_id,
+    "SITE_IDS",
+    jsonencode(values(local.sites)),
   )
 
   deletion_protection = false
@@ -169,7 +172,7 @@ resource "google_monitoring_alert_policy" "hosting_bytes" {
   combiner     = "OR"
 
   conditions {
-    display_name = "Bytes sent by Hosting over the last day, every name of the site together"
+    display_name = "Bytes sent by Hosting over the last day, every name of every site together"
 
     condition_threshold {
       filter          = "resource.type = \"firebase_domain\" AND metric.type = \"firebasehosting.googleapis.com/network/sent_bytes_count\""
@@ -193,7 +196,7 @@ resource "google_monitoring_alert_policy" "hosting_bytes" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "Firebase Hosting sent more than the day's limit. The off switch has disabled the site. Turn it back on with `infra/bootstrap/hosting_on.sh` once the cause is known (infra/README.md)."
+    content   = "Firebase Hosting sent more than the day's limit. The off switch has disabled every site of the project. Turn them back on with `infra/bootstrap/hosting_on.sh` once the cause is known (infra/README.md)."
   }
 
   depends_on = [google_project_service.off_switch_api]

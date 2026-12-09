@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What every service of the image shares: how it starts, and what the pipeline asks of it. -->
+  <PropertyGroup>
+    <RootNamespace>InfernoCloud.Service</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

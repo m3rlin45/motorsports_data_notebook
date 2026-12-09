@@ -52,6 +52,15 @@ module "platform" {
     { name = "staging.inferno.racing" },
   ]
 
+  # Everything #434 adds is built here first (#433, ruling 57).
+  identity = true
+
+  # Staging's sign-in host (#433, ruling 61), and its relying-party ID. Not under production's
+  # auth.inferno.racing: a name there would be inside production's relying-party ID.
+  sign_in_domains = [
+    { name = "auth.staging.inferno.racing" },
+  ]
+
   # Production's Cloud Run service agent and its pipeline, which take the image staging ran from
   # this repository (#449 A2). Production builds nothing.
   image_readers = [
@@ -70,4 +79,13 @@ output "image_repository" {
 
 output "hosting_url" {
   value = module.platform.hosting_url
+}
+
+# Read by the run's steps (cloud/deploy/steps/infra.sh).
+output "services" {
+  value = module.platform.services
+}
+
+output "sites" {
+  value = module.platform.sites
 }

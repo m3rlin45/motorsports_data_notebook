@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs the deploy's steps and its issue script against stand-ins for gcloud, curl and gh, for the
 # behaviours a healthy pipeline never shows (#449, "Done when"): a revision that fails its check
-# gets no traffic and no release tag, and a second failure is a comment on the issue that is open.
+# gets no traffic and no release tag, and a second failure is a comment on the issue that is open;
+# and for what a run does in an environment that has several services and sites, or is held back
+# from some (#434 B10).
 # Stand-ins prove what the scripts ask for, not that Google Cloud or GitHub then does it.
 #
 #   cloud/deploy/tests/deploy_test.sh
@@ -41,23 +43,62 @@ expect_not() {
   fi
 }
 
-# The steps, with /workspace (which a build has and this machine has not) moved under $work.
-mkdir -p "$work/src/cloud/deploy" "$work/bin"
+# The steps, with /workspace (which a build has and this machine has not) moved under $work, and
+# of the commit's other files those the hosting step reads.
+mkdir -p "$work/src/cloud/deploy" "$work/src/infra/envs/staging" "$work/bin"
 cp -R "$ROOT/cloud/deploy/steps" "$work/src/cloud/deploy/steps"
+cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$work/src/cloud/"
 sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/lib.sh"
 
-# Stand-ins. Each call is written to $work/calls; curl answers /version with $SERVING.
+# Stand-ins. Each call is written to $work/calls. curl answers /version with $SERVING, or with
+# $STALE at an address that contains $STALE_AT; a site's latest release is "disabled" for the site
+# $DISABLED; a site's page is the commit's own. gcloud answers "describe" with a candidate revision.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
+if [[ "$1 $2 $3" == "run services describe" ]]; then
+  printf 'candidate\t%s-00007\thttps://candidate.%s.example\thttps://%s.example\n' "$4" "$4" "$4"
+fi
 STUB
 cat > "$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 url="${*: -1}"
 case "$url" in
-  */version) printf '{"commit":"%s"}' "$SERVING" ;;
+  */version)
+    if [[ -n "${STALE_AT:-}" && "$url" == *"$STALE_AT"* ]]; then
+      printf '{"commit":"%s"}' "$STALE"
+    else
+      printf '{"commit":"%s"}' "$SERVING"
+    fi
+    ;;
   */health) [[ "$*" == *--write-out* ]] || printf '{"status":"ok"}' ;;
+  */token) printf '{"access_token":"stand-in"}' ;;
+  */releases\?pageSize=1)
+    echo "curl $url" >> "$CALLS"
+    if [[ "$url" == */sites/"${DISABLED:-}"/releases* ]]; then
+      printf '{"releases":[{"type":"SITE_DISABLE"}]}'
+    else
+      printf '{"releases":[{"type":"DEPLOY"}]}'
+    fi
+    ;;
+  https://inferno-racing-*-auth.web.app/) cat cloud/signin_web/index.html ;;
+  https://inferno-racing-*.web.app/) cat cloud/web/index.html ;;
 esac
+STUB
+# OpenTofu: the call, and of its outputs the two the steps read.
+cat > "$work/bin/tofu" <<'STUB'
+#!/usr/bin/env bash
+echo "tofu $*" >> "$CALLS"
+case "$*" in
+  "output -raw services") echo -n "server signin" ;;
+  "output -raw sites") echo -n "server=site-a signin=site-b" ;;
+esac
+STUB
+# The Firebase CLI: the call, and the sites it would find each target to mean.
+cat > "$work/bin/npx" <<'STUB'
+#!/usr/bin/env bash
+echo "npx $*" >> "$CALLS"
+echo "firebaserc $(tr -d ' \n' < .firebaserc)" >> "$CALLS"
 STUB
 # Time passes a minute at each look and no wait is real, so that a check which cannot pass ends.
 cat > "$work/bin/date" <<'STUB'
@@ -78,42 +119,109 @@ STUB
 chmod +x "$work/bin/"*
 export CALLS="$work/calls" CLOCK="$work/clock"
 
-# step NAME: runs a step of a staging run for COMMIT_A, as the pipeline would.
+# step NAME: runs a step of a run for COMMIT_A in $ENVIRONMENT, as the pipeline would.
 step() {
-  (cd "$work/src" && PATH="$work/bin:$PATH" ENVIRONMENT=staging COMMIT="$COMMIT_A" \
+  (cd "$work/src" && PATH="$work/bin:$PATH" COMMIT="$COMMIT_A" \
     bash "cloud/deploy/steps/$1.sh") > "$work/out" 2>&1
 }
 called() { grep --quiet --fixed-strings -- "$1" "$CALLS" 2>/dev/null; }
+said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
+
+# fresh ENVIRONMENT: a run that has come as far as the deploy step would leave it. What the
+# environment has is what the infra step would have written from OpenTofu's outputs: staging has
+# the sign-in service and its site, production is held back from both (infra/envs/*/tests/).
 fresh() {
-  rm -rf "$work/workspace" "$CALLS" "$CLOCK"
+  rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
-  echo "server-00007 https://candidate.example https://service.example" > "$work/workspace/run/revision"
+  export ENVIRONMENT="$1"
+  unset STALE_AT STALE DISABLED
+  case "$1" in
+    staging)
+      echo -n "server signin" > "$work/workspace/run/services"
+      echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
+      echo "signin-00007 https://candidate.signin.example https://signin.example" > "$work/workspace/run/revision.signin"
+      ;;
+    production)
+      echo -n "server" > "$work/workspace/run/services"
+      echo -n "server=inferno-racing-prod" > "$work/workspace/run/sites"
+      ;;
+  esac
+  echo "server-00007 https://candidate.server.example https://server.example" > "$work/workspace/run/revision.server"
+  echo "asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234" > "$work/workspace/run/image"
 }
 
 # --- A revision that fails its check ---------------------------------------------------------------
 
-fresh
+fresh staging
 export SERVING="$COMMIT_B"
-expect_not "check fails when the new revision answers another commit" step check
+expect_not "check fails when the new revisions answer another commit" step check
 expect_not "  and it asks Google Cloud for nothing: the traffic is where it was" called "gcloud"
 
-fresh
+fresh staging
+export SERVING="$COMMIT_A" STALE_AT="candidate.signin" STALE="$COMMIT_B"
+expect_not "check fails when one service of two answers another commit" step check
+expect "  having passed the other" said "https://candidate.server.example/health answers"
+expect_not "  and it asks Google Cloud for nothing: no service's traffic has moved" called "gcloud"
+
+fresh staging
 export SERVING="$COMMIT_A"
-expect "check passes when the new revision answers this commit" step check
+expect "check passes when every new revision answers this commit" step check
+expect "  the web server's" said "https://candidate.server.example/version answers $COMMIT_A"
+expect "  and the sign-in service's" said "https://candidate.signin.example/version answers $COMMIT_A"
 expect_not "  and still moves no traffic itself" called "update-traffic"
+
+# --- What the environment has ---------------------------------------------------------------------
+
+fresh staging
+rm "$work/workspace/run/services" "$work/workspace/run/sites"
+expect "infra applies the environment's infrastructure" step infra
+expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
+expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
+expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
+
+# --- One image, a command for each service ----------------------------------------------------------
+
+readonly IMAGE_REF="asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234"
+
+fresh staging
+expect "deploy runs in staging" step deploy
+expect "  the web server, from the image, by its command, with no traffic" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate"
+expect "  the sign-in service, from the same image, by its own command" called "run deploy signin --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate"
+expect "  and leaves each revision where the later steps read it" grep --quiet "^signin-00007 https://candidate.signin.example https://signin.example$" "$work/workspace/run/revision.signin"
+
+fresh production
+expect "deploy runs in production, which is held back" step deploy
+expect "  the web server" called "run deploy server --project=inferno-racing-prod"
+expect_not "  and asks nothing of a sign-in service" called "signin"
+
+fresh staging
+echo -n "server other" > "$work/workspace/run/services"
+expect_not "deploy fails on a service the image has no command for" step deploy
+expect_not "  without deploying it" called "run deploy other"
+
+fresh staging
+rm "$work/workspace/run/services"
+expect_not "a step fails when the infra step left no list of services" step deploy
+expect_not "  and asks Google Cloud for nothing" called "gcloud"
 
 # --- Traffic, and the tag production looks for -----------------------------------------------------
 
-fresh
-expect "traffic moves all of it to the checked revision" step traffic
-expect "  by name" called "update-traffic server --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=server-00007=100"
+fresh staging
+expect "traffic moves all of it to the checked revisions" step traffic
+expect "  the web server's, by name" called "update-traffic server --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=server-00007=100"
+expect "  and the sign-in service's" called "update-traffic signin --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=signin-00007=100"
 expect_not "  and does not mark the image: a later step can still fail" called "tags add"
 
-fresh
+fresh production
+expect "traffic runs in production" step traffic
+expect "  for the web server" called "update-traffic server --project=inferno-racing-prod"
+expect_not "  and for nothing else" called "signin"
+
+fresh staging
 expect "mark tags the image as the one staging ran" step mark
 expect "  with staging-<commit>" called "tags add --quiet asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server:$COMMIT_A asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server:staging-$COMMIT_A"
 
-fresh
+fresh staging
 echo "$COMMIT_B is serving" > "$work/workspace/run/superseded"
 expect "a superseded run's mark passes" step mark
 expect_not "  and tags nothing" called "gcloud"
@@ -122,6 +230,35 @@ expect_not "  and tags nothing" called "gcloud"
 last_step="$(grep '^  - id: ' "$ROOT/cloud/deploy/staging.yaml" | tail -1)"
 expect "mark is the last step of staging's run" test "$last_step" = "  - id: mark"
 expect_not "production's run marks nothing" grep --quiet "mark.sh" "$ROOT/cloud/deploy/production.yaml"
+
+# --- The Hosting sites ------------------------------------------------------------------------------
+
+fresh staging
+expect "hosting runs in staging" step hosting
+expect "  releasing both sites in one release" called "deploy --only hosting:server,hosting:signin --project inferno-racing-staging --non-interactive"
+expect "  each target meaning staging's site" called 'firebaserc {"targets":{"inferno-racing-staging":{"hosting":{"server":["inferno-racing-staging"],"signin":["inferno-racing-staging-auth"]}}}}'
+expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
+expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Inferno Racing sign-in</title>)"
+
+fresh production
+expect "hosting runs in production, which is held back" step hosting
+expect "  releasing the main site alone" called "deploy --only hosting:server --project inferno-racing-prod --non-interactive"
+expect "  the one target meaning production's site" called 'firebaserc {"targets":{"inferno-racing-prod":{"hosting":{"server":["inferno-racing-prod"]}}}}'
+expect_not "  and asks nothing of a sign-in host" called "auth"
+
+fresh staging
+export DISABLED="inferno-racing-staging-auth"
+expect_not "hosting fails while the off switch has one site disabled" step hosting
+expect "  saying which" said "the off switch has disabled inferno-racing-staging-auth"
+expect_not "  and releases no site: a deploy does not turn one back on" called "npx"
+
+fresh staging
+export STALE_AT="inferno-racing-staging-auth.web.app" STALE="$COMMIT_B"
+expect_not "hosting fails when one site does not reach this commit's service" step hosting
+
+# Every entry of firebase.json is a target the steps know a service for, with a page of its own.
+targets="$(node --print 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hosting.map((entry) => entry.target + "=" + entry.rewrites[0].run.serviceId + ":" + entry.public).join(" ")' "$ROOT/cloud/firebase.json")"
+expect "firebase.json's targets are the services, each in front of its own" test "$targets" = "server=server:web signin=signin:signin_web"
 
 # --- The issue that says an environment is broken ---------------------------------------------------
 
