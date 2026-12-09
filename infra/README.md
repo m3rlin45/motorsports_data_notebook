@@ -1,7 +1,8 @@
 # Cloud infrastructure and releases
 
-The cloud system's first deploy (issue #449): one service in Google Cloud, in two environments,
-released from this repository. Staging follows master; production follows releases.
+The cloud system in Google Cloud, in two environments, released from this repository (the first
+deploy is issue #449; identity, #434, is being built on it). Staging follows master; production
+follows releases.
 
 | | Staging | Production |
 |---|---|---|
@@ -9,22 +10,58 @@ released from this repository. Staging follows master; production follows releas
 | Released by | a merge to master whose workflows all pass | publishing a release |
 | Site | `staging.inferno.racing` | `inferno.racing`, `www.inferno.racing` |
 | Hosting's own address | `inferno-racing-staging.web.app` | `inferno-racing-prod.web.app` |
+| Sign-in host (#434) | `auth.staging.inferno.racing` | held back: `auth.inferno.racing`, by the switch |
+| Its site's own address | `inferno-racing-staging-auth.web.app` | `inferno-racing-prod-auth.web.app` |
 
 Everything runs in Tokyo (`asia-northeast1`).
+
+## Services, sites and production's switch
+
+**One image holds every service** (#434 B10). Each service is a program in a folder of its own
+(`cloud/Server/`, `cloud/SignIn/`), and a container of the image is the service its command names
+(`command_of` in `cloud/deploy/steps/lib.sh`). The image is still built once per commit, marked
+once and taken by production as staging ran it. Services are told apart by their Cloud Run
+service, their service account and, later, their database login.
+
+| Service | Is | Hosting site in front of it | Pages |
+|---|---|---|---|
+| `server` | the web server | the project's default site | `cloud/web/` |
+| `signin` | the sign-in service (so far the pipeline's two routes) | `<project>-auth` | `cloud/signin_web/` |
+
+**Production is held back from #434 by one switch** (#433, ruling 57): `identity` in
+`infra/envs/production/main.tf`, off. Staging has it on. Off, nothing #434 adds is in the
+environment's plan (absent, not declared and disabled), and its run takes no step for it:
+
+- OpenTofu's outputs `services` and `sites` list what the environment has; the `infra` step writes
+  them for the steps that follow, and that is all a step knows of the switch. A step never
+  decides by the environment's name.
+- `infra/envs/*/tests/switch.tftest.hcl` hold each side without Google Cloud (`tofu test`, with
+  the providers replaced by stand-ins): production's plan has no sign-in service or site, and
+  staging's has both.
+- **The switch does not hold the image.** Production runs staging's image at every release, so
+  every service in it has to start and answer with nothing #434 adds: no database, no second
+  site. What the switch holds is infrastructure and steps.
+
+Turning production's switch on is the owner's word, when the whole of #434 works in staging
+(#434, slice 9): `identity = true` and `sign_in_domains`, merged and released.
 
 ## Where things are
 
 ```
-cloud/                  the server, its tests, its image, the root page
+cloud/                  the services, their tests, their image, the sites' pages
+  Service/                what every service shares: how it starts, /health and /version
+  Server/, SignIn/        the web server; the sign-in service
+  web/, signin_web/       the main site's page; the sign-in host's
+  firebase.json           each site's page and its rule, by the service it is in front of
   deploy/staging.yaml     a run in staging: the steps Cloud Build takes, in order
   deploy/production.yaml  a run in production
   deploy/steps/           one script per step
   deploy/github/          what the workflows on GitHub run: the gate, asking for a run, the issue
   deploy/tests/           the steps and the issue script run against stand-ins for gcloud and gh
 infra/
-  modules/platform/       everything inside a project, in OpenTofu
-  envs/staging/           staging's settings and state
-  envs/production/        production's settings and state
+  modules/platform/       everything inside a project, in OpenTofu (sign_in.tf: what the switch holds)
+  envs/staging/           staging's settings and state; tests/: what its plan holds
+  envs/production/        production's settings and state; tests/: what its plan must not hold
   bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
                           turning a disabled site back on; the DNS records a name needs
   spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
@@ -49,12 +86,13 @@ infra/
    production), and `bootstrap/frame_test.sh` runs that check against requests it must refuse.
 3. **The pipeline runs** (`cloud/deploy/<environment>.yaml`), as the project's pipeline identity:
    - `fetch` the commit; `order`: stop, changing nothing, if a newer commit is already serving;
-   - `infra`: `tofu apply`;
+   - `infra`: `tofu apply`, then write down the services and sites the environment has;
    - `image` (staging): build the image once, tagged by its commit, and push it;
      `resolve` (production): find the image staging ran for this commit, and stop if there is none;
-   - `deploy` the revision with no traffic; `check` that its `/version` answers this commit;
-     move the `traffic`;
-   - release the page to `hosting`;
+   - `deploy` each service's revision with no traffic, from the one image, by its command;
+     `check` that each one's `/version` answers this commit; only then move the `traffic` of each.
+     One service failing its check leaves the traffic of all where it was;
+   - `hosting`: release every site in one release, and ask each for its service and its page;
    - `settled`: a second `tofu plan` must find nothing to change;
    - `mark` (staging): the image gets the tag `staging-<commit>`, which is what production
      looks for. It is last, so only a commit whose whole run passed can be released.
@@ -172,8 +210,12 @@ The zone is at DNSimple and the owner makes each change (#449 A3).
 
 - **Staging.** Add `staging.inferno.racing` to `hosting_domains` in `infra/envs/staging/main.tf`
   and merge. `infra/bootstrap/dns_records.sh staging` then lists the records Hosting asks for and
-  the state of the name. The owner adds those and no others. Then check
+  the state of the name, site by site. The owner adds those and no others. Then check
   `curl -4 https://staging.inferno.racing/version` and the same with `-6`.
+- **The sign-in host** (#434 B2; #433, ruling 61). Its names are `sign_in_domains`, on the second
+  site: `auth.staging.inferno.racing` in staging, and `auth.inferno.racing` in production once its
+  switch is on. The same script lists its records under the site `<project>-auth`. The name is the
+  environment's relying-party ID: do not change one after a credential has been enrolled under it.
 - **The apex**, once staging's name has gone through and production serves at its own address:
   the steps of #449 A3, with `inferno.racing` and `www.inferno.racing` (redirecting to the
   apex) added to `hosting_domains` in `infra/envs/production/main.tf`. The apex is a DNSimple
@@ -203,17 +245,26 @@ and been lifted by hand does not act again that month unless its amount is raise
 takes up to an hour to come back.
 
 **The Hosting off switch**, declared in OpenTofu (`modules/platform/off_switch.tf`). When Hosting
-has sent more than 10 GB in a day, an alert starts a workflow that disables the site: it serves
-nothing, and a flood on the page is an outage and not a bill. The service's own `run.app` address
-is not affected. The site stays off until the operator turns it back on, once the cause is known:
+has sent more than 10 GB in a day, an alert starts a workflow that disables the sites: they serve
+nothing, and a flood on a page is an outage and not a bill. The services' own `run.app` addresses
+are not affected. The sites stay off until the operator turns them back on, once the cause is known:
 
 ```bash
 infra/bootstrap/hosting_on.sh staging
 ```
 
-A deploy does not turn it back on: while the site is disabled, a run fails at its `hosting` step,
-and the issue it opens says so. To test the switch in staging, lower
-`hosting_off_switch_bytes_per_day` for staging, merge, send that much, and turn the site back on.
+**One switch for every site of a project** (#434 B10). The alert sums the bytes of every site and
+names none, so the workflow disables them all, whichever was flooded: a flood on the sign-in host
+takes the main site down with it. The workflow tries every site and fails afterwards if one could
+not be disabled. `hosting_on.sh` turns back on each site that is disabled.
+
+A deploy does not turn them back on: while any site is disabled, a run fails at its `hosting`
+step before releasing anything, and the issue it opens says so. To test the switch in staging,
+lower `hosting_off_switch_bytes_per_day` for staging, merge, send that much, and turn the sites
+back on. **The workflow for several sites has not been run yet**: the test below was of the
+one-site workflow. It is to be done again in staging before any release, since a release carries
+the new workflow to production, where it guards the one site. The same test is the first run of
+`hosting_on.sh` over several sites and of the `hosting` step's check of each.
 
 As tested in staging on 2026-12-08 (the limit lowered to 20 MB, 28 MB sent in 22 s):
 
@@ -236,8 +287,13 @@ As tested in staging on 2026-12-08 (the limit lowered to 20 MB, 28 MB sent in 22
 - **OpenTofu declares everything inside a project except what the bootstrap made**, and never
   adopts those. Every access rule in `modules/platform` is one member of one role: a rule that owns
   a whole policy would remove the pipeline's own role.
-- **OpenTofu ignores the service's image and traffic**, which the deploy steps set, so that an
-  apply does not undo a deploy or a rollback.
+- **OpenTofu ignores a service's image, command and traffic**, which the deploy steps set, so that
+  an apply does not undo a deploy or a rollback. A new service is declared with Google's sample
+  container and no command; the first run that has it deploys the image and its command together.
+- **A new service or site is three things in one commit**: its resource behind the switch with
+  its place in the module's `services` or `sites` output; its command in `command_of` and its
+  folder in `cloud/Dockerfile`; for a site, its entry in `cloud/firebase.json`, named by the
+  service. A second plan must stay clean: reuse the shapes that are there.
 - **The pipeline applies with no approval step.** A change to `infra/` is applied to staging when
   it is merged and to production when a release is published.
 - **The frame is the one part of a run that is not the commit's own.** Keep it to vouching and
@@ -248,7 +304,8 @@ As tested in staging on 2026-12-08 (the limit lowered to 20 MB, 28 MB sent in 22
 ## Checks without Google Cloud
 
 ```bash
-just cloud-test          # the server's tests
-just cloud-infra-check   # OpenTofu's formatting and validity, the shell scripts, and the tests of
-                         # the frame, the steps and the issue script
+just cloud-test          # the services' tests
+just cloud-infra-check   # OpenTofu's formatting and validity, what each environment's plan holds
+                         # (production's switch), the shell scripts, and the tests of the frame,
+                         # the steps and the issue script
 ```

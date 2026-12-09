@@ -83,7 +83,8 @@ resource "google_cloud_run_v2_service" "server" {
 
     containers {
       # Google's sample container, until the first run of the pipeline deploys an image of ours.
-      # The pipeline sets the image from then on (see ignore_changes).
+      # The pipeline sets the image from then on, and the command that makes it this service
+      # (see ignore_changes).
       image = "us-docker.pkg.dev/cloudrun/container/hello"
 
       resources {
@@ -99,11 +100,12 @@ resource "google_cloud_run_v2_service" "server" {
   }
 
   lifecycle {
-    # The deploy steps set the image and the traffic (and gcloud stamps its name on what it
-    # touches); an apply must not undo a deploy or a rollback (#435 C8).
+    # The deploy steps set the image, the command it is started with and the traffic (and gcloud
+    # stamps its name on what it touches); an apply must not undo a deploy or a rollback (#435 C8).
     ignore_changes = [
       client,
       client_version,
+      template[0].containers[0].args,
       template[0].containers[0].image,
       template[0].labels,
       template[0].revision,
@@ -115,6 +117,15 @@ resource "google_cloud_run_v2_service" "server" {
 }
 
 # --- Firebase Hosting, in front of the service --------------------------------------------------
+
+locals {
+  # Every Hosting site the environment has, by the service it is in front of. The pipeline's
+  # hosting step releases each one, and the off switch disables them all together.
+  sites = merge(
+    { server = google_firebase_hosting_site.site.site_id },
+    { for site in google_firebase_hosting_site.sign_in : "signin" => site.site_id },
+  )
+}
 
 resource "google_firebase_project" "this" {
   provider = google-beta

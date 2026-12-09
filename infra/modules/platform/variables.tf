@@ -24,6 +24,34 @@ variable "hosting_domains" {
   default = []
 }
 
+variable "identity" {
+  description = <<-EOT
+    The switch that holds an environment back from what #434 adds (#433, ruling 57; #434 B10):
+    the sign-in service and its Hosting site today, the database and the steps that need it as
+    they are built. Off, none of it is in the environment's plan, and its run takes no step for
+    it. Staging has it on. Production's is turned on by the owner, once the whole of #434 works
+    in staging: production runs staging's image at every release whatever this says, so the
+    image has to start and answer with none of it.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "sign_in_domains" {
+  description = <<-EOT
+    The names Firebase Hosting serves the sign-in host's site at, beside its own web.app address
+    (#434 B2). Each is its environment's relying-party ID, so a name is not to be changed once a
+    credential has been enrolled under it. Read only with `identity` on. As with hosting_domains,
+    a name here only asks Hosting for it: the owner makes the DNS records that
+    infra/bootstrap/dns_records.sh lists.
+  EOT
+  type = list(object({
+    name            = string
+    redirect_target = optional(string)
+  }))
+  default = []
+}
+
 variable "image_readers" {
   description = <<-EOT
     IAM members that may read this environment's image repository. Staging lists production's
@@ -37,8 +65,8 @@ variable "image_readers" {
 variable "hosting_off_switch_bytes_per_day" {
   description = <<-EOT
     The Hosting off switch (#449 A5): when Hosting has sent more than this many bytes in a day,
-    the site is disabled until the operator turns it back on. 10 GB is about $1.50 of transfer.
-    Lowered in staging to test the switch.
+    over every site of the project together, every site is disabled until the operator turns
+    them back on. 10 GB is about $1.50 of transfer. Lowered in staging to test the switch.
   EOT
   type        = number
   default     = 10000000000

@@ -1,6 +1,6 @@
 name: Build Cloud Server
 
-# Builds and tests the cloud server (cloud/, issue #449) on pull requests and on master. It holds no
+# Builds and tests the cloud services (cloud/, issue #449) on pull requests and on master. It holds no
 # identity in Google Cloud and starts nothing there: a merge is released by "Deploy Cloud (staging)",
 # which waits for this workflow, among every other, to pass.
 
@@ -31,33 +31,57 @@ jobs:
         working-directory: cloud
         run: dotnet test InfernoCloud.slnx --verbosity normal
 
-  # The image Cloud Build will build for this commit, built here the same way and asked for its two
-  # routes, so that a broken Dockerfile fails a pull request and not staging's run.
+  # The image Cloud Build will build for this commit, built here the same way. Each service of it is
+  # started by its command and asked for its two routes, so that a broken Dockerfile or a command
+  # the image does not have fails a pull request and not staging's run.
   image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Build the image
-        run: docker build --build-arg COMMIT="$GITHUB_SHA" -t inferno-cloud-server cloud/
+        run: docker build --build-arg COMMIT="$GITHUB_SHA" -t inferno-cloud cloud/
 
-      - name: Ask the container for its two routes
+      - name: Start each service by its command and ask it for its two routes
         run: |
-          docker run --detach --name server --publish 8080:8080 --env PORT=8080 inferno-cloud-server
+          # The commands are the deploy step's own (cloud/deploy/steps/lib.sh, command_of).
+          export ENVIRONMENT=staging COMMIT="$GITHUB_SHA"
+          . cloud/deploy/steps/lib.sh
+          port=8080
+          for service in server signin; do
+            port=$((port + 1))
+            docker run --detach --name "$service" --publish "$port:8080" --env PORT=8080 \
+              inferno-cloud "$(command_of "$service")"
+            for _ in $(seq 1 30); do
+              if curl --silent --fail --output /dev/null "http://localhost:$port/health"; then break; fi
+              sleep 1
+            done
+            test "$(curl --silent --fail "http://localhost:$port/health")" = '{"status":"ok"}'
+            test "$(version_of "http://localhost:$port")" = "$GITHUB_SHA"
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://localhost:$port/")" = 404
+            echo "$service answers"
+          done
+
+      - name: Start the image with no command, which is the web server
+        run: |
+          docker run --detach --name default --publish 8080:8080 --env PORT=8080 inferno-cloud
           for _ in $(seq 1 30); do
             if curl --silent --fail --output /dev/null http://localhost:8080/health; then break; fi
             sleep 1
           done
-          test "$(curl --silent --fail http://localhost:8080/health)" = '{"status":"ok"}'
           test "$(curl --silent --fail http://localhost:8080/version)" = "{\"commit\":\"$GITHUB_SHA\"}"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:8080/)" = 404
 
-      - name: Show the container's log
+      - name: Show the containers' logs
         if: always()
-        run: docker logs server
+        run: |
+          for container in server signin default; do
+            echo "== $container"
+            docker logs "$container" || true
+          done
 
   # The infrastructure and the deploy scripts, checked without touching Google Cloud: OpenTofu's
-  # formatting and validity (no state is read), and the shell scripts.
+  # formatting and validity (no state is read), what each environment's plan holds with the
+  # providers replaced by stand-ins (production's switch, #434 B10), and the shell scripts.
   infra:
     runs-on: ubuntu-latest
     steps:
@@ -71,11 +95,12 @@ jobs:
       - name: Check OpenTofu formatting
         run: tofu fmt -check -recursive -diff infra/
 
-      - name: Validate each environment
+      - name: Validate each environment, and test what its plan holds
         run: |
           for environment in staging production; do
             tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly
             tofu -chdir="infra/envs/$environment" validate
+            tofu -chdir="infra/envs/$environment" test
           done
 
       - name: Check the shell scripts

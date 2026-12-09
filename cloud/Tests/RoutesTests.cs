@@ -1,18 +1,33 @@
 using System.Net;
 using System.Text.Json;
 using InfernoCloud.Server;
+using InfernoCloud.Service;
+using InfernoCloud.SignIn;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>The server's whole surface (#449 A1): two routes and nothing else.</summary>
-public sealed class RoutesTests : IClassFixture<WebApplicationFactory<Program>>
-{
-    private readonly WebApplicationFactory<Program> factory;
+/// <summary>The web server's whole surface (#449 A1): the pipeline's two routes and nothing else.</summary>
+public sealed class WebServerRoutesTests(WebApplicationFactory<WebServer> factory)
+    : PipelineRoutesTests<WebServer>(factory);
 
-    public RoutesTests(WebApplicationFactory<Program> factory) => this.factory = factory;
+/// <summary>The sign-in service's whole surface so far: the same two routes and nothing else.</summary>
+public sealed class SignInServiceRoutesTests(WebApplicationFactory<SignInService> factory)
+    : PipelineRoutesTests<SignInService>(factory);
+
+/// <summary>
+/// What a run asks of every service of the image before it gives it traffic (#449 A2; #434 B10),
+/// held here for a service that has those two routes and nothing else.
+/// </summary>
+/// <typeparam name="TService">The class that holds the service's entry point.</typeparam>
+public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicationFactory<TService>>
+    where TService : class
+{
+    private readonly WebApplicationFactory<TService> factory;
+
+    protected PipelineRoutesTests(WebApplicationFactory<TService> factory) => this.factory = factory;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -39,20 +54,15 @@ public sealed class RoutesTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Single(body.RootElement.EnumerateObject());
     }
 
-    [Fact]
-    public void TheCommitIsCompiledIn()
-    {
-        // The test build is given no commit; an image build is given one (`-p:InfernoCommit=`).
-        Assert.Equal("dev", BuildInfo.Commit);
-    }
-
     [Theory]
     [InlineData("/health")]
     [InlineData("/version")]
+    [InlineData("/no-such-path")]
     public async Task AnswersAreNotCached(string path)
     {
         using var response = await factory.CreateClient().GetAsync(path, Cancel);
 
+        // An error too: Hosting's edge has kept a 404 for hours (#449).
         Assert.True(response.Headers.CacheControl?.NoStore);
     }
 
@@ -93,5 +103,16 @@ public sealed class RoutesTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Equal(["/health", "/version"], routes);
         // Cloud Run reserves some paths that end in "z" and recommends avoiding all of them.
         Assert.DoesNotContain(routes, route => route!.EndsWith('z'));
+    }
+}
+
+/// <summary>What the image is built from, which every service of it answers.</summary>
+public sealed class BuildInfoTests
+{
+    [Fact]
+    public void TheCommitIsCompiledIn()
+    {
+        // The test build is given no commit; an image build is given one (`-p:InfernoCommit=`).
+        Assert.Equal("dev", BuildInfo.Commit);
     }
 }

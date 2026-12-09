@@ -232,11 +232,15 @@ cloud-test:
 cloud-format:
     cd cloud && dotnet format InfernoCloud.slnx
 
-# Run the server locally: http://localhost:8080/health and /version (the root page is Hosting's, in cloud/web/)
+# Run the web server locally: http://localhost:8080/health and /version (the root page is Hosting's, in cloud/web/)
 cloud-run:
     cd cloud && PORT=8080 dotnet run --project Server/InfernoCloud.Server.csproj
 
-# OpenTofu's formatting and validity for both environments (reads no state), and the deploy scripts.
+# Run the sign-in service locally: http://localhost:8081/health and /version (its pages are Hosting's, in cloud/signin_web/)
+cloud-run-signin:
+    cd cloud && PORT=8081 dotnet run --project SignIn/InfernoCloud.SignIn.csproj
+
+# OpenTofu's formatting, validity and plan tests for both environments (reads no state), and the deploy scripts.
 # Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml).
 cloud-infra-check:
     #!/usr/bin/env bash
@@ -245,6 +249,7 @@ cloud-infra-check:
     for environment in staging production; do
         tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly > /dev/null
         tofu -chdir="infra/envs/$environment" validate
+        tofu -chdir="infra/envs/$environment" test
     done
     shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh
     infra/bootstrap/frame_test.sh

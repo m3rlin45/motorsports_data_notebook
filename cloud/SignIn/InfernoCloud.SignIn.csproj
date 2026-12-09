@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The sign-in service (#434 B2): the service behind the sign-in host. -->
+  <PropertyGroup>
+    <RootNamespace>InfernoCloud.SignIn</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Service\InfernoCloud.Service.csproj" />
+  </ItemGroup>
+
+</Project>

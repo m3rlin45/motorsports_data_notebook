@@ -1,12 +1,20 @@
-# The cloud server's image (#449). Built once per commit by Cloud Build, from this folder:
+# The cloud services' image (#449; #434 B10). Built once per commit by Cloud Build, from this folder:
 #   docker build --build-arg COMMIT=<sha> -t server cloud/
-# The commit is compiled into the server, so the image answers it at /version wherever it runs.
+# The commit is compiled into every service, so the image answers it at /version wherever it runs.
+#
+# One image, several services: each is a program in a folder of its own, and what a container of
+# the image is depends on the command it is started with (cloud/deploy/steps/lib.sh, command_of):
+#   docker run server                                  the web server (the default)
+#   docker run server signin/InfernoCloud.SignIn.dll   the sign-in service
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG COMMIT=dev
 WORKDIR /src
 COPY Directory.Build.props ./
+COPY Service/ Service/
 COPY Server/ Server/
-RUN dotnet publish Server/InfernoCloud.Server.csproj -c Release -o /app -p:InfernoCommit="${COMMIT}"
+COPY SignIn/ SignIn/
+RUN dotnet publish Server/InfernoCloud.Server.csproj -c Release -o /app/server -p:InfernoCommit="${COMMIT}" \
+ && dotnet publish SignIn/InfernoCloud.SignIn.csproj -c Release -o /app/signin -p:InfernoCommit="${COMMIT}"
 
 # Chiseled: no shell and no package manager, and it runs as a user that is not root.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled
@@ -15,4 +23,5 @@ COPY --from=build /app ./
 # Cloud Run names the port in PORT; this is the port a plain `docker run` listens on.
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
-ENTRYPOINT ["dotnet", "InfernoCloud.Server.dll"]
+ENTRYPOINT ["dotnet"]
+CMD ["server/InfernoCloud.Server.dll"]
