@@ -16,7 +16,7 @@ public sealed class SignInService
     public static void Main(string[] args)
     {
         var app = ServiceApp.CreateBuilder(args).Build();
-        app.MapPipelineRoutes();
+        app.MapPipelineRoutes("signin");
         app.Run();
     }
 }

@@ -11,11 +11,17 @@ namespace InfernoCloud.Tests;
 
 /// <summary>The web server's whole surface (#449 A1): the pipeline's two routes and nothing else.</summary>
 public sealed class WebServerRoutesTests(WebApplicationFactory<WebServer> factory)
-    : PipelineRoutesTests<WebServer>(factory);
+    : PipelineRoutesTests<WebServer>(factory)
+{
+    protected override string Service => "server";
+}
 
 /// <summary>The sign-in service's whole surface so far: the same two routes and nothing else.</summary>
 public sealed class SignInServiceRoutesTests(WebApplicationFactory<SignInService> factory)
-    : PipelineRoutesTests<SignInService>(factory);
+    : PipelineRoutesTests<SignInService>(factory)
+{
+    protected override string Service => "signin";
+}
 
 /// <summary>
 /// What a run asks of every service of the image before it gives it traffic (#449 A2; #434 B10),
@@ -31,15 +37,21 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
+    /// <summary>The service's name in the deploy steps (<c>command_of</c> in lib.sh).</summary>
+    protected abstract string Service { get; }
+
     [Fact]
-    public async Task HealthAnswersThatItIsUp()
+    public async Task HealthAnswersThatItIsUpAndWhichServiceItIs()
     {
         using var response = await factory.CreateClient().GetAsync("/health", Cancel);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
-        Assert.Equal("ok", body.RootElement.GetProperty("status").GetString());
+        // The deploy's check compares the whole answer, as it is written here.
+        Assert.Equal(
+            $$"""{"status":"ok","service":"{{Service}}"}""",
+            await response.Content.ReadAsStringAsync(Cancel)
+        );
     }
 
     [Fact]

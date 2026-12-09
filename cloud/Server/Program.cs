@@ -15,7 +15,7 @@ public sealed class WebServer
     public static void Main(string[] args)
     {
         var app = ServiceApp.CreateBuilder(args).Build();
-        app.MapPipelineRoutes();
+        app.MapPipelineRoutes("server");
         app.Run();
     }
 }
