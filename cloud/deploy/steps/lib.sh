@@ -49,23 +49,97 @@ read_list() {
   cat "$RUN_DIR/$1"
 }
 
-# command_of SERVICE: what the image is started with to be that service (cloud/Dockerfile). The
-# deploy step sets it on every revision, with the image.
+# database: the environment's database, as OpenTofu names its instance, or nothing where the
+# environment has none (production, until its switch is on). The infra step wrote it; a run of
+# which that step left nothing stops here.
+database() {
+  if [ ! -e "$RUN_DIR/database" ]; then
+    echo "the infra step left no word of a database in $RUN_DIR" >&2
+    return 1
+  fi
+  cat "$RUN_DIR/database"
+}
+
+# command_of NAME: what the image is started with to be that service or that job
+# (cloud/Dockerfile), its words separated by commas, as gcloud takes them. The deploy step sets
+# it on every revision, and run_job on the job, with the image.
 command_of() {
   case "$1" in
     server) echo "server/InfernoCloud.Server.dll" ;;
     signin) echo "signin/InfernoCloud.SignIn.dll" ;;
+    guard) echo "schema/InfernoCloud.Schema.dll,guard" ;;
+    migrate) echo "schema/InfernoCloud.Schema.dll,migrate" ;;
     *)
-      echo "the image has no command for a service '$1'" >&2
+      echo "the image has no command for '$1'" >&2
       return 1
       ;;
   esac
 }
 
-# serves URL SERVICE: whether URL/health answers as that service. Every service of the image
-# answers the same commit; its name is what tells one from another.
+# serves URL SERVICE: whether URL/health answers as that service and, where the environment has
+# a database, as signed in to it. Every service of the image answers the same commit; its name
+# is what tells one from another. (With no run around it, as in CI's check of the image, there
+# is no database to ask of.)
 serves() {
-  test "$(curl --silent --fail --max-time 30 "$1/health")" = "{\"status\":\"ok\",\"service\":\"$2\"}"
+  signed_in=""
+  if [ -s "$RUN_DIR/database" ]; then
+    signed_in=',"database":"ok"'
+  fi
+  test "$(curl --silent --fail --max-time 30 "$1/health")" = "{\"status\":\"ok\",\"service\":\"$2\"$signed_in}"
+}
+
+# run_job JOB: one of the run's steps on the database (#434 B10): the job is given this run's
+# image and its command, started, and waited for. The step fails unless the job's one task
+# succeeded, which it reads from the execution itself. What the job printed is copied here, so
+# that the build's log says what a failed step found.
+# In an environment with no database there is no job, and the step passes having done nothing.
+run_job() {
+  # Taken into a variable first: a run with no word of a database stops here, and is not read
+  # as "no database".
+  instance="$(database)"
+  if [ -z "$instance" ]; then
+    echo "$1: this environment has no database; nothing to do"
+    return 0
+  fi
+
+  gcloud run jobs update "$1" --project="$PROJECT_ID" --region="$REGION" --quiet \
+    --image="$(cat "$RUN_DIR/image")" --args="$(command_of "$1")"
+  execution="$(gcloud run jobs execute "$1" --project="$PROJECT_ID" --region="$REGION" --async \
+    --format='value(metadata.name)')"
+  if [ -z "$execution" ]; then
+    echo "$1: no execution was started"
+    return 1
+  fi
+  echo "$1: execution $execution"
+
+  # The job's own limit is ten minutes (OpenTofu); this gives up a little after it.
+  deadline=$(($(date +%s) + 780))
+  while :; do
+    counts="$(gcloud run jobs executions describe "$execution" --project="$PROJECT_ID" --region="$REGION" \
+      --format='value(status.succeededCount,status.failedCount,status.cancelledCount)' \
+      | awk -F'\t' '{ print $1 + 0, $2 + 0, $3 + 0 }')"
+    case "$counts" in
+      "0 0 0" | "") ;;
+      *) break ;;
+    esac
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "$1: execution $execution has not ended"
+      return 1
+    fi
+    sleep 5
+  done
+
+  # The log reaches Cloud Logging a little after the job ends.
+  sleep 10
+  gcloud logging read --project="$PROJECT_ID" --order=asc --limit=500 --format='value(textPayload)' \
+    "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"$1\" AND labels.\"run.googleapis.com/execution_name\"=\"$execution\"" \
+    | sed "s/^/$1: /" || true
+
+  if [ "$counts" != "1 0 0" ]; then
+    echo "$1: execution $execution failed (succeeded, failed, cancelled: $counts)"
+    return 1
+  fi
+  echo "$1: execution $execution succeeded"
 }
 
 # version_of URL: the commit a server answers at URL/version, or nothing.

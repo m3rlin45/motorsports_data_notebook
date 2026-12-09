@@ -66,6 +66,40 @@ behind the switch; #434 B10): the instance `main`, and in it the one database, `
 - Backups nightly with point-in-time recovery, seven of each kept. It cannot be deleted by a plan
   or through the API until both protections are taken off, knowingly.
 
+**Logins.** Each is a service account that OpenTofu makes a database user of, named as the
+account without `.gserviceaccount.com`. An account holds two roles in the project, to reach the
+instance through the proxy and to sign in as itself; what it may do inside the database is the
+roles script's (`cloud/Schema/Roles.cs`), not an access rule.
+
+| Login | Used by | In the database |
+|---|---|---|
+| `dbsetup@…` | the `guard` step | Cloud SQL's admin role, `cloudsqlsuperuser`: it makes roles and is not a superuser. Nothing else uses it |
+| `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables; cannot make a role or a membership |
+| `server@…` | the web server | connects, and reaches nothing until its tables exist |
+| `signin@…` | the sign-in service | the same |
+
+The other logins of #434 B4 come with what uses them.
+
+**Two steps of a run, before any service is deployed** (#433, ruling 73), each a Cloud Run job of
+the run's own image, under its own login. A run gives the job the image and its command, starts
+it, reads the result from the execution itself and copies what the job printed into the build's
+log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time by itself.
+
+- `guard` holds the roles to the roles script. What differs is put right in one transaction. With
+  a script the database has not seen (a release changed it) the run goes on. With the script it
+  last saw, a role was changed by hand: it is put back, named in the log, and the run fails.
+- `migrate` applies the numbered files of `cloud/Schema/migrations/` that the database has not
+  seen, in one transaction: all of a release or none.
+
+| The failure issue names | It means | Do |
+|---|---|---|
+| `guard` | a role was changed between deploys and is put back; nothing else moved | open the build's link: the log names what was changed. Re-run the workflow on GitHub |
+| `guard`, twice running | the script and the instance disagree about what is there | a fix to the script, merged |
+| `migrate` | nothing changed; the old revisions are serving | a lock: re-run. A bad file: a new merge; in production a new version, since a tag cannot move |
+| `check`, with `/health` answering 503 | a new revision cannot sign in to the database; it got no traffic | the service's own log says why (Cloud Run, the revision tagged `candidate`) |
+
+A staging commit whose run failed at either step has no `staging-` tag, so it cannot be released.
+
 ## Where things are
 
 ```
@@ -107,13 +141,17 @@ infra/
    production), and `bootstrap/frame_test.sh` runs that check against requests it must refuse.
 3. **The pipeline runs** (`cloud/deploy/<environment>.yaml`), as the project's pipeline identity:
    - `fetch` the commit; `order`: stop, changing nothing, if a newer commit is already serving;
-   - `infra`: `tofu apply`, then write down the services and sites the environment has;
+   - `infra`: `tofu apply`, then write down the services and sites the environment has, and its
+     database if it has one;
    - `image` (staging): build the image once, tagged by its commit, and push it;
      `resolve` (production): find the image staging ran for this commit, and stop if there is none;
+   - `guard`, then `migrate`: the database before the services, each a Cloud Run job of this
+     run's image ("The database", below). With no database each passes having done nothing;
    - `deploy` each service's revision with no traffic, from the one image, by its command;
      `check` that each one's `/version` answers this commit and its `/health` answers as that
      service (every service answers the same commit; the name tells a revision started by
-     another's command); only then move the `traffic` of each. One service failing its check
+     another's command) and, where there is a database, as signed in to it; only then move the
+     `traffic` of each. One service failing its check
      leaves the traffic of all where it was;
    - `hosting`: release every site in one release, and ask each for its page and for its own
      service behind it;
@@ -322,6 +360,12 @@ in 22 s):
 - **OpenTofu ignores a service's image, command and traffic**, which the deploy steps set, so that
   an apply does not undo a deploy or a rollback. A new service is declared with Google's sample
   container and no command; the first run that has it deploys the image and its command together.
+- **A change to the database is a numbered file or a rule, never a hand.** A table is a new file
+  in `cloud/Schema/migrations/` (`0007_what_it_adds.sql`: tables and nothing else, every name with
+  its schema), and a released file is never edited: the database keeps each file's hash and
+  `migrate` refuses a changed one. A role, a membership or a login's limit is a rule in
+  `cloud/Schema/Roles.cs`. A new login is its service account in `database.tf`'s list, and its
+  name given to the `guard` job and to the roles script.
 - **A new service or site is three things in one commit**: its resource behind the switch with
   its place in the module's `services` or `sites` output; its command in `command_of` and its
   folder in `cloud/Dockerfile`; for a site, its entry in `cloud/firebase.json`, named by the
