@@ -52,6 +52,16 @@ variable "sign_in_domains" {
   default = []
 }
 
+variable "database_tier" {
+  description = <<-EOT
+    The main database's machine size (#434 B10). Read only with `identity` on. Staging starts on
+    the smallest (#433, ruling 60), which is shared-core, has about 25 connections and is outside
+    Cloud SQL's SLA; production's is ruled when production is switched on.
+  EOT
+  type        = string
+  default     = "db-f1-micro"
+}
+
 variable "image_readers" {
   description = <<-EOT
     IAM members that may read this environment's image repository. Staging lists production's

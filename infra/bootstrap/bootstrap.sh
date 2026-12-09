@@ -31,7 +31,6 @@ readonly PROVIDER="github-actions"
 readonly TOPIC="deploy-requests"
 readonly TRIGGER="deploy"
 readonly PIPELINE_NAME="pipeline"
-readonly BUDGET_AMOUNT="3000JPY"
 
 usage() {
   sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
@@ -70,6 +69,8 @@ case "$ENVIRONMENT" in
   staging)
     readonly PROJECT_ID="inferno-racing-staging"
     readonly PROJECT_NAME="Inferno Racing staging"
+    # The database instance is about 2,000 of it (owner, 2026-12-10; infra/README.md).
+    readonly BUDGET_AMOUNT="5000"
     readonly WORKFLOW="cloud-deploy-staging.yml"
     readonly CONDITION="assertion.repository_id == '${REPOSITORY_ID}' \
 && assertion.repository_owner_id == '${REPOSITORY_OWNER_ID}' \
@@ -80,6 +81,7 @@ case "$ENVIRONMENT" in
   production)
     readonly PROJECT_ID="inferno-racing-prod"
     readonly PROJECT_NAME="Inferno Racing production"
+    readonly BUDGET_AMOUNT="3000"
     readonly WORKFLOW="cloud-deploy-production.yml"
     readonly CONDITION="assertion.repository_id == '${REPOSITORY_ID}' \
 && assertion.repository_owner_id == '${REPOSITORY_OWNER_ID}' \
@@ -250,21 +252,29 @@ echo "made"
 
 # --- 8. A budget alert. It tells and does not stop anything. -------------------------------------
 
-say "Budget alert (${BUDGET_AMOUNT} a month)"
+say "Budget alert (${BUDGET_AMOUNT} yen a month)"
 readonly BUDGET_NAME="${PROJECT_ID} monthly"
 existing="$(g billing budgets list --billing-account="$BILLING_ACCOUNT" --billing-project="$PROJECT_ID" \
-  --filter="displayName='${BUDGET_NAME}'" --format='value(name)')"
-if [[ -n "$existing" ]]; then
-  echo "exists"
-else
+  --filter="displayName='${BUDGET_NAME}'" --format='value(name,amount.specifiedAmount.units)')"
+if [[ -z "$existing" ]]; then
   g billing budgets create --billing-account="$BILLING_ACCOUNT" --billing-project="$PROJECT_ID" \
     --display-name="$BUDGET_NAME" \
-    --budget-amount="$BUDGET_AMOUNT" \
+    --budget-amount="${BUDGET_AMOUNT}JPY" \
     --filter-projects="projects/${PROJECT_NUMBER}" \
     --threshold-rule=percent=0.5 \
     --threshold-rule=percent=0.9 \
     --threshold-rule=percent=1.0 >/dev/null
   echo "made"
+else
+  # An alert that exists is held to the amount written here.
+  read -r budget amount <<<"$existing"
+  if [[ "$amount" == "$BUDGET_AMOUNT" ]]; then
+    echo "exists"
+  else
+    g billing budgets update "$budget" --billing-account="$BILLING_ACCOUNT" --billing-project="$PROJECT_ID" \
+      --budget-amount="${BUDGET_AMOUNT}JPY" >/dev/null
+    echo "was ${amount} yen a month; set"
+  fi
 fi
 
 # --- 9. The Organization's policies, read and not changed ----------------------------------------

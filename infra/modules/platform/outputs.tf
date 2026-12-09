@@ -26,3 +26,8 @@ output "sites" {
   description = "The Hosting sites a run releases, each as <the service it is in front of>=<site id>."
   value       = join(" ", [for service, site in local.sites : "${service}=${site}"])
 }
+
+output "database" {
+  description = "The main database's instance, as Cloud Run names it for its socket (<project>:<region>:<instance>); empty where the environment has none."
+  value       = join("", [for instance in google_sql_database_instance.main : instance.connection_name])
+}
