@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="Data/InfernoCloud.Data.csproj" />
+  <Project Path="Schema/InfernoCloud.Schema.csproj" />
   <Project Path="Server/InfernoCloud.Server.csproj" />
   <Project Path="Service/InfernoCloud.Service.csproj" />
   <Project Path="SignIn/InfernoCloud.SignIn.csproj" />
