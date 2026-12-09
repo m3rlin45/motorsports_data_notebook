@@ -29,6 +29,11 @@ run "production_is_held_back" {
     condition     = output.sites == "server=inferno-racing-prod"
     error_message = "Production's run would release more than the main site."
   }
+
+  assert {
+    condition     = output.database == ""
+    error_message = "Production's run would find a database."
+  }
 }
 
 # The module with the switch off, even when a sign-in name is given: nothing of #434 is planned.
@@ -53,6 +58,15 @@ run "off_means_absent" {
       && length(google_firebase_hosting_custom_domain.sign_in) == 0
     )
     error_message = "With the switch off, something of the sign-in host is still in the plan."
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.database) == 0
+      && length(google_sql_database_instance.main) == 0
+      && length(google_sql_database.main) == 0
+    )
+    error_message = "With the switch off, something of the database is still in the plan."
   }
 
   assert {
