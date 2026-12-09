@@ -263,13 +263,21 @@ not be disabled. `hosting_on.sh` turns back on each site that is disabled.
 
 A deploy does not turn them back on: while any site is disabled, a run fails at its `hosting`
 step before releasing anything, and the issue it opens says so. To test the switch in staging,
-lower `hosting_off_switch_bytes_per_day` for staging, merge, send that much, and turn the sites
-back on. **The workflow for several sites has not been run yet**: the test below was of the
-one-site workflow. It is to be done again in staging before any release, since a release carries
-the new workflow to production, where it guards the one site. The same test is the first run of
-`hosting_on.sh` over several sites and of the `hosting` step's check of each.
+lower `hosting_off_switch_bytes_per_day` for staging, merge, send that much, turn the sites
+back on, and only then merge the limit's return (a run started while a site is off fails).
 
-As tested in staging on 2026-12-08 (the limit lowered to 20 MB, 28 MB sent in 22 s):
+As tested in staging on 2026-12-09, over its two sites (the limit lowered to 20 MB; 14 MB sent
+from the main site and 11 MB from the sign-in host's, so that neither passed the limit alone):
+
+- **Both sites were off 14 minutes after the traffic**, by one run of the workflow, which
+  answered with both sites' ids. The alert counts the project's sites together.
+- Every name of both sites answered 404; both services' own addresses kept answering.
+- `hosting_on.sh staging` turned each site back on, and run again found neither disabled.
+- Not run for real: a deploy started while the sites are off. The `hosting` step's check of
+  each site is covered by the stand-in tests, and for one site by the test below.
+
+As tested in staging on 2026-12-08, when it had one site (the limit lowered to 20 MB, 28 MB sent
+in 22 s):
 
 - **The site was off 16.5 minutes after the traffic.** 14.5 of them were Hosting's metric
   arriving (in batches, some 7 and 14 minutes late), 2 the alert and the workflow. The limit is
