@@ -62,6 +62,12 @@ command_of() {
   esac
 }
 
+# serves URL SERVICE: whether URL/health answers as that service. Every service of the image
+# answers the same commit; its name is what tells one from another.
+serves() {
+  test "$(curl --silent --fail --max-time 30 "$1/health")" = "{\"status\":\"ok\",\"service\":\"$2\"}"
+}
+
 # version_of URL: the commit a server answers at URL/version, or nothing.
 version_of() {
   curl --silent --fail --max-time 30 "$1/version" 2>/dev/null \

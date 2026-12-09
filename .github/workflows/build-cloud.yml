@@ -32,8 +32,9 @@ jobs:
         run: dotnet test InfernoCloud.slnx --verbosity normal
 
   # The image Cloud Build will build for this commit, built here the same way. Each service of it is
-  # started by its command and asked for its two routes, so that a broken Dockerfile or a command
-  # the image does not have fails a pull request and not staging's run.
+  # started by its command and asked for its two routes, and has to answer as that service, so that
+  # a broken Dockerfile or a command that starts another service fails a pull request and not
+  # staging's run.
   image:
     runs-on: ubuntu-latest
     steps:
@@ -56,7 +57,7 @@ jobs:
               if curl --silent --fail --output /dev/null "http://localhost:$port/health"; then break; fi
               sleep 1
             done
-            test "$(curl --silent --fail "http://localhost:$port/health")" = '{"status":"ok"}'
+            serves "http://localhost:$port" "$service"
             test "$(version_of "http://localhost:$port")" = "$GITHUB_SHA"
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://localhost:$port/")" = 404
             echo "$service answers"
@@ -70,6 +71,7 @@ jobs:
             sleep 1
           done
           test "$(curl --silent --fail http://localhost:8080/version)" = "{\"commit\":\"$GITHUB_SHA\"}"
+          test "$(curl --silent --fail http://localhost:8080/health)" = '{"status":"ok","service":"server"}'
 
       - name: Show the containers' logs
         if: always()

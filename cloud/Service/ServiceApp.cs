@@ -11,7 +11,7 @@ namespace InfernoCloud.Service;
 /// What every service of the image is to the pipeline (#449 A2; #434 B10). One image holds
 /// several services, each a program of its own started by its own command. A run deploys each
 /// with no traffic and moves the traffic only once the new revision answers the run's commit at
-/// <c>/version</c> and answers <c>/health</c>, so every service starts through here.
+/// <c>/version</c> and its own name at <c>/health</c>, so every service starts through here.
 /// </summary>
 public static class ServiceApp
 {
@@ -36,8 +36,15 @@ public static class ServiceApp
     /// Adds <c>GET /health</c> and <c>GET /version</c>, and marks every answer of the service
     /// <c>no-store</c>. Call it before anything else is added to <paramref name="app"/>.
     /// </summary>
+    /// <param name="app">The service's application.</param>
+    /// <param name="service">
+    /// The service's name, which is its Cloud Run service's and its command's in the deploy steps
+    /// (<c>command_of</c>). <c>/health</c> answers it: every service of the image answers the same
+    /// commit, so the name is what tells a run that a container was started as the service it was
+    /// deployed to be, and that a site's rule reaches the service it is in front of.
+    /// </param>
     /// <remarks>No path ends in "z": Cloud Run keeps some of those for itself.</remarks>
-    public static WebApplication MapPipelineRoutes(this WebApplication app)
+    public static WebApplication MapPipelineRoutes(this WebApplication app, string service)
     {
         // No answer may be kept by a cache in front of the service: a deploy is checked by reading
         // these two, and Hosting's edge has kept an error for hours (#449).
@@ -49,14 +56,14 @@ public static class ServiceApp
             }
         );
 
-        app.MapGet("/health", () => new Health("ok"));
+        app.MapGet("/health", () => new Health("ok", service));
         app.MapGet("/version", () => new VersionInfo(BuildInfo.Commit));
         return app;
     }
 }
 
-/// <summary>The answer of <c>GET /health</c>.</summary>
-internal sealed record Health(string Status);
+/// <summary>The answer of <c>GET /health</c>: that the service is up, and which one it is.</summary>
+internal sealed record Health(string Status, string Service);
 
 /// <summary>The answer of <c>GET /version</c>: the commit the image was built from.</summary>
 internal sealed record VersionInfo(string Commit);

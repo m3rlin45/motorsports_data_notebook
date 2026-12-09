@@ -51,8 +51,10 @@ cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$w
 sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/lib.sh"
 
 # Stand-ins. Each call is written to $work/calls. curl answers /version with $SERVING, or with
-# $STALE at an address that contains $STALE_AT; a site's latest release is "disabled" for the site
-# $DISABLED; a site's page is the commit's own. gcloud answers "describe" with a candidate revision.
+# $STALE at an address that contains $STALE_AT; /health as the service the address is of (the
+# sign-in service's addresses have "signin" or "-auth" in them), or as the web server at an
+# address that contains $WRONG_AT; a site's latest release is "disabled" for the site $DISABLED;
+# a site's page is the commit's own. gcloud answers "describe" with a candidate revision.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
@@ -71,7 +73,12 @@ case "$url" in
       printf '{"commit":"%s"}' "$SERVING"
     fi
     ;;
-  */health) [[ "$*" == *--write-out* ]] || printf '{"status":"ok"}' ;;
+  */health)
+    service=server
+    if [[ "$url" == *signin* || "$url" == *-auth.* ]]; then service=signin; fi
+    if [[ -n "${WRONG_AT:-}" && "$url" == *"$WRONG_AT"* ]]; then service=server; fi
+    [[ "$*" == *--write-out* ]] || printf '{"status":"ok","service":"%s"}' "$service"
+    ;;
   */token) printf '{"access_token":"stand-in"}' ;;
   */releases\?pageSize=1)
     echo "curl $url" >> "$CALLS"
@@ -134,7 +141,7 @@ fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
-  unset STALE_AT STALE DISABLED
+  unset STALE_AT STALE DISABLED WRONG_AT
   case "$1" in
     staging)
       echo -n "server signin" > "$work/workspace/run/services"
@@ -160,7 +167,7 @@ expect_not "  and it asks Google Cloud for nothing: the traffic is where it was"
 fresh staging
 export SERVING="$COMMIT_A" STALE_AT="candidate.signin" STALE="$COMMIT_B"
 expect_not "check fails when one service of two answers another commit" step check
-expect "  having passed the other" said "https://candidate.server.example/health answers"
+expect "  having passed the other" said "https://candidate.server.example/health answers as server"
 expect_not "  and it asks Google Cloud for nothing: no service's traffic has moved" called "gcloud"
 
 fresh staging
@@ -168,7 +175,14 @@ export SERVING="$COMMIT_A"
 expect "check passes when every new revision answers this commit" step check
 expect "  the web server's" said "https://candidate.server.example/version answers $COMMIT_A"
 expect "  and the sign-in service's" said "https://candidate.signin.example/version answers $COMMIT_A"
+expect "  each as its own service" said "https://candidate.signin.example/health answers as signin"
 expect_not "  and still moves no traffic itself" called "update-traffic"
+
+fresh staging
+export SERVING="$COMMIT_A" WRONG_AT="candidate.signin"
+expect_not "check fails when a revision was started as another service" step check
+expect "  saying which" said "https://candidate.signin.example/health does not answer as signin"
+expect_not "  and it asks Google Cloud for nothing: no service's traffic has moved" called "gcloud"
 
 # --- What the environment has ---------------------------------------------------------------------
 
@@ -239,6 +253,7 @@ expect "  releasing both sites in one release" called "deploy --only hosting:ser
 expect "  each target meaning staging's site" called 'firebaserc {"targets":{"inferno-racing-staging":{"hosting":{"server":["inferno-racing-staging"],"signin":["inferno-racing-staging-auth"]}}}}'
 expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
 expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Inferno Racing sign-in</title>)"
+expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
 
 fresh production
 expect "hosting runs in production, which is held back" step hosting
@@ -255,6 +270,11 @@ expect_not "  and releases no site: a deploy does not turn one back on" called "
 fresh staging
 export STALE_AT="inferno-racing-staging-auth.web.app" STALE="$COMMIT_B"
 expect_not "hosting fails when one site does not reach this commit's service" step hosting
+
+fresh staging
+export WRONG_AT="inferno-racing-staging-auth.web.app"
+expect_not "hosting fails when a site's rule reaches another service" step hosting
+expect "  saying which" said "https://inferno-racing-staging-auth.web.app/health does not answer as signin"
 
 # Every entry of firebase.json is a target the steps know a service for, with a page of its own.
 targets="$(node --print 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hosting.map((entry) => entry.target + "=" + entry.rewrites[0].run.serviceId + ":" + entry.public).join(" ")' "$ROOT/cloud/firebase.json")"

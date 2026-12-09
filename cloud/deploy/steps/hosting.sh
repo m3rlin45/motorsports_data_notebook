@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Releases each Hosting site of the environment (cloud/firebase.json: a site's page, and its one
 # rule, which passes every other path to the service it is in front of), then asks each site for
-# both.
+# both: its page, and its own service behind it.
 #
 # The CLI signs in as the build's own identity. No key or token is stored.
 . cloud/deploy/steps/lib.sh
@@ -51,6 +51,12 @@ for entry in $sites; do
   target="${entry%%=*}"
   site="https://${entry#*=}.web.app"
   wait_for_version "$site" 120
+  # A target is named by its service: the site's rule has to reach that one and no other.
+  if ! serves "$site" "$target"; then
+    echo "$site/health does not answer as $target"
+    exit 1
+  fi
+  echo "$site reaches $target"
 
   # The page is the one this commit has for the target: its title is looked for in what is served.
   public="$(node --print 'JSON.parse(require("fs").readFileSync("cloud/firebase.json", "utf8")).hosting.find((entry) => entry.target === process.argv[1]).public' "$target")"

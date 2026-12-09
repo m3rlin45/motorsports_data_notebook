@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks each service's new revision before any gets traffic: /version answers this commit and
-# /health answers. A failed check, of any one of them, leaves the traffic of all where it was.
+# /health answers as that service, so that a revision started by another service's command does
+# not pass. A failed check, of any one of them, leaves the traffic of all where it was.
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 
@@ -14,6 +15,9 @@ for service in $services; do
     --write-out "$service: first request: %{http_code} in %{time_total} s\n" "$candidate_url/health" || true
 
   wait_for_version "$candidate_url" 120
-  test "$(curl --silent --fail --max-time 30 "$candidate_url/health")" = '{"status":"ok"}'
-  echo "$candidate_url/health answers"
+  if ! serves "$candidate_url" "$service"; then
+    echo "$candidate_url/health does not answer as $service"
+    exit 1
+  fi
+  echo "$candidate_url/health answers as $service"
 done

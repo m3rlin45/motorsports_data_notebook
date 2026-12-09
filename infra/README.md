@@ -90,9 +90,12 @@ infra/
    - `image` (staging): build the image once, tagged by its commit, and push it;
      `resolve` (production): find the image staging ran for this commit, and stop if there is none;
    - `deploy` each service's revision with no traffic, from the one image, by its command;
-     `check` that each one's `/version` answers this commit; only then move the `traffic` of each.
-     One service failing its check leaves the traffic of all where it was;
-   - `hosting`: release every site in one release, and ask each for its service and its page;
+     `check` that each one's `/version` answers this commit and its `/health` answers as that
+     service (every service answers the same commit; the name tells a revision started by
+     another's command); only then move the `traffic` of each. One service failing its check
+     leaves the traffic of all where it was;
+   - `hosting`: release every site in one release, and ask each for its page and for its own
+     service behind it;
    - `settled`: a second `tofu plan` must find nothing to change;
    - `mark` (staging): the image gets the tag `staging-<commit>`, which is what production
      looks for. It is last, so only a commit whose whole run passed can be released.
