@@ -84,6 +84,13 @@ steps:
     entrypoint: sh
     args: [cloud/deploy/steps/settled.sh]
 
+  # TEMPORARY (steps/plant.sh): removed by the next commit.
+  - id: plant
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/plant.sh]
+
   - id: mark
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
     dir: src

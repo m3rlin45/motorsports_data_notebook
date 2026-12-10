@@ -84,6 +84,7 @@ command_of() {
     server) echo "server/InfernoCloud.Server.dll" ;;
     signin) echo "signin/InfernoCloud.SignIn.dll" ;;
     guard) echo "schema/InfernoCloud.Schema.dll,guard" ;;
+    plant) echo "schema/InfernoCloud.Schema.dll,plant" ;; # TEMPORARY (steps/plant.sh)
     migrate) echo "schema/InfernoCloud.Schema.dll,migrate" ;;
     *)
       echo "the image has no command for '$1'" >&2
@@ -119,7 +120,7 @@ run_job() {
   fi
 
   gcloud run jobs update "$1" --project="$PROJECT_ID" --region="$REGION" --quiet \
-    --image="$(cat "$RUN_DIR/image")" --args="$(command_of "$1")"
+    --image="$(cat "$RUN_DIR/image")" --args="$(command_of "${2:-$1}")"
   execution="$(gcloud run jobs execute "$1" --project="$PROJECT_ID" --region="$REGION" --async \
     --format='value(metadata.name)')"
   if [ -z "$execution" ]; then
