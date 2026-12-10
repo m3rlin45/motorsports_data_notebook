@@ -4,14 +4,16 @@ using Npgsql;
 
 namespace InfernoCloud.Tests;
 
-/// <summary>A team as the tests make one: its owner, and the owner's sign-in.</summary>
+/// <summary>A team as the tests make one: its owner, enrolled by the owner's invitation, and signed in.</summary>
 /// <param name="Team">The team's id.</param>
 /// <param name="User">The owner's account.</param>
 /// <param name="Person">The team's record of the owner.</param>
 /// <param name="Membership">The owner's membership.</param>
 /// <param name="SignIn">The owner's sign-in to the team.</param>
 /// <param name="Hash">The hash of the sign-in's token, which is what the server hands the guard.</param>
-internal sealed record TeamOf(Guid Team, Guid User, Guid Person, Guid Membership, Guid SignIn, byte[] Hash);
+/// <param name="Invitation">The owner's invitation, accepted.</param>
+/// <param name="Credential">The owner's passkey, by the id the passkey library finds it by.</param>
+internal sealed record TeamOf(Guid Team, Guid User, Guid Person, Guid Membership, Guid SignIn, byte[] Hash, Guid Invitation, byte[] Credential);
 
 /// <summary>
 /// The database as a deploy leaves it, with teams in it: what the tests of the guard, of the
@@ -45,7 +47,12 @@ internal static class World
     /// <summary>The hash of a token nobody was given.</summary>
     public static byte[] MadeUp() => SHA256.HashData(Guid.NewGuid().ToByteArray());
 
-    /// <summary>A team with its owner, signed in.</summary>
+    /// <summary>
+    /// A team with its owner, signed in, as slice 4's flows make one (#434 B2, B9), each step a
+    /// transaction of the sign-in service's: make-team, enrolling by the owner's invitation, and
+    /// a sign-in by passkey that ends in the web app's session. So every right those flows rest
+    /// on is used here, and a team table gets one row a team.
+    /// </summary>
     public static async Task<TeamOf> MakeTeamAsync(TestCluster cluster, string name, CancellationToken cancel)
     {
         var made = new TeamOf(
@@ -54,21 +61,18 @@ internal static class World
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
-            MadeUp()
+            MadeUp(),
+            Guid.CreateVersion7(),
+            RandomNumberGenerator.GetBytes(16)
         );
+        var invited = MadeUp();
         await AsSignInAsync(
             cluster,
             async connection =>
             {
+                // make-team: the registry row, the anchor row, the owner's person and invitation.
                 await connection.RunAsync("insert into operator.team (id, name) values (@team, @name)", cancel, ("team", made.Team), ("name", name));
                 await connection.RunAsync("insert into team.team (team_id) values (@team)", cancel, ("team", made.Team));
-                await connection.RunAsync(
-                    "insert into account.user_account (id, email, name) values (@user, @email, @name)",
-                    cancel,
-                    ("user", made.User),
-                    ("email", $"owner@{name}.example"),
-                    ("name", $"Owner of {name}")
-                );
                 await connection.RunAsync(
                     "insert into team.person (team_id, id, name) values (@team, @person, @name)",
                     cancel,
@@ -77,28 +81,185 @@ internal static class World
                     ("name", $"Owner of {name}")
                 );
                 await connection.RunAsync(
-                    "insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @id, @person, @user, 'owner')",
+                    """
+                    insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
+                    values (@team, @id, @email, 'owner', @person, @hash, now() + interval '7 days')
+                    """,
                     cancel,
                     ("team", made.Team),
-                    ("id", made.Membership),
+                    ("id", made.Invitation),
+                    ("email", $"owner@{name}.example"),
                     ("person", made.Person),
-                    ("user", made.User)
+                    ("hash", invited)
+                );
+            },
+            cancel
+        );
+        await AsSignInAsync(
+            cluster,
+            async connection =>
+            {
+                // Enrolling: a registration ceremony bound to the invitation, used once; the
+                // account, its address verified by the invitation; its first passkey; the
+                // membership the invitation names; the invitation accepted and its address
+                // cleared; a security event.
+                var ceremony = await connection.ScalarAsync<Guid>(
+                    """
+                    insert into account.webauthn_ceremony (kind, state, team_id, invitation_id, expires_at)
+                    values ('registration', '{}', @team, @invitation, now() + interval '5 minutes') returning id
+                    """,
+                    cancel,
+                    ("team", made.Team),
+                    ("invitation", made.Invitation)
+                );
+                Assert.Equal(
+                    made.Invitation,
+                    await connection.ScalarAsync<Guid>(
+                        """
+                        update account.webauthn_ceremony set used_at = now()
+                        where id = @id and used_at is null and expires_at > now() returning invitation_id
+                        """,
+                        cancel,
+                        ("id", ceremony)
+                    )
+                );
+                const string Pending = """
+                    from team.invitation
+                    where team_id = @team and id = @invitation and token_hash = @hash and accepted_at is null and expires_at > now()
+                    """;
+                (string, object)[] invitation = [("team", made.Team), ("invitation", made.Invitation), ("hash", invited)];
+                await connection.RunAsync(
+                    $"insert into account.user_account (id, email, email_verified_at, name) select @user, email, now(), @name {Pending}",
+                    cancel,
+                    [.. invitation, ("user", made.User), ("name", $"Owner of {name}")]
+                );
+                await connection.RunAsync(
+                    """
+                    insert into account.credential (user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
+                    values (@user, 1, @credential, @key, 0, true, '{internal,hybrid}')
+                    """,
+                    cancel,
+                    ("user", made.User),
+                    ("credential", made.Credential),
+                    ("key", RandomNumberGenerator.GetBytes(77))
+                );
+                await connection.RunAsync(
+                    $"insert into team.membership (team_id, id, person_id, user_id, role) select team_id, @id, person_id, @user, role {Pending}",
+                    cancel,
+                    [.. invitation, ("id", made.Membership), ("user", made.User)]
+                );
+                await connection.RunAsync(
+                    "update team.invitation set accepted_at = now(), email = null where team_id = @team and id = @invitation",
+                    cancel,
+                    invitation[..2]
+                );
+                await connection.RunAsync(
+                    "insert into account.user_security_event (user_id, kind, detail) values (@user, 'enrolled', @name)",
+                    cancel,
+                    ("user", made.User),
+                    ("name", name)
+                );
+            },
+            cancel
+        );
+        await AsSignInAsync(
+            cluster,
+            async connection =>
+            {
+                // Signing in: an assertion ceremony, which names no user; the passkey found by
+                // its id, its counter and last use written; the account's teams; a pass for the
+                // account, then one for the account and the team picked, which ends when the
+                // first does; the code of the redirect; the code redeemed with the PKCE verifier,
+                // which makes the sign-in; a security event.
+                var ceremony = await connection.ScalarAsync<Guid>(
+                    "insert into account.webauthn_ceremony (kind, state, expires_at) values ('authentication', '{}', now() + interval '5 minutes') returning id",
+                    cancel
+                );
+                await connection.RunAsync(
+                    "update account.webauthn_ceremony set used_at = now() where id = @id and used_at is null and expires_at > now()",
+                    cancel,
+                    ("id", ceremony)
+                );
+                Assert.Equal(
+                    made.User,
+                    await connection.ScalarAsync<Guid>(
+                        "update account.credential set sign_count = 1, last_used_at = now() where credential_id = @credential returning user_id",
+                        cancel,
+                        ("credential", made.Credential)
+                    )
+                );
+                Assert.Equal(
+                    name,
+                    await connection.ScalarAsync<string>(
+                        "select string_agg(t.name, ',') from team.membership m join operator.team t on t.id = m.team_id where m.user_id = @user",
+                        cancel,
+                        ("user", made.User)
+                    )
+                );
+                var (asserted, pass, code, verifier) = (MadeUp(), MadeUp(), MadeUp(), RandomNumberGenerator.GetBytes(32));
+                await connection.RunAsync(
+                    "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @pass, now() + interval '5 minutes')",
+                    cancel,
+                    ("user", made.User),
+                    ("pass", asserted)
+                );
+                Assert.Equal(
+                    1,
+                    await connection.RunAsync(
+                        """
+                        insert into account.page_pass (user_id, team_id, pass_hash, expires_at)
+                        select user_id, @team, @pass, expires_at from account.page_pass
+                        where pass_hash = @asserted and team_id is null and expires_at > now()
+                        """,
+                        cancel,
+                        ("team", made.Team),
+                        ("pass", pass),
+                        ("asserted", asserted)
+                    )
+                );
+                await connection.RunAsync(
+                    """
+                    insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at)
+                    select user_id, team_id, 'web', @code, @challenge, now() + interval '60 seconds'
+                    from account.page_pass where pass_hash = @pass and team_id is not null and expires_at > now()
+                    """,
+                    cancel,
+                    ("code", code),
+                    ("challenge", SHA256.HashData(verifier)),
+                    ("pass", pass)
+                );
+                Assert.Equal(
+                    1,
+                    await connection.RunAsync(
+                        """
+                        update account.auth_code set used_at = now()
+                        where code_hash = @code and used_at is null and expires_at > now() and pkce_challenge = sha256(@verifier)
+                        """,
+                        cancel,
+                        ("code", code),
+                        ("verifier", verifier)
+                    )
                 );
                 await connection.RunAsync(
                     """
                     insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
-                    values (@id, @user, @team, 'browser', @hash, now() + interval '30 days')
+                    select @id, user_id, team_id, 'browser', @hash, now() + interval '30 days' from account.auth_code where code_hash = @code
                     """,
                     cancel,
                     ("id", made.SignIn),
-                    ("user", made.User),
-                    ("team", made.Team),
-                    ("hash", made.Hash)
+                    ("hash", made.Hash),
+                    ("code", code)
                 );
                 await connection.RunAsync(
                     "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@id, now())",
                     cancel,
                     ("id", made.SignIn)
+                );
+                await connection.RunAsync(
+                    "insert into account.user_security_event (user_id, kind, detail) values (@user, 'signed in', @name)",
+                    cancel,
+                    ("user", made.User),
+                    ("name", name)
                 );
             },
             cancel

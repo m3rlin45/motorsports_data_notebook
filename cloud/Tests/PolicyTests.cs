@@ -41,20 +41,23 @@ public sealed class PolicyTests(TestCluster cluster)
         return said;
     }
 
-    /// <summary>What a deploy that finds everything in place says, from the guard and from the migration.</summary>
-    private async Task NothingToChange()
+    /// <summary>
+    /// What a deploy that finds everything in place says, from the guard and from the migration:
+    /// of the shipped files, or of the files given.
+    /// </summary>
+    private async Task NothingToChange(IReadOnlyList<MigrationFile>? files = null)
     {
         var guard = await RunGuard();
         Assert.True(guard.Passed);
         Assert.Equal([RolesUnchanged, PoliciesUnchanged], guard.Lines);
-        var shipped = MigrationFile.Shipped();
+        files ??= MigrationFile.Shipped();
         Assert.Equal(
             [
                 "The grants and policies are as the policy script says.",
                 "The catalog test passed.",
-                $"The database is at version {shipped.Count}, as the files are.",
+                $"The database is at version {files.Count}, as the files are.",
             ],
-            await Migrate(shipped)
+            await Migrate(files)
         );
     }
 
@@ -141,7 +144,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 + "using (team_id = (select guard.support_team_id()))",
             second
         );
-        Assert.Contains("support_role may select on every table of team: grant select on team.person to support_role", second);
+        Assert.Contains("support_role may select on every table of team with no column withheld: grant select on team.person to support_role", second);
         Assert.Contains(
             "no statistics are gathered on a column of a team table: alter table team.membership alter column team_id set statistics 0",
             second
@@ -315,13 +318,14 @@ public sealed class PolicyTests(TestCluster cluster)
         $"no login but the setup's inherits from a role it is given: alter role \"{TestCluster.Reader}\" noinherit";
 
     /// <summary>
-    /// Staging's path to the support reader (#434 B9, step 3): the instance as master b76189a59411
-    /// left it (version 1, that release's two scripts recorded, no support role, the services'
-    /// limits 8) takes the support role, 0002 and every new rule in one deploy, and the next
-    /// deploy changes nothing. That state is made by a deploy of this release with the first file
-    /// only, less what b76189a59411 never made. The reader's login is made by hand at one of three
-    /// moments: never, before the deploy (its dressing is the release's, and the run goes on), or
-    /// after it (the guard dresses it, says a hand did it, and stops the run once).
+    /// Staging's path to the support reader (#434 B9, step 3), with that release's two files: the
+    /// instance as master b76189a59411 left it (version 1, that release's two scripts recorded, no
+    /// support role, the services' limits 8) takes the support role, 0002 and every new rule in
+    /// one deploy, and the next deploy changes nothing. That state is made by a deploy of this
+    /// release with the first file only, less what b76189a59411 never made. The reader's login is
+    /// made by hand at one of three moments: never, before the deploy (its dressing is the
+    /// release's, and the run goes on), or after it (the guard dresses it, says a hand did it, and
+    /// stops the run once).
     /// </summary>
     [Theory]
     [InlineData(ReaderMade.Never)]
@@ -332,6 +336,8 @@ public sealed class PolicyTests(TestCluster cluster)
         await cluster.ResetAsync(Cancel);
         Assert.True((await RunGuard()).Passed);
         var first = MigrationFile.Shipped().Take(1).ToArray();
+        var two = MigrationFile.Shipped().Take(2).ToArray();
+        Assert.Equal("0002_support_entry", $"{two[^1].Version:0000}_{two[^1].Name}");
         await Migrate(first);
         await using var look = cluster.AsSuperuser();
         await look.RunAsync(
@@ -387,7 +393,7 @@ public sealed class PolicyTests(TestCluster cluster)
             guard.Lines
         );
 
-        var lines = await Migrate(MigrationFile.Shipped());
+        var lines = await Migrate(two);
 
         string[] tables = ["audit_outbox", "membership", "person", "team"];
         string[] firstPass =
@@ -404,7 +410,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "team.audit_outbox has the policy guard_insert, as written: create policy guard_insert on team.audit_outbox "
                 + "for insert to guard_owner with check (true)",
             "guard_owner may insert on team.audit_outbox: grant insert on team.audit_outbox to guard_owner",
-            .. tables.Select(table => $"support_role may select on every table of team: grant select on team.{table} to support_role"),
+            .. tables.Select(table => $"support_role may select on every table of team with no column withheld: grant select on team.{table} to support_role"),
         ];
         Assert.Equal(
             [
@@ -418,7 +424,6 @@ public sealed class PolicyTests(TestCluster cluster)
             ],
             lines
         );
-        Assert.Equal(2, MigrationFile.Shipped().Count);
 
         if (made == ReaderMade.AfterTheRelease)
         {
@@ -437,7 +442,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
         }
 
-        await NothingToChange();
+        await NothingToChange(two);
         Assert.Equal(
             made == ReaderMade.Never ? "" : $"{Roles.Support} set, connect, limit {ConnectionBudget.SupportReader}, noinherit, no right of its own",
             await look.ScalarAsync<string>(
@@ -460,6 +465,130 @@ public sealed class PolicyTests(TestCluster cluster)
             )
         );
     }
+
+    /// <summary>
+    /// Every right on a table of ours, and on each of its columns, as one line each: to see that a
+    /// release changes none on the tables it found.
+    /// </summary>
+    private async Task<string> RightsOn(NpgsqlDataSource look, string[] tables) =>
+        await look.ScalarAsync<string>(
+            """
+            select string_agg(line, E'\n' order by line) from (
+                select format('%s: %s', c.oid::regclass, c.relacl) as line
+                from pg_class c
+                where c.oid::regclass::text = any (@tables)
+                union all
+                select format('%s (%s): %s', c.oid::regclass, a.attname, a.attacl)
+                from pg_class c join pg_attribute a on a.attrelid = c.oid
+                where c.oid::regclass::text = any (@tables) and a.attacl is not null
+            ) rights
+            """,
+            Cancel,
+            ("tables", tables)
+        );
+
+    /// <summary>
+    /// Staging's path to slice 4's tables (#434 B2): the instance as master 5214b593719c left it
+    /// (version 2, its two scripts recorded; the roles script is this release's too) takes 0003 in
+    /// one deploy. The policy script's first pass says nothing (none of its new lines is on a
+    /// table that is there yet, and the web server's reading of the tables that are is the same
+    /// right under a new line), its second gives the new tables theirs, the rights on the tables
+    /// it found are as they were, and the next deploy changes nothing. That state is made by a
+    /// deploy of this release with the first two files, under the recorded hash of master's.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtTheSupportReaderTakesTheEnrolmentTablesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        var two = MigrationFile.Shipped().Take(2).ToArray();
+        await Migrate(two);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync($"update {Migrator.PolicyTable} set hash = 'the policy script of 5214b593719c'", Cancel);
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        Assert.Equal(
+            [
+                "account.sign_in",
+                "account.sign_in_use",
+                "account.user_account",
+                "operator.policy_script",
+                "operator.schema_version",
+                "operator.support_entry",
+                "operator.team",
+                "team.audit_outbox",
+                "team.membership",
+                "team.person",
+                "team.team",
+            ],
+            found
+        );
+        var before = await RightsOn(look, found);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            [
+                "Applying 0003_enrolment_and_sign_in.",
+                .. ThirdFileGiven,
+                $"The policy script made {ThirdFileGiven.Length} change(s).",
+                "The catalog test passed.",
+                "The database is at version 3.",
+            ],
+            lines
+        );
+        Assert.Equal(before, await RightsOn(look, found));
+        await NothingToChange();
+    }
+
+    /// <summary>What the policy script's second pass gives the tables of 0003, in the script's order.</summary>
+    private static readonly string[] ThirdFileGiven =
+    [
+        "row-level security is on on every team table: alter table team.invitation enable row level security",
+        "row-level security is forced, the tables' owner included on every team table: alter table team.invitation force row level security",
+        "every team table has the policy team_p, as written: create policy team_p on team.invitation for all to team_role "
+            + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))",
+        "every team table has the policy migrator_p, as written: create policy migrator_p on team.invitation for all to migrator "
+            + "using (true) with check (true)",
+        "team.invitation has the policy signin_p, as written: create policy signin_p on team.invitation for all to signin_role "
+            + "using (true) with check (true)",
+        "every team table has the policy support_p, as written: create policy support_p on team.invitation for select to support_role "
+            + "using (team_id = (select guard.support_team_id()))",
+        "team_role may select every column but token_hash on team.invitation: "
+            + "grant select (team_id, id, email, role, person_id, created_at, expires_at, accepted_at) on team.invitation to team_role",
+        "signin_role may select on account.credential: grant select on account.credential to signin_role",
+        "signin_role may insert on account.credential: grant insert on account.credential to signin_role",
+        "signin_role may update the column sign_count on account.credential: grant update (sign_count) on account.credential to signin_role",
+        "signin_role may update the column last_used_at on account.credential: grant update (last_used_at) on account.credential to signin_role",
+        "signin_role may select on account.webauthn_ceremony: grant select on account.webauthn_ceremony to signin_role",
+        "signin_role may insert on account.webauthn_ceremony: grant insert on account.webauthn_ceremony to signin_role",
+        "signin_role may update the column used_at on account.webauthn_ceremony: grant update (used_at) on account.webauthn_ceremony to signin_role",
+        "signin_role may select on account.page_pass: grant select on account.page_pass to signin_role",
+        "signin_role may insert on account.page_pass: grant insert on account.page_pass to signin_role",
+        "signin_role may select on account.auth_code: grant select on account.auth_code to signin_role",
+        "signin_role may insert on account.auth_code: grant insert on account.auth_code to signin_role",
+        "signin_role may update the column used_at on account.auth_code: grant update (used_at) on account.auth_code to signin_role",
+        "signin_role may insert on account.user_security_event: grant insert on account.user_security_event to signin_role",
+        "signin_role may select on team.invitation: grant select on team.invitation to signin_role",
+        "signin_role may insert on team.invitation: grant insert on team.invitation to signin_role",
+        "signin_role may update the column accepted_at on team.invitation: grant update (accepted_at) on team.invitation to signin_role",
+        "signin_role may update the column email on team.invitation: grant update (email) on team.invitation to signin_role",
+        "support_role may select every column but token_hash on team.invitation: "
+            + "grant select (team_id, id, email, role, person_id, created_at, expires_at, accepted_at) on team.invitation to support_role",
+        .. new[] { "team_id", "id", "email", "role", "person_id", "token_hash", "created_at", "expires_at", "accepted_at" }.Select(column =>
+            $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
+        ),
+    ];
 
     /// <summary>
     /// What a hand might change between deploys, each put back by the guard under the recorded
@@ -505,7 +634,20 @@ public sealed class PolicyTests(TestCluster cluster)
         },
         {
             "revoke select on team.person from team_role",
-            ["team_role may select on every table of team: grant select on team.person to team_role"]
+            ["team_role may select on every table of team with no column withheld: grant select on team.person to team_role"]
+        },
+        {
+            "revoke select (email) on team.invitation from team_role",
+            ["team_role may select every column but token_hash on team.invitation: grant select (email) on team.invitation to team_role"]
+        },
+        {
+            // Every team's invitations could no longer be accepted.
+            "drop policy signin_p on team.invitation",
+            ["team.invitation has the policy signin_p, as written: create policy signin_p on team.invitation for all to signin_role using (true) with check (true)"]
+        },
+        {
+            "revoke update (used_at) on account.auth_code from signin_role",
+            ["signin_role may update the column used_at on account.auth_code: grant update (used_at) on account.auth_code to signin_role"]
         },
         {
             "revoke update (name) on team.person from team_role",
@@ -582,7 +724,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 $"the function guard.team_id is as written: {Function.All.Single(function => function.Name == "team_id").Create}",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
-                .. new[] { "audit_outbox", "membership", "person", "team" }.Select(table =>
+                .. new[] { "audit_outbox", "invitation", "membership", "person", "team" }.Select(table =>
                     $"every team table has the policy team_p, as written: create policy team_p on team.{table} for all to team_role "
                     + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))"
                 ),
@@ -632,7 +774,11 @@ public sealed class PolicyTests(TestCluster cluster)
         },
         {
             "revoke select on team.audit_outbox from support_role",
-            ["support_role may select on every table of team: grant select on team.audit_outbox to support_role"]
+            ["support_role may select on every table of team with no column withheld: grant select on team.audit_outbox to support_role"]
+        },
+        {
+            "revoke select (email) on team.invitation from support_role",
+            ["support_role may select every column but token_hash on team.invitation: grant select (email) on team.invitation to support_role"]
         },
         {
             "revoke usage on schema team from support_role",
@@ -670,7 +816,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 $"the function guard.support_team_id is as written: {Function.All.Single(function => function.Name == "support_team_id").Create}",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
-                .. new[] { "audit_outbox", "membership", "person", "team" }.Select(table =>
+                .. new[] { "audit_outbox", "invitation", "membership", "person", "team" }.Select(table =>
                     $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role "
                     + "using (team_id = (select guard.support_team_id()))"
                 ),
