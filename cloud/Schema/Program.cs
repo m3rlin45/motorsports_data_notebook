@@ -9,9 +9,7 @@ using InfernoCloud.Schema;
 // A step fails by this program ending with a code that is not 0. What it prints is the job's
 // log, which stays in the project.
 
-// TEMPORARY, for one measurement of #434's slice 2 and removed by the next commit: `plant`
-// changes a role as a hand would, so that the next run's guard is seen to put it back and stop.
-if (args is not [("guard" or "migrate" or "plant") and var step])
+if (args is not [("guard" or "migrate") and var step])
 {
     Console.Error.WriteLine("usage: InfernoCloud.Schema guard | migrate");
     return 2;
@@ -48,41 +46,6 @@ static async Task SignIn(Npgsql.NpgsqlDataSource database, CancellationToken can
 
 try
 {
-    if (step == "plant")
-    {
-        var admin = Environment.GetEnvironmentVariable("DATABASE_ADMIN_ROLE")!;
-        await using var database = Database.Open(settings, ConnectionBudget.Step, token.GetAsync, errorDetail: true);
-        await using var connection = await database.OpenConnectionAsync(stop.Token);
-
-        // A question the first run left open: can the setup login be given a connection limit of
-        // its own, as its admin role or as itself? Asked inside a transaction that is undone.
-        foreach (var (how, become) in new[] { ("as its admin role", $"set local role \"{admin}\""), ("as itself", "select 1") })
-        {
-            await using var asked = await connection.BeginTransactionAsync(stop.Token);
-            try
-            {
-                await using var ask = connection.CreateBatch();
-                ask.BatchCommands.Add(new(become));
-                ask.BatchCommands.Add(new($"alter role \"{settings.User}\" connection limit 2"));
-                await ask.ExecuteNonQueryAsync(stop.Token);
-                Console.WriteLine($"Asked: the setup login can be given a connection limit {how} (undone).");
-            }
-            catch (Npgsql.PostgresException refused)
-            {
-                Console.WriteLine($"Asked: the setup login cannot be given a connection limit {how}: {refused.SqlState} {refused.MessageText}");
-            }
-
-            await asked.RollbackAsync(stop.Token);
-        }
-
-        await using var plant = connection.CreateBatch();
-        plant.BatchCommands.Add(new($"set role \"{admin}\""));
-        plant.BatchCommands.Add(new("alter role migrator createdb"));
-        await plant.ExecuteNonQueryAsync(stop.Token);
-        Console.WriteLine("Planted: the role migrator may now make a database, which the roles script forbids.");
-        return 0;
-    }
-
     if (step == "guard")
     {
         static string Required(string name) =>
