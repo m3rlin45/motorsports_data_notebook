@@ -112,6 +112,7 @@ case "$*" in
   "output -raw services") echo -n "server signin" ;;
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
   "output -raw database") echo -n "project:region:main" ;;
+  "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam signin=DATABASE_USER=signin@project.iam" ;;
 esac
 STUB
 # The Firebase CLI: the call, and the sites it would find each target to mean.
@@ -147,6 +148,10 @@ step() {
 called() { grep --quiet --fixed-strings -- "$1" "$CALLS" 2>/dev/null; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 
+# What staging's services are told of its database, as OpenTofu's `settings` output has it.
+readonly SETTINGS_SERVER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-staging.iam"
+readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-staging.iam"
+
 # fresh ENVIRONMENT: a run that has come as far as the deploy step would leave it. What the
 # environment has is what the infra step would have written from OpenTofu's outputs: staging has
 # the sign-in service, its site and the database, production is held back from each
@@ -159,6 +164,7 @@ fresh() {
   case "$1" in
     staging)
       echo -n "inferno-racing-staging:asia-northeast1:main" > "$work/workspace/run/database"
+      echo -n "server=$SETTINGS_SERVER signin=$SETTINGS_SIGNIN" > "$work/workspace/run/settings"
       export SIGNED_IN=',"database":"ok"'
       echo -n "server signin" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
@@ -166,6 +172,7 @@ fresh() {
       ;;
     production)
       echo -n "" > "$work/workspace/run/database"
+      echo -n "" > "$work/workspace/run/settings"
       echo -n "server" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-prod" > "$work/workspace/run/sites"
       ;;
@@ -215,12 +222,13 @@ expect "check passes in production, where no service has a database to sign in t
 # --- What the environment has ---------------------------------------------------------------------
 
 fresh staging
-rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database"
+rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings"
 expect "infra applies the environment's infrastructure" step infra
 expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
 expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
+expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam signin=DATABASE_USER=signin@project.iam"
 
 # --- The database's two steps ----------------------------------------------------------------------
 
@@ -260,19 +268,32 @@ done
 
 fresh staging
 expect "deploy runs in staging" step deploy
-expect "  the web server, from the image, by its command, with no traffic" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate"
-expect "  the sign-in service, from the same image, by its own command" called "run deploy signin --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate"
+expect "  the web server, from the image, by its command, with no traffic, with the database's socket and its own login" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SERVER"
+expect "  the sign-in service, from the same image, by its own command" called "run deploy signin --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SIGNIN"
 expect "  and leaves each revision where the later steps read it" grep --quiet "^signin-00007 https://candidate.signin.example https://signin.example$" "$work/workspace/run/revision.signin"
 
 fresh production
 expect "deploy runs in production, which is held back" step deploy
-expect "  the web server" called "run deploy server --project=inferno-racing-prod"
+expect "  the web server" called "run deploy server --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate"
+expect_not "  told of no database" called "cloudsql-instances"
+expect_not "  nor given a login" called "update-env-vars"
 expect_not "  and asks nothing of a sign-in service" called "signin"
 
 fresh staging
 echo -n "server other" > "$work/workspace/run/services"
 expect_not "deploy fails on a service the image has no command for" step deploy
 expect_not "  without deploying it" called "run deploy other"
+
+fresh staging
+echo -n "server=$SETTINGS_SERVER" > "$work/workspace/run/settings"
+expect_not "deploy fails on a service with no settings for the environment's database" step deploy
+expect "  saying which" said "signin has no settings for the environment's database"
+expect_not "  without deploying it" called "run deploy signin"
+
+fresh staging
+rm "$work/workspace/run/settings"
+expect_not "deploy fails when the infra step left no word of the services' settings" step deploy
+expect_not "  and asks Google Cloud for nothing" called "gcloud"
 
 fresh staging
 rm "$work/workspace/run/services"

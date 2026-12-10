@@ -60,6 +60,22 @@ database() {
   cat "$RUN_DIR/database"
 }
 
+# settings_of SERVICE: what that service's revisions are told of the database, as gcloud takes
+# environment variables (NAME=value,NAME=value), or nothing where the environment has none. The
+# infra step wrote it, from OpenTofu's `settings` output.
+settings_of() {
+  if [ ! -e "$RUN_DIR/settings" ]; then
+    echo "the infra step left no word of the services' settings in $RUN_DIR" >&2
+    return 1
+  fi
+  # One word for each service, separated by spaces (the last has no line end after it).
+  tr ' ' '\n' < "$RUN_DIR/settings" | while read -r entry || [ -n "$entry" ]; do
+    case "$entry" in
+      "$1="*) echo "${entry#*=}" ;;
+    esac
+  done
+}
+
 # command_of NAME: what the image is started with to be that service or that job
 # (cloud/Dockerfile), its words separated by commas, as gcloud takes them. The deploy step sets
 # it on every revision, and run_job on the job, with the image.

@@ -84,3 +84,7 @@ output "sites" {
 output "database" {
   value = module.platform.database
 }
+
+output "settings" {
+  value = module.platform.settings
+}

@@ -159,13 +159,12 @@ run "the_database_is_as_declared" {
     error_message = "A failed step on the database would be run again by itself."
   }
 
-  # Each service is told of the database and has the socket to it.
+  # What the deploy step tells each service's revisions of the database.
   assert {
-    condition = alltrue([
-      for service in [google_cloud_run_v2_service.server, google_cloud_run_v2_service.sign_in[0]] :
-      toset([for variable in service.template[0].containers[0].env : variable.name]) == toset(["DATABASE_INSTANCE", "DATABASE_NAME", "DATABASE_USER"])
-      && length(service.template[0].volumes[0].cloud_sql_instance) == 1
+    condition = output.settings == join(" ", [
+      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam",
+      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam",
     ])
-    error_message = "A service is not told of the database, or has no socket to it."
+    error_message = "The services' settings are not the database's instance, its name and each one's login."
   }
 }
