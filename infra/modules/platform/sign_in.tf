@@ -7,8 +7,8 @@
 #
 # The service and the site have the shapes of the web server's and of its site (main.tf).
 
-# The sign-in service runs as an account of its own, which has no roles yet. Its database login
-# and its right to send mail come with the pieces that need them.
+# The sign-in service runs as an account of its own. It has no roles but the two that let it sign
+# in to the database (database.tf); its right to send mail comes with mail.
 resource "google_service_account" "sign_in" {
   count = var.identity ? 1 : 0
 
@@ -51,6 +51,38 @@ resource "google_cloud_run_v2_service" "sign_in" {
         }
         cpu_idle          = true
         startup_cpu_boost = true
+      }
+
+      # Where the environment has a database: which, and as whom (database.tf).
+      dynamic "env" {
+        for_each = merge(local.database_settings, { for name, user in local.database_users : "DATABASE_USER" => user if name == "signin" })
+
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "volume_mounts" {
+        for_each = google_sql_database_instance.main
+
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+    }
+
+    # Cloud Run's own socket to the instance, which is Google's proxy.
+    dynamic "volumes" {
+      for_each = google_sql_database_instance.main
+
+      content {
+        name = "cloudsql"
+
+        cloud_sql_instance {
+          instances = [volumes.value.connection_name]
+        }
       }
     }
   }

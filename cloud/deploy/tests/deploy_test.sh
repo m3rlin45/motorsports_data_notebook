@@ -53,13 +53,25 @@ sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/li
 # Stand-ins. Each call is written to $work/calls. curl answers /version with $SERVING, or with
 # $STALE at an address that contains $STALE_AT; /health as the service the address is of (the
 # sign-in service's addresses have "signin" or "-auth" in them), or as the web server at an
-# address that contains $WRONG_AT; a site's latest release is "disabled" for the site $DISABLED;
+# address that contains $WRONG_AT, and with $SIGNED_IN, which is how a service with a database
+# says it signed in to it; a site's latest release is "disabled" for the site $DISABLED;
 # a site's page is the commit's own. gcloud answers "describe" with a candidate revision.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
 if [[ "$1 $2 $3" == "run services describe" ]]; then
   printf 'candidate\t%s-00007\thttps://candidate.%s.example\thttps://%s.example\n' "$4" "$4" "$4"
+fi
+# A job: its execution's name, then how its one task ended (succeeded, failed, cancelled), and
+# what it printed.
+if [[ "$1 $2 $3" == "run jobs execute" ]]; then
+  echo "$4-x7k2p"
+fi
+if [[ "$1 $2 $3 $4" == "run jobs executions describe" ]]; then
+  if [[ "$5" == "${JOB_FAILS:-}-x7k2p" ]]; then printf '\t1\t\n'; else printf '1\t\t\n'; fi
+fi
+if [[ "$1 $2" == "logging read" ]]; then
+  echo "what the job printed"
 fi
 STUB
 cat > "$work/bin/curl" <<'STUB'
@@ -77,7 +89,7 @@ case "$url" in
     service=server
     if [[ "$url" == *signin* || "$url" == *-auth.* ]]; then service=signin; fi
     if [[ -n "${WRONG_AT:-}" && "$url" == *"$WRONG_AT"* ]]; then service=server; fi
-    [[ "$*" == *--write-out* ]] || printf '{"status":"ok","service":"%s"}' "$service"
+    [[ "$*" == *--write-out* ]] || printf '{"status":"ok","service":"%s"%s}' "$service" "${SIGNED_IN:-}"
     ;;
   */token) printf '{"access_token":"stand-in"}' ;;
   */releases\?pageSize=1)
@@ -92,13 +104,14 @@ case "$url" in
   https://inferno-racing-*.web.app/) cat cloud/web/index.html ;;
 esac
 STUB
-# OpenTofu: the call, and of its outputs the two the steps read.
+# OpenTofu: the call, and of its outputs those the steps read.
 cat > "$work/bin/tofu" <<'STUB'
 #!/usr/bin/env bash
 echo "tofu $*" >> "$CALLS"
 case "$*" in
   "output -raw services") echo -n "server signin" ;;
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
+  "output -raw database") echo -n "project:region:main" ;;
 esac
 STUB
 # The Firebase CLI: the call, and the sites it would find each target to mean.
@@ -136,19 +149,23 @@ said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 
 # fresh ENVIRONMENT: a run that has come as far as the deploy step would leave it. What the
 # environment has is what the infra step would have written from OpenTofu's outputs: staging has
-# the sign-in service and its site, production is held back from both (infra/envs/*/tests/).
+# the sign-in service, its site and the database, production is held back from each
+# (infra/envs/*/tests/).
 fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
-  unset STALE_AT STALE DISABLED WRONG_AT
+  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN
   case "$1" in
     staging)
+      echo -n "inferno-racing-staging:asia-northeast1:main" > "$work/workspace/run/database"
+      export SIGNED_IN=',"database":"ok"'
       echo -n "server signin" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
       echo "signin-00007 https://candidate.signin.example https://signin.example" > "$work/workspace/run/revision.signin"
       ;;
     production)
+      echo -n "" > "$work/workspace/run/database"
       echo -n "server" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-prod" > "$work/workspace/run/sites"
       ;;
@@ -184,18 +201,62 @@ expect_not "check fails when a revision was started as another service" step che
 expect "  saying which" said "https://candidate.signin.example/health does not answer as signin"
 expect_not "  and it asks Google Cloud for nothing: no service's traffic has moved" called "gcloud"
 
+fresh staging
+export SERVING="$COMMIT_A"
+unset SIGNED_IN
+expect_not "check fails when a revision has not signed in to the environment's database" step check
+expect "  saying which" said "https://candidate.server.example/health does not answer as server"
+expect_not "  and it asks Google Cloud for nothing: no service's traffic has moved" called "gcloud"
+
+fresh production
+export SERVING="$COMMIT_A"
+expect "check passes in production, where no service has a database to sign in to" step check
+
 # --- What the environment has ---------------------------------------------------------------------
 
 fresh staging
-rm "$work/workspace/run/services" "$work/workspace/run/sites"
+rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database"
 expect "infra applies the environment's infrastructure" step infra
 expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
+expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
 
-# --- One image, a command for each service ----------------------------------------------------------
+# --- The database's two steps ----------------------------------------------------------------------
 
 readonly IMAGE_REF="asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234"
+
+for job in guard migrate; do
+  fresh staging
+  expect "$job runs in staging" step "$job"
+  expect "  the job given this run's image and its own command" called "run jobs update $job --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=schema/InfernoCloud.Schema.dll,$job"
+  expect "  and started" called "run jobs execute $job --project=inferno-racing-staging --region=asia-northeast1 --async"
+  expect "  its result read from the execution itself" called "run jobs executions describe $job-x7k2p"
+  expect "  what it printed copied into the run's log" said "$job: what the job printed"
+  expect "  and it passes because the job's task succeeded" said "$job: execution $job-x7k2p succeeded"
+
+  fresh staging
+  export JOB_FAILS="$job"
+  expect_not "$job fails when the job's task failed" step "$job"
+  expect "  saying so, after what the job printed" said "$job: execution $job-x7k2p failed (succeeded, failed, cancelled: 0 1 0)"
+
+  fresh production
+  expect "$job passes in production, which has no database" step "$job"
+  expect "  saying that there was nothing to do" said "$job: this environment has no database; nothing to do"
+  expect_not "  and asking Google Cloud for nothing" called "gcloud"
+
+  fresh staging
+  rm "$work/workspace/run/database"
+  expect_not "$job fails when the infra step left no word of a database" step "$job"
+  expect_not "  and asks Google Cloud for nothing" called "gcloud"
+done
+
+for environment in staging production; do
+  steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/$environment.yaml" | tr '\n' ' ')"
+  expect "$environment's run takes guard, then migrate, then deploys" grep --quiet " guard migrate deploy " <<< " $steps"
+done
+
+# --- One image, a command for each service ----------------------------------------------------------
 
 fresh staging
 expect "deploy runs in staging" step deploy

@@ -51,7 +51,8 @@ resource "google_artifact_registry_repository_iam_member" "reader" {
 
 # --- The service ------------------------------------------------------------------------------
 
-# The service runs as an account of its own that has no roles (#449 A1).
+# The service runs as an account of its own (#449 A1). It has no roles but, where the environment
+# has a database, the two that let it sign in there (database.tf).
 resource "google_service_account" "server" {
   project      = var.project_id
   account_id   = "server"
@@ -95,6 +96,38 @@ resource "google_cloud_run_v2_service" "server" {
         # Billed while a request is being answered, not while idle.
         cpu_idle          = true
         startup_cpu_boost = true
+      }
+
+      # Where the environment has a database: which, and as whom (database.tf).
+      dynamic "env" {
+        for_each = merge(local.database_settings, { for name, user in local.database_users : "DATABASE_USER" => user if name == "server" })
+
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "volume_mounts" {
+        for_each = google_sql_database_instance.main
+
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+    }
+
+    # Cloud Run's own socket to the instance, which is Google's proxy.
+    dynamic "volumes" {
+      for_each = google_sql_database_instance.main
+
+      content {
+        name = "cloudsql"
+
+        cloud_sql_instance {
+          instances = [volumes.value.connection_name]
+        }
       }
     }
   }
