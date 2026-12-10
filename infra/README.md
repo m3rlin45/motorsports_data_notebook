@@ -50,9 +50,11 @@ Turning production's switch on is the owner's word, when the whole of #434 works
 One Cloud SQL for PostgreSQL 18 instance in an environment that has #434 (`modules/platform/database.tf`,
 behind the switch; #434 B10): the instance `main`, and in it the one database, `inferno`.
 
-- **Staging's is the smallest size** (#433, ruling 60): shared-core, about 25 connections, outside
-  Cloud SQL's SLA, about ¥2,000 a month with its 10 GB disk. Production's size is ruled when
-  production is switched on.
+- **Staging's is the smallest size, and stays so** (#433, rulings 60 and 78): shared-core, 25
+  connections of which 19 are ours (measured, below), outside Cloud SQL's SLA, about ¥2,000 a
+  month with its 10 GB disk. Where a later login does not fit, the pools get smaller
+  (`cloud/Data/ConnectionBudget.cs`); the next size is not bought for staging. It runs all the
+  time; stopping it while idle is #482. Production's size is ruled when production is switched on.
 - **No password exists.** The built-in `postgres` user is given none and cannot sign in; a login is
   a service account signing in with its own token.
 - **Nothing connects to the instance's address directly.** It has a public address with no
@@ -73,9 +75,9 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 
 | Login | Used by | In the database |
 |---|---|---|
-| `dbsetup@…` | the `guard` step | Cloud SQL's admin role, `cloudsqlsuperuser`: it makes roles and is not a superuser. Nothing else uses it |
-| `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables; cannot make a role or a membership |
-| `server@…` | the web server | connects, and reaches nothing until its tables exist |
+| `dbsetup@…` | the `guard` step | Cloud SQL's admin role, `cloudsqlsuperuser`: it makes roles and is not a superuser. Nothing else uses it. One connection |
+| `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables; cannot make a role or a membership. One connection |
+| `server@…` | the web server | connects, and reaches nothing until its tables exist. Eight connections |
 | `signin@…` | the sign-in service | the same |
 
 The other logins of #434 B4 come with what uses them.
@@ -99,6 +101,28 @@ log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time
 | `check`, with `/health` answering 503 | a new revision cannot sign in to the database; it got no traffic | the service's own log says why (Cloud Run, the revision tagged `candidate`) |
 
 A staging commit whose run failed at either step has no `staging-` tag, so it cannot be released.
+
+**Measured on staging's instance, 2026-12-10** (#434, "measured first on the real instance").
+Read from the runs' own logs; the two marked *probe* were asked by a temporary step that went
+through the pipeline and was removed in the next commit.
+
+| Asked | Found |
+|---|---|
+| The instance is made inside a build's 30 minutes, and a second plan is clean | made in 14 minutes, the whole run 18; `settled` found nothing to change, then and in every run since |
+| A service account makes roles with no password | yes. The setup login is in `cloudsqlsuperuser` by OpenTofu's `database_roles`; Cloud SQL also gives it the rights to make roles and databases itself. The first `guard` made the role, the memberships, the schema, the grants and the limits: 12 changes, and the next run found nothing to change |
+| Cloud SQL's admin role may change a login its API made | yes, without holding the login: PostgreSQL itself would refuse. *Probe:* that reaches the setup login's own limit too, as the admin role and as itself, so every login has a limit |
+| The token as the password, through the driver's callback | yes, with the one scope that signs in to a database. Through Cloud Run's socket; no TLS of our own (ruling 77) |
+| Sign-in time on the shared core | 0.5 to 0.9 s for a job's first connection (the token, the proxy, the check of the token) |
+| Usable connections out of 25 | **19, not the plan's 22.** PostgreSQL keeps 3 for superusers; Cloud SQL's own agent holds 2 to 3 of the other 22 all the time (3 at every run; 2 to 3 over three hours of Cloud Monitoring). The four logins hold 18 at most by their limits. Seen at a run: one connection for each service, one for the step |
+| A failed job fails its step | yes: the step reads the execution's own count (one task failed), the run stopped there, nothing was deployed, and the failure issue named `guard` |
+| The guard's record of the script behaves as on a laptop | *probe:* yes. With the role `migrator` allowed by hand to make a database, the next run's `guard` said what it found, took it back, and failed; the same run started again passed and closed the issue |
+
+Not measured here, and why: the support reader under the owner's raised identity waits for that
+login (it comes with the operator's tool); the request's `Host` and the two `__session` cookies
+in a real browser wait for the sign-in pages (slice 4).
+
+One thing found that was not asked: an apply cannot change what a deployed service's revisions
+carry ("Rules for changes", below; #485).
 
 ## Where things are
 

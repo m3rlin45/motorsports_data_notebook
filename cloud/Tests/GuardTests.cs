@@ -58,7 +58,7 @@ public sealed class GuardTests(TestCluster cluster)
             )
         );
         Assert.Equal(
-            $"{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=-1,{Logins.SignIn}=8",
+            $"{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=1,{Logins.SignIn}=8",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || '=' || rolconnlimit, ',' order by rolname)
@@ -272,6 +272,26 @@ public sealed class GuardTests(TestCluster cluster)
                 Cancel
             )
         );
+    }
+
+    /// <summary>
+    /// The setup login's own limit is in the script. On Cloud SQL the guard sets it; PostgreSQL
+    /// itself refuses, which is where this test database differs from the real one
+    /// (<see cref="TestCluster.ResetAsync"/>). What is held here is that the rule asks for it.
+    /// </summary>
+    [Fact]
+    public async Task TheSetupLoginsLimitIsInTheScript()
+    {
+        await cluster.ResetAsync(Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync($"alter role \"{Logins.Setup}\" connection limit -1", Cancel);
+        }
+
+        var failure = await Assert.ThrowsAsync<GuardException>(RunGuard);
+
+        Assert.Contains("each login has its connection limit", failure.Message);
+        Assert.Contains($"alter role \"{Logins.Setup}\" connection limit 1", failure.Message);
     }
 
     /// <summary>
