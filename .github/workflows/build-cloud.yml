@@ -108,6 +108,25 @@ jobs:
             docker logs "$container" || true
           done
 
+  # A migration file that master holds is never changed, renamed or removed (#443 K10.5; #433,
+  # ruling 74). The database refuses an edited file at the deploy; this refuses it before the
+  # merge, by setting the pull request (as merged) beside master.
+  migrations:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: head
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+          path: base
+
+      - name: No released migration file is edited
+        run: head/cloud/deploy/github/no_edit.sh base head
+
   # The infrastructure and the deploy scripts, checked without touching Google Cloud: OpenTofu's
   # formatting and validity (no state is read), what each environment's plan holds with the
   # providers replaced by stand-ins (production's switch, #434 B10), and the shell scripts.
@@ -140,3 +159,6 @@ jobs:
 
       - name: Test the steps and the issue script against stand-ins
         run: cloud/deploy/tests/deploy_test.sh
+
+      - name: Test the "no edit" gate on planted pull requests
+        run: cloud/deploy/tests/no_edit_test.sh
