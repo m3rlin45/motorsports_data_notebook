@@ -14,9 +14,8 @@ readonly work
 trap 'rm -rf "$work"' EXIT
 
 readonly ADDRESS="owner@example.com"
-# What the stand-in gcloud hands out as its two tokens, from a file, so that no other process of
-# the run has them in its environment.
-readonly STAND_IN_ACCESS_TOKEN="ya29.stand-in-access-token"
+# What the stand-in gcloud hands out as its database login token, from a file, so that no other
+# process of the run has it in its environment.
 readonly STAND_IN_LOGIN_TOKEN="ya29.stand-in-login-token"
 failures=0
 
@@ -42,24 +41,22 @@ done
 # gcloud: signed in as $ACCOUNT; the instance's users are those listed in $work/users, a name and
 # a type to a line, tab between, as `--format='value(name,type)'` gives them (a built-in user has
 # no type); a create or delete says the address back, as gcloud does, and fails if $FAILS names
-# the subcommand; the two token commands answer the two lines of $TOKENS, and with
-# $NO_TOKEN naming one of them ("access", "login") that one fails, or with "empty" answers nothing.
+# the subcommand; the login token command answers what $TOKEN_FILE holds, and with $NO_TOKEN
+# "fails" it fails, or with "empty" answers nothing. It hands out no other token.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
-case "$1 $2" in
-  "auth print-access-token" | "sql generate-login-token")
-    { read -r access; read -r login; } < "$TOKENS"
-    kind=access token="$access"
-    [[ "$2" == generate-login-token ]] && kind=login token="$login"
-    if [[ "${NO_TOKEN:-}" == "$kind" ]]; then
-      echo "ERROR: (gcloud.$1) You do not currently have an active account selected." >&2
+if [[ "$1 $2" == "sql generate-login-token" ]]; then
+  case "${NO_TOKEN:-}" in
+    fails)
+      echo "ERROR: (gcloud.sql.generate-login-token) You do not currently have an active account selected." >&2
       exit 1
-    fi
-    [[ "${NO_TOKEN:-}" == empty ]] || echo "$token"
-    exit 0
-    ;;
-esac
+      ;;
+    empty) ;;
+    *) cat "$TOKEN_FILE" ;;
+  esac
+  exit 0
+fi
 case "$1 $2 $3" in
   "config get-value account") [[ -n "${ACCOUNT:-}" ]] && echo "$ACCOUNT" || echo "(unset)" ;;
   "sql users list") cat "$USERS" ;;
@@ -74,14 +71,14 @@ esac
 STUB
 
 # The proxy: writes its environment to $work/proxy-environment, listens on the port it is given
-# until it is stopped, and says so in $work/proxy; with $PROXY_FAILS it says the address and the
-# tokens it was given, and ends at once.
+# until it is stopped, and says so in $work/proxy; with $PROXY_FAILS it says the address it was
+# given, and ends at once.
 cat > "$work/bin/cloud-sql-proxy" <<'STUB'
 #!/usr/bin/env bash
 echo "cloud-sql-proxy $*" >> "$CALLS"
 export -p > "$PROXY_ENVIRONMENT"
 if [[ -n "${PROXY_FAILS:-}" ]]; then
-  echo "failed to connect as $PROXY_FAILS with ${CSQL_PROXY_TOKEN:-} and ${CSQL_PROXY_LOGIN_TOKEN:-}: not authorized"
+  echo "failed to connect as $PROXY_FAILS: not authorized"
   exit 1
 fi
 while [[ "$1" != --port ]]; do shift; done
@@ -100,15 +97,17 @@ wait
 STUB
 
 # psql: what it was asked, its environment in $work/psql-environment, and a line that names the
-# user, as an error of the server's might.
+# user, as an error of the server's might; with $PSQL_SHOWS_PASSWORD it also prints its password,
+# as a file that reads its environment could.
 cat > "$work/bin/psql" <<'STUB'
 #!/usr/bin/env bash
 echo "psql $*" >> "$CALLS"
 export -p > "$PSQL_ENVIRONMENT"
 echo "connected as ${1##*user=}"
+[[ -z "${PSQL_SHOWS_PASSWORD:-}" ]] || echo "password: ${PGPASSWORD:-none}"
 STUB
 chmod +x "$work/bin/"*
-printf '%s\n%s\n' "$STAND_IN_ACCESS_TOKEN" "$STAND_IN_LOGIN_TOKEN" > "$work/tokens"
+echo "$STAND_IN_LOGIN_TOKEN" > "$work/token"
 
 # run ACTION ENVIRONMENT [ARGUMENT]: the script, with what it printed in $work/out.
 run() {
@@ -116,7 +115,7 @@ run() {
   : > "$work/proxy-environment"
   : > "$work/psql-environment"
   echo "missing" > "$work/proxy"
-  CALLS="$work/calls" USERS="$work/users" TOKENS="$work/tokens" PROXY_STATE="$work/proxy" PATH="$work/bin:$work/system" \
+  CALLS="$work/calls" USERS="$work/users" TOKEN_FILE="$work/token" PROXY_STATE="$work/proxy" PATH="$work/bin:$work/system" \
     PROXY_ENVIRONMENT="$work/proxy-environment" PSQL_ENVIRONMENT="$work/psql-environment" \
     "$HERE/support_reader.sh" "$@" > "$work/out" 2>&1
 }
@@ -209,45 +208,59 @@ users
 
 echo "select 1;" > "$work/check.sql"
 expect "sql FILE: runs" run sql staging "$work/check.sql"
-expect "sql FILE: starts the proxy with IAM sign-in on main" \
-  called "cloud-sql-proxy --auto-iam-authn --address 127.0.0.1 --port 254"
+expect "sql FILE: starts the proxy on gcloud's own login on main" \
+  called "cloud-sql-proxy --gcloud-auth --address 127.0.0.1 --port 254"
+expect "sql FILE: without the proxy's own sign-in to the database" not called "--auto-iam-authn"
 expect "sql FILE: for staging's instance" called "inferno-racing-staging:asia-northeast1:main"
 expect "sql FILE: psql signs in to inferno as the account, through the proxy" \
   grep --quiet --extended-regexp -- "^psql host=127\.0\.0\.1 port=254[0-9]{2} dbname=inferno user=$ADDRESS sslmode=disable --no-psqlrc --file=$work/check.sql$" "$work/calls"
 expect "sql FILE: what psql printed is shown without the address" said "connected as the reader's address"
 expect "sql FILE: never prints the address" not said "$ADDRESS"
 expect "sql FILE: the proxy is stopped" grep --quiet --line-regexp stopped "$work/proxy"
-expect "sql FILE: asks gcloud for an access token" called "gcloud auth print-access-token"
-expect "sql FILE: and for a database login token" called "gcloud sql generate-login-token"
-expect "sql FILE: the proxy has the access token in its environment" \
-  holds "$work/proxy-environment" "CSQL_PROXY_TOKEN=\"$STAND_IN_ACCESS_TOKEN\""
-expect "sql FILE: and the login token" holds "$work/proxy-environment" "CSQL_PROXY_LOGIN_TOKEN=\"$STAND_IN_LOGIN_TOKEN\""
-expect "sql FILE: neither token is on the proxy's command line" not grep --quiet -e "$STAND_IN_ACCESS_TOKEN" -e "$STAND_IN_LOGIN_TOKEN" "$work/calls"
-expect "sql FILE: psql's environment has neither token" not grep --quiet -e "$STAND_IN_ACCESS_TOKEN" -e "$STAND_IN_LOGIN_TOKEN" "$work/psql-environment"
-expect "sql FILE: nor the proxy's variables" not holds "$work/psql-environment" "CSQL_PROXY"
-expect "sql FILE: psql ran, so its environment was seen" holds "$work/psql-environment" "PATH"
-expect "sql FILE: never prints a token" not grep --quiet -e "$STAND_IN_ACCESS_TOKEN" -e "$STAND_IN_LOGIN_TOKEN" "$work/out"
-# A caller's shell that exports variables of the script's names does not carry the tokens to psql.
-TOKEN="exported by the caller" LOGIN_TOKEN="exported by the caller" \
-  expect "sql FILE: with TOKEN and LOGIN_TOKEN exported by the caller, runs" run sql staging "$work/check.sql"
-expect "sql FILE: and psql's environment still has neither token" \
-  not grep --quiet -e "$STAND_IN_ACCESS_TOKEN" -e "$STAND_IN_LOGIN_TOKEN" "$work/psql-environment"
+expect "sql FILE: asks gcloud for a database login token" called "gcloud sql generate-login-token"
+expect "sql FILE: and for no other token" not called "gcloud auth"
+expect "sql FILE: the proxy ran, so its environment was seen" holds "$work/proxy-environment" "PATH"
+expect "sql FILE: the proxy's environment has no token" not holds "$work/proxy-environment" "$STAND_IN_LOGIN_TOKEN"
+expect "sql FILE: nor a variable of the proxy's" not holds "$work/proxy-environment" "CSQL_PROXY_"
+expect "sql FILE: nor a password" not holds "$work/proxy-environment" "PGPASSWORD"
+expect "sql FILE: psql has the token as its password, in its environment" \
+  holds "$work/psql-environment" "PGPASSWORD=\"$STAND_IN_LOGIN_TOKEN\""
+expect "sql FILE: and a connection timeout of 20 s" holds "$work/psql-environment" "PGCONNECT_TIMEOUT=\"20\""
+expect "sql FILE: the token is on no command line" not holds "$work/calls" "$STAND_IN_LOGIN_TOKEN"
+expect "sql FILE: never prints the token" not said "$STAND_IN_LOGIN_TOKEN"
+PSQL_SHOWS_PASSWORD=yes expect "sql FILE: a file that prints the password, runs" run sql staging "$work/check.sql"
+expect "sql FILE: what it printed is shown without the token" said "password: a token"
+expect "sql FILE: and never with it" not said "$STAND_IN_LOGIN_TOKEN"
+# A caller's shell that exports variables of the script's names, or a password of its own, carries
+# nothing to the proxy, and psql's password is the token.
+PGPASSWORD="the caller's password" LOGIN_TOKEN="the caller's token" \
+  expect "sql FILE: with PGPASSWORD and LOGIN_TOKEN exported by the caller, runs" run sql staging "$work/check.sql"
+expect "sql FILE: the proxy ran, so its environment was seen (exported)" holds "$work/proxy-environment" "PATH"
+expect "sql FILE: and the proxy's environment has no password" not holds "$work/proxy-environment" "PGPASSWORD"
+expect "sql FILE: nor the token's variable" not holds "$work/proxy-environment" "LOGIN_TOKEN"
+expect "sql FILE: nor the token" not holds "$work/proxy-environment" "$STAND_IN_LOGIN_TOKEN"
+expect "sql FILE: psql's password is the token, not the caller's" \
+  holds "$work/psql-environment" "PGPASSWORD=\"$STAND_IN_LOGIN_TOKEN\""
+expect "sql FILE: and psql has no token's variable" not holds "$work/psql-environment" "LOGIN_TOKEN"
 
 expect "sql: a session" run sql staging
 expect "sql: psql with no file" grep --quiet --extended-regexp -- "^psql host=127\.0\.0\.1 port=254[0-9]{2} dbname=inferno user=$ADDRESS sslmode=disable$" "$work/calls"
+expect "sql: psql has the token as its password" holds "$work/psql-environment" "PGPASSWORD=\"$STAND_IN_LOGIN_TOKEN\""
+expect "sql: and a connection timeout of 20 s" holds "$work/psql-environment" "PGCONNECT_TIMEOUT=\"20\""
+expect "sql: the token is on no command line" not holds "$work/calls" "$STAND_IN_LOGIN_TOKEN"
 expect "sql: the proxy is stopped" grep --quiet --line-regexp stopped "$work/proxy"
 
 PROXY_FAILS="$ADDRESS" expect "sql: a proxy that stops fails the run" not run sql staging
 expect "sql: says the proxy stopped" said "the Cloud SQL Auth Proxy stopped"
-expect "sql: and what it said, without the address or a token" \
-  said "failed to connect as the reader's address with a token and a token: not authorized"
-expect "sql: a failure never prints a token" not grep --quiet -e "$STAND_IN_ACCESS_TOKEN" -e "$STAND_IN_LOGIN_TOKEN" "$work/out"
+expect "sql: and what it said, without the address" said "failed to connect as the reader's address: not authorized"
+expect "sql: a failure never prints the token" not said "$STAND_IN_LOGIN_TOKEN"
 expect "sql: psql is not run" not called "psql "
 
-for missing in access login empty; do
-  NO_TOKEN="$missing" expect "sql: with no ${missing} token, fails" not run sql staging
+for missing in fails empty; do
+  NO_TOKEN="$missing" expect "sql: with no token (gcloud ${missing}), fails" not run sql staging
   expect "sql: says gcloud gave no token (${missing})" said "gcloud gave no token: sign in with gcloud auth login"
   expect "sql: and starts no proxy (${missing})" not called "cloud-sql-proxy"
+  expect "sql: nor psql (${missing})" not called "psql "
 done
 
 mv "$work/bin/psql" "$work/psql"

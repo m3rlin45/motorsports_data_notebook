@@ -192,8 +192,8 @@ and 81): a read-only role that depends on neither the sign-in service nor the we
   the run started again passes. Made just before a release that changes the roles script, it is
   the release's.
 - `support_reader.sh sql staging` signs in as the reader: it starts the Cloud SQL Auth Proxy
-  (the instance accepts no other connection), with the person's own `gcloud` sign-in as the
-  database's, and runs `psql` (`cloud-sql-proxy` and `psql` on the PATH; the sign-in lasts an
+  (the instance accepts no other connection), on the person's own `gcloud` login, and runs `psql` with
+  `gcloud`'s database login token as the password (`cloud-sql-proxy` and `psql` on the PATH; the sign-in lasts an
   hour, as an entry does). Inside: `set role support_role`, then
   `select guard.support_enter('<team>', '<the reason>')` **in a transaction of its own,
   committed**, then read. An entry names one team, in any state, with a reason of 10 to 500
@@ -278,12 +278,12 @@ is told and not quoted):
 | The setup login may dress a person's login | yes: the support role, the limit of one connection and "inherits nothing", three changes |
 | Made between two deploys of one roles script | as designed: that run's `guard` said the three changes were made by hand and failed, the failure issue named `guard`, nothing was deployed; the same run started again passed, with the catalog test passing over the reader's login, and closed the issue |
 | The release before the login existed | passed with nothing said of a reader: production's state |
+| The reader signs in and runs SQL (`infra/bootstrap/support_reader_check.sql`, under the owner's `gcloud` login) | yes, every line as the file expects: in `cloudsqliamuser` (inherited) and `support_role` (set only, not inherited); limit 1, no attribute, no stored setting; it connects by the mark and holds no right by name; alone it reads no team table; it cannot take `team_role`, `signin_role`, `migrator`, `guard_owner`, Cloud SQL's admin role or another login; as `support_role` with no entry the guard answers no team and each of the four team tables shows 0 rows; an entry for a team not in the registry is `guard: refused`; four writes on a team table, `account`, `operator` and `guard.team_id()` are refused |
+| How the sign-in is made (cloud-sql-proxy 2.18.2) | the proxy on `gcloud`'s own login (`--gcloud-auth`) and the database on `gcloud sql generate-login-token` as the password. The proxy's automatic database sign-in cannot be used with `--gcloud-auth` (refused at start), and given the two tokens instead it starts and every connection times out after 30 s |
 
-Owed, each with what it waits for: the reader signing in and running SQL (the owner's own
-sign-in; `infra/bootstrap/support_reader_check.sql` is what to run, and it also shows whether
-the mark's right to connect reaches the login); an entry that succeeds and reads a team's rows
-on the instance (staging has no team until slice 4; shown on a plain PostgreSQL 18 by the
-tests); `remove` through Cloud SQL's API; the time-limited grant (#442; #433, ruling 81).
+Owed, each with what it waits for: an entry that succeeds and reads a team's rows on the
+instance (staging has no team until slice 4; shown on a plain PostgreSQL 18 by the tests);
+`remove` through Cloud SQL's API; the time-limited grant (#442; #433, ruling 81).
 
 Moved to later slices by the owner (2026-12-10), with what each needs: the support reader under
 the owner's raised identity to slice 3, which makes its policy; the request's `Host` and the two
