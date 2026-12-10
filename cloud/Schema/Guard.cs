@@ -76,8 +76,11 @@ public static class Guard
 
         // Everything is made as the one role, so that another member of it can manage it later.
         await Schema.Script.Become(connection, admin, cancel);
-        // A second guard waits this long for the first, and no longer.
-        await Execute(connection, "set local lock_timeout = '10s'", cancel);
+        // A second guard waits this long for the first, and no longer. The policy script reads
+        // policies and triggers as PostgreSQL prints them, which leaves out a schema's name where
+        // the search path finds it: with none, every name is printed whole, as in the migrate
+        // step, whatever the database or the setup's role was given.
+        await Execute(connection, "set local lock_timeout = '10s'; set local search_path = ''", cancel);
 
         var missing = await Texts(
             connection,
@@ -124,7 +127,7 @@ public static class Guard
 
         if (await Schema.Script.LeftAsync(connection, script, cancel) is { } left)
         {
-            throw new GuardException($"The roles script does not settle. After it ran, {left}");
+            throw new GuardException($"The roles script does not settle. After it ran, {left}. Nothing is changed.");
         }
 
         // The grants and policies, which the migrate step writes and records. With the script
@@ -153,7 +156,7 @@ public static class Guard
 
             if (await Schema.Script.LeftAsync(connection, policies, cancel) is { } unsettled)
             {
-                throw new GuardException($"The policy script does not settle. After it ran, {unsettled}");
+                throw new GuardException($"The policy script does not settle. After it ran, {unsettled}. Nothing is changed.");
             }
         }
 

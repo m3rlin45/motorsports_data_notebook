@@ -1,27 +1,58 @@
 namespace InfernoCloud.Schema;
 
+/// <summary>A policy of row-level security on a team table, as the policy script writes it.</summary>
+/// <param name="Table">The team table, or <see cref="Policies.Every"/> for every one.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Command"><c>all</c>, <c>select</c>, <c>insert</c>, <c>update</c> or <c>delete</c>.</param>
+/// <param name="Role">The one role it is for.</param>
+/// <param name="Using">Which rows the role sees, as written; null where the command has none.</param>
+/// <param name="Check">Which rows the role may leave, as written; null where the command has none.</param>
+public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check);
+
+/// <summary>A right on a table, as the policy script gives it.</summary>
+/// <param name="Schema">The table's schema.</param>
+/// <param name="Table">
+/// The table; in <c>team</c> also <see cref="Policies.Every"/> (every team table) or
+/// <see cref="Policies.Written"/> (every team table the web server writes).
+/// </param>
+/// <param name="Role">The role given it.</param>
+/// <param name="Privilege"><c>select</c>, <c>insert</c>, <c>update</c> or <c>delete</c>.</param>
+/// <param name="Columns">
+/// Null for the whole table; a column's name; or <see cref="Policies.NotTeam"/> for every column
+/// but <c>team_id</c>, so that a row cannot be moved to another team.
+/// </param>
+public sealed record TableGrant(string Schema, string Table, string Role, string Privilege, string? Columns = null);
+
 /// <summary>
-/// The policy script (#443 K10.2): every grant and every policy, in one place. A migration file
-/// never writes one, so a new table gets all of it with no line written by hand.
+/// The policy script (#443 K10.2): every grant, policy, function and trigger, in one place. A
+/// migration file never writes one, so a new table gets all of it with no line written by hand.
 /// </summary>
 /// <remarks>
 /// <para>
 /// It runs inside the <c>migrate</c> step's transaction, before the files and again after them
 /// (<see cref="Migrator"/>), as the role that owns each thing, and changes only what differs.
-/// The <c>guard</c> step runs it too when the database has recorded this very script: what it
-/// finds to change then was changed by hand (<see cref="Guard"/>).
+/// Before the files of a new database it finds no table, and every rule answers nothing for a
+/// table that is not there. The <c>guard</c> step runs it too when the database has recorded this
+/// very script: what it finds to change then was changed by hand (<see cref="Guard"/>).
 /// </para>
 /// <para>
-/// It gives; it does not take away. A grant that is on no list is the catalog test's to find
-/// (<see cref="Catalog"/>), and fails the deploy: it is never revoked silently.
-/// </para>
-/// <para>
-/// So far: who may use each schema. The team tables' policies, their grants and the guard's
-/// functions come with the first tables.
+/// It gives and puts back. It takes away one kind of thing: a function of ours that is not on
+/// its list, since a release that changes a function's arguments leaves the old one behind. A
+/// grant, a policy or a trigger that is on no list is the catalog test's to find
+/// (<see cref="Catalog"/>), and fails the deploy: it is never taken away silently.
 /// </para>
 /// </remarks>
 public static class Policies
 {
+    /// <summary>In place of a table's name: every team table.</summary>
+    public const string Every = "*";
+
+    /// <summary>In place of a table's name: every team table the web server writes.</summary>
+    public const string Written = "+";
+
+    /// <summary>In place of a column's name: every column but <c>team_id</c>.</summary>
+    public const string NotTeam = "-team_id";
+
     /// <summary>
     /// Who may use each schema: the exact list. Using a schema lets a role name the things in it
     /// and gives it none of them.
@@ -40,38 +71,556 @@ public static class Policies
         (Roles.OperatorSchema, Roles.SignIn),
         (Roles.OperatorSchema, Roles.GuardOwner),
         (Roles.GuardSchema, Roles.Team),
+        // The tables' owner writes the policies, which name the guard's function; it is given
+        // no right to run one.
+        (Roles.GuardSchema, Roles.Migrator),
+    ];
+
+    /// <summary>
+    /// The team tables the web server only reads, or only adds to: what a way in rests on
+    /// (#433, ruling 65), its team's anchor row, and the audit outbox. Every other team table is
+    /// the web server's to write, with no line here.
+    /// </summary>
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox"];
+
+    /// <summary>The team of the transaction, read once per statement: written bare, it ran once per row.</summary>
+    private const string OwnTeam = "team_id = (select guard.team_id())";
+
+    /// <summary>The same as PostgreSQL prints it, which is what a policy in place is compared with.</summary>
+    private const string OwnTeamPrinted = "(team_id = ( SELECT guard.team_id() AS team_id))";
+
+    /// <summary>Every policy: the exact list.</summary>
+    public static readonly TablePolicy[] TablePolicies =
+    [
+        // A request the guard has admitted sees and leaves its own team's rows, in every table.
+        new(Every, "team_p", "all", Roles.Team, OwnTeam, OwnTeam),
+        // The tables' owner is held to row-level security like anyone, so that nothing passes it
+        // by being the owner; its policy sees every row, for a file that alters a table.
+        new(Every, "migrator_p", "all", Roles.Migrator, "true", "true"),
+        // What a way in rests on is the sign-in service's alone to write (#433, ruling 65), in
+        // every team: it is what admits a user to a team in the first place.
+        new("membership", "signin_p", "all", Roles.SignIn, "true", "true"),
+        // The guard reads a membership to admit a request, before any team is entered.
+        new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
+        // Of a team's ordinary rows the sign-in service reads people's names and nothing else,
+        // and writes the person of an owner or of an invitation that names none.
+        new("person", "signin_read", "select", Roles.SignIn, "true", null),
+        new("person", "signin_insert", "insert", Roles.SignIn, null, "true"),
+        // make-team writes a new team's anchor row (#434 B9), and the audit trigger of a
+        // membership looks for it, with the writer's rights.
+        new("team", "signin_read", "select", Roles.SignIn, "true", null),
+        new("team", "signin_insert", "insert", Roles.SignIn, null, "true"),
+        // The audit entry of a membership's write is written with it.
+        new("audit_outbox", "signin_insert", "insert", Roles.SignIn, null, "true"),
+    ];
+
+    /// <summary>Every right on a table: the exact list.</summary>
+    public static readonly TableGrant[] TableGrants =
+    [
+        // The web server, inside a team: it reads every team table and writes the ordinary ones,
+        // never a row's team. The audit outbox it only adds to.
+        new(Roles.TeamSchema, Every, Roles.Team, "select"),
+        new(Roles.TeamSchema, Written, Roles.Team, "insert"),
+        new(Roles.TeamSchema, Written, Roles.Team, "delete"),
+        new(Roles.TeamSchema, Written, Roles.Team, "update", NotTeam),
+        new(Roles.TeamSchema, "audit_outbox", Roles.Team, "insert"),
+        // The sign-in service: the accounts, and what a way in rests on.
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update"),
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "delete"),
+        new(Roles.AccountSchema, "sign_in", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "sign_in", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "sign_in", Roles.SignIn, "update"),
+        new(Roles.AccountSchema, "sign_in", Roles.SignIn, "delete"),
+        new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "delete"),
+        new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
+        new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "team", Roles.SignIn, "select"),
+        new(Roles.TeamSchema, "team", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "person", Roles.SignIn, "select"),
+        new(Roles.TeamSchema, "person", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "select"),
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "update"),
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "delete"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert"),
+        // The guard's functions run as their owner, which reads what an entry rests on and moves
+        // a sign-in's last use.
+        new(Roles.AccountSchema, "sign_in", Roles.GuardOwner, "select"),
+        new(Roles.AccountSchema, "sign_in_use", Roles.GuardOwner, "select"),
+        new(Roles.AccountSchema, "sign_in_use", Roles.GuardOwner, "update"),
+        new(Roles.OperatorSchema, "team", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "membership", Roles.GuardOwner, "select"),
     ];
 
     /// <summary>The rules, in the order they are put right.</summary>
     public static IReadOnlyList<Rule> Script() =>
         [
-            .. Roles.Owners.Select(owner =>
-            {
-                var use = SchemaUse
-                    .Where(use => Roles.Schemas.Single(schema => schema.Schema == use.Schema).Owner == owner)
-                    .ToArray();
-                return new Rule(
-                    $"each role that works in a schema of {owner}'s may use it",
-                    """
-                    select format('grant usage on schema %I to %I', want.schema, want.role)
-                    from unnest(@schemas, @roles) with ordinality as want (schema, role, position)
-                    join pg_namespace n on n.nspname = want.schema
-                    join pg_roles r on r.rolname = want.role
-                    where not exists (
-                        select from aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
-                        where a.grantee = r.oid and a.privilege_type = 'USAGE'
-                    )
-                    order by want.position
-                    """,
-                    ("schemas", use.Select(pair => pair.Schema).ToArray()),
-                    ("roles", use.Select(pair => pair.Role).ToArray())
-                )
-                {
-                    As = owner,
-                };
-            }),
+            .. Roles.Owners.Select(SchemaUseOf),
+            // Functions first, then who may run them, then the policies that call them, then the
+            // triggers that run them.
+            .. Roles.Owners.Select(NoRightToRunByDefault),
+            .. Roles.Owners.Select(NoOtherFunction),
+            .. Function.All.Select(Written_),
+            .. Roles.Owners.Select(NobodyRunsUnnamed),
+            .. Roles.Owners.Select(MayRun),
+            RowLevelSecurity("on", "enable", "relrowsecurity"),
+            RowLevelSecurity("forced, the tables' owner included", "force", "relforcerowsecurity"),
+            .. TablePolicies.Select(PolicyOf),
+            .. TableGrants.Select(GrantOf),
+            NoStatistics,
+            NoIndexStatistics,
+            .. Trigger.All.Select(TriggerOf),
         ];
 
     /// <summary>What tells one version of the script from another (<see cref="Schema.Script.Hash"/>).</summary>
     public static string Hash(IReadOnlyList<Rule> script) => Schema.Script.Hash(script);
+
+    private static Rule SchemaUseOf(string owner)
+    {
+        var use = SchemaUse.Where(use => Roles.Schemas.Single(schema => schema.Schema == use.Schema).Owner == owner).ToArray();
+        return new Rule(
+            $"each role that works in a schema of {owner}'s may use it",
+            """
+            select format('grant usage on schema %I to %I', want.schema, want.role)
+            from unnest(@schemas, @roles) with ordinality as want (schema, role, position)
+            join pg_namespace n on n.nspname = want.schema
+            join pg_roles r on r.rolname = want.role
+            where not exists (
+                select from aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
+                where a.grantee = r.oid and a.privilege_type = 'USAGE'
+            )
+            order by want.position
+            """,
+            ("schemas", use.Select(pair => pair.Schema).ToArray()),
+            ("roles", use.Select(pair => pair.Role).ToArray())
+        )
+        {
+            As = owner,
+        };
+    }
+
+    /// <summary>
+    /// PostgreSQL lets everyone run a new function. A function of ours is run by the roles it
+    /// names, from the moment it is made (#443 K1, rule 8).
+    /// </summary>
+    private static Rule NoRightToRunByDefault(string owner) =>
+        new(
+            $"a function {owner} makes can be run by nobody until it says who",
+            """
+            select 'alter default privileges revoke execute on functions from public'
+            where not exists (
+                select from pg_default_acl d
+                join pg_roles r on r.oid = d.defaclrole
+                where r.rolname = @owner and d.defaclnamespace = 0 and d.defaclobjtype = 'f'
+                    and not exists (select from aclexplode(d.defaclacl) a where a.grantee = 0)
+            )
+            """,
+            ("owner", owner)
+        )
+        {
+            As = owner,
+        };
+
+    private static Function[] Of(string owner) => [.. Function.All.Where(function => function.Owner == owner)];
+
+    private static string[] SchemasOf(string owner) =>
+        [.. Roles.Schemas.Where(schema => schema.Owner == owner).Select(schema => schema.Schema)];
+
+    /// <summary>
+    /// A release that changes a function's arguments makes a new function and leaves the old
+    /// one; one made by hand is as much on no list.
+    /// </summary>
+    private static Rule NoOtherFunction(string owner) =>
+        new(
+            $"{owner} has no function but the listed ones",
+            """
+            select format('drop function %I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid))
+            from pg_proc p
+            join pg_namespace n on n.oid = p.pronamespace
+            join pg_roles o on o.oid = p.proowner
+            where n.nspname = any (@schemas) and o.rolname = @owner
+                and not exists (
+                    select from unnest(@in, @names, @arguments) as want (schema, name, arguments)
+                    where want.schema = n.nspname and want.name = p.proname
+                        and want.arguments = pg_get_function_arguments(p.oid)
+                )
+            order by 1
+            """,
+            ("schemas", SchemasOf(owner)),
+            ("owner", owner),
+            ("in", Of(owner).Select(function => function.Schema).ToArray()),
+            ("names", Of(owner).Select(function => function.Name).ToArray()),
+            ("arguments", Of(owner).Select(function => function.Arguments).ToArray())
+        )
+        {
+            As = owner,
+        };
+
+    /// <summary>
+    /// The function as written: its body, its result, whose rights it runs with, its setting. A
+    /// changed result cannot be replaced in place, so the function is dropped first; one the
+    /// policies call keeps its signature for good.
+    /// </summary>
+    private static Rule Written_(Function function) =>
+        new(
+            $"the function {function.Schema}.{function.Name} is as written",
+            """
+            select statement
+            from (
+                select 1 as step, format('drop function %I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) as statement
+                from pg_proc p
+                join pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = @schema and p.proname = @name
+                    and pg_get_function_arguments(p.oid) = @arguments
+                    and pg_get_function_result(p.oid) <> @result
+                union all
+                select 2, @create
+                where not exists (
+                    select from pg_proc p
+                    join pg_namespace n on n.oid = p.pronamespace
+                    join pg_language l on l.oid = p.prolang
+                    where n.nspname = @schema and p.proname = @name
+                        and pg_get_function_arguments(p.oid) = @arguments
+                        and pg_get_function_result(p.oid) = @result
+                        and l.lanname = 'plpgsql'
+                        and p.prosrc = @body
+                        and p.prosecdef = @definer
+                        and p.provolatile::text = @volatility
+                        and p.proconfig = array[@config]
+                )
+            ) made
+            order by step
+            """,
+            ("schema", function.Schema),
+            ("name", function.Name),
+            ("arguments", function.Arguments),
+            ("result", function.Result),
+            ("create", function.Create),
+            ("body", function.Body),
+            ("definer", function.Definer),
+            ("volatility", function.Volatility == "stable" ? "s" : "v"),
+            ("config", Function.Config)
+        )
+        {
+            As = function.Owner,
+        };
+
+    /// <summary>
+    /// The owner takes back what the owner gave. A right to everyone given by another role, with
+    /// a right to give it that is on no list, is not the owner's to take back: asked for here, it
+    /// was asked for again after every run. The catalog test names both.
+    /// </summary>
+    private static Rule NobodyRunsUnnamed(string owner) =>
+        new(
+            $"nobody runs a function of {owner}'s without being named",
+            """
+            select format('revoke all on function %I.%I(%s) from public', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid))
+            from pg_proc p
+            join pg_namespace n on n.oid = p.pronamespace
+            join pg_roles o on o.oid = p.proowner
+            where n.nspname = any (@schemas) and o.rolname = @owner
+                and exists (
+                    select from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                    where a.grantee = 0 and a.grantor = p.proowner
+                )
+            order by 1
+            """,
+            ("schemas", SchemasOf(owner)),
+            ("owner", owner)
+        )
+        {
+            As = owner,
+        };
+
+    private static Rule MayRun(string owner)
+    {
+        var may = Of(owner).SelectMany(function => function.MayRun.Select(role => (function, role))).ToArray();
+        return new Rule(
+            $"each role runs the functions of {owner}'s that name it",
+            """
+            select format('grant execute on function %I.%I(%s) to %I', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid), r.rolname)
+            from unnest(@in, @names, @arguments, @roles) with ordinality as want (schema, name, arguments, role, position)
+            join pg_namespace n on n.nspname = want.schema
+            join pg_proc p on p.pronamespace = n.oid and p.proname = want.name and pg_get_function_arguments(p.oid) = want.arguments
+            join pg_roles r on r.rolname = want.role
+            where not exists (
+                select from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                where a.grantee = r.oid and a.privilege_type = 'EXECUTE'
+            )
+            order by want.position
+            """,
+            ("in", may.Select(pair => pair.function.Schema).ToArray()),
+            ("names", may.Select(pair => pair.function.Name).ToArray()),
+            ("arguments", may.Select(pair => pair.function.Arguments).ToArray()),
+            ("roles", may.Select(pair => pair.role).ToArray())
+        )
+        {
+            As = owner,
+        };
+    }
+
+    private static Rule RowLevelSecurity(string what, string verb, string column) =>
+        new(
+            $"row-level security is {what} on every team table",
+            $"""
+            select format('alter table %I.%I {verb} row level security', n.nspname, c.relname)
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = @team and c.relkind in ('r', 'p') and not c.{column}
+            order by c.relname
+            """,
+            ("team", Roles.TeamSchema)
+        )
+        {
+            As = Roles.Migrator,
+        };
+
+    /// <summary>
+    /// A policy of the list on each table it is for: made where it is missing, and made again
+    /// where one of its name is not as written (loosened, or for another role).
+    /// </summary>
+    private static Rule PolicyOf(TablePolicy policy) =>
+        new(
+            policy.Table == Every
+                ? $"every team table has the policy {policy.Name}, as written"
+                : $"{Roles.TeamSchema}.{policy.Table} has the policy {policy.Name}, as written",
+            """
+            with at as (
+                select c.oid, c.relname
+                from pg_class c
+                join pg_namespace n on n.oid = c.relnamespace
+                where n.nspname = @team and c.relkind in ('r', 'p') and (@table = '*' or c.relname = @table)
+            ),
+            written as (
+                select p.polrelid
+                from pg_policy p
+                where p.polname = @name
+                    and p.polpermissive
+                    and p.polcmd::text = @command
+                    and p.polroles = array[(select r.oid from pg_roles r where r.rolname = @role)]
+                    and pg_get_expr(p.polqual, p.polrelid) is not distinct from @using_printed
+                    and pg_get_expr(p.polwithcheck, p.polrelid) is not distinct from @check_printed
+            )
+            select statement
+            from (
+                select at.relname, 1 as step, format('drop policy %I on %I.%I', @name, @team, at.relname) as statement
+                from at
+                join pg_policy p on p.polrelid = at.oid and p.polname = @name
+                where at.oid not in (select polrelid from written)
+                union all
+                select at.relname, 2, format('create policy %I on %I.%I for %s to %I%s%s', @name, @team, at.relname, @for, @role,
+                    coalesce(' using (' || @using || ')', ''), coalesce(' with check (' || @check || ')', ''))
+                from at
+                where at.oid not in (select polrelid from written)
+            ) made
+            order by relname, step
+            """,
+            ("team", Roles.TeamSchema),
+            ("table", policy.Table),
+            ("name", policy.Name),
+            ("for", policy.Command),
+            ("command", CommandLetter(policy.Command)),
+            ("role", policy.Role),
+            ("using", (object?)policy.Using ?? DBNull.Value),
+            ("check", (object?)policy.Check ?? DBNull.Value),
+            ("using_printed", (object?)Printed(policy.Using) ?? DBNull.Value),
+            ("check_printed", (object?)Printed(policy.Check) ?? DBNull.Value)
+        )
+        {
+            As = Roles.Migrator,
+        };
+
+    /// <summary>A policy's command as the catalog keeps it.</summary>
+    internal static string CommandLetter(string command) =>
+        command switch
+        {
+            "all" => "*",
+            "select" => "r",
+            "insert" => "a",
+            "update" => "w",
+            "delete" => "d",
+            _ => throw new ArgumentOutOfRangeException(nameof(command), command, "Not a policy's command."),
+        };
+
+    /// <summary>An expression of a policy as PostgreSQL prints it.</summary>
+    private static string? Printed(string? written) =>
+        written switch
+        {
+            null => null,
+            "true" => "true",
+            OwnTeam => OwnTeamPrinted,
+            _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
+        };
+
+    /// <summary>
+    /// The tables a right of the list is on. Used by the rule that gives it and by the catalog
+    /// test's clause that refuses any other, so that the two read the list the same way.
+    /// </summary>
+    internal const string GrantIsOn = """
+        (
+            want.tbl = held.relname
+            or (held.nspname = @team and want.tbl = '*')
+            or (held.nspname = @team and want.tbl = '+' and held.relname <> all (@unwritten))
+        )
+        """;
+
+    private static Rule GrantOf(TableGrant grant)
+    {
+        var where = grant.Table switch
+        {
+            Every => $"every table of {grant.Schema}",
+            Written => $"every table of {grant.Schema} the web server writes",
+            _ => $"{grant.Schema}.{grant.Table}",
+        };
+        (string, object)[] parameters =
+        [
+            ("schema", grant.Schema),
+            ("table", grant.Table),
+            ("role", grant.Role),
+            ("privilege", grant.Privilege),
+            ("team", Roles.TeamSchema),
+            ("unwritten", Unwritten),
+        ];
+        const string From = """
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            cross join lateral (select n.nspname, c.relname) as held
+            cross join lateral (select @table::text as tbl) as want
+            join pg_roles r on r.rolname = @role
+            """;
+        const string Where = $"where n.nspname = @schema and c.relkind in ('r', 'p') and {GrantIsOn}";
+        return grant.Columns is null
+            ? new Rule(
+                $"{grant.Role} may {grant.Privilege} on {where}",
+                $"""
+                select format('grant %s on %I.%I to %I', @privilege, n.nspname, c.relname, r.rolname)
+                {From}
+                {Where}
+                    and not exists (
+                        select from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+                        where a.grantee = r.oid and a.privilege_type = upper(@privilege)
+                    )
+                order by c.relname
+                """,
+                parameters
+            )
+            {
+                As = Roles.Migrator,
+            }
+            : new Rule(
+                grant.Columns == NotTeam
+                    ? $"{grant.Role} may {grant.Privilege} every column but a row's team on {where}"
+                    : $"{grant.Role} may {grant.Privilege} the column {grant.Columns} on {where}",
+                $"""
+                select format('grant %s (%s) on %I.%I to %I', @privilege,
+                    string_agg(quote_ident(a.attname), ', ' order by a.attnum), n.nspname, c.relname, r.rolname)
+                {From}
+                join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+                {Where}
+                    and (a.attname = @columns or (@columns = '-team_id' and a.attname <> 'team_id'))
+                    and not exists (
+                        select from aclexplode(a.attacl) x
+                        where x.grantee = r.oid and x.privilege_type = upper(@privilege)
+                    )
+                group by n.nspname, c.relname, r.rolname
+                order by c.relname
+                """,
+                [.. parameters, ("columns", grant.Columns)]
+            )
+            {
+                As = Roles.Migrator,
+            };
+    }
+
+    /// <summary>
+    /// With statistics the planner's estimates for one team's query are made from every team's
+    /// values (#433, ruling 55): off on every column, from the table's first deploy.
+    /// </summary>
+    private static readonly Rule NoStatistics = new(
+        "no statistics are gathered on a column of a team table",
+        """
+        select format('alter table %I.%I alter column %I set statistics 0', n.nspname, c.relname, a.attname)
+        from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_attribute a on a.attrelid = c.oid
+        where n.nspname = @team and c.relkind in ('r', 'p')
+            and a.attnum > 0 and not a.attisdropped and a.attstattarget is distinct from 0
+        order by c.relname, a.attnum
+        """,
+        ("team", Roles.TeamSchema)
+    )
+    {
+        As = Roles.Migrator,
+    };
+
+    /// <summary>
+    /// An index on an expression keeps statistics of the expression's values, gathered from
+    /// every team's rows like a column's (#433, ruling 55): off too. A column of an index that
+    /// is a column of the table has none, and cannot be given a target.
+    /// </summary>
+    private static readonly Rule NoIndexStatistics = new(
+        "no statistics are gathered on an expression of a team table's index",
+        """
+        select format('alter index %I.%I alter column %s set statistics 0', n.nspname, x.relname, a.attnum)
+        from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_index i on i.indrelid = c.oid
+        join pg_class x on x.oid = i.indexrelid
+        join pg_attribute a on a.attrelid = x.oid
+        where n.nspname = @team and c.relkind in ('r', 'p')
+            and a.attnum > 0 and i.indkey[a.attnum - 1] = 0 and a.attstattarget is distinct from 0
+        order by c.relname, x.relname, a.attnum
+        """,
+        ("team", Roles.TeamSchema)
+    )
+    {
+        As = Roles.Migrator,
+    };
+
+    /// <summary>
+    /// A trigger of the list: made where it is missing, and made again where one of its name is
+    /// not as written or is switched off. The query reads the catalog's tables and names none
+    /// of ours, so the guard's login, which may use no schema of ours, can ask it too.
+    /// </summary>
+    private static Rule TriggerOf(Trigger trigger) =>
+        new(
+            $"{Roles.TeamSchema}.{trigger.Table} has the trigger {trigger.Name}, as written",
+            """
+            with at as (
+                select c.oid
+                from pg_class c
+                join pg_namespace n on n.oid = c.relnamespace
+                where n.nspname = @team and c.relname = @table and c.relkind in ('r', 'p')
+            ),
+            written as (
+                select t.tgrelid
+                from pg_trigger t
+                where t.tgname = @name and pg_get_triggerdef(t.oid) = @printed and t.tgenabled = 'O'
+            )
+            select statement
+            from (
+                select 1 as step, format('drop trigger %I on %I.%I', @name, @team, @table) as statement
+                from at
+                join pg_trigger t on t.tgrelid = at.oid and t.tgname = @name
+                where at.oid not in (select tgrelid from written)
+                union all
+                select 2, @create
+                from at
+                where at.oid not in (select tgrelid from written)
+            ) made
+            order by step
+            """,
+            ("team", Roles.TeamSchema),
+            ("table", trigger.Table),
+            ("name", trigger.Name),
+            ("create", trigger.Create),
+            ("printed", trigger.Printed)
+        )
+        {
+            As = Roles.Migrator,
+        };
 }

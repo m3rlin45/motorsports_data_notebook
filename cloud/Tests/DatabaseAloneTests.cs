@@ -1,0 +1,276 @@
+using InfernoCloud.Schema;
+using Npgsql;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>
+/// The database alone (#443 K10.4, the third check): what keeps one team's rows from another is
+/// in the database, and holds with no statement of the web server's. Each test is a transaction
+/// under the web server's own login and role that hands the guard a token's hash and then does
+/// what a careless or a hostile server might; every team table is asked, by name from the
+/// catalog, so a table added later is covered with no line written here.
+/// </summary>
+[Collection(DatabaseCollection.Name)]
+public sealed class DatabaseAloneTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private async Task<(TeamOf A, TeamOf B)> TwoTeams()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        return (await World.MakeTeamAsync(cluster, "alpha", Cancel), await World.MakeTeamAsync(cluster, "bravo", Cancel));
+    }
+
+    /// <summary>How many rows of a table are a team's, and how many are another's.</summary>
+    private static async Task<(long Own, long Others)> Rows(NpgsqlConnection connection, string table, Guid team)
+    {
+        await using var command = new NpgsqlCommand(
+            $"select count(*) filter (where team_id = @team), count(*) filter (where team_id <> @team) from team.{table}",
+            connection
+        );
+        command.Parameters.AddWithValue("team", team);
+        await using var reader = await command.ExecuteReaderAsync(Cancel);
+        await reader.ReadAsync(Cancel);
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    /// <summary>Every row of a team's in a table, as text: to see that nothing changed.</summary>
+    private static Task<string> Print(NpgsqlDataSource look, string table, Guid team) =>
+        look.ScalarAsync<string>(
+            $"select coalesce(string_agg(t::text, E'\\n' order by t::text), '') from team.{table} t where team_id = @team",
+            Cancel,
+            ("team", team)
+        );
+
+    [Fact]
+    public async Task EnteredForATeamEveryTeamTableShowsThatTeamsRowsAndNoOther()
+    {
+        var (a, b) = await TwoTeams();
+        await using var look = cluster.AsSuperuser();
+        var tables = await World.TeamTablesAsync(look, Cancel);
+        Assert.Contains("membership", tables);
+
+        foreach (var table in tables)
+        {
+            // The test means something only where both teams have rows: a new team table adds
+            // its rows to what World makes.
+            await using (var all = await look.OpenConnectionAsync(Cancel))
+            {
+                var (ofA, others) = await Rows(all, table, a.Team);
+                Assert.True(ofA > 0 && others > 0, $"team.{table} needs rows of both teams for this test.");
+            }
+
+            var seen = await World.AsServerAsync(cluster, a.Hash, connection => Rows(connection, table, a.Team), Cancel);
+            Assert.True(seen.Own > 0, $"team.{table}: an entered request sees none of its own team's rows.");
+            Assert.Equal(0, seen.Others);
+
+            var other = await World.AsServerAsync(cluster, b.Hash, connection => Rows(connection, table, b.Team), Cancel);
+            Assert.True(other.Own > 0);
+            Assert.Equal(0, other.Others);
+        }
+    }
+
+    /// <summary>
+    /// The statements a server might send toward another team's rows, each in a transaction
+    /// entered for team A. <c>{0}</c> is the table; <c>@a</c> and <c>@b</c> the teams.
+    /// </summary>
+    public static readonly TheoryData<string, string> Toward = new()
+    {
+        { "delete the other team's rows", "delete from team.{0} where team_id = @b" },
+        { "delete every row", "delete from team.{0}" },
+        { "move its own rows to the other team", "update team.{0} set team_id = @b where team_id = @a" },
+        { "claim the other team's rows", "update team.{0} set team_id = @a where team_id = @b" },
+        {
+            "write a row of its own under the other team",
+            """
+            insert into team.{0}
+            select (jsonb_populate_record(null::team.{0}, to_jsonb(t) || jsonb_build_object('team_id', @b, 'id', uuidv7()))).*
+            from team.{0} t limit 1
+            """
+        },
+        { "lock the other team's rows", "select 1 from team.{0} where team_id = @b for update" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Toward))]
+    public async Task EnteredForATeamNoStatementReachesAnotherTeamsRows(string what, string statement)
+    {
+        var (a, b) = await TwoTeams();
+        await using var look = cluster.AsSuperuser();
+
+        foreach (var table in await World.TeamTablesAsync(look, Cancel))
+        {
+            var before = await Print(look, table, b.Team);
+            Assert.NotEqual("", before);
+
+            // Committed, so that a statement that got through would show.
+            await using (var database = cluster.As(TestCluster.Logins.Server, errorDetail: true))
+            await using (var connection = await database.OpenConnectionAsync(Cancel))
+            await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+            {
+                await World.EnterAsync(connection, a.Hash, Cancel);
+                try
+                {
+                    await connection.RunAsync(string.Format(statement, table), Cancel, ("a", a.Team), ("b", b.Team));
+                    await transaction.CommitAsync(Cancel);
+                }
+                catch (PostgresException refused)
+                {
+                    // Refused for want of the right or by the policy's check; or, where the
+                    // statement is allowed on the request's own rows, by a key of theirs (a
+                    // person a membership points at is not deleted). Never for another reason,
+                    // which would be the statement's own mistake.
+                    Assert.True(
+                        refused.SqlState is PostgresErrorCodes.InsufficientPrivilege or PostgresErrorCodes.RestrictViolation,
+                        $"team.{table}, to {what}: {refused.SqlState} {refused.MessageText}"
+                    );
+                }
+            }
+
+            Assert.Equal(before, await Print(look, table, b.Team));
+        }
+    }
+
+    [Fact]
+    public async Task EnteredForATeamARowsTeamCannotBeWrittenInAnyTable()
+    {
+        var (a, _) = await TwoTeams();
+        await using var look = cluster.AsSuperuser();
+
+        foreach (var table in await World.TeamTablesAsync(look, Cancel))
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+                World.AsServerAsync(
+                    cluster,
+                    a.Hash,
+                    connection => connection.RunAsync($"update team.{table} set team_id = team_id", Cancel),
+                    Cancel
+                )
+            );
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+    }
+
+    [Fact]
+    public async Task WithNothingEnteredEveryTeamTableIsEmptyAndTakesNoRow()
+    {
+        var (a, _) = await TwoTeams();
+        await using var look = cluster.AsSuperuser();
+
+        foreach (var table in await World.TeamTablesAsync(look, Cancel))
+        {
+            var seen = await World.AsServerAsync(cluster, null, connection => Rows(connection, table, a.Team), Cancel);
+            Assert.Equal((0, 0), seen);
+        }
+
+        // A row written for a team that was not entered is refused by the policy's check.
+        var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+            World.AsServerAsync(
+                cluster,
+                null,
+                connection =>
+                    connection.RunAsync(
+                        "insert into team.person (team_id, name) values (@team, 'nobody')",
+                        Cancel,
+                        ("team", a.Team)
+                    ),
+                Cancel
+            )
+        );
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+    }
+
+    [Fact]
+    public async Task TheWebServersLoginReachesNothingUntilItTakesItsRoleAndCanTakeNoOther()
+    {
+        await TwoTeams();
+        await using var database = cluster.As(TestCluster.Logins.Server);
+
+        foreach (
+            var statement in new[]
+            {
+                "select count(*) from team.person",
+                "select * from guard.enter(sha256('x'))",
+                $"set role {Roles.SignIn}",
+                $"set role {Roles.Migrator}",
+                $"set role {Roles.GuardOwner}",
+            }
+        )
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => database.RunAsync(statement, Cancel));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+    }
+
+    [Theory]
+    [InlineData("select count(*) from account.sign_in")]
+    [InlineData("select count(*) from account.user_account")]
+    [InlineData("select count(*) from operator.team")]
+    [InlineData("select * from guard.resolve(sha256('x'))")]
+    [InlineData("select guard.touch(uuidv7())")]
+    [InlineData("select guard.stamp()")]
+    [InlineData("insert into team.membership select * from team.membership")]
+    [InlineData("update team.membership set role = 'owner'")]
+    [InlineData("delete from team.membership")]
+    [InlineData("insert into team.team values (uuidv7())")]
+    [InlineData("delete from team.team")]
+    [InlineData("update team.audit_outbox set detail = 'nothing happened'")]
+    [InlineData("delete from team.audit_outbox")]
+    [InlineData("truncate team.person")]
+    [InlineData("create table team.mine (id integer)")]
+    [InlineData("alter table team.person disable row level security")]
+    public async Task TheWebServersRoleIsRefusedWhatIsNotItsOwn(string statement)
+    {
+        var (a, _) = await TwoTeams();
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+            World.AsServerAsync(cluster, a.Hash, connection => connection.RunAsync(statement, Cancel), Cancel)
+        );
+
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+    }
+
+    [Fact]
+    public async Task TheWebServersRoleWritesItsOwnTeamsOrdinaryRowsAndAddsToTheAuditOutbox()
+    {
+        var (a, _) = await TwoTeams();
+
+        var written = await World.AsServerAsync(
+            cluster,
+            a.Hash,
+            async connection =>
+            {
+                var made = await connection.RunAsync(
+                    "insert into team.person (team_id, name) values (@team, 'A driver')",
+                    Cancel,
+                    ("team", a.Team)
+                );
+                var renamed = await connection.RunAsync("update team.person set name = 'The driver' where name = 'A driver'", Cancel);
+                var removed = await connection.RunAsync("delete from team.person where name = 'The driver'", Cancel);
+                var told = await connection.RunAsync(
+                    "insert into team.audit_outbox (team_id, actor_kind, action) values (@team, 'user', 'a thing done')",
+                    Cancel,
+                    ("team", a.Team)
+                );
+                return (made, renamed, removed, told);
+            },
+            Cancel
+        );
+
+        Assert.Equal((1, 1, 1, 1), written);
+    }
+
+    [Fact]
+    public async Task TheSignInServicesRoleCannotEnterATeamOrReadItsOrdinaryRowsBeyondPeople()
+    {
+        var (a, _) = await TwoTeams();
+
+        foreach (var statement in new[] { "select * from guard.enter(@hash)", "select guard.team_id()", "select count(*) from team.audit_outbox" })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+                World.AsSignInAsync(cluster, connection => connection.RunAsync(statement, Cancel, ("hash", a.Hash)), Cancel)
+            );
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+    }
+}

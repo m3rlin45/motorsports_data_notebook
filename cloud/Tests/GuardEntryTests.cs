@@ -1,0 +1,409 @@
+using InfernoCloud.Schema;
+using Npgsql;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>
+/// The guard's functions on a real PostgreSQL 18 (#443 K10.3): what a token's hash admits a
+/// request to, the tokens that admit it to nothing, and what holds while a request runs.
+/// </summary>
+[Collection(DatabaseCollection.Name)]
+public sealed class GuardEntryTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private async Task<TeamOf> OneTeam()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        return await World.MakeTeamAsync(cluster, "alpha", Cancel);
+    }
+
+    private static Task<long> People(NpgsqlConnection connection) =>
+        connection.ScalarAsync<long>("select count(*) from team.person", Cancel);
+
+    [Fact]
+    public async Task AnEntryAnswersWhoTheUserIsInTheTeam()
+    {
+        var team = await OneTeam();
+
+        var answer = await World.AsServerAsync(
+            cluster,
+            null,
+            async connection =>
+            {
+                await using var command = new NpgsqlCommand("select person_id, role, scoped, fresh from guard.enter(@hash)", connection);
+                command.Parameters.AddWithValue("hash", team.Hash);
+                await using var reader = await command.ExecuteReaderAsync(Cancel);
+                Assert.True(await reader.ReadAsync(Cancel));
+                return (reader.GetGuid(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3));
+            },
+            Cancel
+        );
+
+        Assert.Equal((team.Person, "owner", false, false), answer);
+    }
+
+    [Theory]
+    [InlineData("now()", true)]
+    [InlineData("now() - interval '4 minutes'", true)]
+    [InlineData("now() - interval '6 minutes'", false)]
+    [InlineData("null", false)]
+    public async Task AnEntryIsFreshForFiveMinutesAfterAnAssertion(string assertedAt, bool fresh)
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync($"update account.sign_in set asserted_at = {assertedAt}", Cancel);
+
+        var answer = await World.AsServerAsync(
+            cluster,
+            null,
+            connection => connection.ScalarAsync<bool>("select fresh from guard.enter(@hash)", Cancel, ("hash", team.Hash)),
+            Cancel
+        );
+
+        Assert.Equal(fresh, answer);
+    }
+
+    /// <summary>What ends a sign-in or a way in, each done by hand before the request.</summary>
+    [Theory]
+    // Each sign-in its own unknown hash: the hash is unique.
+    [InlineData("a token nobody was given", "update account.sign_in set credential_hash = sha256(convert_to('another ' || id, 'UTF8'))")]
+    [InlineData("an expired sign-in", "update account.sign_in set expires_at = now() - interval '1 second'")]
+    [InlineData("a revoked sign-in", "update account.sign_in set revoked_at = now()")]
+    [InlineData("a sign-in whose row is gone", "delete from account.sign_in")]
+    [InlineData("a membership that has ended", "update team.membership set ends_at = now() - interval '1 second' where role = 'engineer'")]
+    [InlineData("a member removed from the team", "delete from team.membership where role = 'engineer'")]
+    [InlineData("a suspended team", "update operator.team set status = 'suspended', status_reason = 'unpaid'")]
+    [InlineData("a team in a state the guard does not know", "update operator.team set status = 'archived'")]
+    [InlineData("a team struck from the registry", "delete from operator.team")]
+    public async Task ATokenThatStandsForNothingIsRefusedAndSeesNothing(string what, string ended)
+    {
+        var owner = await OneTeam();
+        var (_, user) = await World.AddMemberAsync(cluster, owner, "An engineer", "engineer", Cancel);
+        var team = owner with { Hash = await World.SignInAsync(cluster, owner.Team, user, Cancel) };
+        Assert.Equal(2, await World.AsServerAsync(cluster, team.Hash, People, Cancel));
+        await using (var look = cluster.AsSuperuser())
+        {
+            await look.RunAsync(ended, Cancel);
+        }
+
+        await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
+        await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => World.EnterAsync(connection, team.Hash, Cancel));
+            Assert.True(refused.SqlState == "28000" && refused.MessageText == "guard: refused", $"{what}: {refused.MessageText}");
+        }
+
+        // And the connection that was refused goes on seeing nothing.
+        await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+        {
+            await World.EnterAsync(connection, null, Cancel);
+            Assert.Equal(0, await People(connection));
+            Assert.True(await connection.ScalarAsync<bool>("select guard.team_id() is null", Cancel));
+        }
+    }
+
+    [Theory]
+    [InlineData("null::bytea")]
+    [InlineData("''::bytea")]
+    [InlineData("'\\x00'::bytea")]
+    [InlineData("sha512('x')")]
+    public async Task AHashOfTheWrongShapeIsRefused(string hash)
+    {
+        await OneTeam();
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+            World.AsServerAsync(cluster, null, connection => connection.RunAsync($"select * from guard.enter({hash})", Cancel), Cancel)
+        );
+
+        Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
+    }
+
+    /// <summary>
+    /// The guard looks again at every statement: a transaction that entered while the sign-in
+    /// was good sees nothing more once it has ended, without waiting for its own end.
+    /// </summary>
+    [Theory]
+    [InlineData("update account.sign_in set revoked_at = now()")]
+    [InlineData("delete from team.membership")]
+    [InlineData("update operator.team set status = 'suspended'")]
+    public async Task ASignInEndedWhileARequestRunsIsSeenAtTheRequestsNextStatement(string ended)
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+
+        await World.AsServerAsync(
+            cluster,
+            team.Hash,
+            async connection =>
+            {
+                Assert.Equal(1, await People(connection));
+
+                await look.RunAsync(ended, Cancel);
+
+                Assert.Equal(0, await People(connection));
+                var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+                    connection.RunAsync("insert into team.person (team_id, name) values (@team, 'late')", Cancel, ("team", team.Team))
+                );
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+                return 0;
+            },
+            Cancel
+        );
+    }
+
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(System.Data.IsolationLevel.Serializable)]
+    public async Task ATransactionThatWouldNotSeeASignInEndIsRefused(System.Data.IsolationLevel level)
+    {
+        var team = await OneTeam();
+        await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
+        await using var transaction = await connection.BeginTransactionAsync(level, Cancel);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => World.EnterAsync(connection, team.Hash, Cancel));
+
+        Assert.Equal(("28000", "guard: the transaction is not READ COMMITTED"), (refused.SqlState, refused.MessageText));
+    }
+
+    [Fact]
+    public async Task ARequestEntersOnce()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+            World.AsServerAsync(cluster, a.Hash, connection => connection.RunAsync("select * from guard.enter(@hash)", Cancel, ("hash", b.Hash)), Cancel)
+        );
+
+        Assert.Equal(("28000", "guard: already entered"), (refused.SqlState, refused.MessageText));
+    }
+
+    [Fact]
+    public async Task WhatOneTransactionKeptIsDeadInTheNextOnTheSameConnection()
+    {
+        var team = await OneTeam();
+        await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
+        string kept;
+        await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+        {
+            await World.EnterAsync(connection, team.Hash, Cancel);
+            Assert.Equal(1, await People(connection));
+            kept = await connection.ScalarAsync<string>("select current_setting('guard.entered')", Cancel);
+            await transaction.CommitAsync(Cancel);
+        }
+
+        // The worst a server could do with it: keep it for the whole session.
+        await connection.RunAsync("select set_config('guard.entered', @kept, false)", Cancel, ("kept", kept));
+
+        await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+        {
+            await World.EnterAsync(connection, null, Cancel);
+            Assert.Equal(kept, await connection.ScalarAsync<string>("select current_setting('guard.entered')", Cancel));
+            Assert.True(await connection.ScalarAsync<bool>("select guard.team_id() is null", Cancel));
+            Assert.Equal(0, await People(connection));
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("anything")]
+    [InlineData("{0}")]
+    [InlineData("{0}{1}")]
+    [InlineData("{0}zz{1}")]
+    public async Task AValueTheServerWroteItselfAdmitsItToNothingWithoutAGoodToken(string forged)
+    {
+        await OneTeam();
+
+        var seen = await World.AsServerAsync(
+            cluster,
+            null,
+            async connection =>
+            {
+                // The transaction's own stamp, which the server could work out, and the hash
+                // of a token nobody was given.
+                var stamp = await connection.ScalarAsync<string>(
+                    "select to_char(now() at time zone 'utc', 'YYYYMMDDHH24MISSUS') || '|'",
+                    Cancel
+                );
+                var value = string.Format(forged, stamp, Convert.ToHexStringLower(World.MadeUp()));
+                await connection.RunAsync("select set_config('guard.entered', @value, true)", Cancel, ("value", value));
+                return await People(connection);
+            },
+            Cancel
+        );
+
+        Assert.Equal(0, seen);
+    }
+
+    /// <summary>
+    /// What enter keeps, written by the server itself with a good token's hash and the
+    /// transaction's own stamp, in a transaction that would go on seeing the sign-in as it was
+    /// when the transaction began: it admits to nothing, as enter refuses such a transaction. The
+    /// same value at READ COMMITTED admits, so what keeps it out is the level and not the value.
+    /// </summary>
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(System.Data.IsolationLevel.Serializable)]
+    public async Task AGoodValueTheServerWroteItselfAdmitsNothingInATransactionThatWouldNotSeeASignInEnd(System.Data.IsolationLevel level)
+    {
+        var team = await OneTeam();
+        await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
+
+        async Task Forge()
+        {
+            await World.EnterAsync(connection, null, Cancel);
+            var stamp = await connection.ScalarAsync<string>("select to_char(now() at time zone 'utc', 'YYYYMMDDHH24MISSUS') || '|'", Cancel);
+            await connection.RunAsync(
+                "select set_config('guard.entered', @value, true)",
+                Cancel,
+                ("value", stamp + Convert.ToHexStringLower(team.Hash))
+            );
+        }
+
+        await using (var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Cancel))
+        {
+            await Forge();
+            Assert.Equal(team.Team, await connection.ScalarAsync<Guid>("select guard.team_id()", Cancel));
+            Assert.Equal(1, await People(connection));
+        }
+
+        await using (var transaction = await connection.BeginTransactionAsync(level, Cancel))
+        {
+            await Forge();
+            Assert.True(await connection.ScalarAsync<bool>("select guard.team_id() is null", Cancel));
+            Assert.Equal(0, await People(connection));
+        }
+    }
+
+    [Fact]
+    public async Task AConnectionGoesBackToThePoolWithNothingOfTheRequest()
+    {
+        await OneTeam();
+        await using var database = cluster.As(TestCluster.Logins.Server);
+        int first;
+        await using (var connection = await database.OpenConnectionAsync(Cancel))
+        {
+            first = connection.ProcessID;
+            await connection.RunAsync($"set role {Roles.Team}", Cancel);
+            await connection.RunAsync("select set_config('guard.entered', 'left behind', false)", Cancel);
+        }
+
+        await using var again = await database.OpenConnectionAsync(Cancel);
+
+        Assert.Equal(first, again.ProcessID);
+        Assert.Equal(TestCluster.Logins.Server, await again.ScalarAsync<string>("select current_user::text", Cancel));
+        Assert.Equal("", await again.ScalarAsync<string>("select coalesce(current_setting('guard.entered', true), '')", Cancel));
+    }
+
+    private async Task<DateTime> LastSeen(TeamOf team)
+    {
+        await using var look = cluster.AsSuperuser();
+        return await look.ScalarAsync<DateTime>(
+            "select last_seen_at from account.sign_in_use where sign_in_id = @id",
+            Cancel,
+            ("id", team.SignIn)
+        );
+    }
+
+    private async Task Request(TeamOf team, string? first = null)
+    {
+        await using var database = cluster.As(TestCluster.Logins.Server, TimeSpan.FromSeconds(5), errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
+        await using var transaction = await connection.BeginTransactionAsync(Cancel);
+        if (first is not null)
+        {
+            await connection.RunAsync(first, Cancel);
+        }
+
+        await World.EnterAsync(connection, team.Hash, Cancel);
+        await transaction.CommitAsync(Cancel);
+    }
+
+    [Fact]
+    public async Task ASignInsLastUseMovesAtMostOnceADay()
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+        var made = await LastSeen(team);
+
+        await Request(team);
+        Assert.Equal(made, await LastSeen(team));
+
+        await look.RunAsync("update account.sign_in_use set last_seen_at = now() - interval '25 hours'", Cancel);
+        await Request(team);
+        var moved = await LastSeen(team);
+        Assert.True(moved > made);
+
+        await Request(team);
+        Assert.Equal(moved, await LastSeen(team));
+    }
+
+    [Fact]
+    public async Task ASignInsLastUseIsNotWrittenByARequestThatOnlyReads()
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync("update account.sign_in_use set last_seen_at = now() - interval '25 hours'", Cancel);
+        var old = await LastSeen(team);
+
+        await Request(team, "set transaction read only");
+
+        Assert.Equal(old, await LastSeen(team));
+    }
+
+    [Fact]
+    public async Task ASignInsLastUseIsNeverWaitedFor()
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync("update account.sign_in_use set last_seen_at = now() - interval '25 hours'", Cancel);
+        var old = await LastSeen(team);
+        await using var holder = await look.OpenConnectionAsync(Cancel);
+        await using (var held = await holder.BeginTransactionAsync(Cancel))
+        {
+            await holder.RunAsync("select 1 from account.sign_in_use for update", Cancel);
+
+            // Within the five seconds a statement of this request is given.
+            await Request(team);
+
+            await held.RollbackAsync(Cancel);
+        }
+
+        Assert.Equal(old, await LastSeen(team));
+    }
+
+    [Fact]
+    public async Task ARequestHeldOpenDoesNotKeepTheSignInServiceFromEndingTheSignIn()
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync("update account.sign_in_use set last_seen_at = now() - interval '25 hours'", Cancel);
+
+        await World.AsServerAsync(
+            cluster,
+            team.Hash,
+            async connection =>
+            {
+                // The request has moved the last use and is still open.
+                Assert.Equal(1, await People(connection));
+
+                await using var signIn = cluster.As(TestCluster.Logins.SignIn, TimeSpan.FromSeconds(5));
+                await using var other = await signIn.OpenConnectionAsync(Cancel);
+                await using var transaction = await other.BeginTransactionAsync(Cancel);
+                await other.RunAsync($"set local role {Roles.SignIn}", Cancel);
+                Assert.Equal(1, await other.RunAsync("update account.sign_in set revoked_at = now() where id = @id", Cancel, ("id", team.SignIn)));
+                await transaction.CommitAsync(Cancel);
+
+                Assert.Equal(0, await People(connection));
+                return 0;
+            },
+            Cancel
+        );
+    }
+}

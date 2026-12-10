@@ -12,13 +12,9 @@ public sealed class MigratorTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private static readonly MigrationFile First = new(1, "first", "create table team.first (id integer primary key);");
+    private static readonly MigrationFile First = TestFiles.First;
 
-    private static readonly MigrationFile Second = new(
-        2,
-        "second",
-        "create table team.second (id integer primary key);\nalter table team.first add column name text;"
-    );
+    private static readonly MigrationFile Second = TestFiles.Second;
 
     /// <summary>A new instance after its first <c>guard</c>.</summary>
     private async Task SetUp()
@@ -78,7 +74,7 @@ public sealed class MigratorTests(TestCluster cluster)
         var lines = await Migrate(First, Second);
 
         Assert.Equal(["Applying 0001_first.", "Applying 0002_second.", "The database is at version 2."], OfTheFiles(lines));
-        Assert.Equal($"{OwnTables},team.first:migrator,team.second:migrator", await Tables());
+        Assert.Equal($"{OwnTables},team.first:migrator,team.second:migrator,team.team:migrator", await Tables());
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
             $"1 first {First.Hash},2 second {Second.Hash}",
@@ -109,7 +105,7 @@ public sealed class MigratorTests(TestCluster cluster)
 
         // The run's log names the file and the database's own reason.
         Assert.StartsWith("File 0003_broken failed (22012 division by zero", failure.Message);
-        Assert.Equal($"{OwnTables},team.first:migrator", await Tables());
+        Assert.Equal($"{OwnTables},team.first:migrator,team.team:migrator", await Tables());
     }
 
     [Theory]
@@ -169,7 +165,7 @@ public sealed class MigratorTests(TestCluster cluster)
 
         Assert.Contains("a released file is never edited or renamed", edited.Message);
         Assert.Contains("a released file is never edited or renamed", renamed.Message);
-        Assert.Equal($"{OwnTables},team.first:migrator", await Tables());
+        Assert.Equal($"{OwnTables},team.first:migrator,team.team:migrator", await Tables());
     }
 
     [Fact]

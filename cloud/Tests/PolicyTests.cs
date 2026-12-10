@@ -1,0 +1,717 @@
+using InfernoCloud.Schema;
+using Npgsql;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>
+/// The policy script on a real PostgreSQL 18 (#443 K10.2): what the first deploy of the first
+/// tables says and makes, what it puts back when a hand changed a grant, a policy, a function or
+/// a trigger between deploys (the guard, under the recorded script), and what a release that
+/// changes a function does (the migration, under a new one).
+/// </summary>
+[Collection(DatabaseCollection.Name)]
+public sealed class PolicyTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static readonly Logins Logins = TestCluster.Logins;
+
+    private const string RolesUnchanged = "The roles are as the script says. Nothing changed.";
+    private const string PoliciesUnchanged = "The grants and policies are as the policy script says. Nothing changed.";
+    private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
+    private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
+
+    private static readonly IReadOnlyList<Rule> Script = Policies.Script();
+
+    /// <summary>A run of the guard: whether it passed, and what it said after what it found.</summary>
+    private async Task<(bool Passed, List<string> Lines)> RunGuard()
+    {
+        var said = new List<string>();
+        await using var setup = cluster.As(Logins.Setup, errorDetail: true);
+        var passed = await Guard.RunAsync(setup, Logins, TestCluster.Admin, said.Add, Cancel);
+        return (passed, [.. said.Where(line => !line.StartsWith("found: ", StringComparison.Ordinal))]);
+    }
+
+    private async Task<List<string>> Migrate(IReadOnlyList<MigrationFile> files)
+    {
+        var said = new List<string>();
+        await using var migrator = cluster.As(Logins.Migrator, TimeSpan.Zero, errorDetail: true);
+        await Migrator.RunAsync(migrator, files, Logins, TestCluster.Admin, said.Add, Cancel);
+        return said;
+    }
+
+    /// <summary>What a deploy that finds everything in place says, from the guard and from the migration.</summary>
+    private async Task NothingToChange()
+    {
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesUnchanged], guard.Lines);
+        var shipped = MigrationFile.Shipped();
+        Assert.Equal(
+            [
+                "The grants and policies are as the policy script says.",
+                "The catalog test passed.",
+                $"The database is at version {shipped.Count}, as the files are.",
+            ],
+            await Migrate(shipped)
+        );
+    }
+
+    /// <summary>The rule of the script a line was said by: its position in the script.</summary>
+    private static int RuleOf(string line)
+    {
+        var found = Script
+            .Select((rule, position) => (rule.What, position))
+            .Where(rule => line.StartsWith(rule.What + ": ", StringComparison.Ordinal))
+            .MaxBy(rule => rule.What.Length);
+        Assert.True(found.What is not null, $"No rule of the policy script says: {line}");
+        return found.position;
+    }
+
+    private static int RuleNamed(string what) => Script.Select(rule => rule.What).ToList().IndexOf(what);
+
+    /// <summary>
+    /// What the first deploy of the shipped files says: the first pass before the files, each in
+    /// the script's order, with nothing taken away; the files; the second pass, which gives the
+    /// new tables everything; and a count that is the lines said.
+    /// </summary>
+    private static void AssertTheFirstDeployOfTheTables(List<string> lines, string[] firstPass, string[] teamTables)
+    {
+        var shipped = MigrationFile.Shipped();
+        var applying = shipped.Select(file => $"Applying {file.Version:0000}_{file.Name}.").ToArray();
+        var first = lines.IndexOf(applying[0]);
+        var made = lines.FindIndex(line => line.StartsWith("The policy script made ", StringComparison.Ordinal));
+        Assert.True(first >= 0 && made > first, string.Join("\n", lines));
+
+        Assert.Equal(firstPass, lines[..first]);
+        Assert.Equal(applying, lines[first..(first + applying.Length)]);
+        var second = lines[(first + applying.Length)..made];
+        Assert.Equal(
+            [
+                $"The policy script made {firstPass.Length + second.Count} change(s).",
+                "The catalog test passed.",
+                $"The database is at version {shipped.Count}.",
+            ],
+            lines[made..]
+        );
+
+        // Nothing is taken away from a database that had nothing to take.
+        Assert.DoesNotContain(lines, line => line.Contains(": drop ", StringComparison.Ordinal) || line.Contains(": revoke ", StringComparison.Ordinal));
+
+        // The second pass in the script's order, and nothing of the first: row-level security
+        // before the policies, the policies before the rights, the triggers last.
+        var order = second.Select(RuleOf).ToArray();
+        Assert.Equal(order.Order(), order);
+        Assert.True(
+            order.Min() > RuleNamed("each role runs the functions of guard_owner's that name it"),
+            "The second pass made a function or gave a right to run one."
+        );
+        foreach (
+            var what in new[]
+            {
+                "row-level security is on on every team table",
+                "row-level security is forced, the tables' owner included on every team table",
+                "every team table has the policy team_p, as written",
+                "every team table has the policy migrator_p, as written",
+            }
+        )
+        {
+            Assert.Equal(teamTables.Length, second.Count(line => line.StartsWith(what + ": ", StringComparison.Ordinal)));
+        }
+
+        Assert.Contains(
+            "row-level security is on on every team table: alter table team.membership enable row level security",
+            second
+        );
+        Assert.Contains(
+            "every team table has the policy team_p, as written: create policy team_p on team.person for all to team_role "
+                + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))",
+            second
+        );
+        Assert.Contains(
+            "team_role may update every column but a row's team on every table of team the web server writes: "
+                + "grant update (id, name, removed_at, created_at) on team.person to team_role",
+            second
+        );
+        Assert.Contains("team.membership has the policy signin_p, as written: create policy signin_p on team.membership for all to signin_role using (true) with check (true)", second);
+        Assert.Contains(
+            "no statistics are gathered on a column of a team table: alter table team.membership alter column team_id set statistics 0",
+            second
+        );
+        Assert.Equal(
+            Trigger.All.Select(trigger => $"{Roles.TeamSchema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"),
+            second.Where(line => line.Contains(" has the trigger ", StringComparison.Ordinal))
+        );
+    }
+
+    /// <summary>The functions as the first pass makes them, and the rights to run them.</summary>
+    private static readonly string[] FunctionsMade =
+    [
+        "a function migrator makes can be run by nobody until it says who: "
+            + "alter default privileges revoke execute on functions from public",
+        "a function guard_owner makes can be run by nobody until it says who: "
+            + "alter default privileges revoke execute on functions from public",
+        .. Function.All.Select(function => $"the function {function.Schema}.{function.Name} is as written: {function.Create}"),
+        "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
+        "each role runs the functions of guard_owner's that name it: grant execute on function "
+            + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+    ];
+
+    private async Task<string[]> TeamTables()
+    {
+        await using var look = cluster.AsSuperuser();
+        return await World.TeamTablesAsync(look, Cancel);
+    }
+
+    [Fact]
+    public async Task ANewInstanceTakesTheShippedFilesInOneDeployAndTheNextChangesNothing()
+    {
+        await cluster.ResetAsync(Cancel);
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal("The policy script is new to this database: the migrate step applies it.", guard.Lines[^1]);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        AssertTheFirstDeployOfTheTables(
+            lines,
+            [
+                "each role that works in a schema of migrator's may use it: grant usage on schema team to team_role",
+                "each role that works in a schema of migrator's may use it: grant usage on schema team to signin_role",
+                "each role that works in a schema of migrator's may use it: grant usage on schema team to guard_owner",
+                "each role that works in a schema of migrator's may use it: grant usage on schema account to signin_role",
+                "each role that works in a schema of migrator's may use it: grant usage on schema account to guard_owner",
+                "each role that works in a schema of migrator's may use it: grant usage on schema operator to signin_role",
+                "each role that works in a schema of migrator's may use it: grant usage on schema operator to guard_owner",
+                "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
+                "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
+                .. FunctionsMade,
+            ],
+            await TeamTables()
+        );
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// Staging's path: an instance that the release before the first table left at version 0,
+    /// with that release's policy script recorded (813262838: who may use each schema, and
+    /// nothing else), takes the first tables in one deploy. That release's state is made by a run
+    /// of this one with nothing to apply, less what the earlier script never made.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtVersionZeroUnderTheEarlierScriptTakesTheFirstTablesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate([]);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop function {string.Join(", ", Function.All.Select(function => $"{function.Schema}.{function.Name}"))};
+            alter default privileges for role {Roles.Migrator} grant execute on functions to public;
+            alter default privileges for role {Roles.GuardOwner} grant execute on functions to public;
+            revoke usage on schema {Roles.GuardSchema} from {Roles.Migrator};
+            update {Migrator.PolicyTable} set hash = 'the policy script of 813262838';
+            """,
+            Cancel
+        );
+        Assert.Equal(
+            "functions 0, default rights 0, schema rights 8",
+            await look.ScalarAsync<string>(
+                """
+                select format('functions %s, default rights %s, schema rights %s',
+                    (select count(*) from pg_proc where pronamespace in ('guard'::regnamespace, 'team'::regnamespace)),
+                    (select count(*) from pg_default_acl),
+                    (select count(*) from pg_namespace n cross join lateral aclexplode(n.nspacl) a
+                        where n.nspname in ('team', 'account', 'operator', 'guard') and a.grantee <> n.nspowner))
+                """,
+                Cancel
+            )
+        );
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        AssertTheFirstDeployOfTheTables(
+            lines,
+            [
+                "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
+                .. FunctionsMade,
+            ],
+            await TeamTables()
+        );
+        Assert.Equal(Policies.Hash(Script), await look.ScalarAsync<string>($"select hash from {Migrator.PolicyTable}", Cancel));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// What a hand might change between deploys, each put back by the guard under the recorded
+    /// script, with the line that puts it back. Done as the server's superuser.
+    /// </summary>
+    public static readonly TheoryData<string, string[]> ChangedByHand = new()
+    {
+        {
+            "alter table team.person disable row level security",
+            ["row-level security is on on every team table: alter table team.person enable row level security"]
+        },
+        {
+            "alter table team.person no force row level security",
+            ["row-level security is forced, the tables' owner included on every team table: alter table team.person force row level security"]
+        },
+        {
+            "drop policy guard_p on team.membership",
+            ["team.membership has the policy guard_p, as written: create policy guard_p on team.membership for select to guard_owner using (true)"]
+        },
+        {
+            "alter policy team_p on team.person using (true)",
+            [
+                "every team table has the policy team_p, as written: drop policy team_p on team.person",
+                "every team table has the policy team_p, as written: create policy team_p on team.person for all to team_role "
+                    + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))",
+            ]
+        },
+        {
+            "alter policy team_p on team.audit_outbox to public",
+            [
+                "every team table has the policy team_p, as written: drop policy team_p on team.audit_outbox",
+                "every team table has the policy team_p, as written: create policy team_p on team.audit_outbox for all to team_role "
+                    + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))",
+            ]
+        },
+        {
+            // The web server's role would read every team's people.
+            "alter policy signin_read on team.person to signin_role, team_role",
+            [
+                "team.person has the policy signin_read, as written: drop policy signin_read on team.person",
+                "team.person has the policy signin_read, as written: create policy signin_read on team.person for select to signin_role using (true)",
+            ]
+        },
+        {
+            "revoke select on team.person from team_role",
+            ["team_role may select on every table of team: grant select on team.person to team_role"]
+        },
+        {
+            "revoke update (name) on team.person from team_role",
+            [
+                "team_role may update every column but a row's team on every table of team the web server writes: "
+                    + "grant update (name) on team.person to team_role",
+            ]
+        },
+        {
+            "revoke insert on account.sign_in from signin_role",
+            ["signin_role may insert on account.sign_in: grant insert on account.sign_in to signin_role"]
+        },
+        {
+            // A stamp that never changes keeps a request's entry alive into the next transaction.
+            "create or replace function guard.stamp() returns text language plpgsql stable security invoker "
+                + "set search_path = pg_catalog, pg_temp as $$ begin return '00000000000000000000|'; end $$",
+            [$"the function guard.stamp is as written: {Function.All.Single(function => function.Name == "stamp").Create}"]
+        },
+        {
+            "alter function guard.resolve(bytea) security invoker",
+            [$"the function guard.resolve is as written: {Function.All.Single(function => function.Name == "resolve").Create}"]
+        },
+        {
+            "alter function guard.team_id() reset search_path",
+            [$"the function guard.team_id is as written: {Function.All.Single(function => function.Name == "team_id").Create}"]
+        },
+        {
+            "alter function team.membership_audit() security definer",
+            [
+                "the function team.membership_audit is as written: "
+                    + Function.All.Single(function => function.Name == "membership_audit").Create,
+            ]
+        },
+        {
+            "grant execute on function guard.resolve(bytea) to public",
+            [
+                "nobody runs a function of guard_owner's without being named: revoke all on function guard.resolve(hash bytea, "
+                    + "OUT team_id uuid, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean, OUT sign_in_id uuid) from public",
+            ]
+        },
+        {
+            "revoke execute on function guard.enter(bytea) from team_role",
+            [
+                "each role runs the functions of guard_owner's that name it: grant execute on function "
+                    + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+            ]
+        },
+        {
+            "alter table team.person alter column name set statistics 100",
+            ["no statistics are gathered on a column of a team table: alter table team.person alter column name set statistics 0"]
+        },
+        {
+            "drop trigger membership_audit on team.membership",
+            [$"team.membership has the trigger membership_audit, as written: {Trigger.All.Single(trigger => trigger.Name == "membership_audit").Create}"]
+        },
+        {
+            "alter table team.membership disable trigger membership_one_owner",
+            [
+                "team.membership has the trigger membership_one_owner, as written: drop trigger membership_one_owner on team.membership",
+                "team.membership has the trigger membership_one_owner, as written: "
+                    + Trigger.All.Single(trigger => trigger.Name == "membership_one_owner").Create,
+            ]
+        },
+        {
+            "alter default privileges for role guard_owner grant execute on functions to public",
+            [
+                "a function guard_owner makes can be run by nobody until it says who: "
+                    + "alter default privileges revoke execute on functions from public",
+            ]
+        },
+        {
+            // Every policy that calls it goes with it, and all come back.
+            "drop function guard.team_id() cascade",
+            [
+                $"the function guard.team_id is as written: {Function.All.Single(function => function.Name == "team_id").Create}",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
+                .. new[] { "audit_outbox", "membership", "person", "team" }.Select(table =>
+                    $"every team table has the policy team_p, as written: create policy team_p on team.{table} for all to team_role "
+                    + "using (team_id = (select guard.team_id())) with check (team_id = (select guard.team_id()))"
+                ),
+            ]
+        },
+        {
+            "create function guard.extra() returns integer language sql as 'select 1'; alter function guard.extra() owner to guard_owner",
+            ["guard_owner has no function but the listed ones: drop function guard.extra()"]
+        },
+        {
+            // An index made by hand is given no statistics either.
+            "create index person_name_lower on team.person (team_id, lower(name))",
+            [
+                "no statistics are gathered on an expression of a team table's index: "
+                    + "alter index team.person_name_lower alter column 2 set statistics 0",
+            ]
+        },
+        {
+            "revoke usage on schema guard from team_role",
+            ["each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role"]
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(ChangedByHand))]
+    public async Task AChangeByHandIsPutBackByTheGuardAndFailsTheRun(string planted, string[] putBack)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(planted, Cancel);
+        }
+
+        var (passed, lines) = await RunGuard();
+
+        Assert.False(passed);
+        Assert.Equal(RolesUnchanged, lines[^2]);
+        Assert.Equal(
+            $"{PutBack}{lines.Count - 2} change(s) made by hand are put back. This run stops; start it again.",
+            lines[^1]
+        );
+        Assert.Equal(putBack, lines[..^2]);
+
+        // The run started again passes, and the next deploy finds nothing to change.
+        await NothingToChange();
+
+        // And a request entered for one team sees its own rows in every team table, and none of
+        // the other team's, which are there.
+        await using var look = cluster.AsSuperuser();
+        foreach (var table in await World.TeamTablesAsync(look, Cancel))
+        {
+            const string Counted = "select format('%s own, %s other', count(*) filter (where team_id = @a), count(*) filter (where team_id <> @a)) from team.{0}";
+            Assert.Equal(
+                $"team.{table}: 1 own, 1 other",
+                $"team.{table}: {await look.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team))}"
+            );
+            var seen = await World.AsServerAsync(
+                cluster,
+                a.Hash,
+                connection => connection.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team)),
+                Cancel
+            );
+            Assert.Equal($"team.{table}: 1 own, 0 other", $"team.{table}: {seen}");
+        }
+    }
+
+    /// <summary>
+    /// A release that changes a function: the script's hash is new, so the guard leaves the
+    /// differences to the migration, which drops a function of ours the list no longer names
+    /// (what a change of arguments leaves behind) and replaces one whose body differs.
+    /// </summary>
+    [Fact]
+    public async Task AReleaseDropsAFunctionTheListNoLongerNamesAndReplacesOneWhoseBodyDiffers()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var look = cluster.AsSuperuser();
+        // As the earlier release left them: touch with the arguments it had then, and a stamp
+        // as it was written then.
+        await look.RunAsync(
+            $"""
+            set role {Roles.GuardOwner};
+            create function guard.touch(which uuid, at timestamptz) returns void language plpgsql volatile security definer
+                set search_path = pg_catalog, pg_temp as $$ begin end $$;
+            create or replace function guard.stamp() returns text language plpgsql stable security invoker
+                set search_path = pg_catalog, pg_temp as $$ begin return to_char(now(), 'YYYYMMDDHH24MISSUS') || '|'; end $$;
+            reset role;
+            update {Migrator.PolicyTable} set hash = 'an earlier script';
+            """,
+            Cancel
+        );
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+        Assert.Equal(2L, await look.ScalarAsync<long>("select count(*) from pg_proc where proname = 'touch'", Cancel));
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            [
+                "guard_owner has no function but the listed ones: drop function guard.touch(which uuid, at timestamp with time zone)",
+                $"the function guard.stamp is as written: {Function.All.Single(function => function.Name == "stamp").Create}",
+                "The policy script made 2 change(s).",
+                "The catalog test passed.",
+                $"The database is at version {MigrationFile.Shipped().Count}, as the files are.",
+            ],
+            lines
+        );
+        Assert.Equal(
+            "touch(which uuid)",
+            await look.ScalarAsync<string>(
+                "select string_agg(proname || '(' || pg_get_function_arguments(oid) || ')', ', ') from pg_proc where proname = 'touch'",
+                Cancel
+            )
+        );
+        Assert.Equal(Policies.Hash(Script), await look.ScalarAsync<string>($"select hash from {Migrator.PolicyTable}", Cancel));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// A function the policies call cannot be dropped to change its result: a release that would
+    /// do so fails with the database's own refusal and changes nothing, rather than leaving the
+    /// team tables without their policy.
+    /// </summary>
+    [Fact]
+    public async Task AReleaseThatWouldDropAFunctionThePoliciesCallFailsAndChangesNothing()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var look = cluster.AsSuperuser();
+        // As an earlier release would have left it, had team_id answered text.
+        await look.RunAsync(
+            $"""
+            drop function guard.team_id() cascade;
+            set role {Roles.GuardOwner};
+            create function guard.team_id() returns text language sql stable security definer
+                set search_path = pg_catalog, pg_temp as $$ select null::text $$;
+            reset role;
+            create policy team_p on team.person for all to team_role
+                using (team_id::text = (select guard.team_id())) with check (team_id::text = (select guard.team_id()));
+            update {Migrator.PolicyTable} set hash = 'an earlier script';
+            """,
+            Cancel
+        );
+        Assert.True((await RunGuard()).Passed);
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(MigrationFile.Shipped()));
+
+        Assert.StartsWith(
+            "Refused (2BP01 cannot drop function guard.team_id() because other objects depend on it",
+            failure.Message
+        );
+        Assert.Contains("policy team_p on table team.person depends on function guard.team_id()", failure.Message);
+        Assert.EndsWith(
+            "while putting right \"the function guard.team_id is as written\": drop function guard.team_id(). Nothing is changed.",
+            failure.Message
+        );
+        // The function, the record of the script, and the one policy on it, as they were.
+        Assert.Equal(
+            "text; an earlier script; team_p on team.person",
+            await look.ScalarAsync<string>(
+                $"""
+                select concat_ws('; ',
+                    (select pg_get_function_result(p.oid) from pg_proc p where p.proname = 'team_id'),
+                    (select hash from {Migrator.PolicyTable}),
+                    (select string_agg('team_p on ' || polrelid::regclass::text, ', ' order by 1) from pg_policy where polname = 'team_p'))
+                """,
+                Cancel
+            )
+        );
+    }
+
+    /// <summary>
+    /// The guard reads policies and triggers as PostgreSQL prints them, and PostgreSQL leaves a
+    /// schema's name out where the search path finds it. A search path set on the database, the
+    /// setup's role's to set, finds our schemas for a role that may use them: the setup's role
+    /// may once it holds <c>pg_read_all_data</c>, which gives the use of every schema and is on
+    /// no list of ours. The guard sets its own search path, none, as the migrate step does.
+    /// </summary>
+    [Fact]
+    public async Task TheGuardReadsThePoliciesTheSameWhateverTheSearchPath()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                $"""
+                alter database {TestCluster.Database} set search_path = team, guard, public;
+                grant pg_read_all_data to {TestCluster.Admin};
+                """,
+                Cancel
+            );
+        }
+
+        var (passed, lines) = await RunGuard();
+
+        Assert.True(passed);
+        Assert.Equal([RolesUnchanged, PoliciesUnchanged], lines);
+    }
+
+    /// <summary>
+    /// A script that does not settle fails the guard and keeps nothing of the run: a team table
+    /// made by hand whose team_id is a domain over uuid is given its policy, which PostgreSQL
+    /// prints with a cast and so never reads as written.
+    /// </summary>
+    [Fact]
+    public async Task AGuardWhoseScriptDoesNotSettleChangesNothing()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync(
+            $"""
+            create domain team.key as uuid;
+            create table team.keyed (team_id team.key not null references team.team (team_id) on delete cascade,
+                id uuid not null, primary key (team_id, id));
+            alter table team.keyed owner to {Roles.Migrator};
+            """,
+            Cancel
+        );
+
+        var failure = await Assert.ThrowsAsync<GuardException>(RunGuard);
+
+        Assert.StartsWith(
+            "The policy script does not settle. After it ran, \"every team table has the policy team_p, as written\" "
+                + "still asks for: drop policy team_p on team.keyed; create policy team_p on team.keyed ",
+            failure.Message
+        );
+        Assert.EndsWith("Nothing is changed.", failure.Message);
+        Assert.Equal(
+            "row-level security f, policies 0, statistics the default",
+            await hand.ScalarAsync<string>(
+                """
+                select format('row-level security %s, policies %s, statistics %s', c.relrowsecurity,
+                    (select count(*) from pg_policy p where p.polrelid = c.oid),
+                    (select coalesce(string_agg(distinct a.attstattarget::text, ','), 'the default')
+                        from pg_attribute a where a.attrelid = c.oid and a.attnum > 0))
+                from pg_class c where c.oid = 'team.keyed'::regclass
+                """,
+                Cancel
+            )
+        );
+    }
+
+    /// <summary>
+    /// An index on an expression keeps statistics of its own (#433, ruling 55): a file that makes
+    /// one is given none by the second pass, and none are gathered. A target set on it by hand
+    /// is put back by the guard.
+    /// </summary>
+    [Fact]
+    public async Task AnIndexOnAnExpressionGathersNoStatistics()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var shipped = MigrationFile.Shipped();
+        // The team's column is the table's, with no target of its own; the name's lower case is
+        // the index's.
+        MigrationFile[] files =
+        [
+            .. shipped,
+            new MigrationFile(shipped.Count + 1, "index", "create index person_name_lower on team.person (team_id, lower(name));"),
+        ];
+        const string Said =
+            "no statistics are gathered on an expression of a team table's index: "
+            + "alter index team.person_name_lower alter column 2 set statistics 0";
+
+        var lines = await Migrate(files);
+
+        Assert.Equal(
+            [
+                $"Applying {files[^1].Version:0000}_index.",
+                Said,
+                "The policy script made 1 change(s).",
+                "The catalog test passed.",
+                $"The database is at version {files.Length}.",
+            ],
+            lines
+        );
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync("analyze team.person", Cancel);
+        Assert.Equal(
+            0L,
+            await look.ScalarAsync<long>(
+                "select count(*) from pg_statistic where starelid in ('team.person'::regclass, 'team.person_name_lower'::regclass)",
+                Cancel
+            )
+        );
+
+        // By hand, between deploys; with a target the same rows give statistics, so the count of
+        // none above is not for want of rows.
+        await look.RunAsync("alter index team.person_name_lower alter column 2 set statistics 100", Cancel);
+        await look.RunAsync("analyze team.person", Cancel);
+        Assert.NotEqual(
+            0L,
+            await look.ScalarAsync<long>("select count(*) from pg_statistic where starelid = 'team.person_name_lower'::regclass", Cancel)
+        );
+
+        var (passed, put) = await RunGuard();
+
+        Assert.False(passed);
+        Assert.Equal(Said, put[0]);
+        Assert.StartsWith($"{PutBack}1 change(s)", put[^1]);
+        Assert.Equal([RolesUnchanged, PoliciesUnchanged], (await RunGuard()).Lines);
+        Assert.Equal(
+            [
+                "The grants and policies are as the policy script says.",
+                "The catalog test passed.",
+                $"The database is at version {files.Length}, as the files are.",
+            ],
+            await Migrate(files)
+        );
+    }
+
+    /// <summary>
+    /// A listed function made again by another role is not the policy script's to put back: its
+    /// owner's statement is refused, and the run fails with the database's refusal, changing
+    /// nothing. (The catalog test names the function by its owner.)
+    /// </summary>
+    [Fact]
+    public async Task AListedFunctionMadeAgainByAnotherRoleFailsTheGuardWithTheRefusal()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                """
+                drop function guard.touch(uuid);
+                create function guard.touch(which uuid) returns void language plpgsql volatile security definer
+                    set search_path = pg_catalog, pg_temp as $$ begin end $$;
+                """,
+                Cancel
+            );
+        }
+
+        var failure = await Assert.ThrowsAsync<GuardException>(RunGuard);
+
+        Assert.StartsWith(
+            "Refused (42501 must be owner of function touch) while putting right \"the function guard.touch is as written\": create or replace function guard.touch(",
+            failure.Message
+        );
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, Assert.IsType<PostgresException>(failure.InnerException).SqlState);
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal("postgres", await look.ScalarAsync<string>("select proowner::regrole::text from pg_proc where proname = 'touch'", Cancel));
+    }
+}
