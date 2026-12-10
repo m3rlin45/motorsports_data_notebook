@@ -2,9 +2,11 @@
 # Deploys the image to each service of the environment, as a new revision that gets no traffic
 # and is reachable at an address of its own. One image; the command makes it that service.
 # Where the environment has a database the revision is also given Cloud Run's socket to it and
-# told which it is and as whom to sign in. That is set here and not by OpenTofu: a deploy names
-# its revision, and Cloud Run refuses a change to the service that carries that name with other
-# settings, so an apply cannot add them to a service that has been deployed.
+# told which it is, as whom to sign in and which environment it is in (OpenTofu's `settings`: the
+# environment's name is behind the same switch as the database, so the two come together). That is
+# set here and not by OpenTofu: a deploy names its revision, and Cloud Run refuses a change to the
+# service that carries that name with other settings, so an apply cannot add them to a service
+# that has been deployed.
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 

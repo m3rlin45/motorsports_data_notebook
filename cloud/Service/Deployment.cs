@@ -1,0 +1,54 @@
+namespace InfernoCloud.Service;
+
+/// <summary>
+/// The addresses of the environment a service runs in (#434, slice 4): what a sign-in ceremony and
+/// the web app's session are checked against. Production runs the image staging ran, so nothing
+/// of an environment can be compiled in as "this one": a revision is told its environment's name
+/// by the deploy step (OpenTofu's <c>settings</c>, behind the identity switch) and takes the
+/// addresses from the table here. None of them is ever read from a request: behind Firebase
+/// Hosting a request's <c>Host</c> is the service's own <c>run.app</c> address.
+/// </summary>
+/// <param name="WebOrigin">The web app's origin: the environment's main site.</param>
+/// <param name="SignInOrigin">The sign-in host's origin.</param>
+/// <param name="RelyingPartyId">
+/// The relying-party ID credentials are enrolled under: the sign-in host's name. It is not to
+/// change once a credential has been enrolled under it.
+/// </param>
+public sealed record Deployment(string WebOrigin, string SignInOrigin, string RelyingPartyId)
+{
+    /// <summary>The variable that names the environment.</summary>
+    public const string Variable = "INFERNO_ENVIRONMENT";
+
+    /// <summary>Staging (infra/envs/staging/main.tf).</summary>
+    public static Deployment Staging { get; } =
+        new("https://staging.inferno.racing", "https://auth.staging.inferno.racing", "auth.staging.inferno.racing");
+
+    /// <summary>
+    /// Production (infra/envs/production/main.tf): the site is the apex, www redirecting to it; the
+    /// sign-in host is the name main.tf says the switch is to be turned on with, not yet declared.
+    /// </summary>
+    public static Deployment Production { get; } =
+        new("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing");
+
+    /// <summary>
+    /// The environment Cloud Run told this program it runs in, or null where it was told none
+    /// (production, until its switch is on; a local run; the tests).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The variable is set to anything but one of the names in the table, the empty value included:
+    /// a service never guesses its addresses.
+    /// </exception>
+    public static Deployment? FromEnvironment() => From(Environment.GetEnvironmentVariable);
+
+    /// <summary><see cref="FromEnvironment"/>, reading the variable through <paramref name="read"/>.</summary>
+    public static Deployment? From(Func<string, string?> read) =>
+        read(Variable) switch
+        {
+            null => null,
+            "staging" => Staging,
+            "production" => Production,
+            var other => throw new InvalidOperationException(
+                $"{Variable} is '{other}', which is not an environment this image knows (staging, production)."
+            ),
+        };
+}

@@ -60,9 +60,9 @@ database() {
   cat "$RUN_DIR/database"
 }
 
-# settings_of SERVICE: what that service's revisions are told of the database, as gcloud takes
-# environment variables (NAME=value,NAME=value), or nothing where the environment has none. The
-# infra step wrote it, from OpenTofu's `settings` output.
+# settings_of SERVICE: what that service's revisions are told of the database and of the
+# environment, as gcloud takes environment variables (NAME=value,NAME=value), or nothing where the
+# environment has no database. The infra step wrote it, from OpenTofu's `settings` output.
 settings_of() {
   if [ ! -e "$RUN_DIR/settings" ]; then
     echo "the infra step left no word of the services' settings in $RUN_DIR" >&2

@@ -44,7 +44,8 @@ provider "google-beta" {
 module "platform" {
   source = "../../modules/platform"
 
-  project_id = local.project_id
+  project_id  = local.project_id
+  environment = "production"
 
   # The apex's cutover (#449 A3): the product's site, and www redirecting to it. The owner makes
   # the DNS records that infra/bootstrap/dns_records.sh lists, in the order of the cutover's steps.

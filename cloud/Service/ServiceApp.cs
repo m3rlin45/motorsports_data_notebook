@@ -43,6 +43,14 @@ public static class ServiceApp
             builder.Services.AddSingleton(database);
         }
 
+        // The environment's addresses, by the name the deploy step told the revision (#434, slice
+        // 4); none where it was told none, as in production until its switch is on. A name the
+        // table does not hold stops the service here, at start.
+        if (Deployment.FromEnvironment() is { } deployment)
+        {
+            builder.Services.AddSingleton(deployment);
+        }
+
         return builder;
     }
 
@@ -100,7 +108,16 @@ public static class ServiceApp
                 return Results.Json(new Health("ok", service, "ok"), ServiceJson.Default.Health);
             }
         );
-        app.MapGet("/version", () => new VersionInfo(BuildInfo.Commit));
+        app.MapGet(
+            "/version",
+            (HttpContext context) =>
+            {
+                // TEMPORARY (#434, slice 4): in staging, one line in the log of what Hosting passed
+                // on; the answer is the same everywhere.
+                HostingProbe.Write(context);
+                return new VersionInfo(BuildInfo.Commit);
+            }
+        );
         return app;
     }
 }

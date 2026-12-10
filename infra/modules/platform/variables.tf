@@ -3,6 +3,22 @@ variable "project_id" {
   type        = string
 }
 
+variable "environment" {
+  description = <<-EOT
+    The environment's name, staging or production. Where the switch is on, each service's
+    revisions are told it (the `settings` output), and the service takes its addresses from a
+    table compiled into the image by that name (cloud/Service/Deployment.cs): production runs
+    staging's image, so nothing of an environment is compiled in under any other key, and nothing
+    is read from a request.
+  EOT
+  type        = string
+
+  validation {
+    condition     = contains(["staging", "production"], var.environment)
+    error_message = "The environment is staging or production: the image knows no other."
+  }
+}
+
 variable "region" {
   description = "Where the service and the image repository are. Tokyo, for latency (#433, ruling 6)."
   type        = string
