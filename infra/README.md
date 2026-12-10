@@ -118,9 +118,9 @@ through the pipeline and was removed in the next commit.
 | A failed job fails its step | yes: the step reads the execution's own count (one task failed), the run stopped there, nothing was deployed, and the failure issue named `guard` |
 | The guard's record of the script behaves as on a laptop | *probe:* yes. With the role `migrator` allowed by hand to make a database, the next run's `guard` said what it found, took it back, and failed; the same run started again passed and closed the issue |
 
-Not measured here, and why: the support reader under the owner's raised identity waits for that
-login (it comes with the operator's tool); the request's `Host` and the two `__session` cookies
-in a real browser wait for the sign-in pages (slice 4).
+Moved to later slices by the owner (2026-12-10), with what each needs: the support reader under
+the owner's raised identity to slice 3, which makes its policy; the request's `Host` and the two
+`__session` cookies in a real browser to slice 4, which makes the sign-in pages.
 
 A service's `/health` signs in under its own login and asks the database for nothing more
 (`select 1`). It does not read the version table: no service login has a right on any table

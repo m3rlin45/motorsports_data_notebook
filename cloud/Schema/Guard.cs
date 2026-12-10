@@ -69,6 +69,34 @@ public static class Guard
             say($"found: {what}: {(found.Count == 0 ? "none" : string.Join("; ", found))}");
         }
 
+        // TEMPORARY, for the lists slice 3's catalog test is written from (#434): two things
+        // asked of the instance and undone, as the setup's role.
+        foreach (
+            var (what, statement) in new[]
+            {
+                ("a login can be told to inherit nothing", $"alter role \"{logins.Server}\" noinherit"),
+                (
+                    "a login can be taken out of Cloud SQL's role for service accounts",
+                    $"revoke cloudsqliamserviceaccount from \"{logins.Server}\""
+                ),
+            }
+        )
+        {
+            await Execute(connection, "savepoint asked", cancel);
+            try
+            {
+                await Execute(connection, "select set_config('role', @admin, true)", cancel, ("admin", admin));
+                await Execute(connection, statement, cancel);
+                say($"found: asked: {what}: yes (undone)");
+            }
+            catch (PostgresException refused)
+            {
+                say($"found: asked: {what}: no ({refused.SqlState} {refused.MessageText})");
+            }
+
+            await Execute(connection, "rollback to savepoint asked", cancel);
+        }
+
         // Everything is made as the one role, so that another member of it can manage it later.
         await Execute(connection, "select set_config('role', @admin, true)", cancel, ("admin", admin));
         // A second guard waits this long for the first, and no longer.
@@ -259,6 +287,85 @@ public static class Guard
                 current_setting('server_version'), current_setting('max_connections'),
                 current_setting('superuser_reserved_connections'), current_setting('reserved_connections'),
                 coalesce(nullif(current_setting('createrole_self_grant'), ''), 'nothing beyond admin'))
+            """
+        ),
+        // TEMPORARY, with the two questions above: the whole of what the instance holds, which
+        // the test database has none of.
+        (
+            "every role",
+            """
+            select format('%s%s%s%s%s%s%s%s', r.rolname,
+                case when r.rolcanlogin then ' login' else '' end,
+                case when r.rolinherit then '' else ' noinherit' end,
+                case when r.rolcreaterole then ' createrole' else '' end,
+                case when r.rolcreatedb then ' createdb' else '' end,
+                case when r.rolsuper then ' superuser' else '' end,
+                case when r.rolreplication then ' replication' else '' end,
+                case when r.rolbypassrls then ' bypassrls' else '' end)
+            from pg_roles r order by r.rolname
+            """
+        ),
+        (
+            "every membership",
+            """
+            select format('%s in %s%s%s%s', m.rolname, r.rolname,
+                case when am.admin_option then ' admin' else '' end,
+                case when am.inherit_option then '' else ' noinherit' end,
+                case when am.set_option then '' else ' noset' end)
+            from pg_auth_members am
+            join pg_roles r on r.oid = am.roleid
+            join pg_roles m on m.oid = am.member
+            order by r.rolname, m.rolname
+            """
+        ),
+        (
+            "schemas",
+            """
+            select format('%s of %s, access %s', n.nspname, o.rolname, coalesce(n.nspacl::text, 'the defaults'))
+            from pg_namespace n join pg_roles o on o.oid = n.nspowner
+            where n.nspname not like 'pg\_temp%' and n.nspname not like 'pg\_toast%'
+            order by n.nspname
+            """
+        ),
+        (
+            "default access",
+            """
+            select format('for %s in %s on %s: %s', o.rolname, coalesce(n.nspname, 'every schema'), d.defaclobjtype, d.defaclacl::text)
+            from pg_default_acl d
+            join pg_roles o on o.oid = d.defaclrole
+            left join pg_namespace n on n.oid = d.defaclnamespace
+            order by 1
+            """
+        ),
+        (
+            "languages",
+            """
+            select format('%s, access %s', l.lanname, coalesce(l.lanacl::text, 'the defaults'))
+            from pg_language l order by l.lanname
+            """
+        ),
+        (
+            "extensions",
+            "select format('%s %s in %s', e.extname, e.extversion, n.nspname) from pg_extension e join pg_namespace n on n.oid = e.extnamespace order by 1"
+        ),
+        (
+            "functions of the instance's own",
+            """
+            select format('%s: %s%s', n.nspname, count(*), case when bool_or(p.prosecdef) then ', some with their owner''s rights' else '' end)
+            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname not in ('pg_catalog', 'information_schema')
+            group by n.nspname order by n.nspname
+            """
+        ),
+        (
+            "what a role holds on the system's functions and tables beyond the defaults",
+            """
+            select format('%s %s: %s', c.relkind, c.relname, c.relacl::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = 'pg_catalog' and c.relacl is not null
+                and (c.relacl::text like '%cloudsql%' or c.relacl::text not like '%=r/%')
+            order by c.relname
+            limit 40
             """
         ),
         (
