@@ -12,3 +12,7 @@ InfernoCloud.SignIn     # the sign-in service
 Npgsql
 Microsoft.Extensions.Logging.Abstractions
 Microsoft.Extensions.DependencyInjection.Abstractions
+
+# The data layer's mapper of statements' arguments and rows (#433, ruling 54), which only the data
+# layer refers to; it brings nothing.
+Dapper

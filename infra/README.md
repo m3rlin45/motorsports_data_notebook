@@ -203,6 +203,31 @@ makes can be run by nobody until the script says who.
 | `guard_owner` | owns the guard's functions: reads sign-ins, memberships and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
+**Making a team** (#434 B9; slice 4). A team is made by `make-team`, never by a request: a
+command of the sign-in service's own code, run as the Cloud Run job `make-team` under the sign-in
+service's account and database login (`modules/platform/sign_in.tf`, behind the switch; the
+module's `commands` output lists the commands an environment has).
+
+```bash
+infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
+```
+
+- Under the operator's `gcloud` login (the project's Owner), the script starts the job with those
+  arguments, waits, and prints what the job said, with the address masked. The address is never
+  in the repository; it stays in the job's execution record (accepted, #434 B9).
+- In one transaction: the registry row, the anchor row, the owner's person, the owner's
+  invitation (seven days; only the SHA-256 of its token is stored) and the team's audit row
+  (`operator`, `team made`). Stopped anywhere it leaves nothing.
+- Refused, with nothing made: an address that has an account, or a pending invitation in any
+  team (a second team for one account comes with slice 6). Two runs at once for one address can
+  both invite it; the second acceptance is then refused by the account's unique address.
+- **Until mail exists (slice 5) the invitation's link is written to the job's log, in staging
+  only** (accepted for one slice, #434 B9: a credential in a log). The link is
+  `<sign-in host>/invitation#<team id>.<token>`: the token is after `#`, so it reaches no
+  server's log. Told any other environment, or none, the command refuses before it opens the
+  database, and the script refuses production before it calls Google. Slice 5 removes both the
+  log line and the refusal.
+
 **The support reader** (#434 B9, the operator's third way into a team's data; #433, rulings 79
 and 81): a read-only role that depends on neither the sign-in service nor the web server.
 
@@ -382,6 +407,9 @@ infra/
      another's command) and, where there is a database, as signed in to it; only then move the
      `traffic` of each. One service failing its check
      leaves the traffic of all where it was;
+   - `commands`: give each of the operator's commands (below) the run's image, so that a command
+     run by hand is the code that serves. It runs none. With no commands it passes having done
+     nothing;
    - `hosting`: release every site in one release, and ask each for its page and for its own
      service behind it;
    - `settled`: a second `tofu plan` must find nothing to change;

@@ -151,6 +151,7 @@ public sealed class MembershipTests(TestCluster cluster)
 
         Assert.Equal(
             $"""
+            operator | - | team made | team | owner's person {team.Person}, invited by invitation {team.Invitation}
             database role signin_role | - | membership made | membership | user {team.User}, role owner
             user | {actor} | membership made | membership | user {user}, role driver, scoped
             user | {actor} | membership changed | membership | user {user}, role engineer
@@ -169,7 +170,7 @@ public sealed class MembershipTests(TestCluster cluster)
             await transaction.RollbackAsync(Cancel);
         }
 
-        Assert.Equal(4, (await Audit(team.Team)).Split('\n').Length);
+        Assert.Equal(5, (await Audit(team.Team)).Split('\n').Length);
     }
 
     [Fact]

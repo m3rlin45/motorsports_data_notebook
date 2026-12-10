@@ -152,8 +152,9 @@ public sealed class TestCluster
         );
 
     /// <summary>The test database as a service holds it, signed in as <paramref name="login"/>.</summary>
-    public MainDatabase Service(string login) =>
-        MainDatabase.Open(new DatabaseSettings(superuser.Host!, Database, login, superuser.Port));
+    /// <param name="pool">A service's pool, or a command's.</param>
+    public MainDatabase Service(string login, int pool = ConnectionBudget.ServicePool) =>
+        MainDatabase.Open(new DatabaseSettings(superuser.Host!, Database, login, superuser.Port), pool: pool);
 
     /// <summary>The test database as the server's superuser: to look, and to change things by hand.</summary>
     public NpgsqlDataSource AsSuperuser() =>

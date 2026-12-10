@@ -98,3 +98,7 @@ output "database" {
 output "settings" {
   value = module.platform.settings
 }
+
+output "commands" {
+  value = module.platform.commands
+}

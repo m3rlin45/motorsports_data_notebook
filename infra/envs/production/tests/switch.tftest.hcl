@@ -39,6 +39,11 @@ run "production_is_held_back" {
     condition     = output.settings == ""
     error_message = "Production's services would be told of a database or of their environment."
   }
+
+  assert {
+    condition     = output.commands == ""
+    error_message = "Production's run would find an operator's command."
+  }
 }
 
 # The module with the switch off, even when a sign-in name is given: nothing of #434 is planned.
@@ -78,6 +83,11 @@ run "off_means_absent" {
       && length(google_cloud_run_v2_job.database_step) == 0
     )
     error_message = "With the switch off, something of the database is still in the plan."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job.command) == 0
+    error_message = "With the switch off, an operator's command is still in the plan."
   }
 
   assert {

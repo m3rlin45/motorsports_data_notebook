@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Npgsql;
 
 namespace InfernoCloud.Data;
@@ -23,7 +24,11 @@ public sealed class MainDatabase : IAsyncDisposable
     /// The database the environment names, signed in to as the program's own service account; or
     /// null where the environment has none (production, until its switch is on).
     /// </summary>
-    public static MainDatabase? FromEnvironment()
+    /// <param name="pool">
+    /// The most connections it may hold: a service's (<see cref="ConnectionBudget.ServicePool"/>),
+    /// or a command's (<see cref="ConnectionBudget.Command"/>).
+    /// </param>
+    public static MainDatabase? FromEnvironment(int pool = ConnectionBudget.ServicePool)
     {
         if (DatabaseSettings.FromEnvironment() is not { } settings)
         {
@@ -31,14 +36,18 @@ public sealed class MainDatabase : IAsyncDisposable
         }
 
         var token = new MetadataToken();
-        return new MainDatabase(Database.Open(settings, ConnectionBudget.ServicePool, token.GetAsync), token);
+        return new MainDatabase(Database.Open(settings, pool, token.GetAsync), token);
     }
 
-    /// <summary>The database at <paramref name="settings"/>, with a service's pool.</summary>
+    /// <summary>The database at <paramref name="settings"/>.</summary>
     /// <param name="settings">Where it is and as whom to sign in.</param>
     /// <param name="password">Asked at each new connection; null where the server asks for none.</param>
-    public static MainDatabase Open(DatabaseSettings settings, Func<CancellationToken, ValueTask<string>>? password = null) =>
-        new(Database.Open(settings, ConnectionBudget.ServicePool, password), null);
+    /// <param name="pool">The most connections it may hold, as in <see cref="FromEnvironment"/>.</param>
+    public static MainDatabase Open(
+        DatabaseSettings settings,
+        Func<CancellationToken, ValueTask<string>>? password = null,
+        int pool = ConnectionBudget.ServicePool
+    ) => new(Database.Open(settings, pool, password), null);
 
     /// <summary>
     /// Signs in and asks the database for an answer, which is what <c>/health</c> reports.
@@ -58,6 +67,45 @@ public sealed class MainDatabase : IAsyncDisposable
         catch (NpgsqlException refused)
         {
             return refused;
+        }
+    }
+
+    /// <summary>
+    /// One transaction as <paramref name="role"/>, which the login takes first thing (a login
+    /// inherits nothing, #443 K10.1): committed when <paramref name="work"/> returns, rolled back
+    /// when it throws. What the database refuses, or a connection that cannot be had, reaches the
+    /// caller as a <see cref="DatabaseException"/>, never as the driver's own.
+    /// </summary>
+    /// <param name="role">
+    /// The role, a constant of the data layer's: it is written into the statement's text, so the
+    /// analyser holds it to a constant as it holds a statement's (<see cref="Statement{TArguments, TRow}"/>).
+    /// </param>
+    internal async Task<T> InTransactionAsync<T>(
+        [ConstantExpected] string role,
+        Func<Transaction, Task<T>> work,
+        CancellationToken cancel
+    )
+    {
+        try
+        {
+            await using var connection = await source.OpenConnectionAsync(cancel);
+            await using var transaction = await connection.BeginTransactionAsync(cancel);
+            await using (var take = new NpgsqlCommand($"set local role {role}", connection, transaction))
+            {
+                await take.ExecuteNonQueryAsync(cancel);
+            }
+
+            var done = await work(new Transaction(connection, transaction, cancel));
+            await transaction.CommitAsync(cancel);
+            return done;
+        }
+        catch (PostgresException refused)
+        {
+            throw new DatabaseException($"the database refused ({refused.SqlState} {refused.MessageText})");
+        }
+        catch (NpgsqlException failed)
+        {
+            throw new DatabaseException($"the database could not be reached or failed ({failed.Message})");
         }
     }
 

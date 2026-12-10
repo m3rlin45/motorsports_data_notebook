@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using InfernoCloud.Data;
 using InfernoCloud.Schema;
 using Npgsql;
 
@@ -48,52 +49,36 @@ internal static class World
     public static byte[] MadeUp() => SHA256.HashData(Guid.NewGuid().ToByteArray());
 
     /// <summary>
-    /// A team with its owner, signed in, as slice 4's flows make one (#434 B2, B9), each step a
-    /// transaction of the sign-in service's: make-team, enrolling by the owner's invitation, and
-    /// a sign-in by passkey that ends in the web app's session. So every right those flows rest
-    /// on is used here, and a team table gets one row a team.
+    /// A team with its owner, signed in, as slice 4's flows make one (#434 B2, B9): make-team, by
+    /// the data layer's own method, which production's command calls; then enrolling by the
+    /// owner's invitation and a sign-in by passkey that ends in the web app's session, each a
+    /// transaction of the sign-in service's. So every right those flows rest on is used here, and
+    /// a team table gets one row a team, but the audit outbox, which gets the operator's row for
+    /// the team made and the trigger's for the owner's membership.
     /// </summary>
     public static async Task<TeamOf> MakeTeamAsync(TestCluster cluster, string name, CancellationToken cancel)
     {
+        var invited = MadeUp();
+        TeamMaking.Made team;
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            team = Assert.IsType<TeamMaking.Made>(
+                await new SignInDatabase(database).MakeTeamAsync(
+                    new NewTeam(name, $"Owner of {name}", $"owner@{name}.example", invited, DateTimeOffset.UtcNow.AddDays(7)),
+                    cancel
+                )
+            );
+        }
+
         var made = new TeamOf(
+            team.Team,
             Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
+            team.Person,
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
             MadeUp(),
-            Guid.CreateVersion7(),
+            team.Invitation,
             RandomNumberGenerator.GetBytes(16)
-        );
-        var invited = MadeUp();
-        await AsSignInAsync(
-            cluster,
-            async connection =>
-            {
-                // make-team: the registry row, the anchor row, the owner's person and invitation.
-                await connection.RunAsync("insert into operator.team (id, name) values (@team, @name)", cancel, ("team", made.Team), ("name", name));
-                await connection.RunAsync("insert into team.team (team_id) values (@team)", cancel, ("team", made.Team));
-                await connection.RunAsync(
-                    "insert into team.person (team_id, id, name) values (@team, @person, @name)",
-                    cancel,
-                    ("team", made.Team),
-                    ("person", made.Person),
-                    ("name", $"Owner of {name}")
-                );
-                await connection.RunAsync(
-                    """
-                    insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
-                    values (@team, @id, @email, 'owner', @person, @hash, now() + interval '7 days')
-                    """,
-                    cancel,
-                    ("team", made.Team),
-                    ("id", made.Invitation),
-                    ("email", $"owner@{name}.example"),
-                    ("person", made.Person),
-                    ("hash", invited)
-                );
-            },
-            cancel
         );
         await AsSignInAsync(
             cluster,

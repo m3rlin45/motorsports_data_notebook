@@ -1,9 +1,9 @@
 # What #434 adds to an environment, all of it behind one switch (var.identity; #433, ruling 57).
 #
-# Today that is the sign-in service and the Hosting site in front of it (#434 B2, B10). With the
-# switch off nothing in this file exists: it is absent from the plan, not declared and disabled,
-# so a second plan stays clean, and the run takes no step for it (the module's `services` and
-# `sites` outputs are what the steps read).
+# Today that is the sign-in service, the Hosting site in front of it and the operator's commands
+# (#434 B2, B9, B10). With the switch off nothing in this file exists: it is absent from the plan,
+# not declared and disabled, so a second plan stays clean, and the run takes no step for it (the
+# module's `services`, `sites` and `commands` outputs are what the steps read).
 #
 # The service and the site have the shapes of the web server's and of its site (main.tf).
 
@@ -98,4 +98,85 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
 
   # The DNS records are made by the owner, later; an apply does not wait for them.
   wait_dns_verification = false
+}
+
+# The operator's commands (#434 B9, B10): programs of the sign-in service's code, each a Cloud Run
+# job of the one image under the service's own account and database login, so that memberships
+# keep one writer (#433, ruling 70). The owner starts one by a script under their Google login
+# (infra/bootstrap/make_team.sh) until the master tool exists, giving it its arguments; the
+# execution keeps them, which is where the owner's address stays (#434 B9). A run gives each job
+# its image and its command once the services serve that image (cloud/deploy/steps/commands.sh);
+# nothing starts one by itself.
+resource "google_cloud_run_v2_job" "command" {
+  for_each = var.identity ? toset(["make-team"]) : toset([])
+
+  project  = var.project_id
+  location = var.region
+  name     = each.key
+
+  # The job holds nothing; the pipeline's identity may replace it.
+  deletion_protection = false
+
+  template {
+    template {
+      service_account = google_service_account.sign_in[0].email
+
+      # A command that failed is not run again by itself: it is one transaction, and its refusal
+      # is for the person who started it to read.
+      max_retries = 0
+      timeout     = "300s"
+
+      containers {
+        # Google's sample job, until a run sets the image and the command (see ignore_changes).
+        image = "us-docker.pkg.dev/cloudrun/container/job"
+
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "512Mi"
+          }
+        }
+
+        # The database, the sign-in service's login, and the environment's name: the command
+        # writes the invitation's link to its log in staging alone (cloud/SignIn/MakeTeamCommand.cs).
+        dynamic "env" {
+          for_each = local.program_settings["signin"]
+
+          content {
+            name  = env.key
+            value = env.value
+          }
+        }
+
+        volume_mounts {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+
+      volumes {
+        name = "cloudsql"
+
+        cloud_sql_instance {
+          instances = [google_sql_database_instance.main[0].connection_name]
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      client,
+      client_version,
+      template[0].template[0].containers[0].args,
+      template[0].template[0].containers[0].image,
+      template[0].labels,
+    ]
+  }
+
+  depends_on = [
+    google_project_service.api,
+    google_project_iam_member.database_access,
+    google_sql_user.login,
+  ]
 }
