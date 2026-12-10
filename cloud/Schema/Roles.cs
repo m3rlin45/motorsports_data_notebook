@@ -173,9 +173,10 @@ public static class Roles
                 ("logins", logins.All)
             ),
             new(
-                // The setup login's own limit is not here: no role can change itself, and the
-                // setup's role cannot be given the right over its own member.
-                "each login but the setup's has its connection limit",
+                // The setup login's too. PostgreSQL itself lets no role but a superuser change a
+                // member of the role it works as; Cloud SQL lets its admin role's members change
+                // any login (asked of staging's instance on 2026-12-10).
+                "each login has its connection limit",
                 """
                 select format('alter role %I connection limit %s', r.rolname, want.connections)
                 from unnest(@logins, @limits) as want (login, connections)
@@ -183,10 +184,16 @@ public static class Roles
                 where r.rolconnlimit <> want.connections
                 order by r.rolname
                 """,
-                ("logins", logins.Others),
+                ("logins", logins.All),
                 (
                     "limits",
-                    new[] { ConnectionBudget.Step, ConnectionBudget.ServiceLogin, ConnectionBudget.ServiceLogin }
+                    new[]
+                    {
+                        ConnectionBudget.Step,
+                        ConnectionBudget.Step,
+                        ConnectionBudget.ServiceLogin,
+                        ConnectionBudget.ServiceLogin,
+                    }
                 )
             ),
             new(
