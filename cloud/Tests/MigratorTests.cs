@@ -12,12 +12,12 @@ public sealed class MigratorTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private static readonly MigrationFile First = new(1, "first", "create table operator.first (id integer primary key);");
+    private static readonly MigrationFile First = new(1, "first", "create table team.first (id integer primary key);");
 
     private static readonly MigrationFile Second = new(
         2,
         "second",
-        "create table operator.second (id integer primary key);\nalter table operator.first add column name text;"
+        "create table team.second (id integer primary key);\nalter table team.first add column name text;"
     );
 
     /// <summary>A new instance after its first <c>guard</c>.</summary>
@@ -32,17 +32,28 @@ public sealed class MigratorTests(TestCluster cluster)
     {
         var said = new List<string>();
         await using var migrator = cluster.As(TestCluster.Logins.Migrator, TimeSpan.Zero, errorDetail: true);
-        await Migrator.RunAsync(migrator, files, said.Add, Cancel);
+        await Migrator.RunAsync(migrator, files, TestCluster.Logins, TestCluster.Admin, said.Add, Cancel);
         return said;
     }
+
+    /// <summary>What a run said of the files and the version, without the policy script's lines.</summary>
+    private static string[] OfTheFiles(IReadOnlyList<string> lines) =>
+        [
+            .. lines.Where(line =>
+                line.StartsWith("Applying ", StringComparison.Ordinal)
+                || line.StartsWith("The database is ", StringComparison.Ordinal)
+            ),
+        ];
+
+    private const string OwnTables = "operator.policy_script:migrator,operator.schema_version:migrator";
 
     private async Task<string> Tables()
     {
         await using var look = cluster.AsSuperuser();
         return await look.ScalarAsync<string>(
             """
-            select coalesce(string_agg(tablename || ':' || tableowner, ',' order by tablename), '')
-            from pg_tables where schemaname = 'operator'
+            select coalesce(string_agg(schemaname || '.' || tablename || ':' || tableowner, ',' order by schemaname, tablename), '')
+            from pg_tables where schemaname in ('operator', 'team')
             """,
             Cancel
         );
@@ -55,8 +66,8 @@ public sealed class MigratorTests(TestCluster cluster)
 
         var lines = await Migrate();
 
-        Assert.Equal(["The database is at version 0, as the files are. Nothing changed."], lines);
-        Assert.Equal("schema_version:migrator", await Tables());
+        Assert.Equal(["The database is at version 0, as the files are."], OfTheFiles(lines));
+        Assert.Equal(OwnTables, await Tables());
     }
 
     [Fact]
@@ -66,8 +77,8 @@ public sealed class MigratorTests(TestCluster cluster)
 
         var lines = await Migrate(First, Second);
 
-        Assert.Equal(["Applying 0001_first.", "Applying 0002_second.", "The database is at version 2."], lines);
-        Assert.Equal("first:migrator,schema_version:migrator,second:migrator", await Tables());
+        Assert.Equal(["Applying 0001_first.", "Applying 0002_second.", "The database is at version 2."], OfTheFiles(lines));
+        Assert.Equal($"{OwnTables},team.first:migrator,team.second:migrator", await Tables());
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
             $"1 first {First.Hash},2 second {Second.Hash}",
@@ -77,7 +88,14 @@ public sealed class MigratorTests(TestCluster cluster)
             )
         );
 
-        Assert.Equal(["The database is at version 2, as the files are. Nothing changed."], await Migrate(First, Second));
+        Assert.Equal(
+            [
+                "The grants and policies are as the policy script says.",
+                "The catalog test passed.",
+                "The database is at version 2, as the files are.",
+            ],
+            await Migrate(First, Second)
+        );
     }
 
     [Fact]
@@ -85,20 +103,20 @@ public sealed class MigratorTests(TestCluster cluster)
     {
         await SetUp();
         await Migrate(First);
-        var broken = new MigrationFile(3, "broken", "create table operator.third (id integer); select 1 / 0;");
+        var broken = new MigrationFile(3, "broken", "create table team.third (id integer); select 1 / 0;");
 
         var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(First, Second, broken));
 
         // The run's log names the file and the database's own reason.
         Assert.StartsWith("File 0003_broken failed (22012 division by zero", failure.Message);
-        Assert.Equal("first:migrator,schema_version:migrator", await Tables());
+        Assert.Equal($"{OwnTables},team.first:migrator", await Tables());
     }
 
     [Theory]
-    [InlineData("create table operator.kept (id integer); commit;")]
-    [InlineData("create table operator.kept (id integer); rollback;")]
-    [InlineData("create table operator.kept (id integer); savepoint mine;")]
-    [InlineData("create table operator.kept (id integer); end; create table operator.after (id integer);")]
+    [InlineData("create table team.kept (id integer); commit;")]
+    [InlineData("create table team.kept (id integer); rollback;")]
+    [InlineData("create table team.kept (id integer); savepoint mine;")]
+    [InlineData("create table team.kept (id integer); end; create table team.after (id integer);")]
     public async Task AFileCannotEndTheTransaction(string text)
     {
         await SetUp();
@@ -151,7 +169,7 @@ public sealed class MigratorTests(TestCluster cluster)
 
         Assert.Contains("a released file is never edited or renamed", edited.Message);
         Assert.Contains("a released file is never edited or renamed", renamed.Message);
-        Assert.Equal("first:migrator,schema_version:migrator", await Tables());
+        Assert.Equal($"{OwnTables},team.first:migrator", await Tables());
     }
 
     [Fact]
@@ -203,8 +221,10 @@ public sealed class MigratorTests(TestCluster cluster)
 
         var lines = await Migrate([.. shipped]);
 
-        Assert.EndsWith(
-            shipped.Count == 0 ? "Nothing changed." : $"The database is at version {shipped.Count}.",
+        Assert.Equal(
+            shipped.Count == 0
+                ? "The database is at version 0, as the files are."
+                : $"The database is at version {shipped.Count}.",
             lines[^1]
         );
     }

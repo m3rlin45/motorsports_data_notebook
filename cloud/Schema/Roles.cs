@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using InfernoCloud.Data;
 
 namespace InfernoCloud.Schema;
@@ -22,18 +20,10 @@ public sealed record Logins(string Setup, string Migrator, string Server, string
 }
 
 /// <summary>
-/// One rule of the roles script: something that must hold in the database, written as a query
-/// that answers the statements that would make it hold. A rule that holds answers no row.
-/// </summary>
-/// <param name="What">The rule in words, for the run's log.</param>
-/// <param name="Query">A query of one text column: the statements to run, in order.</param>
-/// <param name="Parameters">The query's named parameters.</param>
-public sealed record Rule(string What, string Query, params (string Name, object Value)[] Parameters);
-
-/// <summary>
-/// The roles script (#443 K10.1; #433, ruling 73): the roles, who may take each, the logins'
-/// limits and who may connect. It is the one place a role or a membership is written, and the
-/// <c>guard</c> step holds the database to it at every deploy (<see cref="Guard"/>).
+/// The roles script (#443 K10.1; #433, ruling 73): the roles, who may take each, the schemas and
+/// whose they are, the logins' limits and who may connect. It is the one place a role, a
+/// membership or a schema is written, and the <c>guard</c> step holds the database to it at every
+/// deploy (<see cref="Guard"/>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -41,9 +31,9 @@ public sealed record Rule(string What, string Query, params (string Name, object
 /// takes no lock.
 /// </para>
 /// <para>
-/// So far: the migrator's role and its schema. The roles of the web server and of the sign-in
-/// service come with the tables they are for; until then those two logins can connect and reach
-/// nothing.
+/// A login reaches nothing by itself: what it may do belongs to a role that cannot sign in, which
+/// the login takes inside a transaction and never inherits. Every grant to those roles is the
+/// policy script's (<see cref="Policies"/>).
 /// </para>
 /// </remarks>
 public static class Roles
@@ -51,8 +41,56 @@ public static class Roles
     /// <summary>The role that owns the tables. The migrator's login takes it inside a transaction.</summary>
     public const string Migrator = "migrator";
 
+    /// <summary>
+    /// The role that owns the guard's functions, which run with its rights. Nobody signs in as
+    /// it; the migrator's login takes it to write them.
+    /// </summary>
+    public const string GuardOwner = "guard_owner";
+
+    /// <summary>The role of a request the guard has admitted to a team. The web server's login takes it.</summary>
+    public const string Team = "team_role";
+
+    /// <summary>The role of the sign-in service: the one writer of accounts and of what a way in rests on.</summary>
+    public const string SignIn = "signin_role";
+
+    /// <summary>Every role of ours. None can sign in.</summary>
+    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn];
+
+    /// <summary>The roles that own something, which the setup's role must be able to become.</summary>
+    public static readonly string[] Owners = [Migrator, GuardOwner];
+
     /// <summary>The schema of what belongs to the operator of the service; the version table is in it.</summary>
     public const string OperatorSchema = "operator";
+
+    /// <summary>The schema of the users' accounts, which belong to no team.</summary>
+    public const string AccountSchema = "account";
+
+    /// <summary>The schema of the team tables: every table in it has a team and row-level security.</summary>
+    public const string TeamSchema = "team";
+
+    /// <summary>The schema of the guard's functions.</summary>
+    public const string GuardSchema = "guard";
+
+    /// <summary>The schema of the guard step's own record, made by <see cref="Guard"/> as the setup's role.</summary>
+    public const string SetupSchema = "setup";
+
+    /// <summary>Each schema of ours with the role it belongs to.</summary>
+    public static readonly (string Schema, string Owner)[] Schemas =
+    [
+        (OperatorSchema, Migrator),
+        (AccountSchema, Migrator),
+        (TeamSchema, Migrator),
+        (GuardSchema, GuardOwner),
+    ];
+
+    /// <summary>Which login may take which role. Nothing else holds a role of ours.</summary>
+    public static (string Role, string Login)[] Held(Logins logins) =>
+        [
+            (Migrator, logins.Migrator),
+            (GuardOwner, logins.Migrator),
+            (Team, logins.Server),
+            (SignIn, logins.SignIn),
+        ];
 
     /// <summary>The rules, in the order they are put right.</summary>
     /// <param name="logins">The environment's logins.</param>
@@ -61,19 +99,27 @@ public static class Roles
     /// roles and is not a superuser. A role belongs to whoever made it, so everything is made as
     /// this one role and not as the login.
     /// </param>
-    public static IReadOnlyList<Rule> Script(Logins logins, string admin) =>
+    public static IReadOnlyList<Rule> Script(Logins logins, string admin)
+    {
+        var held = Held(logins);
+        (string, object) heldRoles = ("held", held.Select(pair => pair.Role).ToArray());
+        (string, object) holders = ("holders", held.Select(pair => pair.Login).ToArray());
+        return
         [
             new(
-                $"the role {Migrator} exists",
-                $"""
-                select 'create role {Migrator} nologin noinherit'
-                where not exists (select from pg_roles where rolname = '{Migrator}')
+                "each role exists",
                 """
+                select format('create role %I nologin noinherit', want.role)
+                from unnest(@roles) with ordinality as want (role, position)
+                where not exists (select from pg_roles r where r.rolname = want.role)
+                order by want.position
+                """,
+                ("roles", All)
             ),
             new(
-                $"the role {Migrator} cannot sign in and has no attribute of its own",
-                $"""
-                select 'alter role {Migrator} ' || string_agg(wrong.fix, ' ')
+                "no role of ours can sign in or has an attribute of its own",
+                """
+                select format('alter role %I ', r.rolname) || string_agg(wrong.fix, ' ')
                 from pg_roles r,
                     lateral (values
                         (r.rolcanlogin, 'nologin'),
@@ -85,65 +131,105 @@ public static class Roles
                         (r.rolbypassrls, 'nobypassrls'),
                         (r.rolconnlimit <> -1, 'connection limit -1')
                     ) as wrong (found, fix)
-                where r.rolname = '{Migrator}' and wrong.found
-                having count(*) > 0
-                """
+                where r.rolname = any (@roles) and wrong.found
+                group by r.rolname
+                order by r.rolname
+                """,
+                ("roles", All)
             ),
             new(
-                $"nobody holds {Migrator} but its login and the setup's role, each in its one way",
-                $"""
-                select format('revoke {Migrator} from %I granted by %I', m.rolname, g.rolname)
+                // The setup's role made each role and so holds it, with the right to give it and
+                // no more; the roles that own something it can also become (the next rule).
+                "nobody holds a role of ours but its login and the setup's role, each in its one way",
+                """
+                select format('revoke %I from %I granted by %I', r.rolname, m.rolname, g.rolname)
                 from pg_auth_members am
                 join pg_roles r on r.oid = am.roleid
                 join pg_roles m on m.oid = am.member
                 join pg_roles g on g.oid = am.grantor
-                where r.rolname = '{Migrator}'
-                    and not (m.rolname = @login and am.set_option and not am.inherit_option and not am.admin_option)
-                    and not (m.rolname = @admin and not am.inherit_option)
-                order by m.rolname, g.rolname
+                where r.rolname = any (@roles)
+                    and not (
+                        am.set_option and not am.inherit_option and not am.admin_option
+                        and exists (
+                            select from unnest(@held, @holders) as want (role, login)
+                            where want.role = r.rolname and want.login = m.rolname
+                        )
+                    )
+                    and not (
+                        m.rolname = @admin and not am.inherit_option
+                        and (not am.set_option or r.rolname = any (@owners))
+                    )
+                order by r.rolname, m.rolname, g.rolname
                 """,
-                ("login", logins.Migrator),
-                ("admin", admin)
+                ("roles", All),
+                heldRoles,
+                holders,
+                ("admin", admin),
+                ("owners", Owners)
             ),
             new(
-                // To give a schema to the role, and to put a table of its back, the setup's role
+                // To give a schema to a role, and to put a thing of its back, the setup's role
                 // must be able to become it. That is the cost of a login that makes roles: it is
                 // the root of what it makes, and one job uses it.
-                $"the setup's role can become {Migrator}",
-                $"""
-                select format('grant {Migrator} to %I with set true, inherit false', @admin)
+                "the setup's role can become the roles that own something",
+                """
+                select format('grant %I to %I with set true, inherit false', want.role, @admin)
+                from unnest(@owners) with ordinality as want (role, position)
                 where not exists (
                     select from pg_auth_members am
                     join pg_roles r on r.oid = am.roleid
                     join pg_roles m on m.oid = am.member
-                    where r.rolname = '{Migrator}' and m.rolname = @admin and am.set_option
+                    where r.rolname = want.role and m.rolname = @admin and am.set_option
                 )
+                order by want.position
                 """,
-                ("admin", admin)
+                ("admin", admin),
+                ("owners", Owners)
             ),
             new(
-                $"the migrator's login can become {Migrator}, and inherits nothing from it",
-                $"""
-                select format('grant {Migrator} to %I with set true, inherit false, admin false', @login)
+                "each login can become its role, and inherits nothing from it",
+                """
+                select format('grant %I to %I with set true, inherit false, admin false', want.role, want.login)
+                from unnest(@held, @holders) with ordinality as want (role, login, position)
                 where not exists (
                     select from pg_auth_members am
                     join pg_roles r on r.oid = am.roleid
                     join pg_roles m on m.oid = am.member
-                    where r.rolname = '{Migrator}' and m.rolname = @login and am.set_option
+                    where r.rolname = want.role and m.rolname = want.login and am.set_option
                 )
+                order by want.position
                 """,
-                ("login", logins.Migrator)
+                heldRoles,
+                holders
             ),
             new(
-                $"the schema {OperatorSchema} exists and is {Migrator}'s",
-                $"""
-                select 'create schema {OperatorSchema} authorization {Migrator}'
-                where not exists (select from pg_namespace where nspname = '{OperatorSchema}')
+                "each schema exists and is its role's",
+                """
+                select format('create schema %I authorization %I', want.schema, want.owner)
+                from unnest(@schemas, @owners) with ordinality as want (schema, owner, position)
+                where not exists (select from pg_namespace n where n.nspname = want.schema)
                 union all
-                select 'alter schema {OperatorSchema} owner to {Migrator}'
-                from pg_namespace n
+                select format('alter schema %I owner to %I', want.schema, want.owner)
+                from unnest(@schemas, @owners) with ordinality as want (schema, owner, position)
+                join pg_namespace n on n.nspname = want.schema
                 join pg_roles o on o.oid = n.nspowner
-                where n.nspname = '{OperatorSchema}' and o.rolname <> '{Migrator}'
+                where o.rolname <> want.owner
+                order by 1
+                """,
+                ("schemas", Schemas.Select(schema => schema.Schema).ToArray()),
+                ("owners", Schemas.Select(schema => schema.Owner).ToArray())
+            ),
+            new(
+                // PostgreSQL gives every role the use of the schema "public". Nothing of ours is
+                // in it and no login is to find anything there.
+                "nobody uses the schema public without being named",
+                """
+                select 'revoke all on schema public from public'
+                from pg_namespace n
+                where n.nspname = 'public'
+                    and exists (
+                        select from aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a where a.grantee = 0
+                    )
                 """
             ),
             new(
@@ -197,6 +283,20 @@ public static class Roles
                 )
             ),
             new(
+                // What a login may do belongs to its role, taken inside a transaction: nothing
+                // comes to it by being a member. Every grant of ours says so itself; this makes
+                // it the default for any other. The setup login is left as Cloud SQL made it: it
+                // is a member of the setup's role by Cloud SQL's own grant.
+                "no login but the setup's inherits from a role it is given",
+                """
+                select format('alter role %I noinherit', r.rolname)
+                from pg_roles r
+                where r.rolname = any (@logins) and r.rolinherit
+                order by r.rolname
+                """,
+                ("logins", logins.Others)
+            ),
+            new(
                 "no login has a stored setting",
                 """
                 select case
@@ -244,25 +344,8 @@ public static class Roles
                 ("logins", logins.Others)
             ),
         ];
-
-    /// <summary>
-    /// What tells one version of the script from another, for an environment: the database
-    /// records it, and that is how <see cref="Guard"/> tells a release that changed the script
-    /// from a change made by hand.
-    /// </summary>
-    public static string Hash(IReadOnlyList<Rule> script)
-    {
-        var text = new StringBuilder();
-        foreach (var rule in script)
-        {
-            text.Append(rule.What).Append('\n').Append(rule.Query).Append('\n');
-            foreach (var (name, value) in rule.Parameters)
-            {
-                var written = value is Array many ? string.Join(",", many.Cast<object>()) : value.ToString();
-                text.Append(name).Append('=').Append(written).Append('\n');
-            }
-        }
-
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }
+
+    /// <summary>What tells one version of the script from another (<see cref="Schema.Script.Hash"/>).</summary>
+    public static string Hash(IReadOnlyList<Rule> script) => Schema.Script.Hash(script);
 }

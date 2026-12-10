@@ -154,6 +154,18 @@ run "the_database_is_as_declared" {
     error_message = "The run's steps on the database are not guard and migrate, each told its login."
   }
 
+  # The guard holds every login to the roles script and the migration's catalog test reads the
+  # same script, so each step is told all of them.
+  assert {
+    condition = alltrue([
+      for job in google_cloud_run_v2_job.database_step : length(setsubtract(
+        ["DATABASE_ADMIN_ROLE", "DATABASE_LOGIN_SETUP", "DATABASE_LOGIN_MIGRATOR", "DATABASE_LOGIN_SERVER", "DATABASE_LOGIN_SIGNIN"],
+        [for variable in job.template[0].template[0].containers[0].env : variable.name],
+      )) == 0
+    ])
+    error_message = "A step on the database is not told every login and the setup's role."
+  }
+
   assert {
     condition     = alltrue([for job in google_cloud_run_v2_job.database_step : job.template[0].template[0].max_retries == 0])
     error_message = "A failed step on the database would be run again by itself."

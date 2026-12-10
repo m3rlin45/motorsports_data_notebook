@@ -26,7 +26,12 @@ public sealed class GuardException(string message, Exception? inner = null) : Ex
 /// right and nobody is told; and the record only finds accidents, since whoever holds this login
 /// can write it.
 /// </para>
-/// <para>The policies join it with the first tables.</para>
+/// <para>
+/// The same for the grants and policies (<see cref="Policies"/>), which the <c>migrate</c> step
+/// writes and records: with the policy script the database last ran, whatever differs was changed
+/// by hand, and is put back here and fails the run before any file runs; with another script the
+/// differences are the release's and are left to <c>migrate</c>.
+/// </para>
 /// </remarks>
 public static class Guard
 {
@@ -69,36 +74,8 @@ public static class Guard
             say($"found: {what}: {(found.Count == 0 ? "none" : string.Join("; ", found))}");
         }
 
-        // TEMPORARY, for the lists slice 3's catalog test is written from (#434): two things
-        // asked of the instance and undone, as the setup's role.
-        foreach (
-            var (what, statement) in new[]
-            {
-                ("a login can be told to inherit nothing", $"alter role \"{logins.Server}\" noinherit"),
-                (
-                    "a login can be taken out of Cloud SQL's role for service accounts",
-                    $"revoke cloudsqliamserviceaccount from \"{logins.Server}\""
-                ),
-            }
-        )
-        {
-            await Execute(connection, "savepoint asked", cancel);
-            try
-            {
-                await Execute(connection, "select set_config('role', @admin, true)", cancel, ("admin", admin));
-                await Execute(connection, statement, cancel);
-                say($"found: asked: {what}: yes (undone)");
-            }
-            catch (PostgresException refused)
-            {
-                say($"found: asked: {what}: no ({refused.SqlState} {refused.MessageText})");
-            }
-
-            await Execute(connection, "rollback to savepoint asked", cancel);
-        }
-
         // Everything is made as the one role, so that another member of it can manage it later.
-        await Execute(connection, "select set_config('role', @admin, true)", cancel, ("admin", admin));
+        await Schema.Script.Become(connection, admin, cancel);
         // A second guard waits this long for the first, and no longer.
         await Execute(connection, "set local lock_timeout = '10s'", cancel);
 
@@ -135,41 +112,52 @@ public static class Guard
             await Texts(connection, "select hash from setup.script where name = @name", cancel, ("name", ScriptName))
         ).SingleOrDefault();
 
-        var changed = 0;
-        foreach (var rule in script)
+        int changed;
+        try
         {
-            foreach (var statement in await Statements(connection, rule, cancel))
-            {
-                say($"{rule.What}: {statement}");
-                try
-                {
-                    await Execute(connection, statement, cancel);
-                }
-                catch (PostgresException refused)
-                {
-                    throw new GuardException(
-                        $"Refused ({refused.SqlState} {refused.MessageText}"
-                            + (refused.Detail is { Length: > 0 } detail ? $" {detail}" : "")
-                            + $") while putting right \"{rule.What}\": {statement}. Nothing is changed.",
-                        refused
-                    );
-                }
+            changed = await Schema.Script.ApplyAsync(connection, script, admin, say, cancel);
+        }
+        catch (RefusedException refused)
+        {
+            throw new GuardException(refused.Message, refused.Refused);
+        }
 
-                changed++;
+        if (await Schema.Script.LeftAsync(connection, script, cancel) is { } left)
+        {
+            throw new GuardException($"The roles script does not settle. After it ran, {left}");
+        }
+
+        // The grants and policies, which the migrate step writes and records. With the script
+        // the database last ran, a difference was made by hand: it is put back here, before any
+        // file runs. With another script the differences are the release's, and migrate's to make.
+        var policies = Policies.Script();
+        var policiesHash = Policies.Hash(policies);
+        await Schema.Script.Become(connection, Roles.Migrator, cancel);
+        var policiesRecorded =
+            await Scalar(connection, $"select to_regclass('{Migrator.PolicyTable}') is not null", cancel) is true
+                ? (await Texts(connection, $"select hash from {Migrator.PolicyTable}", cancel)).SingleOrDefault()
+                : null;
+        await Schema.Script.Become(connection, admin, cancel);
+
+        var putBack = 0;
+        if (policiesRecorded == policiesHash)
+        {
+            try
+            {
+                putBack = await Schema.Script.ApplyAsync(connection, policies, admin, say, cancel);
+            }
+            catch (RefusedException refused)
+            {
+                throw new GuardException(refused.Message, refused.Refused);
+            }
+
+            if (await Schema.Script.LeftAsync(connection, policies, cancel) is { } unsettled)
+            {
+                throw new GuardException($"The policy script does not settle. After it ran, {unsettled}");
             }
         }
 
-        foreach (var rule in script)
-        {
-            if (await Statements(connection, rule, cancel) is { Count: > 0 } left)
-            {
-                throw new GuardException(
-                    $"The roles script does not settle. After it ran, \"{rule.What}\" still asks for: "
-                        + string.Join("; ", left)
-                );
-            }
-        }
-
+        var byHand = recorded == hash && changed > 0;
         if (recorded != hash)
         {
             await Execute(
@@ -182,28 +170,35 @@ public static class Guard
                 ("name", ScriptName),
                 ("hash", hash)
             );
-            await transaction.CommitAsync(cancel);
-            say(
-                recorded is null
-                    ? $"The roles script is new to this database: {changed} change(s) made."
-                    : $"The roles script has changed since the last run: {changed} change(s) made."
-            );
-            return true;
         }
 
-        if (changed > 0)
+        if (recorded != hash || changed > 0 || putBack > 0)
         {
             await transaction.CommitAsync(cancel);
-            say(
-                $"The roles were not as the last run left them, and the script has not changed: "
-                    + $"{changed} change(s) made by hand are put back. This run stops; start it again."
-            );
-            return false;
+        }
+        else
+        {
+            await transaction.RollbackAsync(cancel);
         }
 
-        await transaction.RollbackAsync(cancel);
-        say("The roles are as the script says. Nothing changed.");
-        return true;
+        say(
+            recorded is null ? $"The roles script is new to this database: {changed} change(s) made."
+            : recorded != hash ? $"The roles script has changed since the last run: {changed} change(s) made."
+            : byHand
+                ? $"The roles were not as the last run left them, and the script has not changed: "
+                    + $"{changed} change(s) made by hand are put back. This run stops; start it again."
+            : "The roles are as the script says. Nothing changed."
+        );
+        say(
+            policiesRecorded is null ? "The policy script is new to this database: the migrate step applies it."
+            : policiesRecorded != policiesHash
+                ? "The policy script has changed since the last run: the migrate step applies it."
+            : putBack > 0
+                ? $"The grants and policies were not as the last run left them, and the policy script has not "
+                    + $"changed: {putBack} change(s) made by hand are put back. This run stops; start it again."
+            : "The grants and policies are as the policy script says. Nothing changed."
+        );
+        return !byHand && putBack == 0;
     }
 
     /// <summary>
@@ -289,85 +284,6 @@ public static class Guard
                 coalesce(nullif(current_setting('createrole_self_grant'), ''), 'nothing beyond admin'))
             """
         ),
-        // TEMPORARY, with the two questions above: the whole of what the instance holds, which
-        // the test database has none of.
-        (
-            "every role",
-            """
-            select format('%s%s%s%s%s%s%s%s', r.rolname,
-                case when r.rolcanlogin then ' login' else '' end,
-                case when r.rolinherit then '' else ' noinherit' end,
-                case when r.rolcreaterole then ' createrole' else '' end,
-                case when r.rolcreatedb then ' createdb' else '' end,
-                case when r.rolsuper then ' superuser' else '' end,
-                case when r.rolreplication then ' replication' else '' end,
-                case when r.rolbypassrls then ' bypassrls' else '' end)
-            from pg_roles r order by r.rolname
-            """
-        ),
-        (
-            "every membership",
-            """
-            select format('%s in %s%s%s%s', m.rolname, r.rolname,
-                case when am.admin_option then ' admin' else '' end,
-                case when am.inherit_option then '' else ' noinherit' end,
-                case when am.set_option then '' else ' noset' end)
-            from pg_auth_members am
-            join pg_roles r on r.oid = am.roleid
-            join pg_roles m on m.oid = am.member
-            order by r.rolname, m.rolname
-            """
-        ),
-        (
-            "schemas",
-            """
-            select format('%s of %s, access %s', n.nspname, o.rolname, coalesce(n.nspacl::text, 'the defaults'))
-            from pg_namespace n join pg_roles o on o.oid = n.nspowner
-            where n.nspname not like 'pg\_temp%' and n.nspname not like 'pg\_toast%'
-            order by n.nspname
-            """
-        ),
-        (
-            "default access",
-            """
-            select format('for %s in %s on %s: %s', o.rolname, coalesce(n.nspname, 'every schema'), d.defaclobjtype, d.defaclacl::text)
-            from pg_default_acl d
-            join pg_roles o on o.oid = d.defaclrole
-            left join pg_namespace n on n.oid = d.defaclnamespace
-            order by 1
-            """
-        ),
-        (
-            "languages",
-            """
-            select format('%s, access %s', l.lanname, coalesce(l.lanacl::text, 'the defaults'))
-            from pg_language l order by l.lanname
-            """
-        ),
-        (
-            "extensions",
-            "select format('%s %s in %s', e.extname, e.extversion, n.nspname) from pg_extension e join pg_namespace n on n.oid = e.extnamespace order by 1"
-        ),
-        (
-            "functions of the instance's own",
-            """
-            select format('%s: %s%s', n.nspname, count(*), case when bool_or(p.prosecdef) then ', some with their owner''s rights' else '' end)
-            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname not in ('pg_catalog', 'information_schema')
-            group by n.nspname order by n.nspname
-            """
-        ),
-        (
-            "what a role holds on the system's functions and tables beyond the defaults",
-            """
-            select format('%s %s: %s', c.relkind, c.relname, c.relacl::text)
-            from pg_class c join pg_namespace n on n.oid = c.relnamespace
-            where n.nspname = 'pg_catalog' and c.relacl is not null
-                and (c.relacl::text like '%cloudsql%' or c.relacl::text not like '%=r/%')
-            order by c.relname
-            limit 40
-            """
-        ),
         (
             "connections now",
             """
@@ -379,50 +295,23 @@ public static class Guard
         ),
     ];
 
-    private static Task<List<string>> Statements(NpgsqlConnection connection, Rule rule, CancellationToken cancel) =>
-        Texts(connection, rule.Query, cancel, rule.Parameters);
-
-    private static async Task<List<string>> Texts(
+    private static Task<List<string>> Texts(
         NpgsqlConnection connection,
         string query,
         CancellationToken cancel,
         params (string Name, object Value)[] parameters
-    )
-    {
-        await using var command = Command(connection, query, parameters);
-        await using var reader = await command.ExecuteReaderAsync(cancel);
-        var texts = new List<string>();
-        while (await reader.ReadAsync(cancel))
-        {
-            texts.Add(reader.GetString(0));
-        }
+    ) => Schema.Script.Texts(connection, query, cancel, parameters);
 
-        return texts;
-    }
-
-    private static async Task Execute(
+    private static Task Execute(
         NpgsqlConnection connection,
         string statement,
         CancellationToken cancel,
         params (string Name, object Value)[] parameters
-    )
-    {
-        await using var command = Command(connection, statement, parameters);
-        await command.ExecuteNonQueryAsync(cancel);
-    }
+    ) => Schema.Script.Execute(connection, statement, cancel, parameters);
 
-    private static NpgsqlCommand Command(
-        NpgsqlConnection connection,
-        string text,
-        (string Name, object Value)[] parameters
-    )
+    private static async Task<object?> Scalar(NpgsqlConnection connection, string query, CancellationToken cancel)
     {
-        var command = new NpgsqlCommand(text, connection);
-        foreach (var (name, value) in parameters)
-        {
-            command.Parameters.AddWithValue(name, value);
-        }
-
-        return command;
+        await using var command = new NpgsqlCommand(query, connection);
+        return await command.ExecuteScalarAsync(cancel);
     }
 }
