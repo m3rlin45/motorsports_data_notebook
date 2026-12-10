@@ -26,6 +26,14 @@ run "staging_has_the_sign_in_host" {
     condition     = output.sites == "server=inferno-racing-staging signin=inferno-racing-staging-auth"
     error_message = "Staging's run would not release the main site and the sign-in host's."
   }
+
+  assert {
+    condition = (
+      length(split(" ", output.settings)) == 2
+      && alltrue([for entry in split(" ", output.settings) : endswith(entry, ",INFERNO_ENVIRONMENT=staging")])
+    )
+    error_message = "Staging's services would not be told that they are staging's."
+  }
 }
 
 # The module with the switch on: the off switch disables both sites, since its alert sums the
@@ -39,6 +47,7 @@ run "the_off_switch_covers_every_site" {
 
   variables {
     project_id      = "example"
+    environment     = "staging"
     identity        = true
     sign_in_domains = [{ name = "auth.example.test" }]
   }
@@ -64,8 +73,9 @@ run "the_database_is_as_declared" {
   }
 
   variables {
-    project_id = "example"
-    identity   = true
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
   }
 
   assert {
@@ -171,12 +181,30 @@ run "the_database_is_as_declared" {
     error_message = "A failed step on the database would be run again by itself."
   }
 
-  # What the deploy step tells each service's revisions of the database.
+  # What the deploy step tells each service's revisions of the database and of the environment.
   assert {
     condition = output.settings == join(" ", [
-      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam",
-      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam",
+      "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
+      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
     ])
-    error_message = "The services' settings are not the database's instance, its name and each one's login."
+    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name."
   }
+}
+
+# The image knows two environments by name (cloud/Service/Deployment.cs); a plan for any other
+# name stops before it reaches a service.
+run "an_unknown_environment_is_refused" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "stagin"
+    identity    = true
+  }
+
+  expect_failures = [var.environment]
 }

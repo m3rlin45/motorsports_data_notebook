@@ -44,7 +44,8 @@ provider "google-beta" {
 module "platform" {
   source = "../../modules/platform"
 
-  project_id = local.project_id
+  project_id  = local.project_id
+  environment = "staging"
 
   # Staging's name (#449 A3). The owner makes the DNS records that
   # infra/bootstrap/dns_records.sh lists; until then Hosting holds the name and serves nothing at it.
