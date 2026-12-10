@@ -26,6 +26,14 @@ public static class ConnectionBudget
     /// </summary>
     public const int ServiceLogin = 2 * 2 * ServicePool;
 
+    /// <summary>
+    /// One of the operator's commands (#434 B9), a job of a service's code under that service's
+    /// login: one connection, beside the service's. The login's limit is not raised for it: a
+    /// command started while the service holds all of its connections is refused, which is put
+    /// right when use shows it happens (#433, ruling 82).
+    /// </summary>
+    public const int Command = 1;
+
     /// <summary>A pipeline step holds one connection, and no two steps run at once.</summary>
     public const int Step = 1;
 

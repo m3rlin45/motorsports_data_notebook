@@ -36,14 +36,12 @@ output "settings" {
   description = "What each service's revisions are told of the database and of the environment, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
   value = join(" ", [
     for service in ["server", "signin"] :
-    "${service}=${join(",", [
-      for name, value in merge(
-        local.database_settings,
-        { DATABASE_USER = local.database_users[service] },
-        # Which environment this is (cloud/Service/Deployment.cs), behind the switch with the rest.
-        { INFERNO_ENVIRONMENT = var.environment },
-      ) : "${name}=${value}"
-    ])}"
-    if contains(keys(local.database_users), service)
+    "${service}=${join(",", [for name, value in local.program_settings[service] : "${name}=${value}"])}"
+    if contains(keys(local.program_settings), service)
   ])
+}
+
+output "commands" {
+  description = "The operator's commands (#434 B9), each a Cloud Run job that a run gives its image once the services serve it; empty where the switch is off."
+  value       = join(" ", keys(google_cloud_run_v2_job.command))
 }

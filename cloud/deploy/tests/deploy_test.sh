@@ -113,6 +113,7 @@ case "$*" in
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
   "output -raw database") echo -n "project:region:main" ;;
   "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging" ;;
+  "output -raw commands") echo -n "make-team" ;;
 esac
 STUB
 # The Firebase CLI: the call, and the sites it would find each target to mean.
@@ -169,6 +170,7 @@ fresh() {
       export SIGNED_IN=',"database":"ok"'
       echo -n "server signin" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
+      echo -n "make-team" > "$work/workspace/run/commands"
       echo "signin-00007 https://candidate.signin.example https://signin.example" > "$work/workspace/run/revision.signin"
       ;;
     production)
@@ -176,6 +178,7 @@ fresh() {
       echo -n "" > "$work/workspace/run/settings"
       echo -n "server" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-prod" > "$work/workspace/run/sites"
+      echo -n "" > "$work/workspace/run/commands"
       ;;
   esac
   echo "server-00007 https://candidate.server.example https://server.example" > "$work/workspace/run/revision.server"
@@ -223,13 +226,14 @@ expect "check passes in production, where no service has a database to sign in t
 # --- What the environment has ---------------------------------------------------------------------
 
 fresh staging
-rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings"
+rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands"
 expect "infra applies the environment's infrastructure" step infra
 expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
 expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
 expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging"
+expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "make-team"
 
 # --- The database's two steps ----------------------------------------------------------------------
 
@@ -313,6 +317,33 @@ fresh production
 expect "traffic runs in production" step traffic
 expect "  for the web server" called "update-traffic server --project=inferno-racing-prod"
 expect_not "  and for nothing else" called "signin"
+
+# --- The operator's commands -------------------------------------------------------------------------
+
+fresh staging
+expect "commands runs in staging" step commands
+expect "  giving make-team this run's image and its command, from the sign-in service's program" called "run jobs update make-team --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,make-team"
+expect_not "  and starting nothing" called "run jobs execute"
+
+fresh production
+expect "commands passes in production, which has none" step commands
+expect "  saying that there was nothing to do" said "this environment has no operator's commands; nothing to do"
+expect_not "  and asking Google Cloud for nothing" called "gcloud"
+
+fresh staging
+rm "$work/workspace/run/commands"
+expect_not "commands fails when the infra step left no word of the operator's commands" step commands
+expect_not "  and asks Google Cloud for nothing" called "gcloud"
+
+fresh staging
+echo -n "make-team other" > "$work/workspace/run/commands"
+expect_not "commands fails on a command the image has no command for" step commands
+expect_not "  without updating it" called "run jobs update other"
+
+for environment in staging production; do
+  steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/$environment.yaml" | tr '\n' ' ')"
+  expect "$environment's run gives the commands their image once the traffic has moved" grep --quiet " traffic commands " <<< " $steps"
+done
 
 fresh staging
 expect "mark tags the image as the one staging ran" step mark

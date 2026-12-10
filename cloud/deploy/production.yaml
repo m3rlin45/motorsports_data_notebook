@@ -69,6 +69,14 @@ steps:
     entrypoint: bash
     args: [cloud/deploy/steps/traffic.sh]
 
+  # The operator's commands run what the services now serve (#434 B9). In an environment with
+  # none it passes having done nothing.
+  - id: commands
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/commands.sh]
+
   - id: hosting
     # An exact version, not the moving "22": the mirror is a cache of Docker Hub and is not
     # known to keep a digest, so the name is the narrowest tag there is.

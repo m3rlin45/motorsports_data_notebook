@@ -152,6 +152,18 @@ locals {
     DATABASE_INSTANCE = google_sql_database_instance.main[0].connection_name
     DATABASE_NAME     = google_sql_database.main[0].name
   } : {}
+
+  # What each program that signs in is told of the database and of the environment
+  # (cloud/Service/Deployment.cs; the environment's name is behind the same switch): a service's
+  # revisions by the deploy step (the `settings` output), an operator's command by its job
+  # (sign_in.tf).
+  program_settings = {
+    for program, user in local.database_users : program => merge(
+      local.database_settings,
+      { DATABASE_USER = user },
+      { INFERNO_ENVIRONMENT = var.environment },
+    )
+  }
 }
 
 resource "google_project_iam_member" "database_access" {

@@ -60,6 +60,18 @@ database() {
   cat "$RUN_DIR/database"
 }
 
+# commands: the operator's commands this environment has (#434 B9), as the infra step wrote them
+# from OpenTofu's `commands` output: Cloud Run jobs, separated by spaces, or nothing where the
+# environment has none (production, until its switch is on). A run of which that step left
+# nothing stops here, and is not read as "none".
+commands() {
+  if [ ! -e "$RUN_DIR/commands" ]; then
+    echo "the infra step left no word of the operator's commands in $RUN_DIR" >&2
+    return 1
+  fi
+  cat "$RUN_DIR/commands"
+}
+
 # settings_of SERVICE: what that service's revisions are told of the database and of the
 # environment, as gcloud takes environment variables (NAME=value,NAME=value), or nothing where the
 # environment has no database. The infra step wrote it, from OpenTofu's `settings` output.
@@ -78,13 +90,16 @@ settings_of() {
 
 # command_of NAME: what the image is started with to be that service or that job
 # (cloud/Dockerfile), its words separated by commas, as gcloud takes them. The deploy step sets
-# it on every revision, and run_job on the job, with the image.
+# it on every revision, run_job on a step's job and the commands step on an operator's command,
+# with the image. An operator's command is given its own arguments after these when it is run
+# (infra/bootstrap/make_team.sh).
 command_of() {
   case "$1" in
     server) echo "server/InfernoCloud.Server.dll" ;;
     signin) echo "signin/InfernoCloud.SignIn.dll" ;;
     guard) echo "schema/InfernoCloud.Schema.dll,guard" ;;
     migrate) echo "schema/InfernoCloud.Schema.dll,migrate" ;;
+    make-team) echo "signin/InfernoCloud.SignIn.dll,make-team" ;;
     *)
       echo "the image has no command for '$1'" >&2
       return 1

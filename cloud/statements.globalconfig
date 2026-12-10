@@ -1,0 +1,6 @@
+is_global = true
+
+# A statement's text is a constant (#443 K10.4): the analyser's finding on an argument that is not
+# one, where a parameter says it expects one (Data/Statement.cs, [ConstantExpected]), is an error in
+# every project of the cloud services, whatever the analysis level or the warnings setting.
+dotnet_diagnostic.CA1857.severity = error

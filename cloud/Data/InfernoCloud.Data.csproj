@@ -10,6 +10,14 @@
     <!-- Hidden from every project that refers to this one: a service cannot name the driver's
          types, and the reference check (Check/) holds the published programs to the same. -->
     <PackageReference Include="Npgsql" Version="$(NpgsqlVersion)" PrivateAssets="compile" />
+    <!-- What a statement is sent through (#443 K10.4; #433, ruling 54), hidden the same way. It
+         builds its readers and binders at run time, which trimming would break: no program of
+         the image is trimmed (each is published framework-dependent, cloud/Dockerfile). -->
+    <PackageReference Include="Dapper" Version="2.1.100" PrivateAssets="compile" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="InfernoCloud.Tests" />
   </ItemGroup>
 
 </Project>

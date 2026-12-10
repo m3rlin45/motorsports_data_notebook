@@ -21,4 +21,9 @@
     <AssemblyMetadata Include="Commit" Value="$(InfernoCommit)" />
   </ItemGroup>
 
+  <!-- A statement's text is a constant (#443 K10.4): statements.globalconfig. -->
+  <ItemGroup>
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)statements.globalconfig" />
+  </ItemGroup>
+
 </Project>

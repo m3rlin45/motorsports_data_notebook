@@ -874,8 +874,11 @@ public sealed class PolicyTests(TestCluster cluster)
         await using var look = cluster.AsSuperuser();
         foreach (var table in await World.TeamTablesAsync(look, Cancel))
         {
+            // A team has one row in each table, and two audit rows: the team made, the owner's
+            // membership.
+            var rows = table == "audit_outbox" ? 2 : 1;
             Assert.Equal(
-                $"team.{table}: 1 own, 1 other",
+                $"team.{table}: {rows} own, {rows} other",
                 $"team.{table}: {await look.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team))}"
             );
             var seen = await World.AsServerAsync(
@@ -884,7 +887,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 connection => connection.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team)),
                 Cancel
             );
-            Assert.Equal($"team.{table}: 1 own, 0 other", $"team.{table}: {seen}");
+            Assert.Equal($"team.{table}: {rows} own, 0 other", $"team.{table}: {seen}");
         }
 
         // The support reader, entered for the same team, sees its rows and none of the other's
@@ -894,7 +897,7 @@ public sealed class PolicyTests(TestCluster cluster)
         await World.EnterAsReaderAsync(reader, a.Team, Cancel);
         foreach (var table in await World.TeamTablesAsync(look, Cancel))
         {
-            var own = table == "audit_outbox" ? 2 : 1;
+            var own = table == "audit_outbox" ? 3 : 1;
             var seen = await World.AsReaderAsync(
                 reader,
                 connection => connection.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team)),

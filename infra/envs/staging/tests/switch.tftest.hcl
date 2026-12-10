@@ -34,6 +34,62 @@ run "staging_has_the_sign_in_host" {
     )
     error_message = "Staging's services would not be told that they are staging's."
   }
+
+  assert {
+    condition     = output.commands == "make-team"
+    error_message = "Staging's run would not give the operator's command make-team its image."
+  }
+}
+
+# The module with the switch on: the operator's commands (#434 B9, B10), each a job of the
+# sign-in service's code under its account and its login, told the database and the environment.
+run "the_operators_commands_are_the_sign_in_services" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  assert {
+    condition     = keys(google_cloud_run_v2_job.command) == ["make-team"]
+    error_message = "The operator's commands are not make-team alone."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.command["make-team"].template[0].template[0].service_account == google_service_account.sign_in[0].email
+    error_message = "make-team does not run as the sign-in service's account."
+  }
+
+  assert {
+    condition = {
+      for variable in google_cloud_run_v2_job.command["make-team"].template[0].template[0].containers[0].env : variable.name => variable.value
+      } == {
+      DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
+      DATABASE_NAME       = "inferno"
+      DATABASE_USER       = trimsuffix(google_service_account.sign_in[0].email, ".gserviceaccount.com")
+      INFERNO_ENVIRONMENT = "staging"
+    }
+    error_message = "make-team is not told the database, the sign-in service's login and the environment, and nothing else."
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_v2_job.command["make-team"].template[0].template[0].volumes[*].cloud_sql_instance[0].instances[0]) == google_sql_database_instance.main[0].connection_name
+      && google_cloud_run_v2_job.command["make-team"].template[0].template[0].containers[0].volume_mounts[0].mount_path == "/cloudsql"
+    )
+    error_message = "make-team does not reach the database by Cloud Run's Cloud SQL socket."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.command["make-team"].template[0].template[0].max_retries == 0
+    error_message = "A failed make-team would be run again by itself."
+  }
 }
 
 # The module with the switch on: the off switch disables both sites, since its alert sums the
