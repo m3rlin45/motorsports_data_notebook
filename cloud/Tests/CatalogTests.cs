@@ -83,11 +83,13 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to team_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to guard_owner",
+                "each role that works in a schema of migrator's may use it: grant usage on schema team to support_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to guard_owner",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to guard_owner",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
+                "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to support_role",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 "a function migrator makes can be run by nobody until it says who: "
                     + "alter default privileges revoke execute on functions from public",
@@ -97,7 +99,10 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
-                "The policy script made 20 change(s).",
+                "each role runs the functions of guard_owner's that name it: grant execute on function "
+                    + "guard.support_enter(team uuid, reason text) to support_role",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
+                "The policy script made 26 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -155,6 +160,9 @@ public sealed class CatalogTests(TestCluster cluster)
         const string Teams =
             "team_p PERMISSIVE ALL {team_role} using (team_id = ( SELECT guard.team_id() AS team_id)) "
             + "check (team_id = ( SELECT guard.team_id() AS team_id))";
+        // The support reader's: it reads the team it has entered, and writes nothing.
+        const string Support =
+            "support_p PERMISSIVE SELECT {support_role} using (team_id = ( SELECT guard.support_team_id() AS support_team_id)) check";
         foreach (
             var (table, policies) in new[]
             {
@@ -166,10 +174,11 @@ public sealed class CatalogTests(TestCluster cluster)
                         Migrators,
                         "signin_insert PERMISSIVE INSERT {signin_role} using check true",
                         "signin_read PERMISSIVE SELECT {signin_role} using true check",
+                        Support,
                         Teams
                     )
                 ),
-                ("first", $"{Migrators}\n{Teams}"),
+                ("first", $"{Migrators}\n{Support}\n{Teams}"),
             }
         )
         {
@@ -204,27 +213,24 @@ public sealed class CatalogTests(TestCluster cluster)
         }
 
         // The web server reads the anchor and writes nothing of it; it writes a team's ordinary
-        // rows, and never a row's team.
-        Assert.Equal(
-            "team:SELECT;first:DELETE,INSERT,SELECT",
-            await look.ScalarAsync<string>(
-                $"""
-                select string_agg(relname || ':' || (
-                    select string_agg(a.privilege_type, ',' order by a.privilege_type)
-                    from aclexplode(c.relacl) a where a.grantee = '{Roles.Team}'::regrole
-                ), ';' order by relname desc)
-                from pg_class c where c.relnamespace = 'team'::regnamespace and c.relkind = 'r'
-                """,
-                Cancel
-            )
-        );
+        // rows, and never a row's team. The support reader reads every team table and writes
+        // none.
+        const string Rights = """
+            select string_agg(relname || ':' || (
+                select string_agg(a.privilege_type, ',' order by a.privilege_type)
+                from aclexplode(c.relacl) a where a.grantee = @role::regrole
+            ), ';' order by relname desc)
+            from pg_class c where c.relnamespace = 'team'::regnamespace and c.relkind = 'r'
+            """;
+        Assert.Equal("team:SELECT;first:DELETE,INSERT,SELECT", await look.ScalarAsync<string>(Rights, Cancel, ("role", Roles.Team)));
+        Assert.Equal("team:SELECT;first:SELECT", await look.ScalarAsync<string>(Rights, Cancel, ("role", Roles.Support)));
         Assert.Equal(
             "id:UPDATE",
             await look.ScalarAsync<string>(
                 $"""
                 select string_agg(t.attname || ':' || a.privilege_type, ',' order by t.attnum)
                 from pg_attribute t cross join lateral aclexplode(t.attacl) a
-                where t.attrelid in ('team.first'::regclass, 'team.team'::regclass) and a.grantee = '{Roles.Team}'::regrole
+                where t.attrelid in ('team.first'::regclass, 'team.team'::regclass) and a.grantee in ('{Roles.Team}'::regrole, '{Roles.Support}'::regrole)
                 """,
                 Cancel
             )
@@ -269,6 +275,78 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData(
         "grant pg_read_all_data to cloudsqliamserviceaccount",
         "a role held by cloudsqliamserviceaccount, which every login is in: pg_read_all_data"
+    )]
+    // The support reader's login (#434 B9): the one login in Cloud SQL's role for people.
+    [InlineData(
+        "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
+            + "create role \"second@example.com\" login; grant cloudsqliamuser to \"second@example.com\"",
+        "a role in cloudsqliamuser that is not the support reader's one login: \"owner@example.com\", one of 2"
+    )]
+    [InlineData(
+        "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
+            + "create role \"second@example.com\" login; grant cloudsqliamuser to \"second@example.com\"",
+        "a role in cloudsqliamuser that is not the support reader's one login: \"second@example.com\", one of 2"
+    )]
+    [InlineData(
+        "create role quiet nologin; grant cloudsqliamuser to quiet",
+        "a role in cloudsqliamuser that is not the support reader's one login: quiet, which cannot sign in"
+    )]
+    [InlineData(
+        "grant cloudsqliamuser to \"server@example.iam\"",
+        "a role in cloudsqliamuser that is not the support reader's one login: \"server@example.iam\", which is a login of ours or a service account's"
+    )]
+    [InlineData(
+        "grant cloudsqliamuser to \"server@example.iam\"",
+        "a login that holds a role it is not listed with: \"server@example.iam\" holds cloudsqliamuser"
+    )]
+    [InlineData(
+        "create role \"robot@example.com\" login; grant cloudsqliamuser, cloudsqliamserviceaccount to \"robot@example.com\"",
+        "a role in cloudsqliamuser that is not the support reader's one login: \"robot@example.com\", which is a login of ours or a service account's"
+    )]
+    [InlineData(
+        "grant pg_read_all_data to cloudsqliamuser",
+        "a role held by cloudsqliamuser, which the support reader's login is in: pg_read_all_data"
+    )]
+    [InlineData(
+        "create role \"owner@example.com\" login; grant cloudsqliamuser, pg_read_all_data to \"owner@example.com\"",
+        "a role a person's login holds beside cloudsqliamuser and support_role: \"owner@example.com\" holds pg_read_all_data"
+    )]
+    [InlineData(
+        "create role \"owner@example.com\" login; grant cloudsqliamuser, team_role to \"owner@example.com\"",
+        "a role a person's login holds beside cloudsqliamuser and support_role: \"owner@example.com\" holds team_role"
+    )]
+    // The rights on the database: connecting, for the logins of ours and Cloud SQL's role for
+    // people, and nothing else.
+    [InlineData(
+        $"grant connect on database {TestCluster.Database} to team_role",
+        "a right on the database that is not on the list: CONNECT to team_role"
+    )]
+    [InlineData(
+        $"grant temporary on database {TestCluster.Database} to \"server@example.iam\"",
+        "a right on the database that is not on the list: TEMPORARY to \"server@example.iam\""
+    )]
+    [InlineData(
+        $"grant connect on database {TestCluster.Database} to \"server@example.iam\" with grant option",
+        "a right on the database that is not on the list: CONNECT to \"server@example.iam\", with the right to give it"
+    )]
+    [InlineData(
+        $"grant create on database {TestCluster.Database} to cloudsqliamuser",
+        "a right on the database that is not on the list: CREATE to cloudsqliamuser"
+    )]
+    [InlineData(
+        $"grant connect on database {TestCluster.Database} to public",
+        "a right on the database that is not on the list: CONNECT to everyone"
+    )]
+    [InlineData(
+        "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
+            + $"grant connect on database {TestCluster.Database} to \"owner@example.com\"",
+        "a right on the database that is not on the list: CONNECT to \"owner@example.com\""
+    )]
+    [InlineData(
+        "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
+            + $"grant connect on database {TestCluster.Database} to \"owner@example.com\"",
+        "(\"no person's login holds a right on the database by name\" asks for: "
+            + $"revoke all on database {TestCluster.Database} from \"owner@example.com\")"
     )]
     // The schemas.
     [InlineData("create schema extra", "a schema that is not one of ours, or not its role's: extra of ")]
@@ -388,6 +466,35 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData(
         "grant select on team.person to team_role with grant option",
         "a right on a table that is not on the list: SELECT on team.person to team_role, with the right to give it"
+    )]
+    // The support reader writes nothing, and reads nothing outside the team tables.
+    [InlineData("grant insert on team.person to support_role", "a right on a table that is not on the list: INSERT on team.person to support_role")]
+    [InlineData(
+        "grant update (name) on team.person to support_role",
+        "a right on a table that is not on the list: UPDATE (name) on team.person to support_role"
+    )]
+    [InlineData("grant delete on team.audit_outbox to support_role", "a right on a table that is not on the list: DELETE on team.audit_outbox to support_role")]
+    [InlineData(
+        "grant select on operator.support_entry to support_role",
+        "a right on a table that is not on the list: SELECT on operator.support_entry to support_role"
+    )]
+    [InlineData(
+        "grant update on operator.support_entry to guard_owner",
+        "a right on a table that is not on the list: UPDATE on operator.support_entry to guard_owner"
+    )]
+    [InlineData("grant usage on schema operator to support_role", "a grant on a schema that is not on the list: USAGE on operator to support_role")]
+    [InlineData(
+        "alter function guard.support_enter(uuid, text) owner to migrator",
+        "a function that is not on the list, or not as listed: guard.support_enter(team uuid, reason text) of migrator, "
+            + "which runs with its owner's rights"
+    )]
+    [InlineData(
+        "grant execute on function guard.support_team_id() to team_role",
+        "a right to run a function that is not on the list: guard.support_team_id() to team_role"
+    )]
+    [InlineData(
+        "create policy support_write on team.person for update to support_role using (true)",
+        "a policy that is not on the list: support_write on team.person"
     )]
     // The policies, the triggers and the rules.
     [InlineData(

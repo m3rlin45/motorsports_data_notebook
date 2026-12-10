@@ -194,6 +194,85 @@ public sealed record Function(
             """,
             Roles.Team
         ),
+        // How the support reader enters a team (#434 B9): with a reason of 10 to 500 characters,
+        // for an hour, one team at a time. Any team in the registry, whatever its status: this way
+        // in does not depend on the sign-in service or on a team being active. The entry and the
+        // team's audit row are written together, and both times are the function's, never the
+        // caller's. The audit row says a support reader and never which login: the address stays
+        // in the entry. Every refusal is the same one.
+        new(
+            Roles.GuardSchema,
+            "support_enter",
+            "team uuid, reason text",
+            "void",
+            "volatile",
+            Definer: true,
+            """
+
+            declare
+                entered timestamptz := clock_timestamp();
+                said integer := length(btrim(coalesce(support_enter.reason, ''), E' \t\r\n'));
+            begin
+                -- At REPEATABLE READ or SERIALIZABLE the entry would not be read: support_team_id
+                -- answers nothing there.
+                if current_setting('transaction_isolation') <> 'read committed'
+                   or support_enter.team is null
+                   or said < 10
+                   or said > 500
+                   or not exists (select from operator.team o where o.id = support_enter.team) then
+                    raise exception 'guard: refused' using errcode = '28000';
+                end if;
+                -- A team in the registry with no anchor row: the audit row's key refuses it, and
+                -- the entry is undone with the block.
+                begin
+                    insert into operator.support_entry (team_id, reason, login, entered_at, ends_at)
+                    values (support_enter.team, support_enter.reason, session_user::text, entered, entered + interval '1 hour');
+                    insert into team.audit_outbox (team_id, actor_kind, action, target_id, target_kind, detail)
+                    values (support_enter.team, 'support reader', 'support reader entered', support_enter.team, 'team',
+                            support_enter.reason);
+                exception when foreign_key_violation then
+                    raise exception 'guard: refused' using errcode = '28000';
+                end;
+            end
+
+            """,
+            Roles.Support
+        ),
+        // The team the support reader reads, which every team table's policy for it reads once per
+        // statement: that of the login's latest entry, if it was entered before this transaction
+        // began and has not ended. So the reader cannot read in the transaction that enters, and
+        // then roll the team's audit row back; and a later entry, for any team, ends the one
+        // before. Only at READ COMMITTED, as guard.team_id. Its name and its arguments never
+        // change: the policies depend on it.
+        new(
+            Roles.GuardSchema,
+            "support_team_id",
+            "",
+            "uuid",
+            "stable",
+            Definer: true,
+            """
+
+            declare
+                latest record;
+            begin
+                if current_setting('transaction_isolation') <> 'read committed' then
+                    return null;
+                end if;
+                select e.team_id, e.entered_at, e.ends_at into latest
+                  from operator.support_entry e
+                 where e.login = session_user::text
+                 order by e.entered_at desc, e.id desc
+                 limit 1;
+                if latest.team_id is null or latest.entered_at >= now() or latest.ends_at <= clock_timestamp() then
+                    return null;
+                end if;
+                return latest.team_id;
+            end
+
+            """,
+            Roles.Support
+        ),
         // "Exactly one owner while the team has members" (#434 B4), looked at when the
         // transaction commits: a hand-over demotes and then promotes inside one.
         new(

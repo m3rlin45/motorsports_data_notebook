@@ -21,9 +21,18 @@ internal sealed record TeamOf(Guid Team, Guid User, Guid Person, Guid Membership
 internal static class World
 {
     /// <summary>A new instance after its first deploy: the guard, then every shipped file.</summary>
-    public static async Task DeployAsync(TestCluster cluster, CancellationToken cancel)
+    /// <param name="reader">
+    /// Whether the support reader's login was made before the deploy, which dresses it
+    /// (<see cref="TestCluster.AddReaderAsync"/>).
+    /// </param>
+    public static async Task DeployAsync(TestCluster cluster, CancellationToken cancel, bool reader = false)
     {
         await cluster.ResetAsync(cancel);
+        if (reader)
+        {
+            await cluster.AddReaderAsync(cancel);
+        }
+
         await using (var setup = cluster.As(TestCluster.Logins.Setup))
         {
             Assert.True(await Guard.RunAsync(setup, TestCluster.Logins, TestCluster.Admin, _ => { }, cancel));
@@ -206,6 +215,42 @@ internal static class World
         await EnterAsync(connection, hash, cancel);
         return await work(connection);
     }
+
+    /// <summary>
+    /// One transaction of the support reader's, on the one connection its login may hold: become
+    /// its role, do the work, then commit or roll back.
+    /// </summary>
+    public static async Task<T> AsReaderAsync<T>(
+        NpgsqlConnection reader,
+        Func<NpgsqlConnection, Task<T>> work,
+        CancellationToken cancel,
+        bool commit = false,
+        System.Data.IsolationLevel level = System.Data.IsolationLevel.ReadCommitted
+    )
+    {
+        await using var transaction = await reader.BeginTransactionAsync(level, cancel);
+        await reader.RunAsync($"set local role {Roles.Support}", cancel);
+        var done = await work(reader);
+        if (commit)
+        {
+            await transaction.CommitAsync(cancel);
+        }
+        else
+        {
+            await transaction.RollbackAsync(cancel);
+        }
+
+        return done;
+    }
+
+    /// <summary>The support reader enters a team, and commits the entry.</summary>
+    public static Task EnterAsReaderAsync(NpgsqlConnection reader, Guid team, CancellationToken cancel, string reason = "Looking into a report from the team") =>
+        AsReaderAsync(
+            reader,
+            connection => connection.RunAsync("select guard.support_enter(@team, @reason)", cancel, ("team", team), ("reason", reason)),
+            cancel,
+            commit: true
+        );
 
     /// <summary>The first statements of a request, inside a transaction already begun.</summary>
     public static async Task EnterAsync(NpgsqlConnection connection, byte[]? hash, CancellationToken cancel)

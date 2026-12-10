@@ -4,15 +4,15 @@ namespace InfernoCloud.Data;
 /// How the instance's connections are shared out (#434 B10), so that every pool's size is set
 /// and every login has a limit (the roles script writes the limits).
 /// <para>
-/// As measured on staging's instance, the smallest size (2026-12-10): 25 connections, of which
-/// PostgreSQL keeps 3 for superusers, and Cloud SQL's own agent holds 2 to 3 of the remaining 22
-/// all the time. So 19 are ours. The four logins there are so far can hold 18: 8 and 8 for the
-/// two services, 1 and 1 for the run's two steps.
+/// The limits are ceilings per login, not connections held: a pool opens a connection when a
+/// request needs one and closes it once idle. A limit keeps one runaway login from taking every
+/// connection. Their sum is not held to what the instance has (#433, ruling 82): with no traffic
+/// the instance is overcommitted on purpose, and a shortage is put right when use shows one.
 /// </para>
 /// <para>
-/// The logins still to come (the job runner, a command, the master tool, the support reader)
-/// do not fit beside these on that size: 22 of 19. Staging stays on that size and the pools here
-/// get smaller as each login arrives (#433, ruling 78); the next size is not bought for it.
+/// As measured on staging's instance, the smallest size (2026-12-10): 25 connections, 3 kept for
+/// superusers and 2 to 3 held by Cloud SQL's own agent, so 19 are ours; the five limits add up to
+/// 19 today, which is a coincidence and not a rule.
 /// </para>
 /// </summary>
 public static class ConnectionBudget
@@ -28,4 +28,7 @@ public static class ConnectionBudget
 
     /// <summary>A pipeline step holds one connection, and no two steps run at once.</summary>
     public const int Step = 1;
+
+    /// <summary>The support reader signs in by hand, one session at a time (#434 B9).</summary>
+    public const int SupportReader = 1;
 }

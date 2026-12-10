@@ -1,3 +1,4 @@
+using InfernoCloud.Data;
 using InfernoCloud.Schema;
 using Npgsql;
 
@@ -113,6 +114,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "row-level security is forced, the tables' owner included on every team table",
                 "every team table has the policy team_p, as written",
                 "every team table has the policy migrator_p, as written",
+                "every team table has the policy support_p, as written",
             }
         )
         {
@@ -135,6 +137,12 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Contains("team.membership has the policy signin_p, as written: create policy signin_p on team.membership for all to signin_role using (true) with check (true)", second);
         Assert.Contains(
+            "every team table has the policy support_p, as written: create policy support_p on team.person for select to support_role "
+                + "using (team_id = (select guard.support_team_id()))",
+            second
+        );
+        Assert.Contains("support_role may select on every table of team: grant select on team.person to support_role", second);
+        Assert.Contains(
             "no statistics are gathered on a column of a team table: alter table team.membership alter column team_id set statistics 0",
             second
         );
@@ -143,6 +151,19 @@ public sealed class PolicyTests(TestCluster cluster)
             second.Where(line => line.Contains(" has the trigger ", StringComparison.Ordinal))
         );
     }
+
+    /// <summary>Who may run the support reader's two functions (#434 B9).</summary>
+    private static readonly string[] SupportMayRun =
+    [
+        "each role runs the functions of guard_owner's that name it: grant execute on function "
+            + "guard.support_enter(team uuid, reason text) to support_role",
+        "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
+    ];
+
+    private const string SupportUsesTeam =
+        "each role that works in a schema of migrator's may use it: grant usage on schema team to support_role";
+    private const string SupportUsesGuard =
+        "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to support_role";
 
     /// <summary>The functions as the first pass makes them, and the rights to run them.</summary>
     private static readonly string[] FunctionsMade =
@@ -155,6 +176,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
         "each role runs the functions of guard_owner's that name it: grant execute on function "
             + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+        .. SupportMayRun,
     ];
 
     private async Task<string[]> TeamTables()
@@ -179,11 +201,13 @@ public sealed class PolicyTests(TestCluster cluster)
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to team_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to guard_owner",
+                SupportUsesTeam,
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to guard_owner",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to guard_owner",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
+                SupportUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 .. FunctionsMade,
             ],
@@ -193,10 +217,10 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// Staging's path: an instance that the release before the first table left at version 0,
-    /// with that release's policy script recorded (813262838: who may use each schema, and
-    /// nothing else), takes the first tables in one deploy. That release's state is made by a run
-    /// of this one with nothing to apply, less what the earlier script never made.
+    /// An instance that the release before the first table left at version 0, with that
+    /// release's scripts recorded (813262838: who may use each schema, and nothing else; no
+    /// support role), takes every table in one deploy. That release's state is made by a run of
+    /// this one with nothing to apply, less what the earlier scripts never made.
     /// </summary>
     [Fact]
     public async Task AnInstanceAtVersionZeroUnderTheEarlierScriptTakesTheFirstTablesInOneDeploy()
@@ -211,19 +235,23 @@ public sealed class PolicyTests(TestCluster cluster)
             alter default privileges for role {Roles.Migrator} grant execute on functions to public;
             alter default privileges for role {Roles.GuardOwner} grant execute on functions to public;
             revoke usage on schema {Roles.GuardSchema} from {Roles.Migrator};
+            revoke usage on schema {Roles.TeamSchema}, {Roles.GuardSchema} from {Roles.Support};
+            drop role {Roles.Support};
             update {Migrator.PolicyTable} set hash = 'the policy script of 813262838';
+            update setup.script set hash = 'the roles script of 813262838';
             """,
             Cancel
         );
         Assert.Equal(
-            "functions 0, default rights 0, schema rights 8",
+            "functions 0, default rights 0, schema rights 8, support role 0",
             await look.ScalarAsync<string>(
-                """
-                select format('functions %s, default rights %s, schema rights %s',
+                $"""
+                select format('functions %s, default rights %s, schema rights %s, support role %s',
                     (select count(*) from pg_proc where pronamespace in ('guard'::regnamespace, 'team'::regnamespace)),
                     (select count(*) from pg_default_acl),
                     (select count(*) from pg_namespace n cross join lateral aclexplode(n.nspacl) a
-                        where n.nspname in ('team', 'account', 'operator', 'guard') and a.grantee <> n.nspowner))
+                        where n.nspname in ('team', 'account', 'operator', 'guard') and a.grantee <> n.nspowner),
+                    (select count(*) from pg_roles where rolname = '{Roles.Support}'))
                 """,
                 Cancel
             )
@@ -231,13 +259,22 @@ public sealed class PolicyTests(TestCluster cluster)
 
         var guard = await RunGuard();
         Assert.True(guard.Passed);
-        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+        Assert.Equal(
+            [
+                $"each role exists: create role {Roles.Support} nologin noinherit",
+                "The roles script has changed since the last run: 1 change(s) made.",
+                PoliciesChanged,
+            ],
+            guard.Lines
+        );
 
         var lines = await Migrate(MigrationFile.Shipped());
 
         AssertTheFirstDeployOfTheTables(
             lines,
             [
+                SupportUsesTeam,
+                SupportUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 .. FunctionsMade,
             ],
@@ -245,6 +282,183 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(Policies.Hash(Script), await look.ScalarAsync<string>($"select hash from {Migrator.PolicyTable}", Cancel));
         await NothingToChange();
+    }
+
+    /// <summary>When the support reader's login is made, against the deploy that brings stage 3.</summary>
+    public enum ReaderMade
+    {
+        /// <summary>Not at all: production's and staging's state until the owner's step by hand.</summary>
+        Never,
+
+        /// <summary>Before the deploy that brings the new scripts: dressing it is the release's.</summary>
+        WithTheRelease,
+
+        /// <summary>After it, under the scripts the database recorded: dressing it is a hand's.</summary>
+        AfterTheRelease,
+    }
+
+    /// <summary>
+    /// What the guard says as it dresses the reader's login, as Cloud SQL's API leaves one. The
+    /// login connects through Cloud SQL's role for people, which the release gives that right.
+    /// </summary>
+    private static readonly string[] ReaderDressed =
+    [
+        $"each login can become its role, and inherits nothing from it: grant {Roles.Support} to \"{TestCluster.Reader}\" "
+            + "with set true, inherit false, admin false",
+        $"each login has its connection limit: alter role \"{TestCluster.Reader}\" connection limit {ConnectionBudget.SupportReader}",
+    ];
+
+    private static readonly string PeopleConnect =
+        $"each login may connect to the database: grant connect on database {TestCluster.Database} to {Catalog.PersonLogins}";
+
+    private static readonly string ReaderNoInherit =
+        $"no login but the setup's inherits from a role it is given: alter role \"{TestCluster.Reader}\" noinherit";
+
+    /// <summary>
+    /// Staging's path to the support reader (#434 B9, step 3): the instance as master b76189a59411
+    /// left it (version 1, that release's two scripts recorded, no support role, the services'
+    /// limits 8) takes the support role, 0002 and every new rule in one deploy, and the next
+    /// deploy changes nothing. That state is made by a deploy of this release with the first file
+    /// only, less what b76189a59411 never made. The reader's login is made by hand at one of three
+    /// moments: never, before the deploy (its dressing is the release's, and the run goes on), or
+    /// after it (the guard dresses it, says a hand did it, and stops the run once).
+    /// </summary>
+    [Theory]
+    [InlineData(ReaderMade.Never)]
+    [InlineData(ReaderMade.WithTheRelease)]
+    [InlineData(ReaderMade.AfterTheRelease)]
+    public async Task AnInstanceAtTheFirstTablesTakesTheSupportReaderInOneDeploy(ReaderMade made)
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        var first = MigrationFile.Shipped().Take(1).ToArray();
+        await Migrate(first);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop function guard.support_enter(uuid, text), guard.support_team_id() cascade;
+            drop policy guard_insert on team.audit_outbox;
+            revoke insert on team.audit_outbox from {Roles.GuardOwner};
+            revoke select on all tables in schema {Roles.TeamSchema} from {Roles.Support};
+            revoke usage on schema {Roles.TeamSchema}, {Roles.GuardSchema} from {Roles.Support};
+            drop role {Roles.Support};
+            revoke connect on database {TestCluster.Database} from {Catalog.PersonLogins};
+            alter role "{Logins.Server}" connection limit 8;
+            alter role "{Logins.SignIn}" connection limit 8;
+            update {Migrator.PolicyTable} set hash = 'the policy script of b76189a59411';
+            update setup.script set hash = 'the roles script of b76189a59411';
+            """,
+            Cancel
+        );
+        Assert.Equal(
+            "version 1, support role 0, support functions 0, support policies 0, guard_owner on the outbox 0, "
+                + "people connect f, limits migrator 1, server 8, setup 1, signin 8",
+            await look.ScalarAsync<string>(
+                $"""
+                select format('version %s, support role %s, support functions %s, support policies %s, guard_owner on the outbox %s, '
+                        || 'people connect %s, limits %s',
+                    (select max(version) from {Migrator.VersionTable}),
+                    (select count(*) from pg_roles where rolname = '{Roles.Support}'),
+                    (select count(*) from pg_proc where proname like 'support%'),
+                    (select count(*) from pg_policy where polname in ('support_p', 'guard_insert')),
+                    (select count(*) from pg_class c cross join lateral aclexplode(c.relacl) a
+                        where c.oid = 'team.audit_outbox'::regclass and a.grantee = '{Roles.GuardOwner}'::regrole),
+                    has_database_privilege('{Catalog.PersonLogins}', current_database(), 'connect'),
+                    (select string_agg(split_part(rolname, '@', 1) || ' ' || rolconnlimit, ', ' order by rolname)
+                        from pg_roles where rolname like '%@example.iam'))
+                """,
+                Cancel
+            )
+        );
+        if (made == ReaderMade.WithTheRelease)
+        {
+            await cluster.AddReaderAsync(Cancel);
+        }
+
+        var guard = await RunGuard();
+
+        Assert.True(guard.Passed);
+        // The services keep b76189a59411's limits (ConnectionBudget).
+        string[] roles = made == ReaderMade.WithTheRelease
+            ? [$"each role exists: create role {Roles.Support} nologin noinherit", ReaderDressed[0], PeopleConnect, ReaderDressed[1], ReaderNoInherit]
+            : [$"each role exists: create role {Roles.Support} nologin noinherit", PeopleConnect];
+        Assert.Equal(
+            [.. roles, $"The roles script has changed since the last run: {roles.Length} change(s) made.", PoliciesChanged],
+            guard.Lines
+        );
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] tables = ["audit_outbox", "membership", "person", "team"];
+        string[] firstPass =
+        [
+            SupportUsesTeam,
+            SupportUsesGuard,
+            .. Function.All.Where(function => function.Name.StartsWith("support_", StringComparison.Ordinal))
+                .Select(function => $"the function {function.Schema}.{function.Name} is as written: {function.Create}"),
+            .. SupportMayRun,
+            .. tables.Select(table =>
+                $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role "
+                + "using (team_id = (select guard.support_team_id()))"
+            ),
+            "team.audit_outbox has the policy guard_insert, as written: create policy guard_insert on team.audit_outbox "
+                + "for insert to guard_owner with check (true)",
+            "guard_owner may insert on team.audit_outbox: grant insert on team.audit_outbox to guard_owner",
+            .. tables.Select(table => $"support_role may select on every table of team: grant select on team.{table} to support_role"),
+        ];
+        Assert.Equal(
+            [
+                .. firstPass,
+                "Applying 0002_support_entry.",
+                "guard_owner may select on operator.support_entry: grant select on operator.support_entry to guard_owner",
+                "guard_owner may insert on operator.support_entry: grant insert on operator.support_entry to guard_owner",
+                $"The policy script made {firstPass.Length + 2} change(s).",
+                "The catalog test passed.",
+                "The database is at version 2.",
+            ],
+            lines
+        );
+        Assert.Equal(2, MigrationFile.Shipped().Count);
+
+        if (made == ReaderMade.AfterTheRelease)
+        {
+            await cluster.AddReaderAsync(Cancel);
+            var byHand = await RunGuard();
+            Assert.False(byHand.Passed);
+            Assert.Equal(
+                [
+                    .. ReaderDressed,
+                    ReaderNoInherit,
+                    "The roles were not as the last run left them, and the script has not changed: "
+                        + "3 change(s) made by hand are put back. This run stops; start it again.",
+                    PoliciesUnchanged,
+                ],
+                byHand.Lines
+            );
+        }
+
+        await NothingToChange();
+        Assert.Equal(
+            made == ReaderMade.Never ? "" : $"{Roles.Support} set, connect, limit {ConnectionBudget.SupportReader}, noinherit, no right of its own",
+            await look.ScalarAsync<string>(
+                $"""
+                select coalesce((
+                    select format('%s set, connect, limit %s, %s, %s', r.rolname, m.rolconnlimit,
+                        case when m.rolinherit then 'inherit' else 'noinherit' end,
+                        case when exists (
+                            select from pg_database d cross join lateral aclexplode(d.datacl) a
+                            where d.datname = current_database() and a.grantee = m.oid
+                        ) then 'a right of its own' else 'no right of its own' end)
+                    from pg_auth_members am
+                    join pg_roles r on r.oid = am.roleid
+                    join pg_roles m on m.oid = am.member
+                    where m.rolname = '{TestCluster.Reader}' and am.set_option and not am.inherit_option
+                        and has_database_privilege(m.oid, current_database(), 'connect')
+                ), '')
+                """,
+                Cancel
+            )
+        );
     }
 
     /// <summary>
@@ -390,13 +604,103 @@ public sealed class PolicyTests(TestCluster cluster)
             "revoke usage on schema guard from team_role",
             ["each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role"]
         },
+        // The support reader's way in (#434 B9).
+        {
+            "drop policy support_p on team.person",
+            [
+                "every team table has the policy support_p, as written: create policy support_p on team.person for select to support_role "
+                    + "using (team_id = (select guard.support_team_id()))",
+            ]
+        },
+        {
+            // The reader would read every team's memberships.
+            "alter policy support_p on team.membership using (true)",
+            [
+                "every team table has the policy support_p, as written: drop policy support_p on team.membership",
+                "every team table has the policy support_p, as written: create policy support_p on team.membership for select to support_role "
+                    + "using (team_id = (select guard.support_team_id()))",
+            ]
+        },
+        {
+            // The web server's role would read the team the reader entered.
+            "alter policy support_p on team.person to support_role, team_role",
+            [
+                "every team table has the policy support_p, as written: drop policy support_p on team.person",
+                "every team table has the policy support_p, as written: create policy support_p on team.person for select to support_role "
+                    + "using (team_id = (select guard.support_team_id()))",
+            ]
+        },
+        {
+            "revoke select on team.audit_outbox from support_role",
+            ["support_role may select on every table of team: grant select on team.audit_outbox to support_role"]
+        },
+        {
+            "revoke usage on schema team from support_role",
+            ["each role that works in a schema of migrator's may use it: grant usage on schema team to support_role"]
+        },
+        {
+            // An entry that never ends, and one read in the transaction that made it.
+            "create or replace function guard.support_team_id() returns uuid language sql stable security definer "
+                + "set search_path = pg_catalog, pg_temp as $$ select team_id from operator.support_entry "
+                + "where login = session_user::text order by entered_at desc limit 1 $$",
+            [$"the function guard.support_team_id is as written: {Function.All.Single(function => function.Name == "support_team_id").Create}"]
+        },
+        {
+            // Entered with no row in the team's outbox.
+            "create or replace function guard.support_enter(team uuid, reason text) returns void language plpgsql volatile "
+                + "security definer set search_path = pg_catalog, pg_temp as $$ begin "
+                + "insert into operator.support_entry (team_id, reason, login, entered_at, ends_at) "
+                + "values (team, reason, session_user, clock_timestamp(), clock_timestamp() + interval '1 hour'); end $$",
+            [$"the function guard.support_enter is as written: {Function.All.Single(function => function.Name == "support_enter").Create}"]
+        },
+        {
+            "alter function guard.support_enter(uuid, text) security invoker",
+            [$"the function guard.support_enter is as written: {Function.All.Single(function => function.Name == "support_enter").Create}"]
+        },
+        {
+            "revoke execute on function guard.support_enter(uuid, text) from support_role",
+            [
+                "each role runs the functions of guard_owner's that name it: grant execute on function "
+                    + "guard.support_enter(team uuid, reason text) to support_role",
+            ]
+        },
+        {
+            // Every policy that calls it goes with it, and all come back.
+            "drop function guard.support_team_id() cascade",
+            [
+                $"the function guard.support_team_id is as written: {Function.All.Single(function => function.Name == "support_team_id").Create}",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
+                .. new[] { "audit_outbox", "membership", "person", "team" }.Select(table =>
+                    $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role "
+                    + "using (team_id = (select guard.support_team_id()))"
+                ),
+            ]
+        },
+        {
+            "drop policy guard_insert on team.audit_outbox",
+            [
+                "team.audit_outbox has the policy guard_insert, as written: create policy guard_insert on team.audit_outbox "
+                    + "for insert to guard_owner with check (true)",
+            ]
+        },
+        {
+            "revoke insert on team.audit_outbox from guard_owner",
+            ["guard_owner may insert on team.audit_outbox: grant insert on team.audit_outbox to guard_owner"]
+        },
+        {
+            "revoke select, insert on operator.support_entry from guard_owner",
+            [
+                "guard_owner may select on operator.support_entry: grant select on operator.support_entry to guard_owner",
+                "guard_owner may insert on operator.support_entry: grant insert on operator.support_entry to guard_owner",
+            ]
+        },
     };
 
     [Theory]
     [MemberData(nameof(ChangedByHand))]
     public async Task AChangeByHandIsPutBackByTheGuardAndFailsTheRun(string planted, string[] putBack)
     {
-        await World.DeployAsync(cluster, Cancel);
+        await World.DeployAsync(cluster, Cancel, reader: true);
         var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         await World.MakeTeamAsync(cluster, "bravo", Cancel);
         await using (var hand = cluster.AsSuperuser())
@@ -419,10 +723,11 @@ public sealed class PolicyTests(TestCluster cluster)
 
         // And a request entered for one team sees its own rows in every team table, and none of
         // the other team's, which are there.
+        const string Counted =
+            "select format('%s own, %s other', count(*) filter (where team_id = @a), count(*) filter (where team_id <> @a)) from team.{0}";
         await using var look = cluster.AsSuperuser();
         foreach (var table in await World.TeamTablesAsync(look, Cancel))
         {
-            const string Counted = "select format('%s own, %s other', count(*) filter (where team_id = @a), count(*) filter (where team_id <> @a)) from team.{0}";
             Assert.Equal(
                 $"team.{table}: 1 own, 1 other",
                 $"team.{table}: {await look.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team))}"
@@ -434,6 +739,22 @@ public sealed class PolicyTests(TestCluster cluster)
                 Cancel
             );
             Assert.Equal($"team.{table}: 1 own, 0 other", $"team.{table}: {seen}");
+        }
+
+        // The support reader, entered for the same team, sees its rows and none of the other's
+        // (the entry has added one to the team's outbox).
+        await using var readers = cluster.As(TestCluster.Reader, errorDetail: true);
+        await using var reader = await readers.OpenConnectionAsync(Cancel);
+        await World.EnterAsReaderAsync(reader, a.Team, Cancel);
+        foreach (var table in await World.TeamTablesAsync(look, Cancel))
+        {
+            var own = table == "audit_outbox" ? 2 : 1;
+            var seen = await World.AsReaderAsync(
+                reader,
+                connection => connection.ScalarAsync<string>(string.Format(Counted, table), Cancel, ("a", a.Team)),
+                Cancel
+            );
+            Assert.Equal($"team.{table}: {own} own, 0 other", $"team.{table}: {seen}");
         }
     }
 
