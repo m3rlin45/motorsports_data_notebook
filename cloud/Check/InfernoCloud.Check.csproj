@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The reference check (#443 K10.4): what each shipped assembly refers to. It runs on the
+       programs as published, inside the image's build, and is not part of the image. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>InfernoCloud.Check</RootNamespace>
+  </PropertyGroup>
+
+</Project>
