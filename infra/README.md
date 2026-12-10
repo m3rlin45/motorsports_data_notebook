@@ -52,8 +52,8 @@ behind the switch; #434 B10): the instance `main`, and in it the one database, `
 
 - **Staging's is the smallest size, and stays so** (#433, rulings 60 and 78): shared-core, 25
   connections of which 19 are ours (measured, below), outside Cloud SQL's SLA, about ¥2,000 a
-  month with its 10 GB disk. Where a later login does not fit, the pools get smaller
-  (`cloud/Data/ConnectionBudget.cs`); the next size is not bought for staging. It runs all the
+  month with its 10 GB disk. The next size is not bought for staging, and the connections are
+  overcommitted until use shows a shortage (ruling 82). It runs all the
   time; stopping it while idle is #482. Production's size is ruled when production is switched on.
 - **No password exists.** The built-in `postgres` user is given none and cannot sign in; a login is
   a service account signing in with its own token.
@@ -80,7 +80,14 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
 | `signin@…` | the sign-in service | takes `signin_role`: the accounts, and what a way in rests on. Eight connections |
 
-The other logins of #434 B4 come with what uses them.
+| the support reader's | a person, by hand (below) | takes `support_role`: reads one team's rows after an entry, writes nothing. One connection. Not made by OpenTofu: it is a database user of the owner's own Google account, made by `bootstrap/support_reader.sh`, and its address is in no file |
+
+Each login has a limit (`cloud/Data/ConnectionBudget.cs`), so that one cannot take every
+connection. The limits are ceilings and not connections held: a pool opens one when a request
+needs it and closes it idle, and staging's services held none in most minutes of the day this
+was measured. **Their sum is not held to what the instance has** (#433, ruling 82): with no
+traffic the instance is overcommitted on purpose, and a shortage is put right when use shows
+one. The other logins of #434 B4 come with what uses them.
 
 **What a login may do is its role's.** A role of ours cannot sign in; a login takes its role
 inside a transaction and inherits from nothing it is given. The schemas are `account` (the users),
@@ -110,20 +117,21 @@ log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time
 **Two scripts and a test.** A script is a list of rules, each a query that answers the statements
 that would make it hold, so a run changes only what differs and lists each change. The roles
 script is the `guard` step's. The policy script (`cloud/Schema/Policies.cs`) is every grant,
-policy, function and trigger, each written as the role that owns the thing: a migration file
-holds tables and nothing else, and a table a file makes is given all of it by the script's second
-pass, with no line written for it. The scripts give and put back; they take away one kind of
-thing, a function of ours that is no longer on the list (a release that changes a function's
-arguments leaves the old one behind). The catalog test reads the database as the release leaves
-it and holds it to exact lists: a role that is not ours or the instance's, a superuser beside the
-instance's own, a login holding a role it is not listed with, a schema or a grant on one, a table
-that is neither in `team` nor on the table list, a table that is not its schema's owner's, a
-view, a function or a right to run one, a default right, a right on any table or column, a
-policy, a trigger, a trigger that is switched off (PostgreSQL's own, which do a key's cascade,
-included), a rewrite rule; and of every team table that it carries `team_id`, is keyed
-`(team_id, id)`, has no unique key, exclusion constraint or foreign key that leaves `team_id`
-out, and hangs from the team's anchor row by an enforced key with cascade. It puts nothing
-right: a finding fails `migrate`, the release is not committed, and the log names each.
+policy, function and trigger, each written as the role that owns the thing: a migration file holds
+tables and nothing else, and a table a file makes is given all of it by the script's second pass,
+with no line written for it. The scripts give and put back; they take away one kind of thing, a
+function of ours that is no longer on the list (a release that changes a function's arguments
+leaves the old one behind). The catalog test reads the database as the release leaves it and holds
+it to exact lists: a role that is not ours or the instance's, a superuser beside the instance's
+own, a login holding a role it is not listed with, a schema or a grant on one, a right on the
+database beside connecting for each login, a table that is neither in `team` nor on the table
+list, a table that is not its schema's owner's, a view, a function or a right to run one, a
+default right, a right on any table or column, a policy, a trigger, a trigger that is switched off
+(PostgreSQL's own, which do a key's cascade, included), a rewrite rule; and of every team table
+that it carries `team_id`, is keyed `(team_id, id)`, has no unique key, exclusion constraint or
+foreign key that leaves `team_id` out, and hangs from the team's anchor row by an enforced key
+with cascade. It puts nothing right: a finding fails `migrate`, the release is not committed, and
+the log names each.
 
 **The first tables** (`cloud/Schema/migrations/0001_people_and_access.sql`; #443 K3.1 to K3.3):
 what the guard reads to admit a request to a team, and what a way in rests on.
@@ -164,6 +172,42 @@ makes can be run by nobody until the script says who.
 | `guard_owner` | owns the guard's functions: reads sign-ins, memberships and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
+**The support reader** (#434 B9, the operator's third way into a team's data; #433, rulings 79
+and 81): a read-only role that depends on neither the sign-in service nor the web server.
+
+- Its login is made by hand, `infra/bootstrap/support_reader.sh make staging` (the account
+  `gcloud` is signed in as, or an address given; `remove` takes it away): a Cloud SQL user of a
+  person's Google account. The database knows it by Cloud SQL's own mark, the role
+  `cloudsqliamuser`, and not by a name: no address is in the repository, the state or an
+  environment's settings. It is in the build's log, where `guard` names what it changed.
+- The next deploy's `guard` gives that login `support_role`, **only while exactly one login
+  carries the mark**; with two, neither has the role and the catalog test refuses the release.
+  Every login that carries the mark is held to what holds the others (one connection, nothing
+  inherited from a role it is given, no stored setting, no attribute). The right to connect is
+  given to the mark itself, so the login holds no right by name and nothing of ours keeps it from being dropped (shown on
+  a plain PostgreSQL 18; `remove` through Cloud SQL's API is not yet measured); one
+  made by hand can therefore connect before a `guard` has seen it, and reaches nothing: no
+  schema, no role. Made between two deploys of one roles script, the login is a
+  change by hand like any other: the next run's `guard` dresses it, says so and fails once, and
+  the run started again passes. Made just before a release that changes the roles script, it is
+  the release's.
+- `support_reader.sh sql staging` signs in as the reader: it starts the Cloud SQL Auth Proxy
+  (the instance accepts no other connection), with the person's own Google sign-in as the
+  database's, and runs `psql` (`gcloud auth application-default login` first; `cloud-sql-proxy`
+  and `psql` on the PATH). Inside: `set role support_role`, then
+  `select guard.support_enter('<team>', '<the reason>')` **in a transaction of its own,
+  committed**, then read. An entry names one team, in any state, with a reason of 10 to 500
+  characters; it writes the team's audit row (which says a support reader, never who), lasts an
+  hour, and is ended by a later one. Nothing is read in the transaction that enters, so the
+  audit row cannot be rolled back after reading. Every team table carries the reader's policy
+  with no line written for it; the reader has `select` on the team tables and no other right
+  anywhere, so the database refuses every write of its own.
+- **Not built, and why** (ruling 81): B9 has the login reachable only after a time-limited grant
+  to the owner's identity. The project's Owner already holds the rights to reach and sign in to
+  the database and cannot carry a time condition, so while the one identity is Owner the grant
+  would add nothing. The grant, its record and its alert come with #442, which makes an identity
+  that is not Owner.
+
 Row-level security is on and forced on every team table, and no statistics are gathered on a
 team table's columns or on an expression of one of its indexes (#433, ruling 55; the target is
 set in the transaction that makes the table, so none are ever gathered. A target raised by hand
@@ -181,6 +225,8 @@ it sends reaches one.
 | `guard`, "the grants and policies were not as the last run left them" | a grant or a policy was changed between deploys and is put back | the same: the log names it. Re-run |
 | `migrate` | nothing changed; the old revisions are serving | a lock: re-run. A bad file: a new merge; in production a new version, since a tag cannot move |
 | `guard` or `migrate`, "Refused (…) while putting right …" | a statement of a script was refused by the database; nothing changed | the log names the rule and the statement. A fix to the script, merged |
+| `guard`, naming the support reader's login (`grant support_role to …`) | the reader's login was made, or changed, between deploys; it is dressed or put back | re-run. Expected once after `support_reader.sh make` |
+| `migrate`, "a role in cloudsqliamuser that is not the support reader's one login" | a second person's login exists on the instance; neither has the reader's role | `support_reader.sh remove` the one that should not be there, re-run |
 | `migrate`, "the catalog test refuses the database" | the database holds something on no list: made by hand, by Cloud SQL, or by this release's file. Nothing changed, and it is still there | the log names each finding. Made by hand: take it away under the owner's login, re-run. Cloud SQL's, or the release's: a change to the list or the file, merged |
 | `check`, with `/health` answering 503 | a new revision cannot sign in to the database; it got no traffic | the service's own log says why (Cloud Run, the revision tagged `candidate`) |
 
@@ -212,6 +258,15 @@ whole of what the instance holds; the printing is removed):
 | A login can be told to inherit nothing | yes (asked and undone; since PostgreSQL 16 that sets the default for later grants only) |
 | Who a membership is recorded as given by | `cloudsqladmin`, whoever gave it, and the maker of a role holds it only by a grant of its own |
 | Schemas, default access, extensions, functions | `public` is the database owner's, with use for everyone and all of it for `cloudsqlsuperuser` by name; no default access; `plpgsql` and no other extension; no function outside the system's |
+
+**The first tables on the instance, 2026-12-10** (slice 3; read from the runs' own logs):
+
+| Asked | Found |
+|---|---|
+| The roles of slice 3 are made by the setup login, which holds none of them | yes: three roles, three schemas, the memberships and the logins told to inherit nothing, 14 changes, no refusal; both services went on signing in |
+| The first file and the policy script apply in one run, on an instance that had run the script before it had a table | yes: the first pass made the functions and the default rights, `0001` applied, the second pass gave the eight tables everything, 97 changes in all; the catalog test passed and the database is at version 1 |
+| The same commit run again changes nothing | yes, in both steps: `guard` asked the policy script's questions as Cloud SQL's admin role over the real tables and found nothing to change, `migrate` likewise, and the catalog test passed again |
+| Cloud SQL's own connections across a backup | 2, and 3 for one minute of an on-demand backup (the instance was made that day, so no nightly backup had run): 19 of the 25 stay ours |
 
 Moved to later slices by the owner (2026-12-10), with what each needs: the support reader under
 the owner's raised identity to slice 3, which makes its policy; the request's `Host` and the two

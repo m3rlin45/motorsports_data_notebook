@@ -4,7 +4,9 @@ namespace InfernoCloud.Schema;
 
 /// <summary>
 /// The database logins of an environment (#434 B4). Each is a service account that Cloud SQL
-/// knows as a database user (OpenTofu makes them); none has a password.
+/// knows as a database user (OpenTofu makes them); none has a password. The support reader's
+/// login is not among them: it is a person's, made by hand and named by no environment
+/// (<see cref="Roles.Reader"/>).
 /// </summary>
 /// <param name="Setup">The login of the <c>guard</c> step, which runs the roles script and nothing else.</param>
 /// <param name="Migrator">The login of the <c>migrate</c> step.</param>
@@ -53,8 +55,14 @@ public static class Roles
     /// <summary>The role of the sign-in service: the one writer of accounts and of what a way in rests on.</summary>
     public const string SignIn = "signin_role";
 
+    /// <summary>
+    /// The role of the support reader (#434 B9): it reads one team's rows at a time, after an
+    /// entry the guard records, and writes nothing. The reader's login takes it.
+    /// </summary>
+    public const string Support = "support_role";
+
     /// <summary>Every role of ours. None can sign in.</summary>
-    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn];
+    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support];
 
     /// <summary>The roles that own something, which the setup's role must be able to become.</summary>
     public static readonly string[] Owners = [Migrator, GuardOwner];
@@ -92,6 +100,53 @@ public static class Roles
             (SignIn, logins.SignIn),
         ];
 
+    /// <summary>
+    /// The logins of people: those Cloud SQL's API puts in <see cref="Catalog.PersonLogins"/>
+    /// when a Google account is made a database user, which no environment names. Each is held to
+    /// what holds every other login. None of ours counts, whatever role a hand put it in. A query
+    /// of one column, <c>login</c>, with the parameters <see cref="ReaderParameters"/>.
+    /// </summary>
+    internal const string PersonLogins = """
+        select distinct m.rolname as login
+        from pg_auth_members am
+        join pg_roles k on k.oid = am.roleid
+        join pg_roles m on m.oid = am.member
+        where k.rolname = @people and m.rolcanlogin and m.rolname <> all (@ours)
+            and not exists (
+                select from pg_auth_members s
+                join pg_roles i on i.oid = s.roleid
+                where s.member = m.oid and i.rolname = @instance
+            )
+        """;
+
+    /// <summary>
+    /// The support reader's login (#434 B9): the one person's login, where Cloud SQL's role for
+    /// them has exactly one member and it is that login. Every rule that gives the reader
+    /// anything reads it here, so that with two nothing is given to either: the guard commits
+    /// before the catalog test refuses them. A query of one column, <c>login</c>.
+    /// </summary>
+    internal const string Reader = $"""
+        select p.login
+        from ({PersonLogins}) p
+        where (
+            select count(distinct am.member)
+            from pg_auth_members am
+            join pg_roles k on k.oid = am.roleid
+            where k.rolname = @people
+        ) = 1
+        """;
+
+    /// <summary>
+    /// The parameters of <see cref="PersonLogins"/> and <see cref="Reader"/>. Nothing in them
+    /// names the reader, so that its login coming or going does not change a script's hash.
+    /// </summary>
+    internal static (string Name, object Value)[] ReaderParameters(Logins logins, string admin) =>
+        [
+            ("people", Catalog.PersonLogins),
+            ("instance", Catalog.InstanceLogins),
+            ("ours", (string[])[.. All, .. logins.All, admin]),
+        ];
+
     /// <summary>The rules, in the order they are put right.</summary>
     /// <param name="logins">The environment's logins.</param>
     /// <param name="admin">
@@ -104,6 +159,8 @@ public static class Roles
         var held = Held(logins);
         (string, object) heldRoles = ("held", held.Select(pair => pair.Role).ToArray());
         (string, object) holders = ("holders", held.Select(pair => pair.Login).ToArray());
+        (string, object) support = ("support", Support);
+        var reader = ReaderParameters(logins, admin);
         return
         [
             new(
@@ -141,7 +198,7 @@ public static class Roles
                 // The setup's role made each role and so holds it, with the right to give it and
                 // no more; the roles that own something it can also become (the next rule).
                 "nobody holds a role of ours but its login and the setup's role, each in its one way",
-                """
+                $"""
                 select format('revoke %I from %I granted by %I', r.rolname, m.rolname, g.rolname)
                 from pg_auth_members am
                 join pg_roles r on r.oid = am.roleid
@@ -153,6 +210,9 @@ public static class Roles
                         and exists (
                             select from unnest(@held, @holders) as want (role, login)
                             where want.role = r.rolname and want.login = m.rolname
+                            union all
+                            select from ({Reader}) reader
+                            where r.rolname = @support and reader.login = m.rolname
                         )
                     )
                     and not (
@@ -161,11 +221,7 @@ public static class Roles
                     )
                 order by r.rolname, m.rolname, g.rolname
                 """,
-                ("roles", All),
-                heldRoles,
-                holders,
-                ("admin", admin),
-                ("owners", Owners)
+                [("roles", All), heldRoles, holders, ("admin", admin), ("owners", Owners), support, .. reader]
             ),
             new(
                 // To give a schema to a role, and to put a thing of its back, the setup's role
@@ -187,20 +243,25 @@ public static class Roles
                 ("owners", Owners)
             ),
             new(
+                // The reader's login too, where there is exactly one.
                 "each login can become its role, and inherits nothing from it",
-                """
+                $"""
                 select format('grant %I to %I with set true, inherit false, admin false', want.role, want.login)
-                from unnest(@held, @holders) with ordinality as want (role, login, position)
+                from (
+                    select held.role, held.login, held.position
+                    from unnest(@held, @holders) with ordinality as held (role, login, position)
+                    union all
+                    select @support, reader.login, 0 from ({Reader}) reader
+                ) want
                 where not exists (
                     select from pg_auth_members am
                     join pg_roles r on r.oid = am.roleid
                     join pg_roles m on m.oid = am.member
                     where r.rolname = want.role and m.rolname = want.login and am.set_option
                 )
-                order by want.position
+                order by want.position = 0, want.position
                 """,
-                heldRoles,
-                holders
+                [heldRoles, holders, support, .. reader]
             ),
             new(
                 "each schema exists and is its role's",
@@ -244,43 +305,73 @@ public static class Roles
                 """
             ),
             new(
+                // A person's login (the support reader's) connects through Cloud SQL's role for
+                // people, which it is in with what that role holds inherited, by Cloud SQL's own
+                // grant (a login's "noinherit" is only the default for later grants). So it holds
+                // no right of its own, and Cloud SQL can drop it. With no such role, nothing.
                 "each login may connect to the database",
                 """
                 select format('grant connect on database %I to %I', d.datname, r.rolname)
                 from pg_database d, pg_roles r
                 where d.datname = current_database()
-                    and r.rolname = any (@logins)
+                    and (r.rolname = any (@logins) or r.rolname = @people)
                     and not exists (
                         select from aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
                         where a.grantee = r.oid and a.privilege_type = 'CONNECT'
                     )
                 order by r.rolname
                 """,
-                ("logins", logins.All)
+                [("logins", logins.All), ("people", Catalog.PersonLogins)]
+            ),
+            new(
+                // What a person's login may do comes to it through Cloud SQL's role for people and
+                // the support role. A right given to it by name would also keep Cloud SQL from
+                // dropping it: PostgreSQL drops no role that holds one.
+                "no person's login holds a right on the database by name",
+                $"""
+                select format('revoke all on database %I from %I', d.datname, person.login)
+                from pg_database d
+                cross join ({PersonLogins}) person
+                join pg_roles r on r.rolname = person.login
+                where d.datname = current_database()
+                    and exists (
+                        select from aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a where a.grantee = r.oid
+                    )
+                order by person.login
+                """,
+                reader
             ),
             new(
                 // The setup login's too. PostgreSQL itself lets no role but a superuser change a
                 // member of the role it works as; Cloud SQL lets its admin role's members change
                 // any login (asked of staging's instance on 2026-12-10).
                 "each login has its connection limit",
-                """
+                $"""
                 select format('alter role %I connection limit %s', r.rolname, want.connections)
-                from unnest(@logins, @limits) as want (login, connections)
+                from (
+                    select named.login, named.connections from unnest(@logins, @limits) as named (login, connections)
+                    union all
+                    select person.login, @person_limit from ({PersonLogins}) person
+                ) want
                 join pg_roles r on r.rolname = want.login
                 where r.rolconnlimit <> want.connections
                 order by r.rolname
                 """,
-                ("logins", logins.All),
-                (
-                    "limits",
-                    new[]
-                    {
-                        ConnectionBudget.Step,
-                        ConnectionBudget.Step,
-                        ConnectionBudget.ServiceLogin,
-                        ConnectionBudget.ServiceLogin,
-                    }
-                )
+                [
+                    ("logins", logins.All),
+                    (
+                        "limits",
+                        new[]
+                        {
+                            ConnectionBudget.Step,
+                            ConnectionBudget.Step,
+                            ConnectionBudget.ServiceLogin,
+                            ConnectionBudget.ServiceLogin,
+                        }
+                    ),
+                    ("person_limit", ConnectionBudget.SupportReader),
+                    .. reader,
+                ]
             ),
             new(
                 // What a login may do belongs to its role, taken inside a transaction: nothing
@@ -288,17 +379,18 @@ public static class Roles
                 // it the default for any other. The setup login is left as Cloud SQL made it: it
                 // is a member of the setup's role by Cloud SQL's own grant.
                 "no login but the setup's inherits from a role it is given",
-                """
+                $"""
                 select format('alter role %I noinherit', r.rolname)
                 from pg_roles r
-                where r.rolname = any (@logins) and r.rolinherit
+                where (r.rolname = any (@logins) or r.rolname in (select person.login from ({PersonLogins}) person))
+                    and r.rolinherit
                 order by r.rolname
                 """,
-                ("logins", logins.Others)
+                [("logins", logins.Others), .. reader]
             ),
             new(
                 "no login has a stored setting",
-                """
+                $"""
                 select case
                     when s.setdatabase = 0 then format('alter role %I reset all', r.rolname)
                     else format('alter role %I in database %I reset all', r.rolname, d.datname)
@@ -306,14 +398,14 @@ public static class Roles
                 from pg_db_role_setting s
                 join pg_roles r on r.oid = s.setrole
                 left join pg_database d on d.oid = s.setdatabase
-                where r.rolname = any (@logins)
+                where r.rolname = any (@logins) or r.rolname in (select person.login from ({PersonLogins}) person)
                 order by r.rolname, s.setdatabase
                 """,
-                ("logins", logins.All)
+                [("logins", logins.All), .. reader]
             ),
             new(
                 "no login but the setup's can make a role or a database, or pass row-level security",
-                """
+                $"""
                 select format('alter role %I ', r.rolname) || string_agg(wrong.fix, ' ')
                 from pg_roles r,
                     lateral (values
@@ -323,25 +415,26 @@ public static class Roles
                         (r.rolreplication, 'noreplication'),
                         (r.rolbypassrls, 'nobypassrls')
                     ) as wrong (found, fix)
-                where r.rolname = any (@logins) and wrong.found
+                where (r.rolname = any (@logins) or r.rolname in (select person.login from ({PersonLogins}) person))
+                    and wrong.found
                 group by r.rolname
                 order by r.rolname
                 """,
-                ("logins", logins.Others)
+                [("logins", logins.Others), .. reader]
             ),
             new(
                 "no login but the setup's holds the setup's role",
-                """
+                $"""
                 select format('revoke %I from %I granted by %I', r.rolname, m.rolname, g.rolname)
                 from pg_auth_members am
                 join pg_roles r on r.oid = am.roleid
                 join pg_roles m on m.oid = am.member
                 join pg_roles g on g.oid = am.grantor
-                where r.rolname = @admin and m.rolname = any (@logins)
+                where r.rolname = @admin
+                    and (m.rolname = any (@logins) or m.rolname in (select person.login from ({PersonLogins}) person))
                 order by m.rolname, g.rolname
                 """,
-                ("admin", admin),
-                ("logins", logins.Others)
+                [("admin", admin), ("logins", logins.Others), .. reader]
             ),
         ];
     }

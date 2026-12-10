@@ -66,11 +66,15 @@ public static class Policies
         (Roles.TeamSchema, Roles.Team),
         (Roles.TeamSchema, Roles.SignIn),
         (Roles.TeamSchema, Roles.GuardOwner),
+        // The support reader names the team tables and the guard's two functions of its own, and
+        // nothing in account or operator: its entries are the guard's to write and read.
+        (Roles.TeamSchema, Roles.Support),
         (Roles.AccountSchema, Roles.SignIn),
         (Roles.AccountSchema, Roles.GuardOwner),
         (Roles.OperatorSchema, Roles.SignIn),
         (Roles.OperatorSchema, Roles.GuardOwner),
         (Roles.GuardSchema, Roles.Team),
+        (Roles.GuardSchema, Roles.Support),
         // The tables' owner writes the policies, which name the guard's function; it is given
         // no right to run one.
         (Roles.GuardSchema, Roles.Migrator),
@@ -88,6 +92,12 @@ public static class Policies
 
     /// <summary>The same as PostgreSQL prints it, which is what a policy in place is compared with.</summary>
     private const string OwnTeamPrinted = "(team_id = ( SELECT guard.team_id() AS team_id))";
+
+    /// <summary>The team the support reader has entered, read once per statement.</summary>
+    private const string SupportTeam = "team_id = (select guard.support_team_id())";
+
+    /// <summary>The same as PostgreSQL prints it.</summary>
+    private const string SupportTeamPrinted = "(team_id = ( SELECT guard.support_team_id() AS support_team_id))";
 
     /// <summary>Every policy: the exact list.</summary>
     public static readonly TablePolicy[] TablePolicies =
@@ -112,6 +122,11 @@ public static class Policies
         new("team", "signin_insert", "insert", Roles.SignIn, null, "true"),
         // The audit entry of a membership's write is written with it.
         new("audit_outbox", "signin_insert", "insert", Roles.SignIn, null, "true"),
+        // The support reader reads the rows of the team it has entered, in every table, and
+        // writes none (#434 B9).
+        new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
+        // The guard writes the audit entry of the reader's entry, with the entry.
+        new("audit_outbox", "guard_insert", "insert", Roles.GuardOwner, null, "true"),
     ];
 
     /// <summary>Every right on a table: the exact list.</summary>
@@ -154,6 +169,14 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.GuardOwner, "update"),
         new(Roles.OperatorSchema, "team", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "membership", Roles.GuardOwner, "select"),
+        // The support reader's entry, which the guard writes and reads, with the team's audit
+        // entry (#434 B9).
+        new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),
+        new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "insert"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert"),
+        // The support reader reads every team table, its policy the entered team's rows, and
+        // writes nothing anywhere.
+        new(Roles.TeamSchema, Every, Roles.Support, "select"),
     ];
 
     /// <summary>The rules, in the order they are put right.</summary>
@@ -453,6 +476,7 @@ public static class Policies
             null => null,
             "true" => "true",
             OwnTeam => OwnTeamPrinted,
+            SupportTeam => SupportTeamPrinted,
             _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
         };
 

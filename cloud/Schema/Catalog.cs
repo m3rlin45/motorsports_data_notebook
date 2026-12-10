@@ -42,6 +42,7 @@ public static class Catalog
         $"{Roles.AccountSchema}.sign_in",
         $"{Roles.AccountSchema}.sign_in_use",
         $"{Roles.OperatorSchema}.team",
+        $"{Roles.OperatorSchema}.support_entry",
         Migrator.VersionTable,
         Migrator.PolicyTable,
         $"{Roles.SetupSchema}.script",
@@ -68,6 +69,14 @@ public static class Catalog
     /// </summary>
     public const string InstanceLogins = "cloudsqliamserviceaccount";
 
+    /// <summary>
+    /// Cloud SQL's role for a login that is a person's Google account, which its API is expected
+    /// to put every such login in, as it puts a service account's in <see cref="InstanceLogins"/>.
+    /// The support reader's login is the one login in it (<see cref="Roles.Reader"/>): it is made
+    /// by hand and named by no environment, so this is how it is known.
+    /// </summary>
+    public const string PersonLogins = "cloudsqliamuser";
+
     private static readonly (Function Function, string Role)[] MayRun =
     [
         .. Function.All.SelectMany(function => function.MayRun.Select(role => (function, role))),
@@ -85,16 +94,67 @@ public static class Catalog
             new(
                 // The instance's own are Cloud SQL's (their names begin "cloudsql", and
                 // "postgres", which it makes with no password) and PostgreSQL's (pg_). A login
-                // made by hand, or through Cloud SQL's API, is none of them.
+                // made by hand, or through Cloud SQL's API, is none of them, unless it is a login
+                // in Cloud SQL's role for a person's, which the clauses after this hold to one.
                 "a role that is not ours, a login of ours or the instance's own",
                 """
                 select quote_ident(r.rolname) || case when r.rolcanlogin then ', which can sign in' else '' end
                 from pg_roles r
                 where r.rolname !~ '^(pg_|cloudsql)' and r.rolname <> 'postgres' and r.oid <> 10
                     and r.rolname <> all (@known)
+                    and not (
+                        r.rolcanlogin
+                        and exists (
+                            select from pg_auth_members am
+                            join pg_roles k on k.oid = am.roleid
+                            where am.member = r.oid and k.rolname = @people
+                        )
+                    )
                 order by 1
                 """,
-                ("known", (string[])[.. Roles.All, .. logins.All, admin])
+                ("known", (string[])[.. Roles.All, .. logins.All, admin]),
+                ("people", PersonLogins)
+            ),
+            new(
+                // The support reader is the one login of a person's (#434 B9). With two, or with
+                // a role in it that is not a person's login, the roles script gives none of them
+                // anything; this refuses them.
+                $"a role in {PersonLogins} that is not the support reader's one login",
+                $"""
+                with members as (
+                    select distinct am.member
+                    from pg_auth_members am
+                    join pg_roles k on k.oid = am.roleid
+                    where k.rolname = @people
+                )
+                select quote_ident(m.rolname)
+                    || case
+                        when not m.rolcanlogin then ', which cannot sign in'
+                        when m.rolname not in (select person.login from ({Roles.PersonLogins}) person)
+                            then ', which is a login of ours or a service account''s'
+                        else format(', one of %s', (select count(*) from members))
+                    end
+                from members
+                join pg_roles m on m.oid = members.member
+                where m.rolname not in (select reader.login from ({Roles.Reader}) reader)
+                order by 1
+                """,
+                Roles.ReaderParameters(logins, admin)
+            ),
+            new(
+                // What a person's login may do is the support role's, taken inside a
+                // transaction; anything else it held it would hold by itself, or inherit.
+                $"a role a person's login holds beside {PersonLogins} and {Roles.Support}",
+                $"""
+                select distinct format('%I holds %I', person.login, r.rolname)
+                from ({Roles.PersonLogins}) person
+                join pg_roles m on m.rolname = person.login
+                join pg_auth_members am on am.member = m.oid
+                join pg_roles r on r.oid = am.roleid
+                where r.rolname not in (@people, @support)
+                order by 1
+                """,
+                [.. Roles.ReaderParameters(logins, admin), ("support", Roles.Support)]
             ),
             new(
                 // Role 10 is the one the instance was made as (Cloud SQL's cloudsqladmin), which
@@ -180,6 +240,26 @@ public static class Catalog
                 ("ours", schemas.Select(schema => schema.Schema).ToArray()),
                 ("schemas", Policies.SchemaUse.Select(use => use.Schema).ToArray()),
                 ("roles", Policies.SchemaUse.Select(use => use.Role).ToArray())
+            ),
+            new(
+                // Who may connect, by name: the database's owner (Cloud SQL's admin role), each
+                // login of ours, and Cloud SQL's role for people, through which the support
+                // reader's login connects with no right of its own. Nothing else, and nothing but
+                // connecting.
+                "a right on the database that is not on the list",
+                """
+                select format('%s to %s%s', a.privilege_type, coalesce(quote_ident(g.rolname), 'everyone'),
+                    case when a.is_grantable then ', with the right to give it' else '' end)
+                from pg_database d
+                cross join lateral aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
+                left join pg_roles g on g.oid = a.grantee
+                where d.datname = current_database()
+                    and a.grantee <> d.datdba
+                    -- Everyone (grantee 0) is no role: never on the list.
+                    and not (a.privilege_type = 'CONNECT' and not a.is_grantable and coalesce(g.rolname = any (@connect), false))
+                order by 1
+                """,
+                ("connect", (string[])[.. logins.All, PersonLogins])
             ),
             new(
                 $"a table that is neither in {Roles.TeamSchema} nor on the table list",
@@ -293,6 +373,20 @@ public static class Catalog
                 order by 1
                 """,
                 ("owners", Roles.Owners)
+            ),
+            new(
+                // The reader's login is in it, by Cloud SQL's own grant and with what it holds
+                // inherited: given anything, it would give that to the reader, as its own.
+                $"a role held by {PersonLogins}, which the support reader's login is in",
+                """
+                select quote_ident(r.rolname)
+                from pg_auth_members am
+                join pg_roles r on r.oid = am.roleid
+                join pg_roles m on m.oid = am.member
+                where m.rolname = @people
+                order by 1
+                """,
+                ("people", PersonLogins)
             ),
             new(
                 // Every login is in it, by Cloud SQL's own grant and with what it holds

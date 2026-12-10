@@ -271,6 +271,7 @@ cloud-infra-check:
     done
     shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
     infra/bootstrap/frame_test.sh
+    infra/bootstrap/support_reader_test.sh
     cloud/deploy/tests/deploy_test.sh
     cloud/deploy/tests/no_edit_test.sh
 

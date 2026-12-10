@@ -80,6 +80,32 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Equal(ConnectionBudget.ServiceLogin, 8);
     }
 
+    /// <summary>
+    /// Each login's limit, the support reader's among them, is the one its constant gives
+    /// (<see cref="ConnectionBudget"/>). Their sum is held to nothing (#433, ruling 82).
+    /// </summary>
+    [Fact]
+    public async Task EachLoginsLimitIsItsConstant()
+    {
+        await World.DeployAsync(cluster, Cancel, reader: true);
+        await using var look = cluster.AsSuperuser();
+
+        var limits = await look.ScalarAsync<string>(
+            """
+            select string_agg(format('%s=%s', rolname, rolconnlimit), ',' order by rolname)
+            from pg_roles where rolcanlogin and not rolsuper
+            """,
+            Cancel
+        );
+
+        Assert.Equal(
+            $"{Logins.Migrator}={ConnectionBudget.Step},{TestCluster.Reader}={ConnectionBudget.SupportReader},"
+                + $"{Logins.Server}={ConnectionBudget.ServiceLogin},{Logins.Setup}={ConnectionBudget.Step},"
+                + $"{Logins.SignIn}={ConnectionBudget.ServiceLogin}",
+            limits
+        );
+    }
+
     [Fact]
     public async Task ASecondRunChangesNothing()
     {
@@ -242,7 +268,8 @@ public sealed class GuardTests(TestCluster cluster)
 
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
-            "guard_owner:f,f,f,f,f,f,f,-1;migrator:f,f,f,f,f,f,f,-1;signin_role:f,f,f,f,f,f,f,-1;team_role:f,f,f,f,f,f,f,-1",
+            "guard_owner:f,f,f,f,f,f,f,-1;migrator:f,f,f,f,f,f,f,-1;signin_role:f,f,f,f,f,f,f,-1;support_role:f,f,f,f,f,f,f,-1;"
+                + "team_role:f,f,f,f,f,f,f,-1",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || ':' || concat_ws(',', rolcanlogin, rolinherit, rolcreaterole, rolcreatedb,
@@ -274,6 +301,8 @@ public sealed class GuardTests(TestCluster cluster)
                 $"migrator<{Logins.Migrator} set",
                 $"signin_role<{TestCluster.Admin}",
                 $"signin_role<{Logins.SignIn} set",
+                // Held by no login until the support reader's is made by hand.
+                $"support_role<{TestCluster.Admin}",
                 $"team_role<{TestCluster.Admin}",
                 $"team_role<{Logins.Server} set"
             ),

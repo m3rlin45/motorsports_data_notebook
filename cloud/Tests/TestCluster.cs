@@ -30,6 +30,12 @@ public sealed class TestCluster
 
     public const string Database = "inferno_test";
 
+    /// <summary>
+    /// The support reader's login, named as Cloud SQL names a person's: the address of a Google
+    /// account. A made-up one: the real one is never written down.
+    /// </summary>
+    public const string Reader = "owner@example.com";
+
     /// <summary>The logins, named as Cloud SQL names a service account's.</summary>
     public static readonly Logins Logins = new(
         Setup: "setup@example.iam",
@@ -86,6 +92,9 @@ public sealed class TestCluster
 
         statements.Add($"create role {Admin} nologin createrole createdb");
         statements.Add($"create role {Catalog.InstanceLogins} nologin");
+        // Cloud SQL's role for a person's login, with nobody in it until the reader's is made by
+        // hand (AddReaderAsync).
+        statements.Add($"create role {Catalog.PersonLogins} nologin");
         statements.AddRange(Logins.All.Select(login => $"create role \"{login}\" login"));
         // As Cloud SQL's API does for a service account's login: a member of its role for them,
         // which the admin role cannot take it out of.
@@ -109,6 +118,28 @@ public sealed class TestCluster
 
         await using var create = server.CreateCommand($"create database {Database} owner {Admin}");
         await create.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <summary>
+    /// A person's login, as Cloud SQL's API leaves one it makes for a Google account: it can sign
+    /// in, it is in Cloud SQL's role for people with what that holds inherited, it has no
+    /// connection limit, and the admin role can manage it. The guard dresses it at its next run.
+    /// </summary>
+    public async Task AddReaderAsync(CancellationToken cancel, string login = Reader)
+    {
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        foreach (
+            var statement in new[]
+            {
+                $"create role \"{login}\" login",
+                $"grant {Catalog.PersonLogins} to \"{login}\"",
+                $"grant \"{login}\" to {Admin} with admin true, inherit false, set false",
+            }
+        )
+        {
+            await using var command = server.CreateCommand(statement);
+            await command.ExecuteNonQueryAsync(cancel);
+        }
     }
 
     /// <summary>A pool of one connection to the test database, signed in as <paramref name="login"/>.</summary>
@@ -176,9 +207,19 @@ internal static class Sql
         return (T)(await command.ExecuteScalarAsync(cancel))!;
     }
 
-    public static async Task RunAsync(this NpgsqlDataSource database, string statement, CancellationToken cancel)
+    public static async Task RunAsync(
+        this NpgsqlDataSource database,
+        string statement,
+        CancellationToken cancel,
+        params (string Name, object Value)[] parameters
+    )
     {
         await using var command = database.CreateCommand(statement);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+
         await command.ExecuteNonQueryAsync(cancel);
     }
 }
