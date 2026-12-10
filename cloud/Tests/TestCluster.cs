@@ -131,6 +131,32 @@ public sealed class TestCluster
         );
 }
 
+/// <summary>
+/// Migration files of the tests' own: the smallest team tables the catalog test passes, so that
+/// a test of the runner is about the runner.
+/// </summary>
+internal static class TestFiles
+{
+    /// <summary>A team table as #443 K1 rule 5 has it: its team, the key, the anchor with cascade.</summary>
+    public static string TeamTable(string name) =>
+        $"create table team.{name} (team_id uuid not null references team.team (team_id) on delete cascade, "
+        + "id uuid not null, primary key (team_id, id));";
+
+    /// <summary>The team's anchor table, and one team table.</summary>
+    public static readonly MigrationFile First = new(
+        1,
+        "first",
+        $"create table team.team (team_id uuid not null primary key);\n{TeamTable("first")}"
+    );
+
+    /// <summary>A second team table, and a column on the first.</summary>
+    public static readonly MigrationFile Second = new(
+        2,
+        "second",
+        $"{TeamTable("second")}\nalter table team.first add column name text;"
+    );
+}
+
 /// <summary>Short forms for the tests' own statements.</summary>
 internal static class Sql
 {

@@ -197,7 +197,7 @@ public static class Migrator
         written += await Write(connection, policies, say, cancel);
         if (await Script.LeftAsync(connection, policies, cancel) is { } left)
         {
-            throw new MigrationException($"The policy script does not settle. After it ran twice, {left}");
+            throw new MigrationException($"The policy script does not settle. After it ran twice, {left}. Nothing is changed.");
         }
 
         // The test is of the database as this release leaves it, and of nothing less: it runs

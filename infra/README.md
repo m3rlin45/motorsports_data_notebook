@@ -77,8 +77,8 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 |---|---|---|
 | `dbsetup@…` | the `guard` step | Cloud SQL's admin role, `cloudsqlsuperuser`: it makes roles and is not a superuser. Nothing else uses it. One connection |
 | `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables, and `guard_owner`, which owns the guard's functions; cannot make a role or a membership. One connection |
-| `server@…` | the web server | takes `team_role`, which may use the schemas `team` and `guard` and nothing in `account` or `operator`. Eight connections |
-| `signin@…` | the sign-in service | takes `signin_role`. Eight connections |
+| `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
+| `signin@…` | the sign-in service | takes `signin_role`: the accounts, and what a way in rests on. Eight connections |
 
 The other logins of #434 B4 come with what uses them.
 
@@ -108,13 +108,70 @@ log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time
   All of a release or none.
 
 **Two scripts and a test.** A script is a list of rules, each a query that answers the statements
-that would make it hold, so a run changes only what differs and lists each change. The scripts
-give and put back; they take nothing away that they do not know. The catalog test reads the
-database as the release leaves it and holds it to exact lists: a role that is not ours or the
-instance's, a superuser beside the instance's own, a login holding a role it is not listed with,
-a schema or a grant on one that is on no list, a table that is neither in `team` nor on the table
-list, a view, a function. It puts nothing right: a finding fails `migrate`, the release is not
-committed, and the log names each. The clauses on a team table come with the first one.
+that would make it hold, so a run changes only what differs and lists each change. The roles
+script is the `guard` step's. The policy script (`cloud/Schema/Policies.cs`) is every grant,
+policy, function and trigger, each written as the role that owns the thing: a migration file
+holds tables and nothing else, and a table a file makes is given all of it by the script's second
+pass, with no line written for it. The scripts give and put back; they take away one kind of
+thing, a function of ours that is no longer on the list (a release that changes a function's
+arguments leaves the old one behind). The catalog test reads the database as the release leaves
+it and holds it to exact lists: a role that is not ours or the instance's, a superuser beside the
+instance's own, a login holding a role it is not listed with, a schema or a grant on one, a table
+that is neither in `team` nor on the table list, a table that is not its schema's owner's, a
+view, a function or a right to run one, a default right, a right on any table or column, a
+policy, a trigger, a trigger that is switched off (PostgreSQL's own, which do a key's cascade,
+included), a rewrite rule; and of every team table that it carries `team_id`, is keyed
+`(team_id, id)`, has no unique key, exclusion constraint or foreign key that leaves `team_id`
+out, and hangs from the team's anchor row by an enforced key with cascade. It puts nothing
+right: a finding fails `migrate`, the release is not committed, and the log names each.
+
+**The first tables** (`cloud/Schema/migrations/0001_people_and_access.sql`; #443 K3.1 to K3.3):
+what the guard reads to admit a request to a team, and what a way in rests on.
+
+| Table | Holds |
+|---|---|
+| `account.user_account` | a user: one account per address, kept lower-case |
+| `account.sign_in` | one user signed in to one team, found by the SHA-256 of its token; the token itself is never in the database |
+| `account.sign_in_use` | a sign-in's last use, in a row of its own with no key to the sign-in, so that a request held open does not keep the sign-in from being ended |
+| `operator.team` | the registry of teams, with the status the guard reads: it admits a request only to an `active` one |
+| `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
+| `team.person` | the team's record of someone, with the name the team wrote |
+| `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check |
+| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger |
+
+A released file is never edited, so what it freezes is the keys and the checks. A value whose
+list may still grow (a status, a kind) has no check, and the guard admits one value of it. Held
+back until something uses them: a team's plan and limits, deletion marks, a minor's fields, and
+every table of slice 4.
+
+**The guard** (#443 K10.3; `cloud/Schema/Functions.cs`). The web server names no team. A request
+is a transaction that takes `team_role` and calls `guard.enter` with the hash of the user's
+token; the guard finds the sign-in, the membership and the team's status, and keeps the hash for
+the transaction, stamped with the transaction's start. Every team table's policy is
+`team_id = (select guard.team_id())`, which resolves the kept hash again at each statement: a
+sign-in revoked, a member removed or a team suspended while a request runs is seen at the
+request's next statement, and from then it sees and writes nothing. Refused, a request sees
+nothing. So does one that never entered, one at another isolation level than READ COMMITTED
+(refused at entry, and admitted to no row by the policies whatever it wrote: it would go on
+seeing an ended sign-in), and one that wrote the kept value itself without a good token. The guard's functions run with their owner's rights, are PL/pgSQL
+with a fixed search path, and can be run only by the roles each names; a function its owner
+makes can be run by nobody until the script says who.
+
+| Role | May |
+|---|---|
+| `team_role` (the web server) | run `guard.enter` and `guard.team_id`. Inside a team: read every team table; add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships and the anchor row and writes neither. Nothing in `account` or `operator` |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); read and add people; read and add anchor rows; add audit entries. It cannot enter a team |
+| `guard_owner` | owns the guard's functions: reads sign-ins, memberships and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
+| `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
+
+Row-level security is on and forced on every team table, and no statistics are gathered on a
+team table's columns or on an expression of one of its indexes (#433, ruling 55; the target is
+set in the transaction that makes the table, so none are ever gathered. A target raised by hand
+is put back by `guard`, which does not clear what an analyze gathered in between: that is
+cleared by hand, `pg_clear_attribute_stats`). The tests hold all of this on a real PostgreSQL 18 with
+no statement of the web server's ("the database alone", #443 K10.4): for every table of `team`,
+by name from the catalog, a request entered for one team sees no row of another and no statement
+it sends reaches one.
 
 | The failure issue names | It means | Do |
 |---|---|---|
@@ -123,6 +180,7 @@ committed, and the log names each. The clauses on a team table come with the fir
 | `guard` or `migrate`, "the database refused (53300 too many connections for role …)" | two runs reached the step at the same moment: each login of a step has one connection | re-run |
 | `guard`, "the grants and policies were not as the last run left them" | a grant or a policy was changed between deploys and is put back | the same: the log names it. Re-run |
 | `migrate` | nothing changed; the old revisions are serving | a lock: re-run. A bad file: a new merge; in production a new version, since a tag cannot move |
+| `guard` or `migrate`, "Refused (…) while putting right …" | a statement of a script was refused by the database; nothing changed | the log names the rule and the statement. A fix to the script, merged |
 | `migrate`, "the catalog test refuses the database" | the database holds something on no list: made by hand, by Cloud SQL, or by this release's file. Nothing changed, and it is still there | the log names each finding. Made by hand: take it away under the owner's login, re-run. Cloud SQL's, or the release's: a change to the list or the file, merged |
 | `check`, with `/health` answering 503 | a new revision cannot sign in to the database; it got no traffic | the service's own log says why (Cloud Run, the revision tagged `candidate`) |
 
@@ -160,8 +218,8 @@ the owner's raised identity to slice 3, which makes its policy; the request's `H
 `__session` cookies in a real browser to slice 4, which makes the sign-in pages.
 
 A service's `/health` signs in under its own login and asks the database for nothing more
-(`select 1`). It does not read the version table: no service login has a right on any table
-yet, and those rights come with the first tables (slice 3).
+(`select 1`). It does not read the version table and will not: the web server's role is given
+nothing in `operator` (#434 B4), and a run reaches `deploy` only after `migrate` has committed.
 
 One thing found that was not asked: an apply cannot change what a deployed service's revisions
 carry ("Rules for changes", below; #485).
