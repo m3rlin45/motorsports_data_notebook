@@ -122,7 +122,17 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
     [InlineData("select count(*) from account.user_account")]
     [InlineData("select count(*) from account.sign_in")]
     [InlineData("select count(*) from account.sign_in_use")]
+    [InlineData("select count(*) from account.credential")]
+    [InlineData("select count(*) from account.webauthn_ceremony")]
+    [InlineData("select count(*) from account.page_pass")]
+    [InlineData("select count(*) from account.auth_code")]
+    [InlineData("select count(*) from account.user_security_event")]
     [InlineData("select count(*) from operator.team")]
+    // A way in's token hash, which only the sign-in service reads (#434 B4).
+    [InlineData("select token_hash from team.invitation")]
+    [InlineData("select * from team.invitation")]
+    [InlineData("select count(*) from team.invitation where token_hash = sha256('x')")]
+    [InlineData("select count(*) from team.invitation t where t::text like '%'")]
     // Its own entries are the guard's to read and to write.
     [InlineData("select count(*) from operator.support_entry")]
     [InlineData(
@@ -150,6 +160,32 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         );
 
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+    }
+
+    /// <summary>The entered team's invitations it reads, every column but the token's hash.</summary>
+    [Fact]
+    public async Task TheReaderReadsTheEnteredTeamsInvitationsWithoutTheirHash()
+    {
+        var (a, _, database, reader) = await EnteredForA();
+        await using var _database = database;
+        await using var _reader = reader;
+
+        var seen = await World.AsReaderAsync(
+            reader,
+            connection =>
+                connection.ScalarAsync<string>(
+                    """
+                    select string_agg(
+                        format('%s %s %s %s %s %s', team_id, id, role, person_id, email is null, accepted_at is not null), ',')
+                    from team.invitation
+                    where created_at <= now() and expires_at > created_at
+                    """,
+                    Cancel
+                ),
+            Cancel
+        );
+
+        Assert.Equal($"{a.Team} {a.Invitation} owner {a.Person} t t", seen);
     }
 
     /// <summary>

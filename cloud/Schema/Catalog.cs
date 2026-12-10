@@ -41,6 +41,11 @@ public static class Catalog
         $"{Roles.AccountSchema}.user_account",
         $"{Roles.AccountSchema}.sign_in",
         $"{Roles.AccountSchema}.sign_in_use",
+        $"{Roles.AccountSchema}.credential",
+        $"{Roles.AccountSchema}.webauthn_ceremony",
+        $"{Roles.AccountSchema}.page_pass",
+        $"{Roles.AccountSchema}.auth_code",
+        $"{Roles.AccountSchema}.user_security_event",
         $"{Roles.OperatorSchema}.team",
         $"{Roles.OperatorSchema}.support_entry",
         Migrator.VersionTable,
@@ -431,21 +436,37 @@ public static class Catalog
                         where want.schema = held.nspname and want.role = g.rolname
                             and upper(want.privilege) = held.privilege_type
                             and {Policies.GrantIsOn}
-                            and (
-                                (held.attname is null and want.cols is null)
-                                or want.cols = held.attname
-                                or (want.cols = '-team_id' and held.attname <> 'team_id')
-                            )
+                            and ((held.attname is null and want.cols is null) or {Policies.ColumnIsIn})
                     )
                 order by 1
                 """,
                 ("team", Roles.TeamSchema),
                 ("unwritten", Policies.Unwritten),
+                ("withheld", Policies.Withheld),
                 ("schemas", Policies.TableGrants.Select(grant => grant.Schema).ToArray()),
                 ("tables", Policies.TableGrants.Select(grant => grant.Table).ToArray()),
                 ("roles", Policies.TableGrants.Select(grant => grant.Role).ToArray()),
                 ("privileges", Policies.TableGrants.Select(grant => grant.Privilege).ToArray()),
                 ("columns", Policies.TableGrants.Select(grant => grant.Columns).ToArray())
+            ),
+            new(
+                // The web server and the support reader read what a way in rests on without its
+                // token's hash (#434 B4), whatever the lists give them: a team table with a hash
+                // that is not withheld (Policies.Withheld) is refused, by any right either role
+                // holds, its own or everyone's.
+                "a token's hash in a team table that the web server's or the support reader's role may read",
+                """
+                select format('%s.%s (%s) to %s', n.nspname, c.relname, a.attname, r.rolname)
+                from pg_class c
+                join pg_namespace n on n.oid = c.relnamespace
+                join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+                join pg_roles r on r.rolname = any (@roles)
+                where n.nspname = @team and c.relkind in ('r', 'p') and a.attname ~ '_hash$'
+                    and has_column_privilege(r.oid, c.oid, a.attnum, 'SELECT')
+                order by 1
+                """,
+                ("team", Roles.TeamSchema),
+                ("roles", (string[])[Roles.Team, Roles.Support])
             ),
             new(
                 // One of a listed name that is not as written is the policy script's, which

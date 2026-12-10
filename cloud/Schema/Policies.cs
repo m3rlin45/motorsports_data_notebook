@@ -12,14 +12,16 @@ public sealed record TablePolicy(string Table, string Name, string Command, stri
 /// <summary>A right on a table, as the policy script gives it.</summary>
 /// <param name="Schema">The table's schema.</param>
 /// <param name="Table">
-/// The table; in <c>team</c> also <see cref="Policies.Every"/> (every team table) or
-/// <see cref="Policies.Written"/> (every team table the web server writes).
+/// The table; in <c>team</c> also <see cref="Policies.Every"/> (every team table),
+/// <see cref="Policies.Written"/> (every team table the web server writes) or
+/// <see cref="Policies.Open"/> (every team table with no column withheld).
 /// </param>
 /// <param name="Role">The role given it.</param>
 /// <param name="Privilege"><c>select</c>, <c>insert</c>, <c>update</c> or <c>delete</c>.</param>
 /// <param name="Columns">
-/// Null for the whole table; a column's name; or <see cref="Policies.NotTeam"/> for every column
-/// but <c>team_id</c>, so that a row cannot be moved to another team.
+/// Null for the whole table; a column's name; or every column but one (<see cref="Policies.AllBut"/>):
+/// <see cref="Policies.NotTeam"/>, so that a row cannot be moved to another team, or a column
+/// withheld (<see cref="Policies.Withheld"/>).
 /// </param>
 public sealed record TableGrant(string Schema, string Table, string Role, string Privilege, string? Columns = null);
 
@@ -50,8 +52,14 @@ public static class Policies
     /// <summary>In place of a table's name: every team table the web server writes.</summary>
     public const string Written = "+";
 
+    /// <summary>In place of a table's name: every team table with no column withheld (<see cref="Withheld"/>).</summary>
+    public const string Open = "=";
+
     /// <summary>In place of a column's name: every column but <c>team_id</c>.</summary>
     public const string NotTeam = "-team_id";
+
+    /// <summary>In place of a column's name: every column but the one named.</summary>
+    public static string AllBut(string column) => "-" + column;
 
     /// <summary>
     /// Who may use each schema: the exact list. Using a schema lets a role name the things in it
@@ -85,7 +93,17 @@ public static class Policies
     /// (#433, ruling 65), its team's anchor row, and the audit outbox. Every other team table is
     /// the web server's to write, with no line here.
     /// </summary>
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation"];
+
+    /// <summary>
+    /// The team tables with a column that only the sign-in service reads: a token's hash, which a
+    /// way in is found by (#434 B4: the server reads invitations "without the token hashes"; the
+    /// support reader reads what the server reads). The web server's and the support reader's
+    /// roles are given every other team table whole (<see cref="Open"/>) and these every column
+    /// but that one, by a line of their own. The catalog test refuses a hash either role could
+    /// read, so that a new team table with one is withheld on purpose.
+    /// </summary>
+    public static readonly string[] Withheld = ["invitation"];
 
     /// <summary>The team of the transaction, read once per statement: written bare, it ran once per row.</summary>
     private const string OwnTeam = "team_id = (select guard.team_id())";
@@ -112,6 +130,9 @@ public static class Policies
         new("membership", "signin_p", "all", Roles.SignIn, "true", "true"),
         // The guard reads a membership to admit a request, before any team is entered.
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
+        // An invitation is the sign-in service's alone to write too, in every team: make-team
+        // writes the owner's, and enrolling by one accepts it.
+        new("invitation", "signin_p", "all", Roles.SignIn, "true", "true"),
         // Of a team's ordinary rows the sign-in service reads people's names and nothing else,
         // and writes the person of an owner or of an invitation that names none.
         new("person", "signin_read", "select", Roles.SignIn, "true", null),
@@ -133,8 +154,9 @@ public static class Policies
     public static readonly TableGrant[] TableGrants =
     [
         // The web server, inside a team: it reads every team table and writes the ordinary ones,
-        // never a row's team. The audit outbox it only adds to.
-        new(Roles.TeamSchema, Every, Roles.Team, "select"),
+        // never a row's team, and never reads a token's hash. The audit outbox it only adds to.
+        new(Roles.TeamSchema, Open, Roles.Team, "select"),
+        new(Roles.TeamSchema, "invitation", Roles.Team, "select", AllBut("token_hash")),
         new(Roles.TeamSchema, Written, Roles.Team, "insert"),
         new(Roles.TeamSchema, Written, Roles.Team, "delete"),
         new(Roles.TeamSchema, Written, Roles.Team, "update", NotTeam),
@@ -151,6 +173,24 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "delete"),
+        // Enrolling and signing in (#434 B2), each right a step of them: a passkey is added, found
+        // by its id and its counter and last use written; a ceremony is begun and used once; a
+        // pass is made for the account, and another for the account and the team the user picks,
+        // and none is changed; a code is made and redeemed once; an event is written. Nothing here
+        // is deleted but with its account.
+        new(Roles.AccountSchema, "credential", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "credential", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "credential", Roles.SignIn, "update", "sign_count"),
+        new(Roles.AccountSchema, "credential", Roles.SignIn, "update", "last_used_at"),
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.SignIn, "update", "used_at"),
+        new(Roles.AccountSchema, "page_pass", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "page_pass", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "auth_code", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "auth_code", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "auth_code", Roles.SignIn, "update", "used_at"),
+        new(Roles.AccountSchema, "user_security_event", Roles.SignIn, "insert"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "team", Roles.SignIn, "select"),
@@ -161,6 +201,12 @@ public static class Policies
         new(Roles.TeamSchema, "membership", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "delete"),
+        // make-team writes the owner's invitation; enrolling finds one by its hash, and accepts it
+        // and clears its address.
+        new(Roles.TeamSchema, "invitation", Roles.SignIn, "select"),
+        new(Roles.TeamSchema, "invitation", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "accepted_at"),
+        new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "email"),
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert"),
         // The guard's functions run as their owner, which reads what an entry rests on and moves
         // a sign-in's last use.
@@ -174,9 +220,10 @@ public static class Policies
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "insert"),
         new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert"),
-        // The support reader reads every team table, its policy the entered team's rows, and
-        // writes nothing anywhere.
-        new(Roles.TeamSchema, Every, Roles.Support, "select"),
+        // The support reader reads every team table, its policy the entered team's rows, as the
+        // web server reads them, without a token's hash; and writes nothing anywhere.
+        new(Roles.TeamSchema, Open, Roles.Support, "select"),
+        new(Roles.TeamSchema, "invitation", Roles.Support, "select", AllBut("token_hash")),
     ];
 
     /// <summary>The rules, in the order they are put right.</summary>
@@ -489,7 +536,13 @@ public static class Policies
             want.tbl = held.relname
             or (held.nspname = @team and want.tbl = '*')
             or (held.nspname = @team and want.tbl = '+' and held.relname <> all (@unwritten))
+            or (held.nspname = @team and want.tbl = '=' and held.relname <> all (@withheld))
         )
+        """;
+
+    /// <summary>The columns a right of the list is on, read the same way by the rule and the clause.</summary>
+    internal const string ColumnIsIn = """
+        (want.cols = held.attname or (left(want.cols, 1) = '-' and held.attname <> substr(want.cols, 2)))
         """;
 
     private static Rule GrantOf(TableGrant grant)
@@ -498,6 +551,7 @@ public static class Policies
         {
             Every => $"every table of {grant.Schema}",
             Written => $"every table of {grant.Schema} the web server writes",
+            Open => $"every table of {grant.Schema} with no column withheld",
             _ => $"{grant.Schema}.{grant.Table}",
         };
         (string, object)[] parameters =
@@ -508,21 +562,19 @@ public static class Policies
             ("privilege", grant.Privilege),
             ("team", Roles.TeamSchema),
             ("unwritten", Unwritten),
+            ("withheld", Withheld),
         ];
-        const string From = """
-            from pg_class c
-            join pg_namespace n on n.oid = c.relnamespace
-            cross join lateral (select n.nspname, c.relname) as held
-            cross join lateral (select @table::text as tbl) as want
-            join pg_roles r on r.rolname = @role
-            """;
         const string Where = $"where n.nspname = @schema and c.relkind in ('r', 'p') and {GrantIsOn}";
         return grant.Columns is null
             ? new Rule(
                 $"{grant.Role} may {grant.Privilege} on {where}",
                 $"""
                 select format('grant %s on %I.%I to %I', @privilege, n.nspname, c.relname, r.rolname)
-                {From}
+                from pg_class c
+                join pg_namespace n on n.oid = c.relnamespace
+                cross join lateral (select n.nspname, c.relname) as held
+                cross join lateral (select @table::text as tbl) as want
+                join pg_roles r on r.rolname = @role
                 {Where}
                     and not exists (
                         select from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
@@ -536,16 +588,23 @@ public static class Policies
                 As = Roles.Migrator,
             }
             : new Rule(
-                grant.Columns == NotTeam
-                    ? $"{grant.Role} may {grant.Privilege} every column but a row's team on {where}"
-                    : $"{grant.Role} may {grant.Privilege} the column {grant.Columns} on {where}",
+                grant.Columns switch
+                {
+                    NotTeam => $"{grant.Role} may {grant.Privilege} every column but a row's team on {where}",
+                    ['-', .. var but] => $"{grant.Role} may {grant.Privilege} every column but {but} on {where}",
+                    _ => $"{grant.Role} may {grant.Privilege} the column {grant.Columns} on {where}",
+                },
                 $"""
                 select format('grant %s (%s) on %I.%I to %I', @privilege,
                     string_agg(quote_ident(a.attname), ', ' order by a.attnum), n.nspname, c.relname, r.rolname)
-                {From}
+                from pg_class c
+                join pg_namespace n on n.oid = c.relnamespace
                 join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+                cross join lateral (select n.nspname, c.relname, a.attname) as held
+                cross join lateral (select @table::text as tbl, @columns::text as cols) as want
+                join pg_roles r on r.rolname = @role
                 {Where}
-                    and (a.attname = @columns or (@columns = '-team_id' and a.attname <> 'team_id'))
+                    and {ColumnIsIn}
                     and not exists (
                         select from aclexplode(a.attacl) x
                         where x.grantee = r.oid and x.privilege_type = upper(@privilege)
