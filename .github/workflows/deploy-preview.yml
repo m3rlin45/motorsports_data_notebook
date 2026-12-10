@@ -27,7 +27,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages-preview
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_again.outputs.page_url }}
     steps:
       - name: Download JupyterLite site
         uses: actions/download-artifact@v4
@@ -46,6 +46,20 @@ jobs:
         with:
           path: dist/
 
+      # The publish asks GitHub for the artifact the step above has just uploaded, and GitHub's
+      # list has been seen without it for some seconds ("No artifacts named github-pages were
+      # found", three runs on 2026-12-10). A failed run of this workflow holds the staging
+      # deploy of its commit back (cloud/deploy/github/gate.sh), so it is tried once more.
       - name: Deploy to GitHub Pages
         id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait before the second try
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages, second try
+        id: deployment_again
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
