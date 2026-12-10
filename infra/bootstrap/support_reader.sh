@@ -18,12 +18,15 @@
 #
 # "sql" signs in as the account gcloud is signed in as, through the Cloud SQL Auth Proxy on a free
 # local port, and runs psql: a session, or the FILE given. The proxy is stopped when psql ends.
-# It signs in with gcloud's own login and needs no Application Default Credentials: gcloud gives
-# an access token and a database login token, which reach the proxy in its environment (never its
-# command line, which other users of the machine can read, and never psql's) and are never
-# printed. They last an hour, which is an entry's length: a longer session means running "sql"
-# again. In a session, `set role support_role` and then `select guard.support_enter(TEAM,
-# 'REASON')`; the team's rows are readable from the next transaction, for an hour.
+# It signs in with gcloud's own login and needs no Application Default Credentials: the proxy
+# reaches the instance on that login (--gcloud-auth), and the database takes gcloud's database
+# login token as psql's password, which psql alone is given, in its environment (never on a
+# command line, which other users of the machine can read), and which is never printed. The token
+# lasts an hour, which is an entry's length: a longer session means running "sql" again. The
+# proxy's own sign-in to the database (--auto-iam-authn, given gcloud's tokens) was tried and
+# every connection timed out (cloud-sql-proxy 2.18.2, 2026-12-10). In a session, `set role
+# support_role` and then `select guard.support_enter(TEAM, 'REASON')`; the team's rows are
+# readable from the next transaction, for an hour.
 
 set -euo pipefail
 
@@ -45,20 +48,16 @@ case "$ENVIRONMENT" in
   *) usage ;;
 esac
 
-# A text with the address and the tokens taken out, so that what a tool said can be shown. The
-# tokens' variables are unset first: one of the same name exported by the caller's shell would
-# keep that mark, and pass the tokens on to psql.
-unset TOKEN LOGIN_TOKEN
+# A text with the address and the token taken out, so that what a tool said can be shown. The
+# token's variable and psql's password are unset first: one of the same name exported by the
+# caller's shell would keep that mark, and pass a password on to the proxy.
+unset LOGIN_TOKEN PGPASSWORD
 ADDRESS=""
-TOKEN=""
 LOGIN_TOKEN=""
 masked() {
   local text="$1"
   if [[ -n "$ADDRESS" ]]; then
     text="${text//"$ADDRESS"/the reader\'s address}"
-  fi
-  if [[ -n "$TOKEN" ]]; then
-    text="${text//"$TOKEN"/a token}"
   fi
   if [[ -n "$LOGIN_TOKEN" ]]; then
     text="${text//"$LOGIN_TOKEN"/a token}"
@@ -162,10 +161,9 @@ case "$ACTION" in
     fi
     ADDRESS="$(address "")"
 
-    # gcloud's own login, as an access token and a database login token, each good for an hour.
-    TOKEN="$(gcloud auth print-access-token 2> /dev/null)" || TOKEN=""
+    # gcloud's own login as a database login token, good for an hour: psql's password.
     LOGIN_TOKEN="$(gcloud sql generate-login-token 2> /dev/null)" || LOGIN_TOKEN=""
-    if [[ -z "$TOKEN" || -z "$LOGIN_TOKEN" ]]; then
+    if [[ -z "$LOGIN_TOKEN" ]]; then
       echo "gcloud gave no token: sign in with gcloud auth login" >&2
       exit 1
     fi
@@ -182,9 +180,8 @@ case "$ACTION" in
     [[ -n "$port" ]] || { echo "no free local port between 25432 and 25499" >&2; exit 1; }
 
     log="$(mktemp)"
-    # The tokens in the proxy's environment alone: a variable set for one command is not exported.
-    CSQL_PROXY_TOKEN="$TOKEN" CSQL_PROXY_LOGIN_TOKEN="$LOGIN_TOKEN" \
-      cloud-sql-proxy --auto-iam-authn --address 127.0.0.1 --port "$port" "${PROJECT_ID}:${REGION}:${INSTANCE}" > "$log" 2>&1 &
+    # The proxy on gcloud's own login; the database's sign-in is psql's, below.
+    cloud-sql-proxy --gcloud-auth --address 127.0.0.1 --port "$port" "${PROJECT_ID}:${REGION}:${INSTANCE}" > "$log" 2>&1 &
     proxy=$!
     trap 'kill "$proxy" 2> /dev/null || true; wait "$proxy" 2> /dev/null || true; rm -f "$log"' EXIT
 
@@ -206,13 +203,15 @@ case "$ACTION" in
       exit 1
     fi
 
+    # The token is psql's password, in psql's environment alone (a variable set for one command is
+    # not exported); a connection the server does not answer ends after 20 s, with a message.
     connection="host=127.0.0.1 port=${port} dbname=${DATABASE} user=${ADDRESS} sslmode=disable"
     if [[ -z "$ARGUMENT" ]]; then
-      psql "$connection"
+      PGPASSWORD="$LOGIN_TOKEN" PGCONNECT_TIMEOUT=20 psql "$connection"
     else
-      # What a file prints is meant to be kept, so it is shown without the address or a token.
+      # What a file prints is meant to be kept, so it is shown without the address or the token.
       status=0
-      said="$(psql "$connection" --no-psqlrc --file="$ARGUMENT" 2>&1)" || status=$?
+      said="$(PGPASSWORD="$LOGIN_TOKEN" PGCONNECT_TIMEOUT=20 psql "$connection" --no-psqlrc --file="$ARGUMENT" 2>&1)" || status=$?
       masked "$said"
       exit "$status"
     fi
