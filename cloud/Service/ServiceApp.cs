@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Npgsql;
 
 namespace InfernoCloud.Service;
 
@@ -20,7 +19,9 @@ public static class ServiceApp
 {
     /// <summary>
     /// A builder that listens where Cloud Run says, can write the two answers, and holds the
-    /// service's connections to the database where the environment has one.
+    /// service's way to the database where the environment has one. It holds the data layer's
+    /// own object and never a connection or a pool: the reference check refuses a service that
+    /// refers to the database's driver.
     /// </summary>
     public static WebApplicationBuilder CreateBuilder(string[] args)
     {
@@ -37,16 +38,9 @@ public static class ServiceApp
 
         // Production runs this image with no database until its switch is on (#433, ruling 57):
         // without the settings nothing is registered, and the service starts and answers as before.
-        if (DatabaseSettings.FromEnvironment() is { } database)
+        if (MainDatabase.FromEnvironment() is { } database)
         {
-            builder.Services.AddSingleton<MetadataToken>();
-            builder.Services.AddSingleton(services =>
-                Database.Open(
-                    database,
-                    ConnectionBudget.ServicePool,
-                    services.GetRequiredService<MetadataToken>().GetAsync
-                )
-            );
+            builder.Services.AddSingleton(database);
         }
 
         return builder;
@@ -86,18 +80,12 @@ public static class ServiceApp
             "/health",
             async (IServiceProvider services, ILoggerFactory logs, CancellationToken cancel) =>
             {
-                if (services.GetService<NpgsqlDataSource>() is not { } database)
+                if (services.GetService<MainDatabase>() is not { } database)
                 {
                     return Results.Json(new Health("ok", service, null), ServiceJson.Default.Health);
                 }
 
-                try
-                {
-                    await using var command = database.CreateCommand("select 1");
-                    await command.ExecuteScalarAsync(cancel);
-                    return Results.Json(new Health("ok", service, "ok"), ServiceJson.Default.Health);
-                }
-                catch (NpgsqlException failure)
+                if (await database.SignInAsync(cancel) is { } failure)
                 {
                     // The reason goes to the service's log, which stays in the project: the answer
                     // is public and says only that it failed.
@@ -108,6 +96,8 @@ public static class ServiceApp
                         statusCode: StatusCodes.Status503ServiceUnavailable
                     );
                 }
+
+                return Results.Json(new Health("ok", service, "ok"), ServiceJson.Default.Health);
             }
         );
         app.MapGet("/version", () => new VersionInfo(BuildInfo.Commit));

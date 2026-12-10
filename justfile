@@ -238,6 +238,18 @@ cloud-test:
 cloud-format:
     cd cloud && dotnet format InfernoCloud.slnx
 
+# The reference check on the programs as published (cloud/Check; #443 K10.4): only the data layer
+# refers to the database's driver. The image's own build runs the same check (cloud/Dockerfile).
+cloud-check-references:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    published="$(mktemp -d)"
+    trap 'rm -rf "$published"' EXIT
+    for program in Server SignIn Schema; do
+        dotnet publish "cloud/$program/InfernoCloud.$program.csproj" -c Release -o "$published/$program" > /dev/null
+    done
+    dotnet run --project cloud/Check/InfernoCloud.Check.csproj -c Release -- cloud/Check/shipped.txt "$published"/*
+
 # Run the web server locally: http://localhost:8080/health and /version (the root page is Hosting's, in cloud/web/)
 cloud-run:
     cd cloud && PORT=8080 dotnet run --project Server/InfernoCloud.Server.csproj

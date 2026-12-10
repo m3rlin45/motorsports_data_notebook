@@ -101,6 +101,10 @@ public sealed class TestCluster
             errorDetail: errorDetail
         );
 
+    /// <summary>The test database as a service holds it, signed in as <paramref name="login"/>.</summary>
+    public MainDatabase Service(string login) =>
+        MainDatabase.Open(new DatabaseSettings(superuser.Host!, Database, login, superuser.Port));
+
     /// <summary>The test database as the server's superuser: to look, and to change things by hand.</summary>
     public NpgsqlDataSource AsSuperuser() =>
         NpgsqlDataSource.Create(

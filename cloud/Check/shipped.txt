@@ -1,0 +1,14 @@
+# Every assembly the image may hold beside the framework's own (#443 K10.4). The reference check
+# refuses a program that ships one not named here: a new library is a line added on purpose.
+
+# Ours.
+InfernoCloud.Data       # how a program reaches the main database: the data layer
+InfernoCloud.Schema     # the run's two steps on the database, guard and migrate
+InfernoCloud.Server     # the web server
+InfernoCloud.Service    # what every service shares
+InfernoCloud.SignIn     # the sign-in service
+
+# The database's driver, which only the data layer refers to, and what it brings.
+Npgsql
+Microsoft.Extensions.Logging.Abstractions
+Microsoft.Extensions.DependencyInjection.Abstractions

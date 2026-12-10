@@ -7,7 +7,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <!-- Hidden from every project that refers to this one: a service cannot name the driver's
+         types, and the reference check (Check/) holds the published programs to the same. -->
+    <PackageReference Include="Npgsql" Version="$(NpgsqlVersion)" PrivateAssets="compile" />
   </ItemGroup>
 
 </Project>

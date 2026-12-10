@@ -1,0 +1,162 @@
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using System.Text.Json;
+
+namespace InfernoCloud.Check;
+
+/// <summary>
+/// The reference check (#443 K10.4; #433, ruling 74): reads what each shipped assembly refers to,
+/// so that no code but the data layer can send the database a statement. It reads the programs as
+/// published, which is what the image holds.
+/// <list type="bullet">
+/// <item>Only the data layer refers to the database's driver.</item>
+/// <item>
+/// No assembly of ours outside it refers to the framework's own database types, through which a
+/// host's services could hand it a connection.
+/// </item>
+/// <item>No assembly of ours calls what loads code by name, which is the way round a reference.</item>
+/// <item>Every shipped assembly is named by the build's own manifest and is on a committed list.</item>
+/// </list>
+/// Which assemblies are ours is read from the build's manifest, never typed in: given two by
+/// name, the review's check missed a third library that held a statement of its own.
+/// What it does not prove: reflection by a route not on its list.
+/// </summary>
+public static class References
+{
+    /// <summary>The database's driver, and the library statements are sent through.</summary>
+    private static readonly string[] Driver = ["Npgsql", "Dapper"];
+
+    /// <summary>
+    /// The data layer: how a program reaches the database (<c>Data</c>), and the run's two steps
+    /// on it (<c>Schema</c>). With the driver itself, the only assemblies that may refer to it.
+    /// </summary>
+    private static readonly string[] DataLayer = ["InfernoCloud.Data", "InfernoCloud.Schema"];
+
+    /// <summary>The framework's calls that load code by name.</summary>
+    private static readonly string[] ByName =
+    [
+        "System.Reflection.Assembly.Load",
+        "System.Reflection.Assembly.LoadFrom",
+        "System.Reflection.Assembly.LoadFile",
+        "System.Type.GetType",
+        "System.Activator.CreateInstance",
+        "System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyName",
+        "System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyPath",
+    ];
+
+    /// <summary>Checks one program as published.</summary>
+    /// <param name="folder">The folder <c>dotnet publish</c> wrote: its assemblies and its manifest.</param>
+    /// <param name="listed">The committed list of assemblies that may be shipped.</param>
+    /// <param name="manifest">
+    /// The build's manifest of the program. Null takes the folder's one <c>*.deps.json</c>, which
+    /// is what a published program has; a folder with several is refused.
+    /// </param>
+    /// <returns>What was found, one line each; empty when the program is clean.</returns>
+    public static List<string> Check(string folder, IReadOnlySet<string> listed, string? manifest = null)
+    {
+        var findings = new List<string>();
+        if (manifest is null)
+        {
+            var manifests = Directory.GetFiles(folder, "*.deps.json");
+            if (manifests.Length != 1)
+            {
+                return [$"{folder} holds {manifests.Length} build manifests (*.deps.json), not one"];
+            }
+
+            manifest = manifests[0];
+        }
+
+        var (ours, named) = Manifest(manifest);
+        foreach (var file in Directory.GetFiles(folder, "*.dll").Order(StringComparer.Ordinal))
+        {
+            using var image = new PEReader(File.OpenRead(file));
+            if (!image.HasMetadata)
+            {
+                continue;
+            }
+
+            var metadata = image.GetMetadataReader();
+            var name = metadata.GetString(metadata.GetAssemblyDefinition().Name);
+            var references = metadata
+                .AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name))
+                .ToList();
+
+            if (!named.Contains(Path.GetFileName(file)))
+            {
+                findings.Add($"{name} is shipped and the build's manifest does not name it");
+            }
+
+            if (!listed.Contains(name))
+            {
+                findings.Add($"{name} is shipped and not on the list");
+            }
+
+            if (references.Intersect(Driver).ToList() is { Count: > 0 } reached && !DataLayer.Contains(name) && !Driver.Contains(name))
+            {
+                findings.Add($"{name} refers to {string.Join(", ", reached)}");
+            }
+
+            if (!ours.Contains(name))
+            {
+                continue;
+            }
+
+            if (!DataLayer.Contains(name) && references.Contains("System.Data.Common"))
+            {
+                findings.Add($"{name} refers to System.Data.Common");
+            }
+
+            foreach (var handle in metadata.MemberReferences)
+            {
+                var member = metadata.GetMemberReference(handle);
+                if (member.Parent.Kind != HandleKind.TypeReference)
+                {
+                    continue;
+                }
+
+                var type = metadata.GetTypeReference((TypeReferenceHandle)member.Parent);
+                var called = $"{metadata.GetString(type.Namespace)}.{metadata.GetString(type.Name)}.{metadata.GetString(member.Name)}";
+                if (ByName.Contains(called))
+                {
+                    findings.Add($"{name} calls {called}");
+                }
+            }
+        }
+
+        return findings;
+    }
+
+    /// <summary>
+    /// What the build's manifest says of a program: which assemblies are our own projects, and
+    /// the file name of every assembly it ships.
+    /// </summary>
+    private static (HashSet<string> Ours, HashSet<string> Named) Manifest(string path)
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(path));
+        var ours = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var library in manifest.RootElement.GetProperty("libraries").EnumerateObject())
+        {
+            if (library.Value.GetProperty("type").GetString() == "project")
+            {
+                ours.Add(library.Name[..library.Name.IndexOf('/')]);
+            }
+        }
+
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var target in manifest.RootElement.GetProperty("targets").EnumerateObject())
+        {
+            foreach (var library in target.Value.EnumerateObject())
+            {
+                if (library.Value.TryGetProperty("runtime", out var runtime))
+                {
+                    foreach (var file in runtime.EnumerateObject())
+                    {
+                        named.Add(Path.GetFileName(file.Name));
+                    }
+                }
+            }
+        }
+
+        return (ours, named);
+    }
+}
