@@ -77,6 +77,11 @@ public sealed class TestCluster
             Logins.Others.Select(login => $"grant \"{login}\" to {Admin} with admin true, inherit false, set false")
         );
         statements.Add($"grant {Admin} to \"{Logins.Setup}\" with inherit false, set true");
+        // One way this is not Cloud SQL: there the guard gives the setup login its own connection
+        // limit, since Cloud SQL lets its admin role's members change any login (asked of
+        // staging's instance on 2026-12-10). PostgreSQL itself leaves that to a superuser, so
+        // here the limit is as a run there would have left it.
+        statements.Add($"alter role \"{Logins.Setup}\" connection limit {ConnectionBudget.Step}");
         foreach (var statement in statements)
         {
             await using var command = server.CreateCommand(statement);

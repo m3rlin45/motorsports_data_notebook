@@ -1,11 +1,19 @@
 namespace InfernoCloud.Data;
 
 /// <summary>
-/// How the instance's connections are shared out (#434 B10). The smallest instance has about 25,
-/// of which about 22 are ours to use, so every pool's size is set and every login has a limit
-/// (the roles script writes the limits). At the worst moment, just after a rollout: two revisions
-/// of each service side by side (8 and 8), a pipeline step, the job runner, a command, the master
-/// tool and the support reader: 21.
+/// How the instance's connections are shared out (#434 B10), so that every pool's size is set
+/// and every login has a limit (the roles script writes the limits).
+/// <para>
+/// As measured on staging's instance, the smallest size (2026-12-10): 25 connections, of which
+/// PostgreSQL keeps 3 for superusers, and Cloud SQL's own agent holds 2 to 3 of the remaining 22
+/// all the time. So 19 are ours. The four logins there are so far can hold 18: 8 and 8 for the
+/// two services, 1 and 1 for the run's two steps.
+/// </para>
+/// <para>
+/// The logins still to come (the job runner, a command, the master tool, the support reader)
+/// do not fit beside these on that size: 22 of 19. Staging stays on that size and the pools here
+/// get smaller as each login arrives (#433, ruling 78); the next size is not bought for it.
+/// </para>
 /// </summary>
 public static class ConnectionBudget
 {
