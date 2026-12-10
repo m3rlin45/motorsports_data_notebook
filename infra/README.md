@@ -183,9 +183,10 @@ infra/bootstrap/bootstrap.sh staging --organization ORG_ID --billing-account BIL
 repository either: pass them on the command line and do not commit what the script prints.
 
 The script makes the project, turns on the first APIs, and makes the state bucket, the pipeline's
-identity, GitHub's link, the topic, the trigger and a budget alert of ¥3,000 a month. It can be run
-again at any time; it has to be run again after a change to `bootstrap/frame.yaml` or to the
-script, and after a deploy workflow is renamed.
+identity, GitHub's link, the topic, the trigger and a budget alert (¥5,000 a month in staging,
+of which the database is about ¥2,000; ¥3,000 in production), held to that amount at each run.
+It can be run again at any time; it has to be run again after a change to `bootstrap/frame.yaml`
+or to the script, and after a deploy workflow is renamed.
 
 ### 1a. The first run, started by hand
 
