@@ -114,4 +114,58 @@ run "the_database_is_as_declared" {
     )
     error_message = "The database can be deleted, or has no backups with point-in-time recovery."
   }
+
+  # The logins: service accounts, none with a password, and the setup login alone in the role
+  # that makes roles.
+  assert {
+    condition = alltrue([
+      for login in google_sql_user.login :
+      login.type == "CLOUD_IAM_SERVICE_ACCOUNT" && login.password == null && login.password_wo == null
+    ])
+    error_message = "A database login is not a service account, or has a password."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_sql_user.login)) == toset(["setup", "migrator", "server", "signin"])
+      && [for program, login in google_sql_user.login : program if length(login.database_roles) > 0] == ["setup"]
+      && tolist(google_sql_user.login["setup"].database_roles) == tolist(["cloudsqlsuperuser"])
+    )
+    error_message = "The logins are not the four of this slice, with the setup login alone able to make roles."
+  }
+
+  assert {
+    condition = toset([for rule in google_project_iam_member.database_access : rule.role]) == toset([
+      "roles/cloudsql.client",
+      "roles/cloudsql.instanceUser",
+    ])
+    error_message = "A database login's account holds a role beyond reaching the instance and signing in."
+  }
+
+  # The two steps: each a job under its own login, never run a second time by itself.
+  assert {
+    condition = {
+      for step, job in google_cloud_run_v2_job.database_step :
+      step => one([for variable in job.template[0].template[0].containers[0].env : variable.value if variable.name == "DATABASE_USER"])
+      } == {
+      guard   = "account@project.iam"
+      migrate = "account@project.iam"
+    }
+    error_message = "The run's steps on the database are not guard and migrate, each told its login."
+  }
+
+  assert {
+    condition     = alltrue([for job in google_cloud_run_v2_job.database_step : job.template[0].template[0].max_retries == 0])
+    error_message = "A failed step on the database would be run again by itself."
+  }
+
+  # Each service is told of the database and has the socket to it.
+  assert {
+    condition = alltrue([
+      for service in [google_cloud_run_v2_service.server, google_cloud_run_v2_service.sign_in[0]] :
+      toset([for variable in service.template[0].containers[0].env : variable.name]) == toset(["DATABASE_INSTANCE", "DATABASE_NAME", "DATABASE_USER"])
+      && length(service.template[0].volumes[0].cloud_sql_instance) == 1
+    ])
+    error_message = "A service is not told of the database, or has no socket to it."
+  }
 }

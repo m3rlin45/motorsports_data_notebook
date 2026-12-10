@@ -65,8 +65,21 @@ run "off_means_absent" {
       length(google_project_service.database) == 0
       && length(google_sql_database_instance.main) == 0
       && length(google_sql_database.main) == 0
+      && length(google_sql_user.login) == 0
+      && length(google_service_account.setup) == 0
+      && length(google_service_account.migrator) == 0
+      && length(google_project_iam_member.database_access) == 0
+      && length(google_cloud_run_v2_job.database_step) == 0
     )
     error_message = "With the switch off, something of the database is still in the plan."
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service.server.template[0].volumes) == 0
+      && length(google_cloud_run_v2_service.server.template[0].containers[0].env) == 0
+    )
+    error_message = "With the switch off, the web server is told of a database."
   }
 
   assert {

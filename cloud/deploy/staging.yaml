@@ -38,6 +38,20 @@ steps:
     entrypoint: bash
     args: [cloud/deploy/steps/image.sh]
 
+  # The database before the services (#434 B10): its roles, then its tables. In an environment
+  # with no database each passes having done nothing.
+  - id: guard
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/guard.sh]
+
+  - id: migrate
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/migrate.sh]
+
   - id: deploy
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
     dir: src
