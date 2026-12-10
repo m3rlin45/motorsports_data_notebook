@@ -206,6 +206,22 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
     [InlineData("select count(*) from account.sign_in")]
     [InlineData("select count(*) from account.user_account")]
     [InlineData("select count(*) from operator.team")]
+    [InlineData("select count(*) from account.credential")]
+    [InlineData("select count(*) from account.webauthn_ceremony")]
+    [InlineData("select count(*) from account.page_pass")]
+    [InlineData("select count(*) from account.auth_code")]
+    [InlineData("select count(*) from account.user_security_event")]
+    // An invitation it reads without its token's hash, and writes none (#434 B4).
+    [InlineData("select token_hash from team.invitation")]
+    [InlineData("select * from team.invitation")]
+    [InlineData("select count(*) from team.invitation where token_hash = sha256('x')")]
+    [InlineData(
+        "insert into team.invitation (team_id, email, role, token_hash, expires_at) "
+            + "values (guard.team_id(), 'friend@example.com', 'owner', sha256('x'), now() + interval '1 day')"
+    )]
+    [InlineData("update team.invitation set expires_at = now() + interval '1 year'")]
+    [InlineData("update team.invitation set accepted_at = null")]
+    [InlineData("delete from team.invitation")]
     [InlineData("select * from guard.resolve(sha256('x'))")]
     [InlineData("select guard.touch(uuidv7())")]
     [InlineData("select guard.stamp()")]
@@ -228,6 +244,29 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         );
 
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+    }
+
+    /// <summary>Its own team's invitations it reads, every column but the token's hash.</summary>
+    [Fact]
+    public async Task TheWebServersRoleReadsItsTeamsInvitationsWithoutTheirHash()
+    {
+        var (a, _) = await TwoTeams();
+
+        var seen = await World.AsServerAsync(
+            cluster,
+            a.Hash,
+            connection =>
+                connection.ScalarAsync<string>(
+                    """
+                    select string_agg(format('%s %s %s %s %s', id, role, person_id, email is null, accepted_at is not null), ',')
+                    from team.invitation
+                    """,
+                    Cancel
+                ),
+            Cancel
+        );
+
+        Assert.Equal($"{a.Invitation} owner {a.Person} t t", seen);
     }
 
     [Fact]

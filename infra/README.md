@@ -42,6 +42,27 @@ environment's plan (absent, not declared and disabled), and its run takes no ste
   every service in it has to start and answer with nothing #434 adds: no database, no second
   site. What the switch holds is infrastructure and steps.
 
+**What a service knows of its site** (#434, slice 4; measured on staging on 2026-12-10 with a
+temporary log line, `cloud/Service/HostingProbe.cs`):
+
+| Asked | Found |
+|---|---|
+| The request's `Host` behind Hosting | the service's own `run.app` address, for a custom domain and for `web.app` alike: it says nothing of the site |
+| The site's name | arrives in `X-Forwarded-Host`, and Hosting replaces one the caller sent. But the service's `run.app` address answers the public directly, and there the caller writes the header: it proves nothing |
+| Cookies behind Hosting | only `__session` arrives, and exactly one of it: the first in the browser's header, whether two or three were sent, on one `Cookie` line or two. The service cannot see that a second was sent |
+| Cookies on the direct address | every cookie arrives; ASP.NET Core keeps the last of two of one name |
+| Other headers | `Origin` and a header of the caller's own pass through unchanged |
+
+So a revision is told its environment by the deploy step (`INFERNO_ENVIRONMENT`, in the module's
+`settings` output behind the switch) and takes the web app's origin, the sign-in host's origin
+and the relying-party ID from a table compiled into the image by that name
+(`cloud/Service/Deployment.cs`): never from a request, and never compiled in under another key,
+since production runs staging's image. Told nothing, as production is until its switch, a
+service is as it was before #434; told a name the table does not hold, it stops at start.
+A browser sends the cookie with the longer path first and then the older one, so another site
+under `inferno.racing` can make a `__session` it planted the one Hosting passes on: what the web
+server does about that is decided with the stage that reads the cookie.
+
 Turning production's switch on is the owner's word, when the whole of #434 works in staging
 (#434, slice 9): `identity = true` and `sign_in_domains`, merged and released.
 
@@ -146,11 +167,21 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `team.person` | the team's record of someone, with the name the team wrote |
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check |
 | `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger |
+| `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`) |
+| `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
+| `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one |
+| `account.page_pass` | the sign-in host's pass, by its hash: for an account, and for a team if it names one. A row is never changed: picking a team makes a second pass, which ends when the first does |
+| `account.auth_code` | the one-time code of the redirect from the sign-in host, by its hash, with the PKCE challenge as its 32 bytes (so the one method is S256) |
+| `account.user_security_event` | what happened to an account, shown to its user |
 
 A released file is never edited, so what it freezes is the keys and the checks. A value whose
 list may still grow (a status, a kind) has no check, and the guard admits one value of it. Held
-back until something uses them: a team's plan and limits, deletion marks, a minor's fields, and
-every table of slice 4.
+back until something uses them: a team's plan and limits, deletion marks, a minor's fields; and
+of slice 4's tables (`0003`) a passkey's label and its attestation data (which cannot be had
+later for a passkey enrolled before it is kept; attestation is deferred by ruling), a ceremony's
+user, a code's return address, an invitation's inviter and its `scoped` flag, country and age.
+Owed: nothing removes a used or expired ceremony, pass or code yet; that comes with the job
+runner (slice 7).
 
 **The guard** (#443 K10.3; `cloud/Schema/Functions.cs`). The web server names no team. A request
 is a transaction that takes `team_role` and calls `guard.enter` with the hash of the user's
@@ -167,8 +198,8 @@ makes can be run by nobody until the script says who.
 
 | Role | May |
 |---|---|
-| `team_role` (the web server) | run `guard.enter` and `guard.team_id`. Inside a team: read every team table; add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships and the anchor row and writes neither. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); read and add people; read and add anchor rows; add audit entries. It cannot enter a team |
+| `team_role` (the web server) | run `guard.enter` and `guard.team_id`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add, not read). It deletes nothing there: an account's rows go with the account. It cannot enter a team |
 | `guard_owner` | owns the guard's functions: reads sign-ins, memberships and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -200,8 +231,8 @@ and 81): a read-only role that depends on neither the sign-in service nor the we
   characters; it writes the team's audit row (which says a support reader, never who), lasts an
   hour, and is ended by a later one. Nothing is read in the transaction that enters, so the
   audit row cannot be rolled back after reading. Every team table carries the reader's policy
-  with no line written for it; the reader has `select` on the team tables and no other right
-  anywhere, so the database refuses every write of its own.
+  with no line written for it; the reader has `select` on the team tables, without a token's
+  hash, and no other right anywhere, so the database refuses every write of its own.
 - **Not built, and why** (ruling 81): B9 has the login reachable only after a time-limited grant
   to the owner's identity. The project's Owner already holds the rights to reach and sign in to
   the database and cannot carry a time condition, so while the one identity is Owner the grant

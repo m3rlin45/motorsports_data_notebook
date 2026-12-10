@@ -467,6 +467,84 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant select on team.person to team_role with grant option",
         "a right on a table that is not on the list: SELECT on team.person to team_role, with the right to give it"
     )]
+    // An invitation's token hash is the sign-in service's alone to read (#434 B4), and slice 4's
+    // tables are written only as its flows write them.
+    [InlineData(
+        "grant select (token_hash) on team.invitation to team_role",
+        "a right on a table that is not on the list: SELECT (token_hash) on team.invitation to team_role"
+    )]
+    [InlineData(
+        "grant select (token_hash) on team.invitation to team_role",
+        "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
+    )]
+    [InlineData("grant select on team.invitation to team_role", "a right on a table that is not on the list: SELECT on team.invitation to team_role")]
+    [InlineData(
+        "grant select on team.invitation to team_role",
+        "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
+    )]
+    [InlineData(
+        "grant select (token_hash) on team.invitation to support_role",
+        "a right on a table that is not on the list: SELECT (token_hash) on team.invitation to support_role"
+    )]
+    [InlineData(
+        "grant select (token_hash) on team.invitation to support_role",
+        "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role"
+    )]
+    [InlineData(
+        "grant select on team.invitation to support_role",
+        "a right on a table that is not on the list: SELECT on team.invitation to support_role"
+    )]
+    [InlineData(
+        "grant select on team.invitation to support_role",
+        "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role"
+    )]
+    [InlineData(
+        // Everyone's right is both roles' too.
+        "grant select (token_hash) on team.invitation to public",
+        "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role; "
+            + "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
+    )]
+    [InlineData("grant insert on team.invitation to team_role", "a right on a table that is not on the list: INSERT on team.invitation to team_role")]
+    [InlineData(
+        "grant update (accepted_at) on team.invitation to team_role",
+        "a right on a table that is not on the list: UPDATE (accepted_at) on team.invitation to team_role"
+    )]
+    [InlineData("grant select on account.credential to team_role", "a right on a table that is not on the list: SELECT on account.credential to team_role")]
+    [InlineData("grant delete on account.credential to signin_role", "a right on a table that is not on the list: DELETE on account.credential to signin_role")]
+    [InlineData(
+        "grant update (public_key) on account.credential to signin_role",
+        "a right on a table that is not on the list: UPDATE (public_key) on account.credential to signin_role"
+    )]
+    [InlineData(
+        "grant update (token_hash) on team.invitation to signin_role",
+        "a right on a table that is not on the list: UPDATE (token_hash) on team.invitation to signin_role"
+    )]
+    [InlineData("grant delete on team.invitation to signin_role", "a right on a table that is not on the list: DELETE on team.invitation to signin_role")]
+    [InlineData(
+        "grant select on account.user_security_event to signin_role",
+        "a right on a table that is not on the list: SELECT on account.user_security_event to signin_role"
+    )]
+    [InlineData(
+        "grant update (state) on account.webauthn_ceremony to signin_role",
+        "a right on a table that is not on the list: UPDATE (state) on account.webauthn_ceremony to signin_role"
+    )]
+    [InlineData(
+        // A pass is never changed: the team picked is a second pass.
+        "grant update (team_id) on account.page_pass to signin_role",
+        "a right on a table that is not on the list: UPDATE (team_id) on account.page_pass to signin_role"
+    )]
+    [InlineData(
+        "create policy server_write on team.invitation for update to team_role using (true)",
+        "a policy that is not on the list: server_write on team.invitation"
+    )]
+    [InlineData(
+        "create unique index invitation_token on team.invitation (token_hash)",
+        "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: invitation_token on team.invitation"
+    )]
+    [InlineData(
+        "alter table team.invitation alter constraint invitation_team_id_fkey not enforced",
+        "a team table whose team_id does not point at the team's anchor row, with cascade: team.invitation"
+    )]
     // The support reader writes nothing, and reads nothing outside the team tables.
     [InlineData("grant insert on team.person to support_role", "a right on a table that is not on the list: INSERT on team.person to support_role")]
     [InlineData(
@@ -620,6 +698,13 @@ public sealed class CatalogTests(TestCluster cluster)
         },
         { "{0}\ncreate view team.peek as select id from team.extra;", "a view, a materialised view or a foreign table: team.peek" },
         { "create table operator.extra (id uuid primary key);", "a table that is neither in team nor on the table list: operator.extra" },
+        {
+            // A new team table with a way in's hash, not withheld: the web server and the support
+            // reader would be given it with the rest of the table.
+            "{0}\nalter table team.extra add column credential_hash bytea;",
+            "a token's hash in a team table that the web server's or the support reader's role may read: team.extra (credential_hash) to support_role; "
+                + "a token's hash in a team table that the web server's or the support reader's role may read: team.extra (credential_hash) to team_role"
+        },
         {
             "{0}\ncreate policy peek on team.extra for select to team_role using (true);",
             "a policy that is not on the list: peek on team.extra"
