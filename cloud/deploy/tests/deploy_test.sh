@@ -112,7 +112,7 @@ case "$*" in
   "output -raw services") echo -n "server signin" ;;
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
   "output -raw database") echo -n "project:region:main" ;;
-  "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam signin=DATABASE_USER=signin@project.iam" ;;
+  "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging" ;;
 esac
 STUB
 # The Firebase CLI: the call, and the sites it would find each target to mean.
@@ -148,9 +148,10 @@ step() {
 called() { grep --quiet --fixed-strings -- "$1" "$CALLS" 2>/dev/null; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 
-# What staging's services are told of its database, as OpenTofu's `settings` output has it.
-readonly SETTINGS_SERVER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-staging.iam"
-readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-staging.iam"
+# What staging's services are told of its database and of the environment, as OpenTofu's
+# `settings` output has it.
+readonly SETTINGS_SERVER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging"
+readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging"
 
 # fresh ENVIRONMENT: a run that has come as far as the deploy step would leave it. What the
 # environment has is what the infra step would have written from OpenTofu's outputs: staging has
@@ -228,7 +229,7 @@ expect "  with no approval" called "tofu apply -input=false -no-color -auto-appr
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
 expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
-expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam signin=DATABASE_USER=signin@project.iam"
+expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging"
 
 # --- The database's two steps ----------------------------------------------------------------------
 
@@ -268,7 +269,7 @@ done
 
 fresh staging
 expect "deploy runs in staging" step deploy
-expect "  the web server, from the image, by its command, with no traffic, with the database's socket and its own login" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SERVER"
+expect "  the web server, from the image, by its command, with no traffic, with the database's socket, its own login and the environment's name" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SERVER"
 expect "  the sign-in service, from the same image, by its own command" called "run deploy signin --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SIGNIN"
 expect "  and leaves each revision where the later steps read it" grep --quiet "^signin-00007 https://candidate.signin.example https://signin.example$" "$work/workspace/run/revision.signin"
 

@@ -33,10 +33,17 @@ output "database" {
 }
 
 output "settings" {
-  description = "What each service's revisions are told of the database, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the environment has none."
+  description = "What each service's revisions are told of the database and of the environment, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
   value = join(" ", [
     for service in ["server", "signin"] :
-    "${service}=${join(",", [for name, value in merge(local.database_settings, { DATABASE_USER = local.database_users[service] }) : "${name}=${value}"])}"
+    "${service}=${join(",", [
+      for name, value in merge(
+        local.database_settings,
+        { DATABASE_USER = local.database_users[service] },
+        # Which environment this is (cloud/Service/Deployment.cs), behind the switch with the rest.
+        { INFERNO_ENVIRONMENT = var.environment },
+      ) : "${name}=${value}"
+    ])}"
     if contains(keys(local.database_users), service)
   ])
 }
