@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Data\InfernoCloud.Data.csproj" />
+    <!-- Part of the data layer: the steps send the database statements of their own. -->
+    <PackageReference Include="Npgsql" Version="$(NpgsqlVersion)" PrivateAssets="compile" />
   </ItemGroup>
 
   <!-- The migration files travel inside the program, each under its own file name. -->

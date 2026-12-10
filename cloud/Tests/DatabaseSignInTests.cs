@@ -122,7 +122,7 @@ public sealed class HealthWithADatabaseTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private async Task<(HttpStatusCode Status, string Body)> Health<TService>(NpgsqlDataSource database)
+    private async Task<(HttpStatusCode Status, string Body)> Health<TService>(MainDatabase database)
         where TService : class
     {
         await using var factory = new WebApplicationFactory<TService>().WithWebHostBuilder(host =>
@@ -141,8 +141,8 @@ public sealed class HealthWithADatabaseTests(TestCluster cluster)
             await Guard.RunAsync(setup, TestCluster.Logins, TestCluster.Admin, _ => { }, Cancel);
         }
 
-        await using var server = cluster.As(TestCluster.Logins.Server);
-        await using var signIn = cluster.As(TestCluster.Logins.SignIn);
+        await using var server = cluster.Service(TestCluster.Logins.Server);
+        await using var signIn = cluster.Service(TestCluster.Logins.SignIn);
 
         Assert.Equal(
             (HttpStatusCode.OK, """{"status":"ok","service":"server","database":"ok"}"""),
@@ -165,7 +165,7 @@ public sealed class HealthWithADatabaseTests(TestCluster cluster)
 
         await using var superuser = cluster.AsSuperuser();
         await superuser.RunAsync($"revoke connect on database {TestCluster.Database} from \"{TestCluster.Logins.Server}\"", Cancel);
-        await using var server = cluster.As(TestCluster.Logins.Server);
+        await using var server = cluster.Service(TestCluster.Logins.Server);
 
         var (status, body) = await Health<WebServer>(server);
 

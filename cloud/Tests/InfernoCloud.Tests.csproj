@@ -12,13 +12,21 @@
     <!-- mtp-off: `dotnet test` stays on VSTest, the runner the repository-wide global.json selects. -->
     <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <!-- The tests look into the database themselves. -->
+    <PackageReference Include="Npgsql" Version="$(NpgsqlVersion)" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Check\InfernoCloud.Check.csproj" />
     <ProjectReference Include="..\Data\InfernoCloud.Data.csproj" />
     <ProjectReference Include="..\Schema\InfernoCloud.Schema.csproj" />
     <ProjectReference Include="..\Server\InfernoCloud.Server.csproj" />
     <ProjectReference Include="..\SignIn\InfernoCloud.SignIn.csproj" />
+  </ItemGroup>
+
+  <!-- The committed list the reference check reads, beside the tests. -->
+  <ItemGroup>
+    <None Include="..\Check\shipped.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
