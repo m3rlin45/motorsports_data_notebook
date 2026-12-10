@@ -58,7 +58,7 @@ public sealed class GuardTests(TestCluster cluster)
             )
         );
         Assert.Equal(
-            $"{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=-1,{Logins.SignIn}=8",
+            $"{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=1,{Logins.SignIn}=8",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || '=' || rolconnlimit, ',' order by rolname)
@@ -275,6 +275,26 @@ public sealed class GuardTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The setup login's own limit is in the script. On Cloud SQL the guard sets it; PostgreSQL
+    /// itself refuses, which is where this test database differs from the real one
+    /// (<see cref="TestCluster.ResetAsync"/>). What is held here is that the rule asks for it.
+    /// </summary>
+    [Fact]
+    public async Task TheSetupLoginsLimitIsInTheScript()
+    {
+        await cluster.ResetAsync(Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync($"alter role \"{Logins.Setup}\" connection limit -1", Cancel);
+        }
+
+        var failure = await Assert.ThrowsAsync<GuardException>(RunGuard);
+
+        Assert.Contains("each login has its connection limit", failure.Message);
+        Assert.Contains($"alter role \"{Logins.Setup}\" connection limit 1", failure.Message);
+    }
+
+    /// <summary>
     /// Before it changes anything a run says what it found: on a real instance that is what a
     /// refusal is read against, and what the first run measures of Cloud SQL (#434, slice 2).
     /// </summary>
@@ -296,9 +316,29 @@ public sealed class GuardTests(TestCluster cluster)
                 && line.Contains($"{Logins.Setup} in {TestCluster.Admin} by postgres (admin false, inherit false, set true)")
         );
         Assert.Contains("found: stored settings: none", found);
+        Assert.Contains("found: tables: none", found);
         Assert.Contains($"found: the database: {TestCluster.Database}, owner {TestCluster.Admin}, access the defaults", found);
         Assert.Contains(found, line => line.StartsWith("found: the instance: PostgreSQL 18") && line.Contains(" at most, 3 kept for superusers"));
         Assert.Contains(found, line => line.StartsWith("found: connections now: ") && line.Contains($"{Logins.Setup}: 1"));
+    }
+
+    /// <summary>A later run names the tables there are, with whose each is.</summary>
+    [Fact]
+    public async Task ALaterRunNamesTheTables()
+    {
+        await cluster.ResetAsync(Cancel);
+        await RunGuard();
+        await using (var migrator = cluster.As(Logins.Migrator, TimeSpan.Zero))
+        {
+            await Migrator.RunAsync(migrator, [], _ => { }, Cancel);
+        }
+
+        var (_, _, found) = await RunGuard();
+
+        Assert.Contains(
+            $"found: tables: operator.schema_version of migrator; setup.script of {TestCluster.Admin}",
+            found
+        );
     }
 
     [Fact]

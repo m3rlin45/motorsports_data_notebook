@@ -242,6 +242,17 @@ public static class Guard
             """
         ),
         (
+            "tables",
+            """
+            select format('%s.%s of %s', n.nspname, c.relname, o.rolname)
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            join pg_roles o on o.oid = c.relowner
+            where c.relkind in ('r', 'p') and n.nspname not like 'pg\_%' and n.nspname <> 'information_schema'
+            order by 1
+            """
+        ),
+        (
             "the instance",
             """
             select format('PostgreSQL %s; connections: %s at most, %s kept for superusers, %s kept for reserved roles; a new role''s maker gets: %s',

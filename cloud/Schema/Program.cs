@@ -82,3 +82,10 @@ catch (Exception failure) when (failure is GuardException or MigrationException)
     Console.WriteLine($"{step} failed: {failure.Message}");
     return 1;
 }
+catch (Npgsql.PostgresException refused)
+{
+    // What the database said outside a rule or a file: a sign-in it refused (a second run at the
+    // same moment finds the login's one connection taken), or a lock it waited too long for.
+    Console.WriteLine($"{step} failed: the database refused ({refused.SqlState} {refused.MessageText}). Nothing is changed.");
+    return 1;
+}
