@@ -192,9 +192,9 @@ and 81): a read-only role that depends on neither the sign-in service nor the we
   the run started again passes. Made just before a release that changes the roles script, it is
   the release's.
 - `support_reader.sh sql staging` signs in as the reader: it starts the Cloud SQL Auth Proxy
-  (the instance accepts no other connection), with the person's own Google sign-in as the
-  database's, and runs `psql` (`gcloud auth application-default login` first; `cloud-sql-proxy`
-  and `psql` on the PATH). Inside: `set role support_role`, then
+  (the instance accepts no other connection), with the person's own `gcloud` sign-in as the
+  database's, and runs `psql` (`cloud-sql-proxy` and `psql` on the PATH; the sign-in lasts an
+  hour, as an entry does). Inside: `set role support_role`, then
   `select guard.support_enter('<team>', '<the reason>')` **in a transaction of its own,
   committed**, then read. An entry names one team, in any state, with a reason of 10 to 500
   characters; it writes the team's audit row (which says a support reader, never who), lasts an
@@ -267,6 +267,23 @@ whole of what the instance holds; the printing is removed):
 | The first file and the policy script apply in one run, on an instance that had run the script before it had a table | yes: the first pass made the functions and the default rights, `0001` applied, the second pass gave the eight tables everything, 97 changes in all; the catalog test passed and the database is at version 1 |
 | The same commit run again changes nothing | yes, in both steps: `guard` asked the policy script's questions as Cloud SQL's admin role over the real tables and found nothing to change, `migrate` likewise, and the catalog test passed again |
 | Cloud SQL's own connections across a backup | 2, and 3 for one minute of an on-demand backup (the instance was made that day, so no nightly backup had run): 19 of the 25 stay ours |
+
+**The support reader on the instance, 2026-12-10** (slice 3; the logs name the login, so this
+is told and not quoted):
+
+| Asked | Found |
+|---|---|
+| The right to connect can be given to Cloud SQL's own role for people | yes, by the setup login, at the release's `guard` (Cloud SQL refuses a change to who is in its roles, not a right given to one) |
+| A person's login made through Cloud SQL's API carries the mark with nothing of ours done | yes: the next `guard` found the login by `cloudsqliamuser` alone |
+| The setup login may dress a person's login | yes: the support role, the limit of one connection and "inherits nothing", three changes |
+| Made between two deploys of one roles script | as designed: that run's `guard` said the three changes were made by hand and failed, the failure issue named `guard`, nothing was deployed; the same run started again passed, with the catalog test passing over the reader's login, and closed the issue |
+| The release before the login existed | passed with nothing said of a reader: production's state |
+
+Owed, each with what it waits for: the reader signing in and running SQL (the owner's own
+sign-in; `infra/bootstrap/support_reader_check.sql` is what to run, and it also shows whether
+the mark's right to connect reaches the login); an entry that succeeds and reads a team's rows
+on the instance (staging has no team until slice 4; shown on a plain PostgreSQL 18 by the
+tests); `remove` through Cloud SQL's API; the time-limited grant (#442; #433, ruling 81).
 
 Moved to later slices by the owner (2026-12-10), with what each needs: the support reader under
 the owner's raised identity to slice 3, which makes its policy; the request's `Host` and the two

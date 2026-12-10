@@ -17,11 +17,13 @@
 # its own, it can be removed at any time.
 #
 # "sql" signs in as the account gcloud is signed in as, through the Cloud SQL Auth Proxy on a free
-# local port (with IAM sign-in: the proxy's credentials are Application Default Credentials, so
-# `gcloud auth application-default login` as the same account first), and runs psql: a session,
-# or the FILE given. The proxy is stopped when psql ends. In a session, `set role support_role`
-# and then `select guard.support_enter(TEAM, 'REASON')`; the team's rows are readable from the
-# next transaction, for an hour.
+# local port, and runs psql: a session, or the FILE given. The proxy is stopped when psql ends.
+# It signs in with gcloud's own login and needs no Application Default Credentials: gcloud gives
+# an access token and a database login token, which reach the proxy in its environment (never its
+# command line, which other users of the machine can read, and never psql's) and are never
+# printed. They last an hour, which is an entry's length: a longer session means running "sql"
+# again. In a session, `set role support_role` and then `select guard.support_enter(TEAM,
+# 'REASON')`; the team's rows are readable from the next transaction, for an hour.
 
 set -euo pipefail
 
@@ -43,12 +45,23 @@ case "$ENVIRONMENT" in
   *) usage ;;
 esac
 
-# A text with the address taken out, so that what a tool said can be shown.
+# A text with the address and the tokens taken out, so that what a tool said can be shown. The
+# tokens' variables are unset first: one of the same name exported by the caller's shell would
+# keep that mark, and pass the tokens on to psql.
+unset TOKEN LOGIN_TOKEN
 ADDRESS=""
+TOKEN=""
+LOGIN_TOKEN=""
 masked() {
   local text="$1"
   if [[ -n "$ADDRESS" ]]; then
     text="${text//"$ADDRESS"/the reader\'s address}"
+  fi
+  if [[ -n "$TOKEN" ]]; then
+    text="${text//"$TOKEN"/a token}"
+  fi
+  if [[ -n "$LOGIN_TOKEN" ]]; then
+    text="${text//"$LOGIN_TOKEN"/a token}"
   fi
   printf '%s\n' "$text"
 }
@@ -149,6 +162,14 @@ case "$ACTION" in
     fi
     ADDRESS="$(address "")"
 
+    # gcloud's own login, as an access token and a database login token, each good for an hour.
+    TOKEN="$(gcloud auth print-access-token 2> /dev/null)" || TOKEN=""
+    LOGIN_TOKEN="$(gcloud sql generate-login-token 2> /dev/null)" || LOGIN_TOKEN=""
+    if [[ -z "$TOKEN" || -z "$LOGIN_TOKEN" ]]; then
+      echo "gcloud gave no token: sign in with gcloud auth login" >&2
+      exit 1
+    fi
+
     # A local port nothing listens on, below every system's range for outgoing connections (a
     # port there may be held by one, which a listener cannot then take).
     port=""
@@ -161,7 +182,9 @@ case "$ACTION" in
     [[ -n "$port" ]] || { echo "no free local port between 25432 and 25499" >&2; exit 1; }
 
     log="$(mktemp)"
-    cloud-sql-proxy --auto-iam-authn --address 127.0.0.1 --port "$port" "${PROJECT_ID}:${REGION}:${INSTANCE}" > "$log" 2>&1 &
+    # The tokens in the proxy's environment alone: a variable set for one command is not exported.
+    CSQL_PROXY_TOKEN="$TOKEN" CSQL_PROXY_LOGIN_TOKEN="$LOGIN_TOKEN" \
+      cloud-sql-proxy --auto-iam-authn --address 127.0.0.1 --port "$port" "${PROJECT_ID}:${REGION}:${INSTANCE}" > "$log" 2>&1 &
     proxy=$!
     trap 'kill "$proxy" 2> /dev/null || true; wait "$proxy" 2> /dev/null || true; rm -f "$log"' EXIT
 
@@ -187,7 +210,7 @@ case "$ACTION" in
     if [[ -z "$ARGUMENT" ]]; then
       psql "$connection"
     else
-      # What a file prints is meant to be kept, so it is shown without the address.
+      # What a file prints is meant to be kept, so it is shown without the address or a token.
       status=0
       said="$(psql "$connection" --no-psqlrc --file="$ARGUMENT" 2>&1)" || status=$?
       masked "$said"
