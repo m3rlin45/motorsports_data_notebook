@@ -34,6 +34,11 @@ run "production_is_held_back" {
     condition     = output.database == ""
     error_message = "Production's run would find a database."
   }
+
+  assert {
+    condition     = output.settings == ""
+    error_message = "Production's services would be told of a database or of their environment."
+  }
 }
 
 # The module with the switch off, even when a sign-in name is given: nothing of #434 is planned.
@@ -46,6 +51,7 @@ run "off_means_absent" {
 
   variables {
     project_id      = "example"
+    environment     = "production"
     identity        = false
     sign_in_domains = [{ name = "auth.example.test" }]
   }
@@ -76,7 +82,7 @@ run "off_means_absent" {
 
   assert {
     condition     = output.settings == ""
-    error_message = "With the switch off, a service is told of a database."
+    error_message = "With the switch off, a service is told of a database or of its environment."
   }
 
   assert {

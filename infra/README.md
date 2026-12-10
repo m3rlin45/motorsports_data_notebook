@@ -184,8 +184,8 @@ and 81): a read-only role that depends on neither the sign-in service nor the we
   carries the mark**; with two, neither has the role and the catalog test refuses the release.
   Every login that carries the mark is held to what holds the others (one connection, nothing
   inherited from a role it is given, no stored setting, no attribute). The right to connect is
-  given to the mark itself, so the login holds no right by name and nothing of ours keeps it from being dropped (shown on
-  a plain PostgreSQL 18; `remove` through Cloud SQL's API is not yet measured); one
+  given to the mark itself, so the login holds no right by name and nothing of ours keeps it from being dropped (`remove`
+  through Cloud SQL's API, measured on staging); one
   made by hand can therefore connect before a `guard` has seen it, and reaches nothing: no
   schema, no role. Made between two deploys of one roles script, the login is a
   change by hand like any other: the next run's `guard` dresses it, says so and fails once, and
@@ -280,10 +280,11 @@ is told and not quoted):
 | The release before the login existed | passed with nothing said of a reader: production's state |
 | The reader signs in and runs SQL (`infra/bootstrap/support_reader_check.sql`, under the owner's `gcloud` login) | yes, every line as the file expects: in `cloudsqliamuser` (inherited) and `support_role` (set only, not inherited); limit 1, no attribute, no stored setting; it connects by the mark and holds no right by name; alone it reads no team table; it cannot take `team_role`, `signin_role`, `migrator`, `guard_owner`, Cloud SQL's admin role or another login; as `support_role` with no entry the guard answers no team and each of the four team tables shows 0 rows; an entry for a team not in the registry is `guard: refused`; four writes on a team table, `account`, `operator` and `guard.team_id()` are refused |
 | How the sign-in is made (cloud-sql-proxy 2.18.2) | the proxy on `gcloud`'s own login (`--gcloud-auth`) and the database on `gcloud sql generate-login-token` as the password. The proxy's automatic database sign-in cannot be used with `--gcloud-auth` (refused at start), and given the two tokens instead it starts and every connection times out after 30 s |
+| `remove` through Cloud SQL's API, with the login dressed (in `support_role`, its limit set) | the login is dropped with nothing of ours undone first; the next deploy passed with nothing said of a reader. Made again, one run failed at `guard` with the same three changes and the run after passed |
 
 Owed, each with what it waits for: an entry that succeeds and reads a team's rows on the
-instance (staging has no team until slice 4; shown on a plain PostgreSQL 18 by the tests);
-`remove` through Cloud SQL's API; the time-limited grant (#442; #433, ruling 81).
+instance (staging has no team until slice 4; shown on a plain PostgreSQL 18 by the tests); the
+time-limited grant (#442; #433, ruling 81).
 
 Moved to later slices by the owner (2026-12-10), with what each needs: the support reader under
 the owner's raised identity to slice 3, which makes its policy; the request's `Host` and the two
