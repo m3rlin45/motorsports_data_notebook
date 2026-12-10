@@ -16,6 +16,16 @@ public sealed class GuardTests(TestCluster cluster)
 
     private static readonly Logins Logins = TestCluster.Logins;
 
+    private const string RolesUnchanged = "The roles are as the script says. Nothing changed.";
+    private const string PoliciesNotYetRun = "The policy script is new to this database: the migrate step applies it.";
+    private const string PoliciesUnchanged = "The grants and policies are as the policy script says. Nothing changed.";
+
+    private async Task Migrate()
+    {
+        await using var migrator = cluster.As(Logins.Migrator, TimeSpan.Zero);
+        await Migrator.RunAsync(migrator, [], Logins, TestCluster.Admin, _ => { }, Cancel);
+    }
+
     /// <summary>A run of the guard: whether it passed, and what it said after what it found.</summary>
     private async Task<(bool Passed, List<string> Lines, List<string> Found)> RunGuard()
     {
@@ -37,7 +47,7 @@ public sealed class GuardTests(TestCluster cluster)
         var result = await RunGuard();
 
         Assert.True(result.Passed);
-        Assert.StartsWith("The roles script is new to this database", result.Lines[^1]);
+        Assert.StartsWith("The roles script is new to this database", result.Lines[^2]);
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
             "f,f,f,f,f,f,f,-1",
@@ -81,7 +91,7 @@ public sealed class GuardTests(TestCluster cluster)
         var result = await RunGuard();
 
         Assert.True(result.Passed);
-        Assert.Equal(["The roles are as the script says. Nothing changed."], result.Lines);
+        Assert.Equal([RolesUnchanged, PoliciesNotYetRun], result.Lines);
         Assert.Equal(recorded, await look.ScalarAsync<DateTime>("select applied_at from setup.script", Cancel));
     }
 
@@ -181,7 +191,7 @@ public sealed class GuardTests(TestCluster cluster)
         var result = await RunGuard();
 
         Assert.False(result.Passed);
-        Assert.StartsWith("The roles were not as the last run left them", result.Lines[^1]);
+        Assert.StartsWith("The roles were not as the last run left them", result.Lines[^2]);
         Assert.Contains(result.Lines, line => line.Contains($"revoke {Roles.Migrator} from \"{Logins.Server}\""));
         Assert.Contains(result.Lines, line => line.Contains($"alter role \"{Logins.Server}\" connection limit 8"));
         Assert.Equal(
@@ -198,7 +208,7 @@ public sealed class GuardTests(TestCluster cluster)
         var again = await RunGuard();
 
         Assert.True(again.Passed);
-        Assert.Equal(["The roles are as the script says. Nothing changed."], again.Lines);
+        Assert.Equal([RolesUnchanged, PoliciesNotYetRun], again.Lines);
     }
 
     [Fact]
@@ -219,8 +229,152 @@ public sealed class GuardTests(TestCluster cluster)
         var result = await RunGuard();
 
         Assert.True(result.Passed);
-        Assert.StartsWith("The roles script has changed since the last run: 1 change(s) made.", result.Lines[^1]);
+        Assert.StartsWith("The roles script has changed since the last run: 1 change(s) made.", result.Lines[^2]);
         Assert.NotEqual("an earlier script", await superuser.ScalarAsync<string>("select hash from setup.script", Cancel));
+    }
+
+    [Fact]
+    public async Task EveryRoleOfOursIsMadeWithItsSchemasAndHeldOnlyByItsLogin()
+    {
+        await cluster.ResetAsync(Cancel);
+
+        await RunGuard();
+
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            "guard_owner:f,f,f,f,f,f,f,-1;migrator:f,f,f,f,f,f,f,-1;signin_role:f,f,f,f,f,f,f,-1;team_role:f,f,f,f,f,f,f,-1",
+            await look.ScalarAsync<string>(
+                """
+                select string_agg(rolname || ':' || concat_ws(',', rolcanlogin, rolinherit, rolcreaterole, rolcreatedb,
+                    rolsuper, rolreplication, rolbypassrls, rolconnlimit), ';' order by rolname)
+                from pg_roles where rolname = any (@roles)
+                """,
+                Cancel,
+                ("roles", Roles.All)
+            )
+        );
+        Assert.Equal(
+            "account:migrator,guard:guard_owner,operator:migrator,setup:cloud_admin,team:migrator",
+            await look.ScalarAsync<string>(
+                """
+                select string_agg(nspname || ':' || nspowner::regrole::text, ',' order by nspname)
+                from pg_namespace where nspname !~ '^pg_' and nspname not in ('information_schema', 'public')
+                """,
+                Cancel
+            )
+        );
+        // Each login takes its role and inherits nothing from it; the setup's role holds each
+        // (it made them) and can become only the two that own something.
+        Assert.Equal(
+            string.Join(
+                ';',
+                $"guard_owner<{TestCluster.Admin} set",
+                $"guard_owner<{Logins.Migrator} set",
+                $"migrator<{TestCluster.Admin} set",
+                $"migrator<{Logins.Migrator} set",
+                $"signin_role<{TestCluster.Admin}",
+                $"signin_role<{Logins.SignIn} set",
+                $"team_role<{TestCluster.Admin}",
+                $"team_role<{Logins.Server} set"
+            ),
+            await look.ScalarAsync<string>(
+                """
+                select string_agg(held, ';' order by held)
+                from (
+                    select r.rolname || '<' || m.rolname
+                        || case when bool_or(am.set_option) then ' set' else '' end
+                        || case when bool_or(am.inherit_option) then ' inherit' else '' end as held
+                    from pg_auth_members am
+                    join pg_roles r on r.oid = am.roleid
+                    join pg_roles m on m.oid = am.member
+                    where r.rolname = any (@roles)
+                    group by r.rolname, m.rolname
+                ) held
+                """,
+                Cancel,
+                ("roles", Roles.All)
+            )
+        );
+        // What a login may do is its role's, taken inside a transaction: by default it inherits
+        // from nothing it is given. The setup login is as the instance made it.
+        Assert.Equal(
+            $"{Logins.Migrator}=false,{Logins.Server}=false,{Logins.Setup}=true,{Logins.SignIn}=false",
+            await look.ScalarAsync<string>(
+                """
+                select string_agg(rolname || '=' || rolinherit, ',' order by rolname)
+                from pg_roles where rolname like '%@example.iam'
+                """,
+                Cancel
+            )
+        );
+        // Nothing of ours is in the schema "public", and no role is given it by default.
+        Assert.False(await look.ScalarAsync<bool>($"select has_schema_privilege('{Logins.Server}', 'public', 'usage')", Cancel));
+    }
+
+    [Fact]
+    public async Task AGrantTakenAwayByHandIsPutBackAndFailsTheRunAndTheNextRunPasses()
+    {
+        await cluster.ResetAsync(Cancel);
+        await RunGuard();
+        await Migrate();
+        var clean = await RunGuard();
+        Assert.True(clean.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesUnchanged], clean.Lines);
+
+        // By hand, as the tables' owner: the web server's role loses the team schema.
+        await using var superuser = cluster.AsSuperuser();
+        await superuser.RunAsync($"set role {Roles.Migrator}; revoke usage on schema team from {Roles.Team};", Cancel);
+
+        var result = await RunGuard();
+
+        Assert.False(result.Passed);
+        Assert.Equal(
+            [
+                "each role that works in a schema of migrator's may use it: grant usage on schema team to team_role",
+                RolesUnchanged,
+                "The grants and policies were not as the last run left them, and the policy script has not changed: "
+                    + "1 change(s) made by hand are put back. This run stops; start it again.",
+            ],
+            result.Lines
+        );
+        Assert.True(await superuser.ScalarAsync<bool>($"select has_schema_privilege('{Roles.Team}', 'team', 'usage')", Cancel));
+
+        var again = await RunGuard();
+
+        Assert.True(again.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesUnchanged], again.Lines);
+    }
+
+    [Fact]
+    public async Task AChangedPolicyScriptIsARelease_ItsDifferencesAreLeftToTheMigration()
+    {
+        await cluster.ResetAsync(Cancel);
+        await RunGuard();
+        await Migrate();
+        // The database last ran another policy script: what differs now is the release's.
+        await using var superuser = cluster.AsSuperuser();
+        await superuser.RunAsync(
+            $"""
+            update {Migrator.PolicyTable} set hash = 'an earlier script';
+            set role {Roles.Migrator};
+            revoke usage on schema team from {Roles.Team};
+            """,
+            Cancel
+        );
+
+        var result = await RunGuard();
+
+        Assert.True(result.Passed);
+        Assert.Equal(
+            [RolesUnchanged, "The policy script has changed since the last run: the migrate step applies it."],
+            result.Lines
+        );
+        Assert.False(await superuser.ScalarAsync<bool>($"select has_schema_privilege('{Roles.Team}', 'team', 'usage')", Cancel));
+
+        await Migrate();
+
+        Assert.True(await superuser.ScalarAsync<bool>($"select has_schema_privilege('{Roles.Team}', 'team', 'usage')", Cancel));
+        Assert.Equal([RolesUnchanged, PoliciesUnchanged], (await RunGuard()).Lines);
     }
 
     [Fact]
@@ -330,13 +484,13 @@ public sealed class GuardTests(TestCluster cluster)
         await RunGuard();
         await using (var migrator = cluster.As(Logins.Migrator, TimeSpan.Zero))
         {
-            await Migrator.RunAsync(migrator, [], _ => { }, Cancel);
+            await Migrator.RunAsync(migrator, [], Logins, TestCluster.Admin, _ => { }, Cancel);
         }
 
         var (_, _, found) = await RunGuard();
 
         Assert.Contains(
-            $"found: tables: operator.schema_version of migrator; setup.script of {TestCluster.Admin}",
+            $"found: tables: operator.policy_script of migrator; operator.schema_version of migrator; setup.script of {TestCluster.Admin}",
             found
         );
     }

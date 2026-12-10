@@ -64,13 +64,32 @@ public sealed class TestCluster
             await drop.ExecuteNonQueryAsync(cancel);
         }
 
+        // Every role but the server's own goes, a test's planted ones included: roles belong to
+        // the whole server and outlive the database.
         var statements = new List<string>();
-        // Members first, then what they were members of.
-        statements.AddRange(Logins.All.Select(login => $"drop role if exists \"{login}\""));
-        statements.Add($"drop role if exists {Roles.Migrator}");
-        statements.Add($"drop role if exists {Admin}");
+        await using (
+            var roles = server.CreateCommand(
+                """
+                select format('drop role %I', r.rolname) from pg_roles r
+                where r.oid <> 10 and r.rolname !~ '^pg_'
+                order by r.rolcanlogin desc, r.rolname
+                """
+            )
+        )
+        await using (var reader = await roles.ExecuteReaderAsync(cancel))
+        {
+            while (await reader.ReadAsync(cancel))
+            {
+                statements.Add(reader.GetString(0));
+            }
+        }
+
         statements.Add($"create role {Admin} nologin createrole createdb");
+        statements.Add($"create role {Catalog.InstanceLogins} nologin");
         statements.AddRange(Logins.All.Select(login => $"create role \"{login}\" login"));
+        // As Cloud SQL's API does for a service account's login: a member of its role for them,
+        // which the admin role cannot take it out of.
+        statements.AddRange(Logins.All.Select(login => $"grant {Catalog.InstanceLogins} to \"{login}\""));
         // The admin role can manage the logins something else made. It cannot be given that over
         // the setup login, which is its own member: PostgreSQL refuses the loop.
         statements.AddRange(
@@ -115,9 +134,19 @@ public sealed class TestCluster
 /// <summary>Short forms for the tests' own statements.</summary>
 internal static class Sql
 {
-    public static async Task<T> ScalarAsync<T>(this NpgsqlDataSource database, string query, CancellationToken cancel)
+    public static async Task<T> ScalarAsync<T>(
+        this NpgsqlDataSource database,
+        string query,
+        CancellationToken cancel,
+        params (string Name, object Value)[] parameters
+    )
     {
         await using var command = database.CreateCommand(query);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+
         return (T)(await command.ExecuteScalarAsync(cancel))!;
     }
 

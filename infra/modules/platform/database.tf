@@ -217,13 +217,15 @@ resource "google_cloud_run_v2_job" "database_step" {
           for_each = merge(
             local.database_settings,
             { DATABASE_USER = local.database_users[each.value] },
-            # The guard holds every login to the roles script, so it is told all of them.
-            each.key == "guard" ? {
+            # Both steps are told every login: the guard holds them to the roles script, and the
+            # migration's catalog test reads the same script at the end of every deploy.
+            {
               DATABASE_ADMIN_ROLE     = "cloudsqlsuperuser"
+              DATABASE_LOGIN_SETUP    = local.database_users["setup"]
               DATABASE_LOGIN_MIGRATOR = local.database_users["migrator"]
               DATABASE_LOGIN_SERVER   = local.database_users["server"]
               DATABASE_LOGIN_SIGNIN   = local.database_users["signin"]
-            } : {},
+            },
           )
 
           content {

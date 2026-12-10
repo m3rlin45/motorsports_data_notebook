@@ -76,29 +76,54 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | Login | Used by | In the database |
 |---|---|---|
 | `dbsetup@…` | the `guard` step | Cloud SQL's admin role, `cloudsqlsuperuser`: it makes roles and is not a superuser. Nothing else uses it. One connection |
-| `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables; cannot make a role or a membership. One connection |
-| `server@…` | the web server | connects, and reaches nothing until its tables exist. Eight connections |
-| `signin@…` | the sign-in service | the same |
+| `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables, and `guard_owner`, which owns the guard's functions; cannot make a role or a membership. One connection |
+| `server@…` | the web server | takes `team_role`, which may use the schemas `team` and `guard` and nothing in `account` or `operator`. Eight connections |
+| `signin@…` | the sign-in service | takes `signin_role`. Eight connections |
 
 The other logins of #434 B4 come with what uses them.
+
+**What a login may do is its role's.** A role of ours cannot sign in; a login takes its role
+inside a transaction and inherits from nothing it is given. The schemas are `account` (the users),
+`operator` (the service's own records), `team` (every team table) and `guard` (the guard's
+functions), each its role's, and `setup`, the `guard` step's own record. Nobody is given the
+schema `public`. One thing is Cloud SQL's and stays: its API puts every service account's login
+in the role `cloudsqliamserviceaccount` and refuses to have one taken out; that role is a member
+of nothing and is given nothing of ours.
 
 **Two steps of a run, before any service is deployed** (#433, ruling 73), each a Cloud Run job of
 the run's own image, under its own login. A run gives the job the image and its command, starts
 it, reads the result from the execution itself and copies what the job printed into the build's
 log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time by itself.
 
-- `guard` holds the roles to the roles script. What differs is put right in one transaction. With
-  a script the database has not seen (a release changed it) the run goes on. With the script it
-  last saw, a role was changed by hand: it is put back, named in the log, and the run fails.
-- `migrate` applies the numbered files of `cloud/Schema/migrations/` that the database has not
-  seen, in one transaction: all of a release or none.
+- `guard` holds the roles, the memberships and the schemas to the roles script
+  (`cloud/Schema/Roles.cs`). What differs is put right in one transaction. With a script the
+  database has not seen (a release changed it) the run goes on. With the script it last saw, a
+  role was changed by hand: it is put back, named in the log, and the run fails. It does the same
+  for the grants and policies, against the policy script the database last ran
+  (`cloud/Schema/Policies.cs`): unchanged, a difference was made by hand and is put back and
+  fails the run; changed, the differences are the release's and are left to `migrate`.
+- `migrate` is one transaction (#443 K10.5), run whole at every deploy: the policy script; each
+  numbered file of `cloud/Schema/migrations/` that the database has not seen; the policy script
+  again, which gives a new table everything; then the catalog test (`cloud/Schema/Catalog.cs`).
+  All of a release or none.
+
+**Two scripts and a test.** A script is a list of rules, each a query that answers the statements
+that would make it hold, so a run changes only what differs and lists each change. The scripts
+give and put back; they take nothing away that they do not know. The catalog test reads the
+database as the release leaves it and holds it to exact lists: a role that is not ours or the
+instance's, a superuser beside the instance's own, a login holding a role it is not listed with,
+a schema or a grant on one that is on no list, a table that is neither in `team` nor on the table
+list, a view, a function. It puts nothing right: a finding fails `migrate`, the release is not
+committed, and the log names each. The clauses on a team table come with the first one.
 
 | The failure issue names | It means | Do |
 |---|---|---|
 | `guard` | a role was changed between deploys and is put back; nothing else moved | open the build's link: the log names what was changed. Re-run the workflow on GitHub |
 | `guard`, twice running | the script and the instance disagree about what is there | a fix to the script, merged |
 | `guard` or `migrate`, "the database refused (53300 too many connections for role …)" | two runs reached the step at the same moment: each login of a step has one connection | re-run |
+| `guard`, "the grants and policies were not as the last run left them" | a grant or a policy was changed between deploys and is put back | the same: the log names it. Re-run |
 | `migrate` | nothing changed; the old revisions are serving | a lock: re-run. A bad file: a new merge; in production a new version, since a tag cannot move |
+| `migrate`, "the catalog test refuses the database" | the database holds something on no list: made by hand, by Cloud SQL, or by this release's file. Nothing changed, and it is still there | the log names each finding. Made by hand: take it away under the owner's login, re-run. Cloud SQL's, or the release's: a change to the list or the file, merged |
 | `check`, with `/health` answering 503 | a new revision cannot sign in to the database; it got no traffic | the service's own log says why (Cloud Run, the revision tagged `candidate`) |
 
 A staging commit whose run failed at either step has no `staging-` tag, so it cannot be released.
@@ -117,6 +142,18 @@ through the pipeline and was removed in the next commit.
 | Usable connections out of 25 | **19, not the plan's 22, by arithmetic on what was read:** PostgreSQL keeps 3 for superusers, and Cloud SQL's own agent held 2 to 3 of the other 22 all the time (3 at every run; 2 to 3 over three hours of Cloud Monitoring, which did not include the nightly backup). Nothing filled the instance to see the refusal. The four logins hold 18 at most, and what bounds them is each login's limit: real pools were never loaded through a rollout. Seen at a run: one connection for each service, one for the step |
 | A failed job fails its step | yes: the step reads the execution's own count (one task failed), the run stopped there, nothing was deployed, and the failure issue named `guard` |
 | The guard's record of the script behaves as on a laptop | *probe:* yes. With the role `migrator` allowed by hand to make a database, the next run's `guard` said what it found, took it back, and failed; the same run started again passed and closed the issue |
+
+**Read from the instance for slice 3's lists, 2026-12-10** (one run of the guard printed the
+whole of what the instance holds; the printing is removed):
+
+| Asked | Found |
+|---|---|
+| Which roles are the instance's own | sixteen: fifteen whose names begin `cloudsql`, and `postgres`. One superuser, `cloudsqladmin`, which also passes row-level security; nothing else does. `cloudsqlagent`, `cloudsqlimportexport` and `postgres` are in `cloudsqlsuperuser` beside the setup login |
+| What every login is a member of | `cloudsqliamserviceaccount`, by Cloud SQL's API, inheriting. That role is a member of nothing |
+| A login can be taken out of it | no: "grant or revoke of role cloudsqliamserviceaccount is not allowed" |
+| A login can be told to inherit nothing | yes (asked and undone; since PostgreSQL 16 that sets the default for later grants only) |
+| Who a membership is recorded as given by | `cloudsqladmin`, whoever gave it, and the maker of a role holds it only by a grant of its own |
+| Schemas, default access, extensions, functions | `public` is the database owner's, with use for everyone and all of it for `cloudsqlsuperuser` by name; no default access; `plpgsql` and no other extension; no function outside the system's |
 
 Moved to later slices by the owner (2026-12-10), with what each needs: the support reader under
 the owner's raised identity to slice 3, which makes its policy; the request's `Host` and the two

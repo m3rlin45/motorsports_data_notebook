@@ -46,24 +46,26 @@ static async Task SignIn(Npgsql.NpgsqlDataSource database, CancellationToken can
 
 try
 {
+    static string Required(string name) =>
+        Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
+            ? value
+            : throw new InvalidOperationException($"{name} is not set.");
+
+    // Both steps are told every login: the guard holds them to the roles script, and the
+    // migration's catalog test reads the same script at the end of every deploy.
+    var logins = new Logins(
+        Setup: Required("DATABASE_LOGIN_SETUP"),
+        Migrator: Required("DATABASE_LOGIN_MIGRATOR"),
+        Server: Required("DATABASE_LOGIN_SERVER"),
+        SignIn: Required("DATABASE_LOGIN_SIGNIN")
+    );
+    var admin = Required("DATABASE_ADMIN_ROLE");
+
     if (step == "guard")
     {
-        static string Required(string name) =>
-            Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
-                ? value
-                : throw new InvalidOperationException($"{name} is not set.");
-
-        var logins = new Logins(
-            Setup: settings.User,
-            Migrator: Required("DATABASE_LOGIN_MIGRATOR"),
-            Server: Required("DATABASE_LOGIN_SERVER"),
-            SignIn: Required("DATABASE_LOGIN_SIGNIN")
-        );
         await using var database = Database.Open(settings, ConnectionBudget.Step, token.GetAsync, errorDetail: true);
         await SignIn(database, stop.Token);
-        return await Guard.RunAsync(database, logins, Required("DATABASE_ADMIN_ROLE"), Console.WriteLine, stop.Token)
-            ? 0
-            : 1;
+        return await Guard.RunAsync(database, logins, admin, Console.WriteLine, stop.Token) ? 0 : 1;
     }
 
     await using (
@@ -71,7 +73,7 @@ try
     )
     {
         await SignIn(database, stop.Token);
-        await Migrator.RunAsync(database, MigrationFile.Shipped(), Console.WriteLine, stop.Token);
+        await Migrator.RunAsync(database, MigrationFile.Shipped(), logins, admin, Console.WriteLine, stop.Token);
     }
 
     return 0;
