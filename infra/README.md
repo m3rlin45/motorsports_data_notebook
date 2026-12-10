@@ -142,12 +142,13 @@ infra/
 3. **The pipeline runs** (`cloud/deploy/<environment>.yaml`), as the project's pipeline identity:
    - `fetch` the commit; `order`: stop, changing nothing, if a newer commit is already serving;
    - `infra`: `tofu apply`, then write down the services and sites the environment has, and its
-     database if it has one;
+     database if it has one, with what each service is told of it;
    - `image` (staging): build the image once, tagged by its commit, and push it;
      `resolve` (production): find the image staging ran for this commit, and stop if there is none;
    - `guard`, then `migrate`: the database before the services, each a Cloud Run job of this
      run's image ("The database", below). With no database each passes having done nothing;
-   - `deploy` each service's revision with no traffic, from the one image, by its command;
+   - `deploy` each service's revision with no traffic, from the one image, by its command,
+     with the database's socket and the service's own login where there is a database;
      `check` that each one's `/version` answers this commit and its `/health` answers as that
      service (every service answers the same commit; the name tells a revision started by
      another's command) and, where there is a database, as signed in to it; only then move the
@@ -361,6 +362,13 @@ in 22 s):
 - **OpenTofu ignores a service's image, command and traffic**, which the deploy steps set, so that
   an apply does not undo a deploy or a rollback. A new service is declared with Google's sample
   container and no command; the first run that has it deploys the image and its command together.
+- **What a revision is told, the deploy step sets.** A deploy names its revision, and Cloud Run
+  refuses a change to a service that carries that name with other settings (409, "Revision named
+  … with different configuration already exists"; found in staging on 2026-12-10). So once a
+  service has been deployed, an apply cannot change anything its revisions carry: an environment
+  variable, a socket, a limit. The database's settings and its socket therefore reach a service
+  through the module's `settings` output and the `deploy` step, and OpenTofu ignores them on the
+  service. A job has no revisions and takes them from OpenTofu.
 - **A change to the database is a numbered file or a rule, never a hand.** A table is a new file
   in `cloud/Schema/migrations/` (`0007_what_it_adds.sql`: tables and nothing else, every name with
   its schema), and a released file is never edited: the database keeps each file's hash and

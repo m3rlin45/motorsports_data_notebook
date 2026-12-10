@@ -7,8 +7,8 @@ cd "infra/envs/$ENVIRONMENT" || exit 1
 tofu init -input=false -no-color
 tofu apply -input=false -no-color -auto-approve -lock-timeout=120s
 
-# What this environment has, for the steps that follow (lib.sh: read_list, database).
-for list in services sites database; do
+# What this environment has, for the steps that follow (lib.sh: read_list, database, settings_of).
+for list in services sites database settings; do
   tofu output -raw "$list" > "$RUN_DIR/$list"
   echo "$list: $(cat "$RUN_DIR/$list")"
 done

@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
 # Deploys the image to each service of the environment, as a new revision that gets no traffic
 # and is reachable at an address of its own. One image; the command makes it that service.
+# Where the environment has a database the revision is also given Cloud Run's socket to it and
+# told which it is and as whom to sign in. That is set here and not by OpenTofu: a deploy names
+# its revision, and Cloud Run refuses a change to the service that carries that name with other
+# settings, so an apply cannot add them to a service that has been deployed.
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 
 services="$(read_list services)"
 image="$(cat "$RUN_DIR/image")"
+instance="$(database)"
 
 for service in $services; do
   command="$(command_of "$service")"
+  settings="$(settings_of "$service")"
+
+  database_flags=()
+  if [[ -n "$instance" ]]; then
+    [[ -n "$settings" ]] || { echo "$service has no settings for the environment's database"; exit 1; }
+    database_flags=(--set-cloudsql-instances="$instance" --update-env-vars="$settings")
+  fi
+
   gcloud run deploy "$service" --project="$PROJECT_ID" --region="$REGION" --quiet \
-    --image="$image" --args="$command" --no-traffic --tag=candidate
+    --image="$image" --args="$command" --no-traffic --tag=candidate "${database_flags[@]}"
 
   # The revision the "candidate" tag now names, its own address, and the service's address.
   # (gcloud's own formatting and awk: the builder image has neither python nor jq.)

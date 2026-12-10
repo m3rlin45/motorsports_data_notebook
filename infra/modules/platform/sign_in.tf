@@ -53,37 +53,6 @@ resource "google_cloud_run_v2_service" "sign_in" {
         startup_cpu_boost = true
       }
 
-      # Where the environment has a database: which, and as whom (database.tf).
-      dynamic "env" {
-        for_each = merge(local.database_settings, { for name, user in local.database_users : "DATABASE_USER" => user if name == "signin" })
-
-        content {
-          name  = env.key
-          value = env.value
-        }
-      }
-
-      dynamic "volume_mounts" {
-        for_each = google_sql_database_instance.main
-
-        content {
-          name       = "cloudsql"
-          mount_path = "/cloudsql"
-        }
-      }
-    }
-
-    # Cloud Run's own socket to the instance, which is Google's proxy.
-    dynamic "volumes" {
-      for_each = google_sql_database_instance.main
-
-      content {
-        name = "cloudsql"
-
-        cloud_sql_instance {
-          instances = [volumes.value.connection_name]
-        }
-      }
     }
   }
 
@@ -92,9 +61,12 @@ resource "google_cloud_run_v2_service" "sign_in" {
       client,
       client_version,
       template[0].containers[0].args,
+      template[0].containers[0].env,
       template[0].containers[0].image,
+      template[0].containers[0].volume_mounts,
       template[0].labels,
       template[0].revision,
+      template[0].volumes,
       traffic,
     ]
   }

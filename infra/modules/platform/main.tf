@@ -98,50 +98,26 @@ resource "google_cloud_run_v2_service" "server" {
         startup_cpu_boost = true
       }
 
-      # Where the environment has a database: which, and as whom (database.tf).
-      dynamic "env" {
-        for_each = merge(local.database_settings, { for name, user in local.database_users : "DATABASE_USER" => user if name == "server" })
-
-        content {
-          name  = env.key
-          value = env.value
-        }
-      }
-
-      dynamic "volume_mounts" {
-        for_each = google_sql_database_instance.main
-
-        content {
-          name       = "cloudsql"
-          mount_path = "/cloudsql"
-        }
-      }
-    }
-
-    # Cloud Run's own socket to the instance, which is Google's proxy.
-    dynamic "volumes" {
-      for_each = google_sql_database_instance.main
-
-      content {
-        name = "cloudsql"
-
-        cloud_sql_instance {
-          instances = [volumes.value.connection_name]
-        }
-      }
     }
   }
 
   lifecycle {
     # The deploy steps set the image, the command it is started with and the traffic (and gcloud
     # stamps its name on what it touches); an apply must not undo a deploy or a rollback (#435 C8).
+    # They also set what a revision is told of the database and its socket to it (the `settings`
+    # output): a deploy names its revision, and Cloud Run refuses a change to the service's
+    # template that carries that name with other settings, so an apply cannot add them (found in
+    # staging, 2026-12-10).
     ignore_changes = [
       client,
       client_version,
       template[0].containers[0].args,
+      template[0].containers[0].env,
       template[0].containers[0].image,
+      template[0].containers[0].volume_mounts,
       template[0].labels,
       template[0].revision,
+      template[0].volumes,
       traffic,
     ]
   }

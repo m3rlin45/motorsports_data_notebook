@@ -75,11 +75,8 @@ run "off_means_absent" {
   }
 
   assert {
-    condition = (
-      length(google_cloud_run_v2_service.server.template[0].volumes) == 0
-      && length(google_cloud_run_v2_service.server.template[0].containers[0].env) == 0
-    )
-    error_message = "With the switch off, the web server is told of a database."
+    condition     = output.settings == ""
+    error_message = "With the switch off, a service is told of a database."
   }
 
   assert {

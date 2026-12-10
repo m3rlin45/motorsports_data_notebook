@@ -31,3 +31,12 @@ output "database" {
   description = "The main database's instance, as Cloud Run names it for its socket (<project>:<region>:<instance>); empty where the environment has none."
   value       = join("", [for instance in google_sql_database_instance.main : instance.connection_name])
 }
+
+output "settings" {
+  description = "What each service's revisions are told of the database, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the environment has none."
+  value = join(" ", [
+    for service in ["server", "signin"] :
+    "${service}=${join(",", [for name, value in merge(local.database_settings, { DATABASE_USER = local.database_users[service] }) : "${name}=${value}"])}"
+    if contains(keys(local.database_users), service)
+  ])
+}
