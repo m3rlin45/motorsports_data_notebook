@@ -16,13 +16,15 @@ def _anticipated_errors() -> Iterator[None]:
     """Re-raise the analysis library's anticipated failures as ``ToolError``.
 
     From mcp 2.1.0 on, only a ``ToolError``'s message reaches the client; any other
-    exception is reported as a bare "Error executing tool <name>". The library raises
-    ``FileNotFoundError`` for a missing telemetry file and ``ValueError`` for bad input
-    (unknown profile, too few laps), so pass those messages through unchanged.
+    exception is reported as a bare "Error executing tool <name>". A telemetry file
+    that is missing or unreadable raises ``OSError`` (``FileNotFoundError`` from the
+    library and libxrk, plain ``OSError`` from libibt) and bad input raises
+    ``ValueError`` (unknown profile, too few laps), so pass those messages through
+    unchanged.
     """
     try:
         yield
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         raise ToolError(str(exc)) from exc
 
 
@@ -120,7 +122,8 @@ def group_sessions(
     """
     from motorsports_data_notebook.session_runner import group_session_files
 
-    groups = group_session_files(files, max_gap_minutes=max_gap_minutes)
+    with _anticipated_errors():
+        groups = group_session_files(files, max_gap_minutes=max_gap_minutes)
     return json.dumps(groups, indent=2)
 
 
