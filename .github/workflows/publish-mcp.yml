@@ -26,6 +26,14 @@ jobs:
           uv build --wheel --out-dir dist
           rm -rf src/motorsports_data_notebook
 
+      - name: Smoke-test wheel import
+        working-directory: inferno-driving-coach
+        run: |
+          # Nothing else in CI imports the server. Install the wheel with a fresh
+          # resolve (no uv.lock), as `uvx inferno-driving-coach` does, so a breaking
+          # dependency release (e.g. mcp 2 dropping FastMCP) fails the build.
+          uv run --no-project --no-config --python 3.12 --with dist/*.whl python -I -c "import inferno_driving_coach"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

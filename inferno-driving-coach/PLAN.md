@@ -76,7 +76,7 @@ authors = [
 ]
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "mcp>=1.2.0",
+    "mcp>=2.0.0,<3",
     "motorsports-data-notebook",
 ]
 
