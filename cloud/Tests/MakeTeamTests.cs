@@ -364,31 +364,16 @@ public sealed class MakeTeamTests(TestCluster cluster)
 
     /// <summary>
     /// The statements' form (#443 K10.4): a statement is made only from a constant (the analyser
-    /// holds the argument; nothing but the one factory makes one), and every statement of the
-    /// sign-in service's own file on a team table binds the team to <c>@team</c>, which the
-    /// statement check of #434's slice 6 reads from plans.
+    /// holds the argument; nothing but the one factory makes one). That each binds its team is the
+    /// statement check's, which reads it from the plan (<see cref="StatementCheckTests"/>).
     /// </summary>
     [Fact]
-    public void AStatementIsMadeOnlyFromAConstantAndTheSignInServicesBindTheirTeam()
+    public void AStatementIsMadeOnlyFromAConstant()
     {
         var type = typeof(Statement<None, None>);
         Assert.All(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic), constructor => Assert.True(constructor.IsPrivate));
         var factory = Assert.Single(type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
         Assert.Equal("Of", factory.Name);
         Assert.NotNull(Assert.Single(factory.GetParameters()).GetCustomAttribute<ConstantExpectedAttribute>());
-
-        var statements = typeof(SignInSql)
-            .GetFields(BindingFlags.Static | BindingFlags.NonPublic)
-            .Select(field => (field.Name, Text: field.GetValue(null)!.ToString()!))
-            .ToList();
-        Assert.Contains(statements, statement => statement.Name == nameof(SignInSql.InviteOwner));
-        Assert.All(
-            statements.Where(statement => statement.Text.Contains(" team.", StringComparison.Ordinal)),
-            statement =>
-            {
-                Assert.Contains("team_id", statement.Text, StringComparison.Ordinal);
-                Assert.Contains("@team", statement.Text, StringComparison.Ordinal);
-            }
-        );
     }
 }

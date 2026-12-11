@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using Dapper;
 using Npgsql;
 
@@ -22,6 +23,17 @@ internal sealed class Transaction
     /// ignored underscores where the library did not, and reads threw while the check passed).
     /// </summary>
     static Transaction() => DefaultTypeMap.MatchNamesWithUnderscores = true;
+
+    /// <summary>
+    /// The constructor a row record is read through, given the columns a statement answers and the
+    /// types the driver reads them as, as the library picks it for every read here: by position, by
+    /// name (case and underscores aside) and by type; null when it would pick none, and the read
+    /// would throw. The statement check (#443 K10.4) asks this, so that it and the reads hold row
+    /// records to one rule. A constructor of no parameters means the record would be read by its
+    /// members, where a column that names none is dropped unseen.
+    /// </summary>
+    internal static ConstructorInfo? RowConstructor(Type row, string[] columns, Type[] types) =>
+        SqlMapper.GetTypeMap(row) is var map && map.FindExplicitConstructor() is { } chosen ? chosen : map.FindConstructor(columns, types);
 
     internal Transaction(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancel)
     {
