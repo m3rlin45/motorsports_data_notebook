@@ -55,7 +55,8 @@ sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/li
 # sign-in service's addresses have "signin" or "-auth" in them), or as the web server at an
 # address that contains $WRONG_AT, and with $SIGNED_IN, which is how a service with a database
 # says it signed in to it; a site's latest release is "disabled" for the site $DISABLED;
-# a site's page is the commit's own. gcloud answers "describe" with a candidate revision.
+# a site's page at its address without ".html" is the commit's own, but at an address that ends in
+# $PASSED_ON, which Hosting passed on to the service and the service did not find. gcloud answers "describe" with a candidate revision.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
@@ -100,8 +101,13 @@ case "$url" in
       printf '{"releases":[{"type":"DEPLOY"}]}'
     fi
     ;;
-  https://inferno-racing-*-auth.web.app/) cat cloud/signin_web/index.html ;;
-  https://inferno-racing-*.web.app/) cat cloud/web/index.html ;;
+  https://inferno-racing-*.web.app/*)
+    if [[ -n "${PASSED_ON:-}" && "$url" == *"/$PASSED_ON" ]]; then exit 22; fi
+    folder=cloud/web
+    if [[ "$url" == *-auth.* ]]; then folder=cloud/signin_web; fi
+    page="${url#https://*.web.app/}"
+    cat "$folder/${page:-index}.html"
+    ;;
 esac
 STUB
 # OpenTofu: the call, and of its outputs those the steps read.
@@ -162,7 +168,7 @@ fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
-  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN
+  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON
   case "$1" in
     staging)
       echo -n "inferno-racing-staging:asia-northeast1:main" > "$work/workspace/run/database"
@@ -367,6 +373,7 @@ expect "  releasing both sites in one release" called "deploy --only hosting:ser
 expect "  each target meaning staging's site" called 'firebaserc {"targets":{"inferno-racing-staging":{"hosting":{"server":["inferno-racing-staging"],"signin":["inferno-racing-staging-auth"]}}}}'
 expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
 expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Inferno Racing sign-in</title>)"
+expect "  and its invitation page, at its address without .html" said "https://inferno-racing-staging-auth.web.app/invitation shows the page (<title>Your invitation: Inferno Racing</title>)"
 expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
 
 fresh production
@@ -389,6 +396,11 @@ fresh staging
 export WRONG_AT="inferno-racing-staging-auth.web.app"
 expect_not "hosting fails when a site's rule reaches another service" step hosting
 expect "  saying which" said "https://inferno-racing-staging-auth.web.app/health does not answer as signin"
+
+fresh staging
+export PASSED_ON="invitation"
+expect_not "hosting fails when a page is passed on to the service rather than served" step hosting
+expect_not "  and says it is shown" said "/invitation shows the page"
 
 # Every entry of firebase.json is a target the steps know a service for, with a page of its own.
 targets="$(node --print 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hosting.map((entry) => entry.target + "=" + entry.rewrites[0].run.serviceId + ":" + entry.public).join(" ")' "$ROOT/cloud/firebase.json")"

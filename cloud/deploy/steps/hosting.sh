@@ -58,10 +58,17 @@ for entry in $sites; do
   fi
   echo "$site reaches $target"
 
-  # The page is the one this commit has for the target: its title is looked for in what is served.
+  # Every page is the one this commit has for the target, at its address without ".html"
+  # (index.html at /): its title is looked for in what is served, so a page Hosting passed on to
+  # the service instead fails here.
   public="$(node --print 'JSON.parse(require("fs").readFileSync("cloud/firebase.json", "utf8")).hosting.find((entry) => entry.target === process.argv[1]).public' "$target")"
-  title="$(grep --only-matching '<title>[^<]*</title>' "cloud/$public/index.html")"
-  page="$(curl --silent --fail --max-time 30 "$site/")"
-  grep --quiet --fixed-strings "$title" <<<"$page"
-  echo "$site/ shows the page ($title)"
+  for file in "cloud/$public"/*.html; do
+    name="$(basename "$file" .html)"
+    path="/$name"
+    if [[ "$name" == index ]]; then path="/"; fi
+    title="$(grep --only-matching '<title>[^<]*</title>' "$file")"
+    page="$(curl --silent --fail --max-time 30 "$site$path")"
+    grep --quiet --fixed-strings "$title" <<<"$page"
+    echo "$site$path shows the page ($title)"
+  done
 done

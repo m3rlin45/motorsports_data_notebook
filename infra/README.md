@@ -60,8 +60,12 @@ and the relying-party ID from a table compiled into the image by that name
 since production runs staging's image. Told nothing, as production is until its switch, a
 service is as it was before #434; told a name the table does not hold, it stops at start.
 A browser sends the cookie with the longer path first and then the older one, so another site
-under `inferno.racing` can make a `__session` it planted the one Hosting passes on: what the web
-server does about that is decided with the stage that reads the cookie.
+under `inferno.racing` can make a `__session` it planted the one Hosting passes on, and whoever
+uses that browser would work in the planter's team unawares. Hosting has no setting for it, and
+a `__Host-` cookie does not pass Hosting. So (#433, ruling 83): before sign-in the web app has
+no cookie, and its page keeps the PKCE verifier and the state in the storage of its own origin;
+after sign-in the page sends, with every request, a mark made from the token, and the server
+refuses a request whose cookie does not answer to it.
 
 Turning production's switch on is the owner's word, when the whole of #434 works in staging
 (#434, slice 9): `identity = true` and `sign_in_domains`, merged and released.
@@ -228,6 +232,51 @@ infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
   database, and the script refuses production before it calls Google. Slice 5 removes both the
   log line and the refusal.
 
+**Enrolling by invitation** (#434 B2, B7; slice 4). The link `make-team` prints opens the
+sign-in host's page `/invitation`, a static page Hosting serves (`cloud/signin_web/`); the page
+calls the sign-in service's JSON API on the same host, and the person saves a passkey. Enrolling
+does not sign in.
+
+| | |
+|---|---|
+| The page | reads the team and the token from the link's fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again). Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else, and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
+| `POST /api/invitation/open` | given the team and the token: a registration ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address) |
+| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's) and the account's security event `enrolled` are written |
+
+- **Every route of the API is a write and is checked before its body is read**: exactly one
+  `Origin`, equal to the sign-in host's origin from the service's compiled table, and the header
+  `X-Inferno: 1`, which a page of another origin cannot send without the browser asking first;
+  the service answers no such question (no `Access-Control-*` header exists). The check reads a
+  mark on the route that routing matched, so no spelling of a path reaches a handler without it. The service's own
+  `run.app` address is refused like any other origin. No route reads a cookie or sets one.
+- **A refusal says nothing of why** (`400 {"error":"refused"}`): a link that names no
+  invitation, one accepted or expired, one whose person was removed or whose team is not
+  active, an address that already has an account, a ceremony used, expired or another
+  invitation's, an answer the passkey library refuses. Why goes to the service's log, without
+  the address or the token. A database that cannot be reached is a 503.
+- **An answer uses its ceremony whatever comes of it**: the ceremony is marked used by the one
+  update that finds it unused, before anything is verified, and a refusal after that is
+  committed. Anything the database refuses rolls the whole back.
+- **The passkey library is ASP.NET Core Identity's `PasskeyHandler`, called directly** (no
+  Identity registration, no Entity Framework, no cookie): the relying-party ID and the one
+  origin an answer may come from are the compiled table's, never the request's; user
+  verification is required, the passkey must be discoverable, no attestation is asked for. It
+  asks the database two things (whether the new account's id exists; whose a passkey id is) on
+  the ceremony's own transaction. The library's state is kept in the ceremony's row as the
+  library gives it: the challenge, the new account's id, the address and the person's name.
+- **No service holds a key ring**: the Data Protection provider of both services refuses
+  (`Service/NoKeyRing.cs`), so anything that would sign or encrypt with a key of the
+  container's own fails in a test.
+- **Owed, with the job runner (slice 7), before production's switch**: nothing removes used or
+  expired ceremonies, so an address stays in those rows after the invitation's own is cleared.
+- **At a desk** (`just cloud-run-signin`, then `just cloud-local-make-team TEAM OWNER ADDRESS`):
+  the service on `http://localhost:8081` with the throwaway PostgreSQL of the tests, serving the
+  pages itself with the headers `firebase.json` gives them. The environment `local`, its
+  database by host and port with no password, and the page serving are compiled into a Debug
+  build only: the published programs stop at start on `INFERNO_ENVIRONMENT=local` like any name
+  they do not know, and the reference check refuses a published assembly that holds a desk-only
+  name. Do not run `just cloud-test` while it is up: it resets the same database.
+
 **The support reader** (#434 B9, the operator's third way into a team's data; #433, rulings 79
 and 81): a read-only role that depends on neither the sign-in service nor the web server.
 
@@ -337,10 +386,9 @@ is told and not quoted):
 | The reader signs in and runs SQL (`infra/bootstrap/support_reader_check.sql`, under the owner's `gcloud` login) | yes, every line as the file expects: in `cloudsqliamuser` (inherited) and `support_role` (set only, not inherited); limit 1, no attribute, no stored setting; it connects by the mark and holds no right by name; alone it reads no team table; it cannot take `team_role`, `signin_role`, `migrator`, `guard_owner`, Cloud SQL's admin role or another login; as `support_role` with no entry the guard answers no team and each of the four team tables shows 0 rows; an entry for a team not in the registry is `guard: refused`; four writes on a team table, `account`, `operator` and `guard.team_id()` are refused |
 | How the sign-in is made (cloud-sql-proxy 2.18.2) | the proxy on `gcloud`'s own login (`--gcloud-auth`) and the database on `gcloud sql generate-login-token` as the password. The proxy's automatic database sign-in cannot be used with `--gcloud-auth` (refused at start), and given the two tokens instead it starts and every connection times out after 30 s |
 | `remove` through Cloud SQL's API, with the login dressed (in `support_role`, its limit set) | the login is dropped with nothing of ours undone first; the next deploy passed with nothing said of a reader. Made again, one run failed at `guard` with the same three changes and the run after passed |
+| An entry that succeeds, on the first team `make-team` made on staging (a throwaway one) | before it the reader saw no row; a reason of five characters was refused; the entry, in a transaction of its own, was taken; from the next statement the guard answered that team and the reader saw its rows (the anchor, the owner's person, the pending invitation, and two audit rows: `operator`, `team made` and `support reader`, `support reader entered`); the invitation's token hash, a write, and the registry and the entries in `operator` were refused |
 
-Owed, each with what it waits for: an entry that succeeds and reads a team's rows on the
-instance (staging has no team until slice 4; shown on a plain PostgreSQL 18 by the tests); the
-time-limited grant (#442; #433, ruling 81).
+Owed: the time-limited grant (#442; #433, ruling 81).
 
 Moved to later slices by the owner (2026-12-10), with what each needs: the support reader under
 the owner's raised identity to slice 3, which makes its policy; the request's `Host` and the two
@@ -410,8 +458,9 @@ infra/
    - `commands`: give each of the operator's commands (below) the run's image, so that a command
      run by hand is the code that serves. It runs none. With no commands it passes having done
      nothing;
-   - `hosting`: release every site in one release, and ask each for its page and for its own
-     service behind it;
+   - `hosting`: release every site in one release, and ask each for every page it has (each
+     `*.html` at its address without `.html`, by its title, so a page Hosting passed on to the
+     service fails the run) and for its own service behind it;
    - `settled`: a second `tofu plan` must find nothing to change;
    - `mark` (staging): the image gets the tag `staging-<commit>`, which is what production
      looks for. It is last, so only a commit whose whole run passed can be released.
