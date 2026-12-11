@@ -225,6 +225,63 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The database dropped and made again on an instance that keeps its roles and logins (#433,
+    /// ruling 80: staging's may be reset while it holds no real account). Every record of a run
+    /// is a table in the database (the roles script's in <c>setup</c>, the policy script's and
+    /// the files' in <c>operator</c>), so the guard finds both scripts new, makes again only what
+    /// lives in a database (the schemas, who may connect) and leaves the roles, their memberships
+    /// and the logins' limits as the instance kept them; the migration is a new instance's, line
+    /// for line; and the next deploy changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task ADatabaseDroppedAndMadeAgainUnderKeptRolesIsRebuiltInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        await cluster.AddReaderAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        var first = await Migrate(MigrationFile.Shipped());
+        await World.MakeTeamAsync(cluster, "alpha", Cancel);
+
+        await cluster.RemakeDatabaseAsync(Cancel);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        const string connect = "each login may connect to the database: grant connect on database";
+        Assert.Equal(
+            [
+                "each schema exists and is its role's: create schema account authorization migrator",
+                "each schema exists and is its role's: create schema guard authorization guard_owner",
+                "each schema exists and is its role's: create schema operator authorization migrator",
+                "each schema exists and is its role's: create schema team authorization migrator",
+                "nobody uses the schema public without being named: revoke all on schema public from public",
+                "nobody connects to the database, or makes a temporary table in it, without being named: "
+                    + $"revoke all on database {TestCluster.Database} from public",
+                $"{connect} {TestCluster.Database} to {Catalog.PersonLogins}",
+                $"{connect} {TestCluster.Database} to \"{Logins.Migrator}\"",
+                $"{connect} {TestCluster.Database} to \"{Logins.Server}\"",
+                $"{connect} {TestCluster.Database} to \"{Logins.Setup}\"",
+                $"{connect} {TestCluster.Database} to \"{Logins.SignIn}\"",
+                "The roles script is new to this database: 11 change(s) made.",
+                "The policy script is new to this database: the migrate step applies it.",
+            ],
+            guard.Lines
+        );
+        Assert.Equal(first, await Migrate(MigrationFile.Shipped()));
+        await NothingToChange();
+
+        var team = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        Assert.Equal(
+            1L,
+            await World.AsServerAsync(
+                cluster,
+                team.Hash,
+                connection => connection.ScalarAsync<long>("select count(*) from team.person", Cancel),
+                Cancel
+            )
+        );
+    }
+
+    /// <summary>
     /// An instance that the release before the first table left at version 0, with that
     /// release's scripts recorded (813262838: who may use each schema, and nothing else; no
     /// support role), takes every table in one deploy. That release's state is made by a run of

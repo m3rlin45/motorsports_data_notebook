@@ -416,6 +416,20 @@ session that is live. It cannot sign anyone in to anything. The page does not ye
 sign-in led back to "signed out" (a stray `__session` cookie for the site's parent domain is the
 one cause found); telling the person so is owed.
 
+**A real person on a real key, staging, 2026-12-11** (the slice's own measurement; the team
+"Inferno Racing Staging", made by `make-team`, its owner enrolled by the invitation's link):
+
+| Asked | Found |
+|---|---|
+| Enrolling in Firefox 162 on Windows, the passkey kept by LastPass's extension | **refused twice**, after LastPass had saved the passkey each time: `accept` `400`, the page saying the passkey could not be saved. The passkey library refused the answer because it came without `clientExtensionResults`: the page sent the credential's own `toJSON()`, and the object an extension hands back in the browser's place writes it with that member left out. The headless walks could not see it (Chromium's own answer is whole). Each refused try left a passkey in LastPass that the server does not know, since every opening of an invitation makes a new user handle |
+| The same, with the page filling what `toJSON()` leaves out (`credentialJson` in `common.js`; `just cloud-pages-test`) | enrolled at the first press, with the same link: a refusal by the library leaves the invitation open |
+| Signing in at `/app` in that browser | twice: `create` `200`, `read` `200`, the team, "CMD" and "the owner" shown; a reload stayed signed in; signing out ended it (`end` `200`, the token revoked) |
+| Signing in on an Android phone, Firefox 161, with the one passkey enrolled | signed in and out the same way, the passkey handed over by LastPass's Android app (synced there; nothing was enrolled on the phone) |
+| An invitation's page left open for an hour | asked for a new ceremony every four minutes, a row each time: the sweep owed before production's switch is what clears them |
+| The old tab, after the invitation was accepted | `open` `400`: used |
+
+No Safari, no iPhone and no hardware key has been tried.
+
 **The support reader** (#434 B9, the operator's third way into a team's data; #433, rulings 79
 and 81): a read-only role that depends on neither the sign-in service nor the web server.
 
@@ -539,6 +553,22 @@ nothing in `operator` (#434 B4), and a run reaches `deploy` only after `migrate`
 
 One thing found that was not asked: an apply cannot change what a deployed service's revisions
 carry ("Rules for changes", below; #485).
+
+**Staging's database was reset once, on 2026-12-11** (#433, ruling 80; it held dry-run teams
+and no real account), just before the first real person enrolled. From that enrolment on it is
+never reset: a correction is a new numbered file. As it went, which is also what a new
+environment's first run does with the roles already there:
+
+| Step | Found |
+|---|---|
+| `gcloud sql databases delete inferno` while the services had been asked within a quarter of an hour | refused: "being accessed by other users". The services' idle connections stay until Cloud Run stops the instances. Refused, it changes nothing |
+| The same, a quarter of an hour after the last request | dropped; `/health` then answers 503 until the next run |
+| The next commit's run | `infra` made the database again (found gone at the refresh); `guard` found "owner cloudsqlsuperuser, access the defaults", made 11 changes (the four schemas, the two revokes, the five rights to connect) and called both scripts new; `migrate` applied the three files and 161 changes of the policy script; the catalog test passed; version 3. The roles, their memberships and the logins' limits were never touched: an instance keeps them |
+| The run after | nothing changed |
+
+Every record of a run is a table in the database, so nothing survives a drop to make `guard`
+read the missing schemas as changed by hand (`PolicyTests`, "a database dropped and made
+again").
 
 ## Where things are
 
