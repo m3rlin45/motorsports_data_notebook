@@ -17,12 +17,12 @@ def _anticipated_errors() -> Iterator[None]:
 
     From mcp 2.1.0 on, only a ``ToolError``'s message reaches the client; any other
     exception is reported as a bare "Error executing tool <name>". The library raises
-    ``FileNotFoundError`` for a missing telemetry file, so pass that message through
-    unchanged.
+    ``FileNotFoundError`` for a missing telemetry file and ``ValueError`` for bad input
+    (unknown profile, too few laps), so pass those messages through unchanged.
     """
     try:
         yield
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         raise ToolError(str(exc)) from exc
 
 
