@@ -7,6 +7,7 @@ and graceful degradation.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -1289,3 +1290,41 @@ class TestSessionIdInMetadata:
         )
         d = asdict(meta)
         assert d["session_id"] is None
+
+
+class TestGUtilizationWithoutInlineG:
+    """G utilization derived from speed must match the inline G channel's (sample session)."""
+
+    SAMPLE = (
+        Path(__file__).resolve().parents[1]
+        / "workspace_template"
+        / "data"
+        / "CMD_Inferno 86_Fuji GP Sh_Generic testing_a_2248.xrz"
+    )
+
+    def test_speed_derived_braking_g_matches_inline_channel(self):
+        from motorsports_data_notebook.session_runner import (
+            load_and_merge_sessions,
+            resolve_profile,
+        )
+
+        log, path = load_and_merge_sessions([str(self.SAMPLE)])
+        channel_names, motion_ratios = resolve_profile(log, None)
+        assert channel_names["inline_g"] in log.channels
+
+        def braking_g(names):
+            report = generate_session_report(
+                log, names, motion_ratios=motion_ratios, file_name=path.name
+            )
+            vals = [
+                cc.braking_g_mean_val
+                for cc in report.corner_consistency
+                if cc.braking_g_mean_val is not None
+            ]
+            assert vals
+            return float(np.mean(vals))
+
+        measured = braking_g(channel_names)
+        derived = braking_g({**channel_names, "inline_g": ""})
+        # Speed fed in the wrong unit shrinks the derived longitudinal G by 3.6².
+        assert derived == pytest.approx(measured, rel=0.1)
