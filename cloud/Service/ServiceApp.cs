@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using InfernoCloud.Data;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -30,28 +31,66 @@ public static class ServiceApp
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, ServiceJson.Default)
         );
 
-        // Cloud Run names the port to listen on; without it (a local run, the tests) the defaults stand.
-        if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
-        {
-            builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
-        }
-
-        // Production runs this image with no database until its switch is on (#433, ruling 57):
-        // without the settings nothing is registered, and the service starts and answers as before.
-        if (MainDatabase.FromEnvironment() is { } database)
-        {
-            builder.Services.AddSingleton(database);
-        }
-
         // The environment's addresses, by the name the deploy step told the revision (#434, slice
         // 4); none where it was told none, as in production until its switch is on. A name the
         // table does not hold stops the service here, at start.
-        if (Deployment.FromEnvironment() is { } deployment)
+        var deployment = Deployment.FromEnvironment();
+        if (deployment is not null)
         {
             builder.Services.AddSingleton(deployment);
         }
 
+        // Cloud Run names the port to listen on; without it (a local run, the tests) the defaults
+        // stand.
+        if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
+        {
+            builder.WebHost.UseUrls($"http://{ListenAddress(deployment)}:{port}");
+        }
+
+        // No key ring, in any service (#434 B2): anything that asks for one fails.
+        builder.Services.AddSingleton<IDataProtectionProvider, NoKeyRing>();
+
+        // Production runs this image with no database until its switch is on (#433, ruling 57):
+        // without the settings nothing is registered, and the service starts and answers as before.
+        if (DatabaseOf(deployment) is { } database)
+        {
+            builder.Services.AddSingleton(database);
+        }
+
         return builder;
+    }
+
+    /// <summary>
+    /// The address the service listens on: every one of the container's. In a Debug build told the
+    /// local environment, this machine's loopback alone, since that database takes any login
+    /// with no password.
+    /// </summary>
+    private static string ListenAddress(Deployment? deployment)
+    {
+#if DEBUG
+        if (deployment == Deployment.Local)
+        {
+            return "localhost";
+        }
+#endif
+        _ = deployment;
+        return "0.0.0.0";
+    }
+
+    /// <summary>
+    /// The database Cloud Run's settings name; in a Debug build told the local environment, the one
+    /// a run at a desk names by host and port (<c>DatabaseSettings.FromLocal</c>).
+    /// </summary>
+    private static MainDatabase? DatabaseOf(Deployment? deployment)
+    {
+#if DEBUG
+        if (deployment == Deployment.Local)
+        {
+            return MainDatabase.FromLocalEnvironment();
+        }
+#endif
+        _ = deployment;
+        return MainDatabase.FromEnvironment();
     }
 
     /// <summary>

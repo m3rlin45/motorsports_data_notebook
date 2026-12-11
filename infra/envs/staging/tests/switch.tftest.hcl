@@ -247,8 +247,8 @@ run "the_database_is_as_declared" {
   }
 }
 
-# The image knows two environments by name (cloud/Service/Deployment.cs); a plan for any other
-# name stops before it reaches a service.
+# A revision is told one of the two deployed environments the image knows by name
+# (cloud/Service/Deployment.cs); a plan for any other name stops before it reaches a service.
 run "an_unknown_environment_is_refused" {
   command = plan
 
@@ -259,6 +259,25 @@ run "an_unknown_environment_is_refused" {
   variables {
     project_id  = "example"
     environment = "stagin"
+    identity    = true
+  }
+
+  expect_failures = [var.environment]
+}
+
+# A Debug build knows a third name, local, for a run at a desk (#434, slice 4), which serves the
+# sign-in pages itself and reaches a database with no password. The image is published in Release
+# and stops at start when told it; a plan refuses it before that.
+run "the_desks_environment_is_refused" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "local"
     identity    = true
   }
 

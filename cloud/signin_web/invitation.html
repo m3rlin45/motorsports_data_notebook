@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex">
+    <title>Your invitation: Inferno Racing</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/invitation.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing</h1>
+      <p id="opening">Opening your invitation…</p>
+      <noscript><p class="problem">This page needs JavaScript to save a passkey.</p></noscript>
+
+      <section id="invited" class="invited" hidden>
+        <p>You are invited to join <strong id="team"></strong> as <strong id="role"></strong>.</p>
+        <dl>
+          <dt>Name</dt>
+          <dd id="person"></dd>
+          <dt>Email</dt>
+          <dd id="address"></dd>
+        </dl>
+        <p>
+          To accept, save a passkey for this address. Your phone or computer will ask for your
+          fingerprint, your face or its screen lock. No password is made.
+        </p>
+        <button id="save" type="button">Save a passkey</button>
+      </section>
+
+      <section id="saved" hidden>
+        <p>Your passkey is saved and you are a member of the team.</p>
+        <p>Sign in with it from the sign-in page.</p>
+        <a class="action" href="/">Go to sign-in</a>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Try again</button>
+    </main>
+  </body>
+</html>

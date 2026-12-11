@@ -3,6 +3,7 @@ using System.Net;
 using InfernoCloud.Server;
 using InfernoCloud.Service;
 using InfernoCloud.SignIn;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -41,6 +42,27 @@ public sealed class DeploymentTests
             Deployment.From(Told("production"))
         );
 
+#if DEBUG
+    /// <summary>A run at a desk: the two services on two ports of localhost (#434, slice 4); a Debug build's only.</summary>
+    [Fact]
+    public void LocalIsTheDesksAddresses() =>
+        Assert.Equal(new Deployment("http://localhost:8080", "http://localhost:8081", "localhost"), Deployment.From(Told("local")));
+
+    private const string Known = "(staging, production, local)";
+#else
+    /// <summary>A Release build, as the image is published, does not know the desk's name.</summary>
+    [Fact]
+    public void ARunAtADeskIsNoEnvironmentOfAReleaseBuild()
+    {
+        var failure = Assert.Throws<InvalidOperationException>(() => Deployment.From(Told("local")));
+
+        Assert.Contains("'local'", failure.Message);
+        Assert.Contains(Known, failure.Message);
+    }
+
+    private const string Known = "(staging, production)";
+#endif
+
     /// <summary>A name the table does not hold stops the service at start: never a default.</summary>
     [Theory]
     [InlineData("")]
@@ -48,12 +70,41 @@ public sealed class DeploymentTests
     [InlineData("staging ")]
     [InlineData("prod")]
     [InlineData("development")]
+    [InlineData("Local")]
+    [InlineData("localhost")]
     public void AnyOtherNameIsRefused(string name)
     {
         var failure = Assert.Throws<InvalidOperationException>(() => Deployment.From(Told(name)));
 
         Assert.Contains(Deployment.Variable, failure.Message);
         Assert.Contains($"'{name}'", failure.Message);
+        Assert.Contains(Known, failure.Message);
+    }
+}
+
+/// <summary>
+/// No key ring (#434 B2): every service is given a Data Protection provider that refuses, so that
+/// anything asking for one (a cookie handler, an anti-forgery token) fails in a test.
+/// </summary>
+public sealed class KeyRingTests
+{
+    [Fact]
+    public void NeitherServiceHasAKeyRing()
+    {
+        AsksForNone<WebServer>();
+        AsksForNone<SignInService>();
+    }
+
+    private static void AsksForNone<TService>()
+        where TService : class
+    {
+        using var factory = new WebApplicationFactory<TService>().WithWebHostBuilder(host =>
+            host.ConfigureTestServices(services => services.AddSingleton(Deployment.Staging))
+        );
+        var provider = factory.Services.GetRequiredService<IDataProtectionProvider>();
+
+        Assert.IsType<NoKeyRing>(provider);
+        Assert.Contains("no service of ours holds a key ring", Assert.Throws<InvalidOperationException>(() => provider.CreateProtector("anything")).Message);
     }
 }
 

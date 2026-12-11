@@ -39,6 +39,17 @@ public sealed class MainDatabase : IAsyncDisposable
         return new MainDatabase(Database.Open(settings, pool, token.GetAsync), token);
     }
 
+#if DEBUG
+    /// <summary>
+    /// The database a run at a desk names (<see cref="DatabaseSettings.FromLocal"/>), signed in to
+    /// with no password; null where it names none. Called only where the program was told it is
+    /// the local environment.
+    /// </summary>
+    /// <param name="pool">The most connections it may hold, as in <see cref="FromEnvironment"/>.</param>
+    public static MainDatabase? FromLocalEnvironment(int pool = ConnectionBudget.ServicePool) =>
+        DatabaseSettings.FromLocal(Environment.GetEnvironmentVariable) is { } settings ? Open(settings, pool: pool) : null;
+#endif
+
     /// <summary>The database at <paramref name="settings"/>.</summary>
     /// <param name="settings">Where it is and as whom to sign in.</param>
     /// <param name="password">Asked at each new connection; null where the server asks for none.</param>

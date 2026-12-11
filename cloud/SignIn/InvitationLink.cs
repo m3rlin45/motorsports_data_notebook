@@ -42,18 +42,26 @@ public sealed record InvitationLink(Guid Team, byte[] Token)
     public static InvitationLink? FromFragment(string fragment)
     {
         var dot = fragment.IndexOf('.', StringComparison.Ordinal);
-        if (dot < 0 || !Guid.TryParseExact(fragment[..dot], "D", out var team))
+        return dot < 0 ? null : From(fragment[..dot], fragment[(dot + 1)..]);
+    }
+
+    /// <summary>
+    /// The team and the token as the invitation's page sends them, apart (what the fragment holds
+    /// on either side of its dot), or null when they are not a link's.
+    /// </summary>
+    public static InvitationLink? From(string team, string token)
+    {
+        if (!Guid.TryParseExact(team, "D", out var id))
         {
             return null;
         }
 
-        var text = fragment[(dot + 1)..];
-        if (text.Length != Base64Url.GetEncodedLength(TokenBytes) || !Base64Url.IsValid(text))
+        if (token.Length != Base64Url.GetEncodedLength(TokenBytes) || !Base64Url.IsValid(token))
         {
             return null;
         }
 
-        var token = Base64Url.DecodeFromChars(text);
-        return token.Length == TokenBytes ? new InvitationLink(team, token) : null;
+        var bytes = Base64Url.DecodeFromChars(token);
+        return bytes.Length == TokenBytes ? new InvitationLink(id, bytes) : null;
     }
 }

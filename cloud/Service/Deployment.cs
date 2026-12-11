@@ -30,9 +30,29 @@ public sealed record Deployment(string WebOrigin, string SignInOrigin, string Re
     public static Deployment Production { get; } =
         new("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing");
 
+#if DEBUG
+    /// <summary>
+    /// A run at a desk (#434, slice 4): the web server on port 8080 and the sign-in service on
+    /// 8081 of <c>localhost</c>, so that a real browser can enrol and sign in against a local
+    /// database. Told it, the sign-in service listens on the loopback alone, serves its pages
+    /// itself and reaches a database by host and port with no password
+    /// (<c>DatabaseSettings.FromLocal</c>), and make-team prints its link (TEMPORARY, until mail).
+    /// It is compiled into a Debug build only: the image is published in Release, where the name is
+    /// unknown and stops a program at start, and none of what hangs from it exists.
+    /// </summary>
+    public static Deployment Local { get; } = new("http://localhost:8080", "http://localhost:8081", "localhost");
+#endif
+
+    /// <summary>The names this build knows, as a refusal lists them.</summary>
+#if DEBUG
+    private const string Known = "staging, production, local";
+#else
+    private const string Known = "staging, production";
+#endif
+
     /// <summary>
     /// The environment Cloud Run told this program it runs in, or null where it was told none
-    /// (production, until its switch is on; a local run; the tests).
+    /// (production, until its switch is on; a local run that names none; the tests).
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The variable is set to anything but one of the names in the table, the empty value included:
@@ -47,8 +67,11 @@ public sealed record Deployment(string WebOrigin, string SignInOrigin, string Re
             null => null,
             "staging" => Staging,
             "production" => Production,
+#if DEBUG
+            "local" => Local,
+#endif
             var other => throw new InvalidOperationException(
-                $"{Variable} is '{other}', which is not an environment this image knows (staging, production)."
+                $"{Variable} is '{other}', which is not an environment this build knows ({Known})."
             ),
         };
 }

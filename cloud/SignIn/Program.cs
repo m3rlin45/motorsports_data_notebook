@@ -5,9 +5,10 @@ namespace InfernoCloud.SignIn;
 
 /// <summary>
 /// The sign-in service (#434 B2): the service behind the sign-in host, apart from the web server,
-/// with an account of its own. So far it is the pipeline's two routes and nothing else: it exists
-/// so that a run deploys, checks and releases a second service and a second site. Sign-in itself
-/// comes with the database.
+/// with an account of its own. The pipeline's two routes, and where the service was told both its
+/// environment and its database, the sign-in host's JSON API (<see cref="SignInApi"/>): so far,
+/// enrolling by invitation. In a run at a desk it also serves the host's pages
+/// (<see cref="LocalPages"/>).
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
 /// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>).
@@ -33,7 +34,7 @@ public sealed class SignInService
                 .RunAsync(
                     arguments,
                     Deployment.FromEnvironment(),
-                    () => MainDatabase.FromEnvironment(ConnectionBudget.Command),
+                    CommandDatabase,
                     Console.Out,
                     TimeProvider.System,
                     stop.Token
@@ -44,7 +45,39 @@ public sealed class SignInService
 
         var app = ServiceApp.CreateBuilder(args).Build();
         app.MapPipelineRoutes("signin");
+
+        // Read from the built application, which holds what the environment told the service (and
+        // what a test put in its place).
+        var deployment = app.Services.GetService<Deployment>();
+#if DEBUG
+        // A run at a desk serves the pages Hosting serves elsewhere (a Debug build only).
+        if (deployment == Deployment.Local && app.Configuration[LocalPages.Variable] is { Length: > 0 } pages)
+        {
+            app.UseLocalPages(pages);
+        }
+#endif
+
+        if (deployment is not null && app.Services.GetService<MainDatabase>() is { } database)
+        {
+            app.MapSignInApi(deployment, database);
+        }
+
         app.Run();
         return 0;
+    }
+
+    /// <summary>
+    /// The database an operator's command opens: Cloud Run's settings; in a Debug build told the
+    /// local environment, the one a run at a desk names.
+    /// </summary>
+    private static MainDatabase? CommandDatabase()
+    {
+#if DEBUG
+        if (Deployment.FromEnvironment() == Deployment.Local)
+        {
+            return MainDatabase.FromLocalEnvironment(ConnectionBudget.Command);
+        }
+#endif
+        return MainDatabase.FromEnvironment(ConnectionBudget.Command);
     }
 }

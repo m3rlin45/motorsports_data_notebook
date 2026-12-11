@@ -52,7 +52,7 @@ public static class MakeTeamCommand
 
         // TEMPORARY, until mail (#434, slice 5): the link has nowhere to go but the job's log, and
         // only staging's may hold it. Anywhere else the command does nothing at all.
-        if (deployment is not { } here || here != Deployment.Staging)
+        if (deployment is not { } here || !LinkMayBeWritten(here))
         {
             var where = deployment is null ? "an environment that was not named" : "production";
             output.WriteLine(
@@ -119,6 +119,21 @@ public static class MakeTeamCommand
             default:
                 throw new InvalidOperationException($"{Name}: no answer for {result}.");
         }
+    }
+
+    /// <summary>
+    /// Where the link may be written (TEMPORARY, until mail): a staging job's output; and in a
+    /// Debug build, a run at a desk's own output, which has no log to keep it.
+    /// </summary>
+    private static bool LinkMayBeWritten(Deployment here)
+    {
+#if DEBUG
+        if (here == Deployment.Local)
+        {
+            return true;
+        }
+#endif
+        return here == Deployment.Staging;
     }
 
     /// <summary>Why the arguments are refused, or null when they are not; never a value of them.</summary>
