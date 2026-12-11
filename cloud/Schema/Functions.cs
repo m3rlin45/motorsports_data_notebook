@@ -64,8 +64,13 @@ public sealed record Function(
 
             """
         ),
-        // What a token's hash stands for, now: a sign-in that is not ended, whose user is still a
-        // member of its team, in a team that is active. Anything else answers nothing.
+        // What a token's hash stands for, now: a sign-in that is not ended and was last used
+        // within 30 days (#434 B2; one with no record of its use is not), whose user has a live
+        // membership of its team, in a team that is active. Anything else answers nothing. A
+        // membership is live while it has not ended and its person is not removed, as the
+        // sign-in service reads a live membership when it makes a sign-in, so that the two agree;
+        // so the web server, which writes a person's removal, can shut a member of its own team
+        // out but never admit one. It reads the last use and never moves it.
         new(
             Roles.GuardSchema,
             "resolve",
@@ -83,19 +88,25 @@ public sealed record Function(
                        coalesce(s.asserted_at > clock_timestamp() - interval '5 minutes', false), s.id
                   into team_id, person_id, role, scoped, fresh, sign_in_id
                   from account.sign_in s
+                  join account.sign_in_use u on u.sign_in_id = s.id
                   join team.membership m on m.team_id = s.team_id and m.user_id = s.user_id
+                  join team.person p on p.team_id = m.team_id and p.id = m.person_id
                   join operator.team o on o.id = s.team_id
                  where s.credential_hash = hash
                    and s.revoked_at is null
                    and s.expires_at > clock_timestamp()
+                   and u.last_seen_at > clock_timestamp() - interval '30 days'
                    and (m.ends_at is null or m.ends_at > clock_timestamp())
+                   and p.removed_at is null
                    and o.status = 'active';
             end
 
             """
         ),
         // A sign-in's last use, moved at most once a day and never waited for: a row another
-        // request holds is left alone. It is not written in a transaction that only reads.
+        // request holds is left alone. It is not written in a transaction that only reads, so a
+        // sign-in used only in read-only transactions is not kept alive: resolve refuses it 30
+        // days after its last use in one that writes.
         new(
             Roles.GuardSchema,
             "touch",
@@ -189,6 +200,30 @@ public sealed record Function(
                 role := found.role;
                 scoped := found.scoped;
                 fresh := found.fresh;
+            end
+
+            """,
+            Roles.Team
+        ),
+        // The name of the team the transaction entered, which the web server cannot read itself:
+        // it is given nothing in operator. The registry's name for the team guard.team_id answers,
+        // so nothing a transaction was not admitted to, and nothing once its sign-in has ended.
+        new(
+            Roles.GuardSchema,
+            "team_name",
+            "",
+            "text",
+            "stable",
+            Definer: true,
+            """
+
+            declare
+                entered uuid := guard.team_id();
+            begin
+                if entered is null then
+                    return null;
+                end if;
+                return (select o.name from operator.team o where o.id = entered);
             end
 
             """,

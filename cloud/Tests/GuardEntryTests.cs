@@ -71,8 +71,14 @@ public sealed class GuardEntryTests(TestCluster cluster)
     [InlineData("an expired sign-in", "update account.sign_in set expires_at = now() - interval '1 second'")]
     [InlineData("a revoked sign-in", "update account.sign_in set revoked_at = now()")]
     [InlineData("a sign-in whose row is gone", "delete from account.sign_in")]
+    // 30 days since last use (#434 B2), and a sign-in with no record of its use has none.
+    [InlineData("a sign-in last used 31 days ago", "update account.sign_in_use set last_seen_at = now() - interval '31 days'")]
+    [InlineData("a sign-in with no record of its use", "delete from account.sign_in_use")]
     [InlineData("a membership that has ended", "update team.membership set ends_at = now() - interval '1 second' where role = 'engineer'")]
     [InlineData("a member removed from the team", "delete from team.membership where role = 'engineer'")]
+    // The person removed and the membership left open: the schema holds removed_at to nothing,
+    // an owner's person included, and the guard refuses the member all the same.
+    [InlineData("a member whose person the team has removed", "update team.person set removed_at = now() where name = 'An engineer'")]
     [InlineData("a suspended team", "update operator.team set status = 'suspended', status_reason = 'unpaid'")]
     [InlineData("a team in a state the guard does not know", "update operator.team set status = 'archived'")]
     [InlineData("a team struck from the registry", "delete from operator.team")]
@@ -102,6 +108,126 @@ public sealed class GuardEntryTests(TestCluster cluster)
             Assert.Equal(0, await People(connection));
             Assert.True(await connection.ScalarAsync<bool>("select guard.team_id() is null", Cancel));
         }
+    }
+
+    /// <summary>One request of the web server's, entered with a token's hash, committed.</summary>
+    private async Task<int> AsWebServer(byte[] hash, string statement)
+    {
+        await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
+        await using var transaction = await connection.BeginTransactionAsync(Cancel);
+        await World.EnterAsync(connection, hash, Cancel);
+        var rows = await connection.RunAsync(statement, Cancel);
+        await transaction.CommitAsync(Cancel);
+        return rows;
+    }
+
+    private async Task Refused(byte[] hash)
+    {
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => World.AsServerAsync(cluster, hash, People, Cancel));
+        Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
+    }
+
+    /// <summary>
+    /// The web server writes a person's removal, which a way in now rests on (#433, ruling 65):
+    /// by it the server can shut a member of its own team out, and let them in again only while
+    /// their membership is live, which is the sign-in service's alone to write. A membership that
+    /// has ended stays refused whatever the person's removal says.
+    /// </summary>
+    [Fact]
+    public async Task TheWebServerCanShutAMemberOutByTheirPersonAndNeverAdmitOne()
+    {
+        var owner = await OneTeam();
+        var (_, user) = await World.AddMemberAsync(cluster, owner, "An engineer", "engineer", Cancel);
+        var engineer = await World.SignInAsync(cluster, owner.Team, user, Cancel);
+        // The owner's request writing the engineer's person, as the web server would.
+        async Task Removed(string at) =>
+            Assert.Equal(1, await AsWebServer(owner.Hash, $"update team.person set removed_at = {at} where name = 'An engineer'"));
+        Assert.Equal(2, await World.AsServerAsync(cluster, engineer, People, Cancel));
+
+        await Removed("now()");
+        await Refused(engineer);
+
+        await Removed("null");
+        Assert.Equal(2, await World.AsServerAsync(cluster, engineer, People, Cancel));
+
+        await World.AsSignInAsync(
+            cluster,
+            connection =>
+                connection.RunAsync(
+                    "update team.membership set ends_at = now() - interval '1 second' where team_id = @team and user_id = @user",
+                    Cancel,
+                    ("team", owner.Team),
+                    ("user", user)
+                ),
+            Cancel
+        );
+        await Refused(engineer);
+        await Removed("now()");
+        await Refused(engineer);
+        await Removed("null");
+        await Refused(engineer);
+    }
+
+    /// <summary>The name of the team a request entered, which the web server has no other way to read.</summary>
+    [Fact]
+    public async Task TheTeamsNameIsTheEnteredTeamsAndNothingWithoutAnEntry()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        static Task<string> Name(NpgsqlConnection connection) =>
+            connection.ScalarAsync<string>("select coalesce(guard.team_name(), '(nothing)')", Cancel);
+
+        Assert.Equal("alpha", await World.AsServerAsync(cluster, a.Hash, Name, Cancel));
+        Assert.Equal("bravo", await World.AsServerAsync(cluster, b.Hash, Name, Cancel));
+        Assert.Equal("(nothing)", await World.AsServerAsync(cluster, null, Name, Cancel));
+    }
+
+    [Fact]
+    public async Task TheTeamsNameIsNothingOnceTheSignInIsRevokedWhileTheRequestRuns()
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+
+        await World.AsServerAsync(
+            cluster,
+            team.Hash,
+            async connection =>
+            {
+                Assert.Equal("alpha", await connection.ScalarAsync<string>("select guard.team_name()", Cancel));
+
+                await look.RunAsync("update account.sign_in set revoked_at = now()", Cancel);
+
+                Assert.True(await connection.ScalarAsync<bool>("select guard.team_name() is null", Cancel));
+                return 0;
+            },
+            Cancel
+        );
+    }
+
+    /// <summary>
+    /// Only the web server's role may ask the name: the sign-in service's role may not use the
+    /// guard's schema at all, and the support reader, which may, is not named by the function.
+    /// </summary>
+    [Fact]
+    public async Task NeitherTheSignInServiceNorTheSupportReaderMayAskTheTeamsName()
+    {
+        await World.DeployAsync(cluster, Cancel, reader: true);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+
+        var signIn = await Assert.ThrowsAsync<PostgresException>(() =>
+            World.AsSignInAsync(cluster, connection => connection.RunAsync("select guard.team_name()", Cancel), Cancel)
+        );
+        await using var readers = cluster.As(TestCluster.Reader, errorDetail: true);
+        await using var reader = await readers.OpenConnectionAsync(Cancel);
+        await World.EnterAsReaderAsync(reader, team.Team, Cancel);
+        var support = await Assert.ThrowsAsync<PostgresException>(() =>
+            World.AsReaderAsync(reader, connection => connection.RunAsync("select guard.team_name()", Cancel), Cancel)
+        );
+
+        Assert.Equal((PostgresErrorCodes.InsufficientPrivilege, "permission denied for schema guard"), (signIn.SqlState, signIn.MessageText));
+        Assert.Equal((PostgresErrorCodes.InsufficientPrivilege, "permission denied for function team_name"), (support.SqlState, support.MessageText));
     }
 
     [Theory]
@@ -342,6 +468,35 @@ public sealed class GuardEntryTests(TestCluster cluster)
 
         await Request(team);
         Assert.Equal(moved, await LastSeen(team));
+    }
+
+    /// <summary>
+    /// A sign-in last used within 30 days is admitted (#434 B2), and its entry moves the last use
+    /// as before: the guard's look at it reads and never writes.
+    /// </summary>
+    [Theory]
+    [InlineData(29)]
+    [InlineData(2)]
+    public async Task ASignInLastUsedWithinThirtyDaysIsAdmittedAndItsLastUseMoves(int days)
+    {
+        var team = await OneTeam();
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync("update account.sign_in_use set last_seen_at = now() - make_interval(days => @days)", Cancel, ("days", days));
+        var old = await LastSeen(team);
+
+        // Rolled back: admitted, and nothing moved.
+        Assert.Equal(1, await World.AsServerAsync(cluster, team.Hash, People, Cancel));
+        Assert.Equal(old, await LastSeen(team));
+
+        await Request(team);
+
+        Assert.True(
+            await look.ScalarAsync<bool>(
+                "select last_seen_at > now() - interval '1 minute' from account.sign_in_use where sign_in_id = @id",
+                Cancel,
+                ("id", team.SignIn)
+            )
+        );
     }
 
     [Fact]

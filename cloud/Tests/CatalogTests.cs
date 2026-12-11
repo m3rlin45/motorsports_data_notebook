@@ -99,10 +99,11 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_name() to team_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.support_enter(team uuid, reason text) to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
-                "The policy script made 26 change(s).",
+                "The policy script made 28 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -569,6 +570,11 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData(
         "grant execute on function guard.support_team_id() to team_role",
         "a right to run a function that is not on the list: guard.support_team_id() to team_role"
+    )]
+    // The web server's alone: the reader names its team in its entry.
+    [InlineData(
+        "grant execute on function guard.team_name() to support_role",
+        "a right to run a function that is not on the list: guard.team_name() to support_role"
     )]
     [InlineData(
         "create policy support_write on team.person for update to support_role using (true)",

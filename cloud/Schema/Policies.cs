@@ -128,8 +128,10 @@ public static class Policies
         // What a way in rests on is the sign-in service's alone to write (#433, ruling 65), in
         // every team: it is what admits a user to a team in the first place.
         new("membership", "signin_p", "all", Roles.SignIn, "true", "true"),
-        // The guard reads a membership to admit a request, before any team is entered.
+        // The guard reads a membership to admit a request, before any team is entered, and its
+        // person, which the team may have removed.
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
+        new("person", "guard_p", "select", Roles.GuardOwner, "true", null),
         // An invitation is the sign-in service's alone to write too, in every team: make-team
         // writes the owner's, and enrolling by one accepts it.
         new("invitation", "signin_p", "all", Roles.SignIn, "true", "true"),
@@ -215,6 +217,7 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.GuardOwner, "update"),
         new(Roles.OperatorSchema, "team", Roles.GuardOwner, "select"),
         new(Roles.TeamSchema, "membership", Roles.GuardOwner, "select"),
+        new(Roles.TeamSchema, "person", Roles.GuardOwner, "select"),
         // The support reader's entry, which the guard writes and reads, with the team's audit
         // entry (#434 B9).
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),
