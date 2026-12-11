@@ -1284,7 +1284,6 @@ def generate_session_report(
             lateral_g_ch = channel_names["lateral_g"]
             inline_g_ch = channel_names.get("inline_g", "")
             has_inline = inline_g_ch and inline_g_ch in log.channels
-            speed_ch = channel_names["gps_speed"]
 
             distances_list: list[np.ndarray] = []
             speeds_list: list[np.ndarray] = []
@@ -1294,7 +1293,8 @@ def generate_session_report(
 
             extract_chs = list(
                 dict.fromkeys(
-                    ["distance_m", speed_ch, lateral_g_ch] + ([inline_g_ch] if has_inline else [])
+                    ["distance_m", "speed_kmh", lateral_g_ch]
+                    + ([inline_g_ch] if has_inline else [])
                 )
             )
 
@@ -1314,7 +1314,7 @@ def generate_session_report(
                     continue
 
                 distances_list.append(dist_arr)
-                speeds_list.append(aligned[speed_ch].column(speed_ch).to_numpy())
+                speeds_list.append(aligned["speed_kmh"].column("speed_kmh").to_numpy())
                 lat_g_list.append(aligned[lateral_g_ch].column(lateral_g_ch).to_numpy())
                 if has_inline and inl_g_list is not None:
                     inl_g_list.append(aligned[inline_g_ch].column(inline_g_ch).to_numpy())
