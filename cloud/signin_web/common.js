@@ -87,32 +87,70 @@ function requestOptions(json) {
   };
 }
 
-// The credential as the browser's toJSON() writes it, made by hand where it has none: a
-// registration's answer or an assertion's.
+// The credential in WebAuthn's JSON form, a registration's answer or an assertion's, as the
+// browser's toJSON() writes it. An object that stands in for the browser's (one a password
+// manager's extension hands back, for one) can have a toJSON() that leaves out members the
+// service needs, so what toJSON() wrote is kept and every member it lacks (each of them, where
+// there is no toJSON()) is written from the credential's own. A member the service needs lacks
+// where it is absent or null; one the service takes absent or null (the attachment, the
+// transports, the user handle) lacks only where it is absent.
 function credentialJson(credential) {
-  if (typeof credential.toJSON === "function") {
-    return credential.toJSON();
-  }
-  const response = credential.response;
-  const json = {
-    id: credential.id,
-    rawId: toBase64Url(credential.rawId),
-    type: credential.type,
-    response: { clientDataJSON: toBase64Url(response.clientDataJSON) },
-    clientExtensionResults: credential.getClientExtensionResults(),
-  };
-  if ("signature" in response) {
-    json.response.authenticatorData = toBase64Url(response.authenticatorData);
-    json.response.signature = toBase64Url(response.signature);
-    json.response.userHandle = response.userHandle === null ? null : toBase64Url(response.userHandle);
-  } else {
-    json.response.attestationObject = toBase64Url(response.attestationObject);
-    if (typeof response.getTransports === "function") {
-      json.response.transports = response.getTransports();
+  // What reading a member gives; undefined where it gives null or nothing, or throws: a stand-in
+  // can lack a method, or carry the browser's own prototype, whose members refuse any object but
+  // the browser's.
+  function readable(read) {
+    try {
+      return read() ?? undefined;
+    } catch {
+      return undefined;
     }
   }
-  if (credential.authenticatorAttachment) {
-    json.authenticatorAttachment = credential.authenticatorAttachment;
+
+  function copied(value) {
+    return value !== null && typeof value === "object" ? { ...value } : {};
+  }
+
+  // Bytes in base64url; undefined for none, which no member of a credential is.
+  function encoded(read) {
+    const text = readable(() => {
+      const bytes = read();
+      return bytes == null ? undefined : toBase64Url(bytes);
+    });
+    return text === "" ? undefined : text;
+  }
+
+  function need(json, name, value) {
+    if (json[name] == null && value !== undefined) {
+      json[name] = value;
+    }
+  }
+
+  function may(json, name, value) {
+    if (!(name in json) && value !== undefined) {
+      json[name] = value;
+    }
+  }
+
+  // A toJSON() that cannot be called (none, or the browser's own, which refuses a stand-in) is as
+  // none: every member is then written from the credential's own.
+  const json = copied(readable(() => credential.toJSON()));
+  const response = copied(json.response);
+  json.response = response;
+  const own = readable(() => credential.response);
+  need(json, "id", readable(() => credential.id));
+  need(json, "rawId", encoded(() => credential.rawId));
+  need(json, "type", readable(() => credential.type));
+  may(json, "authenticatorAttachment", readable(() => credential.authenticatorAttachment));
+  // A browser gives an empty object where no extension answered.
+  need(json, "clientExtensionResults", readable(() => credential.getClientExtensionResults()) ?? {});
+  need(response, "clientDataJSON", encoded(() => own.clientDataJSON));
+  if (response.signature != null || readable(() => "signature" in own)) {
+    need(response, "authenticatorData", encoded(() => own.authenticatorData));
+    need(response, "signature", encoded(() => own.signature));
+    may(response, "userHandle", encoded(() => own.userHandle));
+  } else {
+    need(response, "attestationObject", encoded(() => own.attestationObject));
+    may(response, "transports", readable(() => own.getTransports()));
   }
   return json;
 }
