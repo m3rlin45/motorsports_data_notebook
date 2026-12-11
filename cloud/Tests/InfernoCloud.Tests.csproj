@@ -29,6 +29,12 @@
     <None Include="..\Check\shipped.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The sign-in host's pages and Hosting's configuration, laid out as in cloud/. -->
+  <ItemGroup>
+    <None Include="..\firebase.json" Link="cloud\firebase.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\signin_web\**" Link="cloud\signin_web\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

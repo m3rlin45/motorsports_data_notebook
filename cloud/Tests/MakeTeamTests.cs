@@ -121,9 +121,31 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.Equal("registry 1, anchors 1, people 1, invitations 1, audit rows 1", await Rows());
     }
 
+#if DEBUG
     /// <summary>
-    /// Until mail is built the link can go only to staging's job log: told production, or told
-    /// nothing, the command does nothing at all, and does not open the database.
+    /// A run at a desk (a Debug build's only) writes the link to its own output, for the sign-in
+    /// host on localhost.
+    /// </summary>
+    [Fact]
+    public async Task InALocalRunItWritesTheLinkForTheLocalSignInHost()
+    {
+        await World.DeployAsync(cluster, Cancel);
+
+        var (code, said) = await Run(Deployment.Local, "Alpha Racing", "Ada Owner", Address);
+
+        Assert.Equal(0, code);
+        const string Before = "make-team: TEMPORARY, until mail: the owner's invitation link: http://localhost:8081/invitation#";
+        var line = said.TrimEnd('\n').Split('\n')[1];
+        Assert.StartsWith(Before, line);
+        Assert.NotNull(InvitationLink.FromFragment(line[Before.Length..]));
+        Assert.Equal("registry 1, anchors 1, people 1, invitations 1, audit rows 1", await Rows());
+    }
+#endif
+
+    /// <summary>
+    /// Until mail is built the link can go only to staging's job log (or, in a Debug build, a
+    /// desk's own output): told production, or told nothing, the command does nothing at all, and
+    /// does not open the database.
     /// </summary>
     [Theory]
     [InlineData("production")]

@@ -254,9 +254,35 @@ cloud-check-references:
 cloud-run:
     cd cloud && PORT=8080 dotnet run --project Server/InfernoCloud.Server.csproj
 
-# Run the sign-in service locally: http://localhost:8081/health and /version (its pages are Hosting's, in cloud/signin_web/)
+# Run the sign-in service at a desk (INFERNO_ENVIRONMENT=local, which exists in a Debug build only, as
+# `dotnet run` builds; the image is published in Release): its pages and its API on http://localhost:8081.
+# Its database is the one DATABASE_HOST, DATABASE_PORT, DATABASE_NAME and DATABASE_USER name, or else
+# the tests' throwaway PostgreSQL, started and deployed afresh (empty) and stopped when the service stops.
 cloud-run-signin:
-    cd cloud && PORT=8081 dotnet run --project SignIn/InfernoCloud.SignIn.csproj
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd cloud
+    if [ -z "${DATABASE_HOST:-}" ]; then
+        trap 'Tests/postgres.sh stop' EXIT
+        export INFERNO_TEST_POSTGRES="$(Tests/postgres.sh start)"
+        dotnet run --project Tests -- -class InfernoCloud.Tests.LocalRunTests
+        export DATABASE_HOST=127.0.0.1 DATABASE_NAME=inferno_test DATABASE_USER=signin@example.iam
+        DATABASE_PORT="$(sed -n 's/.*Port=\([0-9]*\).*/\1/p' <<<"$INFERNO_TEST_POSTGRES")"
+        export DATABASE_PORT
+    fi
+    INFERNO_ENVIRONMENT=local INFERNO_SIGNIN_WEB="$PWD/signin_web" PORT=8081 \
+        dotnet run --project SignIn/InfernoCloud.SignIn.csproj
+
+# Make a team in the database of a desk's cloud-run-signin (running in another terminal) and print
+# its owner's invitation link, to open in a browser on this machine.
+cloud-local-make-team TEAM OWNER ADDRESS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd cloud
+    # The defaults are the throwaway server's (cloud/Tests/postgres.sh), as cloud-run-signin deploys it.
+    INFERNO_ENVIRONMENT=local DATABASE_HOST="${DATABASE_HOST:-127.0.0.1}" DATABASE_PORT="${DATABASE_PORT:-54518}" \
+        DATABASE_NAME="${DATABASE_NAME:-inferno_test}" DATABASE_USER="${DATABASE_USER:-signin@example.iam}" \
+        dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}}
 
 # OpenTofu's formatting, validity and plan tests for both environments (reads no state), and the deploy scripts.
 # Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml).

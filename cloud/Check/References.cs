@@ -1,4 +1,5 @@
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
 
@@ -16,6 +17,10 @@ namespace InfernoCloud.Check;
 /// </item>
 /// <item>No assembly of ours calls what loads code by name, which is the way round a reference.</item>
 /// <item>Every shipped assembly is named by the build's own manifest and is on a committed list.</item>
+/// <item>
+/// No assembly of ours holds what a run at a desk has (#434, slice 4), which is compiled into a
+/// Debug build only: the image is published in Release.
+/// </item>
 /// </list>
 /// Which assemblies are ours is read from the build's manifest, never typed in: given two by
 /// name, the review's check missed a third library that held a statement of its own.
@@ -43,6 +48,45 @@ public static class References
         "System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyName",
         "System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyPath",
     ];
+
+    /// <summary>
+    /// The names of what a run at a desk has and the image must not (<c>#if DEBUG</c>): the local
+    /// environment's entry in the table, its database reached with no password, and the pages the
+    /// sign-in service serves itself. A type, method, property or field of ours by one of them.
+    /// </summary>
+    /// <remarks>
+    /// This list and <see cref="DeskStrings"/> are the one place the check learns them: a new name
+    /// or literal that only a desk's run may hold is added here in the commit that adds it.
+    /// </remarks>
+    private static readonly string[] DeskNames =
+    [
+        "Local",
+        "get_Local",
+        "FromLocal",
+        "FromLocalEnvironment",
+        "HostVariable",
+        "PortVariable",
+        "LocalPages",
+        "UseLocalPages",
+    ];
+
+    /// <summary>
+    /// The same, as the text of a literal in our code: the environment's name, the names of its
+    /// variables, and its addresses (the loopback the service listens on, the desk's two origins).
+    /// </summary>
+    private static readonly string[] DeskStrings =
+    [
+        "local",
+        "DATABASE_HOST",
+        "DATABASE_PORT",
+        "INFERNO_SIGNIN_WEB",
+        "localhost",
+        "http://localhost:8080",
+        "http://localhost:8081",
+    ];
+
+    /// <summary>How a finding of <see cref="DeskNames"/> or <see cref="DeskStrings"/> ends.</summary>
+    public const string DeskOnly = "which only a Debug build may hold (a run at a desk)";
 
     /// <summary>Checks one program as published.</summary>
     /// <param name="folder">The folder <c>dotnet publish</c> wrote: its assemblies and its manifest.</param>
@@ -121,9 +165,39 @@ public static class References
                     findings.Add($"{name} calls {called}");
                 }
             }
+
+            findings.AddRange(DeskFindings(name, metadata));
         }
 
         return findings;
+    }
+
+    /// <summary>What of a run at a desk an assembly of ours holds, by name or by literal.</summary>
+    private static IEnumerable<string> DeskFindings(string name, MetadataReader metadata)
+    {
+        var names = metadata
+            .TypeDefinitions.Select(handle => metadata.GetString(metadata.GetTypeDefinition(handle).Name))
+            .Concat(metadata.MethodDefinitions.Select(handle => metadata.GetString(metadata.GetMethodDefinition(handle).Name)))
+            .Concat(metadata.PropertyDefinitions.Select(handle => metadata.GetString(metadata.GetPropertyDefinition(handle).Name)))
+            .Concat(metadata.FieldDefinitions.Select(handle => metadata.GetString(metadata.GetFieldDefinition(handle).Name)));
+        foreach (var held in names.Where(DeskNames.Contains).Distinct().Order(StringComparer.Ordinal))
+        {
+            yield return $"{name} holds the name {held}, {DeskOnly}";
+        }
+
+        var literals = new HashSet<string>(StringComparer.Ordinal);
+        if (metadata.GetHeapSize(HeapIndex.UserString) > 1)
+        {
+            for (var handle = MetadataTokens.UserStringHandle(1); !handle.IsNil; handle = metadata.GetNextHandle(handle))
+            {
+                literals.Add(metadata.GetUserString(handle));
+            }
+        }
+
+        foreach (var held in DeskStrings.Where(literals.Contains))
+        {
+            yield return $"{name} holds the literal \"{held}\", {DeskOnly}";
+        }
     }
 
     /// <summary>

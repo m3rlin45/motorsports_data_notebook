@@ -153,6 +153,9 @@ public sealed class TestCluster
 
     /// <summary>The test database as a service holds it, signed in as <paramref name="login"/>.</summary>
     /// <param name="pool">A service's pool, or a command's.</param>
+    /// <summary>The test server's host and port.</summary>
+    public (string Host, int Port) Server => (superuser.Host!, superuser.Port);
+
     public MainDatabase Service(string login, int pool = ConnectionBudget.ServicePool) =>
         MainDatabase.Open(new DatabaseSettings(superuser.Host!, Database, login, superuser.Port), pool: pool);
 

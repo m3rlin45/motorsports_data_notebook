@@ -49,10 +49,10 @@ internal static class World
     public static byte[] MadeUp() => SHA256.HashData(Guid.NewGuid().ToByteArray());
 
     /// <summary>
-    /// A team with its owner, signed in, as slice 4's flows make one (#434 B2, B9): make-team, by
-    /// the data layer's own method, which production's command calls; then enrolling by the
-    /// owner's invitation and a sign-in by passkey that ends in the web app's session, each a
-    /// transaction of the sign-in service's. So every right those flows rest on is used here, and
+    /// A team with its owner, signed in, as slice 4's flows make one (#434 B2, B9): make-team and
+    /// enrolling by the owner's invitation, by the data layer's own methods, which production's
+    /// command and the sign-in service's routes call; then a sign-in by passkey that ends in the web
+    /// app's session; each a transaction of the sign-in service's. So every right those flows rest on is used here, and
     /// a team table gets one row a team, but the audit outbox, which gets the operator's row for
     /// the team made and the trigger's for the owner's membership.
     /// </summary>
@@ -70,82 +70,47 @@ internal static class World
             );
         }
 
+        // Enrolling, by the data layer's own methods, which the sign-in service's routes call: a
+        // registration ceremony bound to the invitation, used once; the account, its address
+        // verified by the invitation; its first passkey; the membership the invitation names; the
+        // invitation accepted and its address cleared; a security event. The passkey library is
+        // stood in for: the state is the account's id, and the answer is taken as it is.
+        var credential = RandomNumberGenerator.GetBytes(16);
+        InvitationAcceptance.Accepted enrolled;
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            var signIn = new SignInDatabase(database);
+            var key = new InvitationKey(team.Team, invited);
+            var opened = Assert.IsType<InvitationOpening.Opened>(
+                await signIn.OpenInvitationAsync(
+                    key,
+                    DateTimeOffset.UtcNow.AddMinutes(5),
+                    (registrant, _) => Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D"))),
+                    cancel
+                )
+            );
+            enrolled = Assert.IsType<InvitationAcceptance.Accepted>(
+                await signIn.AcceptInvitationAsync(
+                    key,
+                    opened.Ceremony,
+                    (state, _) =>
+                        Task.FromResult<VerifiedPasskey?>(
+                            new VerifiedPasskey(Guid.Parse(state), credential, RandomNumberGenerator.GetBytes(77), 0, true, ["internal", "hybrid"])
+                        ),
+                    cancel
+                )
+            );
+        }
+
         var made = new TeamOf(
             team.Team,
-            Guid.CreateVersion7(),
+            enrolled.Account,
             team.Person,
-            Guid.CreateVersion7(),
+            enrolled.Membership,
             Guid.CreateVersion7(),
             MadeUp(),
             team.Invitation,
-            RandomNumberGenerator.GetBytes(16)
-        );
-        await AsSignInAsync(
-            cluster,
-            async connection =>
-            {
-                // Enrolling: a registration ceremony bound to the invitation, used once; the
-                // account, its address verified by the invitation; its first passkey; the
-                // membership the invitation names; the invitation accepted and its address
-                // cleared; a security event.
-                var ceremony = await connection.ScalarAsync<Guid>(
-                    """
-                    insert into account.webauthn_ceremony (kind, state, team_id, invitation_id, expires_at)
-                    values ('registration', '{}', @team, @invitation, now() + interval '5 minutes') returning id
-                    """,
-                    cancel,
-                    ("team", made.Team),
-                    ("invitation", made.Invitation)
-                );
-                Assert.Equal(
-                    made.Invitation,
-                    await connection.ScalarAsync<Guid>(
-                        """
-                        update account.webauthn_ceremony set used_at = now()
-                        where id = @id and used_at is null and expires_at > now() returning invitation_id
-                        """,
-                        cancel,
-                        ("id", ceremony)
-                    )
-                );
-                const string Pending = """
-                    from team.invitation
-                    where team_id = @team and id = @invitation and token_hash = @hash and accepted_at is null and expires_at > now()
-                    """;
-                (string, object)[] invitation = [("team", made.Team), ("invitation", made.Invitation), ("hash", invited)];
-                await connection.RunAsync(
-                    $"insert into account.user_account (id, email, email_verified_at, name) select @user, email, now(), @name {Pending}",
-                    cancel,
-                    [.. invitation, ("user", made.User), ("name", $"Owner of {name}")]
-                );
-                await connection.RunAsync(
-                    """
-                    insert into account.credential (user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
-                    values (@user, 1, @credential, @key, 0, true, '{internal,hybrid}')
-                    """,
-                    cancel,
-                    ("user", made.User),
-                    ("credential", made.Credential),
-                    ("key", RandomNumberGenerator.GetBytes(77))
-                );
-                await connection.RunAsync(
-                    $"insert into team.membership (team_id, id, person_id, user_id, role) select team_id, @id, person_id, @user, role {Pending}",
-                    cancel,
-                    [.. invitation, ("id", made.Membership), ("user", made.User)]
-                );
-                await connection.RunAsync(
-                    "update team.invitation set accepted_at = now(), email = null where team_id = @team and id = @invitation",
-                    cancel,
-                    invitation[..2]
-                );
-                await connection.RunAsync(
-                    "insert into account.user_security_event (user_id, kind, detail) values (@user, 'enrolled', @name)",
-                    cancel,
-                    ("user", made.User),
-                    ("name", name)
-                );
-            },
-            cancel
+            credential
         );
         await AsSignInAsync(
             cluster,

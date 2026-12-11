@@ -38,6 +38,12 @@ internal sealed class Transaction
     internal Task<TRow> ReadOneAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)
         where TArguments : notnull => connection.QuerySingleAsync<TRow>(Command(statement.Text, arguments));
 
+    /// <summary>Runs a statement that answers one row or none.</summary>
+    /// <returns>The row, or null when it answered none.</returns>
+    internal async Task<TRow?> ReadOptionalAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)
+        where TArguments : notnull
+        where TRow : class => await connection.QuerySingleOrDefaultAsync<TRow>(Command(statement.Text, arguments));
+
     /// <summary>Runs a statement and reads every row it answers.</summary>
     internal async Task<IReadOnlyList<TRow>> ReadAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)
         where TArguments : notnull => [.. await connection.QueryAsync<TRow>(Command(statement.Text, arguments))];

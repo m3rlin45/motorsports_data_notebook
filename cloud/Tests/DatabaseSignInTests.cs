@@ -58,6 +58,48 @@ public sealed class DatabaseSettingsTests
 
         Assert.Contains(missing, failure.Message);
     }
+
+#if DEBUG
+    private static readonly (string, string)[] Desk =
+    [
+        ("DATABASE_HOST", "127.0.0.1"),
+        ("DATABASE_PORT", "54518"),
+        ("DATABASE_NAME", "inferno_test"),
+        ("DATABASE_USER", "signin@example.iam"),
+    ];
+
+    /// <summary>
+    /// A run at a desk (a Debug build's only) names its database by host and port; a deployed
+    /// revision's reading never looks at them, and the desk's never at the instance.
+    /// </summary>
+    [Fact]
+    public void ADesksDatabaseIsNamedByHostAndPortAndReadOnlyByADesksRun()
+    {
+        Assert.Equal(new DatabaseSettings("127.0.0.1", "inferno_test", "signin@example.iam", 54518), DatabaseSettings.FromLocal(Variables(Desk)));
+        Assert.Null(DatabaseSettings.From(Variables(Desk)));
+        Assert.Null(
+            DatabaseSettings.FromLocal(
+                Variables(("DATABASE_INSTANCE", "example:asia-northeast1:main"), ("DATABASE_NAME", "inferno"), ("DATABASE_USER", "signin@example.iam"))
+            )
+        );
+        Assert.Equal(5432, DatabaseSettings.FromLocal(Variables([.. Desk.Where(variable => variable.Item1 != "DATABASE_PORT")]))!.Port);
+    }
+
+    [Theory]
+    [InlineData("DATABASE_NAME", null)]
+    [InlineData("DATABASE_USER", null)]
+    [InlineData("DATABASE_PORT", "fifty")]
+    [InlineData("DATABASE_PORT", "0")]
+    [InlineData("DATABASE_PORT", "65536")]
+    public void HalfADesksConfigurationIsAMistake(string variable, string? value)
+    {
+        (string, string)[] set = [.. Desk.Where(given => given.Item1 != variable), .. value is null ? [] : new[] { (variable, value) }];
+
+        var failure = Assert.Throws<InvalidOperationException>(() => DatabaseSettings.FromLocal(Variables(set)));
+
+        Assert.Contains(variable, failure.Message);
+    }
+#endif
 }
 
 /// <summary>

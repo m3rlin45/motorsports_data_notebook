@@ -42,7 +42,8 @@ public sealed class ReferenceCheckTests
     [Fact]
     public void TheDataLayerAndTheServicesAreNotRefusedForWhatTheyReferTo()
     {
-        var findings = References.Check(Folder, Listed, Manifest);
+        // What a run at a desk has is another clause, and the tests' builds are Debug ones (below).
+        var findings = References.Check(Folder, Listed, Manifest).Where(finding => !finding.EndsWith(References.DeskOnly, StringComparison.Ordinal));
 
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Data ", StringComparison.Ordinal));
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Schema ", StringComparison.Ordinal));
@@ -51,6 +52,56 @@ public sealed class ReferenceCheckTests
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.SignIn ", StringComparison.Ordinal));
         Assert.DoesNotContain(findings, finding => finding.StartsWith("Npgsql ", StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// What the check finds of a run at a desk in the programs beside the tests, without the
+    /// suffix every such finding ends with. The check's own lists and the tests' own text hold the
+    /// names too; neither is shipped.
+    /// </summary>
+    private static IEnumerable<string> DeskFindingsOfThePrograms()
+    {
+        string[] programs = ["InfernoCloud.Data ", "InfernoCloud.Service ", "InfernoCloud.SignIn ", "InfernoCloud.Server ", "InfernoCloud.Schema "];
+        return References
+            .Check(Folder, Listed, Manifest)
+            .Where(finding => finding.EndsWith(References.DeskOnly, StringComparison.Ordinal))
+            .Where(finding => programs.Any(program => finding.StartsWith(program, StringComparison.Ordinal)))
+            .Select(finding => finding[..^(References.DeskOnly.Length + 2)])
+            .Order(StringComparer.Ordinal);
+    }
+
+#if DEBUG
+    /// <summary>
+    /// The programs beside the tests are Debug builds, which hold what a run at a desk has: each
+    /// piece of it is found, by name and by literal. The image's programs, published in Release,
+    /// hold none (the Dockerfile and <c>just cloud-check-references</c> run the check on them).
+    /// </summary>
+    [Fact]
+    public void WhatARunAtADeskHasIsRefused() =>
+        Assert.Equal(
+            [
+                "InfernoCloud.Data holds the literal \"DATABASE_HOST\"",
+                "InfernoCloud.Data holds the literal \"DATABASE_PORT\"",
+                "InfernoCloud.Data holds the name FromLocal",
+                "InfernoCloud.Data holds the name FromLocalEnvironment",
+                "InfernoCloud.Data holds the name HostVariable",
+                "InfernoCloud.Data holds the name PortVariable",
+                "InfernoCloud.Service holds the literal \"http://localhost:8080\"",
+                "InfernoCloud.Service holds the literal \"http://localhost:8081\"",
+                "InfernoCloud.Service holds the literal \"local\"",
+                "InfernoCloud.Service holds the literal \"localhost\"",
+                "InfernoCloud.Service holds the name Local",
+                "InfernoCloud.Service holds the name get_Local",
+                "InfernoCloud.SignIn holds the literal \"INFERNO_SIGNIN_WEB\"",
+                "InfernoCloud.SignIn holds the name LocalPages",
+                "InfernoCloud.SignIn holds the name UseLocalPages",
+            ],
+            DeskFindingsOfThePrograms()
+        );
+#else
+    /// <summary>Built in Release, the programs beside the tests hold nothing of a run at a desk.</summary>
+    [Fact]
+    public void AReleaseBuildHoldsNothingOfARunAtADesk() => Assert.Empty(DeskFindingsOfThePrograms());
+#endif
 
     [Fact]
     public void AFolderWithSeveralManifestsIsNotAPublishedProgram()

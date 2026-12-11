@@ -1,0 +1,763 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using InfernoCloud.Data;
+using InfernoCloud.Service;
+using InfernoCloud.SignIn;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>
+/// The rules of every route of the sign-in host's API (#434 B2; slice 4): where it exists, who may
+/// write, what it reads, and what every answer carries.
+/// </summary>
+[Collection(DatabaseCollection.Name)]
+public sealed class SignInApiTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private const string Forbidden = """{"error":"forbidden"}""";
+
+    private async Task<InvitationLink> TeamAsync()
+    {
+        var token = InvitationLink.NewToken();
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var made = Assert.IsType<TeamMaking.Made>(
+            await new SignInDatabase(database).MakeTeamAsync(
+                new NewTeam("Alpha Racing", "Ada Owner", "ada@example.com", InvitationLink.HashOf(token), DateTimeOffset.UtcNow.AddDays(7)),
+                Cancel
+            )
+        );
+        return new InvitationLink(made.Team, token);
+    }
+
+    private async Task<long> Ceremonies()
+    {
+        await using var look = cluster.AsSuperuser();
+        return await look.ScalarAsync<long>("select count(*) from account.webauthn_ceremony", Cancel);
+    }
+
+    private static string?[] Routes<TService>(WebApplicationFactory<TService> factory)
+        where TService : class =>
+        [
+            .. factory
+                .Services.GetRequiredService<EndpointDataSource>()
+                .Endpoints.OfType<RouteEndpoint>()
+                .Select(endpoint => endpoint.RoutePattern.RawText)
+                .Order(StringComparer.Ordinal),
+        ];
+
+    /// <summary>
+    /// The API exists only where the service was told both its environment and its database:
+    /// told neither, one, or the other, its routes are exactly the pipeline's two.
+    /// </summary>
+    [Fact]
+    public async Task TheRoutesExistOnlyWithBothTheEnvironmentAndTheDatabase()
+    {
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+
+        string?[] Told(Deployment? deployment, MainDatabase? given)
+        {
+            using var factory = new WebApplicationFactory<SignInService>().WithWebHostBuilder(host =>
+                host.ConfigureTestServices(services =>
+                {
+                    if (deployment is not null)
+                    {
+                        services.AddSingleton(deployment);
+                    }
+
+                    if (given is not null)
+                    {
+                        services.AddSingleton(given);
+                    }
+                })
+            );
+            return Routes(factory);
+        }
+
+        Assert.Equal(["/health", "/version"], Told(null, null));
+        Assert.Equal(["/health", "/version"], Told(Deployment.Staging, null));
+        Assert.Equal(["/health", "/version"], Told(null, database));
+        Assert.Equal([SignInApi.AcceptPath, SignInApi.OpenPath, "/health", "/version"], Told(Deployment.Staging, database));
+    }
+
+    public static readonly TheoryData<string, string?> NotTheSignInHost = new()
+    {
+        { "no Origin", null },
+        { "the service's own run.app address", "https://signin-abc123-an.a.run.app" },
+        { "the web app's origin", "https://staging.inferno.racing" },
+        { "production's sign-in host", "https://auth.inferno.racing" },
+        { "the host over plain http", "http://auth.staging.inferno.racing" },
+        { "the host with a path", "https://auth.staging.inferno.racing/" },
+        { "the host with its port", "https://auth.staging.inferno.racing:443" },
+        { "the host in capitals", "https://AUTH.staging.inferno.racing" },
+        { "an opaque origin", "null" },
+        { "a site of another", "https://evil.example" },
+    };
+
+    /// <summary>
+    /// A write from anywhere but the sign-in host's own pages is forbidden, on every route, before
+    /// its body is read: the body here is a good one, and nothing is made.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotTheSignInHost))]
+    public async Task AWriteFromAnywhereButTheSignInHostIsForbidden(string what, string? origin)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+
+        foreach (var path in new[] { SignInApi.OpenPath, SignInApi.AcceptPath })
+        {
+            var answer = await site.PostAsync(path, SignInSite.OpenBody(link), origin: origin);
+            Assert.Equal((HttpStatusCode.Forbidden, Forbidden, true, false), (answer.Status, answer.Body, answer.NoStore, answer.SetsCookie));
+        }
+
+        Assert.Equal(0L, await Ceremonies());
+        Assert.Equal(HttpStatusCode.OK, (await site.OpenAsync(link)).Status);
+        _ = what;
+    }
+
+    public static readonly TheoryData<string, Action<HttpRequestMessage>> Undressed = new()
+    {
+        { "two Origin headers", request => request.Headers.TryAddWithoutValidation("Origin", SignInSite.Origin) },
+        { "the header twice", request => request.Headers.TryAddWithoutValidation(SignInApi.WriteHeader, SignInApi.WriteHeaderValue) },
+    };
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("true")]
+    [InlineData("1, 1")]
+    public async Task AWriteWithoutItsHeaderIsForbidden(string? header)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+
+        var answer = await site.PostAsync(SignInApi.OpenPath, SignInSite.OpenBody(link), header: header);
+
+        Assert.Equal((HttpStatusCode.Forbidden, Forbidden, true), (answer.Status, answer.Body, answer.NoStore));
+        Assert.Equal(0L, await Ceremonies());
+    }
+
+    [Theory]
+    [MemberData(nameof(Undressed))]
+    public async Task AWriteThatSaysItTwiceIsForbidden(string what, Action<HttpRequestMessage> dress)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+
+        var answer = await site.PostAsync(SignInApi.OpenPath, SignInSite.OpenBody(link), dress: dress);
+
+        Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (answer.Status, answer.Body));
+        Assert.Equal(0L, await Ceremonies());
+        _ = what;
+    }
+
+    /// <summary>
+    /// The header holds only because a page of another origin cannot send it without the browser
+    /// asking first, and the service answers no such question: no answer carries an
+    /// <c>Access-Control-*</c> header (every answer read through <see cref="SignInSite.PostAsync"/>
+    /// is held to it too). A preflight reaches no route (the routes take a POST only) and is the
+    /// framework's 405, whatever the letter case of its path; a path under the API's prefix that
+    /// names no route is its 404; the pipeline's two routes answer as they do for anyone.
+    /// </summary>
+    [Theory]
+    [InlineData("OPTIONS", SignInApi.OpenPath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", SignInApi.AcceptPath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", "/API/Invitation/Open", HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", "/api/nothing", HttpStatusCode.NotFound)]
+    [InlineData("GET", SignInApi.OpenPath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("POST", "/api/nothing", HttpStatusCode.NotFound)]
+    [InlineData("POST", "/API/Nothing", HttpStatusCode.NotFound)]
+    [InlineData("GET", "/health", HttpStatusCode.OK)]
+    [InlineData("GET", "/version", HttpStatusCode.OK)]
+    public async Task NoAnswerAllowsAnotherOriginAWrite(string method, string path, HttpStatusCode status)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        request.Headers.TryAddWithoutValidation("Origin", "https://staging.inferno.racing");
+        request.Headers.TryAddWithoutValidation("Access-Control-Request-Method", "POST");
+        request.Headers.TryAddWithoutValidation("Access-Control-Request-Headers", "content-type,x-inferno");
+
+        using var response = await site.Client.SendAsync(request, Cancel);
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.DoesNotContain(
+            response.Headers.Concat(response.Content.Headers),
+            header => header.Key.StartsWith("Access-Control-", StringComparison.OrdinalIgnoreCase)
+        );
+        Assert.Equal(0L, await Ceremonies());
+    }
+
+    /// <summary>
+    /// The check is the route's: every route of the service but the pipeline's two carries the
+    /// mark the check reads, and every route that carries it refuses a write with no Origin and no
+    /// header. A route mapped outside the API's group fails here.
+    /// </summary>
+    [Fact]
+    public async Task EveryRouteButThePipelinesTwoIsChecked()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+
+        var routes = site.Routes.ToList();
+        Assert.Equal(
+            ["/health", "/version"],
+            routes
+                .Where(route => route.Metadata.GetMetadata<SignInApi.WriteChecked>() is null)
+                .Select(route => route.RoutePattern.RawText)
+                .Order(StringComparer.Ordinal)
+        );
+
+        var marked = routes.Where(route => route.Metadata.GetMetadata<SignInApi.WriteChecked>() is not null).ToList();
+        Assert.NotEmpty(marked);
+        foreach (var route in marked)
+        {
+            var methods = Assert.IsType<HttpMethodMetadata>(route.Metadata.GetMetadata<IHttpMethodMetadata>(), exactMatch: false).HttpMethods;
+            Assert.Equal(["POST"], methods);
+            var answer = await site.PostAsync(route.RoutePattern.RawText!, SignInSite.OpenBody(link), origin: null, header: null);
+            Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (answer.Status, answer.Body));
+        }
+
+        Assert.Equal(0L, await Ceremonies());
+    }
+
+    /// <summary>
+    /// Routing matches a path whatever its letter case, so the check must hold on every spelling
+    /// that reaches a route: with no Origin and no header, never the route's handler.
+    /// </summary>
+    [Theory]
+    [InlineData("/API/invitation/open")]
+    [InlineData("/Api/Invitation/Open")]
+    [InlineData("/api/INVITATION/open")]
+    [InlineData("/API/invitation/accept")]
+    public async Task AWriteIsCheckedWhateverThePathsLetterCase(string path)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+
+        var answer = await site.PostAsync(path, SignInSite.OpenBody(link), origin: null, header: null);
+
+        Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (answer.Status, answer.Body));
+        Assert.Equal(0L, await Ceremonies());
+    }
+
+    /// <summary>
+    /// The write's check comes before anything reads the body: a good body sent from anywhere but
+    /// the sign-in host's own page is not read at all, on either route and whatever the letter case
+    /// of the path, and a forbidden request that is also malformed is forbidden, not refused. The
+    /// same body sent as the page sends it is read.
+    /// </summary>
+    [Fact]
+    public async Task TheWritesCheckComesBeforeTheBody()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        var reads = new BodyReads();
+        await using var site = new SignInSite(cluster, more: services => services.AddSingleton<IStartupFilter>(reads));
+        var body = SignInSite.OpenBody(link);
+
+        foreach (var path in new[] { SignInApi.OpenPath, SignInApi.AcceptPath, "/API/Invitation/Open" })
+        {
+            var answers = (
+                (await site.PostAsync(path, body, origin: "https://evil.example")).Status,
+                (await site.PostAsync(path, body, origin: null)).Status,
+                (await site.PostAsync(path, body, header: null)).Status
+            );
+            Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden), answers);
+        }
+
+        var malformed = await site.PostAsync(SignInApi.OpenPath, "{not json", origin: "https://evil.example", contentType: "text/plain");
+        Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (malformed.Status, malformed.Body));
+        Assert.Equal((0, 0L), (reads.Calls, reads.Bytes));
+
+        Assert.Equal(HttpStatusCode.OK, (await site.OpenAsync(link)).Status);
+        Assert.Equal(Encoding.UTF8.GetByteCount(body), reads.Bytes);
+    }
+
+    /// <summary>
+    /// Every read of a request's body, counted ahead of the whole pipeline: the body every
+    /// middleware and route is handed (and the reader made over it) is this one.
+    /// </summary>
+    private sealed class BodyReads : IStartupFilter
+    {
+        private int calls;
+        private long bytes;
+
+        public int Calls => Volatile.Read(ref calls);
+
+        public long Bytes => Interlocked.Read(ref bytes);
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+            app =>
+            {
+                app.Use(
+                    async (context, rest) =>
+                    {
+                        context.Request.Body = new Counted(context.Request.Body, this);
+                        await rest(context);
+                    }
+                );
+                next(app);
+            };
+
+        private sealed class Counted(Stream inner, BodyReads reads) : Stream
+        {
+            public override bool CanRead => true;
+
+            public override bool CanSeek => false;
+
+            public override bool CanWrite => false;
+
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
+
+            public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                Count(await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken));
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+                Count(await inner.ReadAsync(buffer, cancellationToken));
+
+            public override void Flush() { }
+
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+            public override void SetLength(long value) => throw new NotSupportedException();
+
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            private int Count(int read)
+            {
+                Interlocked.Increment(ref reads.calls);
+                Interlocked.Add(ref reads.bytes, read);
+                return read;
+            }
+        }
+    }
+
+    public static readonly TheoryData<string, string> NotARequest = new()
+    {
+        { "nothing", "" },
+        { "malformed", "{\"team\":" },
+        { "an array", "[]" },
+        { "null", "null" },
+        { "a property more", "{\"team\":\"{team}\",\"token\":\"{token}\",\"more\":1}" },
+        { "a property missing", "{\"team\":\"{team}\"}" },
+        { "a property null", "{\"team\":\"{team}\",\"token\":null}" },
+        { "a property twice", "{\"team\":\"{team}\",\"token\":\"{token}\",\"token\":\"{token}\"}" },
+        { "a property of another case", "{\"Team\":\"{team}\",\"token\":\"{token}\"}" },
+        { "a number for a text", "{\"team\":5,\"token\":\"{token}\"}" },
+        { "a team that is no id", "{\"team\":\"alpha\",\"token\":\"{token}\"}" },
+        { "a team in another form", "{\"team\":\"{teamN}\",\"token\":\"{token}\"}" },
+        { "a token too short", "{\"team\":\"{team}\",\"token\":\"{short}\"}" },
+        { "a token padded", "{\"team\":\"{team}\",\"token\":\"{token}=\"}" },
+        { "a token in base64", "{\"team\":\"{team}\",\"token\":\"{base64}\"}" },
+    };
+
+    /// <summary>Anything but exactly the route's JSON is the one plain refusal, and makes nothing.</summary>
+    [Theory]
+    [MemberData(nameof(NotARequest))]
+    public async Task AnythingButTheRoutesJsonIsRefused(string what, string body)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+        var token = System.Buffers.Text.Base64Url.EncodeToString(link.Token);
+        var filled = body.Replace("{team}", link.Team.ToString("D"))
+            .Replace("{teamN}", link.Team.ToString("N"))
+            .Replace("{token}", token)
+            .Replace("{short}", token[..42])
+            .Replace("{base64}", Convert.ToBase64String(link.Token));
+
+        var answer = await site.PostAsync(SignInApi.OpenPath, filled);
+
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody, true), (answer.Status, answer.Body, answer.NoStore));
+        Assert.Equal(0L, await Ceremonies());
+        _ = what;
+    }
+
+    public static readonly TheoryData<string, Func<JsonObject, JsonObject>> NotAnAnswer = new()
+    {
+        { "a credential that is text", body => Set(body, "credential", JsonValue.Create("{}")) },
+        { "a credential that is null", body => Set(body, "credential", null) },
+        { "a credential that is a list", body => Set(body, "credential", new JsonArray()) },
+        { "a ceremony that is no id", body => Set(body, "ceremony", JsonValue.Create("ceremony")) },
+        { "a ceremony missing", body => Remove(body, "ceremony") },
+        { "a property more", body => Set(body, "more", JsonValue.Create(1)) },
+    };
+
+    [Theory]
+    [MemberData(nameof(NotAnAnswer))]
+    public async Task AnAnswerThatIsNotTheRoutesJsonIsRefusedAndLeavesTheCeremony(string what, Func<JsonObject, JsonObject> spoil)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+        var opened = await site.OpenAsync(link);
+        var good = JsonNode.Parse(SignInSite.AcceptBody(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin)))!.AsObject();
+
+        var answer = await site.PostAsync(SignInApi.AcceptPath, spoil(good).ToJsonString());
+
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(0L, await look.ScalarAsync<long>("select count(*) from account.user_account", Cancel));
+        // Refused before the database was asked: the ceremony is not used.
+        Assert.False(await look.ScalarAsync<bool>("select used_at is not null from account.webauthn_ceremony", Cancel), what);
+    }
+
+    private static JsonObject Set(JsonObject body, string name, JsonNode? value)
+    {
+        body[name] = value;
+        return body;
+    }
+
+    private static JsonObject Remove(JsonObject body, string name)
+    {
+        body.Remove(name);
+        return body;
+    }
+
+    [Theory]
+    [InlineData("text/plain")]
+    [InlineData("application/x-www-form-urlencoded")]
+    [InlineData("multipart/form-data; boundary=x")]
+    [InlineData("application/jsonx")]
+    public async Task ABodyThatIsNotJsonIsRefused(string contentType)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+
+        var answer = await site.PostAsync(SignInApi.OpenPath, SignInSite.OpenBody(link), contentType: contentType);
+
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
+        Assert.Equal(0L, await Ceremonies());
+    }
+
+    [Fact]
+    public async Task JsonWithItsCharacterSetIsTaken()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+
+        var answer = await site.PostAsync(SignInApi.OpenPath, SignInSite.OpenBody(link), contentType: "application/json; charset=utf-8");
+
+        Assert.Equal(HttpStatusCode.OK, answer.Status);
+    }
+
+    /// <summary>
+    /// The body is read up to its cap and no further, whether its length is given or not: a good
+    /// body padded to the cap is taken, one byte more is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABodyOverTheCapIsRefused(bool sized)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+        var body = SignInSite.OpenBody(link);
+        var atTheCap = body + new string(' ', SignInApi.MaxBodyBytes - body.Length);
+
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.OpenPath, atTheCap, sized: sized)).Status);
+        var over = await site.PostAsync(SignInApi.OpenPath, atTheCap + " ", sized: sized);
+
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (over.Status, over.Body));
+        Assert.Equal(1L, await Ceremonies());
+    }
+
+    /// <summary>
+    /// The sign-in host uses no cookie (#433, ruling 67): a browser's cookies, the web app's
+    /// <c>__session</c> among them, change no answer, and no answer sets one.
+    /// </summary>
+    [Fact]
+    public async Task CookiesChangeNothingAndNoneIsSet()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+        const string Cookies = "__session=SENTINEL-SESSION; theme=dark; __Host-x=1";
+
+        var opened = await site.OpenAsync(link, cookie: Cookies);
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), cookie: Cookies);
+        var refused = await site.OpenAsync(link, cookie: Cookies);
+        var forbidden = await site.PostAsync(SignInApi.OpenPath, SignInSite.OpenBody(link), origin: null, cookie: Cookies);
+
+        Assert.Equal(
+            [(HttpStatusCode.OK, false, true), (HttpStatusCode.OK, false, true), (HttpStatusCode.BadRequest, false, true), (HttpStatusCode.Forbidden, false, true)],
+            new[] { opened, accepted, refused, forbidden }.Select(answer => (answer.Status, answer.SetsCookie, answer.NoStore))
+        );
+        Assert.Equal("""{"enrolled":true}""", accepted.Body);
+        Assert.Equal((Answer.RefusedBody, Forbidden), (refused.Body, forbidden.Body));
+    }
+
+    /// <summary>A database that cannot be reached is said as such, and not as a refusal.</summary>
+    [Fact]
+    public async Task ADatabaseThatCannotBeReachedIsUnavailable()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        var nowhere = MainDatabase.Open(new DatabaseSettings("127.0.0.1", TestCluster.Database, TestCluster.Logins.SignIn, 1));
+        await using var site = new SignInSite(cluster, database: nowhere);
+
+        var answer = await site.OpenAsync(link);
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, """{"error":"unavailable"}""", true), (answer.Status, answer.Body, answer.NoStore));
+    }
+}
+
+/// <summary>
+/// The sign-in host's pages (#434 B2; slice 4): what Hosting serves, and what a run at a desk
+/// serves in its place.
+/// </summary>
+public sealed class SignInPagesTests
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    /// <summary>The pages and Hosting's configuration, as the test project copies them beside it.</summary>
+    private static readonly string Cloud = Path.Combine(AppContext.BaseDirectory, "cloud");
+
+    private static readonly string Pages = Path.Combine(Cloud, "signin_web");
+
+    private const string Policy =
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+    private static JsonElement Site(string target) =>
+        JsonDocument
+            .Parse(File.ReadAllText(Path.Combine(Cloud, "firebase.json")))
+            .RootElement.GetProperty("hosting")
+            .EnumerateArray()
+            .Single(entry => entry.GetProperty("target").GetString() == target)
+            .Clone();
+
+    /// <summary>The link make-team writes is the address of the invitation's page.</summary>
+    [Fact]
+    public void TheLinksPathIsTheInvitationsPage()
+    {
+        Assert.True(File.Exists(Path.Combine(Pages, InvitationLink.Path.TrimStart('/') + ".html")));
+        Assert.True(Site("signin").GetProperty("cleanUrls").GetBoolean());
+    }
+
+    /// <summary>
+    /// The sign-in site's headers, for every path: its policy, and that a browser keeps no page,
+    /// script or stylesheet (Hosting's default lets it keep a file for an hour, so a page could run
+    /// a script older than itself). The main site is given none, so nothing there is weakened or
+    /// changed.
+    /// </summary>
+    [Fact]
+    public void HostingGivesTheSignInSiteItsHeadersAndTheMainSiteNone()
+    {
+        var rule = Assert.Single(Site("signin").GetProperty("headers").EnumerateArray());
+        Assert.Equal("**", rule.GetProperty("source").GetString());
+        var headers = rule.GetProperty("headers")
+            .EnumerateArray()
+            .Select(header => (header.GetProperty("key").GetString(), header.GetProperty("value").GetString()))
+            .ToList();
+        Assert.Equal(
+            [("Content-Security-Policy", Policy), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")],
+            headers
+        );
+
+        // Hosting matches a rule's source against the request's path before any rewrite, so this
+        // rule can land on the service's answers too (the API's, /health, /version), which are
+        // no-store: no other value is safe here, whichever of the two headers a browser is given.
+        Assert.Equal("no-store", Assert.Single(headers, header => header.Item1 == "Cache-Control").Item2);
+        Assert.False(Site("server").TryGetProperty("headers", out _));
+        Assert.False(Site("server").TryGetProperty("cleanUrls", out _));
+    }
+
+    /// <summary>
+    /// Under the policy a page loads nothing from another host and runs nothing written into it:
+    /// every script and stylesheet is a file of the site, and no page holds a script, a style or a
+    /// handler of its own.
+    /// </summary>
+    [Fact]
+    public void NoPageLoadsFromElsewhereOrHoldsItsOwnScriptOrStyle()
+    {
+        var pages = Directory.GetFiles(Pages, "*.html");
+        Assert.Equal(["index.html", "invitation.html"], pages.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        foreach (var page in pages)
+        {
+            var html = File.ReadAllText(page);
+            Assert.DoesNotMatch("<style", html);
+            Assert.DoesNotMatch(@"\sstyle=", html);
+            Assert.DoesNotMatch(@"\son[a-z]+=", html);
+            Assert.DoesNotMatch(@"<script(?![^>]*\bsrc=)", html);
+            foreach (Match reference in Regex.Matches(html, "(?:src|href)=\"([^\"]*)\""))
+            {
+                var address = reference.Groups[1].Value;
+                Assert.True(address.StartsWith('/') && !address.StartsWith("//", StringComparison.Ordinal), $"{page}: {address}");
+                var file = address == "/" ? "index.html" : address[1..];
+                Assert.True(File.Exists(Path.Combine(Pages, file)), $"{page}: {address} is not a file of the site");
+            }
+        }
+    }
+
+    /// <summary>The team's words go into the page as text, never as markup.</summary>
+    [Fact]
+    public void TheScriptPutsTextInAsText()
+    {
+        var script = File.ReadAllText(Path.Combine(Pages, "invitation.js"));
+
+        Assert.DoesNotMatch(@"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", script);
+    }
+
+#if DEBUG
+    // A run at a desk serves the pages itself: a Debug build only, like everything local.
+    private static WebApplicationFactory<SignInService> Desk(Deployment deployment) =>
+        new WebApplicationFactory<SignInService>().WithWebHostBuilder(host =>
+        {
+            host.UseSetting(LocalPages.Variable, Pages);
+            host.ConfigureTestServices(services => services.AddSingleton(deployment));
+        });
+
+    /// <summary>
+    /// A run at a desk serves the pages itself, at their addresses without ".html", with the
+    /// headers Hosting gives them (read from firebase.json).
+    /// </summary>
+    [Theory]
+    [InlineData("/", "index.html", "text/html")]
+    [InlineData("/invitation", "invitation.html", "text/html")]
+    [InlineData("/invitation.js", "invitation.js", "text/javascript")]
+    [InlineData("/style.css", "style.css", "text/css")]
+    public async Task InALocalRunThePagesAreServedWithHostingsHeaders(string path, string file, string type)
+    {
+        await using var factory = Desk(Deployment.Local);
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(path, Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(type, response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(await File.ReadAllTextAsync(Path.Combine(Pages, file), Cancel), await response.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(
+            (Policy, "no-referrer", "nosniff", "no-store"),
+            (
+                string.Join(",", response.Headers.GetValues("Content-Security-Policy")),
+                string.Join(",", response.Headers.GetValues("Referrer-Policy")),
+                string.Join(",", response.Headers.GetValues("X-Content-Type-Options")),
+                string.Join(",", response.Headers.GetValues("Cache-Control"))
+            )
+        );
+    }
+
+    /// <summary>
+    /// A run at a desk reads only the shape of Hosting's entry it can give the pages as Hosting
+    /// does: headers for a path other than every path stop the service at start, rather than be
+    /// left out.
+    /// </summary>
+    [Fact]
+    public void InALocalRunHeadersForAnotherPathStopTheServiceAtStart()
+    {
+        var cloud = Directory.CreateTempSubdirectory("local-pages").FullName;
+        try
+        {
+            var pages = Directory.CreateDirectory(Path.Combine(cloud, "signin_web")).FullName;
+            File.Copy(Path.Combine(Pages, "index.html"), Path.Combine(pages, "index.html"));
+            var site = JsonNode.Parse(Site("signin").GetRawText())!.AsObject();
+            site["headers"]!.AsArray().Add(
+                new JsonObject
+                {
+                    ["source"] = "/invitation",
+                    ["headers"] = new JsonArray(new JsonObject { ["key"] = "X-Frame-Options", ["value"] = "DENY" }),
+                }
+            );
+            File.WriteAllText(Path.Combine(cloud, "firebase.json"), new JsonObject { ["hosting"] = new JsonArray(site) }.ToJsonString());
+
+            using var factory = new WebApplicationFactory<SignInService>().WithWebHostBuilder(host =>
+            {
+                host.UseSetting(LocalPages.Variable, pages);
+                host.ConfigureTestServices(services => services.AddSingleton(Deployment.Local));
+            });
+
+            var stopped = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+            Assert.EndsWith("the signin_web site has headers for a path other than \"**\", which a local run does not read.", stopped.Message);
+        }
+        finally
+        {
+            Directory.Delete(cloud, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task InALocalRunAnythingElseIsNotAPage()
+    {
+        await using var factory = Desk(Deployment.Local);
+        using var client = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/nothing", Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/../firebase.json", Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/%2e%2e/firebase.json", Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health", Cancel)).StatusCode);
+    }
+
+    /// <summary>Anywhere but a desk, the service serves no page, even when told where they are.</summary>
+    [Fact]
+    public async Task InStagingNoPageIsServed()
+    {
+        await using var factory = Desk(Deployment.Staging);
+        using var client = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/invitation", Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/", Cancel)).StatusCode);
+    }
+#endif
+}
+
+#if DEBUG
+/// <summary>
+/// A run at a desk (<c>just cloud-run-signin</c>): its database is the tests' throwaway server,
+/// deployed by this test, which the recipe runs alone before it starts the service.
+/// </summary>
+[Collection(DatabaseCollection.Name)]
+public sealed class LocalRunTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    /// <summary>
+    /// The database deployed as a run leaves it, and reached as the recipe names it: by host and
+    /// port, as the sign-in service's login, with no password.
+    /// </summary>
+    [Fact]
+    public async Task TheDesksDatabaseIsDeployedAndReachedAsTheSignInServicesLogin()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var (host, port) = cluster.Server;
+        var variables = new Dictionary<string, string>
+        {
+            [DatabaseSettings.HostVariable] = host,
+            [DatabaseSettings.PortVariable] = port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            [DatabaseSettings.NameVariable] = TestCluster.Database,
+            [DatabaseSettings.UserVariable] = TestCluster.Logins.SignIn,
+        };
+
+        await using var database = MainDatabase.Open(DatabaseSettings.FromLocal(variables.GetValueOrDefault)!);
+
+        Assert.Null(await database.SignInAsync(Cancel));
+    }
+}
+#endif
