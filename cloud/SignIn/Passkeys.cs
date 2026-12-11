@@ -146,8 +146,35 @@ public sealed class Passkeys
             passkey.PublicKey,
             passkey.SignCount,
             passkey.IsBackupEligible,
-            passkey.Transports
+            SaysTransports(credentialJson) ? passkey.Transports : null
         );
+    }
+
+    /// <summary>
+    /// Whether an answer says its transports at all (a browser without <c>getTransports</c> does
+    /// not). Where it does not, the library hands back an empty list, as if the browser had said
+    /// there were none: its reader keeps the list's initial value since .NET 11, where .NET 10's
+    /// gave null. An answer that cannot be read with no property twice says none.
+    /// </summary>
+    private static bool SaysTransports(string credentialJson)
+    {
+        JsonDocument credential;
+        try
+        {
+            credential = JsonDocument.Parse(credentialJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        using (credential)
+        {
+            return credential.RootElement.TryGetProperty("response", out var response)
+                && response.ValueKind == JsonValueKind.Object
+                && response.TryGetProperty("transports", out var transports)
+                && transports.ValueKind != JsonValueKind.Null;
+        }
     }
 
     /// <summary>

@@ -222,8 +222,7 @@ cs-publish-linux:
     cd desktop_app_cs && dotnet publish App/InfernoAnalyzer.App.csproj -c Release -r linux-x64 --self-contained \
         -p:InfernoSelfExtract=true
 
-# Cloud server (cloud/) — the first deploy, issue #449. It stays on .NET 10: cloud/global.json pins the
-# 10.0 SDK for commands run inside cloud/ (the repository's own pins 11.0), so every recipe runs there.
+# Cloud server (cloud/) — the first deploy, issue #449
 cloud-build:
     cd cloud && dotnet build InfernoCloud.slnx
 

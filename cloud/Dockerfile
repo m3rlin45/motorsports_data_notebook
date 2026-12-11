@@ -8,7 +8,7 @@
 #   docker run server signin/InfernoCloud.SignIn.dll   the sign-in service
 #   docker run server schema/InfernoCloud.Schema.dll guard | migrate
 #                                                      a run's two steps on the database, as jobs
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG COMMIT=dev
 WORKDIR /src
 COPY Directory.Build.props ./
@@ -27,7 +27,7 @@ RUN dotnet publish Server/InfernoCloud.Server.csproj -c Release -o /app/server -
 RUN dotnet run --project Check/InfernoCloud.Check.csproj -c Release -- Check/shipped.txt /app/server /app/signin /app/schema
 
 # Chiseled: no shell and no package manager, and it runs as a user that is not root.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
 WORKDIR /app
 COPY --from=build /app ./
 # Cloud Run names the port in PORT; this is the port a plain `docker run` listens on.
