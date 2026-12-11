@@ -47,6 +47,10 @@ jobs:
         working-directory: cloud
         run: dotnet test InfernoCloud.slnx --verbosity normal
 
+      # The sign-in host's scripts, outside a browser, with the runner's own node.
+      - name: Test the sign-in pages' scripts
+        run: node --test cloud/Tests/pages/common.test.mjs
+
   # The image Cloud Build will build for this commit, built here the same way. Each service of it is
   # started by its command and asked for its two routes, and has to answer as that service, so that
   # a broken Dockerfile or a command that starts another service fails a pull request and not
