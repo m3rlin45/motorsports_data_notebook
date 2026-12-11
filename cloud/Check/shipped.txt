@@ -8,10 +8,9 @@ InfernoCloud.Server     # the web server
 InfernoCloud.Service    # what every service shares
 InfernoCloud.SignIn     # the sign-in service
 
-# The database's driver, which only the data layer refers to, and what it brings.
+# The database's driver, which only the data layer refers to; what it brings (the logging and
+# dependency-injection abstractions) is in the framework since .NET 11.
 Npgsql
-Microsoft.Extensions.Logging.Abstractions
-Microsoft.Extensions.DependencyInjection.Abstractions
 
 # The data layer's mapper of statements' arguments and rows (#433, ruling 54), which only the data
 # layer refers to; it brings nothing.
