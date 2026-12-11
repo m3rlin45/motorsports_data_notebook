@@ -16,18 +16,18 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       # Pin the workload set instead of taking the newest advertised one: a set
       # can be announced before its manifests are indexed on nuget.org (that race
-      # broke CI). The set must come from the SDK's feature band (10.0.4xx), so
+      # broke CI). The set must come from the SDK's feature band (11.0.1xx), so
       # bump it deliberately alongside SDK updates. --skip-manifest-update is not
       # an option: the SDK's bundled Android manifest references unpublished packs.
-      # The repository's global.json keeps `dotnet` on the 10.0 SDK: the runner
-      # image also carries newer SDKs, and a newer one cannot install this set
-      # (its own manifests conflict with the set's).
+      # The repository's global.json keeps `dotnet` on the 11.0 SDK: the runner
+      # image carries several SDKs, and one from another major version cannot
+      # install this set (its own manifests conflict with the set's).
       - name: Install Android workload
-        run: dotnet workload install android --version 10.0.402.1
+        run: dotnet workload install android --version 11.0.101.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@v3
@@ -59,7 +59,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Install uv
         uses: astral-sh/setup-uv@v3
@@ -78,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TirePressureCalculator-Windows
-          path: tire_pressure_calculator/Desktop/bin/Release/net10.0/win-x64/publish/TirePressureCalculator.Desktop.exe
+          path: tire_pressure_calculator/Desktop/bin/Release/net11.0/win-x64/publish/TirePressureCalculator.Desktop.exe
           retention-days: 30
 
   build-linux:
@@ -95,7 +95,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Install uv
         uses: astral-sh/setup-uv@v3
@@ -110,7 +110,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TirePressureCalculator-Linux
-          path: tire_pressure_calculator/Desktop/bin/Release/net10.0/linux-x64/publish/TirePressureCalculator.Desktop
+          path: tire_pressure_calculator/Desktop/bin/Release/net11.0/linux-x64/publish/TirePressureCalculator.Desktop
           retention-days: 30
 
   build-android:
@@ -122,18 +122,18 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       # Pin the workload set instead of taking the newest advertised one: a set
       # can be announced before its manifests are indexed on nuget.org (that race
-      # broke CI). The set must come from the SDK's feature band (10.0.4xx), so
+      # broke CI). The set must come from the SDK's feature band (11.0.1xx), so
       # bump it deliberately alongside SDK updates. --skip-manifest-update is not
       # an option: the SDK's bundled Android manifest references unpublished packs.
-      # The repository's global.json keeps `dotnet` on the 10.0 SDK: the runner
-      # image also carries newer SDKs, and a newer one cannot install this set
-      # (its own manifests conflict with the set's).
+      # The repository's global.json keeps `dotnet` on the 11.0 SDK: the runner
+      # image carries several SDKs, and one from another major version cannot
+      # install this set (its own manifests conflict with the set's).
       - name: Install Android workload
-        run: dotnet workload install android --version 10.0.402.1
+        run: dotnet workload install android --version 11.0.101.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@v3
@@ -148,7 +148,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TirePressureCalculator-Android
-          path: tire_pressure_calculator/Android/bin/Release/net10.0-android/publish/com.inferno.tirepressurecalculator-Signed.apk
+          path: tire_pressure_calculator/Android/bin/Release/net11.0-android/publish/com.inferno.tirepressurecalculator-Signed.apk
           retention-days: 30
 
   attach-to-release:

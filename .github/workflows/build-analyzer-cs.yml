@@ -38,7 +38,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Check formatting
         working-directory: desktop_app_cs
@@ -73,7 +73,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Publish tests (NativeAOT)
         working-directory: desktop_app_cs
@@ -81,7 +81,7 @@ jobs:
 
       - name: Run tests (NativeAOT)
         working-directory: desktop_app_cs
-        run: Tests/bin/Release/net10.0/win-x64/publish/InfernoAnalyzer.Tests.exe -noColor
+        run: Tests/bin/Release/net11.0/win-x64/publish/InfernoAnalyzer.Tests.exe -noColor
 
       - name: Publish (NativeAOT)
         working-directory: desktop_app_cs
@@ -89,7 +89,7 @@ jobs:
 
       - name: Check what was published
         shell: bash
-        run: python desktop_app_cs/tools/check_publish.py desktop_app_cs/App/bin/Release/net10.0/win-x64/publish win-x64
+        run: python desktop_app_cs/tools/check_publish.py desktop_app_cs/App/bin/Release/net11.0/win-x64/publish win-x64
 
       # The real window on the real platform backend: start it on the sample session and see that
       # it is still running twenty seconds later, with a main window, no crash log, and the graphics
@@ -97,7 +97,7 @@ jobs:
       - name: Start the published app
         shell: pwsh
         run: |
-          $exe = Resolve-Path 'desktop_app_cs/App/bin/Release/net10.0/win-x64/publish/InfernoAnalyzer.exe'
+          $exe = Resolve-Path 'desktop_app_cs/App/bin/Release/net11.0/win-x64/publish/InfernoAnalyzer.exe'
           $sample = Resolve-Path 'workspace_template/data/CMD_Inferno 86_Fuji GP Sh_Generic testing_a_2248.xrz'
           $crashLog = Join-Path $env:APPDATA 'motorsports_data_notebook/analyzer_crash.log'
           $app = Start-Process -FilePath $exe -ArgumentList "`"$sample`"" -PassThru
@@ -131,8 +131,8 @@ jobs:
         with:
           name: InfernoAnalyzer-Windows
           path: |
-            desktop_app_cs/App/bin/Release/net10.0/win-x64/publish/
-            !desktop_app_cs/App/bin/Release/net10.0/win-x64/publish/*.pdb
+            desktop_app_cs/App/bin/Release/net11.0/win-x64/publish/
+            !desktop_app_cs/App/bin/Release/net11.0/win-x64/publish/*.pdb
           retention-days: 30
 
       # What turns the module+offset lines of a hang report (analyzer_crash.log) into function names.
@@ -140,7 +140,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: InfernoAnalyzer-Windows-symbols
-          path: desktop_app_cs/App/bin/Release/net10.0/win-x64/publish/InfernoAnalyzer.pdb
+          path: desktop_app_cs/App/bin/Release/net11.0/win-x64/publish/InfernoAnalyzer.pdb
           retention-days: 30
 
   build-linux:
@@ -166,7 +166,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Publish tests (NativeAOT)
         working-directory: desktop_app_cs
@@ -174,23 +174,23 @@ jobs:
 
       - name: Run tests (NativeAOT)
         working-directory: desktop_app_cs
-        run: Tests/bin/Release/net10.0/linux-x64/publish/InfernoAnalyzer.Tests -noColor
+        run: Tests/bin/Release/net11.0/linux-x64/publish/InfernoAnalyzer.Tests -noColor
 
       - name: Publish (NativeAOT)
         working-directory: desktop_app_cs
         run: dotnet publish App/InfernoAnalyzer.App.csproj -c Release -r linux-x64 --self-contained -p:InfernoRequireStaticNative=true -p:InfernoSelfExtract=true
 
       - name: Check what was published
-        run: python3 desktop_app_cs/tools/check_publish.py desktop_app_cs/App/bin/Release/net10.0/linux-x64/publish linux-x64
+        run: python3 desktop_app_cs/tools/check_publish.py desktop_app_cs/App/bin/Release/net11.0/linux-x64/publish linux-x64
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: InfernoAnalyzer-Linux
           path: |
-            desktop_app_cs/App/bin/Release/net10.0/linux-x64/publish/
-            !desktop_app_cs/App/bin/Release/net10.0/linux-x64/publish/*.pdb
-            !desktop_app_cs/App/bin/Release/net10.0/linux-x64/publish/*.dbg
+            desktop_app_cs/App/bin/Release/net11.0/linux-x64/publish/
+            !desktop_app_cs/App/bin/Release/net11.0/linux-x64/publish/*.pdb
+            !desktop_app_cs/App/bin/Release/net11.0/linux-x64/publish/*.dbg
           retention-days: 30
 
   # A published release gets the two executables this run built and tested. They go on as

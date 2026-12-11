@@ -15,7 +15,7 @@ Three implementations of the telemetry analysis app exist and none is right:
   `egui_plot` immediate-mode charts look bad.
 - **JupyterLite**: the most powerful, poor UX for "run a known analysis on new data".
 
-Rebuild in **C# (.NET 10 LTS / Avalonia 12)**, which already works well for the
+Rebuild in **C# (.NET 11 / Avalonia 12)**, which already works well for the
 tire pressure calculator. Risk is concentrated in charting; everything else has
 been de-risked twice (the Rust port transliterated every kernel, and the tire
 calculator proved the Avalonia tooling).
@@ -30,12 +30,13 @@ calculator proved the Avalonia tooling).
 | v1 features: delta-time trace, user-defined sector gates, YAML track store + editor | 2026-08-19 | |
 | Execution starts by rebuilding the spike in-repo | 2026-10-22 | So the ScottPlot verdict comes from a tracked build |
 | Split-times table is custom-drawn | 2026-10-22 | TreeDataGrid 12.x is Avalonia Pro-only; DataGrid (MIT) stays for plain lists |
+| .NET 11 in place of .NET 10 LTS | 2026-12-11 | #267. Same end of support (2028-11-14). No code or package change was needed; measured on linux-x64 with SDK 11.0.101 against 10.0.405: NativeAOT app 43.06 MB (43.01), trimmed single-file win-x64 exe 41.5 MB (40.5), NativeAOT test executable 37.2 MB (37.3) and its run 83 s (137 s), no trim or AOT warning in either. Runtime Async is left at its default (on) |
 
 ## Ecosystem baseline (October 2026)
 
 | Component | Version | Notes |
 |---|---|---|
-| .NET | 10 LTS (10.0.1xx SDK) | .NET 11 (STS) ships 2026-11-10; ignore it |
+| .NET | 11 (11.0.1xx SDK, pinned by the repository's `global.json`) | Moved from 10 LTS on 2026-12-11 (#267). Both are supported until 2028-11-14 (an STS release now gets 24 months). x64 needs x86-64-v2 (SSE4.2/POPCNT, any CPU since about 2009) or the app refuses to start |
 | Avalonia | 12.1.4 | Tire calculator stays on 11.3.x; do not block on migrating it |
 | ScottPlot.Avalonia | 5.1.59 | First release with Avalonia 12 support; slow cadence (~3/yr) |
 | xunit.v3 (AOT flavour) | 4.0.3 | `xunit.v3.aot.mtp-off`: tests found by a source generator, so the suite also runs NativeAOT-compiled (the tire calculator uses v2). Avalonia.Headless.XUnit is reflection-based and is not used; UI tests call Avalonia.Headless through `Tests/Ui.cs` |
@@ -48,7 +49,7 @@ calculator proved the Avalonia tooling).
 ```
 desktop_app_cs/
   InfernoAnalyzer.slnx
-  Directory.Build.props     # net10.0, pinned Avalonia/ScottPlot versions, version from ../pyproject.toml
+  Directory.Build.props     # net11.0, pinned Avalonia/ScottPlot versions, version from ../pyproject.toml
   Charting/                 # spec records + IChartSurface + CursorLinkGroup — no chart-library dependency
   Charting.ScottPlot/       # the one live backend (only project referencing ScottPlot)
   App/                      # Avalonia views; chooses the backend in ChartSurfaces.cs
