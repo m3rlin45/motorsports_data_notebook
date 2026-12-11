@@ -24,6 +24,19 @@ jobs:
         working-directory: desktop_app
         run: uv run pyinstaller --clean --noconfirm inferno_analyzer.spec
 
+      # The build succeeds even when the bundle cannot start, so launch it and
+      # require the main window. A crash shows an error dialog instead.
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          Start-Process desktop_app/dist/InfernoAnalyzer.exe
+          Start-Sleep -Seconds 30
+          $app = @(Get-Process InfernoAnalyzer -ErrorAction SilentlyContinue)
+          $app | Format-Table Id, MainWindowTitle
+          $started = $app | Where-Object MainWindowTitle -eq 'Inferno Analyzer'
+          $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $started) { throw 'InfernoAnalyzer did not open its main window' }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -39,7 +52,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk
+          sudo apt-get install -y python3-tk xvfb x11-utils
 
       - name: Install uv
         uses: astral-sh/setup-uv@v3
@@ -51,6 +64,16 @@ jobs:
       - name: Build executable
         working-directory: desktop_app
         run: uv run pyinstaller --clean --noconfirm inferno_analyzer.spec
+
+      # The build succeeds even when the bundle cannot start, so launch it and
+      # require the main window. A crash on start leaves no window.
+      - name: Smoke test
+        run: |
+          xvfb-run -a bash -c '
+            desktop_app/dist/InfernoAnalyzer &
+            sleep 30
+            xwininfo -root -tree | grep "\"Inferno Analyzer\"" && kill $!
+          '
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
