@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace InfernoCloud.Data;
 
 /// <summary>
@@ -212,6 +214,298 @@ public sealed class SignInDatabase(MainDatabase database)
             },
             cancel
         );
+
+    /// <summary>
+    /// Opens an assertion ceremony for signing in (#434 B2): <paramref name="begin"/> (the passkey
+    /// library) makes the options and its state; the ceremony keeps the state, single use, until
+    /// <paramref name="ends"/>. It names no account, no team and no invitation.
+    /// </summary>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInOpening> OpenSignInAsync(
+        DateTimeOffset ends,
+        Func<IPasskeyLookups, Task<SignInCeremony>> begin,
+        CancellationToken cancel
+    ) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                var ceremony = await begin(new PasskeyLookups(transaction));
+                var id = Guid.CreateVersion7();
+                await transaction.RunAsync(SignInSql.BeginAssertion, new NewAssertion(id, ceremony.State, ends));
+                return new SignInOpening(id, ceremony.OptionsJson);
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// Finishes a sign-in by passkey (#434 B2), in order: the ceremony is used, by the one update
+    /// that finds it unused and unexpired, before anything is verified; <paramref name="verify"/>
+    /// (the passkey library) must accept the answer against the ceremony's state and the passkey
+    /// the database holds; the passkey's counter must rise, or stay at zero where the
+    /// authenticator keeps none, whatever the library held it to, and is written with the
+    /// passkey's last use; then the account's security event, the account's pass (no team) and
+    /// the teams the account has a live membership of.
+    /// </summary>
+    /// <remarks>
+    /// A refusal commits what was written before it, which is the ceremony used and nothing else,
+    /// and writes no event: nothing names the account of an answer that was not verified.
+    /// </remarks>
+    /// <param name="ceremony">The ceremony the answer is to.</param>
+    /// <param name="verify">
+    /// The passkey library: given the ceremony's state and what it may ask of the database, the
+    /// passkey with its new counter and the account it is of, or null when it refuses the answer.
+    /// </param>
+    /// <param name="pass">The pass to make: the SHA-256 of its token, and when it ends.</param>
+    /// <returns>The account and its teams, or a refusal with its reason for the log.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInStep<SignedIn>> FinishSignInAsync(
+        Guid ceremony,
+        Func<string, IPasskeyLookups, Task<AssertedPasskey?>> verify,
+        PassToMake pass,
+        CancellationToken cancel
+    ) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                if (await transaction.ReadOptionalAsync(SignInSql.SpendAssertion, new CeremonyId(ceremony)) is not { } spent)
+                {
+                    return Refuse<SignedIn>("the ceremony is not open: unknown, used or expired");
+                }
+
+                if (await verify(spent.State, new PasskeyLookups(transaction)) is not { } passkey)
+                {
+                    return Refuse<SignedIn>("the passkey library refused the answer");
+                }
+
+                var use = new PasskeyUse(passkey.Account, passkey.CredentialId, passkey.SignCount);
+                if (await transaction.ReadOptionalAsync(SignInSql.MovePasskeyCount, use) is not { } moved)
+                {
+                    return Refuse<SignedIn>("the passkey's counter did not rise above the one stored");
+                }
+
+                await transaction.RunAsync(
+                    SignInSql.RecordPasskeyUse,
+                    new SecurityEvent(Guid.CreateVersion7(), passkey.Account, $"passkey {moved.Id}")
+                );
+                await transaction.RunAsync(
+                    SignInSql.MakePass,
+                    new NewPass(Guid.CreateVersion7(), passkey.Account, null, pass.Hash, pass.ExpiresAt.UtcDateTime)
+                );
+                var teams = await transaction.ReadAsync(SignInAcrossTeamsSql.TeamsOfAccount, new AccountId(passkey.Account));
+                return new SignInStep<SignedIn>.Done(new SignedIn(passkey.Account, teams));
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// The team picked on the sign-in host (#434 B2): the account's pass, unexpired, must be one
+    /// that names no team, and the account must have a live membership of <paramref name="team"/>;
+    /// then a second pass for the account and the team, which ends when the first does. A pass is
+    /// never changed.
+    /// </summary>
+    /// <param name="pass">The SHA-256 of the account's pass.</param>
+    /// <param name="team">The team picked.</param>
+    /// <param name="teamPass">The SHA-256 of the team's pass to make.</param>
+    /// <returns>The account and the team, or a refusal with its reason for the log; nothing is written then.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInStep<PassOfTeam>> PickTeamAsync(byte[] pass, Guid team, byte[] teamPass, CancellationToken cancel) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                var found = await transaction.ReadOptionalAsync(SignInSql.PassOf, new PassAt(pass));
+                if (found is null)
+                {
+                    return Refuse<PassOfTeam>("no pass has the hash");
+                }
+
+                if (found.TeamId is not null)
+                {
+                    return Refuse<PassOfTeam>("the pass is a team's, where the account's is needed");
+                }
+
+                if (!found.IsOpen)
+                {
+                    return Refuse<PassOfTeam>("the pass has expired");
+                }
+
+                if (!(await transaction.ReadOneAsync(SignInSql.LiveMembership, new MemberAt(team, found.UserId))).IsTaken)
+                {
+                    return Refuse<PassOfTeam>("the account has no live membership of the team");
+                }
+
+                await transaction.RunAsync(
+                    SignInSql.MakePass,
+                    new NewPass(Guid.CreateVersion7(), found.UserId, team, teamPass, found.ExpiresAt)
+                );
+                return new SignInStep<PassOfTeam>.Done(new PassOfTeam(found.UserId, team));
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// The one-time code of the redirect to the web app (#434 B2): the pass, unexpired, must be a
+    /// team's; the code is for its account and its team, holds the PKCE challenge, and can be
+    /// redeemed once until it ends.
+    /// </summary>
+    /// <param name="pass">The SHA-256 of the team's pass.</param>
+    /// <param name="code">The code to make: the SHA-256 of its token, the PKCE challenge (32 bytes), and when it ends.</param>
+    /// <returns>The account and the team, or a refusal with its reason for the log; nothing is written then.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInStep<PassOfTeam>> MakeCodeAsync(byte[] pass, CodeToMake code, CancellationToken cancel) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                var found = await transaction.ReadOptionalAsync(SignInSql.PassOf, new PassAt(pass));
+                if (found is null)
+                {
+                    return Refuse<PassOfTeam>("no pass has the hash");
+                }
+
+                if (found.TeamId is not { } team)
+                {
+                    return Refuse<PassOfTeam>("the pass is the account's, where a team's is needed");
+                }
+
+                if (!found.IsOpen)
+                {
+                    return Refuse<PassOfTeam>("the pass has expired");
+                }
+
+                await transaction.RunAsync(
+                    SignInSql.MakeCode,
+                    new NewCode(Guid.CreateVersion7(), found.UserId, team, code.Hash, code.Challenge, code.ExpiresAt)
+                );
+                return new SignInStep<PassOfTeam>.Done(new PassOfTeam(found.UserId, team));
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// The web app's code redeemed (#434 B2), in order: the code is used, by the one update that
+    /// finds it unused and unexpired, before the verifier is compared; the SHA-256 of the verifier
+    /// must be the code's challenge (compared in constant time); the account must still have a
+    /// live membership of the code's team; then the sign-in, its last use and the account's
+    /// security event.
+    /// </summary>
+    /// <remarks>
+    /// A refusal commits what was written before it, which is the code used and nothing else: a
+    /// wrong verifier spends the code.
+    /// </remarks>
+    /// <param name="code">The SHA-256 of the code.</param>
+    /// <param name="verifier">The SHA-256 of the PKCE verifier.</param>
+    /// <param name="session">The sign-in to make: the SHA-256 of its token, and when it ends.</param>
+    /// <returns>The sign-in made, or a refusal with its reason for the log.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInStep<SignInMade>> RedeemCodeAsync(byte[] code, byte[] verifier, SessionToMake session, CancellationToken cancel) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                if (await transaction.ReadOptionalAsync(SignInSql.SpendCode, new CodeAt(code)) is not { } spent)
+                {
+                    return Refuse<SignInMade>("the code is not open: unknown, used or expired");
+                }
+
+                if (!CryptographicOperations.FixedTimeEquals(spent.PkceChallenge, verifier))
+                {
+                    return Refuse<SignInMade>("the verifier does not answer the code's challenge");
+                }
+
+                if (!(await transaction.ReadOneAsync(SignInSql.LiveMembership, new MemberAt(spent.TeamId, spent.UserId))).IsTaken)
+                {
+                    return Refuse<SignInMade>("the account has no live membership of the code's team");
+                }
+
+                var made = new SignInMade(Guid.CreateVersion7(), spent.UserId, spent.TeamId);
+                await transaction.RunAsync(
+                    SignInSql.MakeSignIn,
+                    new NewSignIn(made.SignIn, made.Account, made.Team, session.Hash, session.ExpiresAt)
+                );
+                await transaction.RunAsync(SignInSql.MakeSignInUse, new SignInId(made.SignIn));
+                await transaction.RunAsync(
+                    SignInSql.RecordSignIn,
+                    new SecurityEvent(Guid.CreateVersion7(), made.Account, $"sign-in {made.SignIn} to team {made.Team}")
+                );
+                return new SignInStep<SignInMade>.Done(made);
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// A sign-in ended by its token (#434 B2, sign-out), with the account's security event, if
+    /// the token's hash names one not already ended.
+    /// </summary>
+    /// <param name="token">The SHA-256 of the sign-in's token.</param>
+    /// <returns>The sign-in ended, or null when the hash names none that was not ended already.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<Guid?> EndSignInAsync(byte[] token, CancellationToken cancel) =>
+        database.InTransactionAsync<Guid?>(
+            Role,
+            async transaction =>
+            {
+                if (await transaction.ReadOptionalAsync(SignInSql.EndSignIn, new TokenAt(token)) is not { } ended)
+                {
+                    return null;
+                }
+
+                await transaction.RunAsync(
+                    SignInSql.RecordSignOut,
+                    new SecurityEvent(Guid.CreateVersion7(), ended.UserId, $"sign-in {ended.Id} to team {ended.TeamId}")
+                );
+                return ended.Id;
+            },
+            cancel
+        );
+
+    private static SignInStep<T> Refuse<T>(string why) => new SignInStep<T>.Refused(why);
+}
+
+/// <summary>What the passkey library made for an assertion.</summary>
+/// <param name="OptionsJson">The options the page hands the browser.</param>
+/// <param name="State">The library's state, which the ceremony keeps and the page never sees.</param>
+public sealed record SignInCeremony(string OptionsJson, string State);
+
+/// <summary>An assertion ceremony opened, and the library's options for it.</summary>
+public sealed record SignInOpening(Guid Ceremony, string OptionsJson);
+
+/// <summary>A passkey the library verified an assertion by, its new counter, and the account it is of.</summary>
+public sealed record AssertedPasskey(Guid Account, byte[] CredentialId, uint SignCount);
+
+/// <summary>A pass to make: the SHA-256 of its token, and when it ends.</summary>
+public sealed record PassToMake(byte[] Hash, DateTimeOffset ExpiresAt);
+
+/// <summary>A code to make: the SHA-256 of its token, the PKCE challenge, and when it ends.</summary>
+public sealed record CodeToMake(byte[] Hash, byte[] Challenge, DateTimeOffset ExpiresAt);
+
+/// <summary>A sign-in to make: the SHA-256 of its token, and when it ends.</summary>
+public sealed record SessionToMake(byte[] Hash, DateTimeOffset ExpiresAt);
+
+/// <summary>An account signed in on the sign-in host, and the teams it may pick.</summary>
+public sealed record SignedIn(Guid Account, IReadOnlyList<TeamOfAccount> Teams);
+
+/// <summary>A pass's account and team.</summary>
+public sealed record PassOfTeam(Guid Account, Guid Team);
+
+/// <summary>A sign-in made: its id, its account and its team.</summary>
+public sealed record SignInMade(Guid SignIn, Guid Account, Guid Team);
+
+/// <summary>
+/// What became of a step of signing in: done, with what it made, or refused. The reason of a
+/// refusal is for the service's log; the page is told nothing of it.
+/// </summary>
+public abstract record SignInStep<T>
+{
+    private SignInStep() { }
+
+    /// <summary>The step is done.</summary>
+    public sealed record Done(T Made) : SignInStep<T>;
+
+    /// <summary>The step is refused, for <paramref name="Why"/>.</summary>
+    public sealed record Refused(string Why) : SignInStep<T>;
 }
 
 /// <summary>An invitation as its link names it: its team, and the SHA-256 of its token.</summary>

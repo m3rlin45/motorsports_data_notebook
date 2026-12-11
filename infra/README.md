@@ -277,6 +277,59 @@ does not sign in.
   they do not know, and the reference check refuses a published assembly that holds a desk-only
   name. Do not run `just cloud-test` while it is up: it resets the same database.
 
+**Signing in** (#434 B2; slice 4). The sign-in host's page `/` is opened by the web app with a
+PKCE challenge and the app's own state in the fragment; the person signs in with a passkey,
+picks a team, and is sent back to the web app with a single-use code. The web app's server
+redeems the code for the sign-in's token. Opened without a challenge the page signs nobody in
+and links to the app.
+
+| Route | Called by | What it does |
+|---|---|---|
+| `POST /api/web-app` | the pages | the web app's origin, from the service's compiled table (a static page must not derive it from its own address) |
+| `POST /api/sign-in/begin` | the page | an assertion ceremony (five minutes, single use): any discoverable passkey, user verification required, nothing about any account |
+| `POST /api/sign-in/finish` | the page | in one transaction: the ceremony used, the answer verified against the stored passkey, the passkey's counter and last use moved, the account's event `passkey used`, a pass (five minutes, no team); answers the pass and the account's teams with a live membership |
+| `POST /api/sign-in/team` | the page | given the pass and a team the account has a live membership of: a second pass, for that team, that ends when the first does |
+| `POST /api/sign-in/code` | the page | given a team pass and the PKCE challenge (exactly 32 bytes): a code good for 60 seconds, and the address to return to, which is the web app's origin and `/signed-in` from the compiled table, never the request's. The page adds the code and the app's state to that address's fragment; the service never sees the state |
+| `POST /server/token` | the web app's server | given the code and the verifier: the code is used by its one update, then the verifier's SHA-256 is compared with the stored challenge in constant time, the membership is checked again, and the sign-in is made (`browser`, 90 days at most) with the event `signed in`; answers the token, once |
+| `POST /server/revoke` | the web app's server | ends the sign-in a token names; the same answer whether or not it names one |
+
+- **Two kinds of route, each with its own check on the route routing matched** (a test holds
+  every route but the pipeline's two to exactly one): a page's route needs the sign-in host's
+  `Origin` and `X-Inferno: 1`; a server's route needs **no `Origin` at all**, which a browser
+  cannot leave out of a request to another origin, and what it is given is its own proof (the
+  verifier; the token). No service holds a credential for another.
+- **A pass, a code and a token are each 256 random bits**, given out once in base64url; the
+  database keeps the SHA-256 of the 32 bytes and finds the row by it. A live membership is one
+  not ended, of a person not removed, in an active team.
+- **The passkey's counter must rise when either the stored or the answered one is not zero**:
+  the library holds it and so does the update's own condition. A wrong verifier leaves its code
+  used. An answer that fails uses its ceremony.
+- **The passkey library hides nothing of ours.** It turns every exception inside a verification
+  into a refused answer, a failed database read among them; whatever our own code throws while the
+  library runs it (the store's lookups and its refusing members, the origin rule) is kept and
+  thrown again once the library has answered, so a database failure is a 503 and a
+  rollback, in enrolment as in sign-in, never a refused passkey.
+- **The pages share one script** (`common.js`: the requests, WebAuthn's JSON form, and the
+  keeper of the ceremony a press uses); a press calls the browser's passkey dialog with nothing
+  awaited before it.
+- **Owed**: `begin` lets anyone write a ceremony row per request, with no sweep and no limit
+  (with the ceremony sweep, before production's switch); the guard holds a sign-in to its end,
+  its revocation, its membership and its team, and not yet to 30 days without use or to its
+  person not being removed (stage 4); the fresh assertion (`asserted_at` stays empty).
+
+Enrolment on staging, 2026-12-11 (a throwaway team made by `make-team`, its owner enrolled in a
+headless Chromium 151 with a virtual authenticator; no real key yet):
+
+| Asked | Found |
+|---|---|
+| `/invitation` behind Hosting (`cleanUrls`) | served by Hosting as the page, not passed to the service |
+| The headers `firebase.json` gives the sign-in site | on the page, the script and the stylesheet, and also on what the service answers through Hosting (`/health` carries the content policy): a header rule lands on a rewrite's answer, which is why the cache rule is `no-store` |
+| An API answer through Hosting | `no-store`; a refusal is `400 {"error":"refused"}`; a path in another letter case with no `Origin` is `403` |
+| The enrolment | the page showed the team, the role and the person; one press, the passkey dialog asked for 0.3 ms after it with no request in between; open and accept each `200`; the page said saved; no content-policy violation |
+| The link opened again | "already been used or has expired" |
+| What the database holds, read by the support reader after an entry | one membership (owner, not scoped, with an account); the invitation accepted, its address cleared; the audit rows `operator` / `team made` and `database role signin_role` / `membership made` |
+| The service's warnings in that hour | its own refusals, a browser's `/favicon.ico` (404), and strangers asking for key files and `phpinfo.php` by name (404 each: no such file exists anywhere) |
+
 **The support reader** (#434 B9, the operator's third way into a team's data; #433, rulings 79
 and 81): a read-only role that depends on neither the sign-in service nor the web server.
 

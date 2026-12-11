@@ -21,4 +21,24 @@ internal static class SignInAcrossTeamsSql
         ) as is_taken
         """
     );
+
+    /// <summary>
+    /// The teams an account has a live membership of (not ended, its person not removed, the team
+    /// active), with their names and the account's role, by name. It crosses teams because a
+    /// sign-in names no team until the user picks one of these (#434 B2): it reads the account's
+    /// own memberships and the registry's names of their teams, and nothing of any other account.
+    /// </summary>
+    internal static readonly Statement<AccountId, TeamOfAccount> TeamsOfAccount = Statement<AccountId, TeamOfAccount>.Of(
+        """
+        select o.id, o.name, m.role
+        from team.membership m
+        join team.person p on p.team_id = m.team_id and p.id = m.person_id and p.removed_at is null
+        join operator.team o on o.id = m.team_id and o.status = 'active'
+        where m.user_id = @Id and (m.ends_at is null or m.ends_at > now())
+        order by o.name, o.id
+        """
+    );
 }
+
+/// <summary>A team an account is a member of, with its name and the account's role there.</summary>
+public sealed record TeamOfAccount(Guid Id, string Name, string Role);

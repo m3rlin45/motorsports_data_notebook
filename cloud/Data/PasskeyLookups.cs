@@ -13,7 +13,14 @@ public interface IPasskeyLookups
 
     /// <summary>The account a passkey is of, by the passkey's id; null when no account has it.</summary>
     Task<Guid?> AccountOfCredentialAsync(byte[] credentialId);
+
+    /// <summary>A passkey of the account, by the passkey's id; null when the account has no such passkey.</summary>
+    Task<StoredPasskey?> PasskeyOfAsync(Guid account, byte[] credentialId);
 }
+
+/// <summary>A passkey as its row holds it: what an assertion is verified against.</summary>
+/// <param name="CreatedAt">When it was saved (UTC).</param>
+public sealed record StoredPasskey(byte[] PublicKey, long SignCount, bool IsBackupEligible, DateTime CreatedAt);
 
 /// <summary>The lookups, as statements in a transaction of the sign-in service's.</summary>
 internal sealed class PasskeyLookups(Transaction transaction) : IPasskeyLookups
@@ -23,4 +30,7 @@ internal sealed class PasskeyLookups(Transaction transaction) : IPasskeyLookups
 
     public async Task<Guid?> AccountOfCredentialAsync(byte[] credentialId) =>
         (await transaction.ReadOptionalAsync(SignInSql.AccountOfCredential, new CredentialKey(credentialId)))?.UserId;
+
+    public Task<StoredPasskey?> PasskeyOfAsync(Guid account, byte[] credentialId) =>
+        transaction.ReadOptionalAsync(SignInSql.PasskeyOfAccount, new PasskeyKey(account, credentialId));
 }

@@ -1,3 +1,6 @@
+using System.Buffers.Text;
+using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 using Microsoft.AspNetCore.Identity;
@@ -21,35 +24,51 @@ namespace InfernoCloud.SignIn;
 /// repeated): the relying-party ID, and the one origin an answer may come from, matched exactly
 /// and never across origins. User verification is required, the credential must be discoverable,
 /// and attestation is not asked for.
+/// <para>
+/// The library turns every exception inside an answer's verification but a cancellation into a
+/// refusal of the answer. What this code does inside it (the store, and the lookups behind it; the
+/// origin check) is watched for each ceremony (<see cref="Faults"/>), and an exception of its is
+/// thrown again once the library has answered: a fault of ours fails the request, never passes for
+/// a passkey refused.
+/// </para>
 /// </remarks>
 public sealed class Passkeys
 {
     /// <summary>How long a ceremony can be answered: the browser's timeout, and the row's.</summary>
     public static readonly TimeSpan CeremonyLifetime = TimeSpan.FromMinutes(5);
 
-    private readonly IOptions<IdentityPasskeyOptions> options;
+    private readonly Deployment deployment;
     private readonly ILogger logger;
 
     public Passkeys(Deployment deployment, ILogger logger)
     {
+        this.deployment = deployment;
         this.logger = logger;
-        options = Options.Create(
-            new IdentityPasskeyOptions
-            {
-                ServerDomain = deployment.RelyingPartyId,
-                ValidateOrigin = context =>
-                    ValueTask.FromResult(
-                        !context.CrossOrigin
-                            && context.TopOrigin is null
-                            && string.Equals(context.Origin, deployment.SignInOrigin, StringComparison.Ordinal)
-                    ),
-                UserVerificationRequirement = "required",
-                ResidentKeyRequirement = "required",
-                AttestationConveyancePreference = "none",
-                AuthenticatorTimeout = CeremonyLifetime,
-            }
-        );
     }
+
+    /// <summary>The library for one ceremony, its origin check watched by the ceremony's <paramref name="faults"/>.</summary>
+    private PasskeyHandler<PasskeyAccount> Handler(UserManager<PasskeyAccount> users, Faults faults) =>
+        new(
+            users,
+            Options.Create(
+                new IdentityPasskeyOptions
+                {
+                    ServerDomain = deployment.RelyingPartyId,
+                    ValidateOrigin = context =>
+                        faults.Watch(() =>
+                            ValueTask.FromResult(
+                                !context.CrossOrigin
+                                    && context.TopOrigin is null
+                                    && string.Equals(context.Origin, deployment.SignInOrigin, StringComparison.Ordinal)
+                            )
+                        ),
+                    UserVerificationRequirement = "required",
+                    ResidentKeyRequirement = "required",
+                    AttestationConveyancePreference = "none",
+                    AuthenticatorTimeout = CeremonyLifetime,
+                }
+            )
+        );
 
     /// <summary>The options and the state of a registration for <paramref name="registrant"/>.</summary>
     public async Task<RegistrationCeremony> BeginRegistrationAsync(
@@ -59,8 +78,9 @@ public sealed class Passkeys
         CancellationToken cancel
     )
     {
-        using var users = Users(lookups, cancel);
-        var made = await new PasskeyHandler<PasskeyAccount>(users, options).MakeCreationOptionsAsync(
+        var faults = new Faults();
+        using var users = Users(lookups, faults, cancel);
+        var made = await Handler(users, faults).MakeCreationOptionsAsync(
             // The user handle is the new account's id, as the library writes it: the UTF-8 of its text.
             new PasskeyUserEntity
             {
@@ -70,6 +90,7 @@ public sealed class Passkeys
             },
             http
         );
+        faults.ThrowIfAny();
         return new RegistrationCeremony(
             made.CreationOptionsJson,
             made.AttestationState ?? throw new InvalidOperationException("The passkey library made a registration with no state.")
@@ -89,8 +110,9 @@ public sealed class Passkeys
         CancellationToken cancel
     )
     {
-        using var users = Users(lookups, cancel);
-        var result = await new PasskeyHandler<PasskeyAccount>(users, options).PerformAttestationAsync(
+        var faults = new Faults();
+        using var users = Users(lookups, faults, cancel);
+        var result = await Handler(users, faults).PerformAttestationAsync(
             new PasskeyAttestationContext
             {
                 HttpContext = http,
@@ -98,6 +120,7 @@ public sealed class Passkeys
                 AttestationState = state,
             }
         );
+        faults.ThrowIfAny();
         if (!result.Succeeded)
         {
             logger.LogWarning("A registration was refused by the passkey library: {Reason}", result.Failure.Message);
@@ -128,12 +151,116 @@ public sealed class Passkeys
     }
 
     /// <summary>
+    /// The options and the state of an assertion for a discoverable passkey: no account is named,
+    /// so the options list no credential and the state names no user.
+    /// </summary>
+    public async Task<SignInCeremony> BeginSignInAsync(IPasskeyLookups lookups, HttpContext http, CancellationToken cancel)
+    {
+        var faults = new Faults();
+        using var users = Users(lookups, faults, cancel);
+        var made = await Handler(users, faults).MakeRequestOptionsAsync(null, http);
+        faults.ThrowIfAny();
+        return new SignInCeremony(
+            made.RequestOptionsJson,
+            made.AssertionState ?? throw new InvalidOperationException("The passkey library made an assertion with no state.")
+        );
+    }
+
+    /// <summary>
+    /// The passkey of an answer to an assertion, with its new counter, and the account it is of;
+    /// null when the library refuses the answer or the user was not verified. Why it refused goes
+    /// to the service's log; the answer to the page says nothing of it.
+    /// </summary>
+    /// <remarks>
+    /// The library finds the account by the answer's user handle and the passkey by the account
+    /// and the credential's id (<see cref="IPasskeyLookups.PasskeyOfAsync"/>); it verifies the
+    /// origin, the relying party, the challenge, the user's presence and verification, the
+    /// passkey's backup eligibility against the stored one, the signature by the stored key, and
+    /// that the counter rises when either it or the stored one is not zero. The passkey it hands
+    /// back is the one the store gave it with the new counter and backup state written in, so
+    /// whether the user was verified is read here from the answer's own authenticator data.
+    /// </remarks>
+    public async Task<AssertedPasskey?> VerifySignInAsync(
+        string state,
+        string credentialJson,
+        IPasskeyLookups lookups,
+        HttpContext http,
+        CancellationToken cancel
+    )
+    {
+        var faults = new Faults();
+        using var users = Users(lookups, faults, cancel);
+        var result = await Handler(users, faults).PerformAssertionAsync(
+            new PasskeyAssertionContext
+            {
+                HttpContext = http,
+                CredentialJson = credentialJson,
+                AssertionState = state,
+            }
+        );
+        faults.ThrowIfAny();
+        if (!result.Succeeded)
+        {
+            logger.LogWarning("A sign-in was refused by the passkey library: {Reason}", result.Failure.Message);
+            return null;
+        }
+
+        // Required in the options, and held here too: the handler is not trusted to have read it.
+        if (!UserVerified(credentialJson))
+        {
+            logger.LogWarning("A sign-in was refused: the authenticator did not verify the user.");
+            return null;
+        }
+
+        return new AssertedPasskey(result.User.Id, result.Passkey.CredentialId, result.Passkey.SignCount);
+    }
+
+    /// <summary>The flags of an assertion's authenticator data (after the relying party's 32-byte hash): the user verified.</summary>
+    private const byte UserVerifiedFlag = 0x04;
+
+    /// <summary>
+    /// Whether an answer's authenticator data says the user was verified. The answer is read
+    /// again with no property twice, so that this reads the one authenticator data the library
+    /// read; an answer it cannot read so is not one.
+    /// </summary>
+    private static bool UserVerified(string credentialJson)
+    {
+        JsonDocument credential;
+        try
+        {
+            credential = JsonDocument.Parse(credentialJson, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        using (credential)
+        {
+            if (
+                !credential.RootElement.TryGetProperty("response", out var response)
+                || !response.TryGetProperty("authenticatorData", out var authenticatorData)
+                || authenticatorData.ValueKind != JsonValueKind.String
+                || authenticatorData.GetString() is not { } data
+                || !Base64Url.IsValid(data)
+            )
+            {
+                return false;
+            }
+
+            var bytes = Base64Url.DecodeFromChars(data);
+            return bytes.Length > 32 && (bytes[32] & UserVerifiedFlag) != 0;
+        }
+    }
+
+    /// <summary>
     /// The user manager the handler demands, given only the store: every other thing its
     /// constructor takes (options, a password hasher, validators, a key normaliser, an error
-    /// describer, services) is left out, and the library's passkey calls use none of them.
+    /// describer, services) is left out, and the library's passkey calls use none of them (its
+    /// methods the library calls check their arguments and ask the store, nothing else).
     /// </summary>
-    private static UserManager<PasskeyAccount> Users(IPasskeyLookups lookups, CancellationToken cancel) =>
-        new CancellableUsers(new LookupStore(lookups), cancel);
+    private static UserManager<PasskeyAccount> Users(IPasskeyLookups lookups, Faults faults, CancellationToken cancel) =>
+        new CancellableUsers(new LookupStore(lookups, faults), cancel);
 
     /// <summary>
     /// A user manager whose calls to its store carry the request's cancellation. Its constructor
@@ -147,6 +274,50 @@ public sealed class Passkeys
     }
 }
 
+/// <summary>
+/// What this code threw while the passkey library had it, in one ceremony: the store (its lookups,
+/// the rows it hands over, its refusals of what it does not answer) and the origin check. The
+/// library turns every exception inside an answer's verification but a cancellation into a refusal
+/// of the answer, which would hide a fault of ours (the database's failure, a member nobody
+/// expected it to call) as a passkey refused; so the first is kept here as it passes through, and
+/// the caller throws it again once the library has answered.
+/// </summary>
+internal sealed class Faults
+{
+    private ExceptionDispatchInfo? first;
+
+    /// <summary>Does the work, keeping its exception if it throws one.</summary>
+    public async Task<T> Watch<T>(Func<Task<T>> work)
+    {
+        try
+        {
+            return await work();
+        }
+        catch (Exception failed)
+        {
+            first ??= ExceptionDispatchInfo.Capture(failed);
+            throw;
+        }
+    }
+
+    /// <inheritdoc cref="Watch{T}(Func{Task{T}})"/>
+    public T Watch<T>(Func<T> work)
+    {
+        try
+        {
+            return work();
+        }
+        catch (Exception failed)
+        {
+            first ??= ExceptionDispatchInfo.Capture(failed);
+            throw;
+        }
+    }
+
+    /// <summary>Throws the first exception kept, where the library kept it from its caller.</summary>
+    public void ThrowIfAny() => first?.Throw();
+}
+
 /// <summary>An account, as the passkey library is told of it: its id and nothing else.</summary>
 internal sealed class PasskeyAccount(Guid id)
 {
@@ -155,19 +326,49 @@ internal sealed class PasskeyAccount(Guid id)
 
 /// <summary>
 /// The store the user manager is given: what the passkey library asks of the database for an
-/// enrolment, answered by <see cref="IPasskeyLookups"/>, and nothing else. Every member the library
-/// does not call for a registration refuses, so that a call nobody expected fails loudly.
+/// enrolment and a sign-in, answered by <see cref="IPasskeyLookups"/>, and nothing else. Every
+/// member the library does not call for either refuses, so that a call nobody expected fails
+/// loudly.
 /// </summary>
-internal sealed class LookupStore(IPasskeyLookups lookups) : IUserPasskeyStore<PasskeyAccount>
+internal sealed class LookupStore(IPasskeyLookups lookups, Faults faults) : IUserPasskeyStore<PasskeyAccount>
 {
+    /// <summary>
+    /// A passkey of the account, as the library reads it at an assertion: of the row, the public
+    /// key, the counter and the backup eligibility (the id and when it was saved are handed back
+    /// as they are). The rest is not read at an assertion: the transports are left out;
+    /// verification is true because a passkey is saved only with the user verified; the backup
+    /// state is not kept, starts false, and the library writes the answer's into what it hands
+    /// back; the attestation object and the client data of the registration are not kept and are
+    /// empty.
+    /// </summary>
+    public Task<UserPasskeyInfo?> FindPasskeyAsync(PasskeyAccount user, byte[] credentialId, CancellationToken cancellationToken) =>
+        faults.Watch(async () =>
+            await lookups.PasskeyOfAsync(user.Id, credentialId) is { } stored
+                ? new UserPasskeyInfo(
+                credentialId,
+                stored.PublicKey,
+                new DateTimeOffset(stored.CreatedAt, TimeSpan.Zero),
+                checked((uint)stored.SignCount),
+                transports: null,
+                isUserVerified: true,
+                stored.IsBackupEligible,
+                isBackedUp: false,
+                attestationObject: [],
+                clientDataJson: []
+            )
+            : null
+        );
+
     public Task<string> GetUserIdAsync(PasskeyAccount user, CancellationToken cancellationToken) =>
-        Task.FromResult(user.Id.ToString("D"));
+        faults.Watch(() => Task.FromResult(user.Id.ToString("D")));
 
-    public async Task<PasskeyAccount?> FindByIdAsync(string userId, CancellationToken cancellationToken) =>
-        Guid.TryParseExact(userId, "D", out var id) && await lookups.AccountExistsAsync(id) ? new PasskeyAccount(id) : null;
+    public Task<PasskeyAccount?> FindByIdAsync(string userId, CancellationToken cancellationToken) =>
+        faults.Watch(async () =>
+            Guid.TryParseExact(userId, "D", out var id) && await lookups.AccountExistsAsync(id) ? new PasskeyAccount(id) : null
+        );
 
-    public async Task<PasskeyAccount?> FindByPasskeyIdAsync(byte[] credentialId, CancellationToken cancellationToken) =>
-        await lookups.AccountOfCredentialAsync(credentialId) is { } id ? new PasskeyAccount(id) : null;
+    public Task<PasskeyAccount?> FindByPasskeyIdAsync(byte[] credentialId, CancellationToken cancellationToken) =>
+        faults.Watch(async () => await lookups.AccountOfCredentialAsync(credentialId) is { } id ? new PasskeyAccount(id) : null);
 
     public Task<string?> GetUserNameAsync(PasskeyAccount user, CancellationToken cancellationToken) => Refused<string?>();
 
@@ -194,14 +395,15 @@ internal sealed class LookupStore(IPasskeyLookups lookups) : IUserPasskeyStore<P
     public Task<IList<UserPasskeyInfo>> GetPasskeysAsync(PasskeyAccount user, CancellationToken cancellationToken) =>
         Refused<IList<UserPasskeyInfo>>();
 
-    public Task<UserPasskeyInfo?> FindPasskeyAsync(PasskeyAccount user, byte[] credentialId, CancellationToken cancellationToken) =>
-        Refused<UserPasskeyInfo?>();
-
     public Task RemovePasskeyAsync(PasskeyAccount user, byte[] credentialId, CancellationToken cancellationToken) =>
         Refused<bool>();
 
     public void Dispose() { }
 
-    private static Task<T> Refused<T>([System.Runtime.CompilerServices.CallerMemberName] string member = "") =>
-        throw new NotSupportedException($"The passkey library asked the store for {member}, which enrolment does not answer.");
+    private Task<T> Refused<T>([System.Runtime.CompilerServices.CallerMemberName] string member = "")
+    {
+        Func<Task<T>> refusal = () =>
+            throw new NotSupportedException($"The passkey library asked the store for {member}, which neither enrolment nor sign-in answers.");
+        return faults.Watch(refusal);
+    }
 }

@@ -86,8 +86,35 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal(["/health", "/version"], Told(null, null));
         Assert.Equal(["/health", "/version"], Told(Deployment.Staging, null));
         Assert.Equal(["/health", "/version"], Told(null, database));
-        Assert.Equal([SignInApi.AcceptPath, SignInApi.OpenPath, "/health", "/version"], Told(Deployment.Staging, database));
+        Assert.Equal(
+            [
+                SignInApi.AcceptPath,
+                SignInApi.OpenPath,
+                SignInApi.BeginPath,
+                SignInApi.CodePath,
+                SignInApi.FinishPath,
+                SignInApi.TeamPath,
+                SignInApi.WebAppPath,
+                "/health",
+                SignInApi.RevokePath,
+                SignInApi.TokenPath,
+                "/version",
+            ],
+            Told(Deployment.Staging, database)
+        );
     }
+
+    /// <summary>Every route of the sign-in host's pages, which the write check holds.</summary>
+    private static readonly string[] PagesRoutes =
+    [
+        SignInApi.OpenPath,
+        SignInApi.AcceptPath,
+        SignInApi.WebAppPath,
+        SignInApi.BeginPath,
+        SignInApi.FinishPath,
+        SignInApi.TeamPath,
+        SignInApi.CodePath,
+    ];
 
     public static readonly TheoryData<string, string?> NotTheSignInHost = new()
     {
@@ -104,8 +131,9 @@ public sealed class SignInApiTests(TestCluster cluster)
     };
 
     /// <summary>
-    /// A write from anywhere but the sign-in host's own pages is forbidden, on every route, before
-    /// its body is read: the body here is a good one, and nothing is made.
+    /// A write from anywhere but the sign-in host's own pages is forbidden, on every route of the
+    /// pages, before its body is read: the body here is a good one for the invitation's routes,
+    /// and nothing is made, a ceremony of the sign-in page's included.
     /// </summary>
     [Theory]
     [MemberData(nameof(NotTheSignInHost))]
@@ -115,9 +143,9 @@ public sealed class SignInApiTests(TestCluster cluster)
         var link = await TeamAsync();
         await using var site = new SignInSite(cluster);
 
-        foreach (var path in new[] { SignInApi.OpenPath, SignInApi.AcceptPath })
+        foreach (var path in PagesRoutes)
         {
-            var answer = await site.PostAsync(path, SignInSite.OpenBody(link), origin: origin);
+            var answer = await site.PostAsync(path, path == SignInApi.BeginPath || path == SignInApi.WebAppPath ? "{}" : SignInSite.OpenBody(link), origin: origin);
             Assert.Equal((HttpStatusCode.Forbidden, Forbidden, true, false), (answer.Status, answer.Body, answer.NoStore, answer.SetsCookie));
         }
 
@@ -177,6 +205,11 @@ public sealed class SignInApiTests(TestCluster cluster)
     [InlineData("OPTIONS", SignInApi.OpenPath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("OPTIONS", SignInApi.AcceptPath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("OPTIONS", "/API/Invitation/Open", HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", SignInApi.BeginPath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", SignInApi.FinishPath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", SignInApi.TokenPath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", SignInApi.RevokePath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", "/server/nothing", HttpStatusCode.NotFound)]
     [InlineData("OPTIONS", "/api/nothing", HttpStatusCode.NotFound)]
     [InlineData("GET", SignInApi.OpenPath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("POST", "/api/nothing", HttpStatusCode.NotFound)]
@@ -203,33 +236,39 @@ public sealed class SignInApiTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// The check is the route's: every route of the service but the pipeline's two carries the
-    /// mark the check reads, and every route that carries it refuses a write with no Origin and no
-    /// header. A route mapped outside the API's group fails here.
+    /// The check is the route's: every route of the service but the pipeline's two carries
+    /// exactly one of the two marks the checks read, takes a POST only, and is refused by its own
+    /// check before its body is read: a page's route a request with no Origin and no header (as
+    /// the web app's server sends), a server's route a request from the sign-in host's own page.
+    /// A route mapped outside the two groups, or through both, fails here.
     /// </summary>
     [Fact]
-    public async Task EveryRouteButThePipelinesTwoIsChecked()
+    public async Task EveryRouteButThePipelinesTwoIsCheckedByExactlyOneMark()
     {
         await World.DeployAsync(cluster, Cancel);
-        var link = await TeamAsync();
         await using var site = new SignInSite(cluster);
 
         var routes = site.Routes.ToList();
+        static bool Page(RouteEndpoint route) => route.Metadata.GetMetadata<SignInApi.WriteChecked>() is not null;
+        static bool Server(RouteEndpoint route) => route.Metadata.GetMetadata<SignInApi.ServerChecked>() is not null;
         Assert.Equal(
             ["/health", "/version"],
-            routes
-                .Where(route => route.Metadata.GetMetadata<SignInApi.WriteChecked>() is null)
-                .Select(route => route.RoutePattern.RawText)
-                .Order(StringComparer.Ordinal)
+            routes.Where(route => !Page(route) && !Server(route)).Select(route => route.RoutePattern.RawText).Order(StringComparer.Ordinal)
+        );
+        Assert.DoesNotContain(routes, route => Page(route) && Server(route));
+        Assert.Equal(PagesRoutes.Order(StringComparer.Ordinal), routes.Where(Page).Select(route => route.RoutePattern.RawText!).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [SignInApi.RevokePath, SignInApi.TokenPath],
+            routes.Where(Server).Select(route => route.RoutePattern.RawText!).Order(StringComparer.Ordinal)
         );
 
-        var marked = routes.Where(route => route.Metadata.GetMetadata<SignInApi.WriteChecked>() is not null).ToList();
-        Assert.NotEmpty(marked);
-        foreach (var route in marked)
+        foreach (var route in routes.Where(route => Page(route) || Server(route)))
         {
             var methods = Assert.IsType<HttpMethodMetadata>(route.Metadata.GetMetadata<IHttpMethodMetadata>(), exactMatch: false).HttpMethods;
             Assert.Equal(["POST"], methods);
-            var answer = await site.PostAsync(route.RoutePattern.RawText!, SignInSite.OpenBody(link), origin: null, header: null);
+            var answer = Page(route)
+                ? await site.PostAsync(route.RoutePattern.RawText!, "{}", origin: null, header: null)
+                : await site.PostAsync(route.RoutePattern.RawText!, "{}");
             Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (answer.Status, answer.Body));
         }
 
@@ -245,6 +284,8 @@ public sealed class SignInApiTests(TestCluster cluster)
     [InlineData("/Api/Invitation/Open")]
     [InlineData("/api/INVITATION/open")]
     [InlineData("/API/invitation/accept")]
+    [InlineData("/API/Sign-In/Begin")]
+    [InlineData("/api/WEB-APP")]
     public async Task AWriteIsCheckedWhateverThePathsLetterCase(string path)
     {
         await World.DeployAsync(cluster, Cancel);
@@ -255,6 +296,20 @@ public sealed class SignInApiTests(TestCluster cluster)
 
         Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (answer.Status, answer.Body));
         Assert.Equal(0L, await Ceremonies());
+    }
+
+    /// <summary>The server's check holds on every spelling of its routes' paths too: a page's request is refused.</summary>
+    [Theory]
+    [InlineData("/SERVER/token")]
+    [InlineData("/Server/Revoke")]
+    public async Task TheServersCheckHoldsWhateverThePathsLetterCase(string path)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+
+        var answer = await site.PostAsync(path, """{"code":"x","verifier":"y"}""");
+
+        Assert.Equal((HttpStatusCode.Forbidden, Forbidden), (answer.Status, answer.Body));
     }
 
     /// <summary>
@@ -593,13 +648,17 @@ public sealed class SignInPagesTests
     /// <summary>
     /// Under the policy a page loads nothing from another host and runs nothing written into it:
     /// every script and stylesheet is a file of the site, and no page holds a script, a style or a
-    /// handler of its own.
+    /// handler of its own. Each page has a title of its own, which the deploy's hosting step looks
+    /// for in what each address serves.
     /// </summary>
     [Fact]
     public void NoPageLoadsFromElsewhereOrHoldsItsOwnScriptOrStyle()
     {
         var pages = Directory.GetFiles(Pages, "*.html");
         Assert.Equal(["index.html", "invitation.html"], pages.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        var titles = pages.Select(page => Regex.Match(File.ReadAllText(page), "<title>[^<]*</title>").Value).ToList();
+        Assert.DoesNotContain("", titles);
+        Assert.Equal(titles.Count, titles.Distinct(StringComparer.Ordinal).Count());
         foreach (var page in pages)
         {
             var html = File.ReadAllText(page);
@@ -617,13 +676,25 @@ public sealed class SignInPagesTests
         }
     }
 
-    /// <summary>The team's words go into the page as text, never as markup.</summary>
+    /// <summary>
+    /// A team's words go into a page as text, never as markup, and no script keeps anything in the
+    /// browser's storage or sends a credential.
+    /// </summary>
     [Fact]
-    public void TheScriptPutsTextInAsText()
+    public void TheScriptsPutTextInAsTextAndKeepNothing()
     {
-        var script = File.ReadAllText(Path.Combine(Pages, "invitation.js"));
+        var scripts = Directory.GetFiles(Pages, "*.js");
+        Assert.Equal(["common.js", "invitation.js", "sign-in.js"], scripts.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        foreach (var file in scripts)
+        {
+            var script = File.ReadAllText(file);
+            Assert.DoesNotMatch(@"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|setTimeout\(\s*[""'`]", script);
+            Assert.DoesNotMatch(@"localStorage|sessionStorage|indexedDB|document\.cookie|caches\.", script);
+        }
 
-        Assert.DoesNotMatch(@"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", script);
+        // One function writes to the service, without the browser's credentials.
+        Assert.Single(Regex.Matches(string.Concat(scripts.Select(File.ReadAllText)), @"\bfetch\("));
+        Assert.Contains("credentials: \"omit\"", File.ReadAllText(Path.Combine(Pages, "common.js")));
     }
 
 #if DEBUG
@@ -643,6 +714,8 @@ public sealed class SignInPagesTests
     [InlineData("/", "index.html", "text/html")]
     [InlineData("/invitation", "invitation.html", "text/html")]
     [InlineData("/invitation.js", "invitation.js", "text/javascript")]
+    [InlineData("/common.js", "common.js", "text/javascript")]
+    [InlineData("/sign-in.js", "sign-in.js", "text/javascript")]
     [InlineData("/style.css", "style.css", "text/css")]
     public async Task InALocalRunThePagesAreServedWithHostingsHeaders(string path, string file, string type)
     {
