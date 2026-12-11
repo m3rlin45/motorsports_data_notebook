@@ -49,7 +49,7 @@ temporary log line, since removed):
 |---|---|
 | The request's `Host` behind Hosting | the service's own `run.app` address, for a custom domain and for `web.app` alike: it says nothing of the site |
 | The site's name | arrives in `X-Forwarded-Host`, and Hosting replaces one the caller sent. But the service's `run.app` address answers the public directly, and there the caller writes the header: it proves nothing |
-| Cookies behind Hosting | only `__session` arrives, and exactly one of it: the first in the browser's header, whether two or three were sent, on one `Cookie` line or two. The service cannot see that a second was sent |
+| Cookies behind Hosting | only `__session` arrives. On 2026-12-10, on a `GET` of `/version`, exactly one of it arrived: the first in the header, whether two or three were sent, on one `Cookie` line or two. On 2026-12-11, on a `POST` of an API route, **every `__session` sent arrived** (two and three; from Chromium 151, and from curl on one `Cookie` line and on two, over HTTP/2 and HTTP/1.1). Why the two differ was not measured, so nothing rests on either: the web server refuses a request with more than one, and one that does not answer to the page's mark |
 | Cookies on the direct address | every cookie arrives; ASP.NET Core keeps the last of two of one name |
 | Other headers | `Origin` and a header of the caller's own pass through unchanged |
 
@@ -59,9 +59,10 @@ and the relying-party ID from a table compiled into the image by that name
 (`cloud/Service/Deployment.cs`): never from a request, and never compiled in under another key,
 since production runs staging's image. Told nothing, as production is until its switch, a
 service is as it was before #434; told a name the table does not hold, it stops at start.
-A browser sends the cookie with the longer path first and then the older one, so another site
-under `inferno.racing` can make a `__session` it planted the one Hosting passes on, and whoever
-uses that browser would work in the planter's team unawares. Hosting has no setting for it, and
+A browser sends the cookie with the longer path first and then the older one, and any host under
+`inferno.racing` may write a cookie for all of them, so another site there can put a `__session`
+of its own in someone's browser, ahead of ours; a server that took the cookie's word would have
+that person work in the planter's team unawares. Hosting has no setting for it, and
 a `__Host-` cookie does not pass Hosting. So (#433, ruling 83): before sign-in the web app has
 no cookie, and its page keeps the PKCE verifier and the state in the storage of its own origin;
 after sign-in the page sends, with every request, a mark made from the token, and the server
@@ -354,9 +355,9 @@ headless Chromium 151 with a virtual authenticator; no real key yet):
 two pages beside its public page: `/app`, and `/signed-in`, where a sign-in returns. The token of
 a sign-in lives in the `__session` cookie, which only the server reads; the page holds a mark made
 from the token and sends it with every request, and the server answers only when the two agree.
-So a cookie planted in a browser from elsewhere (Hosting passes on one `__session` and cannot
-tell whose) signs nobody in to anything: the page that did not make the session has no mark for
-it.
+So a cookie planted in a browser from elsewhere signs nobody in to anything: the page did not
+make that session and has no mark for it, and a request that carries two cookies is refused
+whatever its mark.
 
 | Route | What it does |
 |---|---|
@@ -392,6 +393,28 @@ it.
 - **Pages**: no inline script or style, every text from the server put in as text, the fragment
   taken out of the address bar before any request, and `/signed-in` makes no request without a
   kept verifier and a state that matches.
+
+The web app's session on staging, 2026-12-11 (a throwaway team; a headless Chromium 151 with a
+virtual authenticator, through the real pages of both sites, nothing stood in for; no real key
+yet):
+
+| Asked | Found |
+|---|---|
+| The main site's header rules | on `/app`, `/signed-in`, the scripts and the stylesheet: all four headers. On `/` and `/logo.png`: none of them (Hosting's own `cache-control: max-age=3600`), and `/` is the file byte for byte. A rule's source matches the clean address. `/index.html` and `/app.html` answer `301` to `/` and `/app` |
+| `Set-Cookie` through Hosting | arrives: `create`'s cookie is in the browser's jar as written (host-only, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`, 90 days), and `document.cookie` is empty. A 401's clearing arrives too |
+| The whole path | `/app` signed out; "Sign in"; the sign-in page; one press there; `/signed-in`; `/app` showing the team's name, the person and "the owner". `create` `200`, `read` `200`; a reload asks `read` alone. The page keeps the mark and nothing else; no content-policy violation; every API answer `private, no-store` with no `Access-Control-*` header |
+| The web server's call to the sign-in service | through Hosting, as built: `create` redeemed the code, `end` revoked the token |
+| Signing out | `end` `200`, the cookie gone, the page signed out; `read` with the old cookie and the old mark is `401` |
+| A request from another origin | the sign-in page's own content policy stops it in the browser. With that policy lifted, a request from the sign-in host's page reaches the server with the session's cookie (the two hosts are one site to a browser) and is answered `403`; the session is unharmed and still reads. From a program with no `Origin`, `403` |
+| **A second `__session`, written for `.staging.inferno.racing` as a sibling host could, while signed in** | both cookies reach the server and `read` is `401` ("more than one session cookie"); the 401 clears our own cookie, so **the live session is ended in that browser** (its token is not revoked; nothing else holds it, and it ends after 30 days without use). The planted cookie signs nobody in |
+| Signing in again while the planted cookie lives | `create` `200` and a new cookie, then `read` `401` and the cookie cleared again: **nobody can sign in in that browser until the planted cookie is gone** (it was given an hour's life here; a planter chooses). The same with the planted cookie on the path `/api`, and with it planted before any sign-in |
+| With the planted cookies removed | signing in works at once |
+
+What ruling 83 stated as the cost holds as measured, and is a little more than its wording: a
+sibling host can keep someone from signing in until its cookie is cleared, and can also end a
+session that is live. It cannot sign anyone in to anything. The page does not yet say why a
+sign-in led back to "signed out" (a stray `__session` cookie for the site's parent domain is the
+one cause found); telling the person so is owed.
 
 **The support reader** (#434 B9, the operator's third way into a team's data; #433, rulings 79
 and 81): a read-only role that depends on neither the sign-in service nor the web server.
