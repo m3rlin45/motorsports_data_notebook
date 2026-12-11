@@ -3,8 +3,27 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from mcp.server.mcpserver.exceptions import ToolError
 
 from . import mcp
+
+
+@contextmanager
+def _anticipated_errors() -> Iterator[None]:
+    """Re-raise the analysis library's anticipated failures as ``ToolError``.
+
+    From mcp 2.1.0 on, only a ``ToolError``'s message reaches the client; any other
+    exception is reported as a bare "Error executing tool <name>". The library raises
+    ``FileNotFoundError`` for a missing telemetry file, so pass that message through
+    unchanged.
+    """
+    try:
+        yield
+    except FileNotFoundError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 @mcp.tool()
@@ -54,14 +73,15 @@ def analyze_session(
         track_map = str(Path(output_dir) / "track_map.png")
         comparison_dir = str(Path(output_dir) / "comparisons")
 
-    result = run_session_analysis(
-        session_files=session_files,
-        profile=profile,
-        threshold=threshold,
-        session_num=session_num,
-        track_map=track_map,
-        comparison_dir=comparison_dir,
-    )
+    with _anticipated_errors():
+        result = run_session_analysis(
+            session_files=session_files,
+            profile=profile,
+            threshold=threshold,
+            session_num=session_num,
+            track_map=track_map,
+            comparison_dir=comparison_dir,
+        )
 
     output = {
         "report": result.report.to_dict(),
