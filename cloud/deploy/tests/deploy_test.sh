@@ -372,7 +372,7 @@ expect "hosting runs in staging" step hosting
 expect "  releasing both sites in one release" called "deploy --only hosting:server,hosting:signin --project inferno-racing-staging --non-interactive"
 expect "  each target meaning staging's site" called 'firebaserc {"targets":{"inferno-racing-staging":{"hosting":{"server":["inferno-racing-staging"],"signin":["inferno-racing-staging-auth"]}}}}'
 expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
-expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Inferno Racing sign-in</title>)"
+expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Sign in: Inferno Racing</title>)"
 expect "  and its invitation page, at its address without .html" said "https://inferno-racing-staging-auth.web.app/invitation shows the page (<title>Your invitation: Inferno Racing</title>)"
 expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
 

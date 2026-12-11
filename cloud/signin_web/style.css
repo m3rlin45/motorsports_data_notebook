@@ -36,3 +36,6 @@ button, .action {
 }
 button:disabled { background: #999; cursor: default; }
 .problem { color: #8a0b12; font-weight: 600; }
+.teams ul { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.teams button { margin: 1rem 0 0; }
+.teams .role { display: block; font-weight: 400; font-size: 0.9em; }

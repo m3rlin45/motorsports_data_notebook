@@ -5,13 +5,44 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="robots" content="noindex">
-    <title>Inferno Racing sign-in</title>
+    <title>Sign in: Inferno Racing</title>
     <link rel="stylesheet" href="/style.css">
+    <script src="/common.js" defer></script>
+    <script src="/sign-in.js" defer></script>
   </head>
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <p>Sign-in is not open yet.</p>
+      <p id="opening">Getting sign-in ready…</p>
+      <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
+
+      <section id="ready" hidden>
+        <p>
+          Sign in with the passkey you saved for your account. Your phone or computer will ask for
+          your fingerprint, your face or its screen lock.
+        </p>
+        <button id="sign-in" type="button">Sign in with a passkey</button>
+      </section>
+
+      <section id="teams" class="teams" hidden>
+        <p>Which team are you signing in to?</p>
+        <ul id="team-list"></ul>
+      </section>
+
+      <section id="no-team" hidden>
+        <p>Your account is not a member of any team now.</p>
+        <p>To join one, ask its owner or an admin for an invitation.</p>
+      </section>
+
+      <p id="going" hidden>Signing you in…</p>
+
+      <section id="no-app" hidden>
+        <p>Sign-in starts from the app.</p>
+        <a id="app" class="action" hidden>Open the app</a>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Try again</button>
     </main>
   </body>
 </html>

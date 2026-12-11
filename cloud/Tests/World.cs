@@ -102,117 +102,53 @@ internal static class World
             );
         }
 
+        // Signing in, by the data layer's own methods, which the sign-in service's routes call: an
+        // assertion ceremony, which names nobody, used once; the passkey's counter and last use;
+        // a security event; the account's pass and its teams; a pass for the team picked, which
+        // ends when the first does; the code of the redirect, with the PKCE challenge; the code
+        // redeemed with the verifier, which makes the sign-in, its last use and a security event.
+        // The passkey library is stood in for: the answer is taken as the owner's passkey with a
+        // counter of 1.
+        var hash = MadeUp();
+        SignInMade signedIn;
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            var signIn = new SignInDatabase(database);
+            var opened = await signIn.OpenSignInAsync(
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                _ => Task.FromResult(new SignInCeremony("{}", "{}")),
+                cancel
+            );
+            var (pass, teamPass, code, challenge) = (MadeUp(), MadeUp(), MadeUp(), SHA256.HashData(RandomNumberGenerator.GetBytes(32)));
+            var finished = Assert.IsType<SignInStep<SignedIn>.Done>(
+                await signIn.FinishSignInAsync(
+                    opened.Ceremony,
+                    (_, _) => Task.FromResult<AssertedPasskey?>(new AssertedPasskey(enrolled.Account, credential, 1)),
+                    new PassToMake(pass, DateTimeOffset.UtcNow.AddMinutes(5)),
+                    cancel
+                )
+            );
+            var only = Assert.Single(finished.Made.Teams);
+            Assert.Equal((team.Team, name, "owner"), (only.Id, only.Name, only.Role));
+            Assert.IsType<SignInStep<PassOfTeam>.Done>(await signIn.PickTeamAsync(pass, team.Team, teamPass, cancel));
+            Assert.IsType<SignInStep<PassOfTeam>.Done>(
+                await signIn.MakeCodeAsync(teamPass, new CodeToMake(code, challenge, DateTimeOffset.UtcNow.AddSeconds(60)), cancel)
+            );
+            signedIn = Assert.IsType<SignInStep<SignInMade>.Done>(
+                    await signIn.RedeemCodeAsync(code, challenge, new SessionToMake(hash, DateTimeOffset.UtcNow.AddDays(90)), cancel)
+                )
+                .Made;
+        }
+
         var made = new TeamOf(
             team.Team,
             enrolled.Account,
             team.Person,
             enrolled.Membership,
-            Guid.CreateVersion7(),
-            MadeUp(),
+            signedIn.SignIn,
+            hash,
             team.Invitation,
             credential
-        );
-        await AsSignInAsync(
-            cluster,
-            async connection =>
-            {
-                // Signing in: an assertion ceremony, which names no user; the passkey found by
-                // its id, its counter and last use written; the account's teams; a pass for the
-                // account, then one for the account and the team picked, which ends when the
-                // first does; the code of the redirect; the code redeemed with the PKCE verifier,
-                // which makes the sign-in; a security event.
-                var ceremony = await connection.ScalarAsync<Guid>(
-                    "insert into account.webauthn_ceremony (kind, state, expires_at) values ('authentication', '{}', now() + interval '5 minutes') returning id",
-                    cancel
-                );
-                await connection.RunAsync(
-                    "update account.webauthn_ceremony set used_at = now() where id = @id and used_at is null and expires_at > now()",
-                    cancel,
-                    ("id", ceremony)
-                );
-                Assert.Equal(
-                    made.User,
-                    await connection.ScalarAsync<Guid>(
-                        "update account.credential set sign_count = 1, last_used_at = now() where credential_id = @credential returning user_id",
-                        cancel,
-                        ("credential", made.Credential)
-                    )
-                );
-                Assert.Equal(
-                    name,
-                    await connection.ScalarAsync<string>(
-                        "select string_agg(t.name, ',') from team.membership m join operator.team t on t.id = m.team_id where m.user_id = @user",
-                        cancel,
-                        ("user", made.User)
-                    )
-                );
-                var (asserted, pass, code, verifier) = (MadeUp(), MadeUp(), MadeUp(), RandomNumberGenerator.GetBytes(32));
-                await connection.RunAsync(
-                    "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @pass, now() + interval '5 minutes')",
-                    cancel,
-                    ("user", made.User),
-                    ("pass", asserted)
-                );
-                Assert.Equal(
-                    1,
-                    await connection.RunAsync(
-                        """
-                        insert into account.page_pass (user_id, team_id, pass_hash, expires_at)
-                        select user_id, @team, @pass, expires_at from account.page_pass
-                        where pass_hash = @asserted and team_id is null and expires_at > now()
-                        """,
-                        cancel,
-                        ("team", made.Team),
-                        ("pass", pass),
-                        ("asserted", asserted)
-                    )
-                );
-                await connection.RunAsync(
-                    """
-                    insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at)
-                    select user_id, team_id, 'web', @code, @challenge, now() + interval '60 seconds'
-                    from account.page_pass where pass_hash = @pass and team_id is not null and expires_at > now()
-                    """,
-                    cancel,
-                    ("code", code),
-                    ("challenge", SHA256.HashData(verifier)),
-                    ("pass", pass)
-                );
-                Assert.Equal(
-                    1,
-                    await connection.RunAsync(
-                        """
-                        update account.auth_code set used_at = now()
-                        where code_hash = @code and used_at is null and expires_at > now() and pkce_challenge = sha256(@verifier)
-                        """,
-                        cancel,
-                        ("code", code),
-                        ("verifier", verifier)
-                    )
-                );
-                await connection.RunAsync(
-                    """
-                    insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
-                    select @id, user_id, team_id, 'browser', @hash, now() + interval '30 days' from account.auth_code where code_hash = @code
-                    """,
-                    cancel,
-                    ("id", made.SignIn),
-                    ("hash", made.Hash),
-                    ("code", code)
-                );
-                await connection.RunAsync(
-                    "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@id, now())",
-                    cancel,
-                    ("id", made.SignIn)
-                );
-                await connection.RunAsync(
-                    "insert into account.user_security_event (user_id, kind, detail) values (@user, 'signed in', @name)",
-                    cancel,
-                    ("user", made.User),
-                    ("name", name)
-                );
-            },
-            cancel
         );
         return made;
     }
@@ -272,7 +208,7 @@ internal static class World
                 await connection.RunAsync(
                     """
                     insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
-                    values (@id, @user, @team, 'browser', @hash, now() + interval '30 days')
+                    values (@id, @user, @team, 'browser', @hash, now() + interval '90 days')
                     """,
                     cancel,
                     ("id", id),

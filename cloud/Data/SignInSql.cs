@@ -139,6 +139,131 @@ internal static class SignInSql
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'enrolled', @Detail)"
     );
 
+    // --- Signing in (#434 B2) ---------------------------------------------------------------------
+
+    /// <summary>An assertion ceremony, holding the passkey library's state: it names no account, no team, no invitation.</summary>
+    internal static readonly Statement<NewAssertion, None> BeginAssertion = Statement<NewAssertion, None>.Of(
+        """
+        insert into account.webauthn_ceremony (id, kind, state, expires_at)
+        values (@Id, 'authentication', @State, @ExpiresAt)
+        """
+    );
+
+    /// <summary>
+    /// An assertion ceremony, used: the one update that finds it unused and unexpired, so that of
+    /// two answers one has it. It answers the library's state.
+    /// </summary>
+    internal static readonly Statement<CeremonyId, SpentAssertion> SpendAssertion = Statement<CeremonyId, SpentAssertion>.Of(
+        """
+        update account.webauthn_ceremony set used_at = now()
+        where id = @Ceremony and kind = 'authentication' and invitation_id is null
+            and used_at is null and expires_at > now()
+        returning state
+        """
+    );
+
+    /// <summary>
+    /// A passkey's counter and last use, written after an assertion: the one update that finds the
+    /// account's passkey with a counter the new one rises above, or both at zero (an authenticator
+    /// that keeps no counter). It answers the passkey's row.
+    /// </summary>
+    internal static readonly Statement<PasskeyUse, PasskeyRow> MovePasskeyCount = Statement<PasskeyUse, PasskeyRow>.Of(
+        """
+        update account.credential set sign_count = @SignCount, last_used_at = now()
+        where user_id = @User and credential_id = @CredentialId
+            and (sign_count < @SignCount or (sign_count = 0 and @SignCount = 0))
+        returning id
+        """
+    );
+
+    /// <summary>The account's security event for a passkey used on the sign-in host.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordPasskeyUse = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey used', @Detail)"
+    );
+
+    /// <summary>A pass of the sign-in host's (#434 B2): for an account, and for a team if it names one.</summary>
+    internal static readonly Statement<NewPass, None> MakePass = Statement<NewPass, None>.Of(
+        """
+        insert into account.page_pass (id, user_id, team_id, pass_hash, expires_at)
+        values (@Id, @User, @Team, @PassHash, @ExpiresAt)
+        """
+    );
+
+    /// <summary>A pass by its hash, whatever it is: the caller says why one is not the pass it needs.</summary>
+    internal static readonly Statement<PassAt, PassRow> PassOf = Statement<PassAt, PassRow>.Of(
+        "select user_id, team_id, expires_at > now() as is_open, expires_at from account.page_pass where pass_hash = @PassHash"
+    );
+
+    /// <summary>
+    /// Whether the account has a live membership of the team: not ended, its person not removed,
+    /// the team active.
+    /// </summary>
+    internal static readonly Statement<MemberAt, Taken> LiveMembership = Statement<MemberAt, Taken>.Of(
+        """
+        select exists (
+            select from team.membership m
+            join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
+            join operator.team o on o.id = @team and o.status = 'active'
+            where m.team_id = @team and m.user_id = @User and (m.ends_at is null or m.ends_at > now())
+        ) as is_taken
+        """
+    );
+
+    /// <summary>The one-time code of a redirect to the web app, with the PKCE challenge it is redeemed against.</summary>
+    internal static readonly Statement<NewCode, None> MakeCode = Statement<NewCode, None>.Of(
+        """
+        insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at)
+        values (@Id, @User, @Team, 'web', @CodeHash, @Challenge, @ExpiresAt)
+        """
+    );
+
+    /// <summary>
+    /// The web app's code, used: the one update that finds it unused and unexpired, before the
+    /// verifier is compared. It answers the account, the team and the challenge.
+    /// </summary>
+    internal static readonly Statement<CodeAt, SpentCode> SpendCode = Statement<CodeAt, SpentCode>.Of(
+        """
+        update account.auth_code set used_at = now()
+        where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
+        returning user_id, team_id, pkce_challenge
+        """
+    );
+
+    /// <summary>A sign-in of an account to a team in a browser, found by its token's hash.</summary>
+    internal static readonly Statement<NewSignIn, None> MakeSignIn = Statement<NewSignIn, None>.Of(
+        """
+        insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
+        values (@Id, @User, @Team, 'browser', @CredentialHash, @ExpiresAt)
+        """
+    );
+
+    /// <summary>A sign-in's last use, in its row of its own: now, when it is made.</summary>
+    internal static readonly Statement<SignInId, None> MakeSignInUse = Statement<SignInId, None>.Of(
+        "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@SignIn, now())"
+    );
+
+    /// <summary>The account's security event for a sign-in made.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordSignIn = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'signed in', @Detail)"
+    );
+
+    /// <summary>
+    /// A sign-in ended, by its token's hash: the one update that finds it not already ended. It
+    /// answers the sign-in and its account.
+    /// </summary>
+    internal static readonly Statement<TokenAt, EndedSignIn> EndSignIn = Statement<TokenAt, EndedSignIn>.Of(
+        """
+        update account.sign_in set revoked_at = now()
+        where credential_hash = @CredentialHash and revoked_at is null
+        returning id, user_id, team_id
+        """
+    );
+
+    /// <summary>The account's security event for a sign-in ended.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordSignOut = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'signed out', @Detail)"
+    );
+
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
 
     /// <summary>Whether an account has the id.</summary>
@@ -151,6 +276,14 @@ internal static class SignInSql
         CredentialKey,
         CredentialOwner
     >.Of("select user_id from account.credential where credential_id = @CredentialId");
+
+    /// <summary>A passkey of an account, by the passkey's id: what an assertion is verified against.</summary>
+    internal static readonly Statement<PasskeyKey, StoredPasskey> PasskeyOfAccount = Statement<PasskeyKey, StoredPasskey>.Of(
+        """
+        select public_key, sign_count, is_backup_eligible, created_at
+        from account.credential where user_id = @Account and credential_id = @CredentialId
+        """
+    );
 }
 
 /// <summary>An email address, lower-case.</summary>
@@ -223,3 +356,52 @@ internal sealed record CredentialKey(byte[] CredentialId);
 
 /// <summary>The account a passkey is of.</summary>
 internal sealed record CredentialOwner(Guid UserId);
+
+/// <summary>A passkey of an account, by the passkey's id.</summary>
+internal sealed record PasskeyKey(Guid Account, byte[] CredentialId);
+
+/// <summary>An assertion ceremony to begin.</summary>
+internal sealed record NewAssertion(Guid Id, string State, DateTimeOffset ExpiresAt);
+
+/// <summary>An assertion ceremony as it was when it was used.</summary>
+internal sealed record SpentAssertion(string State);
+
+/// <summary>A passkey's new counter, after an assertion by it.</summary>
+internal sealed record PasskeyUse(Guid User, byte[] CredentialId, long SignCount);
+
+/// <summary>A passkey's row.</summary>
+internal sealed record PasskeyRow(Guid Id);
+
+/// <summary>A pass to make: for the account, and for a team if one is named.</summary>
+internal sealed record NewPass(Guid Id, Guid User, Guid? Team, byte[] PassHash, DateTime ExpiresAt);
+
+/// <summary>A pass, by its hash.</summary>
+internal sealed record PassAt(byte[] PassHash);
+
+/// <summary>A pass as its row holds it, and whether it is unexpired now.</summary>
+/// <param name="ExpiresAt">When it ends (UTC).</param>
+internal sealed record PassRow(Guid UserId, Guid? TeamId, bool IsOpen, DateTime ExpiresAt);
+
+/// <summary>An account in a team.</summary>
+internal sealed record MemberAt(Guid Team, Guid User);
+
+/// <summary>A code to make.</summary>
+internal sealed record NewCode(Guid Id, Guid User, Guid Team, byte[] CodeHash, byte[] Challenge, DateTimeOffset ExpiresAt);
+
+/// <summary>A code, by its hash.</summary>
+internal sealed record CodeAt(byte[] CodeHash);
+
+/// <summary>A code as it was when it was used.</summary>
+internal sealed record SpentCode(Guid UserId, Guid TeamId, byte[] PkceChallenge);
+
+/// <summary>A sign-in to make.</summary>
+internal sealed record NewSignIn(Guid Id, Guid User, Guid Team, byte[] CredentialHash, DateTimeOffset ExpiresAt);
+
+/// <summary>A sign-in, by its id.</summary>
+internal sealed record SignInId(Guid SignIn);
+
+/// <summary>A sign-in, by its token's hash.</summary>
+internal sealed record TokenAt(byte[] CredentialHash);
+
+/// <summary>A sign-in as it was when it was ended.</summary>
+internal sealed record EndedSignIn(Guid Id, Guid UserId, Guid TeamId);

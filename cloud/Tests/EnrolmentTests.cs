@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace InfernoCloud.Tests;
 
@@ -39,6 +40,7 @@ internal sealed class SignInSite : IAsyncDisposable
             {
                 services.AddSingleton(deployment ?? Deployment.Staging);
                 services.AddSingleton(this.database);
+                services.AddSingleton<ILoggerProvider>(Log);
                 more?.Invoke(services);
             })
         );
@@ -46,6 +48,9 @@ internal sealed class SignInSite : IAsyncDisposable
     }
 
     public HttpClient Client { get; }
+
+    /// <summary>What the service wrote to its log, a line a message, oldest first.</summary>
+    public CapturedLog Log { get; } = new();
 
     /// <summary>Every route of the service as hosted.</summary>
     public IEnumerable<RouteEndpoint> Routes =>
@@ -121,6 +126,25 @@ internal sealed class SignInSite : IAsyncDisposable
             ["credential"] = JsonNode.Parse(credential),
         }.ToJsonString();
 
+    public Task<Answer> BeginAsync() => PostAsync(SignInApi.BeginPath, "{}");
+
+    public Task<Answer> FinishAsync(Guid ceremony, string credential) =>
+        PostAsync(SignInApi.FinishPath, new JsonObject { ["ceremony"] = ceremony.ToString("D"), ["credential"] = JsonNode.Parse(credential) }.ToJsonString());
+
+    public Task<Answer> TeamAsync(string pass, Guid team) =>
+        PostAsync(SignInApi.TeamPath, new JsonObject { ["pass"] = pass, ["team"] = team.ToString("D") }.ToJsonString());
+
+    public Task<Answer> CodeAsync(string pass, string challenge) =>
+        PostAsync(SignInApi.CodePath, new JsonObject { ["pass"] = pass, ["challenge"] = challenge }.ToJsonString());
+
+    /// <summary>The token route, as the web app's server calls it: no <c>Origin</c>, no write header.</summary>
+    public Task<Answer> TokenAsync(string code, string verifier, string? origin = null, string? header = null) =>
+        PostAsync(SignInApi.TokenPath, new JsonObject { ["code"] = code, ["verifier"] = verifier }.ToJsonString(), origin: origin, header: header);
+
+    /// <summary>The revocation route, as the web app's server calls it: no <c>Origin</c>, no write header.</summary>
+    public Task<Answer> RevokeAsync(string token, string? origin = null, string? header = null) =>
+        PostAsync(SignInApi.RevokePath, new JsonObject { ["token"] = token }.ToJsonString(), origin: origin, header: header);
+
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
@@ -138,6 +162,37 @@ internal sealed class SignInSite : IAsyncDisposable
             length = 0;
             return false;
         }
+    }
+}
+
+/// <summary>
+/// A log that keeps every message the service's own code writes to it (not the framework's), to
+/// read why a request was refused.
+/// </summary>
+internal sealed class CapturedLog : ILoggerProvider
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> lines = new();
+
+    /// <summary>Every message so far, as "level: message".</summary>
+    public IReadOnlyList<string> Lines => [.. lines];
+
+    /// <summary>The messages written since <paramref name="mark"/> (a count of <see cref="Lines"/> taken before).</summary>
+    public IReadOnlyList<string> Since(int mark) => [.. lines.Skip(mark)];
+
+    public ILogger CreateLogger(string categoryName) =>
+        categoryName.StartsWith("InfernoCloud.", StringComparison.Ordinal) ? new Writer(lines) : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    public void Dispose() { }
+
+    private sealed class Writer(System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Enqueue($"{logLevel}: {formatter(state, exception)}");
     }
 }
 
@@ -231,7 +286,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         // verified, a discoverable credential, no attestation, five minutes.
         var options = opened.Options;
         Assert.Equal("auth.staging.inferno.racing", options.GetProperty("rp").GetProperty("id").GetString());
-        var account = SoftAuthenticator.UserHandle(options);
+        var account = SoftAuthenticator.UserHandleOf(options);
         Assert.Equal(Address, options.GetProperty("user").GetProperty("name").GetString());
         Assert.Equal("Ada Owner", options.GetProperty("user").GetProperty("displayName").GetString());
         var selection = options.GetProperty("authenticatorSelection");
