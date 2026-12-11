@@ -1,8 +1,8 @@
 """MCP server for motorsports telemetry coaching."""
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP("inferno-driving-coach")
+mcp = MCPServer("inferno-driving-coach")
 
 from . import prompts, tools  # noqa: E402, F401
 

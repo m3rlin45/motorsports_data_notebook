@@ -76,7 +76,7 @@ authors = [
 ]
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "mcp>=1.2.0",
+    "mcp>=2.0.0,<3",
     "motorsports-data-notebook",
 ]
 
@@ -125,9 +125,9 @@ Also add `"mcp.*"` to the root mypy overrides `ignore_missing_imports` list.
 
 **`__init__.py`:**
 ```python
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP("inferno-driving-coach")
+mcp = MCPServer("inferno-driving-coach")
 
 from . import tools, prompts  # noqa: F401, E402
 
