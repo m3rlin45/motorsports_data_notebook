@@ -121,6 +121,23 @@ public sealed class TestCluster
     }
 
     /// <summary>
+    /// The database dropped and made again (#433, ruling 80), as Cloud SQL makes a new one: owned
+    /// by the admin role, with PostgreSQL's own defaults and nothing of ours. The instance keeps
+    /// its roles and logins, their memberships and limits: they belong to the whole server.
+    /// </summary>
+    public async Task RemakeDatabaseAsync(CancellationToken cancel)
+    {
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        foreach (
+            var statement in new[] { $"drop database {Database} with (force)", $"create database {Database} owner {Admin}" }
+        )
+        {
+            await using var command = server.CreateCommand(statement);
+            await command.ExecuteNonQueryAsync(cancel);
+        }
+    }
+
+    /// <summary>
     /// A person's login, as Cloud SQL's API leaves one it makes for a Google account: it can sign
     /// in, it is in Cloud SQL's role for people with what that holds inherited, it has no
     /// connection limit, and the admin role can manage it. The guard dresses it at its next run.
