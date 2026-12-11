@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 using Microsoft.Extensions.Logging;
@@ -16,49 +15,25 @@ namespace InfernoCloud.SignIn;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every route is a POST, and is checked before anything else by the group it is mapped through,
-/// which marks it; nothing is mapped outside the two groups. A page's route
-/// (<see cref="WriteChecked"/>): the request's <c>Origin</c> must be exactly the sign-in host's
-/// origin, and it must carry <see cref="WriteHeader"/>: <see cref="WriteHeaderValue"/>, which a
-/// page of another origin cannot send without the browser asking this service first, and this
-/// service answers no such question; the service's own <c>run.app</c> address, the web app's
-/// origin, and no <c>Origin</c> at all are refused alike (403). A server's route
-/// (<see cref="ServerChecked"/>): the request carries no <c>Origin</c> at all, which a browser's
-/// POST always does, so that no page of any origin, ours included, reaches it (403).
+/// Every route is a POST, mapped through one of the two groups of <see cref="ApiRoutes"/> and
+/// checked by its mark before anything else; nothing is mapped outside them. A page's route: the
+/// request's <c>Origin</c> must be exactly the sign-in host's origin, with
+/// <see cref="ApiRoutes.WriteHeader"/>; the service's own <c>run.app</c> address, the web app's
+/// origin, and no <c>Origin</c> at all are refused alike (403). A route of the web app's server
+/// (<c>token</c>, <c>revoke</c>): the request carries no <c>Origin</c> at all (403).
 /// </para>
 /// <para>
-/// The check belongs to the route, not to a path: it runs on every request whose route carries a
-/// mark, after routing has chosen the route (so whatever the letter case of the path that reached
-/// it) and before the route's handler binds or reads anything. A request that reaches no route is
-/// the framework's 404 or 405.
-/// </para>
-/// <para>
-/// A request is JSON, at most <see cref="MaxBodyBytes"/>, with exactly the properties its route
-/// reads. Anything else, and every refusal, is one answer that says nothing of why (400,
-/// <c>{"error":"refused"}</c>); the reason of a sign-in's refusal goes to the service's log,
-/// without a token or an address. Every answer is <c>no-store</c> (the pipeline's middleware,
+/// A request is JSON, at most <see cref="StrictJson.MaxBodyBytes"/>, with exactly the properties
+/// its route reads (<see cref="StrictJson"/>). Anything else, and every refusal, is one answer
+/// that says nothing of why (400, <c>{"error":"refused"}</c>); the reason of a sign-in's refusal
+/// goes to the service's log, without a token or an address. Every answer is <c>no-store</c> (the pipeline's middleware,
 /// <see cref="ServiceApp.MapPipelineRoutes"/>). No route reads a cookie or sets one (#433, ruling
 /// 67).
 /// </para>
 /// </remarks>
 public static class SignInApi
 {
-    /// <summary>The header every write of a page carries.</summary>
-    public const string WriteHeader = "X-Inferno";
-
-    /// <summary>Its one value.</summary>
-    public const string WriteHeaderValue = "1";
-
-    /// <summary>The largest request body read: an answer to a ceremony with room to spare.</summary>
-    public const int MaxBodyBytes = 16 * 1024;
-
-    /// <summary>The prefix of every route of the pages: their group's.</summary>
-    public const string Prefix = "/api";
-
-    /// <summary>The prefix of every route of the web app's server: their group's.</summary>
-    public const string ServerPrefix = "/server";
-
-    /// <summary>The routes, within their group.</summary>
+    /// <summary>The routes of the pages, within their group.</summary>
     private const string OpenRoute = "/invitation/open";
 
     /// <inheritdoc cref="OpenRoute"/>
@@ -79,38 +54,26 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string CodeRoute = "/sign-in/code";
 
-    /// <inheritdoc cref="OpenRoute"/>
-    private const string TokenRoute = "/token";
-
-    /// <inheritdoc cref="OpenRoute"/>
-    private const string RevokeRoute = "/revoke";
-
     /// <summary>The routes' paths.</summary>
-    public const string OpenPath = Prefix + OpenRoute;
+    public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
     /// <inheritdoc cref="OpenPath"/>
-    public const string AcceptPath = Prefix + AcceptRoute;
+    public const string AcceptPath = ApiRoutes.PagesPrefix + AcceptRoute;
 
     /// <inheritdoc cref="OpenPath"/>
-    public const string WebAppPath = Prefix + WebAppRoute;
+    public const string WebAppPath = ApiRoutes.PagesPrefix + WebAppRoute;
 
     /// <inheritdoc cref="OpenPath"/>
-    public const string BeginPath = Prefix + BeginRoute;
+    public const string BeginPath = ApiRoutes.PagesPrefix + BeginRoute;
 
     /// <inheritdoc cref="OpenPath"/>
-    public const string FinishPath = Prefix + FinishRoute;
+    public const string FinishPath = ApiRoutes.PagesPrefix + FinishRoute;
 
     /// <inheritdoc cref="OpenPath"/>
-    public const string TeamPath = Prefix + TeamRoute;
+    public const string TeamPath = ApiRoutes.PagesPrefix + TeamRoute;
 
     /// <inheritdoc cref="OpenPath"/>
-    public const string CodePath = Prefix + CodeRoute;
-
-    /// <inheritdoc cref="OpenPath"/>
-    public const string TokenPath = ServerPrefix + TokenRoute;
-
-    /// <inheritdoc cref="OpenPath"/>
-    public const string RevokePath = ServerPrefix + RevokeRoute;
+    public const string CodePath = ApiRoutes.PagesPrefix + CodeRoute;
 
     /// <summary>
     /// The web app's page a sign-in returns to, on <see cref="Deployment.WebOrigin"/>, with the code
@@ -127,22 +90,6 @@ public static class SignInApi
     /// <summary>The longest a sign-in lasts (#434 B2: 90 days at most).</summary>
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(90);
 
-    /// <summary>The mark of a page's route, which the write check holds; the pages' group gives it to every route of it.</summary>
-    public sealed class WriteChecked
-    {
-        private WriteChecked() { }
-
-        internal static WriteChecked Mark { get; } = new();
-    }
-
-    /// <summary>The mark of a route of the web app's server, which the server check holds; the server's group gives it to every route of it.</summary>
-    public sealed class ServerChecked
-    {
-        private ServerChecked() { }
-
-        internal static ServerChecked Mark { get; } = new();
-    }
-
     internal static void MapSignInApi(this WebApplication app, Deployment deployment, MainDatabase database)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("InfernoCloud.SignIn.Api");
@@ -150,36 +97,20 @@ public static class SignInApi
         var passkeys = new Passkeys(deployment, logger);
         var signIn = new SignInDatabase(database);
 
-        // The checks, on the route routing chose: a middleware after routing and before the
-        // route's handler, so that nothing of the request is bound or read before them.
-        app.Use(
-            async (context, next) =>
-            {
-                var marks = context.GetEndpoint()?.Metadata;
-                if (
-                    (marks?.GetMetadata<WriteChecked>() is not null && !IsOurWrite(context.Request, deployment))
-                    || (marks?.GetMetadata<ServerChecked>() is not null && context.Request.Headers.Origin.Count != 0)
-                )
-                {
-                    await Answer(context, StatusCodes.Status403Forbidden, new Refusal("forbidden"));
-                    return;
-                }
-
-                await next(context);
-            }
-        );
+        // The pages' writes come from the sign-in host's own origin.
+        app.UseApiChecks(deployment.SignInOrigin);
 
         // Every route of the pages is mapped through this group, and every route of the web
         // app's server through the next; no other way.
-        var api = app.MapGroup(Prefix).WithMetadata(WriteChecked.Mark);
-        var server = app.MapGroup(ServerPrefix).WithMetadata(ServerChecked.Mark);
+        var api = app.MapPagesGroup();
+        var server = app.MapServerGroup();
 
         // The invitation's page, opened from its link: a registration ceremony bound to it.
         api.MapPost(
             OpenRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await ReadAsync(http.Request, SignInJson.Default.OpenRequest, cancel) is not { } request)
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.OpenRequest, cancel) is not { } request)
                 {
                     return Refused;
                 }
@@ -212,7 +143,7 @@ public static class SignInApi
                             opened.Invited.Address,
                             opened.Invited.PersonName
                         ),
-                        SignInJson.Default.OpenAnswer
+                        SignInJson.Strict.OpenAnswer
                     );
                 }
                 catch (DatabaseException failed)
@@ -228,7 +159,7 @@ public static class SignInApi
             async (HttpContext http, CancellationToken cancel) =>
             {
                 if (
-                    await ReadAsync(http.Request, SignInJson.Default.AcceptRequest, cancel) is not { } request
+                    await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AcceptRequest, cancel) is not { } request
                     || request.Credential.ValueKind != JsonValueKind.Object
                 )
                 {
@@ -250,7 +181,7 @@ public static class SignInApi
                         cancel
                     );
                     return acceptance is InvitationAcceptance.Accepted
-                        ? Results.Json(new AcceptAnswer(true), SignInJson.Default.AcceptAnswer)
+                        ? Results.Json(new AcceptAnswer(true), SignInJson.Strict.AcceptAnswer)
                         : Refused;
                 }
                 catch (DatabaseException failed)
@@ -264,9 +195,9 @@ public static class SignInApi
         api.MapPost(
             WebAppRoute,
             async (HttpContext http, CancellationToken cancel) =>
-                await ReadAsync(http.Request, SignInJson.Default.Nothing, cancel) is null
+                await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null
                     ? RefusedFor(logger, "web-app", NotTheRoutes)
-                    : Results.Json(new WebAppAnswer(deployment.WebOrigin), SignInJson.Default.WebAppAnswer)
+                    : Results.Json(new WebAppAnswer(deployment.WebOrigin), SignInJson.Strict.WebAppAnswer)
         );
 
         // The sign-in page, opened: an assertion ceremony for a discoverable passkey, for nobody.
@@ -274,7 +205,7 @@ public static class SignInApi
             BeginRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await ReadAsync(http.Request, SignInJson.Default.Nothing, cancel) is null)
+                if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null)
                 {
                     return RefusedFor(logger, "begin", NotTheRoutes);
                 }
@@ -287,7 +218,7 @@ public static class SignInApi
                         cancel
                     );
                     using var options = JsonDocument.Parse(opened.OptionsJson);
-                    return Results.Json(new BeginAnswer(opened.Ceremony, options.RootElement.Clone()), SignInJson.Default.BeginAnswer);
+                    return Results.Json(new BeginAnswer(opened.Ceremony, options.RootElement.Clone()), SignInJson.Strict.BeginAnswer);
                 }
                 catch (DatabaseException failed)
                 {
@@ -302,7 +233,7 @@ public static class SignInApi
             async (HttpContext http, CancellationToken cancel) =>
             {
                 if (
-                    await ReadAsync(http.Request, SignInJson.Default.FinishRequest, cancel) is not { } request
+                    await StrictJson.ReadAsync(http.Request, SignInJson.Strict.FinishRequest, cancel) is not { } request
                     || request.Credential.ValueKind != JsonValueKind.Object
                 )
                 {
@@ -326,7 +257,7 @@ public static class SignInApi
                         signedIn =>
                             Results.Json(
                                 new FinishAnswer(pass.Text, [.. signedIn.Teams.Select(team => new TeamAnswer(team.Id, team.Name, team.Role))]),
-                                SignInJson.Default.FinishAnswer
+                                SignInJson.Strict.FinishAnswer
                             )
                     );
                 }
@@ -342,7 +273,7 @@ public static class SignInApi
             TeamRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await ReadAsync(http.Request, SignInJson.Default.TeamRequest, cancel) is not { } request)
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.TeamRequest, cancel) is not { } request)
                 {
                     return RefusedFor(logger, "team", NotTheRoutes);
                 }
@@ -356,7 +287,7 @@ public static class SignInApi
                 {
                     var teamPass = Secret.New();
                     var picked = await signIn.PickTeamAsync(pass, request.Team, teamPass.Hash, cancel);
-                    return Answered(picked, "team", logger, _ => Results.Json(new PassAnswer(teamPass.Text), SignInJson.Default.PassAnswer));
+                    return Answered(picked, "team", logger, _ => Results.Json(new PassAnswer(teamPass.Text), SignInJson.Strict.PassAnswer));
                 }
                 catch (DatabaseException failed)
                 {
@@ -370,7 +301,7 @@ public static class SignInApi
             CodeRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await ReadAsync(http.Request, SignInJson.Default.CodeRequest, cancel) is not { } request)
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.CodeRequest, cancel) is not { } request)
                 {
                     return RefusedFor(logger, "code", NotTheRoutes);
                 }
@@ -393,7 +324,7 @@ public static class SignInApi
                         made,
                         "code",
                         logger,
-                        _ => Results.Json(new CodeAnswer(code.Text, deployment.WebOrigin + SignedInPath), SignInJson.Default.CodeAnswer)
+                        _ => Results.Json(new CodeAnswer(code.Text, deployment.WebOrigin + SignedInPath), SignInJson.Strict.CodeAnswer)
                     );
                 }
                 catch (DatabaseException failed)
@@ -405,10 +336,10 @@ public static class SignInApi
 
         // The web app's server redeems the code with the PKCE verifier: a sign-in, and its token once.
         server.MapPost(
-            TokenRoute,
+            ApiRoutes.TokenRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await ReadAsync(http.Request, SignInJson.Default.TokenRequest, cancel) is not { } request)
+                if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.TokenRequest, cancel) is not { } request)
                 {
                     return RefusedFor(logger, "token", NotTheRoutes);
                 }
@@ -432,7 +363,7 @@ public static class SignInApi
                         new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime),
                         cancel
                     );
-                    return Answered(redeemed, "token", logger, _ => Results.Json(new TokenAnswer(token.Text), SignInJson.Default.TokenAnswer));
+                    return Answered(redeemed, "token", logger, _ => Results.Json(new TokenAnswer(token.Text), ApiJson.Strict.TokenAnswer));
                 }
                 catch (DatabaseException failed)
                 {
@@ -444,10 +375,10 @@ public static class SignInApi
         // The web app's server signs out: the sign-in its token names is ended. The answer is the
         // same whether or not the token names one.
         server.MapPost(
-            RevokeRoute,
+            ApiRoutes.RevokeRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
-                if (await ReadAsync(http.Request, SignInJson.Default.RevokeRequest, cancel) is not { } request)
+                if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.RevokeRequest, cancel) is not { } request)
                 {
                     return RefusedFor(logger, "revoke", NotTheRoutes);
                 }
@@ -460,7 +391,7 @@ public static class SignInApi
                 try
                 {
                     await signIn.EndSignInAsync(token, cancel);
-                    return Results.Json(new Nothing(), SignInJson.Default.Nothing);
+                    return Results.Json(Nothing.Value, ApiJson.Strict.Nothing);
                 }
                 catch (DatabaseException failed)
                 {
@@ -470,50 +401,10 @@ public static class SignInApi
         );
     }
 
-    /// <summary>Whether a request is a write of the sign-in host's own pages.</summary>
-    private static bool IsOurWrite(HttpRequest request, Deployment deployment) =>
-        request.Headers.Origin is [{ } origin] && string.Equals(origin, deployment.SignInOrigin, StringComparison.Ordinal)
-        && request.Headers[WriteHeader] is [WriteHeaderValue];
-
-    /// <summary>
-    /// The request's JSON, read by hand up to the cap and with exactly the route's properties;
-    /// null for anything else, which is refused like everything else.
-    /// </summary>
-    private static async Task<T?> ReadAsync<T>(HttpRequest request, JsonTypeInfo<T> type, CancellationToken cancel)
-        where T : class
-    {
-        if (!request.HasJsonContentType() || request.ContentLength > MaxBodyBytes)
-        {
-            return null;
-        }
-
-        var buffer = new byte[MaxBodyBytes + 1];
-        var length = 0;
-        while (length < buffer.Length && await request.Body.ReadAsync(buffer.AsMemory(length), cancel) is > 0 and var read)
-        {
-            length += read;
-        }
-
-        if (length > MaxBodyBytes)
-        {
-            return null;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize(buffer.AsSpan(0, length), type);
-        }
-        catch (JsonException)
-        {
-            // Malformed, a property missing, null or not the route's: the same plain refusal.
-            return null;
-        }
-    }
-
     /// <summary>The reason logged for a body that is not the route's JSON.</summary>
     private const string NotTheRoutes = "the body is not the route's JSON";
 
-    private static IResult Refused { get; } = Results.Json(new Refusal("refused"), SignInJson.Default.Refusal, statusCode: 400);
+    private static IResult Refused { get; } = Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 400);
 
     /// <summary>The plain refusal, with its reason in the log.</summary>
     private static IResult RefusedFor(ILogger logger, string step, string why)
@@ -534,13 +425,7 @@ public static class SignInApi
     private static IResult Unavailable(ILogger logger, DatabaseException failed)
     {
         logger.LogError(failed, "The database failed a request of the sign-in API.");
-        return Results.Json(new Refusal("unavailable"), SignInJson.Default.Refusal, statusCode: 503);
-    }
-
-    private static Task Answer(HttpContext context, int status, Refusal refusal)
-    {
-        context.Response.StatusCode = status;
-        return context.Response.WriteAsJsonAsync(refusal, SignInJson.Default.Refusal);
+        return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
     }
 }
 
@@ -557,9 +442,6 @@ internal sealed record OpenAnswer(Guid Ceremony, JsonElement Options, string Tea
 
 /// <summary>The passkey is saved and the account made. Enrolling does not sign in.</summary>
 internal sealed record AcceptAnswer(bool Enrolled);
-
-/// <summary>An object with no properties: what a request that names nothing sends, and what a revocation answers.</summary>
-internal sealed record Nothing;
 
 /// <summary>The web app's origin.</summary>
 internal sealed record WebAppAnswer(string WebApp);
@@ -590,30 +472,11 @@ internal sealed record CodeRequest(string Pass, string Challenge);
 /// <summary>The one-time code, and the web app's address the page sends it to.</summary>
 internal sealed record CodeAnswer(string Code, string ReturnTo);
 
-/// <summary>The code and the PKCE verifier, from the web app's server.</summary>
-internal sealed record TokenRequest(string Code, string Verifier);
-
-/// <summary>The sign-in's token, given out this once.</summary>
-internal sealed record TokenAnswer(string Token);
-
-/// <summary>A sign-in's token, from the web app's server.</summary>
-internal sealed record RevokeRequest(string Token);
-
-/// <summary>A refusal that says nothing of why.</summary>
-internal sealed record Refusal(string Error);
-
-[JsonSourceGenerationOptions(
-    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    RespectNullableAnnotations = true,
-    RespectRequiredConstructorParameters = true,
-    AllowDuplicateProperties = false
-)]
+/// <summary>The sign-in API's own records, read and written strictly (<see cref="StrictJson.Options"/>).</summary>
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AcceptRequest))]
 [JsonSerializable(typeof(OpenAnswer))]
 [JsonSerializable(typeof(AcceptAnswer))]
-[JsonSerializable(typeof(Nothing))]
 [JsonSerializable(typeof(WebAppAnswer))]
 [JsonSerializable(typeof(BeginAnswer))]
 [JsonSerializable(typeof(FinishRequest))]
@@ -622,8 +485,8 @@ internal sealed record Refusal(string Error);
 [JsonSerializable(typeof(PassAnswer))]
 [JsonSerializable(typeof(CodeRequest))]
 [JsonSerializable(typeof(CodeAnswer))]
-[JsonSerializable(typeof(TokenRequest))]
-[JsonSerializable(typeof(TokenAnswer))]
-[JsonSerializable(typeof(RevokeRequest))]
-[JsonSerializable(typeof(Refusal))]
-internal sealed partial class SignInJson : JsonSerializerContext;
+internal sealed partial class SignInJson : JsonSerializerContext
+{
+    /// <summary>The context, with the strict options.</summary>
+    public static SignInJson Strict { get; } = new(StrictJson.Options());
+}

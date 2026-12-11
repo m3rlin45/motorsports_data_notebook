@@ -1,3 +1,4 @@
+using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using Npgsql;
 
@@ -84,9 +85,15 @@ public sealed class MainDatabase : IAsyncDisposable
     /// <summary>
     /// One transaction as <paramref name="role"/>, which the login takes first thing (a login
     /// inherits nothing, #443 K10.1): committed when <paramref name="work"/> returns, rolled back
-    /// when it throws. What the database refuses, or a connection that cannot be had, reaches the
-    /// caller as a <see cref="DatabaseException"/>, never as the driver's own.
+    /// when it throws or abandons the transaction (<see cref="Transaction.Abandon"/>). What the
+    /// database refuses, or a connection that cannot be had, reaches the caller as a
+    /// <see cref="DatabaseException"/>, never as the driver's own.
     /// </summary>
+    /// <remarks>
+    /// It is READ COMMITTED and READ WRITE whatever the database's defaults say: the guard admits
+    /// nothing at another isolation (#443 K10.3), and writes a sign-in's last use only in a
+    /// transaction that may write, so a request kept read-only would let its sign-in lapse.
+    /// </remarks>
     /// <param name="role">
     /// The role, a constant of the data layer's: it is written into the statement's text, so the
     /// analyser holds it to a constant as it holds a statement's (<see cref="Statement{TArguments, TRow}"/>).
@@ -100,14 +107,23 @@ public sealed class MainDatabase : IAsyncDisposable
         try
         {
             await using var connection = await source.OpenConnectionAsync(cancel);
-            await using var transaction = await connection.BeginTransactionAsync(cancel);
-            await using (var take = new NpgsqlCommand($"set local role {role}", connection, transaction))
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancel);
+            await using (var take = new NpgsqlCommand($"set transaction read write; set local role {role}", connection, transaction))
             {
                 await take.ExecuteNonQueryAsync(cancel);
             }
 
-            var done = await work(new Transaction(connection, transaction, cancel));
-            await transaction.CommitAsync(cancel);
+            var held = new Transaction(connection, transaction, cancel);
+            var done = await work(held);
+            if (held.Abandoned)
+            {
+                await transaction.RollbackAsync(cancel);
+            }
+            else
+            {
+                await transaction.CommitAsync(cancel);
+            }
+
             return done;
         }
         catch (PostgresException refused)

@@ -43,7 +43,7 @@ environment's plan (absent, not declared and disabled), and its run takes no ste
   site. What the switch holds is infrastructure and steps.
 
 **What a service knows of its site** (#434, slice 4; measured on staging on 2026-12-10 with a
-temporary log line, `cloud/Service/HostingProbe.cs`):
+temporary log line, since removed):
 
 | Asked | Found |
 |---|---|
@@ -349,6 +349,49 @@ headless Chromium 151 with a virtual authenticator; no real key yet):
 | The link opened again | "already been used or has expired" |
 | What the database holds, read by the support reader after an entry | one membership (owner, not scoped, with an account); the invitation accepted, its address cleared; the audit rows `operator` / `team made` and `database role signin_role` / `membership made` |
 | The service's warnings in that hour | its own refusals, a browser's `/favicon.ico` (404), and strangers asking for key files and `phpinfo.php` by name (404 each: no such file exists anywhere) |
+
+**The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
+two pages beside its public page: `/app`, and `/signed-in`, where a sign-in returns. The token of
+a sign-in lives in the `__session` cookie, which only the server reads; the page holds a mark made
+from the token and sends it with every request, and the server answers only when the two agree.
+So a cookie planted in a browser from elsewhere (Hosting passes on one `__session` and cannot
+tell whose) signs nobody in to anything: the page that did not make the session has no mark for
+it.
+
+| Route | What it does |
+|---|---|
+| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table. Reads no cookie |
+| `POST /api/session/create` | given the code and the verifier: asks the sign-in service for the token, sets the cookie (`__session`, `Path=/`, 90 days, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`) and answers the mark. **Never reads a cookie**; `400` when the sign-in service refuses, `503` when it cannot be reached |
+| `POST /api/session/read` | the team (id and name), the person (id and name) and the role, in one request entered through the guard |
+| `POST /api/session/end` | ends the sign-in at the sign-in service and clears the cookie; `503` with nothing cleared when the sign-in service cannot be reached. The guard is not asked |
+
+- **Every route is a POST under `/api`, checked on the route routing matched before its body is
+  read**: exactly one `Origin`, the web origin of the compiled table, and `X-Inferno: 1`
+  (`Service/ApiRoutes.cs`, the one implementation both services use). Every answer is `private,
+  no-store`; none carries an `Access-Control-*` header. The routes exist only where the service
+  was told its environment and its database: production's web server has none, and its `/app`
+  says the app is not open there yet.
+- **The mark** is base64url of `SHA-256("inferno-session-mark-v1\n" || the token's 32 bytes)`;
+  only `create`'s answer carries it, and it is not the hash the database keeps (the SHA-256 of the
+  32 bytes alone). The page keeps it in `localStorage`; the PKCE verifier and the state are in
+  `sessionStorage` from the press of "Sign in" until `/signed-in` has read them.
+- **Signed out is one answer, `401`, with the server's own cookie cleared**: no cookie, more than
+  one, a value that is not a token, no mark, more than one, a mark that is not the cookie's
+  (compared in constant time), a token the guard admits to nothing. Nothing is revoked by a 401.
+- **A signed-in request is one read-write READ COMMITTED transaction** that takes `team_role`
+  and enters the guard with the token's hash (`Data/TeamDatabase.cs`, the one way in). The
+  guard's "refused" is signed out; any other failure of the guard is a 503. The team is what the
+  guard resolved, and every statement is given it as `@team`; a request names no team.
+- **The web server reaches the sign-in service at the sign-in host's own address** (the compiled
+  table's; in staging through Hosting): `/server/token` and `/server/revoke`, with no `Origin`,
+  no cookie, no redirect followed, 10 seconds at most, the answer read strictly. A token, a code,
+  a verifier and a mark never reach a log.
+- **The main site's header rules are on `/app`, `/signed-in` and the scripts and styles only**
+  (`firebase.json`): the public page `/` has an inline style and is served as before, with
+  `logo.png`. A rule on `**` would also land on the service's answers and on `/`.
+- **Pages**: no inline script or style, every text from the server put in as text, the fragment
+  taken out of the address bar before any request, and `/signed-in` makes no request without a
+  kept verifier and a state that matches.
 
 **The support reader** (#434 B9, the operator's third way into a team's data; #433, rulings 79
 and 81): a read-only role that depends on neither the sign-in service nor the web server.

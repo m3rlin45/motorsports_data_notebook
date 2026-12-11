@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Dapper;
 using Npgsql;
 
@@ -29,6 +30,19 @@ internal sealed class Transaction
         this.cancel = cancel;
     }
 
+    /// <summary>
+    /// Whether the work gave the transaction up (<see cref="Abandon"/>): it is rolled back, not
+    /// committed, when the work returns.
+    /// </summary>
+    internal bool Abandoned { get; private set; }
+
+    /// <summary>
+    /// Gives the transaction up: it is rolled back when the work returns. For a statement the
+    /// database refused in a way the work has an answer for, after which the transaction can do
+    /// nothing more.
+    /// </summary>
+    internal void Abandon() => Abandoned = true;
+
     /// <summary>Runs a statement that answers no rows.</summary>
     /// <returns>How many rows it wrote.</returns>
     internal Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments)
@@ -48,8 +62,65 @@ internal sealed class Transaction
     internal async Task<IReadOnlyList<TRow>> ReadAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)
         where TArguments : notnull => [.. await connection.QueryAsync<TRow>(Command(statement.Text, arguments))];
 
-    private CommandDefinition Command(string text, object arguments) =>
+    /// <summary>
+    /// Runs one of the way in's own statements, which answers exactly one row: the guard's calls,
+    /// constants of <see cref="TeamDatabase"/> as a role is one of
+    /// <see cref="MainDatabase.InTransactionAsync{T}"/>'s. Nothing else sends text that is not a
+    /// <see cref="Statement{TArguments, TRow}"/>.
+    /// </summary>
+    internal Task<TRow> WayInAsync<TRow>([ConstantExpected] string text, object? arguments) =>
+        connection.QuerySingleAsync<TRow>(Command(text, arguments));
+
+    /// <summary>Runs a statement on a team's tables that answers no rows, given the team (<see cref="TeamRequest"/>).</summary>
+    internal Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments, Guid team)
+        where TArguments : notnull => connection.ExecuteAsync(Command(statement.Text, OfTeam(arguments, team)));
+
+    /// <summary>Runs a statement on a team's tables that answers exactly one row, given the team.</summary>
+    internal Task<TRow> ReadOneAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments, Guid team)
+        where TArguments : notnull => connection.QuerySingleAsync<TRow>(Command(statement.Text, OfTeam(arguments, team)));
+
+    /// <summary>Runs a statement on a team's tables that answers one row or none, given the team.</summary>
+    internal async Task<TRow?> ReadOptionalAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments, Guid team)
+        where TArguments : notnull
+        where TRow : class => await connection.QuerySingleOrDefaultAsync<TRow>(Command(statement.Text, OfTeam(arguments, team)));
+
+    /// <summary>Runs a statement on a team's tables and reads every row it answers, given the team.</summary>
+    internal async Task<IReadOnlyList<TRow>> ReadAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments, Guid team)
+        where TArguments : notnull => [.. await connection.QueryAsync<TRow>(Command(statement.Text, OfTeam(arguments, team)))];
+
+    private CommandDefinition Command(string text, object? arguments) =>
         new(text, arguments is None ? null : arguments, transaction, cancellationToken: cancel);
+
+    /// <summary>The parameter a team statement is given its team by.</summary>
+    internal const string TeamParameter = "team";
+
+    /// <summary>
+    /// The statement's arguments with <c>@team</c> beside them. The arguments' record names no
+    /// team of its own: the team is the one the guard resolved, never a value a caller chose.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The arguments' record has a property named team.</exception>
+    private static DynamicParameters OfTeam<TArguments>(TArguments arguments, Guid team)
+        where TArguments : notnull
+    {
+        if (NamesNoTeam<TArguments>.Failure is { } failure)
+        {
+            throw new InvalidOperationException(failure);
+        }
+
+        var parameters = new DynamicParameters(arguments is None ? null : arguments);
+        parameters.Add(TeamParameter, team);
+        return parameters;
+    }
+
+    /// <summary>Whether a record of arguments names a team, read once a record.</summary>
+    private static class NamesNoTeam<TArguments>
+    {
+        public static readonly string? Failure = typeof(TArguments)
+            .GetProperties()
+            .Any(property => string.Equals(property.Name, TeamParameter, StringComparison.OrdinalIgnoreCase))
+            ? $"{typeof(TArguments).Name} has a property named team; a team statement is given its team by the guard, never by its arguments."
+            : null;
+    }
 }
 
 /// <summary>

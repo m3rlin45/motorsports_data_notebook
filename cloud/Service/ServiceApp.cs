@@ -147,16 +147,7 @@ public static class ServiceApp
                 return Results.Json(new Health("ok", service, "ok"), ServiceJson.Default.Health);
             }
         );
-        app.MapGet(
-            "/version",
-            (HttpContext context) =>
-            {
-                // TEMPORARY (#434, slice 4): in staging, one line in the log of what Hosting passed
-                // on; the answer is the same everywhere.
-                HostingProbe.Write(context);
-                return new VersionInfo(BuildInfo.Commit);
-            }
-        );
+        app.MapGet("/version", () => new VersionInfo(BuildInfo.Commit));
         return app;
     }
 }

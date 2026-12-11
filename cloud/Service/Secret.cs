@@ -2,16 +2,17 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace InfernoCloud.SignIn;
+namespace InfernoCloud.Service;
 
 /// <summary>
 /// A secret the sign-in service hands out once (#434 B2): a pass, a one-time code, a sign-in's
 /// token. It is 256 random bits, given out in base64url without padding; the database keeps its
-/// SHA-256 only and finds the row by it.
+/// SHA-256 only and finds the row by it. The web server holds a sign-in's token in its cookie and
+/// hands the database the same hash.
 /// </summary>
 /// <param name="Text">The secret as it is given out.</param>
 /// <param name="Hash">What the database keeps of it.</param>
-internal sealed record Secret(string Text, byte[] Hash)
+public sealed record Secret(string Text, byte[] Hash)
 {
     /// <summary>A secret's length: 256 random bits.</summary>
     public const int Bytes = 32;
@@ -38,7 +39,7 @@ internal sealed record Secret(string Text, byte[] Hash)
 /// verifier, the sign-in host is handed its challenge, and the token endpoint is handed the
 /// verifier with the code.
 /// </summary>
-internal static class Pkce
+public static class Pkce
 {
     /// <summary>A challenge as the page sends it: the base64url of a SHA-256 (32 bytes, no padding), or null.</summary>
     public static byte[]? Challenge(string text) => Secret.ThirtyTwoBytes(text);

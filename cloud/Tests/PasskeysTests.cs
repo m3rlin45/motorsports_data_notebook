@@ -6,7 +6,9 @@ using InfernoCloud.Data;
 using InfernoCloud.Service;
 using InfernoCloud.SignIn;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace InfernoCloud.Tests;
 
@@ -421,5 +423,57 @@ public sealed class PasskeysTests
 
         Assert.Same(cancellation, registering);
         Assert.Same(cancellation, signingIn);
+    }
+
+    /// <summary>
+    /// A user manager that, at the library's first question (whether the account the user handle
+    /// names exists), also asks the store for the account's name, which neither ceremony needs: a
+    /// later library's call to a member the store refuses, planted.
+    /// </summary>
+    private sealed class AskingTheName(IUserStore<PasskeyAccount> store)
+        : UserManager<PasskeyAccount>(store, null!, null!, null!, null!, null!, null!, null!, null!)
+    {
+        public override async Task<PasskeyAccount?> FindByIdAsync(string userId)
+        {
+            var account = await base.FindByIdAsync(userId);
+            if (account is not null)
+            {
+                await GetUserNameAsync(account);
+            }
+
+            return account;
+        }
+    }
+
+    /// <summary>
+    /// A call of the library's to a member the store refuses is not taken for a refusal of the
+    /// answer: the library turns the store's exception into a failed result, and the ceremony's
+    /// faults kept it, to be thrown again as they throw a lookup's failure.
+    /// </summary>
+    [Fact]
+    public async Task ACallToAMemberTheStoreRefusesIsKeptToBeThrown()
+    {
+        var http = SignInHost;
+        var (_, stored, key) = await Saved(http);
+        var (ceremony, options) = await BeginSignIn(http, new Recorded());
+        var faults = new Faults();
+        using var users = new AskingTheName(new LookupStore(new Recorded(exists: true, passkey: stored), faults));
+
+        var result = await new PasskeyHandler<PasskeyAccount>(
+            users,
+            Options.Create(new IdentityPasskeyOptions { ServerDomain = Deployment.Staging.RelyingPartyId })
+        ).PerformAssertionAsync(
+            new PasskeyAssertionContext
+            {
+                HttpContext = http,
+                CredentialJson = key.Assert(options, SignInSite.Origin),
+                AssertionState = ceremony.State,
+            }
+        );
+
+        Assert.False(result.Succeeded);
+        var swallowed = Assert.IsType<NotSupportedException>(result.Failure.InnerException);
+        Assert.Same(swallowed, Assert.Throws<NotSupportedException>(faults.ThrowIfAny));
+        Assert.Equal("The passkey library asked the store for GetUserNameAsync, which neither enrolment nor sign-in answers.", swallowed.Message);
     }
 }

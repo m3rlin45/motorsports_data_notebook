@@ -52,6 +52,12 @@ internal sealed class SignInSite : IAsyncDisposable
     /// <summary>What the service wrote to its log, a line a message, oldest first.</summary>
     public CapturedLog Log { get; } = new();
 
+    /// <summary>
+    /// A way to the service with no network between, for the web server's client of it: what a
+    /// test hosts both services in one process with.
+    /// </summary>
+    public HttpMessageHandler Handler() => factory.Server.CreateHandler();
+
     /// <summary>Every route of the service as hosted.</summary>
     public IEnumerable<RouteEndpoint> Routes =>
         factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>();
@@ -64,7 +70,7 @@ internal sealed class SignInSite : IAsyncDisposable
         string path,
         string body,
         string? origin = Origin,
-        string? header = SignInApi.WriteHeaderValue,
+        string? header = ApiRoutes.WriteHeaderValue,
         string contentType = "application/json",
         string? cookie = null,
         bool sized = true,
@@ -84,7 +90,7 @@ internal sealed class SignInSite : IAsyncDisposable
 
         if (header is not null)
         {
-            request.Headers.TryAddWithoutValidation(SignInApi.WriteHeader, header);
+            request.Headers.TryAddWithoutValidation(ApiRoutes.WriteHeader, header);
         }
 
         if (cookie is not null)
@@ -139,11 +145,11 @@ internal sealed class SignInSite : IAsyncDisposable
 
     /// <summary>The token route, as the web app's server calls it: no <c>Origin</c>, no write header.</summary>
     public Task<Answer> TokenAsync(string code, string verifier, string? origin = null, string? header = null) =>
-        PostAsync(SignInApi.TokenPath, new JsonObject { ["code"] = code, ["verifier"] = verifier }.ToJsonString(), origin: origin, header: header);
+        PostAsync(ApiRoutes.TokenPath, new JsonObject { ["code"] = code, ["verifier"] = verifier }.ToJsonString(), origin: origin, header: header);
 
     /// <summary>The revocation route, as the web app's server calls it: no <c>Origin</c>, no write header.</summary>
     public Task<Answer> RevokeAsync(string token, string? origin = null, string? header = null) =>
-        PostAsync(SignInApi.RevokePath, new JsonObject { ["token"] = token }.ToJsonString(), origin: origin, header: header);
+        PostAsync(ApiRoutes.RevokePath, new JsonObject { ["token"] = token }.ToJsonString(), origin: origin, header: header);
 
     public async ValueTask DisposeAsync()
     {
