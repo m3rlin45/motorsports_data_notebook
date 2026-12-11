@@ -179,8 +179,13 @@ public sealed class PolicyTests(TestCluster cluster)
         "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_id() to team_role",
         "each role runs the functions of guard_owner's that name it: grant execute on function "
             + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
+        TeamNameMayRun,
         .. SupportMayRun,
     ];
+
+    /// <summary>Who may ask the name of the team entered: the web server's role.</summary>
+    private const string TeamNameMayRun =
+        "each role runs the functions of guard_owner's that name it: grant execute on function guard.team_name() to team_role";
 
     private async Task<string[]> TeamTables()
     {
@@ -591,6 +596,76 @@ public sealed class PolicyTests(TestCluster cluster)
     ];
 
     /// <summary>
+    /// Staging's path to the guard's two further conditions and the team's name (#434 B2): the
+    /// instance as master 43e24b48b8bc left it (version 3; its scripts recorded, which are
+    /// 9b705c220be2's; resolve without the last use or the person; no team_name; the guard given
+    /// nothing on people) takes them in one deploy with no file: the guard leaves them to the
+    /// migration, whose first pass replaces resolve in place, makes team_name and says who runs
+    /// it, and gives the guard the people, and the next deploy changes nothing. That state is made
+    /// by a deploy of this release, less what master never made.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtTheSignInTablesTakesTheGuardsSecondStageInOneDeploy()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var look = cluster.AsSuperuser();
+        var resolve = Function.All.Single(function => function.Name == "resolve");
+        var teamName = Function.All.Single(function => function.Name == "team_name");
+        await look.RunAsync(
+            $"""
+            set role {Roles.GuardOwner};
+            create or replace function guard.resolve({resolve.Arguments}) returns record language plpgsql stable security definer
+                set search_path = pg_catalog, pg_temp as $$
+            begin
+                if hash is null or octet_length(hash) <> 32 then
+                    return;
+                end if;
+                select s.team_id, m.person_id, m.role, m.scoped,
+                       coalesce(s.asserted_at > clock_timestamp() - interval '5 minutes', false), s.id
+                  into team_id, person_id, role, scoped, fresh, sign_in_id
+                  from account.sign_in s
+                  join team.membership m on m.team_id = s.team_id and m.user_id = s.user_id
+                  join operator.team o on o.id = s.team_id
+                 where s.credential_hash = hash
+                   and s.revoked_at is null
+                   and s.expires_at > clock_timestamp()
+                   and (m.ends_at is null or m.ends_at > clock_timestamp())
+                   and o.status = 'active';
+            end
+            $$;
+            drop function guard.team_name();
+            reset role;
+            drop policy guard_p on team.person;
+            revoke select on team.person from {Roles.GuardOwner};
+            update {Migrator.PolicyTable} set hash = 'the policy script of 9b705c220be2';
+            """,
+            Cancel
+        );
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            [
+                $"the function guard.resolve is as written: {resolve.Create}",
+                $"the function guard.team_name is as written: {teamName.Create}",
+                TeamNameMayRun,
+                "team.person has the policy guard_p, as written: create policy guard_p on team.person for select to guard_owner using (true)",
+                "guard_owner may select on team.person: grant select on team.person to guard_owner",
+                "The policy script made 5 change(s).",
+                "The catalog test passed.",
+                $"The database is at version {MigrationFile.Shipped().Count}, as the files are.",
+            ],
+            lines
+        );
+        Assert.Equal(Policies.Hash(Script), await look.ScalarAsync<string>($"select hash from {Migrator.PolicyTable}", Cancel));
+        await NothingToChange();
+    }
+
+    /// <summary>
     /// What a hand might change between deploys, each put back by the guard under the recorded
     /// script, with the line that puts it back. Done as the server's superuser.
     /// </summary>
@@ -607,6 +682,15 @@ public sealed class PolicyTests(TestCluster cluster)
         {
             "drop policy guard_p on team.membership",
             ["team.membership has the policy guard_p, as written: create policy guard_p on team.membership for select to guard_owner using (true)"]
+        },
+        {
+            // Every sign-in would be refused: the guard would find no member's person.
+            "drop policy guard_p on team.person",
+            ["team.person has the policy guard_p, as written: create policy guard_p on team.person for select to guard_owner using (true)"]
+        },
+        {
+            "revoke select on team.person from guard_owner",
+            ["guard_owner may select on team.person: grant select on team.person to guard_owner"]
         },
         {
             "alter policy team_p on team.person using (true)",
@@ -694,6 +778,11 @@ public sealed class PolicyTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
             ]
+        },
+        {
+            // The web server could not say which team it entered.
+            "revoke execute on function guard.team_name() from team_role",
+            [TeamNameMayRun]
         },
         {
             "alter table team.person alter column name set statistics 100",

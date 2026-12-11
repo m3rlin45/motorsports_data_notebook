@@ -190,7 +190,16 @@ runner (slice 7).
 **The guard** (#443 K10.3; `cloud/Schema/Functions.cs`). The web server names no team. A request
 is a transaction that takes `team_role` and calls `guard.enter` with the hash of the user's
 token; the guard finds the sign-in, the membership and the team's status, and keeps the hash for
-the transaction, stamped with the transaction's start. Every team table's policy is
+the transaction, stamped with the transaction's start. A sign-in stands while it is not revoked,
+not past its end (90 days at most) and was last used within 30 days; its membership while it has
+not ended and its person is not removed, which is how the sign-in service reads a live membership
+when it makes a sign-in; its team while it is active. The last use is moved at most once a day and
+only by a transaction that writes, so **a signed-in request is a read-write transaction**, and the
+30 days are in effect 29 to 30. The web server writes a person's removal, so a taken-over server
+can shut a member of its own team out, the owner among them; it can never admit one, which is
+what ruling 65 holds (memberships are the sign-in service's alone to write). `guard.team_name()`
+answers the registry's name of the team entered, which the web server cannot read itself, and
+nothing without an entry. Every team table's policy is
 `team_id = (select guard.team_id())`, which resolves the kept hash again at each statement: a
 sign-in revoked, a member removed or a team suspended while a request runs is seen at the
 request's next statement, and from then it sees and writes nothing. Refused, a request sees
@@ -202,9 +211,9 @@ makes can be run by nobody until the script says who.
 
 | Role | May |
 |---|---|
-| `team_role` (the web server) | run `guard.enter` and `guard.team_id`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
+| `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
 | `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add, not read). It deletes nothing there: an account's rows go with the account. It cannot enter a team |
-| `guard_owner` | owns the guard's functions: reads sign-ins, memberships and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
+| `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
 **Making a team** (#434 B9; slice 4). A team is made by `make-team`, never by a request: a
@@ -313,9 +322,20 @@ and links to the app.
   keeper of the ceremony a press uses); a press calls the browser's passkey dialog with nothing
   awaited before it.
 - **Owed**: `begin` lets anyone write a ceremony row per request, with no sweep and no limit
-  (with the ceremony sweep, before production's switch); the guard holds a sign-in to its end,
-  its revocation, its membership and its team, and not yet to 30 days without use or to its
-  person not being removed (stage 4); the fresh assertion (`asserted_at` stays empty).
+  (with the ceremony sweep, before production's switch); the fresh assertion (`asserted_at`
+  stays empty).
+
+Sign-in on staging, 2026-12-11 (a throwaway team, its owner enrolled and then signed in, in a
+headless Chromium 151 with a virtual authenticator; the web app stood in for by the driver; no
+real key yet):
+
+| Asked | Found |
+|---|---|
+| `/` behind Hosting | the sign-in page, with the site's headers; the fragment gone from the address bar once read |
+| The sign-in | ready 0.4 s after the page loaded; one press, the passkey dialog asked for 0.4 ms after it with no request in between; one team, so straight on |
+| Where it returned | the web app's `/signed-in` with the code (43 characters) and the state it was given in the fragment; no `Referer` |
+| `POST /server/token` through Hosting with no `Origin` | `200`, a token of 43 characters, no `Access-Control-*` header; asked again with the same code, `400`; asked with an `Origin`, `403` |
+| `POST /server/revoke` | `200 {}`, and the same asked again |
 
 Enrolment on staging, 2026-12-11 (a throwaway team made by `make-team`, its owner enrolled in a
 headless Chromium 151 with a virtual authenticator; no real key yet):
