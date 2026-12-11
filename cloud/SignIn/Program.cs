@@ -8,8 +8,7 @@ namespace InfernoCloud.SignIn;
 /// with an account of its own. The pipeline's two routes, and where the service was told both its
 /// environment and its database, the sign-in host's JSON API (<see cref="SignInApi"/>): enrolling
 /// by invitation, signing in, and the web app's code and token. In a run at a desk it also serves
-/// the host's pages
-/// (<see cref="LocalPages"/>).
+/// the host's pages (<c>LocalPages</c>, a Debug build's only).
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
 /// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>).

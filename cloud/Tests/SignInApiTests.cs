@@ -96,8 +96,8 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.TeamPath,
                 SignInApi.WebAppPath,
                 "/health",
-                SignInApi.RevokePath,
-                SignInApi.TokenPath,
+                ApiRoutes.RevokePath,
+                ApiRoutes.TokenPath,
                 "/version",
             ],
             Told(Deployment.Staging, database)
@@ -157,7 +157,7 @@ public sealed class SignInApiTests(TestCluster cluster)
     public static readonly TheoryData<string, Action<HttpRequestMessage>> Undressed = new()
     {
         { "two Origin headers", request => request.Headers.TryAddWithoutValidation("Origin", SignInSite.Origin) },
-        { "the header twice", request => request.Headers.TryAddWithoutValidation(SignInApi.WriteHeader, SignInApi.WriteHeaderValue) },
+        { "the header twice", request => request.Headers.TryAddWithoutValidation(ApiRoutes.WriteHeader, ApiRoutes.WriteHeaderValue) },
     };
 
     [Theory]
@@ -207,8 +207,8 @@ public sealed class SignInApiTests(TestCluster cluster)
     [InlineData("OPTIONS", "/API/Invitation/Open", HttpStatusCode.MethodNotAllowed)]
     [InlineData("OPTIONS", SignInApi.BeginPath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("OPTIONS", SignInApi.FinishPath, HttpStatusCode.MethodNotAllowed)]
-    [InlineData("OPTIONS", SignInApi.TokenPath, HttpStatusCode.MethodNotAllowed)]
-    [InlineData("OPTIONS", SignInApi.RevokePath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", ApiRoutes.TokenPath, HttpStatusCode.MethodNotAllowed)]
+    [InlineData("OPTIONS", ApiRoutes.RevokePath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("OPTIONS", "/server/nothing", HttpStatusCode.NotFound)]
     [InlineData("OPTIONS", "/api/nothing", HttpStatusCode.NotFound)]
     [InlineData("GET", SignInApi.OpenPath, HttpStatusCode.MethodNotAllowed)]
@@ -249,8 +249,8 @@ public sealed class SignInApiTests(TestCluster cluster)
         await using var site = new SignInSite(cluster);
 
         var routes = site.Routes.ToList();
-        static bool Page(RouteEndpoint route) => route.Metadata.GetMetadata<SignInApi.WriteChecked>() is not null;
-        static bool Server(RouteEndpoint route) => route.Metadata.GetMetadata<SignInApi.ServerChecked>() is not null;
+        static bool Page(RouteEndpoint route) => route.Metadata.GetMetadata<ApiRoutes.PageChecked>() is not null;
+        static bool Server(RouteEndpoint route) => route.Metadata.GetMetadata<ApiRoutes.ServerChecked>() is not null;
         Assert.Equal(
             ["/health", "/version"],
             routes.Where(route => !Page(route) && !Server(route)).Select(route => route.RoutePattern.RawText).Order(StringComparer.Ordinal)
@@ -258,7 +258,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.DoesNotContain(routes, route => Page(route) && Server(route));
         Assert.Equal(PagesRoutes.Order(StringComparer.Ordinal), routes.Where(Page).Select(route => route.RoutePattern.RawText!).Order(StringComparer.Ordinal));
         Assert.Equal(
-            [SignInApi.RevokePath, SignInApi.TokenPath],
+            [ApiRoutes.RevokePath, ApiRoutes.TokenPath],
             routes.Where(Server).Select(route => route.RoutePattern.RawText!).Order(StringComparer.Ordinal)
         );
 
@@ -343,73 +343,6 @@ public sealed class SignInApiTests(TestCluster cluster)
 
         Assert.Equal(HttpStatusCode.OK, (await site.OpenAsync(link)).Status);
         Assert.Equal(Encoding.UTF8.GetByteCount(body), reads.Bytes);
-    }
-
-    /// <summary>
-    /// Every read of a request's body, counted ahead of the whole pipeline: the body every
-    /// middleware and route is handed (and the reader made over it) is this one.
-    /// </summary>
-    private sealed class BodyReads : IStartupFilter
-    {
-        private int calls;
-        private long bytes;
-
-        public int Calls => Volatile.Read(ref calls);
-
-        public long Bytes => Interlocked.Read(ref bytes);
-
-        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
-            app =>
-            {
-                app.Use(
-                    async (context, rest) =>
-                    {
-                        context.Request.Body = new Counted(context.Request.Body, this);
-                        await rest(context);
-                    }
-                );
-                next(app);
-            };
-
-        private sealed class Counted(Stream inner, BodyReads reads) : Stream
-        {
-            public override bool CanRead => true;
-
-            public override bool CanSeek => false;
-
-            public override bool CanWrite => false;
-
-            public override long Length => throw new NotSupportedException();
-
-            public override long Position
-            {
-                get => throw new NotSupportedException();
-                set => throw new NotSupportedException();
-            }
-
-            public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
-
-            public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-                Count(await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken));
-
-            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-                Count(await inner.ReadAsync(buffer, cancellationToken));
-
-            public override void Flush() { }
-
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-            public override void SetLength(long value) => throw new NotSupportedException();
-
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-            private int Count(int read)
-            {
-                Interlocked.Increment(ref reads.calls);
-                Interlocked.Add(ref reads.bytes, read);
-                return read;
-            }
-        }
     }
 
     public static readonly TheoryData<string, string> NotARequest = new()
@@ -536,7 +469,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         var link = await TeamAsync();
         await using var site = new SignInSite(cluster);
         var body = SignInSite.OpenBody(link);
-        var atTheCap = body + new string(' ', SignInApi.MaxBodyBytes - body.Length);
+        var atTheCap = body + new string(' ', StrictJson.MaxBodyBytes - body.Length);
 
         Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.OpenPath, atTheCap, sized: sized)).Status);
         var over = await site.PostAsync(SignInApi.OpenPath, atTheCap + " ", sized: sized);
@@ -617,32 +550,50 @@ public sealed class SignInPagesTests
         Assert.True(Site("signin").GetProperty("cleanUrls").GetBoolean());
     }
 
+    /// <summary>The four headers Hosting gives a page of either site: its policy, and that no browser keeps it.</summary>
+    private static readonly (string?, string?)[] PageHeaders =
+    [
+        ("Content-Security-Policy", Policy),
+        ("Referrer-Policy", "no-referrer"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Cache-Control", "no-store"),
+    ];
+
+    private static List<(string?, string?)> HeadersOf(JsonElement rule) =>
+        [.. rule.GetProperty("headers").EnumerateArray().Select(header => (header.GetProperty("key").GetString(), header.GetProperty("value").GetString()))];
+
     /// <summary>
     /// The sign-in site's headers, for every path: its policy, and that a browser keeps no page,
     /// script or stylesheet (Hosting's default lets it keep a file for an hour, so a page could run
-    /// a script older than itself). The main site is given none, so nothing there is weakened or
-    /// changed.
+    /// a script older than itself).
     /// </summary>
     [Fact]
-    public void HostingGivesTheSignInSiteItsHeadersAndTheMainSiteNone()
+    public void HostingGivesTheSignInSiteItsHeadersOnEveryPath()
     {
         var rule = Assert.Single(Site("signin").GetProperty("headers").EnumerateArray());
         Assert.Equal("**", rule.GetProperty("source").GetString());
-        var headers = rule.GetProperty("headers")
-            .EnumerateArray()
-            .Select(header => (header.GetProperty("key").GetString(), header.GetProperty("value").GetString()))
-            .ToList();
-        Assert.Equal(
-            [("Content-Security-Policy", Policy), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")],
-            headers
-        );
+        Assert.Equal(PageHeaders, HeadersOf(rule));
 
         // Hosting matches a rule's source against the request's path before any rewrite, so this
         // rule can land on the service's answers too (the API's, /health, /version), which are
         // no-store: no other value is safe here, whichever of the two headers a browser is given.
-        Assert.Equal("no-store", Assert.Single(headers, header => header.Item1 == "Cache-Control").Item2);
-        Assert.False(Site("server").TryGetProperty("headers", out _));
-        Assert.False(Site("server").TryGetProperty("cleanUrls", out _));
+        Assert.Equal("no-store", Assert.Single(HeadersOf(rule), header => header.Item1 == "Cache-Control").Item2);
+    }
+
+    /// <summary>
+    /// The main site's (stage 4's contract): clean addresses, and the four headers on the web app's
+    /// two pages and on every script and stylesheet, by three rules and no other. No rule is for
+    /// every path: the site's public page and its logo are production's and are given nothing, and
+    /// no rule lands on the web server's answers, which say <c>private, no-store</c> themselves.
+    /// </summary>
+    [Fact]
+    public void HostingGivesTheMainSitesPagesTheirHeadersAndNothingElse()
+    {
+        var site = Site("server");
+        Assert.True(site.TryGetProperty("cleanUrls", out var clean) && clean.GetBoolean());
+        var rules = site.TryGetProperty("headers", out var given) ? given.EnumerateArray().ToList() : [];
+        Assert.Equal(["**/*.@(js|css)", "/app", "/signed-in"], rules.Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal));
+        Assert.All(rules, rule => Assert.Equal(PageHeaders, HeadersOf(rule)));
     }
 
     /// <summary>
@@ -739,9 +690,8 @@ public sealed class SignInPagesTests
     }
 
     /// <summary>
-    /// A run at a desk reads only the shape of Hosting's entry it can give the pages as Hosting
-    /// does: headers for a path other than every path stop the service at start, rather than be
-    /// left out.
+    /// A run at a desk reads only the forms of Hosting's sources it can match as Hosting does:
+    /// headers for any other stop the service at start, rather than be left out.
     /// </summary>
     [Fact]
     public void InALocalRunHeadersForAnotherPathStopTheServiceAtStart()
@@ -755,7 +705,7 @@ public sealed class SignInPagesTests
             site["headers"]!.AsArray().Add(
                 new JsonObject
                 {
-                    ["source"] = "/invitation",
+                    ["source"] = "/invitation/**",
                     ["headers"] = new JsonArray(new JsonObject { ["key"] = "X-Frame-Options", ["value"] = "DENY" }),
                 }
             );
@@ -768,7 +718,10 @@ public sealed class SignInPagesTests
             });
 
             var stopped = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
-            Assert.EndsWith("the signin_web site has headers for a path other than \"**\", which a local run does not read.", stopped.Message);
+            Assert.EndsWith(
+                "the signin_web site has headers for \"/invitation/**\", a source a local run does not read (it reads \"**\", a path, and \"**/*.@(…)\").",
+                stopped.Message
+            );
         }
         finally
         {

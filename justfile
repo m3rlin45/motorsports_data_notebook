@@ -250,9 +250,20 @@ cloud-check-references:
     done
     dotnet run --project cloud/Check/InfernoCloud.Check.csproj -c Release -- cloud/Check/shipped.txt "$published"/*
 
-# Run the web server locally: http://localhost:8080/health and /version (the root page is Hosting's, in cloud/web/)
+# Run the web server at a desk (INFERNO_ENVIRONMENT=local, which exists in a Debug build only, as `dotnet run`
+# builds): the main site's pages (cloud/web) and the web app's API on http://localhost:8080, beside the sign-in
+# service of cloud-run-signin on 8081. Its database is the one DATABASE_HOST, DATABASE_PORT, DATABASE_NAME and
+# DATABASE_USER name, or else the throwaway one cloud-run-signin started (start that first: this one starts
+# none), signed in to as the web server's login.
 cloud-run:
-    cd cloud && PORT=8080 dotnet run --project Server/InfernoCloud.Server.csproj
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd cloud
+    if [ -z "${DATABASE_HOST:-}" ]; then
+        export DATABASE_HOST=127.0.0.1 DATABASE_PORT=54518 DATABASE_NAME=inferno_test DATABASE_USER=server@example.iam
+    fi
+    INFERNO_ENVIRONMENT=local INFERNO_PAGES="$PWD/web" PORT=8080 \
+        dotnet run --project Server/InfernoCloud.Server.csproj
 
 # Run the sign-in service at a desk (INFERNO_ENVIRONMENT=local, which exists in a Debug build only, as
 # `dotnet run` builds; the image is published in Release): its pages and its API on http://localhost:8081.
@@ -270,7 +281,7 @@ cloud-run-signin:
         DATABASE_PORT="$(sed -n 's/.*Port=\([0-9]*\).*/\1/p' <<<"$INFERNO_TEST_POSTGRES")"
         export DATABASE_PORT
     fi
-    INFERNO_ENVIRONMENT=local INFERNO_SIGNIN_WEB="$PWD/signin_web" PORT=8081 \
+    INFERNO_ENVIRONMENT=local INFERNO_PAGES="$PWD/signin_web" PORT=8081 \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj
 
 # Make a team in the database of a desk's cloud-run-signin (running in another terminal) and print

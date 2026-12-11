@@ -9,4 +9,10 @@
     <ProjectReference Include="..\Service\InfernoCloud.Service.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The tests plant what the passkey library cannot be made to do (a call to a member the
+         store refuses) over the store itself. -->
+    <InternalsVisibleTo Include="InfernoCloud.Tests" />
+  </ItemGroup>
+
 </Project>

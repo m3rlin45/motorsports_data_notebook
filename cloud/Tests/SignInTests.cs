@@ -5,7 +5,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using InfernoCloud.Data;
+using InfernoCloud.Service;
 using InfernoCloud.SignIn;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace InfernoCloud.Tests;
@@ -766,7 +771,7 @@ public sealed class SignInTests(TestCluster cluster)
 
     public static readonly TheoryData<string, string, string?> BrowsersAtTheServersRoutes = new()
     {
-        { "the sign-in host's page", SignInSite.Origin, SignInApi.WriteHeaderValue },
+        { "the sign-in host's page", SignInSite.Origin, ApiRoutes.WriteHeaderValue },
         { "the web app's page", "https://staging.inferno.racing", null },
         { "an opaque origin", "null", null },
         { "a site of another", "https://evil.example", null },
@@ -868,4 +873,109 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal([$"{RefusedAt}finish: the body is not the route's JSON."], site.Log.Since(mark));
         Assert.Equal(before, await Made());
     }
+
+    /// <summary>
+    /// What came of the one request to finish, as it leaves the service's own pipeline: the
+    /// exception that left it, or null and the status it answered. Nothing is caught: an exception
+    /// goes on as it came.
+    /// </summary>
+    private sealed class FinishEnding : IStartupFilter
+    {
+        public TaskCompletionSource<Exception?> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Status { get; private set; }
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+            app =>
+            {
+                app.Use(
+                    async (HttpContext context, RequestDelegate following) =>
+                    {
+                        if (!context.Request.Path.Equals(SignInApi.FinishPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            await following(context);
+                            return;
+                        }
+
+                        try
+                        {
+                            await following(context);
+                            Status = context.Response.StatusCode;
+                            Ended.TrySetResult(null);
+                        }
+                        catch (Exception failed)
+                        {
+                            Ended.TrySetResult(failed);
+                            throw;
+                        }
+                    }
+                );
+                next(app);
+            };
+    }
+
+    /// <summary>
+    /// A request given up while the passkey library waits on the database (its question whether
+    /// the account exists, held up by a lock) still cancels: the cancellation leaves the route as
+    /// one, is taken neither for a refused passkey (400) nor for the database's failure (503,
+    /// logged as an error), the service's log has nothing of it, and the transaction is rolled
+    /// back, the ceremony's spending with it. The test host runs as Development, whose developer
+    /// exception page answers an aborted request's cancellation with 499 and logs it at debug, and
+    /// sets that status for nothing else; a deployed service has no such page, and the web server
+    /// logs an aborted request's cancellation at debug, not as an error.
+    /// </summary>
+    [Fact]
+    public async Task ARequestGivenUpInsideThePasskeyLibraryStillCancels()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var ending = new FinishEnding();
+        await using var site = new SignInSite(cluster, more: services => services.AddSingleton<IStartupFilter>(ending));
+        var who = await EnrolAsync(site);
+        var begun = await site.BeginAsync();
+        var before = await Made();
+        var mark = site.Log.Lines.Count;
+
+        await using var hold = cluster.AsSuperuser();
+        await using var holding = await hold.OpenConnectionAsync(Cancel);
+        await using var held = await holding.BeginTransactionAsync(Cancel);
+        await holding.RunAsync("lock table account.user_account in access exclusive mode", Cancel);
+
+        var body = new JsonObject
+        {
+            ["ceremony"] = begun.Ceremony.ToString("D"),
+            ["credential"] = JsonNode.Parse(who.Key.Assert(begun.Options, SignInSite.Origin, 1)),
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, SignInApi.FinishPath)
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.TryAddWithoutValidation("Origin", SignInSite.Origin);
+        request.Headers.TryAddWithoutValidation(ApiRoutes.WriteHeader, ApiRoutes.WriteHeaderValue);
+        using var giveUp = new CancellationTokenSource();
+        var sending = site.Client.SendAsync(request, giveUp.Token);
+
+        // The library's question, waiting on the lock: the ceremony is spent by then, in the
+        // request's transaction.
+        for (var tries = 0; await Look<long>(Waiting) == 0; tries++)
+        {
+            Assert.True(tries < 200, "the library's question never waited on the lock");
+            await Task.Delay(50, Cancel);
+        }
+
+        await giveUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
+        var left = await ending.Ended.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await held.RollbackAsync(Cancel);
+
+        Assert.Equal((null, StatusCodes.Status499ClientClosedRequest), (left, ending.Status));
+        Assert.Empty(site.Log.Since(mark));
+        Assert.Equal(before, await Made());
+        Assert.True(await Look<bool>("select used_at is null from account.webauthn_ceremony where id = @id", ("id", begun.Ceremony)));
+    }
+
+    /// <summary>The account lookup's statement, waiting on a lock.</summary>
+    private const string Waiting = """
+        select count(*) from pg_stat_activity
+        where wait_event_type = 'Lock' and query like 'select exists (select from account.user_account where id = %'
+        """;
 }

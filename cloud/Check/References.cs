@@ -52,7 +52,7 @@ public static class References
     /// <summary>
     /// The names of what a run at a desk has and the image must not (<c>#if DEBUG</c>): the local
     /// environment's entry in the table, its database reached with no password, and the pages the
-    /// sign-in service serves itself. A type, method, property or field of ours by one of them.
+    /// two services serve themselves. A type, method, property or field of ours by one of them.
     /// </summary>
     /// <remarks>
     /// This list and <see cref="DeskStrings"/> are the one place the check learns them: a new name
@@ -79,7 +79,7 @@ public static class References
         "local",
         "DATABASE_HOST",
         "DATABASE_PORT",
-        "INFERNO_SIGNIN_WEB",
+        "INFERNO_PAGES",
         "localhost",
         "http://localhost:8080",
         "http://localhost:8081",

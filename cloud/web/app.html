@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex">
+    <title>App: Inferno Racing</title>
+    <link rel="stylesheet" href="/app.css">
+    <script src="/session.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <img class="logo" src="/logo.png" alt="Inferno Racing logo" width="2067" height="1417">
+      <h1>Inferno Racing</h1>
+      <p id="opening">Opening the app…</p>
+      <noscript><p class="problem">This page needs JavaScript.</p></noscript>
+
+      <p id="closed" hidden>The app is not open here yet.</p>
+
+      <section id="signed-out" hidden>
+        <p>Sign in with the passkey you saved for your account.</p>
+        <button id="sign-in" type="button">Sign in</button>
+      </section>
+
+      <section id="signed-in" class="signed-in" hidden>
+        <p>You are signed in to <strong id="team"></strong> as <strong id="role"></strong>.</p>
+        <dl>
+          <dt>Name</dt>
+          <dd id="person"></dd>
+        </dl>
+        <button id="sign-out" type="button">Sign out</button>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Try again</button>
+    </main>
+  </body>
+</html>

@@ -372,6 +372,8 @@ expect "hosting runs in staging" step hosting
 expect "  releasing both sites in one release" called "deploy --only hosting:server,hosting:signin --project inferno-racing-staging --non-interactive"
 expect "  each target meaning staging's site" called 'firebaserc {"targets":{"inferno-racing-staging":{"hosting":{"server":["inferno-racing-staging"],"signin":["inferno-racing-staging-auth"]}}}}'
 expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
+expect "  and the app's page, at its address without .html" said "https://inferno-racing-staging.web.app/app shows the page (<title>App: Inferno Racing</title>)"
+expect "  and the page a sign-in returns to" said "https://inferno-racing-staging.web.app/signed-in shows the page (<title>Signing in: Inferno Racing</title>)"
 expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Sign in: Inferno Racing</title>)"
 expect "  and its invitation page, at its address without .html" said "https://inferno-racing-staging-auth.web.app/invitation shows the page (<title>Your invitation: Inferno Racing</title>)"
 expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
@@ -381,6 +383,8 @@ expect "hosting runs in production, which is held back" step hosting
 expect "  releasing the main site alone" called "deploy --only hosting:server --project inferno-racing-prod --non-interactive"
 expect "  the one target meaning production's site" called 'firebaserc {"targets":{"inferno-racing-prod":{"hosting":{"server":["inferno-racing-prod"]}}}}'
 expect_not "  and asks nothing of a sign-in host" called "auth"
+expect "  and finds the app's page, which production serves with no API behind it" said "https://inferno-racing-prod.web.app/app shows the page (<title>App: Inferno Racing</title>)"
+expect "  and the page a sign-in returns to" said "https://inferno-racing-prod.web.app/signed-in shows the page (<title>Signing in: Inferno Racing</title>)"
 
 fresh staging
 export DISABLED="inferno-racing-staging-auth"
