@@ -430,6 +430,40 @@ public sealed class EnrolmentTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The transports are read as the library reads the answer: a null says none, a name in any
+    /// case is the same name, and of a name given twice the last stands. The members are put into
+    /// the answer's <c>response</c> in their order, and the body sent holds them so.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"transports":null}""", "none")]
+    [InlineData("""{"Transports":["usb"]}""", "{usb}")]
+    [InlineData("""{"TRANSPORTS":[]}""", "{}")]
+    [InlineData("""{"transports":null,"Transports":["usb"]}""", "{usb}")]
+    [InlineData("""{"transports":["usb"],"Transports":null}""", "none")]
+    public async Task TheTransportsAreReadAsTheLibraryReadsThem(string members, string kept)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+        var opened = await site.OpenAsync(link);
+        var credential = JsonNode.Parse(
+            new SoftAuthenticator().Register(opened.Options, SignInSite.Origin, browser: false, noTransports: true)
+        )!.AsObject();
+        var response = credential["response"]!.AsObject();
+        foreach (var (name, value) in JsonNode.Parse(members)!.AsObject())
+        {
+            response[name] = value?.DeepClone();
+        }
+
+        var body = SignInSite.AcceptBody(link, opened.Ceremony, credential.ToJsonString());
+        Assert.Contains(members[1..^1], body, StringComparison.Ordinal);
+        var answer = await site.PostAsync(SignInApi.AcceptPath, body);
+
+        Assert.Equal(HttpStatusCode.OK, answer.Status);
+        Assert.Equal(kept, await Look<string>("select coalesce(transports::text, 'none') from account.credential"));
+    }
+
+    /// <summary>
     /// A passkey already an account's, offered for another invitation (one authenticator, two
     /// teams' links): refused by the library from the real row, the ceremony used, no second
     /// account.
