@@ -165,7 +165,7 @@ cs-test:
 # (linux-x64; requires clang, zlib1g-dev and `just cs-native`). CI does this on Windows and Linux.
 cs-test-aot *ARGS:
     cd desktop_app_cs && dotnet publish Tests/InfernoAnalyzer.Tests.csproj -c Release -r linux-x64 \
-        && Tests/bin/Release/net10.0/linux-x64/publish/InfernoAnalyzer.Tests -noColor {{ARGS}}
+        && Tests/bin/Release/net11.0/linux-x64/publish/InfernoAnalyzer.Tests -noColor {{ARGS}}
 
 cs-format:
     cd desktop_app_cs && dotnet format InfernoAnalyzer.slnx
@@ -222,7 +222,8 @@ cs-publish-linux:
     cd desktop_app_cs && dotnet publish App/InfernoAnalyzer.App.csproj -c Release -r linux-x64 --self-contained \
         -p:InfernoSelfExtract=true
 
-# Cloud server (cloud/) — the first deploy, issue #449
+# Cloud server (cloud/) — the first deploy, issue #449. It stays on .NET 10: cloud/global.json pins the
+# 10.0 SDK for commands run inside cloud/ (the repository's own pins 11.0), so every recipe runs there.
 cloud-build:
     cd cloud && dotnet build InfernoCloud.slnx
 
@@ -233,7 +234,7 @@ cloud-test:
     set -euo pipefail
     trap 'cloud/Tests/postgres.sh stop' EXIT
     export INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
-    dotnet test cloud/InfernoCloud.slnx
+    (cd cloud && dotnet test InfernoCloud.slnx)
 
 cloud-format:
     cd cloud && dotnet format InfernoCloud.slnx
@@ -249,10 +250,11 @@ cloud-check-references:
     set -euo pipefail
     published="$(mktemp -d)"
     trap 'rm -rf "$published"' EXIT
+    cd cloud
     for program in Server SignIn Schema; do
-        dotnet publish "cloud/$program/InfernoCloud.$program.csproj" -c Release -o "$published/$program" > /dev/null
+        dotnet publish "$program/InfernoCloud.$program.csproj" -c Release -o "$published/$program" > /dev/null
     done
-    dotnet run --project cloud/Check/InfernoCloud.Check.csproj -c Release -- cloud/Check/shipped.txt "$published"/*
+    dotnet run --project Check/InfernoCloud.Check.csproj -c Release -- Check/shipped.txt "$published"/*
 
 # Run the web server at a desk (INFERNO_ENVIRONMENT=local, which exists in a Debug build only, as `dotnet run`
 # builds): the main site's pages (cloud/web) and the web app's API on http://localhost:8080, beside the sign-in

@@ -28,7 +28,7 @@ src/motorsports_data_notebook/   # Main package
 tests/             # Unit tests (pytest), one file per module
 workspace_template/ # Example notebooks + sample .xrz data file
 scripts/           # Build utilities (lite wheel builder, notebook executor)
-tire_pressure_calculator/ # C# Avalonia cold tire pressure calculator (.NET 10)
+tire_pressure_calculator/ # C# Avalonia cold tire pressure calculator (.NET 11)
 ```
 
 ## Common Commands
@@ -137,7 +137,7 @@ Run (displays via WSLg on WSL2):
 
 ## C# Desktop Analyzer (desktop_app_cs/)
 
-The `desktop_app_cs/` directory is the .NET 10 / Avalonia 12 rebuild of the desktop analyzer (plan and status in `desktop_app_cs/PLAN.md` — read it first). It reads XRK/XRZ/IBT files through C-ABI builds of the Rust parsers (`libxrk-ffi`, `libibt-ffi`, Arrow C Data Interface) and ports the Python kernels with per-module parity fixtures.
+The `desktop_app_cs/` directory is the .NET 11 / Avalonia 12 rebuild of the desktop analyzer (plan and status in `desktop_app_cs/PLAN.md` — read it first). It reads XRK/XRZ/IBT files through C-ABI builds of the Rust parsers (`libxrk-ffi`, `libibt-ffi`, Arrow C Data Interface) and ports the Python kernels with per-module parity fixtures.
 
 ```
 desktop_app_cs/
@@ -173,13 +173,14 @@ Conventions:
 - **Tabs** derive from `AnalysisTabViewModel<TParameters, TResult>`: `GetParameters` snapshots everything (labels included) on the UI thread or returns `Hint("why not")`, `Analyze` computes from the snapshot alone on a worker, `Display` shows it; `ClearDisplay` drops the specs so the chart area shows the reason instead of a stale chart. Numbers typed by the user are `NumericFieldViewModel`s: an invalid one is a `Hint`, never a silent default. Read laps with `session.SelectedIn(Scope)`. The track regions ticked in the sidebar (`RegionsViewModel`, one choice for every tab, hosted by `RegionPanelView` under the lap lists) reach a tab through its base class: it overrides `RegionUse` (`Filter`: the tab shows only what lies inside the ticked regions — the statistical tabs cut the laps, the Driver tab lists their corners; `Focus`: Time/Distance keeps whole laps, shades the regions and brings them into view; `None`: the selector is dimmed on that tab), puts `RegionSnapshot()` in its parameters and `selection.Windows(log, laps, slot)` into the kernel's `windowsByLap`, sets `RegionLabel` in `Display` (cleared in `ClearDisplay`) and shows `RegionTagView` beside its title; the chart's `ChartHost.Caption` is bound to `ImageCaption` so a copied image says what it covers. A kernel cuts to the windows after any smoothing or differentiation over the whole lap. Corners are detected once for the region list and the Driver tab (`DriverConsistencyCache`).
 - **Views** use the classes and tokens in `App/Styles/AppStyles.axaml` (no inline font sizes, paddings or colours) and host charts in `ChartHost`. A new tab adds a case to `TabViewLocator` (and `ConfigViewLocator`, `ChartSurfaces.CreateFor`) and lays its toolbar out in the common order: title, parameters, view switch, Channels…, Statistics.
 - `builtin_profiles.yaml` is embedded from `src/` so profile changes need no C# edits.
-- PR screenshots of a view are the headless render tests' PNGs (`Tests/bin/Debug/net10.0/renders/`), taken at the commit that adds the view and published as described under PR Screenshots.
+- PR screenshots of a view are the headless render tests' PNGs (`Tests/bin/Debug/net11.0/renders/`), taken at the commit that adds the view and published as described under PR Screenshots.
 
 ## Cloud (cloud/, infra/)
 
 The cloud data system (the first deploy is issue #449; identity, #434, is being built on it in nine slices, staging first; the programme and its rulings are #433, read them before designing anything). `cloud/` is the services' own project, which every later section adds to: ASP.NET Core (.NET 10) services in one image, each a program in a folder of its own (`Server/`, the web server; `SignIn/`, the sign-in service; `Service/`, what both share: `GET /health` and `GET /version`, the route checks, strict JSON, the compiled table of addresses; `Data/`, how any program of the image reaches the main database; `Schema/`, the run's two steps on the database, `guard` and `migrate`; `Check/`, the reference check, which the image's build runs and the image does not hold), their tests, their `Dockerfile`, and the pages Firebase Hosting serves in front of each (`web/`, `signin_web/`; `firebase.json` passes every other path of a site to its service). `infra/` is OpenTofu for everything inside a project (`modules/platform`, `envs/staging`, `envs/production`) and `infra/bootstrap/`, what is made or set by hand under the owner's Google login. `infra/README.md` has the whole path and the by-hand steps.
 
 ```bash
+# cloud/ stays on .NET 10: cloud/global.json pins the 10.0 SDK there (the repository's global.json pins 11.0 for the apps), so run dotnet from inside cloud/
 just cloud-build / cloud-test / cloud-format   # cloud-test starts a throwaway PostgreSQL 18 (cloud/Tests/postgres.sh)
 just cloud-check-references  # the reference check on the programs as published (the image's build runs the same)
 just cloud-pages-test     # the sign-in host's scripts under node --test (cloud/Tests/pages; build-cloud.yml runs it)
@@ -213,7 +214,7 @@ The `tire_pressure_calculator/` directory contains the cold tire pressure calcul
 
 ```
 tire_pressure_calculator/
-  Core/           # C# Avalonia shared UI + modeling (.NET 10, Avalonia 11.3)
+  Core/           # C# Avalonia shared UI + modeling (.NET 11, Avalonia 11.3)
     Services/Modeling/   # EnergyBalance, TireModel, loader — C# port of tire_model/predict.py
     Services/CircuitPredictor.cs
     ViewModels/ Views/ Localization/
