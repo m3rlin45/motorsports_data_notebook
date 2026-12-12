@@ -33,6 +33,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         var made = Assert.IsType<TeamMaking.Made>(
             await new SignInDatabase(database).MakeTeamAsync(
                 new NewTeam("Alpha Racing", "Ada Owner", "ada@example.com", InvitationLink.HashOf(token), DateTimeOffset.UtcNow.AddDays(7)),
+                World.Unmailed,
                 Cancel
             )
         );

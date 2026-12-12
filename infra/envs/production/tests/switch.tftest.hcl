@@ -91,6 +91,16 @@ run "off_means_absent" {
   }
 
   assert {
+    condition = (
+      length(google_project_service.mail_key) == 0
+      && length(google_secret_manager_secret.mail_key) == 0
+      && length(google_secret_manager_secret_iam_member.sign_in_reads_mail_key) == 0
+      && length(local.mail_settings) == 0
+    )
+    error_message = "With the switch off, something of mail is still in the plan."
+  }
+
+  assert {
     condition     = output.settings == ""
     error_message = "With the switch off, a service is told of a database or of its environment."
   }

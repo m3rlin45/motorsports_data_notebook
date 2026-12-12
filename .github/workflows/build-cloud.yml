@@ -167,6 +167,12 @@ jobs:
       - name: Test the make-team script against stand-ins
         run: infra/bootstrap/make_team_test.sh
 
+      - name: Test the prove-mail script (TEMPORARY) against stand-ins
+        run: infra/bootstrap/prove_mail_test.sh
+
+      - name: Test the mail key's script against stand-ins, and that OpenTofu declares no version of a secret
+        run: infra/bootstrap/mail_key_test.sh
+
       - name: Test the steps and the issue script against stand-ins
         run: cloud/deploy/tests/deploy_test.sh
 
