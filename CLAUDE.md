@@ -270,7 +270,7 @@ Note: Cross-OS NativeAOT is not supported. Windows builds from Linux use trimmed
 
 ## Lap Simulation (tire_model/lapsim)
 
-Exploration code for the simulated-lap heat source (issues #202–#208); the production pressure model does not read it. Reports and caches go to `workspace/lapsim/` (not committed), so every gate's numbers are also written into `docs/tire_model.md` §2.12. The tracks are committed, in `data/lapsim/tracks/` (below). Run the gates with `just tire-lapsim <command>` under `ulimit -v 10000000`.
+Exploration code for the simulated-lap heat source (issues #202–#208); the production pressure model does not read it. Reports and caches go to `workspace/lapsim/` (not committed), so every gate's numbers are also written into `docs/tire_model.md` §2.12. The tracks are committed, in `data/lapsim/tracks/` (below). Run the gates with `just tire-lapsim <command>`.
 
 - **Nothing in the lap simulation goes into the extractor.** Geometry is computed per session at query time (`lapsim/geometry.py`); `tire_etl/kinematics.position_kinematics` and `layouts._local_xy` are the reference the IMU verdicts were scored against and are used read-only.
 - **Course comes from the Doppler velocity, not from position.** The stored `gps_yaw_rate_dps` is libxrk's one-sample difference of the GPS course, so its running sum is the course; curvature is one derivative of that. Position gives the frame, the lap boundaries and the check.
