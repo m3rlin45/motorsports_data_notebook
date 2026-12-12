@@ -38,7 +38,32 @@ internal static class SignInAcrossTeamsSql
         order by o.name, o.id
         """
     );
+
+    /// <summary>
+    /// The account's live memberships (not ended, its person not removed, the team active), each
+    /// with its team. It crosses teams because a recovery is the account's, and every team the
+    /// account is a live member of is told of it (#434, "The email address, and recovery": it is
+    /// shown to the owner and admins of the user's teams): it reads the account's own memberships
+    /// and nothing of any other account. The audit rows themselves are written one team at a
+    /// time, each bound to its team (<see cref="SignInSql.AuditRecovery"/>).
+    /// </summary>
+    internal static readonly Statement<AccountId, MembershipOfAccount> LiveMembershipsOfAccount = Statement<
+        AccountId,
+        MembershipOfAccount
+    >.Of(
+        """
+        select m.team_id, m.id
+        from team.membership m
+        join team.person p on p.team_id = m.team_id and p.id = m.person_id and p.removed_at is null
+        join operator.team o on o.id = m.team_id and o.status = 'active'
+        where m.user_id = @Id and (m.ends_at is null or m.ends_at > now())
+        order by m.team_id
+        """
+    );
 }
 
 /// <summary>A team an account is a member of, with its name and the account's role there.</summary>
 public sealed record TeamOfAccount(Guid Id, string Name, string Role);
+
+/// <summary>A membership of an account's, and its team.</summary>
+internal sealed record MembershipOfAccount(Guid TeamId, Guid Id);

@@ -8,6 +8,29 @@ namespace InfernoCloud.Data;
 /// <see cref="MainDatabase"/>; the statements are in <see cref="SignInSql"/> and
 /// <see cref="SignInAcrossTeamsSql"/>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// An account's row is what keeps a recovery and the steps of signing in from running beside each
+/// other (<see cref="FinishRecoveryAsync"/>), and a transaction that holds it takes it before any
+/// other row of the account, so that no two wait on each other:
+/// </para>
+/// <list type="bullet">
+/// <item>a recovery's finish holds it (<c>for no key update</c>) once its link names the account,
+/// before it uses its ceremony; an ask for a recovery holds it the same way, as it finds the
+/// account;</item>
+/// <item>a step that turns a pass or a code into the next thing (<see cref="PickTeamAsync"/>,
+/// <see cref="MakeCodeAsync"/>, <see cref="RedeemCodeAsync"/>) shares it (<c>for share</c>) as
+/// soon as a plain read has named the account, and reads its pass or uses its code only after;</item>
+/// <item><see cref="FinishSignInAsync"/> takes none of it: the passkey's own row keeps it from a
+/// recovery, which deletes the passkeys before it deletes the passes. A sign-in that moved the
+/// passkey's counter first is waited for and its pass is deleted; one that comes second finds no
+/// passkey.</item>
+/// </list>
+/// <para>
+/// A row written that points at the account (a pass, a code, an event) takes only the key's share
+/// of it, which a hold does not keep off.
+/// </para>
+/// </remarks>
 /// <param name="database">The main database, signed in to as the sign-in service's login.</param>
 public sealed class SignInDatabase(MainDatabase database)
 {
@@ -290,10 +313,11 @@ public sealed class SignInDatabase(MainDatabase database)
                     return Refuse<SignedIn>("the passkey library refused the answer");
                 }
 
+                // A recovery that deleted the passkey since the library read it leaves no row here.
                 var use = new PasskeyUse(passkey.Account, passkey.CredentialId, passkey.SignCount);
                 if (await transaction.ReadOptionalAsync(SignInSql.MovePasskeyCount, use) is not { } moved)
                 {
-                    return Refuse<SignedIn>("the passkey's counter did not rise above the one stored");
+                    return Refuse<SignedIn>("the passkey's counter did not rise above the one stored, or the passkey is gone");
                 }
 
                 await transaction.RunAsync(
@@ -311,10 +335,10 @@ public sealed class SignInDatabase(MainDatabase database)
         );
 
     /// <summary>
-    /// The team picked on the sign-in host (#434 B2): the account's pass, unexpired, must be one
-    /// that names no team, and the account must have a live membership of <paramref name="team"/>;
-    /// then a second pass for the account and the team, which ends when the first does. A pass is
-    /// never changed.
+    /// The team picked on the sign-in host (#434 B2): the pass's account's row is shared (see the
+    /// class's remarks), then the account's pass, unexpired, must be one that names no team, and
+    /// the account must have a live membership of <paramref name="team"/>; then a second pass for
+    /// the account and the team, which ends when the first does. A pass is never changed.
     /// </summary>
     /// <param name="pass">The SHA-256 of the account's pass.</param>
     /// <param name="team">The team picked.</param>
@@ -326,7 +350,7 @@ public sealed class SignInDatabase(MainDatabase database)
             Role,
             async transaction =>
             {
-                var found = await transaction.ReadOptionalAsync(SignInSql.PassOf, new PassAt(pass));
+                var found = await HeldPassAsync(transaction, pass);
                 if (found is null)
                 {
                     return Refuse<PassOfTeam>("no pass has the hash");
@@ -357,9 +381,10 @@ public sealed class SignInDatabase(MainDatabase database)
         );
 
     /// <summary>
-    /// The one-time code of the redirect to the web app (#434 B2): the pass, unexpired, must be a
-    /// team's; the code is for its account and its team, holds the PKCE challenge, and can be
-    /// redeemed once until it ends.
+    /// The one-time code of the redirect to the web app (#434 B2): the pass's account's row is
+    /// shared (see the class's remarks), then the pass, unexpired, must be a team's; the code is
+    /// for its account and its team, holds the PKCE challenge, and can be redeemed once until it
+    /// ends.
     /// </summary>
     /// <param name="pass">The SHA-256 of the team's pass.</param>
     /// <param name="code">The code to make: the SHA-256 of its token, the PKCE challenge (32 bytes), and when it ends.</param>
@@ -370,7 +395,7 @@ public sealed class SignInDatabase(MainDatabase database)
             Role,
             async transaction =>
             {
-                var found = await transaction.ReadOptionalAsync(SignInSql.PassOf, new PassAt(pass));
+                var found = await HeldPassAsync(transaction, pass);
                 if (found is null)
                 {
                     return Refuse<PassOfTeam>("no pass has the hash");
@@ -396,11 +421,11 @@ public sealed class SignInDatabase(MainDatabase database)
         );
 
     /// <summary>
-    /// The web app's code redeemed (#434 B2), in order: the code is used, by the one update that
-    /// finds it unused and unexpired, before the verifier is compared; the SHA-256 of the verifier
-    /// must be the code's challenge (compared in constant time); the account must still have a
-    /// live membership of the code's team; then the sign-in, its last use and the account's
-    /// security event.
+    /// The web app's code redeemed (#434 B2), in order: the code's account's row is shared (see
+    /// the class's remarks); the code is used, by the one update that finds it unused and
+    /// unexpired, before the verifier is compared; the SHA-256 of the verifier must be the code's
+    /// challenge (compared in constant time); the account must still have a live membership of
+    /// the code's team; then the sign-in, its last use and the account's security event.
     /// </summary>
     /// <remarks>
     /// A refusal commits what was written before it, which is the code used and nothing else: a
@@ -416,7 +441,14 @@ public sealed class SignInDatabase(MainDatabase database)
             Role,
             async transaction =>
             {
-                if (await transaction.ReadOptionalAsync(SignInSql.SpendCode, new CodeAt(code)) is not { } spent)
+                // The account's row first, shared (see the class's remarks), then the code is used:
+                // a recovery that ran meanwhile has used it already.
+                var at = new CodeAt(code);
+                if (
+                    await transaction.ReadOptionalAsync(SignInSql.AccountOfCode, at) is not { } owner
+                    || await transaction.ReadOptionalAsync(SignInSql.ShareAccount, new AccountId(owner.UserId)) is null
+                    || await transaction.ReadOptionalAsync(SignInSql.SpendCode, at) is not { } spent
+                )
                 {
                     return Refuse<SignInMade>("the code is not open: unknown, used or expired");
                 }
@@ -472,8 +504,310 @@ public sealed class SignInDatabase(MainDatabase database)
             cancel
         );
 
+    /// <summary>
+    /// A pass by its hash, read after its account's row is shared (see the class's remarks): a
+    /// plain read names the account, and the pass is read again once the row is had, as a
+    /// recovery that ran meanwhile has deleted it. Null when no pass has the hash.
+    /// </summary>
+    private static async Task<PassRow?> HeldPassAsync(Transaction transaction, byte[] pass)
+    {
+        var at = new PassAt(pass);
+        if (
+            await transaction.ReadOptionalAsync(SignInSql.PassOf, at) is not { } named
+            || await transaction.ReadOptionalAsync(SignInSql.ShareAccount, new AccountId(named.UserId)) is null
+        )
+        {
+            return null;
+        }
+
+        return await transaction.ReadOptionalAsync(SignInSql.PassOf, at);
+    }
+
+    // --- Recovery by email (#434, "The email address, and recovery"; slice 5) ------------------
+
+    /// <summary>
+    /// A recovery of the account an address names (#434, slice 5), if it may have one now: the
+    /// account, its address verified, found and its row held (so that two asks for one account
+    /// are counted one after the other); fewer than <see cref="RecoveryToMake.PerAccount"/> of
+    /// the account's recoveries made after <see cref="RecoveryToMake.AccountSince"/>; and of
+    /// every account's made from <see cref="RecoveryToMake.EnvironmentFrom"/> on, fewer than
+    /// <see cref="RecoveryToMake.PerEnvironmentAtMost"/> where the account has none of its own
+    /// in its window, fewer than <see cref="RecoveryToMake.PerEnvironment"/> where it has. Then the
+    /// account's recoveries neither used nor ended are ended, and the new one is made: only the
+    /// latest link works.
+    /// </summary>
+    /// <remarks>
+    /// Where no account may have one, nothing is written. Asks for several accounts at once can
+    /// each find the environment under its count and pass it together, by as many as run at once.
+    /// </remarks>
+    /// <returns>The recovery made, or why none was: for the service's log, never for the page.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<RecoveryAsking> AskRecoveryAsync(RecoveryToMake recovery, CancellationToken cancel) =>
+        database.InTransactionAsync<RecoveryAsking>(
+            Role,
+            async transaction =>
+            {
+                if (await transaction.ReadOptionalAsync(SignInSql.RecoverableAccount, new Address(recovery.Address)) is not { } account)
+                {
+                    return new RecoveryAsking.NoAccount();
+                }
+
+                var ofAccount = (await transaction.ReadOneAsync(SignInSql.RecoveriesOfAccount, new RecoveriesOf(account.Id, recovery.AccountSince))).Count;
+                if (ofAccount >= recovery.PerAccount)
+                {
+                    return new RecoveryAsking.AccountAtItsCap();
+                }
+
+                // The account's first link of its window is held to the higher count, its others
+                // to the lower.
+                var first = ofAccount == 0;
+                var count = first ? recovery.PerEnvironmentAtMost : recovery.PerEnvironment;
+                if ((await transaction.ReadOneAsync(SignInSql.Recoveries, new Since(recovery.EnvironmentFrom))).Count >= count)
+                {
+                    return new RecoveryAsking.EnvironmentAtItsCap(first);
+                }
+
+                await transaction.RunAsync(SignInSql.EndRecoveries, new AccountId(account.Id));
+                var made = new RecoveryAsking.Made(account.Id, Guid.CreateVersion7());
+                await transaction.RunAsync(
+                    SignInSql.MakeRecovery,
+                    new NewRecovery(made.Recovery, account.Id, recovery.TokenHash, recovery.ExpiresAt)
+                );
+                return made;
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// Opens a recovery's link (#434, slice 5): the recovery it names, if it can be used now, and
+    /// a registration ceremony bound to it, for a new passkey of the recovery's account.
+    /// <paramref name="begin"/> (the passkey library) is given the account (its id, its address as
+    /// its name and as the name shown) and makes the options and its state; the ceremony keeps
+    /// the state, single use, until <paramref name="ends"/>. Nothing else is written.
+    /// </summary>
+    /// <param name="link">The SHA-256 of the link's token.</param>
+    /// <returns>The ceremony with the library's options and the account's address; or a refusal (unknown, used, ended or expired), and nothing is written.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<RecoveryOpening> OpenRecoveryAsync(
+        byte[] link,
+        DateTimeOffset ends,
+        Func<Registrant, IPasskeyLookups, Task<RegistrationCeremony>> begin,
+        CancellationToken cancel
+    ) =>
+        database.InTransactionAsync<RecoveryOpening>(
+            Role,
+            async transaction =>
+            {
+                if (await transaction.ReadOptionalAsync(SignInSql.RecoveryToUse, new RecoveryAt(link)) is not { } found)
+                {
+                    return RecoveryOpening.Refused.Instance;
+                }
+
+                var ceremony = await begin(new Registrant(found.UserId, found.Email, found.Email), new PasskeyLookups(transaction));
+                var id = Guid.CreateVersion7();
+                await transaction.RunAsync(SignInSql.BeginRecovery, new NewRecoveryCeremony(id, ceremony.State, found.Id, ends));
+                return new RecoveryOpening.Opened(id, ceremony.OptionsJson, found.Email);
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// Finishes a recovery (#434, "The email address, and recovery"), in one transaction, in order:
+    /// <list type="number">
+    /// <item>the recovery the link names, which must be usable, by a plain read;</item>
+    /// <item>its account's row, held to the end (see the class's remarks);</item>
+    /// <item>the ceremony, used by the one update that finds it a recovery's, unused and
+    /// unexpired, before anything is verified; it must be bound to the link's recovery;</item>
+    /// <item><paramref name="verify"/> (the passkey library) must accept the answer against the
+    /// ceremony's state, for the recovery's account;</item>
+    /// <item>the recovery, used by the one update that finds it still usable, and the account's
+    /// other recoveries ended;</item>
+    /// <item>every passkey of the account removed, then the new one saved in the first place;</item>
+    /// <item>whatever was made before that could still let anyone in, ended: every pass deleted,
+    /// every code not yet redeemed used, every sign-in revoked;</item>
+    /// <item>the account's security event, and an audit row in each team the account is a live
+    /// member of.</item>
+    /// </list>
+    /// Nothing signs in: the new passkey is used at the next sign-in.
+    /// </summary>
+    /// <remarks>
+    /// A refusal before the ceremony is used writes nothing; after it, it commits the ceremony's
+    /// use and nothing else. Anything the database refuses rolls the whole back.
+    /// </remarks>
+    /// <param name="link">The SHA-256 of the link's token.</param>
+    /// <param name="ceremony">The ceremony the answer is to.</param>
+    /// <param name="verify">
+    /// The passkey library: given the ceremony's state and what it may ask of the database, the
+    /// new passkey and the account it is for, or null when it refuses the answer.
+    /// </param>
+    /// <returns>What was done, or a refusal with its reason for the log.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInStep<Recovered>> FinishRecoveryAsync(
+        byte[] link,
+        Guid ceremony,
+        Func<string, IPasskeyLookups, Task<VerifiedPasskey?>> verify,
+        CancellationToken cancel
+    ) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                if (await transaction.ReadOptionalAsync(SignInSql.RecoveryToUse, new RecoveryAt(link)) is not { } found)
+                {
+                    return Refuse<Recovered>("the link names no recovery that can be used: unknown, used, ended or expired");
+                }
+
+                var account = new AccountId(found.UserId);
+                if (await transaction.ReadOptionalAsync(SignInSql.HoldAccount, account) is null)
+                {
+                    return Refuse<Recovered>("the recovery's account is gone");
+                }
+
+                if (await transaction.ReadOptionalAsync(SignInSql.SpendRecoveryCeremony, new CeremonyId(ceremony)) is not { } spent)
+                {
+                    return Refuse<Recovered>("the ceremony is not open: unknown, used, expired or not a recovery's");
+                }
+
+                if (spent.RecoveryId != found.Id)
+                {
+                    return Refuse<Recovered>("the ceremony is another recovery's");
+                }
+
+                if (await verify(spent.State, new PasskeyLookups(transaction)) is not { } passkey)
+                {
+                    return Refuse<Recovered>("the passkey library refused the answer");
+                }
+
+                if (passkey.Account != found.UserId)
+                {
+                    return Refuse<Recovered>("the passkey is for another account than the recovery's");
+                }
+
+                if (await transaction.ReadOptionalAsync(SignInSql.UseRecovery, new RecoveryOf(found.Id, found.UserId)) is null)
+                {
+                    return Refuse<Recovered>("the recovery was used, ended or expired while the answer was verified");
+                }
+
+                await transaction.RunAsync(SignInSql.EndRecoveries, account);
+
+                // The passkeys before the passes: a sign-in that moved a passkey's counter first is
+                // waited for here, and its pass is then deleted with the others.
+                var passkeys = await transaction.ReadAsync(SignInSql.RemovePasskeys, account);
+                var credential = Guid.CreateVersion7();
+                await transaction.RunAsync(
+                    SignInSql.AddFirstPasskey,
+                    new FirstPasskey(
+                        credential,
+                        found.UserId,
+                        passkey.CredentialId,
+                        passkey.PublicKey,
+                        passkey.SignCount,
+                        passkey.IsBackupEligible,
+                        passkey.Transports
+                    )
+                );
+                var passes = await transaction.ReadAsync(SignInSql.RemovePasses, account);
+                var codes = await transaction.ReadAsync(SignInSql.EndCodes, account);
+
+                // Every sign-in of the account. The linked analyzers of slice 8 end here too,
+                // with the account's sign-ins; a team's upload helpers are the team's and are not
+                // the account's to end.
+                var signIns = await transaction.ReadAsync(SignInSql.EndSignIns, account);
+
+                var made = new Recovered(found.UserId, found.Id, credential, passkeys.Count, passes.Count, codes.Count, signIns.Count, 0);
+                var detail =
+                    $"by recovery {found.Id}: passkey {credential} saved, {passkeys.Count} passkeys and {passes.Count} passes removed, "
+                    + $"{codes.Count} codes and {signIns.Count} sign-ins ended";
+                await transaction.RunAsync(SignInSql.RecordRecovery, new SecurityEvent(Guid.CreateVersion7(), found.UserId, detail));
+                var memberships = await transaction.ReadAsync(SignInAcrossTeamsSql.LiveMembershipsOfAccount, account);
+                foreach (var membership in memberships)
+                {
+                    await transaction.RunAsync(
+                        SignInSql.AuditRecovery,
+                        new RecoveryAudit(membership.TeamId, Guid.CreateVersion7(), found.UserId, membership.Id)
+                    );
+                }
+
+                return new SignInStep<Recovered>.Done(made with { TeamsTold = memberships.Count });
+            },
+            cancel
+        );
+
     private static SignInStep<T> Refuse<T>(string why) => new SignInStep<T>.Refused(why);
 }
+
+/// <summary>A recovery to ask for (#434, slice 5): whose, its link's token's hash, when it ends, and the limits it is held to.</summary>
+/// <param name="Address">The address, lower-case, as an account keeps it.</param>
+/// <param name="TokenHash">The SHA-256 of the link's token, which is never stored.</param>
+/// <param name="ExpiresAt">When the link can no longer be used.</param>
+/// <param name="AccountSince">The account's recoveries made after this are counted.</param>
+/// <param name="PerAccount">How many of those there may be before another is refused.</param>
+/// <param name="EnvironmentFrom">Every account's recoveries made from this on are counted.</param>
+/// <param name="PerEnvironment">How many of those there may be before an account that has one since <paramref name="AccountSince"/> is refused another.</param>
+/// <param name="PerEnvironmentAtMost">How many of those there may be before any account is refused one, its first since <paramref name="AccountSince"/> included.</param>
+public sealed record RecoveryToMake(
+    string Address,
+    byte[] TokenHash,
+    DateTimeOffset ExpiresAt,
+    DateTimeOffset AccountSince,
+    int PerAccount,
+    DateTimeOffset EnvironmentFrom,
+    int PerEnvironment,
+    int PerEnvironmentAtMost
+);
+
+/// <summary>What became of an ask for a recovery. Only the service's log is told which.</summary>
+public abstract record RecoveryAsking
+{
+    private RecoveryAsking() { }
+
+    /// <summary>A recovery of the account is made, and its link is to be mailed.</summary>
+    public sealed record Made(Guid Account, Guid Recovery) : RecoveryAsking;
+
+    /// <summary>No account has the address with the address verified: nothing is written.</summary>
+    public sealed record NoAccount : RecoveryAsking;
+
+    /// <summary>The account has had as many recoveries as it may in the window: nothing is written.</summary>
+    public sealed record AccountAtItsCap : RecoveryAsking;
+
+    /// <summary>
+    /// The environment has made as many recoveries as it may in the day: nothing is written.
+    /// <paramref name="First"/>: the account had none in its window, so the higher count was met
+    /// (<see cref="RecoveryToMake.PerEnvironmentAtMost"/>); else the lower
+    /// (<see cref="RecoveryToMake.PerEnvironment"/>).
+    /// </summary>
+    public sealed record EnvironmentAtItsCap(bool First) : RecoveryAsking;
+}
+
+/// <summary>What became of a recovery's link opened.</summary>
+public abstract record RecoveryOpening
+{
+    private RecoveryOpening() { }
+
+    /// <summary>A ceremony is open for it: the library's options, and the account's address, which the page shows.</summary>
+    public sealed record Opened(Guid Ceremony, string OptionsJson, string Address) : RecoveryOpening;
+
+    /// <summary>It cannot be used, for a reason not said; nothing is written.</summary>
+    public sealed record Refused : RecoveryOpening
+    {
+        private Refused() { }
+
+        /// <summary>The refusal.</summary>
+        public static Refused Instance { get; } = new();
+    }
+}
+
+/// <summary>A recovery finished: what was saved, removed and ended, and how many teams were told.</summary>
+public sealed record Recovered(
+    Guid Account,
+    Guid Recovery,
+    Guid Credential,
+    int PasskeysRemoved,
+    int PassesRemoved,
+    int CodesEnded,
+    int SignInsEnded,
+    int TeamsTold
+);
 
 /// <summary>What the passkey library made for an assertion.</summary>
 /// <param name="OptionsJson">The options the page hands the browser.</param>

@@ -142,6 +142,15 @@ public static class MailAddresses
     public const int Length = 254;
 
     /// <summary>
+    /// An address as an account keeps it, or null when it is not one: plain (<see cref="IsPlain"/>,
+    /// so ASCII), then lower-cased. make-team holds the owner's address to this before it stores
+    /// it in the invitation, enrolling copies the invitation's into the account, and the database
+    /// holds both to their lower case (a check) and an account's to one account an address (a
+    /// unique key on it as kept); so an address typed in any case finds the one account it names.
+    /// </summary>
+    public static string? AsKept(string given) => IsPlain(given) ? given.ToLowerInvariant() : null;
+
+    /// <summary>
     /// A plain address, as it may stand alone in a header with nothing to quote or escape: at most
     /// <see cref="Length"/> characters; a local part of 1 to 64 ASCII letters, digits and
     /// <c>. _ + -</c>, with no dot at either end and no two together; one <c>@</c>; a domain of at

@@ -163,6 +163,65 @@ public sealed class MailTests
     [InlineData("ada@[127.0.0.1]", false)]
     public void OnlyAPlainAddressIsAccepted(string address, bool plain) => Assert.Equal(plain, MailAddresses.IsPlain(address));
 
+    /// <summary>
+    /// An address as an account keeps it (#434, slice 5): plain, then lower-cased, so that every
+    /// spelling of one address is one; anything not plain is refused, not lower-cased.
+    /// </summary>
+    [Theory]
+    [InlineData("ada@example.com", "ada@example.com")]
+    [InlineData("Ada@Example.COM", "ada@example.com")]
+    [InlineData("ADA.LOVELACE+RACING@EXAMPLE.CO.JP", "ada.lovelace+racing@example.co.jp")]
+    [InlineData("Adé@example.com", null)]
+    [InlineData(" ada@example.com", null)]
+    [InlineData("ada@example.com\r\n", null)]
+    public void AnAddressIsKeptLowerCasedAndOnlyWhenPlain(string given, string? kept) =>
+        Assert.Equal(kept, MailAddresses.AsKept(given));
+
+    /// <summary>
+    /// A recovery's link as posted (#434, slice 5): from the environment's sender, to the one
+    /// address, its own subject; the text says what was asked, the link once, its single use and
+    /// thirty minutes, what it does and that it is not to be forwarded, and that ignoring it
+    /// changes nothing. The token is in the text once and in no header.
+    /// </summary>
+    [Fact]
+    public async Task TheRecoveryIsPlainTextFromTheSenderWithTheLinkOnce()
+    {
+        var token = Secret.New().Text;
+        var mail = RecoveryMail.Compose(Deployment.Staging, Address, token);
+        var read = await DecodedMail.PostedAsync(mail);
+
+        Assert.Equal(Address, mail.Recipient);
+        Assert.Equal(("Inferno Racing (staging)", Deployment.Staging.SenderAddress), (read.FromName, read.FromAddress));
+        Assert.Equal(Address, read.To);
+        Assert.Equal("Recover your Inferno Racing account", read.Subject);
+        Assert.Equal(new Dictionary<string, string> { ["Auto-Submitted"] = "auto-generated" }, read.Headers);
+
+        var link = $"https://auth.staging.inferno.racing/recovery#{token}";
+        Assert.Equal(
+            "Hello,\n"
+                + "\n"
+                + "Someone asked to recover the Inferno Racing account of this\n"
+                + "address.\n"
+                + "\n"
+                + "To recover it, open this link and save a new passkey:\n"
+                + "\n"
+                + $"{link}\n"
+                + "\n"
+                + "The link works once, within 30 minutes. Saving a new passkey\n"
+                + "removes every passkey the account had and signs it out\n"
+                + "everywhere. Anyone who opens the link can do this: do not\n"
+                + "forward this message.\n"
+                + "\n"
+                + "If you did not ask for this, ignore it: nothing changes unless\n"
+                + "the link is opened.\n",
+            read.Text
+        );
+        Assert.Single(Occurrences(read.Text, token));
+        Assert.Single(Occurrences(read.Text, "http"));
+        string[] headers = [read.From, read.To, read.Subject, .. read.Headers.Keys, .. read.Headers.Values];
+        Assert.DoesNotContain(headers, header => header.Contains(token, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void AnAddressIsAtMostItsLongestAndItsLocalPartAtMost64()
     {

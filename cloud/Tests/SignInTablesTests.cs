@@ -114,6 +114,7 @@ public sealed class SignInTablesTests(TestCluster cluster)
             + "select user_id, team_id, client, sha256('another'), pkce_challenge from account.auth_code"
     )]
     [InlineData("insert into team.invitation (team_id, role, token_hash) select team_id, 'viewer', sha256('another') from team.invitation")]
+    [InlineData("insert into account.recovery (user_id, token_hash) select id, sha256('another') from account.user_account")]
     public async Task NothingThatEndsIsWrittenWithoutItsEnd(string statement)
     {
         await OneTeam();
@@ -245,11 +246,12 @@ public sealed class SignInTablesTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// What no step of enrolling or signing in asks of the sign-in service's role, refused for
-    /// want of the right: a passkey's key, id, owner or place; a ceremony's state or end; a pass's
-    /// account or end; a code's challenge or end; an event read or changed; an invitation's
-    /// token, role, person or end; and deleting any of them, which only an account's deletion
-    /// does, by its keys.
+    /// What no step of enrolling, signing in or recovering asks of the sign-in service's role,
+    /// refused for want of the right: a passkey's key, id, owner or place; a ceremony's state,
+    /// end or binding; a pass's account or end; a code's challenge or end; an event read or
+    /// changed; an invitation's token, role, person or end; a recovery's account, token, times or
+    /// end; and deleting any of them but a passkey and a pass, which a recovery deletes (only an
+    /// account's deletion deletes the rest, by its keys), or emptying a table.
     /// </summary>
     [Theory]
     [InlineData("update account.credential set public_key = public_key")]
@@ -257,17 +259,17 @@ public sealed class SignInTablesTests(TestCluster cluster)
     [InlineData("update account.credential set user_id = user_id")]
     [InlineData("update account.credential set place = place")]
     [InlineData("update account.credential set is_backup_eligible = is_backup_eligible")]
-    [InlineData("delete from account.credential")]
     [InlineData("truncate account.credential")]
     [InlineData("update account.webauthn_ceremony set state = state")]
     [InlineData("update account.webauthn_ceremony set expires_at = expires_at")]
     [InlineData("update account.webauthn_ceremony set invitation_id = invitation_id")]
+    [InlineData("update account.webauthn_ceremony set recovery_id = recovery_id")]
     [InlineData("delete from account.webauthn_ceremony")]
     // A pass is never changed: the team picked is a second pass.
     [InlineData("update account.page_pass set team_id = team_id")]
     [InlineData("update account.page_pass set user_id = user_id")]
     [InlineData("update account.page_pass set expires_at = expires_at")]
-    [InlineData("delete from account.page_pass")]
+    [InlineData("truncate account.page_pass")]
     [InlineData("update account.auth_code set pkce_challenge = pkce_challenge")]
     [InlineData("update account.auth_code set expires_at = expires_at")]
     [InlineData("update account.auth_code set team_id = team_id")]
@@ -281,6 +283,13 @@ public sealed class SignInTablesTests(TestCluster cluster)
     [InlineData("update team.invitation set expires_at = expires_at")]
     [InlineData("update team.invitation set team_id = team_id")]
     [InlineData("delete from team.invitation")]
+    // A recovery is made, used or ended, and nothing else.
+    [InlineData("update account.recovery set user_id = user_id")]
+    [InlineData("update account.recovery set token_hash = token_hash")]
+    [InlineData("update account.recovery set created_at = created_at")]
+    [InlineData("update account.recovery set expires_at = expires_at")]
+    [InlineData("delete from account.recovery")]
+    [InlineData("truncate account.recovery")]
     public async Task TheSignInServicesRoleIsRefusedWhatNoFlowAsksOf(string statement)
     {
         await OneTeam();

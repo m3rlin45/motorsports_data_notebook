@@ -79,6 +79,8 @@ public sealed class SignInApiTests(TestCluster cluster)
                     {
                         services.AddSingleton(given);
                     }
+
+                    services.AddSingleton<IMailSender>(new RecordingMail());
                 })
             );
             return Routes(factory);
@@ -91,6 +93,9 @@ public sealed class SignInApiTests(TestCluster cluster)
             [
                 SignInApi.AcceptPath,
                 SignInApi.OpenPath,
+                SignInApi.AskRecoveryPath,
+                SignInApi.FinishRecoveryPath,
+                SignInApi.OpenRecoveryPath,
                 SignInApi.BeginPath,
                 SignInApi.CodePath,
                 SignInApi.FinishPath,
@@ -115,6 +120,9 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.FinishPath,
         SignInApi.TeamPath,
         SignInApi.CodePath,
+        SignInApi.AskRecoveryPath,
+        SignInApi.OpenRecoveryPath,
+        SignInApi.FinishRecoveryPath,
     ];
 
     public static readonly TheoryData<string, string?> NotTheSignInHost = new()
@@ -234,6 +242,32 @@ public sealed class SignInApiTests(TestCluster cluster)
             header => header.Key.StartsWith("Access-Control-", StringComparison.OrdinalIgnoreCase)
         );
         Assert.Equal(0L, await Ceremonies());
+    }
+
+    /// <summary>
+    /// Told its environment and its database but given no mail key, the service does not start,
+    /// and says why: the deploy gives a revision both or neither, and with no sender no recovery's
+    /// link could be mailed.
+    /// </summary>
+    [Fact]
+    public async Task ToldItsDatabaseButNoMailKeyTheServiceDoesNotStart()
+    {
+        Assert.Null(Environment.GetEnvironmentVariable(MailKeySecret.Variable));
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        using var factory = new WebApplicationFactory<SignInService>().WithWebHostBuilder(host =>
+            host.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(Deployment.Staging);
+                services.AddSingleton(database);
+            })
+        );
+
+        var failed = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+
+        Assert.Equal(
+            "The sign-in service was told its environment and its database but no mail key (MAIL_KEY_SECRET), so it could not mail a recovery's link: it does not start.",
+            failed.Message
+        );
     }
 
     /// <summary>
@@ -607,7 +641,7 @@ public sealed class SignInPagesTests
     public void NoPageLoadsFromElsewhereOrHoldsItsOwnScriptOrStyle()
     {
         var pages = Directory.GetFiles(Pages, "*.html");
-        Assert.Equal(["index.html", "invitation.html"], pages.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(["index.html", "invitation.html", "recover.html", "recovery.html"], pages.Select(Path.GetFileName).Order(StringComparer.Ordinal));
         var titles = pages.Select(page => Regex.Match(File.ReadAllText(page), "<title>[^<]*</title>").Value).ToList();
         Assert.DoesNotContain("", titles);
         Assert.Equal(titles.Count, titles.Distinct(StringComparer.Ordinal).Count());
@@ -622,10 +656,25 @@ public sealed class SignInPagesTests
             {
                 var address = reference.Groups[1].Value;
                 Assert.True(address.StartsWith('/') && !address.StartsWith("//", StringComparison.Ordinal), $"{page}: {address}");
-                var file = address == "/" ? "index.html" : address[1..];
+                // Hosting's clean addresses: a page is linked to without ".html".
+                var file = address == "/" ? "index.html" : Path.HasExtension(address) ? address[1..] : $"{address[1..]}.html";
                 Assert.True(File.Exists(Path.Combine(Pages, file)), $"{page}: {address} is not a file of the site");
             }
         }
+    }
+
+    /// <summary>
+    /// The page that asks for a recovery says what the service holds a link to (<see cref="SignIn.Recovery"/>):
+    /// how long it works and how many an account is mailed in a day. The text is written there by
+    /// hand, so a change to either number fails here until the page says it too.
+    /// </summary>
+    [Fact]
+    public void TheRecoveryPageSaysTheServicesNumbers()
+    {
+        var page = Regex.Replace(File.ReadAllText(Path.Combine(Pages, "recover.html")), @"\s+", " ");
+        Assert.Contains($"It works once, within {SignIn.Recovery.Lifetime.TotalMinutes} minutes.", page, StringComparison.Ordinal);
+        Assert.Contains($"(at most {SignIn.Recovery.PerAddress} links a day)", page, StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromDays(1), SignIn.Recovery.Window);
     }
 
     /// <summary>
@@ -636,7 +685,7 @@ public sealed class SignInPagesTests
     public void TheScriptsPutTextInAsTextAndKeepNothing()
     {
         var scripts = Directory.GetFiles(Pages, "*.js");
-        Assert.Equal(["common.js", "invitation.js", "sign-in.js"], scripts.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(["common.js", "invitation.js", "recover.js", "recovery.js", "sign-in.js"], scripts.Select(Path.GetFileName).Order(StringComparer.Ordinal));
         foreach (var file in scripts)
         {
             var script = File.ReadAllText(file);
@@ -666,6 +715,10 @@ public sealed class SignInPagesTests
     [InlineData("/", "index.html", "text/html")]
     [InlineData("/invitation", "invitation.html", "text/html")]
     [InlineData("/invitation.js", "invitation.js", "text/javascript")]
+    [InlineData("/recover", "recover.html", "text/html")]
+    [InlineData("/recover.js", "recover.js", "text/javascript")]
+    [InlineData("/recovery", "recovery.html", "text/html")]
+    [InlineData("/recovery.js", "recovery.js", "text/javascript")]
     [InlineData("/common.js", "common.js", "text/javascript")]
     [InlineData("/sign-in.js", "sign-in.js", "text/javascript")]
     [InlineData("/style.css", "style.css", "text/css")]

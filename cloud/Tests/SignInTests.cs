@@ -547,7 +547,10 @@ public sealed class SignInTests(TestCluster cluster)
         }
         else
         {
-            Assert.Equal("the passkey's counter did not rise above the one stored", Assert.IsType<SignInStep<SignedIn>.Refused>(step).Why);
+            Assert.Equal(
+                "the passkey's counter did not rise above the one stored, or the passkey is gone",
+                Assert.IsType<SignInStep<SignedIn>.Refused>(step).Why
+            );
             Assert.Equal((before, (long)stored), (await Made(), await Look<long>("select sign_count from account.credential")));
             Assert.True(await Look<bool>("select used_at is not null from account.webauthn_ceremony where id = @id", ("id", opened.Ceremony)));
         }
