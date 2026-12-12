@@ -14,7 +14,10 @@ internal sealed class RecordingMail : IMailSender
     /// <summary>What it does as it sends, before it keeps the message: a test's look at the world then.</summary>
     public Func<Task>? Sending { get; init; }
 
-    public async Task SendAsync(OutgoingMail mail, CancellationToken cancel)
+    /// <summary>The id it answers for a message kept, as a mail service would.</summary>
+    public const string Id = "0193a1b2-0000-7000-8000-00000000aaaa";
+
+    public async Task<string?> SendAsync(OutgoingMail mail, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
         if (Sending is not null)
@@ -28,5 +31,6 @@ internal sealed class RecordingMail : IMailSender
         }
 
         Sent.Add(mail);
+        return Id;
     }
 }

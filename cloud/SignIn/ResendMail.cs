@@ -135,12 +135,12 @@ public sealed class ResendMail : IMailSender, IDisposable
         value.Length is > 3 and <= KeyLength && value.StartsWith("re_", StringComparison.Ordinal) && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     /// <inheritdoc/>
-    public async Task SendAsync(OutgoingMail mail, CancellationToken cancel)
+    public async Task<string?> SendAsync(OutgoingMail mail, CancellationToken cancel)
     {
         var used = await KeyAsync(null, cancel);
         try
         {
-            await SendWithAsync(used, mail, cancel);
+            return await SendWithAsync(used, mail, cancel);
         }
         catch (MailFailed failed) when (failed is { Step: MailStep.Send, Status: 401 or 403 })
         {
@@ -152,7 +152,7 @@ public sealed class ResendMail : IMailSender, IDisposable
                 throw;
             }
 
-            await SendWithAsync(read, mail, cancel);
+            return await SendWithAsync(read, mail, cancel);
         }
     }
 

@@ -288,7 +288,7 @@ public sealed class MailTests
         await using var output = new StringWriter();
         var mail = Invitation(from: Deployment.Local, team: "東京レーシング");
 
-        await new DeskMail(output).SendAsync(mail, TestContext.Current.CancellationToken);
+        Assert.Null(await new DeskMail(output).SendAsync(mail, TestContext.Current.CancellationToken));
 
         var printed = output.ToString().ReplaceLineEndings("\n");
         Assert.StartsWith(

@@ -12,12 +12,17 @@ namespace InfernoCloud.SignIn;
 public interface IMailSender
 {
     /// <summary>Sends <paramref name="mail"/> to its one recipient (<see cref="OutgoingMail.Recipient"/>).</summary>
+    /// <returns>
+    /// The mail service's id of the message, which finds it in the service's own log (ASCII
+    /// letters, digits and hyphens, so that it may be printed); null where the sender has no mail
+    /// service (a run at a desk prints the message).
+    /// </returns>
     /// <exception cref="MailFailed">
     /// It cannot be said to be sent: why, and nothing of the mail, its address, a key, a token or
     /// what the far end wrote in words. A send that timed out may still have arrived.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancel"/> was cancelled.</exception>
-    Task SendAsync(OutgoingMail mail, CancellationToken cancel);
+    Task<string?> SendAsync(OutgoingMail mail, CancellationToken cancel);
 }
 
 /// <summary>

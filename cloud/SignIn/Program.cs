@@ -12,8 +12,8 @@ namespace InfernoCloud.SignIn;
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
 /// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>), and
-/// until mail is proved on staging, <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY).
-/// Started with no command, it is the service.
+/// <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
+/// the service.
 /// </para>
 /// </summary>
 public sealed class SignInService
@@ -25,13 +25,13 @@ public sealed class SignInService
     {
         if (args is [MakeTeamCommand.Name, .. var arguments])
         {
+            // The environment's sender, made from what the job was told, as prove-mail's is.
             var told = Deployment.FromEnvironment();
-            // No sender is made while make-team does not mail (MakeTeamCommand.Mails, TEMPORARY).
-            var mail = MakeTeamCommand.Mails ? MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out) : null;
+            var mail = MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out);
             using (mail as IDisposable)
             {
                 return Command(cancel =>
-                    MakeTeamCommand.RunAsync(arguments, told, CommandDatabase, MakeTeamCommand.Mails, mail, Console.Out, TimeProvider.System, cancel)
+                    MakeTeamCommand.RunAsync(arguments, told, CommandDatabase, mail, Console.Out, TimeProvider.System, InvitationLink.NewToken, cancel)
                 );
             }
         }

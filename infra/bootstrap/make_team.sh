@@ -7,13 +7,15 @@
 #
 # make-team writes, in one transaction as the sign-in service's database login, the team's row in
 # the registry, its anchor row, the owner's person, the owner's invitation (to ADDRESS, for 7
-# days) and the team's audit row for it (cloud/SignIn/MakeTeamCommand.cs). It refuses an ADDRESS
-# that has an account or a pending invitation, and then makes nothing.
+# days) and the team's audit row for it, and mails the invitation to ADDRESS before it commits
+# (cloud/SignIn/MakeTeamCommand.cs; #434, slice 5). It refuses an ADDRESS that has an account or a
+# pending invitation, and then makes nothing; a send that fails makes nothing either. The link
+# that lets its holder enrol as the team's owner is in the message alone: the job's log and this
+# script's output never hold it. A team made ends the log with the line that says the invitation
+# was mailed, with the mail service's id of the message.
 #
-# TEMPORARY, until mail (#434, slice 5): the invitation is not mailed. In staging the job writes the
-# invitation's link to its log, and this script prints it once, for the operator to hand on; the
-# link lets its holder enrol as the team's owner. Production is refused here, before anything is
-# asked of it, and the job refuses there too.
+# Production is refused here, before anything is asked of it: its switch (#434) is off, and
+# nothing of production is touched until the owner's word.
 #
 # The arguments go to the execution, which keeps them: that is where the owner's address stays
 # (#434 B9). This script never prints the address, and the job's output holds none. The job is
@@ -43,7 +45,7 @@ readonly ENVIRONMENT="$1" TEAM="$2" OWNER="$3" ADDRESS="$4"
 case "$ENVIRONMENT" in
   staging) readonly PROJECT_ID="inferno-racing-staging" ;;
   production)
-    echo "production: refused: mail is not built yet (#434, slice 5), and until it is the owner's invitation link can go only to a staging job's log. Nothing is run." >&2
+    echo "production: refused: production's switch (#434) is off, and nothing of production is touched until the owner's word. Nothing is run." >&2
     exit 1
     ;;
   *) usage ;;
@@ -101,12 +103,13 @@ while :; do
 done
 
 # What the job printed, once its last line has reached Cloud Logging, which is a little after the
-# job ends. A team made ends with the invitation's link, which comes after the line that says it
-# was made; any other end says "refused" or "failed", or is the usage.
+# job ends. A team made ends with the line that says the invitation was mailed, which comes after
+# the line that says it was made (MakeTeamCommand.Mailed); any other end says "refused", "failed"
+# or "cancelled", or is the usage.
 if [[ "$counts" == "1 0 0" ]]; then
-  last="^make-team: TEMPORARY, until mail: the owner's invitation link: "
+  last="^make-team: mailed the owner's invitation to the owner's address"
 else
-  last='^(make-team: (refused|failed)|usage: make-team)'
+  last='^(make-team: (refused|failed|cancelled)|usage: make-team)'
 fi
 log=""
 deadline=$(($(date +%s) + 90))

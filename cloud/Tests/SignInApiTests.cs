@@ -543,7 +543,7 @@ public sealed class SignInPagesTests
             .Single(entry => entry.GetProperty("target").GetString() == target)
             .Clone();
 
-    /// <summary>The link make-team writes is the address of the invitation's page.</summary>
+    /// <summary>The link make-team mails is the address of the invitation's page.</summary>
     [Fact]
     public void TheLinksPathIsTheInvitationsPage()
     {
