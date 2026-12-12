@@ -182,6 +182,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `account.auth_code` | the one-time code of the redirect from the sign-in host, by its hash, with the PKCE challenge as its 32 bytes (so the one method is S256) |
 | `account.user_security_event` | what happened to an account, shown to its user |
 | `account.recovery` | a recovery's link (`0004`), found by the SHA-256 of its token and holding no address (the address is the account's). Used once, or ended unused when a later one of the account is made or used; never both. A ceremony is bound to at most one of an invitation and a recovery (`webauthn_ceremony.recovery_id`) |
+| `account.address_change` | a change of address asked for (`0005`), found by the SHA-256 of its link's token. It holds the new address, or none: an ask for an address that cannot be had is a row with no address, ended at once, so that every ask is written and counted alike. Used once, or ended unused; never both |
 
 A released file is never edited, so what it freezes is the keys and the checks. A value whose
 list may still grow (a status, a kind) has no check, and the guard admits one value of it. Held
@@ -217,7 +218,7 @@ makes can be run by nobody until the script says who.
 | Role | May |
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add, not read), recoveries (add; mark used or ended). It deletes two things there, in a recovery only: the account's passkeys and its passes; every other row goes with its account. It cannot enter a team |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes two things there, in a recovery only: the account's passkeys and its passes; every other row goes with its account. It cannot enter a team |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -452,7 +453,10 @@ account, signed in as that service through the proxy, took `signin_role` and in 
 deleted the account's one membership and then the account (its passkey, sign-ins, passes, codes
 and events went by their keys); the grant was removed after. The team it owned is still in the
 registry with its person and no member, until slice 7 can purge it. `make-team` then made the
-team again and mailed the owner's invitation: the first invitation mailed for real.
+team again and mailed the owner's invitation: the first invitation mailed for real. It arrived
+in the inbox, enrolled a passkey and signed in to the web app (the owner, the same day): the
+whole path from `make-team` with nothing done by hand, and the first passkey of a real person
+verified by the services as built on .NET 11.
 
 **Recovering an account by email** (#434, "The email address, and recovery"; slice 5). For
 someone who has lost every passkey: whoever holds the mailbox holds the account, in every team
@@ -479,7 +483,11 @@ it is in, which is a stated limit.
   be passed by the few asks that run at once. Stated costs: someone who knows an address can
   spend its three links (each still goes to the mailbox alone, and the account can ask again
   when the first is a day old), and someone who knows forty accounts' addresses can spend the
-  environment's day (seven would do it with one count, which is why there are two).
+  environment's day (seven would do it with one count, which is why there are two). One more,
+  found by the review and left: the environment's count moves only for an address that has an
+  account, so someone with about seven accounts of their own can bring the day to one short of
+  20, ask for another person's address and then for a second link of their own, which is mailed
+  only if that address has no account: one address a day, and only by someone already invited.
 - **A flood of asks** cannot fill the service by the floor: each instance holds 8 at once (16
   of the two instances' 160 requests) and turns the rest away unread. The limit on anonymous
   sign-in starts is still owed before production's switch.
@@ -495,6 +503,42 @@ it is in, which is a stated limit.
 - Not built: a notice mailed after a recovery (the next sign-in shows it, as ruled); the sweep
   of used and expired recoveries (slice 7); linked analyzers, which end with a recovery when
   slice 8 makes them.
+
+**The account's page, and a change of address** (#434, "The email address, and recovery"; slice 5).
+`/account` on the sign-in host asks for one key touch (the sign-in ceremony, which gives an
+account's pass and names no team) and shows the account's address and its last 50 security
+events, as text; a detail holds ids only (a sign-in's names its team by id). Below them, a new
+address can be asked for.
+
+| | |
+|---|---|
+| `POST /api/account/read` | given the pass: the address and the events |
+| `POST /api/account/address/ask` | given the pass and an address. Refused at once: what is not an address, and a pass that is not a live account's pass (which tells the asker of their own pass alone). Every other ask gets the same `200 {}` at the floor, by the machinery of a recovery's ask (`cloud/SignIn/Asks.cs`: the floor, the budget, the count of asks in hand, which the two kinds share): the address free, another account's, the asker's own, one with a pending invitation, a cap met, the send or the database failed. Every ask within the caps writes a row and ends the account's earlier ones; only a free address's row holds the address, and only it is mailed a link |
+| `/address#<token>` | where the mailed link opens. Opening it sends nothing and changes nothing. One press: the sign-in ceremony again, then the confirmation |
+| `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written; and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. An address taken by another transaction at that instant fails on the unique key; a second short transaction then ends the change and the answer is the usual refusal |
+
+- **Confirming needs the passkey, not the link alone**: a mistyped new address mails the link to
+  a stranger, and whoever holds an account's address can recover the account. This is stricter
+  than the plan's wording and is to be confirmed by the owner.
+- **Recovery, both ways**: a completed recovery ends the account's pending changes (a link made
+  before it must not move the address after it), and a confirmation ends the open recoveries.
+  Tested in both orders with real concurrency, as are an ask against a confirmation, two
+  accounts confirming one address, and a sign-in during a confirmation (it waits; no deadlock).
+- **Limits** (`cloud/SignIn/AddressChange.cs`): 30 minutes a link; 3 asks an account in 24
+  hours; 5 an environment in a UTC day. With recovery's, both environments at every count send
+  2 × (40 + 5 links + 5 notices) = 100 a day, the plan's whole day.
+- **Stated costs**: an invitation made by `make-team` while a confirmation to that same address
+  is in flight cannot be accepted until it expires (the command's check cannot see an
+  uncommitted change); where the database is unreachable as the pass is checked the ask answers
+  503 at once and not at the floor, which says nothing of the address; while a confirmation
+  sends its notice, the account's own sign-ins wait for it.
+- The two mails are plain text with no name: to the new address what it is, the link, 30
+  minutes, that it needs the account's passkey and can be ignored; to the old address that the
+  account was given another address (which is not named), when, that signing in is unchanged,
+  and to tell the team's owner if it was not asked for (no mailbox of ours exists to write to).
+- Not built: the sweep of used and expired changes (slice 7; a pending row holds an address);
+  the web app's link to this page; the account's passkeys, sign-ins and deletion on it (slices
+  6 and 8). Not yet run on staging by a person.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 two pages beside its public page: `/app`, and `/signed-in`, where a sign-in returns. The token of

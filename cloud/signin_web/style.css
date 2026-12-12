@@ -53,3 +53,13 @@ button:disabled { background: #999; cursor: default; }
 }
 .aside { margin: 2rem 0 0; font-size: 0.9em; }
 .aside a { color: #8a0b12; }
+.aside + .aside { margin-top: 0.5rem; }
+h2 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
+.account { margin: 1.5rem 0 0; text-align: left; }
+.account dl { margin: 1rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; }
+.account dt { color: #555; }
+.account dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.events { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.events li { margin: 0.75rem 0 0; }
+.events time { color: #555; }
+.events .detail { display: block; color: #555; font-size: 0.85em; overflow-wrap: anywhere; }

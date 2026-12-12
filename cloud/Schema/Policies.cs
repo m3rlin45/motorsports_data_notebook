@@ -196,12 +196,21 @@ public static class Policies
         new(Roles.AccountSchema, "auth_code", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "auth_code", Roles.SignIn, "update", "used_at"),
         new(Roles.AccountSchema, "user_security_event", Roles.SignIn, "insert"),
+        // The account's page shows its user the account's events (#434, slice 5).
+        new(Roles.AccountSchema, "user_security_event", Roles.SignIn, "select"),
         // Recovery by email (#434, slice 5): a recovery is made, found by its hash, used once, and
         // ended unused when a later one of the account is made or used.
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "update", "used_at"),
         new(Roles.AccountSchema, "recovery", Roles.SignIn, "update", "ended_at"),
+        // A change of address (#434, slice 5): a change is asked for, found by its hash, used
+        // once, and ended unused when a later one of the account is asked for or made, or the
+        // account is recovered.
+        new(Roles.AccountSchema, "address_change", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "address_change", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "address_change", Roles.SignIn, "update", "used_at"),
+        new(Roles.AccountSchema, "address_change", Roles.SignIn, "update", "ended_at"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "team", Roles.SignIn, "select"),

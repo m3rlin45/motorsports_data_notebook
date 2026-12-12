@@ -115,6 +115,9 @@ public sealed class SignInTablesTests(TestCluster cluster)
     )]
     [InlineData("insert into team.invitation (team_id, role, token_hash) select team_id, 'viewer', sha256('another') from team.invitation")]
     [InlineData("insert into account.recovery (user_id, token_hash) select id, sha256('another') from account.user_account")]
+    [InlineData(
+        "insert into account.address_change (user_id, new_email, token_hash) select id, 'new@example.com', sha256('another') from account.user_account"
+    )]
     public async Task NothingThatEndsIsWrittenWithoutItsEnd(string statement)
     {
         await OneTeam();
@@ -246,11 +249,12 @@ public sealed class SignInTablesTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// What no step of enrolling, signing in or recovering asks of the sign-in service's role,
-    /// refused for want of the right: a passkey's key, id, owner or place; a ceremony's state,
-    /// end or binding; a pass's account or end; a code's challenge or end; an event read or
-    /// changed; an invitation's token, role, person or end; a recovery's account, token, times or
-    /// end; and deleting any of them but a passkey and a pass, which a recovery deletes (only an
+    /// What no step of enrolling, signing in, recovering or changing an address asks of the
+    /// sign-in service's role, refused for want of the right: a passkey's key, id, owner or place;
+    /// a ceremony's state, end or binding; a pass's account or end; a code's challenge or end; an
+    /// event changed (the account's page reads them); an invitation's token, role, person or end;
+    /// a recovery's or a change of address's account, address, token or times; and deleting any
+    /// of them but a passkey and a pass, which a recovery deletes (only an
     /// account's deletion deletes the rest, by its keys), or emptying a table.
     /// </summary>
     [Theory]
@@ -274,7 +278,6 @@ public sealed class SignInTablesTests(TestCluster cluster)
     [InlineData("update account.auth_code set expires_at = expires_at")]
     [InlineData("update account.auth_code set team_id = team_id")]
     [InlineData("delete from account.auth_code")]
-    [InlineData("select count(*) from account.user_security_event")]
     [InlineData("update account.user_security_event set kind = kind")]
     [InlineData("delete from account.user_security_event")]
     [InlineData("update team.invitation set token_hash = token_hash")]
@@ -290,6 +293,14 @@ public sealed class SignInTablesTests(TestCluster cluster)
     [InlineData("update account.recovery set expires_at = expires_at")]
     [InlineData("delete from account.recovery")]
     [InlineData("truncate account.recovery")]
+    // A change of address is asked for, made or ended, and nothing else.
+    [InlineData("update account.address_change set user_id = user_id")]
+    [InlineData("update account.address_change set new_email = new_email")]
+    [InlineData("update account.address_change set token_hash = token_hash")]
+    [InlineData("update account.address_change set created_at = created_at")]
+    [InlineData("update account.address_change set expires_at = expires_at")]
+    [InlineData("delete from account.address_change")]
+    [InlineData("truncate account.address_change")]
     public async Task TheSignInServicesRoleIsRefusedWhatNoFlowAsksOf(string statement)
     {
         await OneTeam();

@@ -18,9 +18,16 @@ namespace InfernoCloud.Data;
 /// <item>a recovery's finish holds it (<c>for no key update</c>) once its link names the account,
 /// before it uses its ceremony; an ask for a recovery holds it the same way, as it finds the
 /// account;</item>
+/// <item>an ask for a change of address (<see cref="AskAddressChangeAsync"/>) holds it the same
+/// way once a plain read of the pass has named the account, and reads the pass again after;</item>
+/// <item>a confirmation of a change of address (<see cref="ConfirmAddressAsync"/>) holds it whole
+/// (<c>for update</c>) at the same point, since it changes the address, which has a unique key, and
+/// so would raise a lesser hold: the one lock is taken once, at the start, and keeps off a row
+/// written that points at the account as well, until the confirmation ends;</item>
 /// <item>a step that turns a pass or a code into the next thing (<see cref="PickTeamAsync"/>,
 /// <see cref="MakeCodeAsync"/>, <see cref="RedeemCodeAsync"/>) shares it (<c>for share</c>) as
-/// soon as a plain read has named the account, and reads its pass or uses its code only after;</item>
+/// soon as a plain read has named the account, and reads its pass or uses its code only after;
+/// the account's page (<see cref="ReadAccountAsync"/>) shares it the same way;</item>
 /// <item><see cref="FinishSignInAsync"/> takes none of it: the passkey's own row keeps it from a
 /// recovery, which deletes the passkeys before it deletes the passes. A sign-in that moved the
 /// passkey's counter first is waited for and its pass is deleted; one that comes second finds no
@@ -28,7 +35,9 @@ namespace InfernoCloud.Data;
 /// </list>
 /// <para>
 /// A row written that points at the account (a pass, a code, an event) takes only the key's share
-/// of it, which a hold does not keep off.
+/// of it, which a hold does not keep off and a confirmation's does: such a row waits for the
+/// confirmation, its notice's send included. No holder of that share waits on a row a
+/// confirmation holds, so the two do not wait on each other.
 /// </para>
 /// </remarks>
 /// <param name="database">The main database, signed in to as the sign-in service's login.</param>
@@ -622,6 +631,7 @@ public sealed class SignInDatabase(MainDatabase database)
     /// ceremony's state, for the recovery's account;</item>
     /// <item>the recovery, used by the one update that finds it still usable, and the account's
     /// other recoveries ended;</item>
+    /// <item>the account's changes of address not yet made, ended;</item>
     /// <item>every passkey of the account removed, then the new one saved in the first place;</item>
     /// <item>whatever was made before that could still let anyone in, ended: every pass deleted,
     /// every code not yet redeemed used, every sign-in revoked;</item>
@@ -690,6 +700,10 @@ public sealed class SignInDatabase(MainDatabase database)
 
                 await transaction.RunAsync(SignInSql.EndRecoveries, account);
 
+                // A change of address asked for before the recovery is ended with it: its link,
+                // confirmed after, would give the account an address whose holder could recover it.
+                await transaction.RunAsync(SignInSql.EndAddressChanges, account);
+
                 // The passkeys before the passes: a sign-in that moved a passkey's counter first is
                 // waited for here, and its pass is then deleted with the others.
                 var passkeys = await transaction.ReadAsync(SignInSql.RemovePasskeys, account);
@@ -732,6 +746,263 @@ public sealed class SignInDatabase(MainDatabase database)
             },
             cancel
         );
+
+    /// <summary>The unique key on an account's address, which a change of address can meet.</summary>
+    private const string AccountAddressKey = "user_account_email_key";
+
+    /// <summary>
+    /// The account a pass is of, if it is an account's pass (no team) and unexpired: by a plain
+    /// read, holding nothing. What a step that answers at once asks before it is taken in hand.
+    /// </summary>
+    /// <param name="pass">The SHA-256 of the pass.</param>
+    /// <returns>The account, or null.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<Guid?> AccountOfPassAsync(byte[] pass, CancellationToken cancel) =>
+        database.InTransactionAsync<Guid?>(
+            Role,
+            async transaction =>
+                await transaction.ReadOptionalAsync(SignInSql.PassOf, new PassAt(pass)) is { IsOpen: true, TeamId: null } found
+                    ? found.UserId
+                    : null,
+            cancel
+        );
+
+    /// <summary>
+    /// The account's page (#434 B2, slice 5): the account's address and its latest security
+    /// events, newest first, at most <paramref name="most"/>, for an account's pass (no team) that
+    /// is unexpired. The account's row is shared first, as a step of signing in shares it, and
+    /// the pass read again after: what is read is the account as it was after any recovery or
+    /// change of address that ran beside it.
+    /// </summary>
+    /// <param name="pass">The SHA-256 of the pass.</param>
+    /// <param name="most">How many events at most.</param>
+    /// <returns>The address and the events, or a refusal with its reason for the log.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInStep<AccountPage>> ReadAccountAsync(byte[] pass, int most, CancellationToken cancel) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                if (await HeldPassAsync(transaction, pass) is not { IsOpen: true, TeamId: null } held)
+                {
+                    return Refuse<AccountPage>("the pass is not an account's pass that is unexpired");
+                }
+
+                var account = new AccountId(held.UserId);
+                var address = await transaction.ReadOneAsync(SignInSql.AddressOfAccount, account);
+                var events = await transaction.ReadAsync(SignInSql.EventsOfAccount, new EventsOf(held.UserId, most));
+                return new SignInStep<AccountPage>.Done(
+                    new AccountPage(
+                        held.UserId,
+                        address.Email,
+                        [.. events.Select(row => new AccountEvent(row.Kind, new DateTimeOffset(DateTime.SpecifyKind(row.At, DateTimeKind.Utc)), row.Detail))]
+                    )
+                );
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// An ask for a change of an account's address (#434, "The email address, and recovery";
+    /// slice 5), in one transaction: the pass's account's row held (<c>for no key update</c>) and
+    /// the pass read again, which must be the account's own (no team) and unexpired; fewer than
+    /// <see cref="AddressChangeToMake.PerAccount"/> of the account's changes asked for after
+    /// <see cref="AddressChangeToMake.AccountSince"/>, and fewer than
+    /// <see cref="AddressChangeToMake.PerEnvironment"/> of every account's from
+    /// <see cref="AddressChangeToMake.EnvironmentFrom"/> on. Then the account's changes neither
+    /// made nor ended are ended, and the new one is written: where the address can be had, with
+    /// it, its link to be mailed to it; where it cannot (an account has it, the asker's own
+    /// included, or a team has a pending invitation to it, which would make an account of it),
+    /// ended as it is written, with no address, and mailed to nobody.
+    /// </summary>
+    /// <remarks>
+    /// Every ask within the counts is written and ends the ones before it, whatever its address,
+    /// so that neither the counts nor an earlier link say whether another account has an address.
+    /// Where a count is met, or the pass is not a live one, nothing is written. Whether the address
+    /// can be had is asked as make-team asks it: the invitation first, then the account. Asks of
+    /// several accounts at once can each find the environment under its count and pass it
+    /// together, by as many as run at once.
+    /// </remarks>
+    /// <returns>The change written, or why none was: for the service's log, never for the page.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<AddressAsking> AskAddressChangeAsync(AddressChangeToMake change, CancellationToken cancel) =>
+        database.InTransactionAsync<AddressAsking>(
+            Role,
+            async transaction =>
+            {
+                if (await HoldAccountOfPassAsync(transaction, change.Pass, SignInSql.HoldAccount) is not { } user)
+                {
+                    return new AddressAsking.PassEnded();
+                }
+
+                var ofAccount = new AddressChangesOf(user, change.AccountSince);
+                if ((await transaction.ReadOneAsync(SignInSql.AddressChangesOfAccount, ofAccount)).Count >= change.PerAccount)
+                {
+                    return new AddressAsking.AccountAtItsCap();
+                }
+
+                if ((await transaction.ReadOneAsync(SignInSql.AddressChanges, new Since(change.EnvironmentFrom))).Count >= change.PerEnvironment)
+                {
+                    return new AddressAsking.EnvironmentAtItsCap();
+                }
+
+                await transaction.RunAsync(SignInSql.EndAddressChanges, new AccountId(user));
+                var id = Guid.CreateVersion7();
+                if (await AddressIsHadAsync(transaction, change.Address))
+                {
+                    await transaction.RunAsync(
+                        SignInSql.MakeEndedAddressChange,
+                        new NewEndedAddressChange(id, user, change.TokenHash, change.ExpiresAt)
+                    );
+                    return new AddressAsking.Unavailable(user, id);
+                }
+
+                await transaction.RunAsync(
+                    SignInSql.MakeAddressChange,
+                    new NewAddressChange(id, user, change.Address, change.TokenHash, change.ExpiresAt)
+                );
+                return new AddressAsking.Made(user, id);
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// Confirms a change of an account's address (#434, slice 5), in one transaction, in order:
+    /// <list type="number">
+    /// <item>the pass's account's row, held whole (<c>for update</c>) before any other row of the
+    /// account, and the pass read again: it must be the account's own (no team) and unexpired;</item>
+    /// <item>the change the link names, which must be the same account's, neither made nor ended,
+    /// and unexpired;</item>
+    /// <item>its address, which must still be free (no pending invitation to it, no account with
+    /// it): where it is not, the change is ended and the refusal commits;</item>
+    /// <item>the change, made by the one update that finds it still usable;</item>
+    /// <item>the account's address, the change's, verified now; where another account took it
+    /// since (the key on an account's address refuses the second), the whole is rolled back, the
+    /// change is ended in a transaction of its own, and the confirmation is refused;</item>
+    /// <item>the account's other changes, and every recovery not yet used (its link is in the old
+    /// mailbox), ended;</item>
+    /// <item>the account's security event, which holds neither address;</item>
+    /// <item><paramref name="beforeCommit"/>, given what was done and the address the account had:
+    /// the notice to it is sent there.</item>
+    /// </list>
+    /// </summary>
+    /// <remarks>
+    /// Whatever <paramref name="beforeCommit"/> throws rolls everything back and is thrown on, so
+    /// that no address is changed whose old address was not told. The one failure it cannot undo
+    /// is the commit's own, after it ran: the old address was told of a change that was not made.
+    /// The account's row is held whole from the start to the end, so that the address's update
+    /// (the address has a unique key) raises no lock: every step of the account waits, and so does
+    /// any row written that points at the account (a sign-in's pass or event), until the notice is
+    /// sent and the change committed or rolled back.
+    /// </remarks>
+    /// <param name="pass">The SHA-256 of the account's pass.</param>
+    /// <param name="link">The SHA-256 of the link's token.</param>
+    /// <returns>What was done, or a refusal with its reason for the log.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public async Task<SignInStep<AddressChanged>> ConfirmAddressAsync(
+        byte[] pass,
+        byte[] link,
+        Func<AddressChanged, Task> beforeCommit,
+        CancellationToken cancel
+    )
+    {
+        Guid? changing = null;
+        try
+        {
+            return await database.InTransactionAsync(
+                Role,
+                async transaction =>
+                {
+                    if (await HoldAccountOfPassAsync(transaction, pass, SignInSql.HoldAccountWhole) is not { } user)
+                    {
+                        return Refuse<AddressChanged>("the pass is not an account's pass that is unexpired");
+                    }
+
+                    if (await transaction.ReadOptionalAsync(SignInSql.AddressChangeToUse, new AddressChangeAt(link)) is not { } found)
+                    {
+                        return Refuse<AddressChanged>("the link names no change of address that can be made: unknown, made, ended or expired");
+                    }
+
+                    if (found.UserId != user)
+                    {
+                        return Refuse<AddressChanged>("the link names another account's change of address");
+                    }
+
+                    if (await AddressIsHadAsync(transaction, found.NewEmail))
+                    {
+                        await transaction.RunAsync(SignInSql.EndAddressChange, new RowId(found.Id));
+                        return Refuse<AddressChanged>("the address was taken since it was asked for: an account has it, or a team invited it");
+                    }
+
+                    if (await transaction.ReadOptionalAsync(SignInSql.UseAddressChange, new AddressChangeOf(found.Id, user)) is null)
+                    {
+                        return Refuse<AddressChanged>("the change of address was made, ended or expired while it was confirmed");
+                    }
+
+                    var account = new AccountId(user);
+                    var old = await transaction.ReadOneAsync(SignInSql.AddressOfAccount, account);
+                    changing = found.Id;
+                    await transaction.RunAsync(SignInSql.ChangeAddress, new NewAddress(user, found.NewEmail));
+                    await transaction.RunAsync(SignInSql.EndAddressChanges, account);
+                    await transaction.RunAsync(SignInSql.EndRecoveries, account);
+                    await transaction.RunAsync(
+                        SignInSql.RecordAddressChange,
+                        new SecurityEvent(Guid.CreateVersion7(), user, $"by change {found.Id}")
+                    );
+                    var made = new AddressChanged(user, found.Id, old.Email);
+                    await beforeCommit(made);
+                    return new SignInStep<AddressChanged>.Done(made);
+                },
+                cancel
+            );
+        }
+        catch (DatabaseException taken) when (taken.IsUniqueViolationOf(AccountAddressKey) && changing is { } change)
+        {
+            await database.InTransactionAsync(
+                Role,
+                async transaction =>
+                {
+                    await transaction.RunAsync(SignInSql.EndAddressChange, new RowId(change));
+                    return change;
+                },
+                cancel
+            );
+            return Refuse<AddressChanged>("another account took the address while the change was confirmed");
+        }
+    }
+
+    /// <summary>
+    /// Whether an address cannot be given to an account: a team has a pending invitation to it
+    /// (accepting it makes an account of the address), or an account has it. Asked in that order,
+    /// as make-team asks it.
+    /// </summary>
+    private static async Task<bool> AddressIsHadAsync(Transaction transaction, string address)
+    {
+        var asked = new Address(address);
+        return (await transaction.ReadOneAsync(SignInAcrossTeamsSql.PendingInvitationOfAddress, asked)).IsTaken
+            || (await transaction.ReadOneAsync(SignInSql.AccountOfAddress, asked)).IsTaken;
+    }
+
+    /// <summary>
+    /// The account a pass is of, its row held by <paramref name="hold"/> once a plain read has
+    /// named it and the pass read again after: the account where the pass is then still the
+    /// account's own (no team) and unexpired, else null.
+    /// </summary>
+    /// <param name="hold"><see cref="SignInSql.HoldAccount"/> or <see cref="SignInSql.HoldAccountWhole"/>.</param>
+    private static async Task<Guid?> HoldAccountOfPassAsync(Transaction transaction, byte[] pass, Statement<AccountId, AccountRow> hold)
+    {
+        var at = new PassAt(pass);
+        if (
+            await transaction.ReadOptionalAsync(SignInSql.PassOf, at) is not { } named
+            || await transaction.ReadOptionalAsync(hold, new AccountId(named.UserId)) is null
+            || await transaction.ReadOptionalAsync(SignInSql.PassOf, at) is not { IsOpen: true, TeamId: null } held
+        )
+        {
+            return null;
+        }
+
+        return held.UserId;
+    }
 
     private static SignInStep<T> Refuse<T>(string why) => new SignInStep<T>.Refused(why);
 }
@@ -778,6 +1049,59 @@ public abstract record RecoveryAsking
     /// </summary>
     public sealed record EnvironmentAtItsCap(bool First) : RecoveryAsking;
 }
+
+/// <summary>An account's page: its address and its latest security events, newest first.</summary>
+public sealed record AccountPage(Guid Account, string Address, IReadOnlyList<AccountEvent> Events);
+
+/// <summary>A security event of an account, as its page shows it.</summary>
+/// <param name="Kind">What happened, in a few words of ours.</param>
+/// <param name="At">When.</param>
+/// <param name="Detail">What it concerned, in ids of ours; null where there is nothing more.</param>
+public sealed record AccountEvent(string Kind, DateTimeOffset At, string? Detail);
+
+/// <summary>A change of address to ask for (#434, slice 5): whose pass asks, the address, its link's token's hash, when it ends, and the counts it is held to.</summary>
+/// <param name="Pass">The SHA-256 of the account's pass.</param>
+/// <param name="Address">The address asked for, lower-case, as an account keeps it.</param>
+/// <param name="TokenHash">The SHA-256 of the link's token, which is never stored.</param>
+/// <param name="ExpiresAt">When the link can no longer be confirmed.</param>
+/// <param name="AccountSince">The account's changes asked for after this are counted.</param>
+/// <param name="PerAccount">How many of those there may be before another is refused.</param>
+/// <param name="EnvironmentFrom">Every account's changes asked for from this on are counted.</param>
+/// <param name="PerEnvironment">How many of those there may be before any account is refused one.</param>
+public sealed record AddressChangeToMake(
+    byte[] Pass,
+    string Address,
+    byte[] TokenHash,
+    DateTimeOffset ExpiresAt,
+    DateTimeOffset AccountSince,
+    int PerAccount,
+    DateTimeOffset EnvironmentFrom,
+    int PerEnvironment
+);
+
+/// <summary>What became of an ask for a change of address. Only the service's log is told which.</summary>
+public abstract record AddressAsking
+{
+    private AddressAsking() { }
+
+    /// <summary>The change is written, and its link is to be mailed to the address asked for.</summary>
+    public sealed record Made(Guid Account, Guid Change) : AddressAsking;
+
+    /// <summary>The address cannot be had (an account has it, or a team invited it): the change is written ended, with no address, and nothing is mailed.</summary>
+    public sealed record Unavailable(Guid Account, Guid Change) : AddressAsking;
+
+    /// <summary>The pass is no longer an account's live pass: nothing is written.</summary>
+    public sealed record PassEnded : AddressAsking;
+
+    /// <summary>The account has asked for as many changes as it may in the window: nothing is written.</summary>
+    public sealed record AccountAtItsCap : AddressAsking;
+
+    /// <summary>The environment's accounts have asked for as many changes as they may in the day: nothing is written.</summary>
+    public sealed record EnvironmentAtItsCap : AddressAsking;
+}
+
+/// <summary>A change of address made: the account, the change, and the address the account had, to which the notice goes.</summary>
+public sealed record AddressChanged(Guid Account, Guid Change, string OldAddress);
 
 /// <summary>What became of a recovery's link opened.</summary>
 public abstract record RecoveryOpening

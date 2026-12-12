@@ -144,6 +144,19 @@ internal sealed class Transaction
 /// </summary>
 public sealed class DatabaseException : Exception
 {
-    internal DatabaseException(string message)
-        : base(message) { }
+    internal DatabaseException(string message, string? sqlState = null, string? constraint = null)
+        : base(message)
+    {
+        SqlState = sqlState;
+        Constraint = constraint;
+    }
+
+    /// <summary>The SQLSTATE of a statement the database refused; null where it could not be reached.</summary>
+    internal string? SqlState { get; }
+
+    /// <summary>The constraint a refusal names, where it names one: a name of ours, never a row's value.</summary>
+    internal string? Constraint { get; }
+
+    /// <summary>Whether the database refused a row for the unique key named.</summary>
+    internal bool IsUniqueViolationOf(string constraint) => SqlState == "23505" && Constraint == constraint;
 }

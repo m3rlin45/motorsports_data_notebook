@@ -128,7 +128,7 @@ public sealed class MainDatabase : IAsyncDisposable
         }
         catch (PostgresException refused)
         {
-            throw new DatabaseException($"the database refused ({refused.SqlState} {refused.MessageText})");
+            throw new DatabaseException($"the database refused ({refused.SqlState} {refused.MessageText})", refused.SqlState, refused.ConstraintName);
         }
         catch (NpgsqlException failed)
         {

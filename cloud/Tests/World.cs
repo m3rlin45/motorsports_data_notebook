@@ -138,6 +138,10 @@ internal static class World
             );
             var only = Assert.Single(finished.Made.Teams);
             Assert.Equal((team.Team, name, "owner"), (only.Id, only.Name, only.Role));
+
+            // The account's page, as the pass shows it: the address and the events so far.
+            var page = Assert.IsType<SignInStep<AccountPage>.Done>(await signIn.ReadAccountAsync(pass, SignIn.SignInApi.EventsShown, cancel)).Made;
+            Assert.Equal((OwnerAddress(name), "passkey used, enrolled"), (page.Address, string.Join(", ", page.Events.Select(each => each.Kind))));
             Assert.IsType<SignInStep<PassOfTeam>.Done>(await signIn.PickTeamAsync(pass, team.Team, teamPass, cancel));
             Assert.IsType<SignInStep<PassOfTeam>.Done>(
                 await signIn.MakeCodeAsync(teamPass, new CodeToMake(code, challenge, DateTimeOffset.UtcNow.AddSeconds(60)), cancel)
@@ -244,7 +248,7 @@ internal static class World
                 now + SignIn.Recovery.Lifetime,
                 accountSince ?? now - SignIn.Recovery.Window,
                 SignIn.Recovery.PerAddress,
-                dayFrom ?? SignIn.Recovery.DayOf(now),
+                dayFrom ?? SignIn.Asks.DayOf(now),
                 perDay,
                 perDayAtMost
             ),
@@ -324,6 +328,129 @@ internal static class World
         Assert.IsType<RecoveryAsking.Made>(asking);
         var opened = Assert.IsType<RecoveryOpening.Opened>(await OpenRecoveryAsync(cluster, link, cancel));
         return Assert.IsType<SignInStep<Recovered>.Done>(await FinishRecoveryAsync(cluster, link, opened.Ceremony, credential, cancel)).Made;
+    }
+
+    /// <summary>
+    /// An account signed in on the sign-in host by the data layer's own methods (an assertion
+    /// ceremony, the passkey's counter moved one above the stored one), which gives the account's
+    /// pass (no team), unexpired for <paramref name="lasts"/> (five minutes unless given).
+    /// </summary>
+    /// <returns>The hash of the pass.</returns>
+    public static async Task<byte[]> AccountPassAsync(
+        TestCluster cluster,
+        Guid user,
+        byte[] credential,
+        CancellationToken cancel,
+        TimeSpan? lasts = null
+    )
+    {
+        long count;
+        await using (var look = cluster.AsSuperuser())
+        {
+            count = await look.ScalarAsync<long>(
+                "select sign_count from account.credential where user_id = @user and credential_id = @credential",
+                cancel,
+                ("user", user),
+                ("credential", credential)
+            );
+        }
+
+        var pass = MadeUp();
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var signIn = new SignInDatabase(database);
+        var opened = await signIn.OpenSignInAsync(DateTimeOffset.UtcNow.AddMinutes(5), _ => Task.FromResult(new SignInCeremony("{}", "{}")), cancel);
+        Assert.IsType<SignInStep<SignedIn>.Done>(
+            await signIn.FinishSignInAsync(
+                opened.Ceremony,
+                (_, _) => Task.FromResult<AssertedPasskey?>(new AssertedPasskey(user, credential, (uint)(count + 1))),
+                new PassToMake(pass, DateTimeOffset.UtcNow + (lasts ?? SignIn.SignInApi.PassLifetime)),
+                cancel
+            )
+        );
+        return pass;
+    }
+
+    /// <summary>
+    /// A change of address asked for with an account's pass (#434, slice 5), by the data layer's
+    /// own method, which the sign-in service's route calls, with this release's counts unless
+    /// given others.
+    /// </summary>
+    /// <returns>What came of it, and the hash of the link's token.</returns>
+    public static async Task<(AddressAsking Asking, byte[] Link)> AskAddressChangeAsync(
+        TestCluster cluster,
+        byte[] pass,
+        string address,
+        CancellationToken cancel,
+        int perDay = SignIn.AddressChange.PerDay,
+        DateTimeOffset? accountSince = null,
+        DateTimeOffset? dayFrom = null
+    )
+    {
+        var (link, now) = (MadeUp(), DateTimeOffset.UtcNow);
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var asking = await new SignInDatabase(database).AskAddressChangeAsync(
+            new AddressChangeToMake(
+                pass,
+                address,
+                link,
+                now + SignIn.AddressChange.Lifetime,
+                accountSince ?? now - SignIn.AddressChange.Window,
+                SignIn.AddressChange.PerAccount,
+                dayFrom ?? SignIn.Asks.DayOf(now),
+                perDay
+            ),
+            cancel
+        );
+        return (asking, link);
+    }
+
+    /// <summary>
+    /// A change of address confirmed with an account's pass, by the data layer's own method. No
+    /// notice is sent: the step before the commit does nothing unless <paramref name="beforeCommit"/>
+    /// is given.
+    /// </summary>
+    public static async Task<SignInStep<AddressChanged>> ConfirmAddressAsync(
+        TestCluster cluster,
+        byte[] pass,
+        byte[] link,
+        CancellationToken cancel,
+        Func<AddressChanged, Task>? beforeCommit = null
+    )
+    {
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        return await new SignInDatabase(database).ConfirmAddressAsync(pass, link, beforeCommit ?? (_ => Task.CompletedTask), cancel);
+    }
+
+    /// <summary>
+    /// A team's owner's address changed the whole way (signed in, asked, confirmed) by the data
+    /// layer's own methods, as the account's page and the change's link do it.
+    /// </summary>
+    public static async Task<AddressChanged> ChangeAddressAsync(TestCluster cluster, TeamOf team, string address, CancellationToken cancel)
+    {
+        var pass = await AccountPassAsync(cluster, team.User, team.Credential, cancel);
+        var (asking, link) = await AskAddressChangeAsync(cluster, pass, address, cancel);
+        Assert.IsType<AddressAsking.Made>(asking);
+        var confirming = await AccountPassAsync(cluster, team.User, team.Credential, cancel);
+        return Assert.IsType<SignInStep<AddressChanged>.Done>(await ConfirmAddressAsync(cluster, confirming, link, cancel)).Made;
+    }
+
+    /// <summary>
+    /// Changes of address of <paramref name="user"/> asked for now and ended, as if each was
+    /// replaced by the next: what the account's window and the environment's day count.
+    /// </summary>
+    public static async Task PlantAddressChangesAsync(TestCluster cluster, Guid user, int count, CancellationToken cancel)
+    {
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync(
+            """
+            insert into account.address_change (user_id, new_email, token_hash, expires_at, ended_at)
+            select @user, 'planted' || n || '@example.com', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now() + interval '30 minutes', now()
+            from generate_series(1, @count) n
+            """,
+            cancel,
+            ("user", user),
+            ("count", count)
+        );
     }
 
     /// <summary>A sign-in of an account to a team, as the sign-in service writes one.</summary>

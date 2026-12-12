@@ -527,8 +527,16 @@ public sealed class CatalogTests(TestCluster cluster)
     )]
     [InlineData("grant delete on team.invitation to signin_role", "a right on a table that is not on the list: DELETE on team.invitation to signin_role")]
     [InlineData(
-        "grant select on account.user_security_event to signin_role",
-        "a right on a table that is not on the list: SELECT on account.user_security_event to signin_role"
+        "grant update (kind) on account.user_security_event to signin_role",
+        "a right on a table that is not on the list: UPDATE (kind) on account.user_security_event to signin_role"
+    )]
+    [InlineData(
+        "grant delete on account.address_change to signin_role",
+        "a right on a table that is not on the list: DELETE on account.address_change to signin_role"
+    )]
+    [InlineData(
+        "grant update (new_email) on account.address_change to signin_role",
+        "a right on a table that is not on the list: UPDATE (new_email) on account.address_change to signin_role"
     )]
     [InlineData(
         "grant update (state) on account.webauthn_ceremony to signin_role",

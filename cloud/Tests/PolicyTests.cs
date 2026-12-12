@@ -644,6 +644,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may insert on account.auth_code: grant insert on account.auth_code to signin_role",
         "signin_role may update the column used_at on account.auth_code: grant update (used_at) on account.auth_code to signin_role",
         "signin_role may insert on account.user_security_event: grant insert on account.user_security_event to signin_role",
+        "signin_role may select on account.user_security_event: grant select on account.user_security_event to signin_role",
         "signin_role may select on team.invitation: grant select on team.invitation to signin_role",
         "signin_role may insert on team.invitation: grant insert on team.invitation to signin_role",
         "signin_role may update the column accepted_at on team.invitation: grant update (accepted_at) on team.invitation to signin_role",
@@ -695,7 +696,8 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.True(guard.Passed);
         Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
 
-        var lines = await Migrate(MigrationFile.Shipped());
+        var four = MigrationFile.Shipped().Take(4).ToArray();
+        var lines = await Migrate(four);
 
         Assert.Equal(
             [
@@ -709,6 +711,67 @@ public sealed class PolicyTests(TestCluster cluster)
                 "The policy script made 6 change(s).",
                 "The catalog test passed.",
                 "The database is at version 4.",
+            ],
+            lines
+        );
+        Assert.Equal(before, await RightsOn(look, untouched));
+        await NothingToChange(four);
+    }
+
+    /// <summary>
+    /// Staging's path to a change of address (#434, slice 5): the instance as master d72f04866978
+    /// left it (version 4, its policy script recorded, which gave the sign-in service no read of
+    /// an account's security events) takes 0005 in one deploy. The policy script's first pass
+    /// gives the read on the table that is there, its second gives the table of changes its
+    /// rights, the other rights on the tables it found are as they were, and the next deploy
+    /// changes nothing. That state is made by a deploy of this release with the first four files,
+    /// less the read, under the recorded hash of master's.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtRecoveryTakesTheChangeOfAddressInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        var four = MigrationFile.Shipped().Take(4).ToArray();
+        await Migrate(four);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            revoke select on account.user_security_event from {Roles.SignIn};
+            update {Migrator.PolicyTable} set hash = 'the policy script of d72f04866978';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        Assert.Contains("account.recovery", found);
+        Assert.DoesNotContain("account.address_change", found);
+        string[] untouched = [.. found.Where(table => table is not "account.user_security_event")];
+        var before = await RightsOn(look, untouched);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            [
+                "signin_role may select on account.user_security_event: grant select on account.user_security_event to signin_role",
+                "Applying 0005_address_change.",
+                "signin_role may select on account.address_change: grant select on account.address_change to signin_role",
+                "signin_role may insert on account.address_change: grant insert on account.address_change to signin_role",
+                "signin_role may update the column used_at on account.address_change: grant update (used_at) on account.address_change to signin_role",
+                "signin_role may update the column ended_at on account.address_change: grant update (ended_at) on account.address_change to signin_role",
+                "The policy script made 5 change(s).",
+                "The catalog test passed.",
+                "The database is at version 5.",
             ],
             lines
         );
