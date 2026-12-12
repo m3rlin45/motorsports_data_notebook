@@ -19,7 +19,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Building wheel..."
-uv build --out-dir dist
+uv build --wheel --out-dir dist
 
 echo "Done."
 ls -1 dist/*.whl 2>/dev/null | tail -1
