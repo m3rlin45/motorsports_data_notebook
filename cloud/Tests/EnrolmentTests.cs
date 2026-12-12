@@ -234,6 +234,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var made = Assert.IsType<TeamMaking.Made>(
             await new SignInDatabase(database).MakeTeamAsync(
                 new NewTeam(name, "Ada Owner", address, InvitationLink.HashOf(token), DateTimeOffset.UtcNow.AddDays(7)),
+                World.Unmailed,
                 Cancel
             )
         );

@@ -8,13 +8,73 @@
 # The service and the site have the shapes of the web server's and of its site (main.tf).
 
 # The sign-in service runs as an account of its own. It has no roles but the two that let it sign
-# in to the database (database.tf); its right to send mail comes with mail.
+# in to the database (database.tf), and the right to read the mail key's secret, on that secret
+# alone (below).
 resource "google_service_account" "sign_in" {
   count = var.identity ? 1 : 0
 
   project      = var.project_id
   account_id   = "signin"
   display_name = "The sign-in service (no roles)"
+}
+
+# --- Mail (#434, slice 5) ------------------------------------------------------------------------
+#
+# Mail is sent through Resend (cloud/SignIn/ResendMail.cs) from the environment's sender
+# (cloud/Service/Deployment.cs), with a key that may only send, and only from the environment's own
+# sending domain. The key is the system's one secret, and it is kept in Secret Manager and nowhere
+# else: never in the repository, this state, an environment variable, a job's arguments or a log.
+# What is declared here is the secret's container alone, with no version: a version declared in
+# OpenTofu would put the key's value in the state. The owner adds the key by hand
+# (infra/bootstrap/mail_key.sh), and the program reads the latest version at its first send, with
+# its own account's token. What a program is told is the secret's resource name, MAIL_KEY_SECRET.
+# (infra/bootstrap/mail_key_test.sh holds every file here to declaring no version, in any form.)
+
+# The API is switched on with the secret, not for every environment (main.tf's list is).
+resource "google_project_service" "mail_key" {
+  count = var.identity ? 1 : 0
+
+  project = var.project_id
+  service = "secretmanager.googleapis.com"
+
+  # An API is never switched off by removing it from here: that is done by hand, knowingly.
+  disable_on_destroy = false
+}
+
+resource "google_secret_manager_secret" "mail_key" {
+  count = var.identity ? 1 : 0
+
+  project   = var.project_id
+  secret_id = "resend-api-key"
+
+  replication {
+    auto {}
+  }
+
+  # It holds the owner's key: OpenTofu does not delete it.
+  deletion_protection = true
+
+  depends_on = [google_project_service.mail_key]
+}
+
+# The one grant on the key: the sign-in service's account may read it, on this secret alone and on
+# no other, and no project-wide grant gives it more. (The project's Owner can read any secret:
+# the owner's login and the pipeline.)
+resource "google_secret_manager_secret_iam_member" "sign_in_reads_mail_key" {
+  count = var.identity ? 1 : 0
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.mail_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.sign_in[0].email}"
+}
+
+locals {
+  # What the sign-in service's program is told of mail (cloud/SignIn/MailKeySecret.cs): where the
+  # key is kept, made of what is known before an apply so that a plan shows it whole. A service's
+  # revisions by the deploy step, a command by its job, as the database's settings are
+  # (database.tf, program_settings).
+  mail_settings = var.identity ? { MAIL_KEY_SECRET = "projects/${var.project_id}/secrets/${google_secret_manager_secret.mail_key[0].secret_id}" } : {}
 }
 
 resource "google_cloud_run_v2_service" "sign_in" {
@@ -107,8 +167,11 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
 # execution keeps them, which is where the owner's address stays (#434 B9). A run gives each job
 # its image and its command once the services serve that image (cloud/deploy/steps/commands.sh);
 # nothing starts one by itself.
+#
+# prove-mail is TEMPORARY (#434, slice 5): it proves in staging what the mail key can do
+# (infra/bootstrap/prove_mail.sh), opens no database, and goes once mail is proved there.
 resource "google_cloud_run_v2_job" "command" {
-  for_each = var.identity ? toset(["make-team"]) : toset([])
+  for_each = var.identity ? toset(["make-team", "prove-mail"]) : toset([])
 
   project  = var.project_id
   location = var.region
@@ -137,8 +200,11 @@ resource "google_cloud_run_v2_job" "command" {
           }
         }
 
-        # The database, the sign-in service's login, and the environment's name: the command
-        # writes the invitation's link to its log in staging alone (cloud/SignIn/MakeTeamCommand.cs).
+        # The database, the sign-in service's login, the environment's name and where the mail key
+        # is kept:
+        # make-team writes the invitation's link to its log in staging alone
+        # (cloud/SignIn/MakeTeamCommand.cs), and prove-mail runs in staging alone. Every command is
+        # told the same.
         dynamic "env" {
           for_each = local.program_settings["signin"]
 
@@ -177,6 +243,7 @@ resource "google_cloud_run_v2_job" "command" {
   depends_on = [
     google_project_service.api,
     google_project_iam_member.database_access,
+    google_secret_manager_secret_iam_member.sign_in_reads_mail_key,
     google_sql_user.login,
   ]
 }

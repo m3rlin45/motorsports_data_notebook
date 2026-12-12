@@ -46,6 +46,7 @@ public sealed class SignInTests(TestCluster cluster)
             made = Assert.IsType<TeamMaking.Made>(
                 await new SignInDatabase(database).MakeTeamAsync(
                     new NewTeam(team, "Ada Owner", address, InvitationLink.HashOf(token), DateTimeOffset.UtcNow.AddDays(7)),
+                    World.Unmailed,
                     Cancel
                 )
             );

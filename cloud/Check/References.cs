@@ -51,8 +51,9 @@ public static class References
 
     /// <summary>
     /// The names of what a run at a desk has and the image must not (<c>#if DEBUG</c>): the local
-    /// environment's entry in the table, its database reached with no password, and the pages the
-    /// two services serve themselves. A type, method, property or field of ours by one of them.
+    /// environment's entry in the table, its database reached with no password, the pages the
+    /// two services serve themselves, and its mail, printed in place of sending it (#434, slice 5).
+    /// A type, method, property or field of ours by one of them.
     /// </summary>
     /// <remarks>
     /// This list and <see cref="DeskStrings"/> are the one place the check learns them: a new name
@@ -68,11 +69,13 @@ public static class References
         "PortVariable",
         "LocalPages",
         "UseLocalPages",
+        "DeskMail",
     ];
 
     /// <summary>
     /// The same, as the text of a literal in our code: the environment's name, the names of its
-    /// variables, and its addresses (the loopback the service listens on, the desk's two origins).
+    /// variables, its addresses (the loopback the service listens on, the desk's two origins), the
+    /// name and the address its mail is printed under, and the line printed before each message.
     /// </summary>
     private static readonly string[] DeskStrings =
     [
@@ -83,6 +86,9 @@ public static class References
         "localhost",
         "http://localhost:8080",
         "http://localhost:8081",
+        "Inferno Racing (desk)",
+        "noreply@desk.example",
+        "mail, printed at a desk in place of sending it:",
     ];
 
     /// <summary>How a finding of <see cref="DeskNames"/> or <see cref="DeskStrings"/> ends.</summary>

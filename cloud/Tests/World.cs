@@ -45,6 +45,13 @@ internal static class World
         await Migrator.RunAsync(migrator, MigrationFile.Shipped(), TestCluster.Logins, TestCluster.Admin, _ => { }, cancel);
     }
 
+    /// <summary>
+    /// make-team's step before its commit where nothing is mailed: the tests' teams have no
+    /// invitation to send, their token's hash being made up (<see cref="MadeUp"/>) or their link
+    /// read by the test.
+    /// </summary>
+    public static readonly Func<TeamMaking.Made, Task> Unmailed = _ => Task.CompletedTask;
+
     /// <summary>The hash of a token nobody was given.</summary>
     public static byte[] MadeUp() => SHA256.HashData(Guid.NewGuid().ToByteArray());
 
@@ -65,6 +72,7 @@ internal static class World
             team = Assert.IsType<TeamMaking.Made>(
                 await new SignInDatabase(database).MakeTeamAsync(
                     new NewTeam(name, $"Owner of {name}", $"owner@{name}.example", invited, DateTimeOffset.UtcNow.AddDays(7)),
+                    Unmailed,
                     cancel
                 )
             );

@@ -235,12 +235,74 @@ infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
 - Refused, with nothing made: an address that has an account, or a pending invitation in any
   team (a second team for one account comes with slice 6). Two runs at once for one address can
   both invite it; the second acceptance is then refused by the account's unique address.
-- **Until mail exists (slice 5) the invitation's link is written to the job's log, in staging
-  only** (accepted for one slice, #434 B9: a credential in a log). The link is
+- **Until mail is proved on staging the invitation's link is written to the job's log, in
+  staging only** (accepted for one slice, #434 B9: a credential in a log). The link is
   `<sign-in host>/invitation#<team id>.<token>`: the token is after `#`, so it reaches no
   server's log. Told any other environment, or none, the command refuses before it opens the
-  database, and the script refuses production before it calls Google. Slice 5 removes both the
-  log line and the refusal.
+  database, and the script refuses production before it calls Google.
+- **The command mails the invitation before its transaction commits, and that is switched off**
+  (`MakeTeamCommand.Mails`, TEMPORARY; "Mail" below). Switched on: a send that fails rolls the
+  team back and nothing is made; a commit that fails after the send leaves a mailed link that
+  opens nothing, and the command says so (the link cannot be sent again: only its token's hash
+  is kept, so the command is run again). The commit that turns the switch on removes the log
+  line and the refusal outside staging.
+
+**Mail** (#434, slice 5; #433, ruling 84). Account mail (an invitation; later a recovery link
+and a change of address) is sent through Resend, a vendor that only sends: there is no mailbox,
+and nothing of ours can read one.
+
+| | |
+|---|---|
+| The sender | `noreply@` on the environment's web app's host: `staging.inferno.racing` in staging, `inferno.racing` in production (`cloud/Service/Deployment.cs`). Plain text only, with `Auto-Submitted: auto-generated`; a team's and a person's names are in the body and never in a header |
+| The key | one for each environment, of Resend's kind "sending access" and restricted to that environment's domain: it can send as that domain and do nothing else, so staging's key cannot send as production. **It is the one secret the system stores** |
+| Where the key is | Secret Manager, in the environment's project: the secret `resend-api-key`, whose container OpenTofu declares with no version (a version there would put the value in the state). Of the services' accounts only the sign-in service's may read it, by a grant on that secret alone; the project's Owner (the owner's login, and the pipeline) can read any secret of the project. The owner adds the value by hand (`infra/bootstrap/mail_key.sh`); it is never in the repository, the state, an environment variable, a job's arguments or a log |
+| What a program is told | the secret's name, `MAIL_KEY_SECRET`, with the database's settings: the sign-in service's revisions by the deploy step, its two jobs by OpenTofu, the web server never. The sender reads the latest version at its first send, keeps it in memory, and reads it again when Resend refuses the key it holds, so a new key needs no deploy |
+| Limits | Resend's free plan: 100 messages a day (a UTC day) and 3,000 a month, for staging and production together; over it a send is refused (429) and nothing is queued. Resend keeps each message's body and metadata for 30 days |
+
+The steps by hand, in order (the first three were done on 2026-12-12):
+
+1. A Resend account, the owner's.
+2. Both sending domains added to that one account, in the Tokyo region, with sending on,
+   receiving off and no tracking: `staging.inferno.racing` and `inferno.racing`. Production's is
+   there before production mails because the proof's second step means something only if the
+   other domain is verified in the same account.
+3. For each domain the three records Resend lists, at DNSimple ("The domain" below): the
+   signing key, and the MX and SPF records of the `send` name under it. Resend lists a fourth, a
+   CNAME that moves the domain's sending onto Resend's own servers ("Forge"); it is left out
+   on purpose (it cannot be undone, and the three records send through Amazon's mail service),
+   so each domain reads "partially verified". Measured on 2026-12-12: a message from staging's
+   sender to Resend's own test address was accepted and delivered, through Amazon's Tokyo
+   region.
+4. A release with the switch on, so that the secret's container exists.
+5. In Resend, a key with "Sending access", restricted to the environment's domain; then
+
+   ```bash
+   infra/bootstrap/mail_key.sh staging
+   ```
+
+   which asks for the key without showing it, adds it as a new version, disables the versions
+   before it and prints nothing of it. It refuses production until production's switch.
+6. The proof, which is TEMPORARY and runs in staging only:
+
+   ```bash
+   infra/bootstrap/prove_mail.sh staging ADDRESS
+   ```
+
+   The job (`prove-mail`, a command of the sign-in service's program) takes three steps in an
+   order in which a wrong key sends nothing, and passes only if all three hold: the key is
+   refused a read (a key that could do more than send is said loudly); the key is refused
+   production's sender (a key tied to the subdomain is refused its parent domain); one message
+   from staging's sender to ADDRESS is accepted. It never prints the address or the key. A key's
+   permission and domain can be changed in Resend's dashboard afterwards, so it proves that
+   moment.
+7. Only then the commit that turns `MakeTeamCommand.Mails` on and takes out the TEMPORARY parts
+   (the link in the job's log, the refusal outside staging, `prove-mail`).
+
+Not yet measured: the proof itself; a message arriving authenticated (SPF, DKIM, DMARC) at a
+Gmail address and at a Japanese mobile carrier's. `staging.inferno.racing` is a CNAME to
+Hosting, so no record of ours can be at that exact name (an SPF record there, which one
+carrier asks of a sender's domain, would need the CNAME replaced by address records); the apex
+has no such limit.
 
 **Enrolling by invitation** (#434 B2, B7; slice 4). The link `make-team` prints opens the
 sign-in host's page `/invitation`, a static page Hosting serves (`cloud/signin_web/`); the page
@@ -588,7 +650,8 @@ infra/
   envs/staging/           staging's settings and state; tests/: what its plan holds
   envs/production/        production's settings and state; tests/: what its plan must not hold
   bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
-                          turning a disabled site back on; the DNS records a name needs
+                          turning a disabled site back on; the DNS records a name needs;
+                          making a team; the mail key and its proof
   spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
 .github/workflows/
   build-cloud.yml               builds and tests; holds no identity in Google Cloud
@@ -763,6 +826,11 @@ The zone is at DNSimple and the owner makes each change (#449 A3).
   share a name with A or AAAA records, so plain records would have meant deleting it first.
   With the ownership TXT and the `_acme-challenge` TXT records in place first, Hosting issued
   the certificates before the names pointed at it.
+- **Mail's sending records** (#434, slice 5; "Mail"). For each sending domain Resend lists a TXT
+  record with the signing key at `resend._domainkey` under the domain, and an MX and a TXT (SPF)
+  record at `send` under it, which is where bounces go; none is at a name another record uses.
+  The owner added the six for `staging.inferno.racing` and `inferno.racing` on 2026-12-12, and
+  not the CNAME Resend lists beside them.
 
 ### 5. Spend limits
 
@@ -829,7 +897,8 @@ in 22 s):
 
 - **Nothing here holds a secret.** No key, token or password is in the repository, in the state or
   in a script, and no service-account key is ever created. State and variable files are ignored by
-  the repository (`.gitignore`).
+  the repository (`.gitignore`). The system stores one secret, the mail key, and it is in Secret
+  Manager alone: OpenTofu declares its container and never a version ("Mail").
 - **OpenTofu declares everything inside a project except what the bootstrap made**, and never
   adopts those. Every access rule in `modules/platform` is one member of one role: a rule that owns
   a whole policy would remove the pipeline's own role.

@@ -20,17 +20,26 @@ public sealed class MakeTeamTests(TestCluster cluster)
 
     private const string Address = "ada@example.com";
 
-    /// <summary>The command, as its job runs it, with what it printed.</summary>
-    private async Task<(int Code, string Said)> Run(Deployment? deployment, params string[] arguments)
+    /// <summary>The command, as its job runs it while it mails nothing (TEMPORARY), with what it printed.</summary>
+    private Task<(int Code, string Said)> Run(Deployment? deployment, params string[] arguments) => Run(false, null, deployment, arguments, Cancel);
+
+    /// <summary>The command, as its job runs it, mailing with <paramref name="mail"/>, with what it printed.</summary>
+    private Task<(int Code, string Said)> Run(IMailSender mail, Deployment? deployment, string[] arguments, CancellationToken cancel) =>
+        Run(true, mail, deployment, arguments, cancel);
+
+    /// <summary>The command, as its job runs it, mailing or not, with what it printed.</summary>
+    private async Task<(int Code, string Said)> Run(bool mails, IMailSender? mail, Deployment? deployment, string[] arguments, CancellationToken cancel)
     {
         await using var output = new StringWriter();
         var code = await MakeTeamCommand.RunAsync(
             arguments,
             deployment,
             () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
+            mails,
+            mail,
             output,
             TimeProvider.System,
-            Cancel
+            cancel
         );
         return (code, output.ToString().ReplaceLineEndings("\n"));
     }
@@ -155,6 +164,7 @@ public sealed class MakeTeamTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         var deployment = Deployment.From(name => name == Deployment.Variable ? environment : null);
         var opened = false;
+        var mail = new RecordingMail();
         await using var output = new StringWriter();
 
         var code = await MakeTeamCommand.RunAsync(
@@ -165,6 +175,8 @@ public sealed class MakeTeamTests(TestCluster cluster)
                 opened = true;
                 return cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command);
             },
+            true,
+            mail,
             output,
             TimeProvider.System,
             Cancel
@@ -174,6 +186,7 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.StartsWith("make-team: refused: mail is not built yet (#434, slice 5)", output.ToString());
         Assert.DoesNotContain(Address, output.ToString(), StringComparison.Ordinal);
         Assert.False(opened);
+        Assert.Empty(mail.Sent);
         Assert.Equal(Nothing, await Rows());
     }
 
@@ -185,6 +198,13 @@ public sealed class MakeTeamTests(TestCluster cluster)
     [InlineData("Alpha\nBeta", "Ada Owner", Address, "the team's name holds a control character")]
     [InlineData("Alpha", "", Address, "the owner's name is empty")]
     [InlineData("Alpha", "Ada\u0000", Address, "the owner's name holds a control character")]
+    [InlineData("Alpha\u2028Beta", "Ada Owner", Address, "the team's name holds a control character or a line break")]
+    [InlineData("Alpha", "Ada\u2029Owner", Address, "the owner's name holds a control character or a line break")]
+    [InlineData("Alpha\u202Eateb", "Ada Owner", Address, "the team's name holds a character that turns the direction of the text")]
+    [InlineData("Alpha", "Ada\u2066Owner", Address, "the owner's name holds a character that turns the direction of the text")]
+    [InlineData("Alpha", "Ada Owner", "ada!x@example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "ada@-example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", ".ada@example.com", "the owner's address is not one")]
     [InlineData("Alpha", "Ada Owner", "ada", "the owner's address is not one")]
     [InlineData("Alpha", "Ada Owner", "ada@example", "the owner's address is not one")]
     [InlineData("Alpha", "Ada Owner", "@example.com", "the owner's address is not one")]
@@ -315,6 +335,218 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.DoesNotContain(Address, said, StringComparison.Ordinal);
         Assert.Equal(Nothing, await Rows());
     }
+
+    /// <summary>
+    /// Mailing (#434, slice 5): the owner's invitation is sent before the team is committed (no
+    /// row is yet to be seen from outside the transaction when it goes), to the address as it is
+    /// stored, from staging's sender, with the one link the team's invitation opens, the link the
+    /// log also holds while that line is TEMPORARY.
+    /// </summary>
+    [Fact]
+    public async Task WithMailTheInvitationIsMailedBeforeTheTeamIsCommitted()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        string? seen = null;
+        var mail = new RecordingMail { Sending = async () => seen = await Rows() };
+
+        var (code, said) = await Run(mail, Deployment.Staging, ["東京レーシング", "Ada Owner", "Ada@Example.COM"], Cancel);
+
+        Assert.Equal(0, code);
+        Assert.Equal(Nothing, seen);
+        Assert.Equal("registry 1, anchors 1, people 1, invitations 1, audit rows 1", await Rows());
+        Assert.DoesNotContain(Address, said, StringComparison.OrdinalIgnoreCase);
+        var lines = said.TrimEnd('\n').Split('\n');
+        Assert.Equal(3, lines.Length);
+        Assert.StartsWith("make-team: made team ", lines[0]);
+        Assert.Equal("make-team: mailed the owner's invitation to the owner's address.", lines[1]);
+        const string Before = "make-team: TEMPORARY, until mail: the owner's invitation link: ";
+        var link = lines[2][Before.Length..];
+
+        var sent = Assert.Single(mail.Sent);
+        Assert.Equal(Address, sent.Recipient);
+        var read = await DecodedMail.PostedAsync(sent);
+        Assert.Equal(Address, read.To);
+        Assert.Equal(("Inferno Racing (staging)", Deployment.Staging.SenderAddress), (read.FromName, read.FromAddress));
+        Assert.Contains("the team \"東京レーシング\" on Inferno Racing", read.Text);
+        Assert.StartsWith("Hello Ada Owner,", read.Text);
+        Assert.Contains($"\n{link}\n", read.Text);
+        var opened = Assert.IsType<InvitationLink>(InvitationLink.FromFragment(link[(link.IndexOf('#', StringComparison.Ordinal) + 1)..]));
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            1L,
+            await look.ScalarAsync<long>(
+                "select count(*) from team.invitation where team_id = @team and token_hash = @hash and email = @email",
+                Cancel,
+                ("team", opened.Team),
+                ("hash", SHA256.HashData(opened.Token)),
+                ("email", Address)
+            )
+        );
+    }
+
+    /// <summary>The longest names and address the command takes are mailed as they are: what it takes, a message can hold.</summary>
+    [Fact]
+    public async Task TheLongestArgumentsTakenAreMailed()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var mail = new RecordingMail();
+        var team = new string('t', MakeTeamCommand.NameLength);
+        var owner = new string('o', MakeTeamCommand.NameLength);
+
+        var (code, _) = await Run(mail, Deployment.Staging, [team, owner, MailTests.Longest], Cancel);
+
+        Assert.Equal(0, code);
+        var read = await DecodedMail.PostedAsync(Assert.Single(mail.Sent));
+        Assert.Equal(MailTests.Longest, read.To);
+        Assert.StartsWith($"Hello {owner},\n", read.Text);
+        Assert.Contains($"\"{team}\"", read.Text);
+    }
+
+    /// <summary>An address that is not free is refused before anything is mailed.</summary>
+    [Fact]
+    public async Task AnAddressThatIsNotFreeIsNeverMailed()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var mail = new RecordingMail();
+
+        var (code, said) = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", "owner@alpha.example"], Cancel);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith("make-team: refused: an account has the owner's address", said);
+        Assert.Empty(mail.Sent);
+    }
+
+    /// <summary>A send that fails (here at reading the key) rolls everything back, and says the mail failed, with nothing of the mail in it.</summary>
+    [Fact]
+    public async Task AFailedSendRollsTheTeamBack()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var mail = new RecordingMail { Fails = new MailFailed(MailStep.Key, 403, "PERMISSION_DENIED", "Secret Manager answered 403 PERMISSION_DENIED") };
+
+        var (code, said) = await Run(mail, Deployment.Staging, ["Alpha", "Ada Owner", Address], Cancel);
+
+        Assert.Equal(1, code);
+        Assert.Equal(
+            "make-team: failed: the owner's invitation was not mailed (mail: the mail key could not be read: Secret Manager answered 403 PERMISSION_DENIED). Nothing is made.\n",
+            said
+        );
+        Assert.Equal(Nothing, await Rows());
+        Assert.Empty(mail.Sent);
+    }
+
+    /// <summary>
+    /// A send whose end is not known (no answer, the mail service's own failure, or a success not
+    /// of the form documented) rolls back too, and says the message may still arrive, dead. A
+    /// refusal says nothing of the kind (above).
+    /// </summary>
+    [Theory]
+    [InlineData(null, "Resend did not answer within 10 s")]
+    [InlineData(503, "Resend answered 503 with no error code")]
+    [InlineData(200, "Resend answered 200 with what is not the answer it documents")]
+    public async Task ASendWhoseEndIsNotKnownSaysTheLinkMayArriveDead(int? status, string detail)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var mail = new RecordingMail { Fails = new MailFailed(MailStep.Send, status, null, detail) };
+
+        var (code, said) = await Run(mail, Deployment.Staging, ["Alpha", "Ada Owner", Address], Cancel);
+
+        Assert.Equal(1, code);
+        var lines = said.TrimEnd('\n').Split('\n');
+        Assert.Equal($"make-team: failed: the owner's invitation was not mailed (mail: the message cannot be said to be sent: {detail}). Nothing is made.", lines[0]);
+        Assert.Equal("make-team: whether it was sent is not known; if it arrives, its link opens nothing.", lines[1]);
+        Assert.Equal(Nothing, await Rows());
+    }
+
+    /// <summary>
+    /// A commit that fails after the send leaves a link that opens nothing: the command says so,
+    /// and that it cannot be sent again. The failure is planted as a deferred trigger, which
+    /// refuses at the commit and nowhere before it.
+    /// </summary>
+    [Fact]
+    public async Task ACommitThatFailsAfterTheSendIsReportedAsADeadLink()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                """
+                create function public.refuse_commit() returns trigger language plpgsql as $$
+                begin raise exception 'planted: the commit fails'; end $$;
+                create constraint trigger refuse_commit after insert on team.team
+                    deferrable initially deferred for each row execute function public.refuse_commit();
+                """,
+                Cancel
+            );
+        }
+
+        var mail = new RecordingMail();
+
+        var (code, said) = await Run(mail, Deployment.Staging, ["Alpha", "Ada Owner", Address], Cancel);
+
+        Assert.Equal(1, code);
+        Assert.Single(mail.Sent);
+        Assert.Equal(
+            "make-team: failed after the owner's invitation was mailed: the database refused (P0001 planted: the commit fails). Nothing is made, "
+                + "and the link the owner was mailed opens nothing; it cannot be sent again, since only its token's hash was kept. Run make-team again.\n",
+            said
+        );
+        Assert.DoesNotContain(Address, said, StringComparison.Ordinal);
+        Assert.Equal(Nothing, await Rows());
+    }
+
+    /// <summary>A run cancelled between the send and the commit says the link is dead, and is still cancelled.</summary>
+    [Fact]
+    public async Task ARunCancelledAfterTheSendIsReportedAsADeadLink()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var mail = new RecordingMail { Sending = () => stop.CancelAsync() };
+        await using var output = new StringWriter();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MakeTeamCommand.RunAsync(
+                ["Alpha", "Ada Owner", Address],
+                Deployment.Staging,
+                () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
+                true,
+                mail,
+                output,
+                TimeProvider.System,
+                stop.Token
+            )
+        );
+
+        Assert.Single(mail.Sent);
+        Assert.Equal(
+            "make-team: cancelled after the owner's invitation was mailed. Nothing is made, and the link the owner was mailed opens nothing; "
+                + "it cannot be sent again, since only its token's hash was kept. Run make-team again.\n",
+            output.ToString().ReplaceLineEndings("\n")
+        );
+        Assert.Equal(Nothing, await Rows());
+    }
+
+    /// <summary>Where it would mail and the environment keeps no mail key, it refuses before the database is asked.</summary>
+    [Fact]
+    public async Task WithNoMailKeyItRefusesBeforeAnything()
+    {
+        await World.DeployAsync(cluster, Cancel);
+
+        var (code, said) = await Run(true, null, Deployment.Staging, ["Alpha", "Ada Owner", Address], Cancel);
+
+        Assert.Equal(
+            (1, "make-team: refused: this environment keeps no mail key (MAIL_KEY_SECRET), so the owner's invitation cannot be mailed. Nothing is made.\n"),
+            (code, said)
+        );
+        Assert.Equal(Nothing, await Rows());
+    }
+
+    /// <summary>
+    /// TEMPORARY (#434, slice 5): this commit mails nothing; the sender it would use is the
+    /// environment's (<see cref="MailSenders.For"/>, held in <c>MailTests</c>).
+    /// </summary>
+    [Fact]
+    public void MailingIsSwitchedOff() => Assert.False(MakeTeamCommand.Mails);
 
     /// <summary>The program starts the command by its name, and is the service without one.</summary>
     [Fact]
