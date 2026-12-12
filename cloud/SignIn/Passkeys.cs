@@ -146,8 +146,43 @@ public sealed class Passkeys
             passkey.PublicKey,
             passkey.SignCount,
             passkey.IsBackupEligible,
-            passkey.Transports
+            SaysTransports(credentialJson) ? passkey.Transports : null
         );
+    }
+
+    /// <summary>
+    /// Whether an answer says its transports at all (a browser without <c>getTransports</c> does
+    /// not, and a null says none). Where it does not, the library hands back an empty list, as if
+    /// the browser had said there were none: its reader keeps the list's initial value since
+    /// .NET 11, where .NET 10's gave null. The answer is read as the library reads it: a name in
+    /// any case is the same name, and of a name given twice the last stands. The library has
+    /// accepted the answer before this is asked, so it is JSON.
+    /// </summary>
+    private static bool SaysTransports(string credentialJson)
+    {
+        using var credential = JsonDocument.Parse(credentialJson);
+        var said = false;
+        if (Last(credential.RootElement, "response") is { ValueKind: JsonValueKind.Object } response)
+        {
+            said = Last(response, "transports") is { ValueKind: not JsonValueKind.Null };
+        }
+
+        return said;
+
+        // The library's options are the web defaults: names ignore case, and of several the last stands.
+        static JsonElement? Last(JsonElement element, string name)
+        {
+            JsonElement? last = null;
+            foreach (var property in element.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    last = property.Value;
+                }
+            }
+
+            return last;
+        }
     }
 
     /// <summary>
