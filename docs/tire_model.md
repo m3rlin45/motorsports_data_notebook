@@ -1986,7 +1986,7 @@ recurring failure across **2 Tsukuba sessions on 2026-03-22**.
 Exploration code in `tire_model/lapsim/`; nothing here is read by the
 production model. Reports and caches go to `workspace/lapsim/` (not
 committed), so the gate numbers are recorded here. Commands:
-`just tire-lapsim <command>`, under `ulimit -v 10000000`.
+`just tire-lapsim <command>`.
 
 #### B1. Lap geometry on one clock (`geometry.py`, gate `check-geometry`, 2026-11-15)
 

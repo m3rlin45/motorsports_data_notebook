@@ -43,14 +43,11 @@ cd /home/m3rlin45/code/motorsports_data_notebook && LOG="${TMPDIR:-/tmp}/tire-et
 (Use your session scratch directory for `LOG` if `/tmp` is not writable. A full
 re-extract takes 15–25 minutes: either give the command a 30-minute timeout, or
 run it in the background and read the log when the `extract:` line appears.
-Run it under a memory cap — `(ulimit -v 10000000; just tire-etl ...)` — so a
-runaway session ends in a traceback instead of the kernel OOM-killing the
-machine; the machine has 15 GB and that has happened. The CLI parses with
-libxrk's Rust backend (`LIBXRK_BACKEND=rust`, set in `cli.main`): the Cython
-parser leaks ~30 MB per file (libxrk #111) and a full run climbs past 14 GB
-with it; the Rust parser stays near 1.5 GB and its output matches on every
-logger channel, timecode and lap. It prints `Bad bytes(...)` lines for some
-files; those are parser diagnostics, not errors.)
+The CLI parses with libxrk's Rust backend (`LIBXRK_BACKEND=rust`, set in
+`cli.main`): the Cython parser leaks ~30 MB per file (libxrk #111) and a full
+run climbs past 14 GB with it; the Rust parser stays near 1.5 GB and its output
+matches on every logger channel, timecode and lap. It prints `Bad bytes(...)`
+lines for some files; those are parser diagnostics, not errors.)
 
 Idempotent: only files that are new, changed, or extracted with an older
 `EXTRACTOR_VERSION` are processed. After a loader/merge/registry code fix

@@ -5,8 +5,7 @@ Reports go to ``workspace/lapsim/reports/`` and the lap index cache to
 builds are committed, with their bank: they are read from and written to
 ``data/lapsim/tracks/`` (owner, 2026-11-24; the attribution to GSI is in
 ``data/lapsim/README.md``). The tracks of gate B3's folds are caches and
-stay in ``workspace/lapsim/tracks/folds/``. Run under a memory cap, like
-every job that reads the timeseries: ``ulimit -v 10000000``.
+stay in ``workspace/lapsim/tracks/folds/``.
 """
 
 from __future__ import annotations
