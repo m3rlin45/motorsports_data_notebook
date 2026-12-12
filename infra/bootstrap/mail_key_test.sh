@@ -3,8 +3,9 @@
 # and their states: the key is read from standard input (the test feeds it through a pipe, which is
 # what a terminal is not), checked before anything is asked, handed to gcloud on its standard input
 # alone and printed nowhere; the versions enabled before the add are disabled after it, and the one
-# added is not; production and anything else are refused before anything is asked. Stand-ins prove
-# what the script asks for, not that Secret Manager then does it.
+# added is not; staging and production each reach their own project alone, and only staging is
+# pointed at the proof (production's waits for its switch); anything else is refused before
+# anything is asked. Stand-ins prove what the script asks for, not that Secret Manager then does it.
 #
 # It also holds every OpenTofu file to declaring no version of a secret, in any form: a version
 # declared in OpenTofu (a resource, a data source or an ephemeral resource) would put the key's
@@ -132,6 +133,8 @@ expect "staging: never disables the version already disabled" not called "disabl
 expect "staging: never disables the version it added" not called "disable 4 "
 expect "staging: leaves the one added enabled alone" test "$(enabled)" = "4 "
 expect "staging: says so" said "version 4 is the one enabled"
+expect "staging: points at the proof" said "Prove it: infra/bootstrap/prove_mail.sh staging ADDRESS"
+expect "staging: never reaches production's project" not called "inferno-racing-prod"
 expect "staging: the key is in no call's arguments" not called "$KEY"
 expect "staging: never prints the key" never_said "$KEY"
 expect "staging: never prints the key's last part" never_said "${KEY:3}"
@@ -181,17 +184,46 @@ fresh
 DISABLE_IGNORED=yes expect "versions still enabled after the disables: fails" not run "$KEY" staging
 expect "versions still enabled after the disables: says so" said "the enabled versions are not the one added alone (enabled: 2 3 4 )"
 
+# Production's key is put in ahead of production's switch, as staging's is, into production's own
+# project; nothing there reads or proves it until the switch, so the script does not point at the
+# proof.
 fresh
-expect "production: refused" not run "$KEY" production
-expect "production: says it is TEMPORARY and staging's alone for now" said "production: refused: TEMPORARY (#434, slice 5): the mail key is put in for staging only"
-expect "production: asks nothing of Google Cloud" not called "gcloud"
+expect "production: runs" run "$KEY"$'\n' production
+expect "production: lists the versions, adds, disables the two enabled before, then lists again" \
+  test "$(calls_in_order)" = "gcloud secrets versions list resend-api-key;gcloud secrets versions add resend-api-key;gcloud secrets versions disable 2;gcloud secrets versions disable 3;gcloud secrets versions list resend-api-key;"
+expect "production: lists production's secret by number and state" \
+  called "gcloud secrets versions list resend-api-key --project=inferno-racing-prod --format=value(name.basename(),state)"
+expect "production: adds to production's secret from gcloud's standard input" \
+  called "gcloud secrets versions add resend-api-key --project=inferno-racing-prod --data-file=- --quiet"
+expect "production: hands gcloud the key and nothing else, no line end" added_exactly "$KEY"
+expect "production: disables version 2 of production's secret" called "gcloud secrets versions disable 2 --secret=resend-api-key --project=inferno-racing-prod --quiet"
+expect "production: disables version 3 of production's secret" called "gcloud secrets versions disable 3 --secret=resend-api-key --project=inferno-racing-prod --quiet"
+expect "production: never disables the version it added" not called "disable 4 "
+expect "production: leaves the one added enabled alone" test "$(enabled)" = "4 "
+expect "production: never reaches staging's project" not called "inferno-racing-staging"
+expect "production: says the one added is enabled and that its proof waits for the switch" \
+  said "inferno-racing-prod: resend-api-key: version 4 is the one enabled. Nothing reads it until production's switch is turned on, and its proof waits for the switch."
+expect "production: does not point at the proof" never_said "prove_mail.sh"
+expect "production: the key is in no call's arguments" not called "$KEY"
+expect "production: never prints the key" never_said "$KEY"
+expect "production: never prints the key's last part" never_said "${KEY:3}"
+expect "production: keeps the key in no file" kept_nowhere
+
+# Before the release that makes production's slot there is no secret: nothing is added.
+fresh
+LIST_FAILS=yes expect "production before its slot exists: fails" not run "$KEY" production
+expect "production before its slot exists: adds nothing" not called "versions add"
+expect "production before its slot exists: says what gcloud said" said "NOT_FOUND"
 
 expect "no environment: refused" not run "$KEY"
-expect "no environment: shows the usage" said "infra/bootstrap/mail_key.sh staging"
+expect "no environment: shows the usage" said "infra/bootstrap/mail_key.sh staging|production"
 expect "no environment: asks nothing of Google Cloud" not called "gcloud"
 expect "the key as an argument: refused" not run "" staging "$KEY"
 expect "the key as an argument: asks nothing of Google Cloud" not called "gcloud"
 expect "the key as an argument: never prints it" never_said "$KEY"
+expect "the key as an argument to production: refused" not run "" production "$KEY"
+expect "the key as an argument to production: asks nothing of Google Cloud" not called "gcloud"
+expect "the key as an argument to production: never prints it" never_said "$KEY"
 expect "an environment that is not one: refused" not run "$KEY" elsewhere
 expect "an environment that is not one: asks nothing of Google Cloud" not called "gcloud"
 

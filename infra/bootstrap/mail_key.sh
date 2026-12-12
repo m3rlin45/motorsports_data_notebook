@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Puts the mail key into Secret Manager (#434, slice 5): the owner's step by hand, after making a
 # key in Resend with sending access only, restricted to the environment's sending domain
-# (cloud/Service/Deployment.cs), and before proving it (infra/bootstrap/prove_mail.sh).
+# (cloud/Service/Deployment.cs), and in staging before proving it (infra/bootstrap/prove_mail.sh).
 #
-#   infra/bootstrap/mail_key.sh staging
+#   infra/bootstrap/mail_key.sh staging|production
 #
 # Run at a terminal on the owner's machine under the owner's Google login. It reads the key from
 # standard input with no echo, never from an argument or a file, and writes it nowhere but to
@@ -14,8 +14,12 @@
 # the add, and prints nothing of the key. The program reads the latest version at its first send,
 # and again when Resend refuses the key it holds, so a new key is taken up with no deploy.
 #
-# Staging only, for now (TEMPORARY, #434 slice 5): production is refused before anything is asked,
-# until production's switch is turned on and its own key is made.
+# In production the key can be put in ahead of production's switch: the secret's container is
+# there with the switch off (`mail_key` in infra/envs/production/main.tf), from the first release
+# that applies it; before that the versions cannot be listed and nothing is added. Nothing reads
+# production's key, and nothing can prove it, until the switch is turned on: the sign-in service's
+# grant on the secret, where a program is told it is, and the proof all come with the switch
+# (prove_mail.sh refuses production until then).
 
 set -euo pipefail
 
@@ -31,10 +35,7 @@ usage() {
 [[ $# -eq 1 ]] || usage
 case "$1" in
   staging) readonly PROJECT_ID="inferno-racing-staging" ;;
-  production)
-    echo "production: refused: TEMPORARY (#434, slice 5): the mail key is put in for staging only until production's switch is turned on. Nothing is asked." >&2
-    exit 1
-    ;;
+  production) readonly PROJECT_ID="inferno-racing-prod" ;;
   *) usage ;;
 esac
 
@@ -87,4 +88,7 @@ if [[ "$(wc -l <<< "$now")" -ne 1 || -z "$now" ]] || grep --quiet --line-regexp 
   echo "${PROJECT_ID}: ${SECRET}: the enabled versions are not the one added alone (enabled: $(echo "$now" | tr '\n' ' ')): look at it in the console." >&2
   exit 1
 fi
-echo "${PROJECT_ID}: ${SECRET}: version ${now} is the one enabled. Prove it: infra/bootstrap/prove_mail.sh $1 ADDRESS"
+case "$1" in
+  staging) echo "${PROJECT_ID}: ${SECRET}: version ${now} is the one enabled. Prove it: infra/bootstrap/prove_mail.sh staging ADDRESS" ;;
+  production) echo "${PROJECT_ID}: ${SECRET}: version ${now} is the one enabled. Nothing reads it until production's switch is turned on, and its proof waits for the switch." ;;
+esac

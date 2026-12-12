@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# TEMPORARY (#434, slice 5; removed once mail is proved on staging): proves in staging, before
-# make-team mails anyone, that staging's mail key sends and can do nothing more. Runs the
-# operator's command prove-mail, a Cloud Run job of the sign-in service's code, and prints what the
-# job printed:
+# TEMPORARY (#434, slice 5; it passed on staging on 2026-12-12 and stays until production's switch
+# decides whether production's key is proved with it): proves in staging that staging's mail key
+# sends and can do nothing more. Runs the operator's command prove-mail, a Cloud Run job of the
+# sign-in service's code, and prints what the job printed:
 #
 #   infra/bootstrap/prove_mail.sh staging ADDRESS
 #

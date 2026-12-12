@@ -45,9 +45,24 @@ variable "identity" {
     The switch that holds an environment back from what #434 adds (#433, ruling 57; #434 B10):
     the sign-in service and its Hosting site today, the database and the steps that need it as
     they are built. Off, none of it is in the environment's plan, and its run takes no step for
-    it. Staging has it on. Production's is turned on by the owner, once the whole of #434 works
-    in staging: production runs staging's image at every release whatever this says, so the
-    image has to start and answer with none of it.
+    it, but for the mail key's slot where `mail_key` asks for it. Staging has it on.
+    Production's is turned on by the owner, once the whole of #434 works in staging: production
+    runs staging's image at every release whatever this says, so the image has to start and
+    answer with none of it.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "mail_key" {
+  description = <<-EOT
+    The environment keeps the mail key's secret although `identity` is off (sign_in.tf): Secret
+    Manager's API and the secret's container, with no version, so that the owner can put the
+    environment's key in by hand (infra/bootstrap/mail_key.sh) ahead of the switch. Nothing else
+    of #434 comes with it: no service's account is granted the key (the project's Owner, the
+    owner's login and the pipeline, can read any secret), no program is told where it is, and
+    nothing can prove it until the switch is on. Where `identity` is on the slot is there
+    whatever this says.
   EOT
   type        = bool
   default     = false

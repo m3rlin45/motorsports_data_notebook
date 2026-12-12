@@ -54,11 +54,21 @@ module "platform" {
     { name = "www.inferno.racing", redirect_target = "inferno.racing" },
   ]
 
-  # Production's switch (#433, ruling 57; #434 B10). Off, production has nothing #434 adds: no
-  # sign-in service, no second site, and its run takes no step for them. This one line is turned
-  # on by the owner's word, with `sign_in_domains = [{ name = "auth.inferno.racing" }]` beside it,
-  # once the whole of #434 works in staging.
+  # Production's switch (#433, ruling 57; #434 B10). Off, production has nothing #434 adds but the
+  # mail key's slot (below): no sign-in service, no second site, no database, and its run takes no
+  # step for them. This one line is turned on by the owner's word, with
+  # `sign_in_domains = [{ name = "auth.inferno.racing" }]` beside it, once the whole of #434 works
+  # in staging.
   identity = false
+
+  # The mail key's slot ahead of the switch (the owner's word): Secret Manager's API and the empty
+  # secret resend-api-key, so that production's key can be put in by hand
+  # (infra/bootstrap/mail_key.sh production) when the owner is ready. It is the one thing of #434
+  # production has before its switch, and nothing reads the key until then: the sign-in service's
+  # grant on it, where a program is told it is, and the proof all come with the switch. Turned off
+  # again with the switch still off it would plan the secret's deletion, which its protection
+  # refuses.
+  mail_key = true
 }
 
 output "service_url" {
