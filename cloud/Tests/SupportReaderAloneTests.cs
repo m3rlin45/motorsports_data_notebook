@@ -127,6 +127,7 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
     [InlineData("select count(*) from account.page_pass")]
     [InlineData("select count(*) from account.auth_code")]
     [InlineData("select count(*) from account.user_security_event")]
+    [InlineData("select count(*) from account.recovery")]
     [InlineData("select count(*) from operator.team")]
     // A way in's token hash, which only the sign-in service reads (#434 B4).
     [InlineData("select token_hash from team.invitation")]

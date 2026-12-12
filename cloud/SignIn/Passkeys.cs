@@ -98,6 +98,39 @@ public sealed class Passkeys
     }
 
     /// <summary>
+    /// The options and the state of a registration for a recovery (#434, slice 5): a new passkey
+    /// of an account that exists, its user handle the account's id as at enrolment. The library
+    /// asks the store for the account's passkeys, to tell the browser not to make a second on an
+    /// authenticator that holds one; the store answers none, since a recovery removes every one
+    /// of them when it is finished, and the account's passkeys are not handed to whoever holds the
+    /// link.
+    /// </summary>
+    public async Task<RegistrationCeremony> BeginRecoveryAsync(
+        Registrant registrant,
+        IPasskeyLookups lookups,
+        HttpContext http,
+        CancellationToken cancel
+    )
+    {
+        var faults = new Faults();
+        using var users = Users(lookups, faults, cancel, excludesNothing: true);
+        var made = await Handler(users, faults).MakeCreationOptionsAsync(
+            new PasskeyUserEntity
+            {
+                Id = registrant.Account.ToString("D"),
+                Name = registrant.Address,
+                DisplayName = registrant.PersonName,
+            },
+            http
+        );
+        faults.ThrowIfAny();
+        return new RegistrationCeremony(
+            made.CreationOptionsJson,
+            made.AttestationState ?? throw new InvalidOperationException("The passkey library made a registration with no state.")
+        );
+    }
+
+    /// <summary>
     /// The passkey of an answer to a registration, and the account it is for; null when the
     /// library refuses the answer or the user was not verified. Why it refused goes to the
     /// service's log, which stays in the project; the answer to the page says nothing of it.
@@ -294,8 +327,9 @@ public sealed class Passkeys
     /// describer, services) is left out, and the library's passkey calls use none of them (its
     /// methods the library calls check their arguments and ask the store, nothing else).
     /// </summary>
-    private static UserManager<PasskeyAccount> Users(IPasskeyLookups lookups, Faults faults, CancellationToken cancel) =>
-        new CancellableUsers(new LookupStore(lookups, faults), cancel);
+    /// <param name="excludesNothing">Whether the store answers that the account has no passkey, for a recovery's registration.</param>
+    private static UserManager<PasskeyAccount> Users(IPasskeyLookups lookups, Faults faults, CancellationToken cancel, bool excludesNothing = false) =>
+        new CancellableUsers(new LookupStore(lookups, faults, excludesNothing), cancel);
 
     /// <summary>
     /// A user manager whose calls to its store carry the request's cancellation. Its constructor
@@ -361,11 +395,16 @@ internal sealed class PasskeyAccount(Guid id)
 
 /// <summary>
 /// The store the user manager is given: what the passkey library asks of the database for an
-/// enrolment and a sign-in, answered by <see cref="IPasskeyLookups"/>, and nothing else. Every
-/// member the library does not call for either refuses, so that a call nobody expected fails
-/// loudly.
+/// enrolment, a recovery and a sign-in, answered by <see cref="IPasskeyLookups"/>, and nothing
+/// else. Every member the library does not call for those refuses, so that a call nobody expected
+/// fails loudly.
 /// </summary>
-internal sealed class LookupStore(IPasskeyLookups lookups, Faults faults) : IUserPasskeyStore<PasskeyAccount>
+/// <param name="excludesNothing">
+/// Whether the account's passkeys are answered as none: a recovery's registration only, where the
+/// library asks for them to exclude them and every one is removed when the recovery is finished.
+/// Otherwise the store refuses to list an account's passkeys.
+/// </param>
+internal sealed class LookupStore(IPasskeyLookups lookups, Faults faults, bool excludesNothing = false) : IUserPasskeyStore<PasskeyAccount>
 {
     /// <summary>
     /// A passkey of the account, as the library reads it at an assertion: of the row, the public
@@ -428,7 +467,7 @@ internal sealed class LookupStore(IPasskeyLookups lookups, Faults faults) : IUse
         Refused<bool>();
 
     public Task<IList<UserPasskeyInfo>> GetPasskeysAsync(PasskeyAccount user, CancellationToken cancellationToken) =>
-        Refused<IList<UserPasskeyInfo>>();
+        excludesNothing ? faults.Watch(() => Task.FromResult<IList<UserPasskeyInfo>>([])) : Refused<IList<UserPasskeyInfo>>();
 
     public Task RemovePasskeyAsync(PasskeyAccount user, byte[] credentialId, CancellationToken cancellationToken) =>
         Refused<bool>();
@@ -438,7 +477,7 @@ internal sealed class LookupStore(IPasskeyLookups lookups, Faults faults) : IUse
     private Task<T> Refused<T>([System.Runtime.CompilerServices.CallerMemberName] string member = "")
     {
         Func<Task<T>> refusal = () =>
-            throw new NotSupportedException($"The passkey library asked the store for {member}, which neither enrolment nor sign-in answers.");
+            throw new NotSupportedException($"The passkey library asked the store for {member}, which neither enrolment, a recovery nor sign-in answers.");
         return faults.Watch(refusal);
     }
 }

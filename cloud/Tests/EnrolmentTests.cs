@@ -27,19 +27,30 @@ internal sealed class SignInSite : IAsyncDisposable
     private readonly WebApplicationFactory<SignInService> factory;
     private readonly MainDatabase database;
 
+    /// <param name="mail">What the service mails a recovery's link through: a <see cref="RecordingMail"/> unless given.</param>
+    /// <param name="clock">The service's time, where a test steps it.</param>
     public SignInSite(
         TestCluster cluster,
         Deployment? deployment = null,
         Action<IServiceCollection>? more = null,
-        MainDatabase? database = null
+        MainDatabase? database = null,
+        IMailSender? mail = null,
+        TimeProvider? clock = null
     )
     {
         this.database = database ?? cluster.Service(TestCluster.Logins.SignIn);
+        Mail = mail ?? new RecordingMail();
         factory = new WebApplicationFactory<SignInService>().WithWebHostBuilder(host =>
             host.ConfigureTestServices(services =>
             {
                 services.AddSingleton(deployment ?? Deployment.Staging);
                 services.AddSingleton(this.database);
+                services.AddSingleton(Mail);
+                if (clock is not null)
+                {
+                    services.AddSingleton(clock);
+                }
+
                 services.AddSingleton<ILoggerProvider>(Log);
                 more?.Invoke(services);
             })
@@ -48,6 +59,9 @@ internal sealed class SignInSite : IAsyncDisposable
     }
 
     public HttpClient Client { get; }
+
+    /// <summary>What the service mails through.</summary>
+    public IMailSender Mail { get; }
 
     /// <summary>What the service wrote to its log, a line a message, oldest first.</summary>
     public CapturedLog Log { get; } = new();

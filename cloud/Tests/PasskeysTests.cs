@@ -474,6 +474,6 @@ public sealed class PasskeysTests
         Assert.False(result.Succeeded);
         var swallowed = Assert.IsType<NotSupportedException>(result.Failure.InnerException);
         Assert.Same(swallowed, Assert.Throws<NotSupportedException>(faults.ThrowIfAny));
-        Assert.Equal("The passkey library asked the store for GetUserNameAsync, which neither enrolment nor sign-in answers.", swallowed.Message);
+        Assert.Equal("The passkey library asked the store for GetUserNameAsync, which neither enrolment, a recovery nor sign-in answers.", swallowed.Message);
     }
 }

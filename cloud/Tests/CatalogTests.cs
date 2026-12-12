@@ -511,7 +511,12 @@ public sealed class CatalogTests(TestCluster cluster)
         "a right on a table that is not on the list: UPDATE (accepted_at) on team.invitation to team_role"
     )]
     [InlineData("grant select on account.credential to team_role", "a right on a table that is not on the list: SELECT on account.credential to team_role")]
-    [InlineData("grant delete on account.credential to signin_role", "a right on a table that is not on the list: DELETE on account.credential to signin_role")]
+    [InlineData("grant delete on account.auth_code to signin_role", "a right on a table that is not on the list: DELETE on account.auth_code to signin_role")]
+    [InlineData("grant delete on account.recovery to signin_role", "a right on a table that is not on the list: DELETE on account.recovery to signin_role")]
+    [InlineData(
+        "grant update (token_hash) on account.recovery to signin_role",
+        "a right on a table that is not on the list: UPDATE (token_hash) on account.recovery to signin_role"
+    )]
     [InlineData(
         "grant update (public_key) on account.credential to signin_role",
         "a right on a table that is not on the list: UPDATE (public_key) on account.credential to signin_role"

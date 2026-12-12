@@ -7,8 +7,11 @@ namespace InfernoCloud.SignIn;
 /// The sign-in service (#434 B2): the service behind the sign-in host, apart from the web server,
 /// with an account of its own. The pipeline's two routes, and where the service was told both its
 /// environment and its database, the sign-in host's JSON API (<see cref="SignInApi"/>): enrolling
-/// by invitation, signing in, and the web app's code and token. In a run at a desk it also serves
-/// the host's pages (<c>LocalPages</c>, a Debug build's only).
+/// by invitation, signing in, the web app's code and token, and recovery by email, whose links it
+/// mails (<see cref="MailSenders.For"/>; the deploy step tells a revision its mail key with the
+/// database's settings, so an environment has both or neither). Told its environment and its
+/// database but no mail key, it does not start. In a run at a desk it also serves the host's pages
+/// (<c>LocalPages</c>, a Debug build's only), and prints the mail it would send.
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
 /// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>), and
@@ -58,12 +61,26 @@ public sealed class SignInService
         }
 #endif
 
+        // The sender is the service's own, made from what the revision was told, unless a test put
+        // one in its place.
+        IMailSender? made = null;
         if (deployment is not null && app.Services.GetService<MainDatabase>() is { } database)
         {
-            app.MapSignInApi(deployment, database);
+            var mail =
+                app.Services.GetService<IMailSender>()
+                ?? (made = MailSenders.For(deployment, MailKeySecret.FromEnvironment(), Console.Out))
+                ?? throw new InvalidOperationException(
+                    $"The sign-in service was told its environment and its database but no mail key ({MailKeySecret.Variable}), "
+                        + "so it could not mail a recovery's link: it does not start."
+                );
+            app.MapSignInApi(deployment, database, mail);
         }
 
-        app.Run();
+        using (made as IDisposable)
+        {
+            app.Run();
+        }
+
         return 0;
     }
 

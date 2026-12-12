@@ -39,3 +39,17 @@ button:disabled { background: #999; cursor: default; }
 .teams ul { margin: 0.5rem 0 0; padding: 0; list-style: none; }
 .teams button { margin: 1rem 0 0; }
 .teams .role { display: block; font-weight: 400; font-size: 0.9em; }
+.asking { margin: 1.5rem 0 0; text-align: left; }
+.asking label { display: block; margin: 1rem 0 0; color: #555; }
+.asking input {
+  display: block;
+  width: 100%;
+  margin: 0.25rem 0 0;
+  padding: 0.75rem;
+  border: 1px solid #888;
+  border-radius: 0.5rem;
+  font: inherit;
+  box-sizing: border-box;
+}
+.aside { margin: 2rem 0 0; font-size: 0.9em; }
+.aside a { color: #8a0b12; }

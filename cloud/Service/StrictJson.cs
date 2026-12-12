@@ -79,6 +79,9 @@ public sealed record Refusal(string Error)
     /// <summary>The database or another service could not be reached (503).</summary>
     public static Refusal Unavailable { get; } = new("unavailable");
 
+    /// <summary>The service has as many requests of the kind in hand as it takes at once (503).</summary>
+    public static Refusal Busy { get; } = new("busy");
+
     /// <summary>The web app's session is not there or not good (401).</summary>
     public static Refusal SignedOut { get; } = new("signed-out");
 }

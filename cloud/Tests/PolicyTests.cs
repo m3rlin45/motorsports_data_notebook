@@ -597,7 +597,8 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.True(guard.Passed);
         Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
 
-        var lines = await Migrate(MigrationFile.Shipped());
+        var three = MigrationFile.Shipped().Take(3).ToArray();
+        var lines = await Migrate(three);
 
         Assert.Equal(
             [
@@ -610,7 +611,7 @@ public sealed class PolicyTests(TestCluster cluster)
             lines
         );
         Assert.Equal(before, await RightsOn(look, found));
-        await NothingToChange();
+        await NothingToChange(three);
     }
 
     /// <summary>What the policy script's second pass gives the tables of 0003, in the script's order.</summary>
@@ -632,11 +633,13 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may insert on account.credential: grant insert on account.credential to signin_role",
         "signin_role may update the column sign_count on account.credential: grant update (sign_count) on account.credential to signin_role",
         "signin_role may update the column last_used_at on account.credential: grant update (last_used_at) on account.credential to signin_role",
+        "signin_role may delete on account.credential: grant delete on account.credential to signin_role",
         "signin_role may select on account.webauthn_ceremony: grant select on account.webauthn_ceremony to signin_role",
         "signin_role may insert on account.webauthn_ceremony: grant insert on account.webauthn_ceremony to signin_role",
         "signin_role may update the column used_at on account.webauthn_ceremony: grant update (used_at) on account.webauthn_ceremony to signin_role",
         "signin_role may select on account.page_pass: grant select on account.page_pass to signin_role",
         "signin_role may insert on account.page_pass: grant insert on account.page_pass to signin_role",
+        "signin_role may delete on account.page_pass: grant delete on account.page_pass to signin_role",
         "signin_role may select on account.auth_code: grant select on account.auth_code to signin_role",
         "signin_role may insert on account.auth_code: grant insert on account.auth_code to signin_role",
         "signin_role may update the column used_at on account.auth_code: grant update (used_at) on account.auth_code to signin_role",
@@ -651,6 +654,67 @@ public sealed class PolicyTests(TestCluster cluster)
             $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
         ),
     ];
+
+    /// <summary>
+    /// Staging's path to recovery by email (#434, slice 5): the instance as master fa7961fcc8e6
+    /// left it (version 3, its policy script recorded, which gave the sign-in service no delete on
+    /// passkeys or passes) takes 0004 in one deploy. The policy script's first pass gives the two
+    /// deletes on tables that are there, its second gives the recovery table its rights, the other
+    /// rights on the tables it found are as they were, and the next deploy changes nothing. That
+    /// state is made by a deploy of this release with the first three files, less the two deletes,
+    /// under the recorded hash of master's.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtTheEnrolmentTablesTakesRecoveryInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        var three = MigrationFile.Shipped().Take(3).ToArray();
+        await Migrate(three);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            revoke delete on account.credential, account.page_pass from {Roles.SignIn};
+            update {Migrator.PolicyTable} set hash = 'the policy script of fa7961fcc8e6';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        Assert.DoesNotContain("account.recovery", found);
+        string[] untouched = [.. found.Where(table => table is not "account.credential" and not "account.page_pass")];
+        var before = await RightsOn(look, untouched);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            [
+                "signin_role may delete on account.credential: grant delete on account.credential to signin_role",
+                "signin_role may delete on account.page_pass: grant delete on account.page_pass to signin_role",
+                "Applying 0004_recovery.",
+                "signin_role may select on account.recovery: grant select on account.recovery to signin_role",
+                "signin_role may insert on account.recovery: grant insert on account.recovery to signin_role",
+                "signin_role may update the column used_at on account.recovery: grant update (used_at) on account.recovery to signin_role",
+                "signin_role may update the column ended_at on account.recovery: grant update (ended_at) on account.recovery to signin_role",
+                "The policy script made 6 change(s).",
+                "The catalog test passed.",
+                "The database is at version 4.",
+            ],
+            lines
+        );
+        Assert.Equal(before, await RightsOn(look, untouched));
+        await NothingToChange();
+    }
 
     /// <summary>
     /// Staging's path to the guard's two further conditions and the team's name (#434 B2): the

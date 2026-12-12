@@ -102,7 +102,9 @@ public static class MakeTeamCommand
             return 1;
         }
 
-        var address = given.ToLowerInvariant();
+        // As an account keeps it, so that a recovery finds the account by any case of it.
+        var address =
+            MailAddresses.AsKept(given) ?? throw new InvalidOperationException("The owner's address was not refused, but is not one an account keeps.");
         var token = newToken();
         var expires = clock.GetUtcNow() + InvitationLifetime;
         var mailed = false;
@@ -198,9 +200,9 @@ public static class MakeTeamCommand
         }
 
         // A plain address (MailAddresses.IsPlain), which a message's header can hold as it is.
-        // Lower-cased before it is stored; anything beyond ASCII is refused rather than lower-cased
-        // two ways (here and by the database's check).
-        return MailAddresses.IsPlain(address)
+        // Lower-cased before it is stored (MailAddresses.AsKept); anything beyond ASCII is refused
+        // rather than lower-cased two ways (here and by the database's check).
+        return MailAddresses.AsKept(address) is not null
             ? null
             : $"the owner's address is not one that is mailed: ASCII letters, digits and . _ + - before one @, a domain of two or more labels after it, at most {AddressLength} characters";
     }

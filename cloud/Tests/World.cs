@@ -71,7 +71,7 @@ internal static class World
         {
             team = Assert.IsType<TeamMaking.Made>(
                 await new SignInDatabase(database).MakeTeamAsync(
-                    new NewTeam(name, $"Owner of {name}", $"owner@{name}.example", invited, DateTimeOffset.UtcNow.AddDays(7)),
+                    new NewTeam(name, $"Owner of {name}", OwnerAddress(name), invited, DateTimeOffset.UtcNow.AddDays(7)),
                     Unmailed,
                     cancel
                 )
@@ -171,28 +171,41 @@ internal static class World
         CancellationToken cancel
     )
     {
-        var (user, person, membership) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        var user = Guid.CreateVersion7();
+        await AsSignInAsync(
+            cluster,
+            connection =>
+                connection.RunAsync(
+                    "insert into account.user_account (id, email) values (@user, @email)",
+                    cancel,
+                    ("user", user),
+                    ("email", $"member@{user:N}.example")
+                ),
+            cancel
+        );
+        return (await JoinAsync(cluster, team.Team, user, name, role, cancel), user);
+    }
+
+    /// <summary>An account made a member of a team: the team's record of the person, the membership.</summary>
+    /// <returns>The membership's id.</returns>
+    public static async Task<Guid> JoinAsync(TestCluster cluster, Guid team, Guid user, string name, string role, CancellationToken cancel)
+    {
+        var (person, membership) = (Guid.CreateVersion7(), Guid.CreateVersion7());
         await AsSignInAsync(
             cluster,
             async connection =>
             {
                 await connection.RunAsync(
-                    "insert into account.user_account (id, email) values (@user, @email)",
-                    cancel,
-                    ("user", user),
-                    ("email", $"member@{user:N}.example")
-                );
-                await connection.RunAsync(
                     "insert into team.person (team_id, id, name) values (@team, @person, @name)",
                     cancel,
-                    ("team", team.Team),
+                    ("team", team),
                     ("person", person),
                     ("name", name)
                 );
                 await connection.RunAsync(
                     "insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @id, @person, @user, @role)",
                     cancel,
-                    ("team", team.Team),
+                    ("team", team),
                     ("id", membership),
                     ("person", person),
                     ("user", user),
@@ -201,7 +214,116 @@ internal static class World
             },
             cancel
         );
-        return (membership, user);
+        return membership;
+    }
+
+    /// <summary>The address of a team's owner as <see cref="MakeTeamAsync"/> makes it.</summary>
+    public static string OwnerAddress(string team) => $"owner@{team}.example";
+
+    /// <summary>
+    /// A recovery asked for an address (#434, slice 5), by the data layer's own method, which the
+    /// sign-in service's route calls, with this release's limits unless given others.
+    /// </summary>
+    /// <returns>What came of it, and the hash of the link's token (the token itself is never needed by the data layer).</returns>
+    public static async Task<(RecoveryAsking Asking, byte[] Link)> AskRecoveryAsync(
+        TestCluster cluster,
+        string address,
+        CancellationToken cancel,
+        int perDay = SignIn.Recovery.PerDay,
+        int perDayAtMost = SignIn.Recovery.PerDayAtMost,
+        DateTimeOffset? accountSince = null,
+        DateTimeOffset? dayFrom = null
+    )
+    {
+        var (link, now) = (MadeUp(), DateTimeOffset.UtcNow);
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var asking = await new SignInDatabase(database).AskRecoveryAsync(
+            new RecoveryToMake(
+                address,
+                link,
+                now + SignIn.Recovery.Lifetime,
+                accountSince ?? now - SignIn.Recovery.Window,
+                SignIn.Recovery.PerAddress,
+                dayFrom ?? SignIn.Recovery.DayOf(now),
+                perDay,
+                perDayAtMost
+            ),
+            cancel
+        );
+        return (asking, link);
+    }
+
+    /// <summary>
+    /// Recoveries of <paramref name="user"/> made now and ended, as if asked for and each replaced
+    /// by the next: what the account's window and the environment's day count.
+    /// </summary>
+    public static async Task PlantRecoveriesAsync(TestCluster cluster, Guid user, int count, CancellationToken cancel)
+    {
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync(
+            """
+            insert into account.recovery (user_id, token_hash, expires_at, ended_at)
+            select @user, sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now() + interval '30 minutes', now()
+            from generate_series(1, @count)
+            """,
+            cancel,
+            ("user", user),
+            ("count", count)
+        );
+    }
+
+    /// <summary>
+    /// A recovery's link opened, by the data layer's own method. The passkey library is stood in
+    /// for: the state is the account's id.
+    /// </summary>
+    public static async Task<RecoveryOpening> OpenRecoveryAsync(TestCluster cluster, byte[] link, CancellationToken cancel)
+    {
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        return await new SignInDatabase(database).OpenRecoveryAsync(
+            link,
+            DateTimeOffset.UtcNow.AddMinutes(5),
+            (registrant, _) => Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D"))),
+            cancel
+        );
+    }
+
+    /// <summary>
+    /// A recovery finished, by the data layer's own method. The passkey library is stood in for
+    /// unless <paramref name="verify"/> is given: the answer is taken as a new passkey with the id
+    /// <paramref name="credential"/> for the account the state names.
+    /// </summary>
+    public static async Task<SignInStep<Recovered>> FinishRecoveryAsync(
+        TestCluster cluster,
+        byte[] link,
+        Guid ceremony,
+        byte[] credential,
+        CancellationToken cancel,
+        Func<string, IPasskeyLookups, Task<VerifiedPasskey?>>? verify = null
+    )
+    {
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        return await new SignInDatabase(database).FinishRecoveryAsync(
+            link,
+            ceremony,
+            verify ?? ((state, _) => Task.FromResult<VerifiedPasskey?>(NewPasskey(Guid.Parse(state), credential))),
+            cancel
+        );
+    }
+
+    /// <summary>A passkey as the stood-in library answers one: the id given, a made-up key, a counter of 0.</summary>
+    public static VerifiedPasskey NewPasskey(Guid account, byte[] credential) =>
+        new(account, credential, RandomNumberGenerator.GetBytes(77), 0, true, ["internal", "hybrid"]);
+
+    /// <summary>
+    /// An account recovered the whole way (asked, opened, finished) by the data layer's own
+    /// methods, with a new passkey of the id <paramref name="credential"/>.
+    /// </summary>
+    public static async Task<Recovered> RecoverAsync(TestCluster cluster, string address, byte[] credential, CancellationToken cancel)
+    {
+        var (asking, link) = await AskRecoveryAsync(cluster, address, cancel);
+        Assert.IsType<RecoveryAsking.Made>(asking);
+        var opened = Assert.IsType<RecoveryOpening.Opened>(await OpenRecoveryAsync(cluster, link, cancel));
+        return Assert.IsType<SignInStep<Recovered>.Done>(await FinishRecoveryAsync(cluster, link, opened.Ceremony, credential, cancel)).Made;
     }
 
     /// <summary>A sign-in of an account to a team, as the sign-in service writes one.</summary>
