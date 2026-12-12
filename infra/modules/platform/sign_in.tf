@@ -3,7 +3,8 @@
 # Today that is the sign-in service, the Hosting site in front of it and the operator's commands
 # (#434 B2, B9, B10). With the switch off nothing in this file exists: it is absent from the plan,
 # not declared and disabled, so a second plan stays clean, and the run takes no step for it (the
-# module's `services`, `sites` and `commands` outputs are what the steps read).
+# module's `services`, `sites` and `commands` outputs are what the steps read). The one exception
+# is the mail key's slot, which `mail_key` asks for ahead of the switch (below).
 #
 # The service and the site have the shapes of the web server's and of its site (main.tf).
 
@@ -29,10 +30,17 @@ resource "google_service_account" "sign_in" {
 # (infra/bootstrap/mail_key.sh), and the program reads the latest version at its first send, with
 # its own account's token. What a program is told is the secret's resource name, MAIL_KEY_SECRET.
 # (infra/bootstrap/mail_key_test.sh holds every file here to declaring no version, in any form.)
+#
+# The slot (the API and the secret's container) is there where the switch is on, or where
+# `mail_key` asks for it with the switch off, so that the owner can put an environment's key in
+# before its switch: production's (envs/production/main.tf). Everything else of mail (the grant,
+# what a program is told, the jobs) is behind the switch alone, so with the switch off nothing
+# reads the key and nothing can prove it. Both keep `count`, so that staging's addresses
+# (mail_key[0]) never move: its secret holds the real key and is kept from deletion.
 
-# The API is switched on with the secret, not for every environment (main.tf's list is).
+# The API is switched on with the secret's slot, not for every environment (main.tf's list is).
 resource "google_project_service" "mail_key" {
-  count = var.identity ? 1 : 0
+  count = (var.identity || var.mail_key) ? 1 : 0
 
   project = var.project_id
   service = "secretmanager.googleapis.com"
@@ -42,7 +50,7 @@ resource "google_project_service" "mail_key" {
 }
 
 resource "google_secret_manager_secret" "mail_key" {
-  count = var.identity ? 1 : 0
+  count = (var.identity || var.mail_key) ? 1 : 0
 
   project   = var.project_id
   secret_id = "resend-api-key"
@@ -59,7 +67,8 @@ resource "google_secret_manager_secret" "mail_key" {
 
 # The one grant on the key: the sign-in service's account may read it, on this secret alone and on
 # no other, and no project-wide grant gives it more. (The project's Owner can read any secret:
-# the owner's login and the pipeline.)
+# the owner's login and the pipeline.) Behind the switch alone: it names the sign-in service's
+# account, which an environment has only with the switch on.
 resource "google_secret_manager_secret_iam_member" "sign_in_reads_mail_key" {
   count = var.identity ? 1 : 0
 
@@ -169,7 +178,8 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
 # nothing starts one by itself.
 #
 # prove-mail is TEMPORARY (#434, slice 5): it proves in staging what the mail key can do
-# (infra/bootstrap/prove_mail.sh), opens no database, and goes once mail is proved there.
+# (infra/bootstrap/prove_mail.sh), opens no database, and stays until production's switch decides
+# whether production's key is proved with it.
 resource "google_cloud_run_v2_job" "command" {
   for_each = var.identity ? toset(["make-team", "prove-mail"]) : toset([])
 

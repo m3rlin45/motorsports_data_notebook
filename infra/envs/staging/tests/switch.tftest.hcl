@@ -132,6 +132,17 @@ run "the_mail_key_is_read_by_the_sign_in_service_alone" {
     }
   }
 
+  # The API and the secret are one each, at index 0 of a count: staging's secret holds the real
+  # key and is kept from deletion, so neither address may move (a for_each, a rename, a second
+  # instance), whatever asks for the slot.
+  assert {
+    condition = (
+      length(google_project_service.mail_key) == 1
+      && length(google_secret_manager_secret.mail_key) == 1
+    )
+    error_message = "The mail key's API or secret is not one, at mail_key[0]: staging's addresses would move."
+  }
+
   assert {
     condition     = google_project_service.mail_key[0].service == "secretmanager.googleapis.com" && !google_project_service.mail_key[0].disable_on_destroy
     error_message = "Secret Manager's API is not turned on, or would be turned off with the switch."
@@ -183,6 +194,40 @@ run "the_mail_key_is_read_by_the_sign_in_service_alone" {
       && !contains(keys(local.program_settings["server"]), "MAIL_KEY_SECRET")
     )
     error_message = "The sign-in service is not told where the mail key is kept, or the web server is."
+  }
+}
+
+# The module with the switch on and the mail key's slot asked for besides (production's `mail_key`,
+# left on when its switch is turned on): the same one API, one secret and one grant at the same
+# addresses, and the sign-in service told where the key is, as with the switch alone.
+run "the_slot_asked_for_beside_the_switch_changes_nothing" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+    mail_key    = true
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.mail_key) == 1
+      && length(google_secret_manager_secret.mail_key) == 1
+      && length(google_secret_manager_secret_iam_member.sign_in_reads_mail_key) == 1
+      && google_secret_manager_secret.mail_key[0].secret_id == "resend-api-key"
+      && google_secret_manager_secret_iam_member.sign_in_reads_mail_key[0].secret_id == "resend-api-key"
+    )
+    error_message = "With the slot asked for beside the switch, the API, the secret or the grant is not one, at mail_key[0]."
+  }
+
+  assert {
+    condition     = local.program_settings["signin"]["MAIL_KEY_SECRET"] == "projects/example/secrets/resend-api-key"
+    error_message = "With the slot asked for beside the switch, the sign-in service is not told where the mail key is kept."
   }
 }
 

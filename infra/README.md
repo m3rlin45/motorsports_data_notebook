@@ -30,14 +30,17 @@ service, their service account and, later, their database login.
 
 **Production is held back from #434 by one switch** (#433, ruling 57): `identity` in
 `infra/envs/production/main.tf`, off. Staging has it on. Off, nothing #434 adds is in the
-environment's plan (absent, not declared and disabled), and its run takes no step for it:
+environment's plan (absent, not declared and disabled), and its run takes no step for it. One
+thing is excepted (#433, ruling 85): production keeps the mail key's slot ahead of its switch
+(`mail_key` in the same file: Secret Manager's API and the secret's empty container, with no
+grant, nothing told to a program and no proof job; "Mail" below).
 
 - OpenTofu's outputs `services` and `sites` list what the environment has; the `infra` step writes
   them for the steps that follow, and that is all a step knows of the switch. A step never
   decides by the environment's name.
 - `infra/envs/*/tests/switch.tftest.hcl` hold each side without Google Cloud (`tofu test`, with
-  the providers replaced by stand-ins): production's plan has no sign-in service or site, and
-  staging's has both.
+  the providers replaced by stand-ins): production's plan has no sign-in service or site, and of
+  mail the slot alone; staging's has all of it.
 - **The switch does not hold the image.** Production runs staging's image at every release, so
   every service in it has to start and answer with nothing #434 adds: no database, no second
   site. What the switch holds is infrastructure and steps.
@@ -274,15 +277,19 @@ The steps by hand, in order (the first three were done on 2026-12-12):
    so each domain reads "partially verified". Measured on 2026-12-12: a message from staging's
    sender to Resend's own test address was accepted and delivered, through Amazon's Tokyo
    region.
-4. A release with the switch on, so that the secret's container exists.
+4. A release that makes the secret's container: with the switch on, or in production ahead of
+   its switch by `mail_key` (ruling 85).
 5. In Resend, a key with "Sending access", restricted to the environment's domain; then
 
    ```bash
-   infra/bootstrap/mail_key.sh staging
+   infra/bootstrap/mail_key.sh staging|production
    ```
 
    which asks for the key without showing it, adds it as a new version, disables the versions
-   before it and prints nothing of it. It refuses production until production's switch.
+   before it and prints nothing of it. In production the key can be stored ahead of the switch:
+   nothing reads it until then (no service's account is granted it; the project's Owner can
+   read it), and it cannot be proved until then, since the proof job and the grant come with
+   the switch. The proof is run there before production mails.
 6. The proof, which is TEMPORARY and runs in staging only:
 
    ```bash
@@ -314,11 +321,16 @@ The proof passed on staging on 2026-12-12, all three steps, and its message was 
 delivered through Amazon's Tokyo region, carrying the `Auto-Submitted` header (Resend's log of a
 request shows the headers of one it accepted and leaves them out of one it refused).
 
-Not yet measured: a message arriving authenticated (SPF, DKIM, DMARC) at a Gmail address and at
-a Japanese mobile carrier's. `staging.inferno.racing` is a CNAME to
-Hosting, so no record of ours can be at that exact name (an SPF record there, which one
-carrier asks of a sender's domain, would need the CNAME replaced by address records); the apex
-has no such limit.
+The proof's message arrived in a Google-hosted inbox, not in spam (the owner's, 2026-12-12):
+DKIM passed, signed as `staging.inferno.racing`, the visible sender's own domain; SPF passed on
+the bounce address, which is under `send.staging.inferno.racing`; no DMARC verdict was given,
+since `inferno.racing` has no DMARC record yet.
+
+Not yet done (#527): the DMARC record; a message to a Japanese mobile carrier's address.
+`staging.inferno.racing` is a CNAME to Hosting, so no record of ours can be at that exact name;
+SPF is checked on the bounce address, which has its own record, so that did not matter at
+Google. Should a carrier ask for an SPF record at the visible sender's own name, the CNAME
+would have to be replaced by address records; the apex has no such limit.
 
 **Enrolling by invitation** (#434 B2, B7; slice 4). The link `make-team` mails opens the
 sign-in host's page `/invitation`, a static page Hosting serves (`cloud/signin_web/`); the page

@@ -3,8 +3,9 @@ using InfernoCloud.Service;
 namespace InfernoCloud.SignIn;
 
 /// <summary>
-/// <c>prove-mail</c>, TEMPORARY (#434, slice 5; removed once mail is proved on staging): proves on
-/// staging, before make-team mails anyone, that staging's mail key sends and can do nothing more. A
+/// <c>prove-mail</c>, TEMPORARY (#434, slice 5; it passed on staging on 2026-12-12 and stays until
+/// production's switch decides whether production's key is proved with it): proves on staging
+/// that staging's mail key sends and can do nothing more. A
 /// command of the sign-in service's program, run as the Cloud Run job <c>prove-mail</c> under the
 /// service's own account, started by hand (<c>infra/bootstrap/prove_mail.sh staging ADDRESS</c>):
 /// <code>signin/InfernoCloud.SignIn.dll prove-mail ADDRESS</code>

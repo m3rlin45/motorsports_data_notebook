@@ -2,7 +2,9 @@
 # stand-ins, so a plan is made from the configuration alone. `tofu test`, in this folder.
 #
 # Production runs staging's image at every release. What it must not get before the owner's word
-# is anything #434 adds to an environment: this fails the day production's plan holds any of it.
+# is anything #434 adds to an environment: this fails the day production's plan holds any of it,
+# but for the one exception the owner asked for, the mail key's slot (`mail_key`: Secret Manager's
+# API and the empty secret), which this holds to exactly those two.
 
 mock_provider "google" {
   mock_resource "google_service_account" {
@@ -46,7 +48,8 @@ run "production_is_held_back" {
   }
 }
 
-# The module with the switch off, even when a sign-in name is given: nothing of #434 is planned.
+# The module with the switch off and no mail key's slot asked for, even when a sign-in name is
+# given: nothing of #434 is planned.
 run "off_means_absent" {
   command = plan
 
@@ -58,6 +61,7 @@ run "off_means_absent" {
     project_id      = "example"
     environment     = "production"
     identity        = false
+    mail_key        = false
     sign_in_domains = [{ name = "auth.example.test" }]
   }
 
@@ -107,6 +111,104 @@ run "off_means_absent" {
 
   assert {
     condition     = strcontains(google_workflows_workflow.hosting_off.source_contents, "sites: [\"example\"]")
+    error_message = "The off switch does not name exactly the one site."
+  }
+}
+
+# The module with production's two values (main.tf): the switch off and the mail key's slot asked
+# for, and a sign-in name given besides. The slot is two things, Secret Manager's API and the
+# secret's container with no version (infra/bootstrap/mail_key_test.sh holds every file to that),
+# and nothing else of #434 comes with it: no grant on the secret to any service's account, no
+# program told where it is, no job that can prove it, and every other absence of the switch's
+# holds as it does above. (The project's Owner can read any secret: no grant here gives that.)
+# (A run of production as declared, above, sees the module's outputs alone, and the slot has none:
+# that production's main.tf asks for the slot is not held here.)
+run "the_mail_keys_slot_alone" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id      = "inferno-racing-prod"
+    environment     = "production"
+    identity        = false
+    mail_key        = true
+    sign_in_domains = [{ name = "auth.example.test" }]
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.mail_key) == 1
+      && google_project_service.mail_key[0].project == "inferno-racing-prod"
+      && google_project_service.mail_key[0].service == "secretmanager.googleapis.com"
+      && !google_project_service.mail_key[0].disable_on_destroy
+    )
+    error_message = "Secret Manager's API is not turned on for the slot, or would be turned off with it."
+  }
+
+  assert {
+    condition = (
+      length(google_secret_manager_secret.mail_key) == 1
+      && google_secret_manager_secret.mail_key[0].project == "inferno-racing-prod"
+      && google_secret_manager_secret.mail_key[0].secret_id == "resend-api-key"
+      && length(google_secret_manager_secret.mail_key[0].replication[0].auto) == 1
+      && google_secret_manager_secret.mail_key[0].deletion_protection
+    )
+    error_message = "The slot is not production's resend-api-key, replicated by Google and kept from deletion."
+  }
+
+  assert {
+    condition = (
+      length(google_secret_manager_secret_iam_member.sign_in_reads_mail_key) == 0
+      && length(local.mail_settings) == 0
+    )
+    error_message = "With the switch off, a service's account is granted the mail key, or a program is told where it is."
+  }
+
+  assert {
+    condition = (
+      length(google_service_account.sign_in) == 0
+      && length(google_cloud_run_v2_service.sign_in) == 0
+      && length(google_firebase_hosting_site.sign_in) == 0
+      && length(google_firebase_hosting_custom_domain.sign_in) == 0
+    )
+    error_message = "With the slot asked for, something of the sign-in host is in the plan."
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.database) == 0
+      && length(google_sql_database_instance.main) == 0
+      && length(google_sql_database.main) == 0
+      && length(google_sql_user.login) == 0
+      && length(google_service_account.setup) == 0
+      && length(google_service_account.migrator) == 0
+      && length(google_project_iam_member.database_access) == 0
+      && length(google_cloud_run_v2_job.database_step) == 0
+    )
+    error_message = "With the slot asked for, something of the database is in the plan."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job.command) == 0
+    error_message = "With the slot asked for, an operator's command (prove-mail among them) is in the plan."
+  }
+
+  assert {
+    condition = (
+      output.services == "server"
+      && output.sites == "server=inferno-racing-prod"
+      && output.database == ""
+      && output.settings == ""
+      && output.commands == ""
+    )
+    error_message = "With the slot asked for, the run would deploy, release, find or tell more than with the switch off."
+  }
+
+  assert {
+    condition     = strcontains(google_workflows_workflow.hosting_off.source_contents, "sites: [\"inferno-racing-prod\"]")
     error_message = "The off switch does not name exactly the one site."
   }
 }
