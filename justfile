@@ -120,7 +120,7 @@ tire-predict-holdout *ARGS:
 # `check-pressure-holdout`: the calculator's standing holdout (MAE over folds of held-out
 # sessions) for the simulation-based calculator beside the current one, folds side by side.
 # Reports, caches and car JSON go to workspace/lapsim/; the tracks are committed in
-# data/lapsim/tracks/ (with attribution to GSI for the bank); run under `ulimit -v 10000000`
+# data/lapsim/tracks/ (with attribution to GSI for the bank).
 tire-lapsim *ARGS:
     uv run python -m motorsports_data_notebook.tire_model.lapsim.cli {{ARGS}}
 
@@ -131,7 +131,6 @@ tire-lapsim *ARGS:
 tire-sim-compare:
     #!/usr/bin/env bash
     set -euo pipefail
-    ulimit -v 10000000
     run() { uv run python -m motorsports_data_notebook.tire_model.lapsim.cli "$@" > /dev/null; }
     run check-pressure                                   # F: a track the car has not run, and beside
     run check-pressure-holdout                           # FH: the standing holdout, MAE over folds
