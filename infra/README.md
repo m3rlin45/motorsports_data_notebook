@@ -264,8 +264,9 @@ The steps by hand, in order (the first three were done on 2026-12-12):
 1. A Resend account, the owner's.
 2. Both sending domains added to that one account, in the Tokyo region, with sending on,
    receiving off and no tracking: `staging.inferno.racing` and `inferno.racing`. Production's is
-   there before production mails because the proof's second step means something only if the
-   other domain is verified in the same account.
+   there before production mails because the proof's second step asks staging's key to send as
+   it: a domain the account has not verified is refused for that reason, which proves nothing
+   of the key.
 3. For each domain the three records Resend lists, at DNSimple ("The domain" below): the
    signing key, and the MX and SPF records of the `send` name under it. Resend lists a fourth, a
    CNAME that moves the domain's sending onto Resend's own servers ("Forge"); it is left out
@@ -298,7 +299,16 @@ The steps by hand, in order (the first three were done on 2026-12-12):
 7. Only then the commit that turns `MakeTeamCommand.Mails` on and takes out the TEMPORARY parts
    (the link in the job's log, the refusal outside staging, `prove-mail`).
 
-Not yet measured: the proof itself; a message arriving authenticated (SPF, DKIM, DMARC) at a
+Measured on 2026-12-12 with staging's key (sending access, tied to `staging.inferno.racing`),
+read from Resend's own log of the requests: a read is refused with 401 and the error name
+`restricted_api_key`; a message from production's sender is refused with 403 and a body that
+holds words alone, "This API key is not authorized to send emails from inferno.racing", with no
+error name. Resend's pages give no name or form for that refusal, so it is the one answer the
+sender knows by its words (`ResendMail.KeyNotAuthorizedFor`, compared and never kept or
+printed), and the proof's second step holds on exactly it: a key tied to a subdomain is refused
+its parent domain.
+
+Not yet measured: the proof's own send; a message arriving authenticated (SPF, DKIM, DMARC) at a
 Gmail address and at a Japanese mobile carrier's. `staging.inferno.racing` is a CNAME to
 Hosting, so no record of ours can be at that exact name (an SPF record there, which one
 carrier asks of a sender's domain, would need the CNAME replaced by address records); the apex

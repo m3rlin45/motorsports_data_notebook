@@ -18,11 +18,12 @@ internal sealed partial record DecodedMail(string FromName, string FromAddress, 
     /// <summary>The <c>from</c> field as posted.</summary>
     public string From => $"\"{FromName}\" <{FromAddress}>";
 
-    /// <summary>Sends <paramref name="mail"/> through the Resend sender over a planted Resend that accepts its sender's domain, and decodes what was posted.</summary>
+    /// <summary>Sends <paramref name="mail"/> through the Resend sender over a planted Resend whose key is tied to its sender's domain, and decodes what was posted.</summary>
     public static async Task<DecodedMail> PostedAsync(OutgoingMail mail)
     {
         var resend = new PlantedResend();
-        resend.Verified.Add(mail.SenderAddress[(mail.SenderAddress.IndexOf('@', StringComparison.Ordinal) + 1)..]);
+        resend.KeyDomain = PlantedResend.Domain(mail.SenderAddress);
+        resend.Verified.Add(resend.KeyDomain);
         using var sender = new ResendMail(resend, PlantedResend.Secret, ResendMail.Timeout);
         await sender.SendAsync(mail, TestContext.Current.CancellationToken);
         return Of(Assert.Single(resend.Requests, request => request.Address == ResendMail.Emails).Body);

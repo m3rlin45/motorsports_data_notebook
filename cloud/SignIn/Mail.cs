@@ -230,9 +230,11 @@ public enum MailStep
 
 /// <summary>
 /// A message that cannot be said to be sent: the step that failed, the HTTP status and the error
-/// code of whoever answered, or why nobody did. Its message is made of those alone and it holds no
-/// inner exception, so that what reaches a log never holds the address, the link, the message, a
-/// key, a token or what the far end wrote in words (an error's message or description).
+/// code of whoever answered, or why nobody did, and whether the mail service refused the key for
+/// the sender's domain (<see cref="KeyNotForSendersDomain"/>). Its message is made of those alone
+/// and it holds no inner exception, so that what reaches a log never holds the address, the link,
+/// the message, a key, a token or what the far end wrote in words (an error's message or
+/// description).
 /// </summary>
 public sealed class MailFailed : Exception
 {
@@ -240,12 +242,14 @@ public sealed class MailFailed : Exception
     /// <param name="status">The HTTP status answered, or null where there was no answer.</param>
     /// <param name="code">The error code answered, held to its form, or null.</param>
     /// <param name="detail">Who answered what, or why nobody did: made of those alone, never of what was written.</param>
-    internal MailFailed(MailStep step, int? status, string? code, string detail)
+    /// <param name="keyNotForSendersDomain">Whether the mail service refused the key for the sender's domain.</param>
+    internal MailFailed(MailStep step, int? status, string? code, string detail, bool keyNotForSendersDomain = false)
         : base($"mail: {Of(step)}: {detail}")
     {
         Step = step;
         Status = status;
         Code = code;
+        KeyNotForSendersDomain = keyNotForSendersDomain;
     }
 
     /// <summary>The step that failed.</summary>
@@ -258,10 +262,12 @@ public sealed class MailFailed : Exception
     public string? Code { get; }
 
     /// <summary>
-    /// Whether the far end answered with an error code (<see cref="Code"/>), whatever the status: a
-    /// refusal, rather than an answer of another kind, a failure to answer, or no answer.
+    /// Whether the mail service refused to send because its key is not for the sender's domain: a
+    /// key tied to one domain asked to send from another. A fact of our own, read from an answer of
+    /// one measured shape (<see cref="ResendMail.KeyNotAuthorizedFor"/>), which has no error code;
+    /// the far end's words are compared and not kept.
     /// </summary>
-    public bool Refused => Code is not null;
+    public bool KeyNotForSendersDomain { get; }
 
     /// <summary>Whether the message may have been sent though this was thrown: no answer, the far end's own failure, or a success not of the form documented.</summary>
     public bool MayHaveBeenSent => Step == MailStep.Send && Status is null or >= 500 or (>= 200 and < 300);

@@ -12,12 +12,12 @@
 # for each step, in this order, and a last line that begins "prove-mail: result:": (b) Resend
 # refuses the key the list of the account's domains (401 restricted_api_key: the key may only
 # send); (c) Resend refuses a message to ADDRESS from production's sender, on the apex of which
-# staging's domain is a subdomain (the key is tied to staging's domain, which a refusal proves only
-# where both domains are verified in the same Resend account, as they are); (a) Resend accepts a
-# test message to ADDRESS from staging's sender, which
-# holds no link, and its id is printed. A key that can do more than it should is said loudly ("!!!")
-# at (b) or (c), and nothing after it is tried. It prints Resend's status and error name where
-# Resend refused, and never the address or the key. It ends with 0 only when every step held.
+# staging's domain is a subdomain, with 403 in the words it has for a key that is not authorized
+# for the sender's domain (the key is tied to staging's domain; any other refusal is not a proof);
+# (a) Resend accepts a test message to ADDRESS from staging's sender, which holds no link, and its
+# id is printed. A key that can do more than it should is said loudly ("!!!") at (b) or (c), and
+# nothing after it is tried. It prints Resend's status and error name where Resend refused, and
+# never the address, the key or Resend's words. It ends with 0 only when every step held.
 #
 # Staging only: production is refused here, before anything is asked of it, and the job refuses
 # any environment but staging. The address goes to the execution, which keeps it; this script
