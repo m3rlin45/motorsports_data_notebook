@@ -288,8 +288,8 @@ cloud-run-signin:
     INFERNO_ENVIRONMENT=local INFERNO_PAGES="$PWD/signin_web" PORT=8081 \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj
 
-# Make a team in the database of a desk's cloud-run-signin (running in another terminal) and print
-# its owner's invitation link, to open in a browser on this machine.
+# Make a team in the database of a desk's cloud-run-signin (running in another terminal); the desk
+# prints the owner's invitation, whose link opens in a browser on this machine.
 cloud-local-make-team TEAM OWNER ADDRESS:
     #!/usr/bin/env bash
     set -euo pipefail

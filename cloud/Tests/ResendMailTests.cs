@@ -46,8 +46,9 @@ public sealed class ResendMailTests
         var (mail, resend) = Sender();
         using var _ = mail;
 
-        await mail.SendAsync(Invitation(), Cancel);
-        await mail.SendAsync(Invitation(), Cancel);
+        // Each send answers Resend's id of its message.
+        Assert.Equal("49a3999c-0ce1-4ea6-ab68-afcd6dc2e701", await mail.SendAsync(Invitation(), Cancel));
+        Assert.Equal("49a3999c-0ce1-4ea6-ab68-afcd6dc2e702", await mail.SendAsync(Invitation(), Cancel));
 
         Assert.Equal([.. KeyRead, Send, Send], Calls(resend));
         Assert.Equal(
@@ -137,7 +138,8 @@ public sealed class ResendMailTests
             request.Address == ResendMail.Emails && request.Authorization == $"Bearer {PlantedResend.FirstKey}"
                 ? PlantedResend.Answer(status, $$"""{"statusCode":{{(int)status}},"message":"{{PlantedResend.Words}}","name":"{{name}}"}""")
                 : null;
-        await mail.SendAsync(Invitation(), Cancel);
+        // The send made again with the new key answers its id too.
+        Assert.Equal("49a3999c-0ce1-4ea6-ab68-afcd6dc2e702", await mail.SendAsync(Invitation(), Cancel));
         await mail.SendAsync(Invitation(), Cancel);
 
         Assert.Equal([.. KeyRead, Send, Send, .. KeyRead, Send, Send], Calls(resend));

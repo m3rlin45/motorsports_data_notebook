@@ -13,7 +13,8 @@ public sealed class DeskMail(TextWriter output) : IMailSender
     public const string Printed = "mail, printed at a desk in place of sending it:";
 
     /// <inheritdoc/>
-    public Task SendAsync(OutgoingMail mail, CancellationToken cancel)
+    /// <returns>Null: a desk has no mail service, and so no id of the message.</returns>
+    public Task<string?> SendAsync(OutgoingMail mail, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
         output.WriteLine(Printed);
@@ -27,7 +28,7 @@ public sealed class DeskMail(TextWriter output) : IMailSender
 
         output.WriteLine();
         output.Write(mail.Text.ReplaceLineEndings());
-        return Task.CompletedTask;
+        return Task.FromResult<string?>(null);
     }
 }
 #endif

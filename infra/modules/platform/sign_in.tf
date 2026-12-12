@@ -201,10 +201,9 @@ resource "google_cloud_run_v2_job" "command" {
         }
 
         # The database, the sign-in service's login, the environment's name and where the mail key
-        # is kept:
-        # make-team writes the invitation's link to its log in staging alone
-        # (cloud/SignIn/MakeTeamCommand.cs), and prove-mail runs in staging alone. Every command is
-        # told the same.
+        # is kept: make-team mails the owner's invitation with the environment's key and refuses
+        # without either (cloud/SignIn/MakeTeamCommand.cs), and prove-mail runs in staging alone.
+        # Every command is told the same.
         dynamic "env" {
           for_each = local.program_settings["signin"]
 

@@ -235,17 +235,17 @@ infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
 - Refused, with nothing made: an address that has an account, or a pending invitation in any
   team (a second team for one account comes with slice 6). Two runs at once for one address can
   both invite it; the second acceptance is then refused by the account's unique address.
-- **Until mail is proved on staging the invitation's link is written to the job's log, in
-  staging only** (accepted for one slice, #434 B9: a credential in a log). The link is
-  `<sign-in host>/invitation#<team id>.<token>`: the token is after `#`, so it reaches no
-  server's log. Told any other environment, or none, the command refuses before it opens the
-  database, and the script refuses production before it calls Google.
-- **The command mails the invitation before its transaction commits, and that is switched off**
-  (`MakeTeamCommand.Mails`, TEMPORARY; "Mail" below). Switched on: a send that fails rolls the
-  team back and nothing is made; a commit that fails after the send leaves a mailed link that
-  opens nothing, and the command says so (the link cannot be sent again: only its token's hash
-  is kept, so the command is run again). The commit that turns the switch on removes the log
-  line and the refusal outside staging.
+- **The command mails the owner's invitation, before its transaction commits** ("Mail" below).
+  The link is `<sign-in host>/invitation#<team id>.<token>` and is in the message alone: no
+  line of the command, the job or the script holds it or its token (until 2026-12-12, while
+  mail was being proved, staging's job wrote it to its log). The token is after `#`, so it
+  reaches no server's log. A send that fails rolls the team back and nothing is made. A commit
+  that fails after the send leaves a mailed link that opens nothing, and the command says so
+  with the mail service's id of the message; the link cannot be sent again, since only its
+  token's hash is kept, so the command is run again.
+- It refuses before it opens the database where it was told no environment or no mail key
+  (`MAIL_KEY_SECRET`), saying which. The script refuses production before it calls Google:
+  production's switch is off.
 
 **Mail** (#434, slice 5; #433, ruling 84). Account mail (an invitation; later a recovery link
 and a change of address) is sent through Resend, a vendor that only sends: there is no mailbox,
@@ -296,8 +296,10 @@ The steps by hand, in order (the first three were done on 2026-12-12):
    from staging's sender to ADDRESS is accepted. It never prints the address or the key. A key's
    permission and domain can be changed in Resend's dashboard afterwards, so it proves that
    moment.
-7. Only then the commit that turns `MakeTeamCommand.Mails` on and takes out the TEMPORARY parts
-   (the link in the job's log, the refusal outside staging, `prove-mail`).
+7. Only then does `make-team` mail (done: from the release after the proof it mails every
+   owner's invitation and writes no link to a log). `prove-mail` is still there, marked
+   TEMPORARY: whether production's key is proved with it is to be decided at production's
+   switch.
 
 Measured on 2026-12-12 with staging's key (sending access, tied to `staging.inferno.racing`),
 read from Resend's own log of the requests: a read is refused with 401 and the error name
@@ -308,13 +310,17 @@ sender knows by its words (`ResendMail.KeyNotAuthorizedFor`, compared and never 
 printed), and the proof's second step holds on exactly it: a key tied to a subdomain is refused
 its parent domain.
 
-Not yet measured: the proof's own send; a message arriving authenticated (SPF, DKIM, DMARC) at a
-Gmail address and at a Japanese mobile carrier's. `staging.inferno.racing` is a CNAME to
+The proof passed on staging on 2026-12-12, all three steps, and its message was accepted and
+delivered through Amazon's Tokyo region, carrying the `Auto-Submitted` header (Resend's log of a
+request shows the headers of one it accepted and leaves them out of one it refused).
+
+Not yet measured: a message arriving authenticated (SPF, DKIM, DMARC) at a Gmail address and at
+a Japanese mobile carrier's. `staging.inferno.racing` is a CNAME to
 Hosting, so no record of ours can be at that exact name (an SPF record there, which one
 carrier asks of a sender's domain, would need the CNAME replaced by address records); the apex
 has no such limit.
 
-**Enrolling by invitation** (#434 B2, B7; slice 4). The link `make-team` prints opens the
+**Enrolling by invitation** (#434 B2, B7; slice 4). The link `make-team` mails opens the
 sign-in host's page `/invitation`, a static page Hosting serves (`cloud/signin_web/`); the page
 calls the sign-in service's JSON API on the same host, and the person saves a passkey. Enrolling
 does not sign in.
@@ -357,7 +363,8 @@ does not sign in.
   database by host and port with no password, and the page serving are compiled into a Debug
   build only: the published programs stop at start on `INFERNO_ENVIRONMENT=local` like any name
   they do not know, and the reference check refuses a published assembly that holds a desk-only
-  name. Do not run `just cloud-test` while it is up: it resets the same database.
+  name. At a desk nothing is mailed: `make-team` prints the invitation, link included, in place
+  of sending it. Do not run `just cloud-test` while it is up: it resets the same database.
 
 **Signing in** (#434 B2; slice 4). The sign-in host's page `/` is opened by the web app with a
 PKCE challenge and the app's own state in the fragment; the person signs in with a passkey,

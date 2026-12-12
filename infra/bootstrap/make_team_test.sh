@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests make_team.sh against a stand-in for gcloud: what it asks of the job, that it prints what the
-# job printed once and never the owner's address, and that production and anything it cannot hand
-# on are refused before anything is asked. Stand-ins prove what the script asks for, not that Cloud
-# Run then does it.
+# job printed once, waiting for its last line, and never the owner's address, and that production
+# and anything it cannot hand on are refused before anything is asked. The stand-in logs are the
+# command's own lines (cloud/SignIn/MakeTeamCommand.cs), which hold no link. Stand-ins prove what
+# the script asks for, not that Cloud Run then does it.
 #
 #   infra/bootstrap/make_team_test.sh
 
@@ -18,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 
 readonly ADDRESS="ada@example.com"
 readonly SEPARATOR=$'\x1f'
-readonly LINK="make-team: TEMPORARY, until mail: the owner's invitation link: https://auth.staging.inferno.racing/invitation#0193a1b2-0000-7000-8000-000000000001.AAAA"
+readonly MAILED="make-team: mailed the owner's invitation to the owner's address; the mail service's id of the message: 49a3999c-0ce1-4ea6-ab68-afcd6dc2e794."
 failures=0
 
 expect() {
@@ -100,11 +101,11 @@ said_once() { [[ "$(grep --count --fixed-strings -- "$1" "$work/out")" -eq 1 ]];
 # never_said TEXT: the output holds the text in no case.
 never_said() { not grep --quiet --fixed-strings --ignore-case -- "$1" "$work/out"; }
 
-# The job's log as the command writes it when it makes the team.
+# The job's log as the command writes it when it makes the team and mails the invitation.
 made() {
   printf '%s\n' \
     "make-team: made team 0193a1b2-0000-7000-8000-000000000001 (\"Alpha Racing, Inc.\"), its owner's person 0193a1b2-0000-7000-8000-000000000002 (\"Ada Owner\") and the owner's invitation 0193a1b2-0000-7000-8000-000000000003, which can be accepted until 2026-12-17 12:00 UTC." \
-    "$LINK" > "$work/log"
+    "$MAILED" > "$work/log"
 }
 
 made
@@ -117,7 +118,7 @@ expect "staging: reads the execution's result from the execution" \
   called "gcloud run jobs executions describe make-team-x7k2p --project=inferno-racing-staging --region=asia-northeast1"
 expect "staging: reads that execution's log" \
   called 'labels."run.googleapis.com/execution_name"="make-team-x7k2p"'
-expect "staging: prints the link once" said_once "$LINK"
+expect "staging: prints that the invitation was mailed, once" said_once "$MAILED"
 expect "staging: and what was made" said "make-team: made team 0193a1b2-0000-7000-8000-000000000001"
 expect "staging: says the execution succeeded" said "inferno-racing-staging: make-team: execution make-team-x7k2p succeeded"
 expect "staging: never prints the address" never_said "$ADDRESS"
@@ -153,16 +154,27 @@ expect "an execution that does not end: says so" said "execution make-team-x7k2p
 expect "an execution that does not end: reads no log" not called "logging read"
 
 made
-LOG_PARTIAL=yes expect "a log that has the line made but not yet the link: runs" run staging "Alpha" "Ada Owner" "$ADDRESS"
-expect "a log that has the line made but not yet the link: waits for the link and prints it once" said_once "$LINK"
-expect "a log that has the line made but not yet the link: read it again" \
+LOG_PARTIAL=yes expect "a log that has the line made but not yet the line mailed: runs" run staging "Alpha" "Ada Owner" "$ADDRESS"
+expect "a log that has the line made but not yet the line mailed: waits for it and prints it once" said_once "$MAILED"
+expect "a log that has the line made but not yet the line mailed: read it again" \
   test "$(grep --count "gcloud logging read" "$work/calls")" -eq 2
+
+# A send that failed, or a run cancelled after its send, ends the job's log in one line, which is
+# waited for and printed.
+printf '%s\n' "make-team: failed: the owner's invitation was not mailed (mail: the message cannot be said to be sent: Resend answered 403, refusing the key for the sender's domain). Nothing is made." > "$work/log"
+OUTCOME=failed expect "a send that failed: fails" not run staging "Alpha" "Ada Owner" "$ADDRESS"
+expect "a send that failed: prints the job's line" said "make-team: failed: the owner's invitation was not mailed"
+expect "a send that failed: the log's last line was found" not said "the job's log has no last line yet"
+printf '%s\n' "make-team: cancelled after the owner's invitation was mailed (the mail service's id of the message: 49a3999c-0ce1-4ea6-ab68-afcd6dc2e794). Nothing is made, and the link the owner was mailed opens nothing; it cannot be sent again, since only its token's hash was kept. Run make-team again." > "$work/log"
+OUTCOME=failed expect "a run cancelled after its send: fails" not run staging "Alpha" "Ada Owner" "$ADDRESS"
+expect "a run cancelled after its send: prints the job's line" said "make-team: cancelled after the owner's invitation was mailed"
+expect "a run cancelled after its send: the log's last line was found" not said "the job's log has no last line yet"
 
 LOG_LATE=yes expect "a log that has no last line: the execution's result still decides" run staging "Alpha" "Ada Owner" "$ADDRESS"
 expect "a log that has no last line: says so" said "the job's log has no last line yet"
 
 expect "production: refused" not run production "Alpha" "Ada Owner" "$ADDRESS"
-expect "production: says mail is not built" said "production: refused: mail is not built yet (#434, slice 5)"
+expect "production: says nothing of production is touched" said "production: refused: production's switch (#434) is off"
 expect "production: asks nothing of Google Cloud" not called "gcloud"
 expect "production: never prints the address" never_said "$ADDRESS"
 

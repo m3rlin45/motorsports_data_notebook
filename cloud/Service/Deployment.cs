@@ -51,9 +51,9 @@ public sealed record Deployment(string WebOrigin, string SignInOrigin, string Re
     /// 8081 of <c>localhost</c>, so that a real browser can enrol and sign in against a local
     /// database. Told it, each service listens on the loopback alone, serves its site's pages
     /// itself and reaches a database by host and port with no password
-    /// (<c>DatabaseSettings.FromLocal</c>), and make-team prints its link (TEMPORARY, until mail).
-    /// Mail is not sent from a desk, which has no key: it is printed (<c>DeskMail</c>), from a
-    /// sender on a domain reserved for examples, which no mail can be sent from.
+    /// (<c>DatabaseSettings.FromLocal</c>). Mail is not sent from a desk, which has no key: it is
+    /// printed (<c>DeskMail</c>), make-team's invitation with its link among it, from a sender on a
+    /// domain reserved for examples, which no mail can be sent from.
     /// It is compiled into a Debug build only: the image is published in Release, where the name is
     /// unknown and stops a program at start, and none of what hangs from it exists.
     /// </summary>

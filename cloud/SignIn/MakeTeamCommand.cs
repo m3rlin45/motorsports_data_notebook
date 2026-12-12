@@ -10,10 +10,13 @@ namespace InfernoCloud.SignIn;
 /// master tool exists:
 /// <code>signin/InfernoCloud.SignIn.dll make-team TEAM OWNER-NAME ADDRESS</code>
 /// It makes the team, its owner's person and the owner's invitation in one transaction
-/// (<see cref="SignInDatabase.MakeTeamAsync"/>), and where it mails (#434, slice 5; switched by
-/// <see cref="Mails"/>, TEMPORARY) mails the owner the invitation (<see cref="InvitationMail"/>)
-/// before that transaction commits. What it prints is the job's log; it never holds the owner's
-/// address. It ends with 0 when the team is made, 1 when it is refused or fails, 2 when it is not
+/// (<see cref="SignInDatabase.MakeTeamAsync"/>), and mails the owner the invitation
+/// (<see cref="InvitationMail"/>, #434, slice 5) before that transaction commits. It needs what an
+/// environment that mails has: its name and its mail key (<see cref="MailSenders.For"/>); told
+/// either not, it refuses before the database is opened. What it prints is the job's log, in plain
+/// lines, the last of which says how it ended (<see cref="Mailed"/> when the team is made); it
+/// never holds the owner's address, the invitation's link or its token, which go in the message
+/// alone. It ends with 0 when the team is made, 1 when it is refused or fails, 2 when it is not
 /// given three arguments.
 /// <para>
 /// The invitation is mailed before the commit, not after: a send that fails rolls the team back
@@ -28,6 +31,9 @@ public static class MakeTeamCommand
     /// <summary>The command's name, the first argument the image is started with after the program.</summary>
     public const string Name = "make-team";
 
+    /// <summary>What the last line of a run that made the team begins with, which the script waits for.</summary>
+    public const string Mailed = $"{Name}: mailed the owner's invitation to the owner's address";
+
     /// <summary>How long the owner's invitation can be accepted.</summary>
     public static readonly TimeSpan InvitationLifetime = TimeSpan.FromDays(7);
 
@@ -37,31 +43,24 @@ public static class MakeTeamCommand
     /// <summary>The longest address there is (RFC 5321: a path of 256 octets, less its brackets).</summary>
     public const int AddressLength = MailAddresses.Length;
 
-    /// <summary>
-    /// TEMPORARY (#434, slice 5): whether make-team mails the owner's invitation; off until
-    /// prove-mail has shown on staging that the mail key sends, from staging's domain alone, and
-    /// does nothing else. The commit that turns it on
-    /// takes away this switch with the link's line in the log and the refusal outside staging.
-    /// </summary>
-    public static readonly bool Mails = false;
-
     /// <summary>Runs the command.</summary>
     /// <param name="arguments">What follows the command's name: the team's name, the owner's name, the owner's address.</param>
     /// <param name="deployment">The environment the job was told it runs in, or null when it was told none.</param>
     /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
-    /// <param name="mails">TEMPORARY (#434, slice 5): whether it mails the owner's invitation (<see cref="Mails"/>).</param>
     /// <param name="mail">What mails the owner's invitation (<see cref="MailSenders.For"/>), or null where the environment keeps no mail key.</param>
     /// <param name="output">Where it says what it did: the job's log.</param>
     /// <param name="clock">The time, for the invitation's end.</param>
+    /// <param name="newToken">Makes the invitation's token: <see cref="InvitationLink.NewToken"/>, or a test's.</param>
+    /// <param name="cancel">Cancels the run.</param>
     /// <returns>The program's exit code.</returns>
     public static async Task<int> RunAsync(
         IReadOnlyList<string> arguments,
         Deployment? deployment,
         Func<MainDatabase?> open,
-        bool mails,
         IMailSender? mail,
         TextWriter output,
         TimeProvider clock,
+        Func<byte[]> newToken,
         CancellationToken cancel
     )
     {
@@ -71,14 +70,19 @@ public static class MakeTeamCommand
             return 2;
         }
 
-        // TEMPORARY, until mail (#434, slice 5): the link has nowhere to go but the job's log, and
-        // only staging's may hold it. Anywhere else the command does nothing at all.
-        if (deployment is not { } here || !LinkMayBeWritten(here))
+        // What an environment that mails has, said before anything else: its name, then its key.
+        if (deployment is not { } here)
         {
-            var where = deployment is null ? "an environment that was not named" : "production";
             output.WriteLine(
-                $"{Name}: refused: mail is not built yet (#434, slice 5), and until it is the owner's invitation link "
-                    + $"can be written only to a staging job's output; this is {where}. Nothing is made."
+                $"{Name}: refused: this environment is not named ({Deployment.Variable}), so the owner's invitation cannot be mailed. Nothing is made."
+            );
+            return 1;
+        }
+
+        if (mail is null)
+        {
+            output.WriteLine(
+                $"{Name}: refused: this environment keeps no mail key ({MailKeySecret.Variable}), so the owner's invitation cannot be mailed. Nothing is made."
             );
             return 1;
         }
@@ -91,14 +95,6 @@ public static class MakeTeamCommand
             return 1;
         }
 
-        if (mails && mail is null)
-        {
-            output.WriteLine(
-                $"{Name}: refused: this environment keeps no mail key ({MailKeySecret.Variable}), so the owner's invitation cannot be mailed. Nothing is made."
-            );
-            return 1;
-        }
-
         await using var database = open();
         if (database is null)
         {
@@ -107,9 +103,10 @@ public static class MakeTeamCommand
         }
 
         var address = given.ToLowerInvariant();
-        var token = InvitationLink.NewToken();
+        var token = newToken();
         var expires = clock.GetUtcNow() + InvitationLifetime;
         var mailed = false;
+        string? id = null;
         TeamMaking result;
         try
         {
@@ -118,29 +115,28 @@ public static class MakeTeamCommand
                 async made =>
                 {
                     // Before the commit (the class's remarks): what this throws rolls the team back.
-                    if (mails && mail is not null)
-                    {
-                        var invitation = InvitationMail.Compose(here, address, team, owner, new InvitationLink(made.Team, token));
-                        await mail.SendAsync(invitation, cancel);
-                        mailed = true;
-                    }
+                    var invitation = InvitationMail.Compose(here, address, team, owner, new InvitationLink(made.Team, token));
+                    id = await mail.SendAsync(invitation, cancel);
+                    mailed = true;
                 },
                 cancel
             );
         }
+        catch (MailFailed failed) when (failed.MayHaveBeenSent)
+        {
+            output.WriteLine(
+                $"{Name}: failed: whether the owner's invitation was mailed is not known ({failed.Message}). Nothing is made, and if the message arrives, its link opens nothing."
+            );
+            return 1;
+        }
         catch (MailFailed failed)
         {
             output.WriteLine($"{Name}: failed: the owner's invitation was not mailed ({failed.Message}). Nothing is made.");
-            if (failed.MayHaveBeenSent)
-            {
-                output.WriteLine($"{Name}: whether it was sent is not known; if it arrives, its link opens nothing.");
-            }
-
             return 1;
         }
         catch (DatabaseException failed) when (mailed)
         {
-            output.WriteLine($"{Name}: failed after the owner's invitation was mailed: {failed.Message}. {DeadLink}");
+            output.WriteLine($"{Name}: failed after the owner's invitation was mailed{Of(id)}: {failed.Message}. {DeadLink}");
             return 1;
         }
         catch (DatabaseException failed)
@@ -150,7 +146,7 @@ public static class MakeTeamCommand
         }
         catch (OperationCanceledException) when (mailed)
         {
-            output.WriteLine($"{Name}: cancelled after the owner's invitation was mailed. {DeadLink}");
+            output.WriteLine($"{Name}: cancelled after the owner's invitation was mailed{Of(id)}. {DeadLink}");
             throw;
         }
 
@@ -161,16 +157,7 @@ public static class MakeTeamCommand
                     $"{Name}: made team {made.Team} (\"{team}\"), its owner's person {made.Person} (\"{owner}\") and the owner's "
                         + $"invitation {made.Invitation}, which can be accepted until {expires:yyyy-MM-dd HH:mm} UTC."
                 );
-                if (mailed)
-                {
-                    output.WriteLine($"{Name}: mailed the owner's invitation to the owner's address.");
-                }
-
-                // TEMPORARY, until mail (#434, slice 5; staging only, above): the link is written to
-                // the job's log, which is where the operator reads it.
-                output.WriteLine(
-                    $"{Name}: TEMPORARY, until mail: the owner's invitation link: {new InvitationLink(made.Team, token).At(here.SignInOrigin)}"
-                );
+                output.WriteLine(id is null ? $"{Mailed}." : $"{Mailed}; the mail service's id of the message: {id}.");
                 return 0;
             case TeamMaking.AddressHasAnAccount:
                 output.WriteLine(
@@ -194,20 +181,8 @@ public static class MakeTeamCommand
     private const string DeadLink =
         "Nothing is made, and the link the owner was mailed opens nothing; it cannot be sent again, since only its token's hash was kept. Run make-team again.";
 
-    /// <summary>
-    /// Where the link may be written (TEMPORARY, until mail): a staging job's output; and in a
-    /// Debug build, a run at a desk's own output, which has no log to keep it.
-    /// </summary>
-    private static bool LinkMayBeWritten(Deployment here)
-    {
-#if DEBUG
-        if (here == Deployment.Local)
-        {
-            return true;
-        }
-#endif
-        return here == Deployment.Staging;
-    }
+    /// <summary>The mail service's id of the message, where it gave one, to find the message in its log.</summary>
+    private static string Of(string? id) => id is null ? "" : $" (the mail service's id of the message: {id})";
 
     /// <summary>Why the arguments are refused, or null when they are not; never a value of them.</summary>
     internal static string? Refusal(string team, string owner, string address)
