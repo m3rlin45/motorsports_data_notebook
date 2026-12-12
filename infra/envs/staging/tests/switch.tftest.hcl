@@ -30,14 +30,24 @@ run "staging_has_the_sign_in_host" {
   assert {
     condition = (
       length(split(" ", output.settings)) == 2
-      && alltrue([for entry in split(" ", output.settings) : endswith(entry, ",INFERNO_ENVIRONMENT=staging")])
+      && alltrue([for entry in split(" ", output.settings) : strcontains(entry, ",INFERNO_ENVIRONMENT=staging")])
     )
     error_message = "Staging's services would not be told that they are staging's."
   }
 
+  # Where the mail key is kept is the sign-in service's to know, and not the web server's.
   assert {
-    condition     = output.commands == "make-team"
-    error_message = "Staging's run would not give the operator's command make-team its image."
+    condition = (
+      startswith(split(" ", output.settings)[0], "server=") && !strcontains(split(" ", output.settings)[0], "MAIL_KEY_SECRET=")
+      && startswith(split(" ", output.settings)[1], "signin=")
+      && endswith(split(" ", output.settings)[1], ",MAIL_KEY_SECRET=projects/inferno-racing-staging/secrets/resend-api-key")
+    )
+    error_message = "Staging's sign-in service would not be told where the mail key is kept, or the web server would."
+  }
+
+  assert {
+    condition     = output.commands == "make-team prove-mail"
+    error_message = "Staging's run would not give the operator's commands make-team and prove-mail (TEMPORARY) their image."
   }
 }
 
@@ -57,38 +67,122 @@ run "the_operators_commands_are_the_sign_in_services" {
   }
 
   assert {
-    condition     = keys(google_cloud_run_v2_job.command) == ["make-team"]
-    error_message = "The operator's commands are not make-team alone."
+    condition     = keys(google_cloud_run_v2_job.command) == ["make-team", "prove-mail"]
+    error_message = "The operator's commands are not make-team and prove-mail (TEMPORARY)."
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.command["make-team"].template[0].template[0].service_account == google_service_account.sign_in[0].email
-    error_message = "make-team does not run as the sign-in service's account."
+    condition     = alltrue([for job in google_cloud_run_v2_job.command : job.template[0].template[0].service_account == google_service_account.sign_in[0].email])
+    error_message = "An operator's command does not run as the sign-in service's account."
   }
 
   assert {
-    condition = {
-      for variable in google_cloud_run_v2_job.command["make-team"].template[0].template[0].containers[0].env : variable.name => variable.value
-      } == {
-      DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
-      DATABASE_NAME       = "inferno"
-      DATABASE_USER       = trimsuffix(google_service_account.sign_in[0].email, ".gserviceaccount.com")
-      INFERNO_ENVIRONMENT = "staging"
+    condition = alltrue([
+      for job in google_cloud_run_v2_job.command : {
+        for variable in job.template[0].template[0].containers[0].env : variable.name => variable.value
+        } == {
+        DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
+        DATABASE_NAME       = "inferno"
+        DATABASE_USER       = trimsuffix(google_service_account.sign_in[0].email, ".gserviceaccount.com")
+        INFERNO_ENVIRONMENT = "staging"
+        MAIL_KEY_SECRET     = "projects/example/secrets/resend-api-key"
+      }
+    ])
+    error_message = "An operator's command is not told the database, the sign-in service's login, the environment and where the mail key is kept, and nothing else."
+  }
+
+  assert {
+    condition = alltrue([
+      for job in google_cloud_run_v2_job.command :
+      one(job.template[0].template[0].volumes[*].cloud_sql_instance[0].instances[0]) == google_sql_database_instance.main[0].connection_name
+      && job.template[0].template[0].containers[0].volume_mounts[0].mount_path == "/cloudsql"
+    ])
+    error_message = "An operator's command does not reach the database by Cloud Run's Cloud SQL socket."
+  }
+
+  assert {
+    condition     = alltrue([for job in google_cloud_run_v2_job.command : job.template[0].template[0].max_retries == 0])
+    error_message = "A failed operator's command would be run again by itself."
+  }
+}
+
+# The module with the switch on: mail (#434, slice 5). The key's secret is declared with no
+# version (infra/bootstrap/mail_key_test.sh holds every file to that: a test of a plan cannot name
+# a resource that is not declared); the sign-in service's account may read it, on that secret alone,
+# as one member of one role; the API is on. The program is told where the key is kept and nothing
+# of it. The sign-in service's account is given apart here, so that a grant to another is seen.
+run "the_mail_key_is_read_by_the_sign_in_service_alone" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  override_resource {
+    target = google_service_account.sign_in
+    values = {
+      email  = "signin@example.iam.gserviceaccount.com"
+      member = "serviceAccount:signin@example.iam.gserviceaccount.com"
     }
-    error_message = "make-team is not told the database, the sign-in service's login and the environment, and nothing else."
+  }
+
+  assert {
+    condition     = google_project_service.mail_key[0].service == "secretmanager.googleapis.com" && !google_project_service.mail_key[0].disable_on_destroy
+    error_message = "Secret Manager's API is not turned on, or would be turned off with the switch."
   }
 
   assert {
     condition = (
-      one(google_cloud_run_v2_job.command["make-team"].template[0].template[0].volumes[*].cloud_sql_instance[0].instances[0]) == google_sql_database_instance.main[0].connection_name
-      && google_cloud_run_v2_job.command["make-team"].template[0].template[0].containers[0].volume_mounts[0].mount_path == "/cloudsql"
+      google_secret_manager_secret.mail_key[0].project == "example"
+      && google_secret_manager_secret.mail_key[0].secret_id == "resend-api-key"
+      && length(google_secret_manager_secret.mail_key[0].replication[0].auto) == 1
+      && google_secret_manager_secret.mail_key[0].deletion_protection
     )
-    error_message = "make-team does not reach the database by Cloud Run's Cloud SQL socket."
+    error_message = "The mail key's secret is not the project's resend-api-key, replicated by Google and kept from deletion."
   }
 
   assert {
-    condition     = google_cloud_run_v2_job.command["make-team"].template[0].template[0].max_retries == 0
-    error_message = "A failed make-team would be run again by itself."
+    condition = (
+      length(google_secret_manager_secret_iam_member.sign_in_reads_mail_key) == 1
+      && google_secret_manager_secret_iam_member.sign_in_reads_mail_key[0].project == "example"
+      && google_secret_manager_secret_iam_member.sign_in_reads_mail_key[0].secret_id == "resend-api-key"
+      && google_secret_manager_secret_iam_member.sign_in_reads_mail_key[0].role == "roles/secretmanager.secretAccessor"
+      && google_secret_manager_secret_iam_member.sign_in_reads_mail_key[0].member == "serviceAccount:signin@example.iam.gserviceaccount.com"
+    )
+    error_message = "The sign-in service's account is not granted the secret accessor role on the mail key's secret alone, as one member of one role."
+  }
+
+  # Project-wide, the sign-in service's account holds the database's two rules and no other, and
+  # no project-wide rule gives anyone a secret: the key is read on its secret alone.
+  assert {
+    condition = toset([
+      for rule in google_project_iam_member.database_access : rule.role if rule.member == "serviceAccount:signin@example.iam.gserviceaccount.com"
+    ]) == toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser"])
+    error_message = "The sign-in service's account holds a project-wide role beyond reaching the database and signing in to it."
+  }
+
+  assert {
+    condition = alltrue([
+      for rule in concat(values(google_project_iam_member.database_access), [google_project_iam_member.hosting_off, google_project_iam_member.hosting_off_trigger]) :
+      !startswith(rule.role, "roles/secretmanager.")
+    ])
+    error_message = "A project-wide rule gives a right on secrets."
+  }
+
+  # The sign-in service's program is told where the key is kept, by a name known before an apply;
+  # the web server is not.
+  assert {
+    condition = (
+      local.program_settings["signin"]["MAIL_KEY_SECRET"] == "projects/example/secrets/resend-api-key"
+      && !contains(keys(local.program_settings["server"]), "MAIL_KEY_SECRET")
+    )
+    error_message = "The sign-in service is not told where the mail key is kept, or the web server is."
   }
 }
 
@@ -237,13 +331,14 @@ run "the_database_is_as_declared" {
     error_message = "A failed step on the database would be run again by itself."
   }
 
-  # What the deploy step tells each service's revisions of the database and of the environment.
+  # What the deploy step tells each service's revisions of the database and of the environment,
+  # and the sign-in service's where the mail key is kept.
   assert {
     condition = output.settings == join(" ", [
       "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
-      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
+      "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
     ])
-    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name."
+    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, and the sign-in service's where the mail key is kept."
   }
 }
 

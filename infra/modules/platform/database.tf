@@ -154,14 +154,15 @@ locals {
   } : {}
 
   # What each program that signs in is told of the database and of the environment
-  # (cloud/Service/Deployment.cs; the environment's name is behind the same switch): a service's
-  # revisions by the deploy step (the `settings` output), an operator's command by its job
-  # (sign_in.tf).
+  # (cloud/Service/Deployment.cs; the environment's name is behind the same switch), and the
+  # sign-in service's program where the mail key is kept (sign_in.tf): a service's revisions by
+  # the deploy step (the `settings` output), an operator's command by its job (sign_in.tf).
   program_settings = {
     for program, user in local.database_users : program => merge(
       local.database_settings,
       { DATABASE_USER = user },
       { INFERNO_ENVIRONMENT = var.environment },
+      { for name, value in local.mail_settings : name => value if program == "signin" },
     )
   }
 }

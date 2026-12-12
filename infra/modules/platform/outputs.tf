@@ -33,7 +33,7 @@ output "database" {
 }
 
 output "settings" {
-  description = "What each service's revisions are told of the database and of the environment, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
+  description = "What each service's revisions are told of the database, of the environment and (the sign-in service's) of where the mail key is kept, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
   value = join(" ", [
     for service in ["server", "signin"] :
     "${service}=${join(",", [for name, value in local.program_settings[service] : "${name}=${value}"])}"

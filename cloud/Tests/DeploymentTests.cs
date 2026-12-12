@@ -19,6 +19,32 @@ public sealed class DeploymentTests
     private static Func<string, string?> Told(string? name) =>
         variable => variable == Deployment.Variable ? name : null;
 
+    /// <summary>
+    /// Each environment that mails sends from <c>noreply</c> at its own web app's host, and the two
+    /// domains differ: each environment's mail key is tied to its own domain, which is what keeps
+    /// staging from sending as production (prove-mail's step (c)). Staging's domain is a subdomain
+    /// of production's, which is what step (c)'s line says a refusal proves.
+    /// </summary>
+    [Fact]
+    public void EachEnvironmentSendsFromItsWebAppsHost()
+    {
+        foreach (var here in new[] { Deployment.Staging, Deployment.Production })
+        {
+            Assert.True(MailAddresses.IsPlain(here.SenderAddress));
+            Assert.Equal($"noreply@{new Uri(here.WebOrigin).Host}", here.SenderAddress);
+        }
+
+        Assert.Equal("staging.inferno.racing", Domain(Deployment.Staging.SenderAddress));
+        Assert.Equal("inferno.racing", Domain(Deployment.Production.SenderAddress));
+        Assert.EndsWith($".{Domain(Deployment.Production.SenderAddress)}", Domain(Deployment.Staging.SenderAddress), StringComparison.Ordinal);
+#if DEBUG
+        // A desk's sender is on a domain reserved for examples (RFC 2606), which no mail is sent from.
+        Assert.EndsWith(".example", Domain(Deployment.Local.SenderAddress), StringComparison.Ordinal);
+#endif
+
+        static string Domain(string address) => address[(address.IndexOf('@', StringComparison.Ordinal) + 1)..];
+    }
+
     /// <summary>Production runs the image told nothing until its switch is on.</summary>
     [Fact]
     public void WithNoNameToldThereIsNone() => Assert.Null(Deployment.From(Told(null)));
@@ -26,14 +52,20 @@ public sealed class DeploymentTests
     [Fact]
     public void StagingIsStagingsAddresses() =>
         Assert.Equal(
-            new Deployment("https://staging.inferno.racing", "https://auth.staging.inferno.racing", "auth.staging.inferno.racing"),
+            new Deployment(
+                "https://staging.inferno.racing",
+                "https://auth.staging.inferno.racing",
+                "auth.staging.inferno.racing",
+                Deployment.Staging.SenderAddress,
+                "Inferno Racing (staging)"
+            ),
             Deployment.From(Told("staging"))
         );
 
     [Fact]
     public void ProductionIsProductionsAddresses() =>
         Assert.Equal(
-            new Deployment("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing"),
+            new Deployment("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing", Deployment.Production.SenderAddress, "Inferno Racing"),
             Deployment.From(Told("production"))
         );
 
@@ -41,7 +73,10 @@ public sealed class DeploymentTests
     /// <summary>A run at a desk: the two services on two ports of localhost (#434, slice 4); a Debug build's only.</summary>
     [Fact]
     public void LocalIsTheDesksAddresses() =>
-        Assert.Equal(new Deployment("http://localhost:8080", "http://localhost:8081", "localhost"), Deployment.From(Told("local")));
+        Assert.Equal(
+            new Deployment("http://localhost:8080", "http://localhost:8081", "localhost", Deployment.Local.SenderAddress, "Inferno Racing (desk)"),
+            Deployment.From(Told("local"))
+        );
 
     private const string Known = "(staging, production, local)";
 #else

@@ -11,7 +11,8 @@ namespace InfernoCloud.SignIn;
 /// the host's pages (<c>LocalPages</c>, a Debug build's only).
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
-/// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>).
+/// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>), and
+/// until mail is proved on staging, <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY).
 /// Started with no command, it is the service.
 /// </para>
 /// </summary>
@@ -24,23 +25,23 @@ public sealed class SignInService
     {
         if (args is [MakeTeamCommand.Name, .. var arguments])
         {
-            using var stop = new CancellationTokenSource();
-            Console.CancelKeyPress += (_, pressed) =>
+            var told = Deployment.FromEnvironment();
+            // No sender is made while make-team does not mail (MakeTeamCommand.Mails, TEMPORARY).
+            var mail = MakeTeamCommand.Mails ? MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out) : null;
+            using (mail as IDisposable)
             {
-                pressed.Cancel = true;
-                stop.Cancel();
-            };
-            return MakeTeamCommand
-                .RunAsync(
-                    arguments,
-                    Deployment.FromEnvironment(),
-                    CommandDatabase,
-                    Console.Out,
-                    TimeProvider.System,
-                    stop.Token
-                )
-                .GetAwaiter()
-                .GetResult();
+                return Command(cancel =>
+                    MakeTeamCommand.RunAsync(arguments, told, CommandDatabase, MakeTeamCommand.Mails, mail, Console.Out, TimeProvider.System, cancel)
+                );
+            }
+        }
+
+        // TEMPORARY, with the command (#434, slice 5).
+        if (args is [ProveMailCommand.Name, .. var proof])
+        {
+            return Command(cancel =>
+                ProveMailCommand.RunAsync(proof, Deployment.FromEnvironment(), MailKeySecret.FromEnvironment(), key => new ResendMail(key), Console.Out, cancel)
+            );
         }
 
         var app = ServiceApp.CreateBuilder(args).Build();
@@ -64,6 +65,18 @@ public sealed class SignInService
 
         app.Run();
         return 0;
+    }
+
+    /// <summary>An operator's command, run to its end; Ctrl+C cancels it.</summary>
+    private static int Command(Func<CancellationToken, Task<int>> run)
+    {
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, pressed) =>
+        {
+            pressed.Cancel = true;
+            stop.Cancel();
+        };
+        return run(stop.Token).GetAwaiter().GetResult();
     }
 
     /// <summary>

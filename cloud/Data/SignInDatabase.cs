@@ -22,6 +22,14 @@ public sealed class SignInDatabase(MainDatabase database)
     /// owner's invitation and the team's audit row for it, in one transaction: all of them or none.
     /// Its ids are made here. The sign-in service's login may make a team; that it is never done
     /// by a request is kept by its callers: the command alone calls this.
+    /// <para>
+    /// <paramref name="beforeCommit"/> runs once every row is written and before the transaction
+    /// commits, given the ids made (the command mails the owner's invitation there, #434 slice 5):
+    /// whatever it throws rolls everything back and is thrown on, so that no team is left whose
+    /// invitation was not sent. It is given no part of the transaction. The one failure it cannot
+    /// undo is the commit's own, after it has run: the command reports that, since the database
+    /// keeps only the hash of the invitation's token and no link can be sent again.
+    /// </para>
     /// </summary>
     /// <remarks>
     /// The address must be free: no team has a pending invitation to it that has not expired, and
@@ -33,9 +41,11 @@ public sealed class SignInDatabase(MainDatabase database)
     /// invitation's address unique, and only the key on an account's address refuses a second
     /// account, when the second invitation is accepted.
     /// </remarks>
+    /// <param name="team">The team, its owner and the invitation's token's hash.</param>
+    /// <param name="beforeCommit">What is done with the team made before it is committed; not run when the address is not free.</param>
     /// <returns>The team made, or why it was not: nothing is written then.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
-    public Task<TeamMaking> MakeTeamAsync(NewTeam team, CancellationToken cancel) =>
+    /// <exception cref="DatabaseException">The database refused or could not be reached, before or at the commit.</exception>
+    public Task<TeamMaking> MakeTeamAsync(NewTeam team, Func<TeamMaking.Made, Task> beforeCommit, CancellationToken cancel) =>
         database.InTransactionAsync<TeamMaking>(
             Role,
             async transaction =>
@@ -70,6 +80,7 @@ public sealed class SignInDatabase(MainDatabase database)
                         $"owner's person {made.Person}, invited by invitation {made.Invitation}"
                     )
                 );
+                await beforeCommit(made);
                 return made;
             },
             cancel

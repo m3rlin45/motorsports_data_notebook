@@ -14,21 +14,36 @@ namespace InfernoCloud.Service;
 /// The relying-party ID credentials are enrolled under: the sign-in host's name. It is not to
 /// change once a credential has been enrolled under it.
 /// </param>
-public sealed record Deployment(string WebOrigin, string SignInOrigin, string RelyingPartyId)
+/// <param name="SenderAddress">
+/// The address mail is sent from (#434, slice 5): <c>noreply</c> at the host of the environment's
+/// web app (<paramref name="WebOrigin"/>), which is the environment's sending domain: staging's
+/// <c>staging.inferno.racing</c>, production's the apex <c>inferno.racing</c>, of which staging's is
+/// a subdomain. Each is spelled once, here. The environment's mail key is tied at Resend to its own
+/// sending domain, which is what keeps staging from sending as production (proved by prove-mail's
+/// step (c)). No message has a <c>Reply-To</c>.
+/// </param>
+/// <param name="SenderName">The name mail is sent under, printable ASCII.</param>
+public sealed record Deployment(string WebOrigin, string SignInOrigin, string RelyingPartyId, string SenderAddress, string SenderName)
 {
     /// <summary>The variable that names the environment.</summary>
     public const string Variable = "INFERNO_ENVIRONMENT";
 
     /// <summary>Staging (infra/envs/staging/main.tf).</summary>
     public static Deployment Staging { get; } =
-        new("https://staging.inferno.racing", "https://auth.staging.inferno.racing", "auth.staging.inferno.racing");
+        new(
+            "https://staging.inferno.racing",
+            "https://auth.staging.inferno.racing",
+            "auth.staging.inferno.racing",
+            "noreply@staging.inferno.racing",
+            "Inferno Racing (staging)"
+        );
 
     /// <summary>
     /// Production (infra/envs/production/main.tf): the site is the apex, www redirecting to it; the
     /// sign-in host is the name main.tf says the switch is to be turned on with, not yet declared.
     /// </summary>
     public static Deployment Production { get; } =
-        new("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing");
+        new("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing", "noreply@inferno.racing", "Inferno Racing");
 
 #if DEBUG
     /// <summary>
@@ -37,10 +52,13 @@ public sealed record Deployment(string WebOrigin, string SignInOrigin, string Re
     /// database. Told it, each service listens on the loopback alone, serves its site's pages
     /// itself and reaches a database by host and port with no password
     /// (<c>DatabaseSettings.FromLocal</c>), and make-team prints its link (TEMPORARY, until mail).
+    /// Mail is not sent from a desk, which has no key: it is printed (<c>DeskMail</c>), from a
+    /// sender on a domain reserved for examples, which no mail can be sent from.
     /// It is compiled into a Debug build only: the image is published in Release, where the name is
     /// unknown and stops a program at start, and none of what hangs from it exists.
     /// </summary>
-    public static Deployment Local { get; } = new("http://localhost:8080", "http://localhost:8081", "localhost");
+    public static Deployment Local { get; } =
+        new("http://localhost:8080", "http://localhost:8081", "localhost", "noreply@desk.example", "Inferno Racing (desk)");
 #endif
 
     /// <summary>The names this build knows, as a refusal lists them.</summary>
