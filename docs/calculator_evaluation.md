@@ -25,7 +25,7 @@ pressure model (roughly an hour on eight cores); the fits are kept in
 `workspace/lapsim/cache/pressure_folds/`, keyed by the sessions left out,
 the dataset's files and the bytes of the fit's source, so later runs take
 minutes unless the fit or the data changed. Each command also runs alone
-(`just tire-lapsim <command>`, under `ulimit -v 10000000`).
+(`just tire-lapsim <command>`).
 
 The lap simulation's own inputs (the lap index, the cars' sample tables,
 the tracks from other cars' laps) are built on first use and kept in
