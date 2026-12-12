@@ -320,7 +320,7 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
             }
 
             var clock = new ManualClock(DateTimeOffset.UtcNow);
-            var floor = clock.GetUtcNow() + SignIn.Recovery.Floor;
+            var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
             await using var site = new SignInSite(
                 cluster,
                 mail: mail,
@@ -344,9 +344,9 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
                 await Until(() => clock.Waits(floor) || (mail is SilentMail silent && silent.Entered.Task.IsCompleted), $"{what}: the ask never came to wait");
             }
 
-            clock.Advance(SignIn.Recovery.Budget);
+            clock.Advance(SignIn.Asks.Budget);
             await Until(() => clock.Waits(floor), $"{what}: the ask never came to wait for the floor");
-            clock.Advance(SignIn.Recovery.Floor - SignIn.Recovery.Budget - TimeSpan.FromTicks(1));
+            clock.Advance(SignIn.Asks.Floor - SignIn.Asks.Budget - TimeSpan.FromTicks(1));
             await Task.Delay(100, Cancel);
             Assert.False(answering.IsCompleted, $"{what}: answered before the floor");
             clock.Advance(TimeSpan.FromTicks(1));
@@ -408,7 +408,7 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
             },
         };
         var clock = new ManualClock(DateTimeOffset.UtcNow);
-        var floor = clock.GetUtcNow() + SignIn.Recovery.Floor;
+        var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
         await using var site = new SignInSite(cluster, mail: mail, clock: clock);
 
         // The ask is let go only after its asker went away: the test's client is answered when the
@@ -465,7 +465,7 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// An instance takes <see cref="SignIn.Recovery.AtOnce"/> asks at once. One more is answered
+    /// An instance takes <see cref="SignIn.Asks.AtOnce"/> asks at once. One more is answered
     /// at once, before its body is read, with the gate's one answer, the same whatever the body
     /// holds (an account's address, an address no account has, not JSON, nothing), and nothing is
     /// written or mailed for it; once one of those in hand is answered, the next is taken.
@@ -480,13 +480,13 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         await using var site = new SignInSite(cluster, mail: mail, clock: clock);
 
         // One ask, and a second later the rest of the most: each waits for its floor.
-        var first = clock.GetUtcNow() + SignIn.Recovery.Floor;
+        var first = clock.GetUtcNow() + SignIn.Asks.Floor;
         var inHand = new List<Task<string>> { AskAsync(site, "nobody@example.com") };
         await Until(() => clock.Waiting(first) == 1, "the first ask never came to wait for its floor");
         clock.Advance(TimeSpan.FromSeconds(1));
-        var rest = clock.GetUtcNow() + SignIn.Recovery.Floor;
-        inHand.AddRange(Enumerable.Range(1, SignIn.Recovery.AtOnce - 1).Select(i => AskAsync(site, $"nobody{i}@example.com")));
-        await Until(() => clock.Waiting(rest) == SignIn.Recovery.AtOnce - 1, "the rest never came to wait for their floor");
+        var rest = clock.GetUtcNow() + SignIn.Asks.Floor;
+        inHand.AddRange(Enumerable.Range(1, SignIn.Asks.AtOnce - 1).Select(i => AskAsync(site, $"nobody{i}@example.com")));
+        await Until(() => clock.Waiting(rest) == SignIn.Asks.AtOnce - 1, "the rest never came to wait for their floor");
 
         // Turned away at once: the time does not move, and an ask taken would wait for it.
         var mark = site.Log.Lines.Count;
@@ -502,7 +502,7 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         Assert.EndsWith("\n\n{\"error\":\"busy\"}", turnedAway[0], StringComparison.Ordinal);
         Assert.All(turnedAway, answer => Assert.Equal(turnedAway[0], answer));
         Assert.Equal(
-            Enumerable.Repeat($"Warning: An ask for a recovery was turned away unread: this instance has {SignIn.Recovery.AtOnce} in hand.", bodies.Length),
+            Enumerable.Repeat($"Warning: An ask for a recovery was turned away unread: this instance has {SignIn.Asks.AtOnce} in hand.", bodies.Length),
             site.Log.Since(mark)
         );
         Assert.Equal((0L, 0), (await Look<long>("select count(*) from account.recovery"), mail.Sent.Count));
@@ -511,12 +511,12 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         // The first answered, the next is taken in its place, and one more is still turned away.
         clock.Advance(first - clock.GetUtcNow());
         Assert.StartsWith("200\n", await inHand[0].WaitAsync(TimeSpan.FromSeconds(30), Cancel), StringComparison.Ordinal);
-        var next = clock.GetUtcNow() + SignIn.Recovery.Floor;
+        var next = clock.GetUtcNow() + SignIn.Asks.Floor;
         var taken = AskAsync(site, World.OwnerAddress("alpha"));
         await Until(() => clock.Waiting(next) == 1, "the next ask was not taken");
         Assert.Equal(turnedAway[0], await AskWithAsync(site, AskBody("nobody@example.com"), Cancel).WaitAsync(TimeSpan.FromSeconds(30), Cancel));
 
-        clock.Advance(SignIn.Recovery.Floor);
+        clock.Advance(SignIn.Asks.Floor);
         foreach (var ask in inHand.Skip(1).Append(taken))
         {
             Assert.StartsWith("200\n", await ask.WaitAsync(TimeSpan.FromSeconds(30), Cancel), StringComparison.Ordinal);
@@ -536,6 +536,6 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         var asked = await site.PostAsync(SignInApi.AskRecoveryPath, AskBody("nobody@example.com"));
 
         Assert.Equal((HttpStatusCode.OK, "{}"), (asked.Status, asked.Body));
-        Assert.True(watch.Elapsed >= SignIn.Recovery.Floor - TimeSpan.FromMilliseconds(20), $"answered after {watch.Elapsed}");
+        Assert.True(watch.Elapsed >= SignIn.Asks.Floor - TimeSpan.FromMilliseconds(20), $"answered after {watch.Elapsed}");
     }
 }

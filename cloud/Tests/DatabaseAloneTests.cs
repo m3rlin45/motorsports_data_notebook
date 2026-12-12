@@ -212,6 +212,7 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
     [InlineData("select count(*) from account.auth_code")]
     [InlineData("select count(*) from account.user_security_event")]
     [InlineData("select count(*) from account.recovery")]
+    [InlineData("select count(*) from account.address_change")]
     // An invitation it reads without its token's hash, and writes none (#434 B4).
     [InlineData("select token_hash from team.invitation")]
     [InlineData("select * from team.invitation")]

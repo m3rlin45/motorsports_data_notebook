@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex">
+    <title>Confirm your new address: Inferno Racing</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/common.js" defer></script>
+    <script src="/address.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing</h1>
+      <p id="opening">Getting sign-in ready…</p>
+      <noscript><p class="problem">This page needs JavaScript to confirm with a passkey.</p></noscript>
+
+      <section id="confirming" hidden>
+        <p>
+          This link makes the address it was mailed to your Inferno Racing account's address. To
+          confirm, sign in with the account's passkey: your phone or computer will ask for your
+          fingerprint, your face or its screen lock. The account's old address is then told.
+        </p>
+        <button id="confirm" type="button">Confirm with a passkey</button>
+      </section>
+
+      <p id="going" hidden>Changing the address…</p>
+
+      <section id="changed" hidden>
+        <p>Done: the account has this address now. Sign in as before.</p>
+        <a id="account" class="action" href="/account">See your account</a>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <a id="ask-again" class="action" href="/account" hidden>Ask for a new link</a>
+      <button id="retry" type="button" hidden>Try again</button>
+    </main>
+  </body>
+</html>

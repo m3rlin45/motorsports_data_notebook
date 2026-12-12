@@ -278,6 +278,16 @@ internal static class SignInSql
     );
 
     /// <summary>
+    /// An account's row, held whole until the transaction ends: what a confirmation of a change of
+    /// address takes before anything else, since it changes the address, which has a unique key.
+    /// It keeps off every step of the account, and a row written that points at the account as
+    /// well, from the start, so that the one lock is taken once and never raised.
+    /// </summary>
+    internal static readonly Statement<AccountId, AccountRow> HoldAccountWhole = Statement<AccountId, AccountRow>.Of(
+        "select id from account.user_account where id = @Id for update"
+    );
+
+    /// <summary>
     /// An account's row, shared with the other steps of signing in and held against a recovery
     /// until the transaction ends: what a step that turns a pass or a code into the next thing
     /// takes before it reads the pass or the code again.
@@ -408,6 +418,97 @@ internal static class SignInSql
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
         values (@team, @Id, @User, 'user', 'account recovered', @Membership, 'membership', 'by email')
         """
+    );
+
+    // --- The account's page, and a change of its address (#434, slice 5) ------------------------
+
+    /// <summary>The account's address.</summary>
+    internal static readonly Statement<AccountId, AddressRow> AddressOfAccount = Statement<AccountId, AddressRow>.Of(
+        "select email from account.user_account where id = @Id"
+    );
+
+    /// <summary>The account's latest security events, newest first, at most as many as asked for.</summary>
+    internal static readonly Statement<EventsOf, EventRow> EventsOfAccount = Statement<EventsOf, EventRow>.Of(
+        "select kind, at, detail from account.user_security_event where user_id = @User order by at desc, id desc limit @Most"
+    );
+
+    /// <summary>How many changes of address the account asked for after a time.</summary>
+    internal static readonly Statement<AddressChangesOf, Counted> AddressChangesOfAccount = Statement<AddressChangesOf, Counted>.Of(
+        "select count(*) as count from account.address_change where user_id = @User and created_at > @Since"
+    );
+
+    /// <summary>How many changes of address every account asked for from a time on.</summary>
+    internal static readonly Statement<Since, Counted> AddressChanges = Statement<Since, Counted>.Of(
+        "select count(*) as count from account.address_change where created_at >= @From"
+    );
+
+    /// <summary>
+    /// The account's changes of address neither used nor ended, ended: when a later one is asked
+    /// for, when one is made, and when the account is recovered.
+    /// </summary>
+    internal static readonly Statement<AccountId, None> EndAddressChanges = Statement<AccountId, None>.Of(
+        "update account.address_change set ended_at = now() where user_id = @Id and used_at is null and ended_at is null"
+    );
+
+    /// <summary>A change of address asked for, whose link is mailed to the new address.</summary>
+    internal static readonly Statement<NewAddressChange, None> MakeAddressChange = Statement<NewAddressChange, None>.Of(
+        """
+        insert into account.address_change (id, user_id, new_email, token_hash, expires_at)
+        values (@Id, @User, @NewEmail, @TokenHash, @ExpiresAt)
+        """
+    );
+
+    /// <summary>
+    /// A change of address asked for an address that cannot be had: ended as it is made, with no
+    /// address, and its link mailed to nobody. It counts as an ask, as one that can be had does.
+    /// </summary>
+    internal static readonly Statement<NewEndedAddressChange, None> MakeEndedAddressChange = Statement<NewEndedAddressChange, None>.Of(
+        """
+        insert into account.address_change (id, user_id, token_hash, expires_at, ended_at)
+        values (@Id, @User, @TokenHash, @ExpiresAt, now())
+        """
+    );
+
+    /// <summary>
+    /// The change of address a link names, if it can be made now (neither used nor ended, and
+    /// unexpired), with its account and the address asked for; read without holding anything.
+    /// </summary>
+    internal static readonly Statement<AddressChangeAt, UsableAddressChange> AddressChangeToUse = Statement<
+        AddressChangeAt,
+        UsableAddressChange
+    >.Of(
+        """
+        select id, user_id, new_email
+        from account.address_change
+        where token_hash = @TokenHash and used_at is null and ended_at is null and expires_at > now()
+        """
+    );
+
+    /// <summary>The account's address, changed, and verified by the link that was mailed to it.</summary>
+    internal static readonly Statement<NewAddress, None> ChangeAddress = Statement<NewAddress, None>.Of(
+        "update account.user_account set email = @Email, email_verified_at = now() where id = @Id"
+    );
+
+    /// <summary>
+    /// A change of address, used: the one update that finds it of the account, neither used nor
+    /// ended, and unexpired. It answers the change.
+    /// </summary>
+    internal static readonly Statement<AddressChangeOf, RowId> UseAddressChange = Statement<AddressChangeOf, RowId>.Of(
+        """
+        update account.address_change set used_at = now()
+        where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
+        returning id
+        """
+    );
+
+    /// <summary>One change of address, ended unused: one whose address another account took first.</summary>
+    internal static readonly Statement<RowId, None> EndAddressChange = Statement<RowId, None>.Of(
+        "update account.address_change set ended_at = now() where id = @Id and used_at is null and ended_at is null"
+    );
+
+    /// <summary>The account's security event for its address changed. It holds neither address.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordAddressChange = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'address changed', @Detail)"
     );
 
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
@@ -590,3 +691,34 @@ internal sealed record RecoveryOf(Guid Id, Guid User);
 
 /// <summary>A team's audit row for a member's account recovered.</summary>
 internal sealed record RecoveryAudit(Guid Team, Guid Id, Guid User, Guid Membership);
+
+/// <summary>An account's address.</summary>
+internal sealed record AddressRow(string Email);
+
+/// <summary>An account's security events, at most as many as asked for.</summary>
+internal sealed record EventsOf(Guid User, int Most);
+
+/// <summary>A security event as the account's page shows it.</summary>
+/// <param name="At">When it happened (UTC).</param>
+internal sealed record EventRow(string Kind, DateTime At, string? Detail);
+
+/// <summary>An account's changes of address asked for after a time.</summary>
+internal sealed record AddressChangesOf(Guid User, DateTimeOffset Since);
+
+/// <summary>A change of address to make: the address asked for, the SHA-256 of its link's token, and when it ends.</summary>
+internal sealed record NewAddressChange(Guid Id, Guid User, string NewEmail, byte[] TokenHash, DateTimeOffset ExpiresAt);
+
+/// <summary>A change of address to make ended, with no address: the SHA-256 of a token nobody is given, and when it would end.</summary>
+internal sealed record NewEndedAddressChange(Guid Id, Guid User, byte[] TokenHash, DateTimeOffset ExpiresAt);
+
+/// <summary>A change of address of an account.</summary>
+internal sealed record AddressChangeOf(Guid Id, Guid User);
+
+/// <summary>A change of address, by its link's token's hash.</summary>
+internal sealed record AddressChangeAt(byte[] TokenHash);
+
+/// <summary>A change of address that can be made, its account, and the address asked for.</summary>
+internal sealed record UsableAddressChange(Guid Id, Guid UserId, string NewEmail);
+
+/// <summary>An account's new address.</summary>
+internal sealed record NewAddress(Guid Id, string Email);

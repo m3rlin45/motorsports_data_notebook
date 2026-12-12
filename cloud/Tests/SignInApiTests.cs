@@ -91,6 +91,9 @@ public sealed class SignInApiTests(TestCluster cluster)
         Assert.Equal(["/health", "/version"], Told(null, database));
         Assert.Equal(
             [
+                SignInApi.AskAddressPath,
+                SignInApi.ConfirmAddressPath,
+                SignInApi.ReadAccountPath,
                 SignInApi.AcceptPath,
                 SignInApi.OpenPath,
                 SignInApi.AskRecoveryPath,
@@ -123,6 +126,9 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.AskRecoveryPath,
         SignInApi.OpenRecoveryPath,
         SignInApi.FinishRecoveryPath,
+        SignInApi.ReadAccountPath,
+        SignInApi.AskAddressPath,
+        SignInApi.ConfirmAddressPath,
     ];
 
     public static readonly TheoryData<string, string?> NotTheSignInHost = new()
@@ -641,7 +647,10 @@ public sealed class SignInPagesTests
     public void NoPageLoadsFromElsewhereOrHoldsItsOwnScriptOrStyle()
     {
         var pages = Directory.GetFiles(Pages, "*.html");
-        Assert.Equal(["index.html", "invitation.html", "recover.html", "recovery.html"], pages.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["account.html", "address.html", "index.html", "invitation.html", "recover.html", "recovery.html"],
+            pages.Select(Path.GetFileName).Order(StringComparer.Ordinal)
+        );
         var titles = pages.Select(page => Regex.Match(File.ReadAllText(page), "<title>[^<]*</title>").Value).ToList();
         Assert.DoesNotContain("", titles);
         Assert.Equal(titles.Count, titles.Distinct(StringComparer.Ordinal).Count());
@@ -678,6 +687,21 @@ public sealed class SignInPagesTests
     }
 
     /// <summary>
+    /// The account's page says what the service holds a change's link to
+    /// (<see cref="SignIn.AddressChange"/>): how long it works and how many an account may ask for
+    /// in a day. The text is written there by hand, so a change to either number fails here until
+    /// the page says it too.
+    /// </summary>
+    [Fact]
+    public void TheAccountPageSaysTheServicesNumbers()
+    {
+        var page = Regex.Replace(File.ReadAllText(Path.Combine(Pages, "account.html")), @"\s+", " ");
+        Assert.Contains($"It works once, within {SignIn.AddressChange.Lifetime.TotalMinutes} minutes.", page, StringComparison.Ordinal);
+        Assert.Contains($"(at most {SignIn.AddressChange.PerAccount} links a day)", page, StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromDays(1), SignIn.AddressChange.Window);
+    }
+
+    /// <summary>
     /// A team's words go into a page as text, never as markup, and no script keeps anything in the
     /// browser's storage or sends a credential.
     /// </summary>
@@ -685,7 +709,10 @@ public sealed class SignInPagesTests
     public void TheScriptsPutTextInAsTextAndKeepNothing()
     {
         var scripts = Directory.GetFiles(Pages, "*.js");
-        Assert.Equal(["common.js", "invitation.js", "recover.js", "recovery.js", "sign-in.js"], scripts.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["account.js", "address.js", "common.js", "invitation.js", "recover.js", "recovery.js", "sign-in.js"],
+            scripts.Select(Path.GetFileName).Order(StringComparer.Ordinal)
+        );
         foreach (var file in scripts)
         {
             var script = File.ReadAllText(file);
@@ -719,6 +746,10 @@ public sealed class SignInPagesTests
     [InlineData("/recover.js", "recover.js", "text/javascript")]
     [InlineData("/recovery", "recovery.html", "text/html")]
     [InlineData("/recovery.js", "recovery.js", "text/javascript")]
+    [InlineData("/account", "account.html", "text/html")]
+    [InlineData("/account.js", "account.js", "text/javascript")]
+    [InlineData("/address", "address.html", "text/html")]
+    [InlineData("/address.js", "address.js", "text/javascript")]
     [InlineData("/common.js", "common.js", "text/javascript")]
     [InlineData("/sign-in.js", "sign-in.js", "text/javascript")]
     [InlineData("/style.css", "style.css", "text/css")]

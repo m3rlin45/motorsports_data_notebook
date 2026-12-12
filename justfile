@@ -239,7 +239,7 @@ cloud-format:
 
 # The sign-in host's scripts, outside a browser (node --test; build-cloud.yml runs the same).
 cloud-pages-test:
-    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/recovery.test.mjs
+    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs
 
 # The reference check on the programs as published (cloud/Check; #443 K10.4): only the data layer
 # refers to the database's driver. The image's own build runs the same check (cloud/Dockerfile).

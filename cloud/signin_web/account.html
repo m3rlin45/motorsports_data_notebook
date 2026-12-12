@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex">
+    <title>Your account: Inferno Racing</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/common.js" defer></script>
+    <script src="/account.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing</h1>
+      <p id="opening">Getting sign-in ready…</p>
+      <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
+
+      <section id="ready" hidden>
+        <p>
+          Sign in with your passkey to see your account: its email address, and what has happened
+          to it. Your phone or computer will ask for your fingerprint, your face or its screen
+          lock.
+        </p>
+        <button id="sign-in" type="button">Sign in with a passkey</button>
+      </section>
+
+      <p id="reading" hidden>Opening your account…</p>
+
+      <section id="account" class="account" hidden>
+        <dl>
+          <dt>Email</dt>
+          <dd id="address"></dd>
+        </dl>
+
+        <section id="asking" class="asking">
+          <p>
+            To change it, give the new address. A link is mailed to it, and the address changes
+            only when the link is opened and this account's passkey confirms it. The old address is
+            then told.
+          </p>
+          <label for="new-address">New email</label>
+          <input id="new-address" type="email" autocomplete="email" maxlength="254" required>
+          <button id="ask" type="button">Mail a link to the new address</button>
+        </section>
+
+        <p id="sending" hidden>Sending…</p>
+
+        <p id="asked" hidden>
+          If the address can be given to this account, a link is on its way to it. It works once,
+          within 30 minutes. If nothing arrives in a few minutes, look in spam, then ask again (at
+          most 3 links a day).
+        </p>
+
+        <h2>What has happened to your account</h2>
+        <p id="no-events" hidden>Nothing yet.</p>
+        <ol id="events" class="events"></ol>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Try again</button>
+    </main>
+  </body>
+</html>

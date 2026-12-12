@@ -8,7 +8,8 @@ namespace InfernoCloud.SignIn;
 
 /// <summary>
 /// The sign-in service's JSON API (#434 B2): what the sign-in host's static pages call (enrolling
-/// by invitation; signing in, picking a team and the web app's one-time code; recovery by email),
+/// by invitation; signing in, picking a team and the web app's one-time code; recovery by email;
+/// the account's page and a change of its address),
 /// and what the web app's server calls (the code redeemed for a sign-in's token; a sign-in
 /// ended). Mapped only where the service was told both its environment and its database; told
 /// neither (production, until its switch is on) the service's routes are the pipeline's two.
@@ -63,6 +64,15 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string FinishRecoveryRoute = "/recovery/finish";
 
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string ReadAccountRoute = "/account/read";
+
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string AskAddressRoute = "/account/address/ask";
+
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string ConfirmAddressRoute = "/account/address/confirm";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -93,6 +103,18 @@ public static class SignInApi
     /// <inheritdoc cref="OpenPath"/>
     public const string FinishRecoveryPath = ApiRoutes.PagesPrefix + FinishRecoveryRoute;
 
+    /// <inheritdoc cref="OpenPath"/>
+    public const string ReadAccountPath = ApiRoutes.PagesPrefix + ReadAccountRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string AskAddressPath = ApiRoutes.PagesPrefix + AskAddressRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string ConfirmAddressPath = ApiRoutes.PagesPrefix + ConfirmAddressRoute;
+
+    /// <summary>How many of an account's security events its page shows, the newest.</summary>
+    public const int EventsShown = 50;
+
     /// <summary>
     /// The web app's page a sign-in returns to, on <see cref="Deployment.WebOrigin"/>, with the code
     /// and the web app's own state in its fragment: compiled in, never taken from a request.
@@ -111,14 +133,14 @@ public static class SignInApi
     /// <param name="app">The service's application.</param>
     /// <param name="deployment">The environment it was told it runs in.</param>
     /// <param name="database">Its database.</param>
-    /// <param name="mail">What sends a recovery's link.</param>
+    /// <param name="mail">What sends a recovery's link, and a change of address's link and notice.</param>
     internal static void MapSignInApi(this WebApplication app, Deployment deployment, MainDatabase database, IMailSender mail)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("InfernoCloud.SignIn.Api");
         var clock = app.Services.GetService<TimeProvider>() ?? TimeProvider.System;
         var passkeys = new Passkeys(deployment, logger);
         var signIn = new SignInDatabase(database);
-        var asks = new InHand(Recovery.AtOnce);
+        var asks = new InHand(Asks.AtOnce);
 
         // The pages' writes come from the sign-in host's own origin.
         app.UseApiChecks(deployment.SignInOrigin);
@@ -359,27 +381,13 @@ public static class SignInApi
 
         // Recovery by email (#434, "The email address, and recovery"; slice 5): the address
         // asked for, which answers the same, in the same time, whether or not an account has it.
-        // An instance takes at most Recovery.AtOnce asks at once, decided before the body is
-        // read, so that the gate's answer says nothing of any address.
+        // An instance takes at most Asks.AtOnce asks at once, of a recovery and of a change of
+        // address together, decided before the body is read, so that the gate's answer says
+        // nothing of any address.
         api.MapPost(
             AskRecoveryRoute,
-            async (HttpContext http, CancellationToken cancel) =>
-            {
-                if (!asks.TryTake())
-                {
-                    logger.LogWarning("An ask for a recovery was turned away unread: this instance has {AtOnce} in hand.", Recovery.AtOnce);
-                    return Busy;
-                }
-
-                try
-                {
-                    return await AskRecoveryAsync(http, signIn, mail, deployment, clock, logger, cancel);
-                }
-                finally
-                {
-                    asks.Give();
-                }
-            }
+            (HttpContext http, CancellationToken cancel) =>
+                InHandAsync(asks, AskKind.Recovery, logger, () => AskRecoveryAsync(http, signIn, mail, deployment, clock, logger, cancel))
         );
 
         // The recovery's page, opened from its link: a registration ceremony bound to it.
@@ -475,6 +483,142 @@ public static class SignInApi
             }
         );
 
+        // The account's page (#434 B2, slice 5): signed in with a passkey, its pass shows the
+        // account's address and its latest security events. No team is picked or named.
+        api.MapPost(
+            ReadAccountRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AccountRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "account read", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "account read", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var page = await signIn.ReadAccountAsync(pass, EventsShown, cancel);
+                    return Answered(
+                        page,
+                        "account read",
+                        logger,
+                        read =>
+                            Results.Json(
+                                new AccountAnswer(read.Address, [.. read.Events.Select(each => new AccountEventAnswer(each.Kind, each.At, each.Detail))]),
+                                SignInJson.Strict.AccountAnswer
+                            )
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // A change of the account's address asked for (#434, "The email address, and recovery";
+        // slice 5): with a live account pass, the same answer at the same time whatever the
+        // address and whatever came of the ask; taken in hand with the asks for a recovery.
+        api.MapPost(
+            AskAddressRoute,
+            (HttpContext http, CancellationToken cancel) =>
+                InHandAsync(asks, AskKind.AddressChange, logger, () => AskAddressChangeAsync(http, signIn, mail, deployment, clock, logger, cancel))
+        );
+
+        // The change's link, opened and confirmed with the account's passkey (the page signs in
+        // first, for the pass): the address is changed and the old address is told, both or
+        // neither.
+        api.MapPost(
+            ConfirmAddressRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.ConfirmAddressRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "address confirm", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "address confirm", "the pass is not 32 bytes in base64url");
+                }
+
+                if (Secret.HashOf(request.Token) is not { } link)
+                {
+                    return RefusedFor(logger, "address confirm", "the token is not 32 bytes in base64url");
+                }
+
+                // Set where the notice's own budget gave its send up, not the asker.
+                var noticeCut = false;
+                try
+                {
+                    var confirmed = await signIn.ConfirmAddressAsync(
+                        pass,
+                        link,
+                        async changed =>
+                        {
+                            // The notice is sent before the change commits: a notice that cannot
+                            // be sent, or not within its budget, leaves the address as it was.
+                            var notice = AddressChangeMail.Notice(deployment, changed.OldAddress, clock.GetUtcNow());
+                            var sent = clock.GetTimestamp();
+                            using var budget = new CancellationTokenSource(AddressChange.NoticeBudget, clock);
+                            using var sending = CancellationTokenSource.CreateLinkedTokenSource(cancel, budget.Token);
+                            string? id;
+                            try
+                            {
+                                id = await mail.SendAsync(notice, sending.Token);
+                            }
+                            catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancel.IsCancellationRequested)
+                            {
+                                noticeCut = true;
+                                throw;
+                            }
+
+                            logger.LogInformation(
+                                "The notice of change of address {Change} was mailed to account {Account}'s old address in {Milliseconds} ms (the mail service's id of the message: {Id}).",
+                                changed.Change,
+                                changed.Account,
+                                (long)clock.GetElapsedTime(sent).TotalMilliseconds,
+                                id ?? "none"
+                            );
+                        },
+                        cancel
+                    );
+                    if (confirmed is SignInStep<AddressChanged>.Done { Made: var made })
+                    {
+                        logger.LogInformation("Change of address {Change} of account {Account} was made.", made.Change, made.Account);
+                    }
+
+                    return Answered(
+                        confirmed,
+                        "address confirm",
+                        logger,
+                        _ => Results.Json(new AddressChangedAnswer(true), SignInJson.Strict.AddressChangedAnswer)
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+                catch (MailFailed failed)
+                {
+                    logger.LogError("The notice of a change of address could not be said to be sent, so the change was rolled back: {Failure}", failed.Message);
+                    return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
+                }
+                catch (OperationCanceledException) when (noticeCut)
+                {
+                    logger.LogError(
+                        "The notice of a change of address was given up at {Milliseconds} ms, the most its send may take, so the change was rolled back, and the message given up may still arrive.",
+                        (long)AddressChange.NoticeBudget.TotalMilliseconds
+                    );
+                    return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
+                }
+            }
+        );
+
         // The web app's server redeems the code with the PKCE verifier: a sign-in, and its token once.
         server.MapPost(
             ApiRoutes.TokenRoute,
@@ -545,51 +689,113 @@ public static class SignInApi
     /// <summary>The reason logged for a body that is not the route's JSON.</summary>
     private const string NotTheRoutes = "the body is not the route's JSON";
 
+    /// <summary>What an ask answered at the floor is called in the log, and what its work writes.</summary>
+    /// <param name="Of">The ask's kind, as in "an ask for …".</param>
+    /// <param name="Thing">What its work writes, as in "… is made".</param>
+    /// <param name="Written">What is done to it.</param>
+    private sealed record AskKind(string Of, string Thing, string Written)
+    {
+        /// <summary>An ask for a recovery's link.</summary>
+        public static AskKind Recovery { get; } = new("a recovery", "the recovery", "made");
+
+        /// <summary>An ask for a change of address.</summary>
+        public static AskKind AddressChange { get; } = new("a change of address", "the change", "written");
+    }
+
     /// <summary>
-    /// An ask for a recovery's link (#434, slice 5), taken in hand: the address read, the work
-    /// done (<see cref="DoAskAsync"/>), and the answer given at <see cref="Recovery.Floor"/> after
-    /// the address was read. Whatever came of the work is the service's log's alone, and what the
-    /// page is answered is the same: so nothing of it reaches the page, by what is answered or by
-    /// when.
+    /// An ask taken in hand by the instance's one gate (<see cref="Asks.AtOnce"/>, of both kinds
+    /// together) before its body is read, and given back when it is answered; or, with the gate
+    /// full, turned away unread with the one answer that says the service is busy.
+    /// </summary>
+    private static async Task<IResult> InHandAsync(InHand asks, AskKind kind, ILogger logger, Func<Task<IResult>> ask)
+    {
+        if (!asks.TryTake())
+        {
+            logger.LogWarning("An ask for {Of} was turned away unread: this instance has {AtOnce} in hand.", kind.Of, Asks.AtOnce);
+            return Busy;
+        }
+
+        try
+        {
+            return await ask();
+        }
+        finally
+        {
+            asks.Give();
+        }
+    }
+
+    /// <summary>
+    /// An ask whose answer must say nothing (#434, slice 5), from the moment it was read: its work
+    /// done on a budget of its own, and the answer given at <see cref="Asks.Floor"/> after
+    /// <paramref name="read"/>. Whatever came of the work is the service's log's alone, and what
+    /// the page is answered is the same: so nothing of it reaches the page, by what is answered or
+    /// by when.
     /// </summary>
     /// <remarks>
-    /// The work is carried to its end whether or not the asker is still there: a recovery made is
+    /// <para>
+    /// Everything the work does is cut at <see cref="Asks.Budget"/> after <paramref name="read"/>,
+    /// and by nothing else: the transaction is rolled back (or, cut as it commits, may have
+    /// committed), or the send is given up. Nothing runs past the answer: the service has no CPU
+    /// once its request is answered.
+    /// </para>
+    /// <para>
+    /// The work is carried to its end whether or not the asker is still there: what it writes is
     /// mailed, or neither is done, and the request's abort cuts neither (the budget bounds both).
     /// An ask whose asker went away is logged as one, with where it was then, and is answered with
     /// nothing; the wait for the floor stops there.
+    /// </para>
     /// </remarks>
-    /// <param name="cancel">The request's own cancellation: it stops the reading of the body and the wait for the floor, never the work.</param>
-    private static async Task<IResult> AskRecoveryAsync(
-        HttpContext http,
-        SignInDatabase signIn,
-        IMailSender mail,
-        Deployment deployment,
+    /// <param name="work">The ask's work, given where it is (to move on as its link is sent) and the budget's token, which alone may cut it.</param>
+    /// <param name="cancel">The request's own cancellation: it stops the wait for the floor, never the work.</param>
+    private static async Task<IResult> AnswerAtFloorAsync(
+        AskKind kind,
+        DateTimeOffset read,
         TimeProvider clock,
         ILogger logger,
+        Func<AskProgress, CancellationToken, Task> work,
         CancellationToken cancel
     )
     {
-        if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AskRecoveryRequest, cancel) is not { } request)
-        {
-            return RefusedFor(logger, "recovery ask", NotTheRoutes);
-        }
-
-        // No account can have an address that is not a plain one: refusing it at once says nothing
-        // of any account.
-        if (MailAddresses.AsKept(request.Address) is not { } address)
-        {
-            return RefusedFor(logger, "recovery ask", "the address is not a plain one");
-        }
-
-        var read = clock.GetUtcNow();
         var progress = new AskProgress(cancel);
-        await DoAskAsync(signIn, mail, deployment, address, read, clock, logger, progress);
+        var cut = read + Asks.Budget - clock.GetUtcNow();
+        using (var budget = new CancellationTokenSource(cut > TimeSpan.Zero ? cut : TimeSpan.Zero, clock))
+        {
+            try
+            {
+                await work(progress, budget.Token);
+            }
+            catch (OperationCanceledException) when (budget.IsCancellationRequested)
+            {
+                if (progress.Step == AskStep.Send)
+                {
+                    logger.LogError(
+                        "An ask for {Of} was cut at {Milliseconds} ms, the most it may take, while its link was being sent: {Thing} is {Written}, and the message given up may still arrive.",
+                        kind.Of,
+                        (long)Asks.Budget.TotalMilliseconds,
+                        kind.Thing,
+                        kind.Written
+                    );
+                }
+                else
+                {
+                    logger.LogError(
+                        "An ask for {Of} was cut at {Milliseconds} ms, the most it may take, before the database answered: nothing is mailed, and {Thing} may have been {Written} (a cut as it commits can come after the commit).",
+                        kind.Of,
+                        (long)Asks.Budget.TotalMilliseconds,
+                        kind.Thing,
+                        kind.Written
+                    );
+                }
+            }
+        }
+
         progress.MoveTo(AskStep.Floor);
 
         // A delay counts whole milliseconds and drops any part of one, so what is left is rounded
         // up: the answer is never given before the floor. An asker who went away ends the wait,
         // and with it the request.
-        var left = read + Recovery.Floor - clock.GetUtcNow();
+        var left = read + Asks.Floor - clock.GetUtcNow();
         if (left > TimeSpan.Zero && !cancel.IsCancellationRequested)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)), clock, cancel)
@@ -599,7 +805,8 @@ public static class SignInApi
         if (progress.WentAway() is { } wentAway)
         {
             logger.LogWarning(
-                "The asker of a recovery went away {When}: the ask was carried to its end, as the line before it says.",
+                "The asker of {Of} went away {When}: the ask was carried to its end, as the line before it says.",
+                kind.Of,
                 wentAway switch
                 {
                     AskStep.Work => "before the database answered",
@@ -613,13 +820,13 @@ public static class SignInApi
         return Results.Json(Nothing.Value, ApiJson.Strict.Nothing);
     }
 
-    /// <summary>Where an ask for a recovery is.</summary>
+    /// <summary>Where an ask is.</summary>
     private enum AskStep
     {
         /// <summary>Composing the message, or in the database.</summary>
         Work,
 
-        /// <summary>Sending the link, the recovery made.</summary>
+        /// <summary>Sending the link, what it is for written.</summary>
         Send,
 
         /// <summary>Its work done, waiting for the floor.</summary>
@@ -663,27 +870,60 @@ public static class SignInApi
     }
 
     /// <summary>
+    /// An ask for a recovery's link (#434, slice 5), taken in hand: the address read, and the
+    /// ask answered at the floor (<see cref="AnswerAtFloorAsync"/>) whether or not an account has
+    /// it.
+    /// </summary>
+    /// <param name="cancel">The request's own cancellation: it stops the reading of the body and the wait for the floor, never the work.</param>
+    private static async Task<IResult> AskRecoveryAsync(
+        HttpContext http,
+        SignInDatabase signIn,
+        IMailSender mail,
+        Deployment deployment,
+        TimeProvider clock,
+        ILogger logger,
+        CancellationToken cancel
+    )
+    {
+        if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AskRecoveryRequest, cancel) is not { } request)
+        {
+            return RefusedFor(logger, "recovery ask", NotTheRoutes);
+        }
+
+        // No account can have an address that is not a plain one: refusing it at once says nothing
+        // of any account.
+        if (MailAddresses.AsKept(request.Address) is not { } address)
+        {
+            return RefusedFor(logger, "recovery ask", "the address is not a plain one");
+        }
+
+        var read = clock.GetUtcNow();
+        return await AnswerAtFloorAsync(
+            AskKind.Recovery,
+            read,
+            clock,
+            logger,
+            (progress, budget) => DoRecoveryAskAsync(signIn, mail, deployment, address, read, clock, logger, progress, budget),
+            cancel
+        );
+    }
+
+    /// <summary>
     /// An ask for a recovery's link, done: a recovery of the account the address names, if it may
     /// have one now, and its link mailed to the address, each outcome logged.
     /// </summary>
     /// <remarks>
-    /// <para>
     /// The message is composed before anything is asked of the database, for any address, so that
     /// whatever composing it throws is thrown alike. The recovery is committed before the link is
     /// sent, so that no connection is held while the mail service answers; a send that fails still
-    /// counts against the limits, since a send that was not answered may have arrived.
-    /// </para>
-    /// <para>
-    /// Everything is cut at <see cref="Recovery.Budget"/> after <paramref name="read"/>, and by
-    /// nothing else: the transaction is rolled back (or, cut as it commits, may have committed),
-    /// or the send is given up. Nothing runs past the answer: the service has no CPU once its
-    /// request is answered. A database that fails, a send that fails and work cut at the budget
-    /// are each the same answer, with the failure in the log as an error.
-    /// </para>
+    /// counts against the limits, since a send that was not answered may have arrived. A database
+    /// that fails and a send that fails are each the same answer, with the failure in the log as an
+    /// error.
     /// </remarks>
-    /// <param name="read">When the address was read: what the budget counts from.</param>
+    /// <param name="read">When the address was read: what the counts' windows are taken from.</param>
     /// <param name="progress">Where the ask is, moved on as the link is sent.</param>
-    private static async Task DoAskAsync(
+    /// <param name="budget">The ask's budget, which alone cuts its work.</param>
+    private static async Task DoRecoveryAskAsync(
         SignInDatabase signIn,
         IMailSender mail,
         Deployment deployment,
@@ -691,13 +931,12 @@ public static class SignInApi
         DateTimeOffset read,
         TimeProvider clock,
         ILogger logger,
-        AskProgress progress
+        AskProgress progress,
+        CancellationToken budget
     )
     {
         var token = Secret.New();
         var message = RecoveryMail.Compose(deployment, address, token.Text);
-        var cut = read + Recovery.Budget - clock.GetUtcNow();
-        using var budget = new CancellationTokenSource(cut > TimeSpan.Zero ? cut : TimeSpan.Zero, clock);
         try
         {
             var asking = await signIn.AskRecoveryAsync(
@@ -707,11 +946,11 @@ public static class SignInApi
                     read + Recovery.Lifetime,
                     read - Recovery.Window,
                     Recovery.PerAddress,
-                    Recovery.DayOf(read),
+                    Asks.DayOf(read),
                     Recovery.PerDay,
                     Recovery.PerDayAtMost
                 ),
-                budget.Token
+                budget
             );
             switch (asking)
             {
@@ -745,7 +984,7 @@ public static class SignInApi
                     // send also reads the mail key (ResendMail).
                     progress.MoveTo(AskStep.Send);
                     var sent = clock.GetTimestamp();
-                    var id = await mail.SendAsync(message, budget.Token);
+                    var id = await mail.SendAsync(message, budget);
                     logger.LogInformation(
                         "Recovery {Recovery} was mailed to its account's address in {Milliseconds} ms (the mail service's id of the message: {Id}).",
                         made.Recovery,
@@ -765,22 +1004,155 @@ public static class SignInApi
         {
             logger.LogError("A recovery's link could not be said to be mailed: {Failure}", failed.Message);
         }
-        catch (OperationCanceledException) when (budget.IsCancellationRequested)
+    }
+
+    /// <summary>
+    /// An ask for a change of the account's address (#434, slice 5), taken in hand: the pass and
+    /// the address read; a malformed address, and a pass that is not a live account pass, refused
+    /// at once (which tells the asker of nothing but their own pass); and the ask answered at the
+    /// floor (<see cref="AnswerAtFloorAsync"/>) whatever the address, whether it is free, another
+    /// account's or the account's own, and whatever came of the ask.
+    /// </summary>
+    /// <param name="cancel">The request's own cancellation: it stops the reading of the body, the pass's check and the wait for the floor, never the work.</param>
+    private static async Task<IResult> AskAddressChangeAsync(
+        HttpContext http,
+        SignInDatabase signIn,
+        IMailSender mail,
+        Deployment deployment,
+        TimeProvider clock,
+        ILogger logger,
+        CancellationToken cancel
+    )
+    {
+        if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AskAddressRequest, cancel) is not { } request)
         {
-            if (progress.Step == AskStep.Send)
+            return RefusedFor(logger, "address ask", NotTheRoutes);
+        }
+
+        if (MailAddresses.AsKept(request.Address) is not { } address)
+        {
+            return RefusedFor(logger, "address ask", "the address is not a plain one");
+        }
+
+        if (Secret.HashOf(request.Pass) is not { } pass)
+        {
+            return RefusedFor(logger, "address ask", "the pass is not 32 bytes in base64url");
+        }
+
+        try
+        {
+            if (await signIn.AccountOfPassAsync(pass, cancel) is null)
             {
-                logger.LogError(
-                    "An ask for a recovery was cut at {Milliseconds} ms, the most it may take, while its link was being sent: the recovery is made, and the message given up may still arrive.",
-                    (long)Recovery.Budget.TotalMilliseconds
-                );
+                return RefusedFor(logger, "address ask", "the pass is not an account's pass that is unexpired");
             }
-            else
+        }
+        catch (DatabaseException failed)
+        {
+            return Unavailable(logger, failed);
+        }
+
+        var read = clock.GetUtcNow();
+        return await AnswerAtFloorAsync(
+            AskKind.AddressChange,
+            read,
+            clock,
+            logger,
+            (progress, budget) => DoAddressAskAsync(signIn, mail, deployment, pass, address, read, clock, logger, progress, budget),
+            cancel
+        );
+    }
+
+    /// <summary>
+    /// An ask for a change of address, done: the change written, with the address where it can be
+    /// had and its link mailed to it, or ended where it cannot and nothing mailed; each outcome
+    /// logged, without the address.
+    /// </summary>
+    /// <remarks>
+    /// As a recovery's ask (<see cref="DoRecoveryAskAsync"/>): the message composed first, the
+    /// change committed before the link is sent, a send that fails still counted, a database or a
+    /// send that fails the same answer with the failure in the log.
+    /// </remarks>
+    /// <param name="read">When the ask was read: what the counts' windows are taken from.</param>
+    /// <param name="progress">Where the ask is, moved on as the link is sent.</param>
+    /// <param name="budget">The ask's budget, which alone cuts its work.</param>
+    private static async Task DoAddressAskAsync(
+        SignInDatabase signIn,
+        IMailSender mail,
+        Deployment deployment,
+        byte[] pass,
+        string address,
+        DateTimeOffset read,
+        TimeProvider clock,
+        ILogger logger,
+        AskProgress progress,
+        CancellationToken budget
+    )
+    {
+        var token = Secret.New();
+        var message = AddressChangeMail.Link(deployment, address, token.Text);
+        try
+        {
+            var asking = await signIn.AskAddressChangeAsync(
+                new AddressChangeToMake(
+                    pass,
+                    address,
+                    token.Hash,
+                    read + AddressChange.Lifetime,
+                    read - AddressChange.Window,
+                    AddressChange.PerAccount,
+                    Asks.DayOf(read),
+                    AddressChange.PerDay
+                ),
+                budget
+            );
+            switch (asking)
             {
-                logger.LogError(
-                    "An ask for a recovery was cut at {Milliseconds} ms, the most it may take, before the database answered: nothing is mailed, and the recovery may have been made (a cut as it commits can come after the commit).",
-                    (long)Recovery.Budget.TotalMilliseconds
-                );
+                case AddressAsking.PassEnded:
+                    logger.LogWarning("A change of address was asked for with a pass that ended before the ask was done: nothing is written or mailed.");
+                    return;
+                case AddressAsking.AccountAtItsCap:
+                    logger.LogWarning(
+                        "A change of address was asked for by an account that has asked for {Cap} within {Hours} hours: nothing is written or mailed.",
+                        AddressChange.PerAccount,
+                        AddressChange.Window.TotalHours
+                    );
+                    return;
+                case AddressAsking.EnvironmentAtItsCap:
+                    logger.LogError(
+                        "A change of address was asked for when this environment's accounts have asked for {Count} in the UTC day, the most it takes: nothing is written or mailed until the next day.",
+                        AddressChange.PerDay
+                    );
+                    return;
+                case AddressAsking.Unavailable unavailable:
+                    logger.LogWarning(
+                        "Change of address {Change} of account {Account} was asked for an address an account has or a team invited: it is written ended, and nothing is mailed.",
+                        unavailable.Change,
+                        unavailable.Account
+                    );
+                    return;
+                case AddressAsking.Made made:
+                    progress.MoveTo(AskStep.Send);
+                    var sent = clock.GetTimestamp();
+                    var id = await mail.SendAsync(message, budget);
+                    logger.LogInformation(
+                        "Change of address {Change} of account {Account} was mailed to the address asked for in {Milliseconds} ms (the mail service's id of the message: {Id}).",
+                        made.Change,
+                        made.Account,
+                        (long)clock.GetElapsedTime(sent).TotalMilliseconds,
+                        id ?? "none"
+                    );
+                    return;
+                default:
+                    throw new InvalidOperationException($"An ask for a change of address ended as {asking.GetType().Name}.");
             }
+        }
+        catch (DatabaseException failed)
+        {
+            logger.LogError(failed, "The database failed an ask for a change of address: nothing is mailed.");
+        }
+        catch (MailFailed failed)
+        {
+            logger.LogError("A change of address's link could not be said to be mailed: {Failure}", failed.Message);
         }
     }
 
@@ -896,6 +1268,24 @@ internal sealed record FinishRecoveryRequest(string Token, Guid Ceremony, JsonEl
 /// <summary>The new passkey is saved, and every earlier one removed. Recovering does not sign in.</summary>
 internal sealed record RecoveredAnswer(bool Recovered);
 
+/// <summary>An account's pass.</summary>
+internal sealed record AccountRequest(string Pass);
+
+/// <summary>The account's address and its latest security events, newest first.</summary>
+internal sealed record AccountAnswer(string Address, AccountEventAnswer[] Events);
+
+/// <summary>A security event: what happened, when, and what it concerned (null where there is nothing more).</summary>
+internal sealed record AccountEventAnswer(string Kind, DateTimeOffset At, string? Detail);
+
+/// <summary>An account's pass, and the address it asks to have, as it was typed.</summary>
+internal sealed record AskAddressRequest(string Pass, string Address);
+
+/// <summary>An account's pass, and the token of a change's link, as the fragment holds it.</summary>
+internal sealed record ConfirmAddressRequest(string Pass, string Token);
+
+/// <summary>The account has the new address, and the old one was told.</summary>
+internal sealed record AddressChangedAnswer(bool Changed);
+
 /// <summary>The sign-in API's own records, read and written strictly (<see cref="StrictJson.Options"/>).</summary>
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AcceptRequest))]
@@ -914,6 +1304,11 @@ internal sealed record RecoveredAnswer(bool Recovered);
 [JsonSerializable(typeof(OpenRecoveryAnswer))]
 [JsonSerializable(typeof(FinishRecoveryRequest))]
 [JsonSerializable(typeof(RecoveredAnswer))]
+[JsonSerializable(typeof(AccountRequest))]
+[JsonSerializable(typeof(AccountAnswer))]
+[JsonSerializable(typeof(AskAddressRequest))]
+[JsonSerializable(typeof(ConfirmAddressRequest))]
+[JsonSerializable(typeof(AddressChangedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>
