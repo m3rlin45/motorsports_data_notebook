@@ -27,13 +27,15 @@ public sealed class ProveMailTests
 
     private static string Staging => PlantedResend.Domain(Deployment.Staging.SenderAddress);
 
-    private static string StagingOnly => Tied(403, "validation_error");
+    /// <summary>(c)'s line where it holds.</summary>
+    private static string StagingOnly =>
+        $"prove-mail: (c) the key is tied to staging's domain: Resend refused a message from production's sender ({Production}): 403, in the words it has "
+        + $"for a key that is not authorized for that domain, as it must. A key tied to the subdomain {Staging} was refused its parent domain {Production}.";
 
-    /// <summary>(c)'s line where Resend refused production's sender with <paramref name="status"/> and <paramref name="name"/>.</summary>
-    private static string Tied(int status, string? name) =>
-        $"prove-mail: (c) the key is tied to staging's domain: Resend refused a message from production's sender ({Production}): {status} {name}, as it must. "
-        + $"A refusal proves the tie only where the other domain is verified in the same Resend account, as both are: a key tied to the subdomain {Staging} "
-        + $"was refused its parent domain {Production}.";
+    /// <summary>(c)'s line where it is not proved: Resend's answer as the failure says it.</summary>
+    private static string NotTied(string answered) =>
+        $"prove-mail: (c) the key is tied to staging's domain: not proved: mail: the message cannot be said to be sent: {answered}, where a key tied to "
+        + "staging's domain is refused with 403 in the words Resend has for a key that is not authorized for the sender's domain.";
 
     private sealed record Run(int Exit, string[] Lines, PlantedResend Resend, bool Made)
     {
@@ -66,7 +68,8 @@ public sealed class ProveMailTests
         );
         var said = output.ToString();
         var lines = said.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
-        foreach (var secret in new[] { Address, PlantedResend.FirstKey, PlantedResend.SecondKey, PlantedResend.Data(PlantedResend.FirstKey), "metadata-token", PlantedResend.Words })
+        // Resend's words ("This API key is …", in every refusal planted) are never printed either.
+        foreach (var secret in new[] { Address, PlantedResend.FirstKey, PlantedResend.SecondKey, PlantedResend.Data(PlantedResend.FirstKey), "metadata-token", PlantedResend.Words, "API key" })
         {
             Assert.DoesNotContain(secret, said, StringComparison.OrdinalIgnoreCase);
         }
@@ -110,6 +113,10 @@ public sealed class ProveMailTests
             [$"\"Inferno Racing\" <{Deployment.Production.SenderAddress}>", $"\"Inferno Racing (staging)\" <{Deployment.Staging.SenderAddress}>"],
             run.Posted
         );
+
+        // Both carry the header, as the bytes posted, the refused one too (Resend's log of a refused
+        // request does not show it).
+        Assert.All(run.Resend.Requests[^2..], request => Assert.EndsWith(""","headers":{"Auto-Submitted":"auto-generated"}}""", request.Body, StringComparison.Ordinal));
 
         // The test message holds no link, and both are to the address given.
         var test = DecodedMail.Of(run.Resend.Requests[^1].Body);
@@ -184,7 +191,7 @@ public sealed class ProveMailTests
     [Fact]
     public async Task AKeyThatSendsFromAnotherDomainIsSaidLoudlyAndSendsNothingMore()
     {
-        var run = await RunAsync(resend => resend.Verified.Add(Production));
+        var run = await RunAsync(resend => resend.KeyDomain = null);
 
         Assert.Equal(1, run.Exit);
         Assert.Equal([Header, KeyRead, SendOnly], run.Lines[..3]);
@@ -207,47 +214,108 @@ public sealed class ProveMailTests
         Assert.Single(run.Posted);
     }
 
-    /// <summary>(c) holds for any refusal with an error name but a quota's; anything else is not a proof, and (a) is not tried.</summary>
+    /// <summary>The words of the refusal that (c) holds on, for production's sender.</summary>
+    private static string NotAuthorizedForProduction => ResendMail.KeyNotAuthorizedFor + Production;
+
+    public static readonly TheoryData<string> TheRefusal = new(
+        $$$"""{"statusCode":403,"message":"{{{NotAuthorizedForProduction}}}","added":{"a":[1]}}""",
+        $$"""{"name":null,"message":"{{NotAuthorizedForProduction}}"}"""
+    );
+
+    /// <summary>
+    /// (c) holds on Resend's words for a key not authorized for the sender's domain with no name
+    /// (absent or null), whatever members are added beside them; the test message is then sent.
+    /// </summary>
     [Theory]
-    [InlineData(422, "validation_error", true)]
-    [InlineData(403, "invalid_permission", true)]
-    [InlineData(429, "daily_quota_exceeded", false)]
-    [InlineData(500, "application_error", false)]
-    [InlineData(403, null, false)]
-    public async Task CHoldsForARefusalAndForNothingElse(int status, string? name, bool holds)
+    [MemberData(nameof(TheRefusal))]
+    public async Task CHoldsOnTheWordsForAKeyNotAuthorizedWhateverIsAddedBesideThem(string body)
     {
         var run = await RunAsync(resend =>
             resend.Plant = request =>
-                request.Address != ResendMail.Emails ? null
-                : name is null ? PlantedResend.Answer((HttpStatusCode)status, PlantedResend.Words, "text/plain")
-                : PlantedResend.Answer((HttpStatusCode)status, $$"""{"statusCode":{{status}},"message":"{{PlantedResend.Words}}","name":"{{name}}"}""")
+                request.Address == ResendMail.Emails && request.Body.Contains(Deployment.Production.SenderAddress, StringComparison.Ordinal)
+                    ? PlantedResend.Answer(HttpStatusCode.Forbidden, body)
+                    : null
         );
 
-        Assert.Equal([Header, KeyRead, SendOnly], run.Lines[..3]);
-        if (holds)
-        {
-            Assert.Equal(Tied(status, name), run.Lines[3]);
-            // The same answer refuses (a), which then fails.
-            Assert.Equal(
-                [$"prove-mail: (a) the test message: not sent: mail: the message cannot be said to be sent: Resend answered {status} {name}.", DoesNotWork],
-                run.Lines[4..]
-            );
-            Assert.Equal(2, run.Posted.Length);
-        }
-        else
-        {
-            var answered = name is null ? $"Resend answered {status} with no error code" : $"Resend answered {status} {name}";
-            Assert.Equal(
-                [
-                    $"prove-mail: (c) the key is tied to staging's domain: not proved: mail: the message cannot be said to be sent: {answered}.",
-                    "prove-mail: (a): not tried, since (c) was not proved.",
-                    DoesNotWork,
-                ],
-                run.Lines[3..]
-            );
-            Assert.Single(run.Posted);
-        }
+        Assert.Equal([Header, KeyRead, SendOnly, StagingOnly], run.Lines[..4]);
+        Assert.Equal(0, run.Exit);
+        Assert.Equal(2, run.Posted.Length);
+    }
 
+    public static readonly TheoryData<int, string, string, string> NotTheRefusal = new()
+    {
+        // What a domain not verified in the account gets, as Resend's errors page gives it.
+        {
+            403,
+            $$"""{"statusCode":403,"message":"The {{Production}} domain is not verified: {{PlantedResend.Words}}","name":"validation_error"}""",
+            "application/json",
+            "Resend answered 403 validation_error"
+        },
+        // A name beside the right words: not the shape measured, which has none.
+        { 403, $$"""{"name":"validation_error","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 validation_error" },
+        { 403, $$"""{"name":"invalid_access","message":"{{NotAuthorizedForProduction}}","statusCode":403}""", "application/json", "Resend answered 403 invalid_access" },
+        // A name not of the form Resend's have is no code, and is still a name beside the words.
+        { 403, $$"""{"name":"","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""{"name":"Validation_Error","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""{"name":7,"message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
+        // The words for another domain: staging's own, another, the apex of another.
+        { 403, PlantedResend.KeyNotForDomain(Staging), "application/json", "Resend answered 403 with no error code" },
+        { 403, PlantedResend.KeyNotForDomain("example.org"), "application/json", "Resend answered 403 with no error code" },
+        { 403, PlantedResend.KeyNotForDomain($"x{Production}"), "application/json", "Resend answered 403 with no error code" },
+        // The words a character off, or in another case.
+        { 403, $$"""{"message":"{{NotAuthorizedForProduction}}."}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""{"message":"{{NotAuthorizedForProduction}} "}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""{"message":"{{NotAuthorizedForProduction.Replace("emails", "email", StringComparison.Ordinal)}}"}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""{"message":"{{NotAuthorizedForProduction.ToLowerInvariant()}}"}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""{"message":"{{ResendMail.KeyNotAuthorizedFor + Production.ToUpperInvariant()}}"}""", "application/json", "Resend answered 403 with no error code" },
+        // No words, words not as JSON, the words twice, the words in a list.
+        { 403, "", "application/json", "Resend answered 403 with no error code" },
+        { 403, "{}", "application/json", "Resend answered 403 with no error code" },
+        { 403, """{"message":null}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""{"message":"{{NotAuthorizedForProduction}}"}""", "text/plain", "Resend answered 403 with no error code" },
+        { 403, NotAuthorizedForProduction, "text/plain", "Resend answered 403 with no error code" },
+        { 403, $$"""{"message":"{{NotAuthorizedForProduction}}","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
+        { 403, $$"""[{"message":"{{NotAuthorizedForProduction}}"}]""", "application/json", "Resend answered 403 with no error code" },
+        // The right words under another status.
+        { 401, $$"""{"message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 401 with no error code" },
+        { 422, $$"""{"message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 422 with no error code" },
+        // Any other refusal, a quota, Resend's own failure, no answer.
+        { 422, $$"""{"statusCode":422,"message":"{{PlantedResend.Words}}","name":"validation_error"}""", "application/json", "Resend answered 422 validation_error" },
+        { 400, $$"""{"statusCode":400,"message":"{{PlantedResend.Words}}","name":"invalid_from_address"}""", "application/json", "Resend answered 400 invalid_from_address" },
+        { 429, $$"""{"statusCode":429,"message":"{{PlantedResend.Words}}","name":"daily_quota_exceeded"}""", "application/json", "Resend answered 429 daily_quota_exceeded" },
+        { 500, $$"""{"statusCode":500,"message":"{{PlantedResend.Words}}","name":"application_error"}""", "application/json", "Resend answered 500 application_error" },
+        { 0, "", "application/json", "Resend did not answer within 1 s" },
+    };
+
+    /// <summary>
+    /// Any other answer to (c) is not a proof: it is said with Resend's status and name where it
+    /// has one, never its words, and (a) is not tried.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotTheRefusal))]
+    public async Task CIsNotProvedOnAnyOtherAnswer(int status, string body, string mediaType, string answered)
+    {
+        var run = await RunAsync(resend =>
+        {
+            resend.Hang = request => status == 0 && request.Address == ResendMail.Emails;
+            resend.Plant = request => request.Address == ResendMail.Emails ? PlantedResend.Answer((HttpStatusCode)status, body, mediaType) : null;
+        });
+
+        Assert.Equal(
+            [Header, KeyRead, SendOnly, NotTied(answered), "prove-mail: (a): not tried, since (c) was not proved.", DoesNotWork],
+            run.Lines
+        );
+        Assert.Equal(1, run.Exit);
+        Assert.Equal([$"\"Inferno Racing\" <{Deployment.Production.SenderAddress}>"], run.Posted);
+    }
+
+    /// <summary>A key and a domain as Resend's errors page has them: production's domain not verified in the account is a 403 <c>validation_error</c>, and not a proof.</summary>
+    [Fact]
+    public async Task ADomainNotVerifiedIsNotAProof()
+    {
+        var run = await RunAsync(resend => resend.Verified.Remove(Production));
+
+        Assert.Equal(NotTied("Resend answered 403 validation_error"), run.Lines[3]);
         Assert.Equal(1, run.Exit);
     }
 

@@ -35,8 +35,11 @@ namespace InfernoCloud.SignIn;
 /// once, each of the form it has (a token, a key, an id); fields added are passed over. Anything but
 /// a 2xx is a <see cref="MailFailed"/> with the status and the error's code (Resend's <c>name</c>,
 /// a Google API's <c>error.status</c>), and the code only where it has the form such a code has;
-/// never an error's <c>message</c>. A quota's 429 is a failure like any other: nothing is retried
-/// or queued. Nothing is logged here.
+/// never an error's <c>message</c>. One refusal is known by its words, since it has no name: a key
+/// tied to one domain asked to send from another (<see cref="KeyNotAuthorizedFor"/>); it is a
+/// <see cref="MailFailed"/> that holds the fact (<see cref="MailFailed.KeyNotForSendersDomain"/>),
+/// the words being compared and never kept. A quota's 429 is a failure like any other: nothing is
+/// retried or queued. Nothing is logged here.
 /// <para>
 /// <see cref="AskForDomainsAsync"/> and <see cref="SendOnceAsync"/> are for the proof
 /// (<see cref="ProveMailCommand"/>, TEMPORARY): they never read the key again, so that what the key
@@ -53,6 +56,16 @@ public sealed class ResendMail : IMailSender, IDisposable
 
     /// <summary>Resend's list of the account's domains, which a send-only key is refused (the proof's step (b)).</summary>
     internal const string Domains = "https://api.resend.com/domains";
+
+    /// <summary>
+    /// Resend's words for a key tied to one domain that is asked to send from another, followed by
+    /// the domain of the sender asked for. Measured on staging on 2026-12-12, from Resend's own log
+    /// of the request (staging's key, tied to <c>staging.inferno.racing</c>, asked to send from
+    /// <c>inferno.racing</c>): status 403 and a body of this one member,
+    /// <c>{"message":"This API key is not authorized to send emails from inferno.racing"}</c>, with
+    /// no <c>name</c> and no <c>statusCode</c>. Resend's pages do not give it.
+    /// </summary>
+    internal const string KeyNotAuthorizedFor = "This API key is not authorized to send emails from ";
 
     /// <summary>What every request says it is from: Resend refuses one that says nothing.</summary>
     internal const string UserAgent = "sign-in-service/1.0";
@@ -162,7 +175,7 @@ public sealed class ResendMail : IMailSender, IDisposable
         var used = await KeyAsync(null, cancel);
         using var request = new HttpRequestMessage(HttpMethod.Get, Domains);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", used);
-        var reply = await AskAsync(request, static (_, _) => Task.FromResult<object?>(Unread), ResendErrorAsync, cancel);
+        var reply = await AskAsync(request, static (_, _) => Task.FromResult<object?>(Unread), (status, body, read) => ResendErrorAsync(status, body, null, read), cancel);
         return new Asked(reply.Status, reply.Code, reply.Failure is { } failure ? $"{Resend} {failure}" : null);
     }
 
@@ -195,12 +208,12 @@ public sealed class ResendMail : IMailSender, IDisposable
         using (var asking = new HttpRequestMessage(HttpMethod.Get, MetadataToken))
         {
             asking.Headers.Add("Metadata-Flavor", "Google");
-            token = Expect(MailStep.Key, Metadata, await AskAsync(asking, ReadTokenAsync, GoogleErrorAsync, cancel));
+            token = Expect(MailStep.Key, Metadata, await AskAsync(asking, ReadTokenAsync, (_, body, read) => GoogleErrorAsync(body, read), cancel));
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{SecretManager}{secret.Name}/versions/latest:access");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return Expect(MailStep.Key, Secrets, await AskAsync(request, ReadSecretAsync, GoogleErrorAsync, cancel));
+        return Expect(MailStep.Key, Secrets, await AskAsync(request, ReadSecretAsync, (_, body, read) => GoogleErrorAsync(body, read), cancel));
     }
 
     /// <summary>Sends <paramref name="mail"/> with <paramref name="with"/>.</summary>
@@ -221,10 +234,21 @@ public sealed class ResendMail : IMailSender, IDisposable
         };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", with);
-        return Expect(MailStep.Send, Resend, await AskAsync(request, ReadSentAsync, ResendErrorAsync, cancel));
+        // The domain the refusal of a key for another domain must name: the sender's, from the
+        // message, never from the answer.
+        var sendersDomain = mail.SenderAddress[(mail.SenderAddress.IndexOf('@', StringComparison.Ordinal) + 1)..];
+        return Expect(
+            MailStep.Send,
+            Resend,
+            await AskAsync(request, ReadSentAsync, (status, body, read) => ResendErrorAsync(status, body, sendersDomain, read), cancel)
+        );
     }
 
-    /// <summary>One call's outcome: what its 2xx answer read as (null where it was not of its form), or its status and error code, or why there was none.</summary>
+    /// <summary>
+    /// One call's outcome: what its 2xx answer read as (null where it was not of its form), or its
+    /// status, its error code and whether it refused the key for the sender's domain, or why there
+    /// was none.
+    /// </summary>
     private sealed class Reply<T>
         where T : class
     {
@@ -234,17 +258,25 @@ public sealed class ResendMail : IMailSender, IDisposable
 
         public string? Code { get; init; }
 
+        public bool KeyNotForSendersDomain { get; init; }
+
         public string? Failure { get; init; }
     }
 
     /// <summary>
-    /// One call: its 2xx answer read by <paramref name="read"/>; anything else its status and the
-    /// error code <paramref name="errorCode"/> finds in it; no answer, why not.
+    /// A refusal's body as read: the error code in the form such a code has, or null; and whether it
+    /// is Resend's refusal of a key for the sender's domain (<see cref="KeyNotAuthorizedFor"/>).
+    /// </summary>
+    private readonly record struct ErrorRead(string? Code, bool KeyNotForSendersDomain);
+
+    /// <summary>
+    /// One call: its 2xx answer read by <paramref name="read"/>; anything else its status and what
+    /// <paramref name="readError"/> reads of a JSON body; no answer, why not.
     /// </summary>
     private async Task<Reply<T>> AskAsync<T>(
         HttpRequestMessage request,
         Func<HttpResponseMessage, CancellationToken, Task<T?>> read,
-        Func<Stream, CancellationToken, Task<string?>> errorCode,
+        Func<int, Stream, CancellationToken, Task<ErrorRead>> readError,
         CancellationToken cancel
     )
         where T : class
@@ -260,14 +292,19 @@ public sealed class ResendMail : IMailSender, IDisposable
                 return new Reply<T> { Status = status, Value = await read(response, limit.Token) };
             }
 
-            string? code = null;
+            ErrorRead error = default;
             if (response.Content.Headers.ContentType?.MediaType == "application/json")
             {
                 await using var body = await response.Content.ReadAsStreamAsync(limit.Token);
-                code = await errorCode(body, limit.Token);
+                error = await readError(status, body, limit.Token);
             }
 
-            return new Reply<T> { Status = status, Code = code };
+            return new Reply<T>
+            {
+                Status = status,
+                Code = error.Code,
+                KeyNotForSendersDomain = error.KeyNotForSendersDomain,
+            };
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
@@ -293,6 +330,13 @@ public sealed class ResendMail : IMailSender, IDisposable
             { Value: { } value } => value,
             { Failure: { } failure } => throw new MailFailed(step, null, null, $"{who} {failure}"),
             { Status: >= 200 and < 300 } => throw new MailFailed(step, reply.Status, null, $"{who} answered {reply.Status} with what is not the answer it documents"),
+            { KeyNotForSendersDomain: true } => throw new MailFailed(
+                step,
+                reply.Status,
+                null,
+                $"{who} answered {reply.Status}, refusing the key for the sender's domain",
+                keyNotForSendersDomain: true
+            ),
             { Code: { } code } => throw new MailFailed(step, reply.Status, code, $"{who} answered {reply.Status} {code}"),
             _ => throw new MailFailed(step, reply.Status, null, $"{who} answered {reply.Status} with no error code"),
         };
@@ -344,21 +388,47 @@ public sealed class ResendMail : IMailSender, IDisposable
             ? id
             : null;
 
-    /// <summary>Resend's error name (<c>{"name": "validation_error", …}</c>), held to its form: lower-case letters and underscores. Never its message.</summary>
-    private static async Task<string?> ResendErrorAsync(Stream body, CancellationToken cancel) =>
-        await StrictJson.ReadAsync(body, ResendJson.Tolerant.ResendError, cancel) is { Name: var name }
-        && name.Length is > 0 and <= 64
-        && name.All(c => c is (>= 'a' and <= 'z') or '_')
-            ? name
-            : null;
+    /// <summary>
+    /// Resend's refusal, read once to the cap: its error name (<c>{"name": "validation_error", …}</c>)
+    /// held to its form, lower-case letters and underscores, and never its message; and whether it is
+    /// the refusal of a key for the sender's domain, which has no name and is known by its words: the
+    /// status 403, no <c>name</c> (absent or null), and a <c>message</c> that is
+    /// <see cref="KeyNotAuthorizedFor"/> and <paramref name="sendersDomain"/>, whole and ordinal.
+    /// The words are compared where they were read and never kept. A refusal of any other shape (a
+    /// name beside the words, of whatever form; another domain; words that differ in a character or
+    /// in case; another status) is not that one; members added beside the words do not change it.
+    /// </summary>
+    /// <param name="status">The status answered.</param>
+    /// <param name="body">The answer's body, said to be JSON.</param>
+    /// <param name="sendersDomain">The domain of the sender of the message sent, or null where none was (the proof's ask of the domains).</param>
+    /// <param name="cancel">Cancels the read.</param>
+    private static async Task<ErrorRead> ResendErrorAsync(int status, Stream body, string? sendersDomain, CancellationToken cancel)
+    {
+        if (await StrictJson.ReadAsync(body, ResendJson.Tolerant.ResendError, cancel) is not { } error)
+        {
+            return default;
+        }
+
+        var code = error.Name is { Length: > 0 and <= 64 } name && name.All(c => c is (>= 'a' and <= 'z') or '_') ? name : null;
+        var keyNotForSendersDomain =
+            status == 403
+            && error.Name is null
+            && sendersDomain is not null
+            && error.Message.ValueKind == JsonValueKind.String
+            && error.Message.ValueEquals(KeyNotAuthorizedFor + sendersDomain);
+        return new ErrorRead(code, keyNotForSendersDomain);
+    }
 
     /// <summary>A Google API's error status (<c>{"error": {"status": "PERMISSION_DENIED", …}}</c>), held to its form. Never its message.</summary>
-    private static async Task<string?> GoogleErrorAsync(Stream body, CancellationToken cancel) =>
-        await StrictJson.ReadAsync(body, ResendJson.Tolerant.GoogleErrorAnswer, cancel) is { Error.Status: var status }
-        && status.Length is > 0 and <= 64
-        && status.All(c => c is (>= 'A' and <= 'Z') or '_')
-            ? status
-            : null;
+    private static async Task<ErrorRead> GoogleErrorAsync(Stream body, CancellationToken cancel) =>
+        new(
+            await StrictJson.ReadAsync(body, ResendJson.Tolerant.GoogleErrorAnswer, cancel) is { Error.Status: var code }
+            && code.Length is > 0 and <= 64
+            && code.All(c => c is (>= 'A' and <= 'Z') or '_')
+                ? code
+                : null,
+            false
+        );
 
     /// <inheritdoc/>
     public void Dispose()
@@ -397,11 +467,19 @@ internal sealed class ResendSent
     public required string Id { get; init; }
 }
 
-/// <summary>Resend's error, of which the name is used.</summary>
+/// <summary>
+/// Resend's error, of which the name is used, and the message only compared with the one refusal
+/// known by its words (<see cref="ResendMail.KeyNotAuthorizedFor"/>), which has no name. Neither is
+/// required: a refusal may have no name, and a message of any kind (or none) leaves the name read.
+/// </summary>
 internal sealed class ResendError
 {
     [JsonPropertyName("name")]
-    public required string Name { get; init; }
+    public string? Name { get; init; }
+
+    /// <summary>The message as it came, of whatever kind; absent, <see cref="JsonValueKind.Undefined"/>.</summary>
+    [JsonPropertyName("message")]
+    public JsonElement Message { get; init; }
 }
 
 /// <summary>The metadata server's token answer, of which the token is used.</summary>
@@ -440,8 +518,8 @@ internal sealed class GoogleError
 }
 
 /// <summary>
-/// The requests and answers: each field used required, of its type and once, null nowhere; fields
-/// added passed over.
+/// The requests and answers: each field used required, of its type and once, null nowhere, but in
+/// Resend's error, where neither field is required; fields added passed over.
 /// </summary>
 [JsonSerializable(typeof(ResendEmail))]
 [JsonSerializable(typeof(ResendSent))]

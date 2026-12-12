@@ -15,18 +15,20 @@ namespace InfernoCloud.SignIn;
 /// 401 <c>restricted_api_key</c>, the answer its errors page gives a send-only key;</item>
 /// <item>(c) the key is tied to staging's domain: Resend refuses a message to ADDRESS from
 /// production's sender (<see cref="Deployment.Production"/>, the apex, of which staging's domain is
-/// a subdomain), with any 4xx and error name but 429. The line says the status and the name, and
-/// that a refusal proves the tie only where the other domain is verified in the same Resend
-/// account, as both are; two kinds of refusal are not told apart by name;</item>
+/// a subdomain) with the one refusal that says so: 403 in the words Resend has for a key that is
+/// not authorized for the sender's domain (<see cref="MailFailed.KeyNotForSendersDomain"/>,
+/// measured on staging). Any other refusal is not a proof: a 403 <c>validation_error</c> (what a
+/// domain not verified in the account gets) or any other name, other words, any other status;</item>
 /// <item>(a) a test message to ADDRESS from staging's sender, which holds no link, is accepted:
 /// Resend's id of it is printed.</item>
 /// </list>
 /// A 2xx to (b) or (c) is said loudly (<c>!!!</c>) and ends the run. Anything else that is not
-/// the answer a step needs (no answer, a 5xx, a 429) ends it too, as not proved. The last line
-/// begins <c>prove-mail: result:</c>. It prints Resend's status and error name where Resend
-/// refused, and never the address, the key, a token or a message. It opens no database. It ends
-/// with 0 only when every step held, 1 otherwise or when it is refused, 2 when it is not given one
-/// argument. Told any environment but staging, it refuses before doing anything.
+/// the answer a step needs (another refusal, no answer, a 5xx, a 429) ends it too, as not proved.
+/// The last line begins <c>prove-mail: result:</c>. It prints Resend's status and error name where
+/// Resend refused, and never the address, the key, a token, a message or Resend's words. It opens
+/// no database. It ends with 0 only when every step held, 1 otherwise or when it is refused, 2 when
+/// it is not given one argument. Told any environment but staging, it refuses before doing
+/// anything.
 /// </summary>
 public static class ProveMailCommand
 {
@@ -126,8 +128,8 @@ public static class ProveMailCommand
         output.WriteLine($"{Name}: (b) the key may only send: Resend refused it the account's domains (401 restricted_api_key), as it must.");
 
         // (c) The key is tied to staging's domain: a message from production's sender, on the apex
-        // of which staging's domain is a subdomain, is refused. Any refusal with an error name but a
-        // quota's holds: what Resend names the refusal is not told apart (its pages do not say).
+        // of which staging's domain is a subdomain, is refused as a key not for that domain is, and
+        // in no other way.
         var elsewhere = Domain(Deployment.Production.SenderAddress);
         var own = Domain(here.SenderAddress);
         try
@@ -147,17 +149,20 @@ public static class ProveMailCommand
             );
             return NotTried(output, "(c) failed", "(a)");
         }
-        catch (MailFailed failed) when (failed is { Refused: true, Status: >= 400 and < 500 and not 429 })
+        catch (MailFailed failed) when (failed.KeyNotForSendersDomain)
         {
             output.WriteLine(
                 $"{Name}: (c) the key is tied to staging's domain: Resend refused a message from production's sender ({elsewhere}): "
-                    + $"{failed.Status} {failed.Code}, as it must. A refusal proves the tie only where the other domain is verified in the same "
-                    + $"Resend account, as both are: a key tied to the subdomain {own} was refused its parent domain {elsewhere}."
+                    + $"{failed.Status}, in the words it has for a key that is not authorized for that domain, as it must. "
+                    + $"A key tied to the subdomain {own} was refused its parent domain {elsewhere}."
             );
         }
         catch (MailFailed failed)
         {
-            output.WriteLine($"{Name}: (c) the key is tied to staging's domain: not proved: {failed.Message}.");
+            output.WriteLine(
+                $"{Name}: (c) the key is tied to staging's domain: not proved: {failed.Message}, "
+                    + "where a key tied to staging's domain is refused with 403 in the words Resend has for a key that is not authorized for the sender's domain."
+            );
             return NotTried(output, "(c) was not proved", "(a)");
         }
 

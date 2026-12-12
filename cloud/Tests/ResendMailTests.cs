@@ -172,6 +172,11 @@ public sealed class ResendMailTests
         { HttpStatusCode.TooManyRequests, """{"statusCode":429,"message":"free text the far end wrote","name":"daily_quota_exceeded"}""", "daily_quota_exceeded" },
         { HttpStatusCode.TooManyRequests, """{"statusCode":429,"message":"free text the far end wrote","name":"rate_limit_exceeded"}""", "rate_limit_exceeded" },
         { HttpStatusCode.InternalServerError, """{"statusCode":500,"message":"free text the far end wrote","name":"application_error"}""", "application_error" },
+        // A message of any kind, or none, leaves the name read.
+        { HttpStatusCode.BadRequest, """{"statusCode":400,"message":["free text the far end wrote"],"name":"validation_error"}""", "validation_error" },
+        { HttpStatusCode.BadRequest, """{"statusCode":400,"message":{"text":"free text the far end wrote"},"name":"validation_error"}""", "validation_error" },
+        { HttpStatusCode.BadRequest, """{"statusCode":400,"message":null,"name":"validation_error"}""", "validation_error" },
+        { HttpStatusCode.BadRequest, """{"name":"validation_error"}""", "validation_error" },
         // A name not of the form Resend's have is no code.
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote","name":"Validation_Error"}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote","name":"free text the far end wrote"}""", null },
@@ -197,7 +202,7 @@ public sealed class ResendMailTests
 
         var failed = await Assert.ThrowsAsync<MailFailed>(() => mail.SendAsync(Invitation(), Cancel));
 
-        Assert.Equal((MailStep.Send, (int?)(int)status, code, code is not null), (failed.Step, failed.Status, failed.Code, failed.Refused));
+        Assert.Equal((MailStep.Send, (int?)(int)status, code, false), (failed.Step, failed.Status, failed.Code, failed.KeyNotForSendersDomain));
         Assert.Equal(
             code is null
                 ? $"mail: the message cannot be said to be sent: Resend answered {(int)status} with no error code"
@@ -221,6 +226,35 @@ public sealed class ResendMailTests
         var failed = await Assert.ThrowsAsync<MailFailed>(() => mail.SendAsync(Invitation(), Cancel));
 
         Assert.Equal((502, (string?)null, true), (failed.Status, failed.Code, failed.MayHaveBeenSent));
+        HoldsNoSecret(failed);
+    }
+
+    /// <summary>
+    /// A key tied to another domain, as staging measured it (403 and Resend's words, no name): a
+    /// failure like any other in an ordinary send, which reads the key once more as for any 403 and,
+    /// the key being the same, sends nothing more. It holds the fact and never the words.
+    /// </summary>
+    [Fact]
+    public async Task AKeyTiedToAnotherDomainIsAFailureThatHoldsTheFactAndNotTheWords()
+    {
+        var (mail, resend) = Sender();
+        using var _ = mail;
+        resend.KeyDomain = "example.org";
+
+        var failed = await Assert.ThrowsAsync<MailFailed>(() => mail.SendAsync(Invitation(), Cancel));
+
+        Assert.Equal([.. KeyRead, Send, .. KeyRead], Calls(resend));
+        Assert.Equal((MailStep.Send, (int?)403, (string?)null, true, false), (failed.Step, failed.Status, failed.Code, failed.KeyNotForSendersDomain, failed.MayHaveBeenSent));
+        Assert.Equal("mail: the message cannot be said to be sent: Resend answered 403, refusing the key for the sender's domain", failed.Message);
+        HoldsNoSecret(failed);
+
+        // The words name the domain of the message's own sender, never another.
+        resend.KeyDomain = PlantedResend.Domain(Deployment.Staging.SenderAddress);
+        resend.Plant = request =>
+            request.Address == ResendMail.Emails ? PlantedResend.Answer(HttpStatusCode.Forbidden, PlantedResend.KeyNotForDomain("example.org")) : null;
+        failed = await Assert.ThrowsAsync<MailFailed>(() => mail.SendAsync(Invitation(), Cancel));
+        Assert.Equal((403, (string?)null, false), (failed.Status, failed.Code, failed.KeyNotForSendersDomain));
+        Assert.Equal("mail: the message cannot be said to be sent: Resend answered 403 with no error code", failed.Message);
         HoldsNoSecret(failed);
     }
 
@@ -390,7 +424,7 @@ public sealed class ResendMailTests
 
         var failed = await Assert.ThrowsAsync<MailFailed>(() => mail.SendAsync(Invitation(), Cancel));
 
-        Assert.Equal((MailStep.Send, (int?)null, false, true), (failed.Step, failed.Status, failed.Refused, failed.MayHaveBeenSent));
+        Assert.Equal((MailStep.Send, (int?)null, null, false, true), (failed.Step, failed.Status, failed.Code, failed.KeyNotForSendersDomain, failed.MayHaveBeenSent));
         Assert.Equal("mail: the message cannot be said to be sent: Resend did not answer within 0.05 s", failed.Message);
 
         resend.Hang = request => request.Address == PlantedResend.SecretAddress;
@@ -506,6 +540,8 @@ public sealed class ResendMailTests
         "metadata-token",
         PlantedResend.Words,
         "Alpha",
+        ResendMail.KeyNotAuthorizedFor.TrimEnd(),
+        "restricted to only send",
     ];
 
     /// <summary>

@@ -107,7 +107,7 @@ working() {
     "prove-mail: TEMPORARY (#434, slice 5): what staging's mail key can do, step by step: (b), (c), then (a)." \
     "prove-mail: the key: read from Secret Manager, of the form a Resend key has." \
     "prove-mail: (b) the key may only send: Resend refused it the account's domains (401 restricted_api_key), as it must." \
-    "prove-mail: (c) the key is tied to staging's domain: Resend refused a message from production's sender (inferno.racing): 403 validation_error, as it must. A refusal proves the tie only where the other domain is verified in the same Resend account, as both are: a key tied to the subdomain staging.inferno.racing was refused its parent domain inferno.racing." \
+    "prove-mail: (c) the key is tied to staging's domain: Resend refused a message from production's sender (inferno.racing): 403, in the words it has for a key that is not authorized for that domain, as it must. A key tied to the subdomain staging.inferno.racing was refused its parent domain inferno.racing." \
     "prove-mail: (a) the test message: accepted from staging's sender (staging.inferno.racing); Resend's id: 49a3999c-0ce1-4ea6-ab68-afcd6dc2e794." \
     "prove-mail: result: every step held: staging's key sends, from staging's domain alone, and does nothing else." > "$work/log"
 }
