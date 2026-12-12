@@ -181,6 +181,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `account.page_pass` | the sign-in host's pass, by its hash: for an account, and for a team if it names one. A row is never changed: picking a team makes a second pass, which ends when the first does |
 | `account.auth_code` | the one-time code of the redirect from the sign-in host, by its hash, with the PKCE challenge as its 32 bytes (so the one method is S256) |
 | `account.user_security_event` | what happened to an account, shown to its user |
+| `account.recovery` | a recovery's link (`0004`), found by the SHA-256 of its token and holding no address (the address is the account's). Used once, or ended unused when a later one of the account is made or used; never both. A ceremony is bound to at most one of an invitation and a recovery (`webauthn_ceremony.recovery_id`) |
 
 A released file is never edited, so what it freezes is the keys and the checks. A value whose
 list may still grow (a status, a kind) has no check, and the guard admits one value of it. Held
@@ -216,7 +217,7 @@ makes can be run by nobody until the script says who.
 | Role | May |
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add, not read). It deletes nothing there: an account's rows go with the account. It cannot enter a team |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add, not read), recoveries (add; mark used or ended). It deletes two things there, in a recovery only: the account's passkeys and its passes; every other row goes with its account. It cannot enter a team |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -441,6 +442,59 @@ headless Chromium 151 with a virtual authenticator; no real key yet):
 | The link opened again | "already been used or has expired" |
 | What the database holds, read by the support reader after an entry | one membership (owner, not scoped, with an account); the invitation accepted, its address cleared; the audit rows `operator` / `team made` and `database role signin_role` / `membership made` |
 | The service's warnings in that hour | its own refusals, a browser's `/favicon.ico` (404), and strangers asking for key files and `phpinfo.php` by name (404 each: no such file exists anywhere) |
+
+**One account removed by hand** (#433, ruling 87; 2026-12-12). The owner's own account on
+staging was deleted so that its address could be invited again and enrolled through the mailed
+invitation: an exception, once, to "an account that owns a team is not deleted" and to "nothing
+is changed by hand". No password and no new login or right was made: the owner's Google login
+was given, for the length of the work, the right to take a token of the sign-in service's
+account, signed in as that service through the proxy, took `signin_role` and in one transaction
+deleted the account's one membership and then the account (its passkey, sign-ins, passes, codes
+and events went by their keys); the grant was removed after. The team it owned is still in the
+registry with its person and no member, until slice 7 can purge it. `make-team` then made the
+team again and mailed the owner's invitation: the first invitation mailed for real.
+
+**Recovering an account by email** (#434, "The email address, and recovery"; slice 5). For
+someone who has lost every passkey: whoever holds the mailbox holds the account, in every team
+it is in, which is a stated limit.
+
+| | |
+|---|---|
+| The pages | `/recover` asks for the address; `/recovery#<token>` is where the mailed link opens: it takes the token out of the address bar, shows the account's address and saves one new passkey. The sign-in page links to `/recover` |
+| `POST /api/recovery/ask` | given an address. One that is not an address is refused at once. Every other that is taken gets the same `200 {}` three seconds after it was read (the floor), whatever happened: no account has it, a link was mailed, the address is at its cap, the environment is at its count, the send failed, the database failed. Work still running at 2.5 seconds is cut; an asker who goes away cuts nothing, and the ask is carried to its end. Nothing is written for an address no account has, and nothing is ever mailed to one. An instance takes 8 asks at once: one more is answered at once, before its body is read, with `503 {"error":"busy"}` |
+| `POST /api/recovery/open` | given the link's token, while the link is unused, not ended and not past its 30 minutes: a registration ceremony bound to that recovery (five minutes, single use), with the passkey options and the account's address |
+| `POST /api/recovery/finish` | given the browser's answer: in one transaction the ceremony is spent, the recovery used, the account's other recoveries ended, every earlier passkey deleted and the new one saved, the account's passes deleted, its unused codes spent and every sign-in ended, the account's security event written, and each team the account is a live member of given one audit entry (`account recovered`, `by email`, with nothing of the account's other teams). It does not sign in |
+
+- **Nothing made before a recovery admits anyone after it**: a passkey, a session, a pass, a code
+  or an earlier link. A step that turns one of those into another (picking a team, making a
+  code, redeeming one) takes the account's row before anything else of the account and reads
+  what it stands on again, so that it either finishes before the recovery, which then ends what
+  it made, or is refused after it. Every transaction that locks the account's row locks it
+  first.
+- **Limits** (`cloud/SignIn/Recovery.cs`): 3 links for an address in any 24 hours, so that the
+  form cannot flood a mailbox; and for the environment in a UTC day 20, past which only an
+  address's first link of its 24 hours is still mailed, up to 40, so that the form cannot spend
+  the mail plan's 100 a day, which staging and production share (both at 40 are 80). At a
+  limit nothing is written or mailed and the answer is the same; the environment's counts can
+  be passed by the few asks that run at once. Stated costs: someone who knows an address can
+  spend its three links (each still goes to the mailbox alone, and the account can ask again
+  when the first is a day old), and someone who knows forty accounts' addresses can spend the
+  environment's day (seven would do it with one count, which is why there are two).
+- **A flood of asks** cannot fill the service by the floor: each instance holds 8 at once (16
+  of the two instances' 160 requests) and turns the rest away unread. The limit on anonymous
+  sign-in starts is still owed before production's switch.
+- **The floor is to be tuned** from the service's own log, which says how long each send took
+  (in milliseconds, with no address); a revision's first send also reads the mail key. Not yet
+  measured on Cloud Run: whether an ask whose asker went away still gets the CPU to finish its
+  send (the service has CPU only while a request is open; if not, that send ends at the next
+  request or is cut by the budget).
+- **The service does not start** where it was told its environment and its database and no mail
+  key: turning production's switch on needs production's key stored first.
+- The mail is plain text with no name in it: what it is, the link, 30 minutes, that opening it
+  removes every passkey and ends every sign-in, and that it can be ignored.
+- Not built: a notice mailed after a recovery (the next sign-in shows it, as ruled); the sweep
+  of used and expired recoveries (slice 7); linked analyzers, which end with a recovery when
+  slice 8 makes them.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 two pages beside its public page: `/app`, and `/signed-in`, where a sign-in returns. The token of

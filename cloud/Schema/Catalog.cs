@@ -46,6 +46,7 @@ public static class Catalog
         $"{Roles.AccountSchema}.page_pass",
         $"{Roles.AccountSchema}.auth_code",
         $"{Roles.AccountSchema}.user_security_event",
+        $"{Roles.AccountSchema}.recovery",
         $"{Roles.OperatorSchema}.team",
         $"{Roles.OperatorSchema}.support_entry",
         Migrator.VersionTable,

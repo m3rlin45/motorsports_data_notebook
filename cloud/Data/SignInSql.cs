@@ -121,7 +121,10 @@ internal static class SignInSql
         "insert into account.user_account (id, email, email_verified_at) values (@Id, @Email, now())"
     );
 
-    /// <summary>An account's first passkey, in the first of its ten places.</summary>
+    /// <summary>
+    /// An account's only passkey, in the first of its ten places: its first, at enrolment, or the
+    /// one a recovery saves once it has removed every other.
+    /// </summary>
     internal static readonly Statement<FirstPasskey, None> AddFirstPasskey = Statement<FirstPasskey, None>.Of(
         """
         insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
@@ -262,6 +265,149 @@ internal static class SignInSql
     /// <summary>The account's security event for a sign-in ended.</summary>
     internal static readonly Statement<SecurityEvent, None> RecordSignOut = Statement<SecurityEvent, None>.Of(
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'signed out', @Detail)"
+    );
+
+    // --- An account's row, held (see SignInDatabase) ------------------------------------------
+
+    /// <summary>
+    /// An account's row, held against every other step of the account until the transaction ends:
+    /// what a recovery takes before anything else, so that no step of signing in runs beside it.
+    /// </summary>
+    internal static readonly Statement<AccountId, AccountRow> HoldAccount = Statement<AccountId, AccountRow>.Of(
+        "select id from account.user_account where id = @Id for no key update"
+    );
+
+    /// <summary>
+    /// An account's row, shared with the other steps of signing in and held against a recovery
+    /// until the transaction ends: what a step that turns a pass or a code into the next thing
+    /// takes before it reads the pass or the code again.
+    /// </summary>
+    internal static readonly Statement<AccountId, AccountRow> ShareAccount = Statement<AccountId, AccountRow>.Of(
+        "select id from account.user_account where id = @Id for share"
+    );
+
+    /// <summary>The account a code is of, read without holding anything; no row when none has the hash.</summary>
+    internal static readonly Statement<CodeAt, UserRow> AccountOfCode = Statement<CodeAt, UserRow>.Of(
+        "select user_id from account.auth_code where code_hash = @CodeHash"
+    );
+
+    // --- Recovery by email (#434, "The email address, and recovery"; slice 5) ------------------
+
+    /// <summary>
+    /// The account an address names, if it may be recovered (its address verified), its row held
+    /// until the transaction ends (<see cref="HoldAccount"/>), so that two asks for one account
+    /// are counted one after the other.
+    /// </summary>
+    internal static readonly Statement<Address, AccountRow> RecoverableAccount = Statement<Address, AccountRow>.Of(
+        "select id from account.user_account where email = @Email and email_verified_at is not null for no key update"
+    );
+
+    /// <summary>How many recoveries of the account were made after a time.</summary>
+    internal static readonly Statement<RecoveriesOf, Counted> RecoveriesOfAccount = Statement<RecoveriesOf, Counted>.Of(
+        "select count(*) as count from account.recovery where user_id = @User and created_at > @Since"
+    );
+
+    /// <summary>How many recoveries of every account were made from a time on.</summary>
+    internal static readonly Statement<Since, Counted> Recoveries = Statement<Since, Counted>.Of(
+        "select count(*) as count from account.recovery where created_at >= @From"
+    );
+
+    /// <summary>The account's recoveries neither used nor ended, ended: when a later one is made, and when one is used.</summary>
+    internal static readonly Statement<AccountId, None> EndRecoveries = Statement<AccountId, None>.Of(
+        "update account.recovery set ended_at = now() where user_id = @Id and used_at is null and ended_at is null"
+    );
+
+    /// <summary>A recovery of an account, whose link is mailed to the account's address.</summary>
+    internal static readonly Statement<NewRecovery, None> MakeRecovery = Statement<NewRecovery, None>.Of(
+        "insert into account.recovery (id, user_id, token_hash, expires_at) values (@Id, @User, @TokenHash, @ExpiresAt)"
+    );
+
+    /// <summary>
+    /// The recovery a link names, if it can be used now (neither used nor ended, and unexpired),
+    /// with its account and the account's address; read without holding anything.
+    /// </summary>
+    internal static readonly Statement<RecoveryAt, UsableRecovery> RecoveryToUse = Statement<RecoveryAt, UsableRecovery>.Of(
+        """
+        select r.id, r.user_id, u.email
+        from account.recovery r
+        join account.user_account u on u.id = r.user_id
+        where r.token_hash = @TokenHash and r.used_at is null and r.ended_at is null and r.expires_at > now()
+        """
+    );
+
+    /// <summary>A registration ceremony bound to a recovery, holding the passkey library's state.</summary>
+    internal static readonly Statement<NewRecoveryCeremony, None> BeginRecovery = Statement<NewRecoveryCeremony, None>.Of(
+        """
+        insert into account.webauthn_ceremony (id, kind, state, recovery_id, expires_at)
+        values (@Id, 'recovery', @State, @Recovery, @ExpiresAt)
+        """
+    );
+
+    /// <summary>
+    /// A ceremony bound to a recovery, used: the one update that finds it unused and unexpired, so
+    /// that of two answers one has it. It answers the library's state and the recovery, which the
+    /// caller then compares with the one the link names.
+    /// </summary>
+    internal static readonly Statement<CeremonyId, SpentRecoveryCeremony> SpendRecoveryCeremony = Statement<
+        CeremonyId,
+        SpentRecoveryCeremony
+    >.Of(
+        """
+        update account.webauthn_ceremony set used_at = now()
+        where id = @Ceremony and kind = 'recovery' and recovery_id is not null
+            and used_at is null and expires_at > now()
+        returning state, recovery_id
+        """
+    );
+
+    /// <summary>
+    /// A recovery, used: the one update that finds it of the account, neither used nor ended, and
+    /// unexpired. It answers the recovery.
+    /// </summary>
+    internal static readonly Statement<RecoveryOf, RowId> UseRecovery = Statement<RecoveryOf, RowId>.Of(
+        """
+        update account.recovery set used_at = now()
+        where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
+        returning id
+        """
+    );
+
+    /// <summary>Every passkey of the account, removed. It answers each.</summary>
+    internal static readonly Statement<AccountId, RowId> RemovePasskeys = Statement<AccountId, RowId>.Of(
+        "delete from account.credential where user_id = @Id returning id"
+    );
+
+    /// <summary>Every pass of the account, removed. It answers each.</summary>
+    internal static readonly Statement<AccountId, RowId> RemovePasses = Statement<AccountId, RowId>.Of(
+        "delete from account.page_pass where user_id = @Id returning id"
+    );
+
+    /// <summary>Every code of the account not yet redeemed, used. It answers each.</summary>
+    internal static readonly Statement<AccountId, RowId> EndCodes = Statement<AccountId, RowId>.Of(
+        "update account.auth_code set used_at = now() where user_id = @Id and used_at is null returning id"
+    );
+
+    /// <summary>Every sign-in of the account not already ended, ended. It answers each.</summary>
+    internal static readonly Statement<AccountId, RowId> EndSignIns = Statement<AccountId, RowId>.Of(
+        "update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id"
+    );
+
+    /// <summary>The account's security event for its recovery.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordRecovery = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'recovered', @Detail)"
+    );
+
+    /// <summary>
+    /// A team's audit row for a member's account recovered, naming the member's membership, as
+    /// the membership's own rows do; written for each team the account is a live member of, one
+    /// team a statement. It says how and nothing more: what the recovery removed and ended is the
+    /// account's, across its teams, and is in the account's own event.
+    /// </summary>
+    internal static readonly Statement<RecoveryAudit, None> AuditRecovery = Statement<RecoveryAudit, None>.Of(
+        """
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+        values (@team, @Id, @User, 'user', 'account recovered', @Membership, 'membership', 'by email')
+        """
     );
 
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
@@ -405,3 +551,42 @@ internal sealed record TokenAt(byte[] CredentialHash);
 
 /// <summary>A sign-in as it was when it was ended.</summary>
 internal sealed record EndedSignIn(Guid Id, Guid UserId, Guid TeamId);
+
+/// <summary>An account's row.</summary>
+internal sealed record AccountRow(Guid Id);
+
+/// <summary>The account a row is of.</summary>
+internal sealed record UserRow(Guid UserId);
+
+/// <summary>A row, by its id.</summary>
+internal sealed record RowId(Guid Id);
+
+/// <summary>How many rows there are.</summary>
+internal sealed record Counted(long Count);
+
+/// <summary>An account's recoveries made after a time.</summary>
+internal sealed record RecoveriesOf(Guid User, DateTimeOffset Since);
+
+/// <summary>A time from which on rows are counted.</summary>
+internal sealed record Since(DateTimeOffset From);
+
+/// <summary>A recovery to make: the SHA-256 of its link's token, and when it ends.</summary>
+internal sealed record NewRecovery(Guid Id, Guid User, byte[] TokenHash, DateTimeOffset ExpiresAt);
+
+/// <summary>A recovery, by its link's token's hash.</summary>
+internal sealed record RecoveryAt(byte[] TokenHash);
+
+/// <summary>A recovery that can be used, its account, and the account's address.</summary>
+internal sealed record UsableRecovery(Guid Id, Guid UserId, string Email);
+
+/// <summary>A registration ceremony to begin, bound to a recovery.</summary>
+internal sealed record NewRecoveryCeremony(Guid Id, string State, Guid Recovery, DateTimeOffset ExpiresAt);
+
+/// <summary>A ceremony bound to a recovery, as it was when it was used.</summary>
+internal sealed record SpentRecoveryCeremony(string State, Guid RecoveryId);
+
+/// <summary>A recovery of an account.</summary>
+internal sealed record RecoveryOf(Guid Id, Guid User);
+
+/// <summary>A team's audit row for a member's account recovered.</summary>
+internal sealed record RecoveryAudit(Guid Team, Guid Id, Guid User, Guid Membership);

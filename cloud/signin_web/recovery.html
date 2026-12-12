@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex">
+    <title>Save a new passkey: Inferno Racing</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/common.js" defer></script>
+    <script src="/recovery.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing</h1>
+      <p id="opening">Opening your recovery link…</p>
+      <noscript><p class="problem">This page needs JavaScript to save a passkey.</p></noscript>
+
+      <section id="recovering" class="invited" hidden>
+        <dl>
+          <dt>Account</dt>
+          <dd id="account"></dd>
+        </dl>
+        <p>
+          Saving a new passkey removes every passkey this account had and ends every sign-in, on
+          every device. Your phone or computer will ask for your fingerprint, your face or its
+          screen lock.
+        </p>
+        <button id="save" type="button">Save a new passkey</button>
+      </section>
+
+      <section id="saved" hidden>
+        <p>Saved. Sign in with your new passkey from the app.</p>
+        <a id="app" class="action" href="/">Go to the app</a>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <a id="ask-again" class="action" href="/recover" hidden>Ask for a new link</a>
+      <button id="retry" type="button" hidden>Try again</button>
+    </main>
+  </body>
+</html>

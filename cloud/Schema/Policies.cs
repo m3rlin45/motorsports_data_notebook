@@ -178,21 +178,30 @@ public static class Policies
         // Enrolling and signing in (#434 B2), each right a step of them: a passkey is added, found
         // by its id and its counter and last use written; a ceremony is begun and used once; a
         // pass is made for the account, and another for the account and the team the user picks,
-        // and none is changed; a code is made and redeemed once; an event is written. Nothing here
-        // is deleted but with its account.
+        // and none is changed; a code is made and redeemed once; an event is written. A recovery
+        // (#434, slice 5) deletes the account's passkeys and passes, and nothing else here is
+        // deleted but with its account.
         new(Roles.AccountSchema, "credential", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "credential", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "credential", Roles.SignIn, "update", "sign_count"),
         new(Roles.AccountSchema, "credential", Roles.SignIn, "update", "last_used_at"),
+        new(Roles.AccountSchema, "credential", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.SignIn, "update", "used_at"),
         new(Roles.AccountSchema, "page_pass", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "page_pass", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "page_pass", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "auth_code", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "auth_code", Roles.SignIn, "insert"),
         new(Roles.AccountSchema, "auth_code", Roles.SignIn, "update", "used_at"),
         new(Roles.AccountSchema, "user_security_event", Roles.SignIn, "insert"),
+        // Recovery by email (#434, slice 5): a recovery is made, found by its hash, used once, and
+        // ended unused when a later one of the account is made or used.
+        new(Roles.AccountSchema, "recovery", Roles.SignIn, "select"),
+        new(Roles.AccountSchema, "recovery", Roles.SignIn, "insert"),
+        new(Roles.AccountSchema, "recovery", Roles.SignIn, "update", "used_at"),
+        new(Roles.AccountSchema, "recovery", Roles.SignIn, "update", "ended_at"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "team", Roles.SignIn, "select"),
