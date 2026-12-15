@@ -1,35 +1,13 @@
-# Notebook Internationalization
+# Notebooks (workspace_template/)
 
-## Directory Structure
+- `en/` is the source of truth: a change to an English notebook is also made in its `ja/` counterpart, translating only what changed.
+- Translate markdown cells, code comments, printed and f-string text the user sees, plot titles and axis labels.
+- Do not translate variable, function or class names, channel names (`GPS Latitude`, `BrakePress`, `PPS`), file paths, or DataFrame column names used in code.
+- A translation correction from the user is applied to every `ja/*.ipynb`, added to the glossary if it is a standard term, and explained in the commit message.
 
-Notebooks are organized by language under `workspace_template/`:
-```
-workspace_template/
-├── data/           # Shared sample data files (.xrz)
-├── en/             # English notebooks (source of truth)
-└── ja/             # Japanese translations
-```
+## Glossary
 
-## Translation Workflow
-
-English notebooks in `en/` are the source of truth. When English notebooks change:
-
-1. **Identify changes**: Compare the modified English notebook with its Japanese counterpart
-2. **Update Japanese version**: Translate only the changed content:
-   - Markdown cells (headers, explanations, bullet points, tables)
-   - Code comments (lines starting with `#`)
-   - Print statements and f-string user-facing text
-   - Plot titles and axis labels
-3. **Do NOT translate**:
-   - Variable/function/class names
-   - Channel names (`GPS Latitude`, `BrakePress`, `PPS`, etc.)
-   - File paths
-   - Python keywords
-   - DataFrame column names used in code (keep English for code compatibility)
-
-## Translation Glossary
-
-Consistent terminology mapping for motorsports and technical terms:
+The whole glossary stays: the bar for inclusion does not apply to its rows.
 
 | English | Japanese | Notes |
 |---------|----------|-------|
@@ -68,17 +46,3 @@ Consistent terminology mapping for motorsports and technical terms:
 | widget | ウィジェット | |
 | timebase | 時間軸 | Data alignment reference |
 | friction (suspension) | 摩擦 | Use native Japanese, not フリクション |
-
-## User Correction Workflow
-
-When users provide translation corrections:
-
-1. **Update the glossary** above if the correction affects a standard term
-2. **Apply the correction** to all Japanese notebooks consistently
-3. **Document the change** in commit message with rationale
-
-Example correction flow:
-- User says: "スロットル開度 is more natural than スロットル for throttle position"
-- Update glossary: `throttle (position)` → `スロットル開度`
-- Search and replace in all `ja/*.ipynb` files
-- Commit: "Update throttle translation to スロットル開度 per user feedback"
