@@ -1,84 +1,27 @@
-# Notebook Internationalization
+# Notebooks (workspace_template/)
 
-## Directory Structure
+- `en/` is the source of truth: a change to an English notebook is also made in its `ja/` counterpart, translating only what changed.
+- Translate markdown cells, code comments, printed and f-string text the user sees, plot titles and axis labels.
+- Do not translate variable, function or class names, channel names (`GPS Latitude`, `BrakePress`, `PPS`), file paths, or DataFrame column names used in code.
+- A translation correction from the user is applied to every `ja/*.ipynb`, added to the glossary if it is a standard term, and explained in the commit message.
 
-Notebooks are organized by language under `workspace_template/`:
-```
-workspace_template/
-├── data/           # Shared sample data files (.xrz)
-├── en/             # English notebooks (source of truth)
-└── ja/             # Japanese translations
-```
+## Glossary
 
-## Translation Workflow
-
-English notebooks in `en/` are the source of truth. When English notebooks change:
-
-1. **Identify changes**: Compare the modified English notebook with its Japanese counterpart
-2. **Update Japanese version**: Translate only the changed content:
-   - Markdown cells (headers, explanations, bullet points, tables)
-   - Code comments (lines starting with `#`)
-   - Print statements and f-string user-facing text
-   - Plot titles and axis labels
-3. **Do NOT translate**:
-   - Variable/function/class names
-   - Channel names (`GPS Latitude`, `BrakePress`, `PPS`, etc.)
-   - File paths
-   - Python keywords
-   - DataFrame column names used in code (keep English for code compatibility)
-
-## Translation Glossary
-
-Consistent terminology mapping for motorsports and technical terms:
+Terms where a translator could reasonably choose otherwise; a term with one obvious translation is not listed.
 
 | English | Japanese | Notes |
 |---------|----------|-------|
-| lap | ラップ | |
-| lap time | ラップタイム | |
-| best lap | ベストラップ | |
-| top laps / fastest laps | 上位ラップ | Plural, not single fastest |
-| corner | コーナー | |
-| apex | エイペックス | Keep katakana |
-| braking zone | ブレーキングゾーン | |
+| top laps / fastest laps | 上位ラップ | Plural, not the single fastest |
+| apex | エイペックス | |
 | acceleration zone | 加速ゾーン | |
-| throttle | スロットル | |
 | brake pressure | ブレーキ圧 | |
-| steering | ステアリング | |
-| suspension | サスペンション | |
-| damper | ダンパー | |
-| shock pot | ショックポット | |
 | bump (compression) | バンプ（圧縮） | |
 | rebound (extension) | リバウンド（伸長） | |
-| motion ratio | モーションレシオ | |
-| spring rate | スプリングレート | |
-| camber | キャンバー | |
-| tire temperature | タイヤ温度 | |
 | lateral G | 横G | |
 | inline G / longitudinal G | 縦G | |
-| throttle acceptance | アクセル踏み込み点 | Include English/katakana reference: (英語: Throttle Acceptance / スロットルアクセプタンス) |
+| throttle acceptance | アクセル踏み込み点 | Add the reference (英語: Throttle Acceptance / スロットルアクセプタンス) |
 | consistency | 一貫性 | |
 | deviation | 偏差 | |
-| standard deviation | 標準偏差 | |
-| histogram | ヒストグラム | |
-| heatmap | ヒートマップ | |
-| overlay | オーバーレイ | |
-| segment | セグメント | |
 | channel | チャンネル | |
-| upload | アップロード | |
-| widget | ウィジェット | |
-| timebase | 時間軸 | Data alignment reference |
-| friction (suspension) | 摩擦 | Use native Japanese, not フリクション |
-
-## User Correction Workflow
-
-When users provide translation corrections:
-
-1. **Update the glossary** above if the correction affects a standard term
-2. **Apply the correction** to all Japanese notebooks consistently
-3. **Document the change** in commit message with rationale
-
-Example correction flow:
-- User says: "スロットル開度 is more natural than スロットル for throttle position"
-- Update glossary: `throttle (position)` → `スロットル開度`
-- Search and replace in all `ja/*.ipynb` files
-- Commit: "Update throttle translation to スロットル開度 per user feedback"
+| timebase | 時間軸 | |
+| friction (suspension) | 摩擦 | Not フリクション |
