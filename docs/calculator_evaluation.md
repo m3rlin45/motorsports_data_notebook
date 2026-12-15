@@ -30,7 +30,10 @@ minutes unless the fit or the data changed. Each command also runs alone
 The lap simulation's own inputs (the lap index, the cars' sample tables,
 the tracks from other cars' laps) are built on first use and kept in
 `workspace/lapsim/cache/` and `workspace/lapsim/tracks/folds/`; the
-tracks themselves are committed (`data/lapsim/tracks/`).
+tracks themselves are committed (`data/lapsim/tracks/`), and so are the
+export of the simulated laps and the car models it is made from
+(`data/lapsim/exports/`, `data/lapsim/cars/`, both written by
+`lapsim export-entries`).
 
 ## The measure the calculator is judged by: MAE over folds of held-out sessions
 

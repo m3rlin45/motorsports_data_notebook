@@ -5,7 +5,10 @@ Reports go to ``workspace/lapsim/reports/`` and the lap index cache to
 builds are committed, with their bank: they are read from and written to
 ``data/lapsim/tracks/`` (owner, 2026-11-24; the attribution to GSI is in
 ``data/lapsim/README.md``). The tracks of gate B3's folds are caches and
-stay in ``workspace/lapsim/tracks/folds/``.
+stay in ``workspace/lapsim/tracks/folds/``. ``export-entries`` writes the
+committed export of the simulated laps and the car models it is made from
+(``data/lapsim/exports/``, ``data/lapsim/cars/``); gate C2's cars stay in
+``workspace/lapsim/cars/``.
 """
 
 from __future__ import annotations
@@ -194,13 +197,15 @@ def main(argv: list[str] | None = None) -> int:
         "export-entries",
         help="Write the committed export of the simulated laps the pressure model's simulated "
         "entries are made from (data/lapsim/exports; lapsim/sim_export.py), from every raw car's "
-        "fit on all its laps on the committed tracks.",
+        "fit on all its laps on the committed tracks, and the car models it is made from "
+        "(data/lapsim/cars).",
     )
     p_export.add_argument(
         "--out-dir",
         type=Path,
         default=None,
-        help="Where the export goes (default: data/lapsim/exports, which is committed).",
+        help="Where the export goes (default: data/lapsim/exports, which is committed); the car "
+        "models go beside it, in its sibling cars/.",
     )
     p_compare = sub.add_parser(
         "compare-pressure-holdouts",

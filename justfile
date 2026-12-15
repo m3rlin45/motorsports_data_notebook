@@ -119,8 +119,9 @@ tire-predict-holdout *ARGS:
 # twenty minutes; later runs read the fits from workspace/lapsim/cache/pressure_folds/).
 # `check-pressure-holdout`: the calculator's standing holdout (MAE over folds of held-out
 # sessions) for the simulation-based calculator beside the current one, folds side by side.
-# Reports, caches and car JSON go to workspace/lapsim/; the tracks are committed in
-# data/lapsim/tracks/ (with attribution to GSI for the bank).
+# Reports, caches and gate C2's car JSON go to workspace/lapsim/; the tracks are committed in
+# data/lapsim/tracks/ (with attribution to GSI for the bank), and `export-entries` writes the
+# committed export and the car models it is made from (data/lapsim/exports/, data/lapsim/cars/).
 tire-lapsim *ARGS:
     uv run python -m motorsports_data_notebook.tire_model.lapsim.cli {{ARGS}}
 

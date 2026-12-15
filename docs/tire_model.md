@@ -1985,7 +1985,9 @@ recurring failure across **2 Tsukuba sessions on 2026-03-22**.
 
 Exploration code in `tire_model/lapsim/`; nothing here is read by the
 production model. Reports and caches go to `workspace/lapsim/` (not
-committed), so the gate numbers are recorded here. Commands:
+committed), so the gate numbers are recorded here. What is committed is in
+`data/lapsim/`: the tracks, the export of the simulated laps and the car
+models it is made from (`data/lapsim/README.md`). Commands:
 `just tire-lapsim <command>`.
 
 #### B1. Lap geometry on one clock (`geometry.py`, gate `check-geometry`, 2026-11-15)
@@ -6678,6 +6680,18 @@ direct solve.
     rounded to 7 significant digits (the lead): the files halve, and the
     heat moves by under a millionth.
   - No heat is stored. Every retrain splits the bins through its own shares.
+  - **The car models it is made from are committed with it** (the owner,
+    2026-12-12), in `data/lapsim/cars/`: one file per car (a family: the
+    KK-F-V2 is a powertrain of the KK-F), the model every table of its raw
+    cars is solved with (the fit on all its laps, its limit, the driver's
+    braking use, the typical use and the use ranges), to the same 7
+    digits with its keys sorted, so that a retrain shows as a diff of the
+    cars' parameters. `export-entries` writes them in the same run as the
+    export, with its `made` and the export files each car is solved for,
+    and an index of their own (the export's index is what a retrain
+    reads, and it stays as it was). Nothing reads them yet: they are the
+    car the simulation in the browser is to ship. Gate C2's cars in
+    `workspace/lapsim/cars/` are that gate's own and are not these.
   - **The tracks are those committed before the 2026-11 refresh.** The
     car models, fed uses and pace tables are on all data (through
     2026-11-25). Since #376 the fit's heat also reads the tracks' bank and
