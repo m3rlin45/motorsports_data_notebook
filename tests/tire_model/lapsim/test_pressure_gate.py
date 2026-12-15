@@ -75,7 +75,7 @@ class TestFolds:
         got = pg.cell_table(prod).set_index("raw_car")
         assert got.loc["KK-F", "left_out"] == 5 and got.loc["KK-SII", "left_out"] == 5
         assert got.loc["KK-F", "trained"] == 3 and got.loc["KK-F", "dry_sessions"] == 2
-        assert got.loc["KK-F", "dry_days"] == 1 and got.loc["KK-F", "wet_damp_sessions"] == 1
+        assert got.loc["KK-F", "dry_days"] == 1 and got.loc["KK-F", "wet_sessions"] == 1
         assert got.loc["KK-SII", "trained"] == 1  # "e" does not reach a fit
 
     def test_a_fold_is_fitted_once(self, tmp_path, monkeypatch):

@@ -130,17 +130,10 @@ def test_compute_stint_anchor_prefers_first_lap_start_then_falls_back() -> None:
     assert out["t_anchor_rr"].isna().all()
 
 
-def test_classify_condition_thresholds() -> None:
-    """Three-level classification from precipitation in mm/hr."""
-    assert wt.classify_condition(0.0) == "dry"
-    assert wt.classify_condition(0.05) == "dry"
-    assert wt.classify_condition(0.1) == "damp"
-    assert wt.classify_condition(0.5) == "damp"
-    assert wt.classify_condition(0.99) == "damp"
-    assert wt.classify_condition(1.0) == "wet"
-    assert wt.classify_condition(4.4) == "wet"
-    assert wt.classify_condition(None) == "unknown"
-    assert wt.classify_condition(float("nan")) == "unknown"
+def test_the_conditions_are_the_two_track_states() -> None:
+    """Dry and wet, the label of :mod:`.wetness`; no third state."""
+    assert wt.CONDITIONS == ("dry", "wet")
+    assert not hasattr(wt, "classify_condition")
 
 
 def test_w_road_default_is_zero_point_two() -> None:

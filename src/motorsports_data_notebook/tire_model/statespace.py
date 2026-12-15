@@ -1476,9 +1476,7 @@ class CellFit:
 
 def _condition_chain(condition: str) -> tuple[str, ...]:
     if condition == "wet":
-        return ("wet", "damp", "dry")
-    if condition == "damp":
-        return ("damp", "dry")
+        return ("wet", "dry")
     return ("dry",)
 
 

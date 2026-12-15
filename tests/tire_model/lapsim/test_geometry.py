@@ -429,7 +429,7 @@ class TestClassifyLaps:
             _index_rows("s1", "car", [61.0], condition="wet"),
             _index_rows("s2", "car", [62.0], condition="unknown"),
             _index_rows("s3", "car", [70.0], condition="wet"),
-            _index_rows("s4", "car", [64.0], condition="damp"),
+            _index_rows("s4", "car", [64.0], condition="dry"),
         ]
         out = geo.classify_laps(pd.concat(parts, ignore_index=True))
         assert (out["reference_pace_s"] == 62.0).all()

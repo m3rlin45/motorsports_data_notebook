@@ -250,9 +250,24 @@ public sealed class TireModel
         .Select(r => r.TrackCanonical)
         .Distinct().OrderBy(s => s).ToList();
 
-    public IReadOnlyList<string> AvailableConditions => Dto.Conditions.Values;
+    /// <summary>The track states a prediction is asked for (predict.py's
+    /// <c>TRACK_CONDITIONS</c>): dry or wet. "damp", the third state of
+    /// models before 2026-12-12, is not one of them.</summary>
+    public static readonly IReadOnlyList<string> TrackConditions = new[] { "dry", "wet" };
 
-    public string DefaultCondition => Dto.Conditions.Default;
+    /// <summary>True for "dry" or "wet", in any case.</summary>
+    public static bool IsTrackCondition(string? condition) =>
+        condition is not null && TrackConditions.Contains(condition.ToLowerInvariant());
+
+    /// <summary>The artifact's conditions that are track states: an older
+    /// artifact's "damp" is left out: no prediction is asked for it.</summary>
+    public IReadOnlyList<string> AvailableConditions =>
+        Dto.Conditions.Values.Where(TrackConditions.Contains).ToList();
+
+    /// <summary>The artifact's default condition, or "dry" when it is not a
+    /// track state.</summary>
+    public string DefaultCondition =>
+        TrackConditions.Contains(Dto.Conditions.Default) ? Dto.Conditions.Default : "dry";
 
     public double WRoad => Dto.EnergyBalance.WRoad;
 
@@ -270,8 +285,7 @@ public sealed class TireModel
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
         {
             ["dry"] = new[] { "dry" },
-            ["damp"] = new[] { "damp", "dry" },
-            ["wet"] = new[] { "wet", "damp", "dry" },
+            ["wet"] = new[] { "wet", "dry" }, // no wet data: the dry entry
         };
 
     internal static IReadOnlyList<string> ConditionChain(string condition) =>

@@ -23,7 +23,8 @@ wheel_sets:
 
 # Weather-driven tire choices: cars whose compound follows the conditions.
 # An all-dry session seeds as the dry tire, an all-wet session as the wet
-# tire; damp/mixed sessions are left to the notes / comments / inference.
+# tire; a session whose laps mix conditions is left to the notes / comments /
+# inference.
 # A seed belongs to the tyres a car runs, so it is listed per raw car and
 # matched on the car the session names, whatever the fit pools it with
 # (#393). The KK-SII, the KK-F and the KK-F-V2 run the same pair, the FJ
