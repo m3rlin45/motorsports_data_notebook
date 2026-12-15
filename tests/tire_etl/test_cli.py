@@ -22,6 +22,7 @@ def test_build_parser_lists_all_subcommands() -> None:
         "extract",
         "enrich-notes",
         "enrich-weather",
+        "enrich-amedas",
         "audit-tracks",
         "manifest-diff",
         "query",

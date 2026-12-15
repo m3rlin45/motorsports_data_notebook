@@ -172,6 +172,34 @@ deltas show up in PR diffs.
   track days it has holes (weeks, months); the balance restarts from a dry
   track after each (`tire_model/wetness.py`). Complete days are never fetched
   again; a cached hour is never changed except to fill a null.
+- `weather_amedas_10min/{amedas_no}/{YYYY}.parquet` — JMA AMeDAS 10-minute
+  observations at the station nearest each circuit (`tire_etl/amedas.py`,
+  `just tire-amedas`), for every track day and the two days before it. Keyed
+  by station, not track: tsukuba_2000 → 下妻 Shimotsuma 40281 (20 m),
+  sodegaura → 牛久 Ushiku 45291 (30 m), fuji → 御殿場 Gotemba 50136 (472 m),
+  suzuka → 亀山 Kameyama 53091 (70 m), motegi → 常陸大宮 Hitachi-Omiya 40091
+  (95 m); minami and marutai have no station. The registry in `amedas.py`
+  also holds each circuit's approximate altitude above sea level.
+  `{YYYY}` is the year of the JST day, so a day's 144 rows are in one file.
+  One row per 10-minute interval: `ts_utc` (`%Y-%m-%dT%H:%M`, UTC, the END of
+  the interval; the page's 00:10 JST is 15:10 UTC the day before, its 24:00
+  is 15:00 UTC), then float32 `temperature_c`, `relative_humidity_pct`,
+  `precipitation_mm` (sum over the interval), `wind_speed_ms` (10-minute
+  mean), `wind_direction_deg` (16 points, the direction it blows from; 360
+  is north, 0 is calm), `gust_speed_ms`, `gust_direction_deg`,
+  `sunshine_min`, and `pressure_station_hpa` / `pressure_sea_hpa` (staffed
+  stations only; null at these five). The values are as published on the
+  10-minute pages (`etrn/view/10min_a1.php`, `10min_s1.php`): no
+  interpolation, resampling or altitude correction (the consumer's, at
+  training time; `amedas.temperature_at_altitude` is the lapse-rate step).
+  JMA's quality marks: a value marked `)` (quasi-normal) or `]` (insufficient
+  data) is kept, `×`, `///` (missing) and `#` (doubtful) are null, `--` in a
+  precipitation cell is 0.0; sunshine is null at night. Hitachi-Omiya's
+  humidity is missing on every 2025 day cached; Gotemba's sunshine is missing
+  on 2025-10-12. A day with 144 rows is never fetched again; today's JST
+  date is never fetched.
+  Consumers read it with `amedas.load_track_observations(root, track)`.
+  出典：気象庁ホームページ (https://www.data.jma.go.jp/stats/etrn/).
 
 ## Updating (delta workflow)
 
@@ -180,7 +208,7 @@ the full refresh — extract, track audit, notes, weather, retrain, validate, pa
 fixture, commit. The core is:
 
 ```bash
-just tire-refresh              # runs extract + notes + weather
+just tire-refresh              # runs extract + notes + weather + AMeDAS
 just tire-track-audit          # sessions whose track/laps were reconciled from GPS
 just tire-build-warmup-table   # retrain
 uv run scripts/regen_tire_predict_fixture.py

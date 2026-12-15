@@ -77,6 +77,14 @@ def _cmd_enrich_weather(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_enrich_amedas(args: argparse.Namespace) -> int:
+    from .amedas import run_enrich_amedas
+
+    counts = run_enrich_amedas(dataset_root=args.dataset_root)
+    print("amedas: " + " ".join(f"{k}={v}" for k, v in counts.items()))
+    return 0
+
+
 def _cmd_audit_tracks(args: argparse.Namespace) -> int:
     """Report sessions whose track/laps were reconciled from GPS, or could not be.
 
@@ -288,6 +296,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("enrich-weather", help="Fetch Open-Meteo historical weather")
     _common_args(p)
     p.set_defaults(func=_cmd_enrich_weather)
+
+    p = sub.add_parser(
+        "enrich-amedas",
+        help="Fetch JMA AMeDAS 10-minute observations at each circuit's nearest station",
+    )
+    _common_args(p)
+    p.set_defaults(func=_cmd_enrich_amedas)
 
     p = sub.add_parser(
         "audit-tracks",
