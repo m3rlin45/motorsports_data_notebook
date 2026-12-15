@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TirePressureCalculator.Services.Modeling;
 
 namespace TirePressureCalculator;
 
@@ -28,6 +29,7 @@ public class PredictionSettings
 {
     public string? Track { get; set; }
     public string? Car { get; set; }
+    /// <summary>"dry" or "wet" (<see cref="TireModel.TrackConditions"/>).</summary>
     public string Condition { get; set; } = "dry";
     public int LapWithinStint { get; set; } = 5;
     public double AmbientTempC { get; set; } = 20.0;
@@ -85,6 +87,7 @@ public class AppSettings
                 var loaded = JsonSerializer.Deserialize(json, SettingsContext.Default.AppSettings);
                 if (loaded is not null)
                 {
+                    loaded.Migrate();
                     loaded.LoadedFromStorage = true;
                     return loaded;
                 }
@@ -92,6 +95,27 @@ public class AppSettings
         }
         catch { }
         return new();
+    }
+
+    /// <summary>Brings settings saved by an older build up to this one.
+    /// The track condition is dry or wet since 2026-12-12: a saved "damp"
+    /// (or anything else that is not a track state) loads as "dry", and the
+    /// targets remembered under such a condition are dropped, since that
+    /// configuration can never be opened again. Mirrors the web app's
+    /// <c>migrateSettings</c> (web/js/settings.js).</summary>
+    internal void Migrate()
+    {
+        Prediction ??= new();
+        var condition = Prediction.Condition?.ToLowerInvariant();
+        Prediction.Condition = TireModel.IsTrackCondition(condition) ? condition! : "dry";
+        TargetMemory ??= new();
+        // Keys are "car|compound|condition".
+        foreach (var key in TargetMemory.Keys
+                     .Where(k => !TireModel.IsTrackCondition(k[(k.LastIndexOf('|') + 1)..]))
+                     .ToList())
+        {
+            TargetMemory.Remove(key);
+        }
     }
 
     public void Save()

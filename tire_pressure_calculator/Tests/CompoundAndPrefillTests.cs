@@ -337,6 +337,64 @@ public class CompoundAndPrefillTests : IDisposable
         Assert.Equal(2.0, vm2.RearRight.TargetHotPressure);
     }
 
+    // Settings saved before 2026-12-12, when "damp" was a condition: the
+    // corner fields as the damp configuration left them, its remembered
+    // targets, and (optionally) the dry configuration's.
+    private void SaveDampSettings(bool withDryMemory)
+    {
+        var dry = withDryMemory
+            ? """
+              ,"Inferno 86|A052|dry": { "fl": { "TargetHotTemp": 97.0, "TargetHotPressure": 2.05 } }
+              """
+            : "";
+        _storage.Contents = $$"""
+            {
+              "Mode": 1,
+              "FrontLeft": { "CurrentTemp": 20.0, "TargetHotTemp": 91.0, "TargetHotPressure": 1.95 },
+              "Prediction": { "Track": "sodegaura", "Car": "Inferno 86", "Condition": "damp", "Compound": "A052" },
+              "TargetMemory": {
+                "Inferno 86|A052|damp": { "fl": { "TargetHotTemp": 91.0, "TargetHotPressure": 1.95 } }
+                {{dry}}
+              }
+            }
+            """;
+    }
+
+    [Fact]
+    public void SavedDamp_LoadsAsDry_AndItsRememberedTargetsAreDropped()
+    {
+        SaveDampSettings(withDryMemory: true);
+        var vm = new MainViewModel(Model);
+        Assert.Equal("dry", vm.SelectedCondition);
+        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
+        // the dry configuration's remembered targets come back
+        Assert.Equal(97.0, vm.FrontLeft.TargetHotTemp);
+        Assert.Equal(2.05, vm.FrontLeft.TargetHotPressure);
+        // what is saved again is dry, without the damp entry
+        var saved = System.Text.Json.JsonSerializer.Deserialize(
+            _storage.Contents!, SettingsContext.Default.AppSettings)!;
+        Assert.Equal("dry", saved.Prediction.Condition);
+        Assert.Equal(new[] { "Inferno 86|A052|dry" }, saved.TargetMemory.Keys);
+        // and the user can go on to wet and back
+        vm.SelectedCondition = "wet";
+        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
+        vm.SelectedCondition = "dry";
+        Assert.Equal(2.05, vm.FrontLeft.TargetHotPressure);
+    }
+
+    [Fact]
+    public void SavedDamp_WithoutDryMemory_KeepsTheFieldsAsSaved()
+    {
+        // As for any saved settings whose configuration has no memory: the
+        // fields are left as they are (no prefill on load).
+        SaveDampSettings(withDryMemory: false);
+        var vm = new MainViewModel(Model);
+        Assert.Equal("dry", vm.SelectedCondition);
+        Assert.Equal(91.0, vm.FrontLeft.TargetHotTemp);
+        Assert.Equal(1.95, vm.FrontLeft.TargetHotPressure);
+        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
+    }
+
     [Fact]
     public void LookupTargetHotPressure_UnknownPairOrNoCompound_IsNull()
     {
@@ -413,7 +471,7 @@ public class CompoundAndPrefillTests : IDisposable
     public void LookupCornerDefaults_ConditionChain_FallsBackForMissingWet()
     {
         // Inferno 86 has no wet prefill bucket (under the 5-lap minimum);
-        // the chain falls back toward damp/dry instead of returning null.
+        // the chain falls back to dry instead of returning null.
         var wet = Model.LookupCornerDefaults("Inferno 86", "fl", "wet");
         Assert.NotNull(wet);
         // Inferno wet crossed the 5-lap minimum (6 laps), so it may now be exact.

@@ -17,6 +17,16 @@ has run it, else the median over its layouts. ``lapsim export-entries``
 writes it, after the gates it rests on (B2's tracks, C2's car fit) on the
 same data.
 
+The car models the export is made from are committed with it, in
+``data/lapsim/cars/`` (the owner, 2026-12-12: a retrain then shows as a
+diff of the cars' parameters, and the simulation in the browser needs a
+car that ships): one file per car (a family: the KK-F-V2 is a powertrain
+of the KK-F), the model every one of its raw cars' tables is solved with
+(:func:`car_json`), and an index of its own. They are written in the same
+run as the export and carry its ``made``, so a car file and the export
+cannot disagree. Gate C2's cars (``workspace/lapsim/cars/``) are that
+gate's own and are not these.
+
 The tracks carry the road's bank from GSI's elevation tiles, so the export
 and every simulated entry made from it carry GSI's attribution
 (``data/lapsim/README.md``; :data:`ATTRIBUTION`).
@@ -34,7 +44,7 @@ from ...tire_etl.paths import repo_root
 from . import car as cm
 from . import car_gate as cg
 from . import pace
-from .export import TableExport
+from .export import TableExport, sig
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +71,19 @@ def default_exports() -> Path:
     return repo_root() / "data" / "lapsim" / "exports"
 
 
+def default_cars() -> Path:
+    """Where the car models of the export are committed
+    (``data/lapsim/cars``, beside the export)."""
+    return default_exports().parent / "cars"
+
+
 def file_name(raw_car: str, layout_id: str) -> str:
     return f"{raw_car.replace(' ', '_')}__{layout_id}.json"
+
+
+def car_file_name(car: str) -> str:
+    """A car model's file, named as gate C2 names its cars."""
+    return f"{car.replace(' ', '_')}.json"
 
 
 def latest_powertrain(raw_car: str, today: str) -> str:
@@ -77,16 +98,19 @@ def build_exports(
     *,
     today: str | None = None,
     made: dict | None = None,
-) -> tuple[dict[tuple[str, str], TableExport], list[dict]]:
+) -> tuple[dict[tuple[str, str], TableExport], dict[str, cm.CarModel], list[dict]]:
     """Every raw car's export at every committed track (``tracks_dir``'s
-    ``<layout>.json``): ``(exports, notes)``, ``notes`` saying per raw car
-    and layout what was made or why not. ``sim`` is
-    :func:`~.pressure_gate.load_sim`'s bundle."""
+    ``<layout>.json``): ``(exports, cars, notes)``. ``cars`` is per car
+    (family) the model its raw cars' tables are solved with, for every car
+    an export is made from; ``notes`` say per raw car and layout what was
+    made or why not. ``sim`` is :func:`~.pressure_gate.load_sim`'s
+    bundle."""
     from .pressure_gate import held_out_drive
 
     today = today or _date.today().isoformat()
     layouts = sorted(k for k in sim.tracks if (Path(tracks_dir) / f"{k}.json").exists())
     out: dict[tuple[str, str], TableExport] = {}
+    cars: dict[str, cm.CarModel] = {}
     notes: list[dict] = []
     for family in sorted(sim.full):
         drive, fed, rows = held_out_drive(sim, family, set())
@@ -126,8 +150,9 @@ def build_exports(
                 }
                 exp.assumes = {**exp.assumes, "powertrain": engine if engines else None}
                 out[(raw_car, layout)] = exp.rounded(DIGITS)
+                cars[model.car] = model
                 notes.append({"car": raw_car, "layout_id": layout, "made": True})
-    return out, notes
+    return out, cars, notes
 
 
 def write_exports(
@@ -158,6 +183,85 @@ def write_exports(
     path = out_dir / INDEX
     path.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n")
     return path
+
+
+def sig_json(data: Any, digits: int) -> Any:
+    """``data`` (parsed JSON) with every float to ``digits`` significant
+    digits, through dicts and lists; ints, strings and the rest as they
+    are."""
+    if isinstance(data, float):
+        return sig(data, digits)
+    if isinstance(data, dict):
+        return {k: sig_json(v, digits) for k, v in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [sig_json(v, digits) for v in data]
+    return data
+
+
+def car_json(model: cm.CarModel, made: dict, exports: list[str]) -> dict:
+    """A committed car file: ``model`` as :meth:`~.car.CarModel.to_json`
+    gives it, its numbers to :data:`DIGITS` significant digits, with the
+    export run's ``made`` and the ``exports`` (file names) solved with it.
+    The fit's own time stamp (``meta.fit_at_utc``) is left out: ``made``
+    says when, and the commit and the dataset it was made at.
+    :meth:`~.car.CarModel.from_json` reads it (the two added keys are not
+    the model's)."""
+    data = model.to_json()
+    data["meta"] = {k: v for k, v in (data.get("meta") or {}).items() if k != "fit_at_utc"}
+    return {**sig_json(data, DIGITS), "made": dict(made), "exports": sorted(exports)}
+
+
+def write_cars(
+    cars: dict[str, cm.CarModel],
+    exports: dict[tuple[str, str], TableExport],
+    out_dir: Path,
+    made: dict,
+) -> Path:
+    """Write every car model the export is made from (:func:`car_json`,
+    keys sorted, so that a retrain's diff is of the parameters) and an
+    index (``made``, GSI's attribution, and per car its file, its raw cars
+    and its exports); files of an earlier run that are not in this one are
+    removed."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made_from: dict[str, list[tuple[str, str]]] = {car: [] for car in cars}
+    for raw_car, layout in sorted(exports):
+        made_from.setdefault(exports[(raw_car, layout)].car, []).append((raw_car, layout))
+    names = set()
+    files = []
+    for car, model in sorted(cars.items()):
+        name = car_file_name(car)
+        own = [file_name(r, k) for r, k in made_from[car]]
+        data = car_json(model, made, own)
+        (out_dir / name).write_text(
+            json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+        )
+        names.add(name)
+        files.append(
+            {
+                "car": car,
+                "file": name,
+                "raw_cars": sorted({r for r, _ in made_from[car]}),
+                "exports": sorted(own),
+            }
+        )
+    for old in out_dir.glob("*.json"):
+        if old.name != INDEX and old.name not in names:
+            old.unlink()
+    index = {"made": made, "attribution": ATTRIBUTION, "files": files}
+    path = out_dir / INDEX
+    path.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n")
+    return path
+
+
+def load_cars(out_dir: Path) -> tuple[dict[str, cm.CarModel], dict]:
+    """The committed car models: ``({car: model}, index)``; nothing where
+    there is no index."""
+    path = Path(out_dir) / INDEX
+    if not path.exists():
+        return {}, {}
+    index = json.loads(path.read_text())
+    return {f["car"]: cm.CarModel.load(Path(out_dir) / f["file"]) for f in index["files"]}, index
 
 
 def load_exports(out_dir: Path) -> tuple[list[TableExport], dict]:
@@ -204,21 +308,25 @@ def export_entries(
     tracks_dir: Path,
     folds_dir: Path | None,
     out_dir: Path | None = None,
+    cars_dir: Path | None = None,
 ) -> Any:
-    """``lapsim export-entries``: build and write the committed export
-    (module docstring); the report lists what was made, the fed uses and
-    the files' sizes."""
+    """``lapsim export-entries``: build and write the committed export and
+    the car models it is made from (module docstring); the report lists
+    what was made, the fed uses, the cars' parameters and the files'
+    sizes. ``cars_dir`` is ``out_dir``'s sibling ``cars`` unless given."""
     import pandas as pd
 
     from .gates import GateItem, GateReport, md_table
     from .pressure_gate import load_sim
 
     out_dir = Path(out_dir) if out_dir is not None else default_exports()
+    cars_dir = Path(cars_dir) if cars_dir is not None else out_dir.parent / "cars"
     rep = GateReport("EX", "the committed export of the simulated laps (`lapsim export-entries`)")
     sim = load_sim(root, cache_dir=cache_dir, tracks_dir=tracks_dir, folds_dir=folds_dir)
     made = _made(root)
-    exports, notes = build_exports(sim, tracks_dir, made=made)
+    exports, cars, notes = build_exports(sim, tracks_dir, made=made)
     index = write_exports(exports, out_dir, notes, made)
+    cars_index = write_cars(cars, exports, cars_dir, made)
     rows: list[dict[str, Any]] = []
     for (raw_car, layout), exp in sorted(exports.items()):
         f = out_dir / file_name(raw_car, layout)
@@ -243,8 +351,33 @@ def export_entries(
             "reported",
         )
     )
+    car_rows: list[dict[str, Any]] = []
+    for car, model in sorted(cars.items()):
+        f = cars_dir / car_file_name(car)
+        car_rows.append(
+            {
+                "car": car,
+                "mu_y_limit": model.grip.get("mu_y_limit"),
+                "mu_b": model.grip.get("mu_b"),
+                "c_drag": model.power.get("c_drag"),
+                "p_specific": model.power.get("p_specific"),
+                "wet_grip_scale": model.wet.get("grip_scale"),
+                "brake_use": model.driver.get("brake_use"),
+                "kb": round(f.stat().st_size / 1024.0, 1),
+            }
+        )
+    rep.items.append(
+        GateItem(
+            "car models written",
+            None,
+            f"{len(car_rows)} files, in {cars_dir} (index {cars_index.name})",
+            "reported",
+        )
+    )
     missing = [n for n in notes if not n.get("made")]
     rep.notes.append("**Made.**\n\n" + md_table(pd.DataFrame(rows)))
+    if car_rows:
+        rep.notes.append("**The car models.**\n\n" + md_table(pd.DataFrame(car_rows)))
     if missing:
         rep.notes.append("**Not made.**\n\n" + md_table(pd.DataFrame(missing)))
     return rep

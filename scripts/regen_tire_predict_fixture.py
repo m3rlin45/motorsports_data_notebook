@@ -7,7 +7,7 @@ Run after retraining the tire model to keep the C# parity test in sync:
     uv run scripts/regen_tire_predict_fixture.py
 
 The case list mirrors the scenarios the C# `Predict_MatchesPythonOutputOnVendoredFixture`
-test cares about: dry/damp/wet at multiple lap counts, a different track+car pair,
+test cares about: dry/wet at multiple lap counts, a different track+car pair,
 and an explicit cold-tire-temp override. Each case also pins the provenance of
 the entry rows read (``sim`` / ``logged``), whether GSI's attribution shows, and
 a simulated pace curve's status, which both ports must reproduce.
@@ -59,18 +59,18 @@ CASES: list[tuple[str, dict]] = [
         },
     ),
     (
-        "tsukuba_KKSII_damp_lap10",
+        "tsukuba_FJ_pooled_wet_lap10",
         {
             "track": "tsukuba_2000",
-            "car": "KK-SII",
+            "car": "FJ",
             "lap_within_stint": 10,
-            "track_condition": "damp",
+            "track_condition": "wet",
             "ambient_temp_c": 15.0,
             "target_hot_pressure_bar": 1.7,
         },
     ),
     (
-        "tsukuba_KKSII_wet_falls_back",
+        "tsukuba_KKSII_wet_sim_lap10",
         {
             "track": "tsukuba_2000",
             "car": "KK-SII",
@@ -234,8 +234,9 @@ CASES: list[tuple[str, dict]] = [
     # the logged out-lap beside it, read at a target and with none; the
     # pace flags under the fastest knot and outside the logged pace; cells
     # only the simulation covers (the Inferno 86 at Suzuka, a formula car at
-    # Motegi); a raw car's damp and wet (simulated or logged as
-    # SIM_CONDITIONS has it, pinned to entry_coverage either way).
+    # Motegi); a raw car's wet, simulated where the cell has a logged wet
+    # lap time and falling back to the dry where it has no wet entry
+    # (pinned to entry_coverage either way).
     (
         "tsukuba_KKSII_dry_sim_lap5",
         {
@@ -306,12 +307,12 @@ CASES: list[tuple[str, dict]] = [
         },
     ),
     (
-        "tsukuba_KKF_damp_lap10",
+        "suzuka_KKF_wet_falls_back_to_dry",
         {
-            "track": "tsukuba_2000",
+            "track": "suzuka",
             "car": "KK-F",
             "lap_within_stint": 10,
-            "track_condition": "damp",
+            "track_condition": "wet",
             "ambient_temp_c": 15.0,
             "target_hot_pressure_bar": 1.7,
         },
@@ -357,6 +358,12 @@ EXPECT: dict[str, dict] = {
     "tsukuba_KKSII_dry_sim_target_slower_than_support": {"pace_status": "outside_support"},
     "suzuka_Inferno_dry_sim_only": {"uses_simulation": True, "outlap": "sim"},
     "motegi_KKF_dry_sim_only": {"uses_simulation": True, "outlap": "sim"},
+    # the wet: a cell's own logged wet entry, a simulated wet row, and the
+    # wet -> dry fallback where the cell has no wet entry
+    "tsukuba_FJ_pooled_wet_lap10": {"uses_simulation": False, "heat_step": "exact"},
+    "tsukuba_KKSII_wet_sim_lap10": {"uses_simulation": True, "heat_step": "exact"},
+    "fuji_KKFV2_wet_lap10": {"uses_simulation": True, "heat_step": "exact"},
+    "suzuka_KKF_wet_falls_back_to_dry": {"uses_simulation": False, "heat_step": "fallback(dry)"},
 }
 
 
@@ -392,20 +399,29 @@ def _run_case(label: str, inputs: dict) -> dict:
     }
 
 
-def _check(case: dict, coverage: dict[tuple[str, str, str], dict]) -> None:
+def _check(case: dict, coverage: dict[tuple[str, str, str], dict], model: dict) -> None:
     """Fail where a case no longer pins what it is there for (:data:`EXPECT`),
     or where its provenance is not what the artifact's ``entry_coverage``
     says the lookups answer (an averaged answer is logged)."""
     label = case["label"]
+    inputs = case["inputs"]
+    _rows, heat_step = _answering_rows(
+        model,
+        "g2_typ_by_track_car_cond",
+        inputs["track"],
+        inputs["car"],
+        inputs["track_condition"],
+        global_step=True,
+    )
     got = {
         "uses_simulation": case["uses_simulation"],
         "pace_status": case["pace_status"],
         "outlap": case["provenance"]["outlap"],
+        "heat_step": heat_step,
     }
     for key, want in EXPECT.get(label, {}).items():
         if got[key] != want:
             raise SystemExit(f"{label}: {key} is {got[key]!r}, the case is there for {want!r}")
-    inputs = case["inputs"]
     cell = coverage.get((inputs["track"], inputs["car"], inputs["track_condition"]))
     if cell is None:
         return
@@ -448,7 +464,7 @@ def main() -> None:
     }
     cases_out = [_run_case(label, _with_target(model, label, inputs)) for label, inputs in CASES]
     for case in cases_out:
-        _check(case, coverage)
+        _check(case, coverage, model)
     FIXTURE_PATH.write_text(json.dumps(cases_out, indent=2) + "\n")
     print(f"Wrote {len(cases_out)} cases to {FIXTURE_PATH.relative_to(REPO_ROOT)}")
 

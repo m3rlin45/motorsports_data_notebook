@@ -46,7 +46,7 @@ def _tyres_model() -> dict:
             if r["track_canonical"] == "a":
                 r["track_canonical"] = TRACK
     model["car_aliases"] = {"r": "c", "s": "c"}
-    # a logged wet lap time at TRACK (the pooled car's); none in the damp
+    # a logged wet lap time at TRACK (the pooled car's)
     model["lap_time_typ_by_track_car_cond"].append(
         {
             "track_canonical": TRACK,
@@ -70,7 +70,7 @@ class TestPlace:
         got = se.place_simulated(model, exports_dir)
         assert got["simulation"]["placed"] and got["simulation"]["logged_cells_moved"] == []
         raw = [r for r in got[RAW_HEAT] if r["car"] == "r"]
-        assert sorted(r["condition"] for r in raw) == ["dry", "wet"]  # no logged damp lap time
+        assert sorted(r["condition"] for r in raw) == ["dry", "wet"]
         assert all(r["source"] == "sim" and r["g2_vs_lap_time"]["method"] == "sim" for r in raw)
         assert got[HEAT] == model[HEAT]  # the pooled rows stay the logged ones
         # the chain: the raw car reads its own simulated heat, at its fed use's lap
@@ -111,6 +111,15 @@ class TestPlace:
         )
         # a simulated row answers only its own condition: the wet reads the logged rows
         assert (wet["heat"], wet["lap_time"]) == ("logged", "logged") and "reason" in wet
+
+    def test_no_wet_row_without_a_logged_wet_lap_time(self, exports_dir) -> None:
+        model = _tyres_model()
+        model["lap_time_typ_by_track_car_cond"] = [
+            r for r in model["lap_time_typ_by_track_car_cond"] if r["condition"] != "wet"
+        ]
+        got = se.place_simulated(model, exports_dir)
+        raw = [r for r in got[RAW_HEAT] if r["car"] == "r"]
+        assert [r["condition"] for r in raw] == ["dry"]  # a dry pace is no wet prefill
 
 
 class TestNotPlaced:

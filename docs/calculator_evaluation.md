@@ -30,7 +30,10 @@ minutes unless the fit or the data changed. Each command also runs alone
 The lap simulation's own inputs (the lap index, the cars' sample tables,
 the tracks from other cars' laps) are built on first use and kept in
 `workspace/lapsim/cache/` and `workspace/lapsim/tracks/folds/`; the
-tracks themselves are committed (`data/lapsim/tracks/`).
+tracks themselves are committed (`data/lapsim/tracks/`), and so are the
+export of the simulated laps and the car models it is made from
+(`data/lapsim/exports/`, `data/lapsim/cars/`, both written by
+`lapsim export-entries`).
 
 ## The measure the calculator is judged by: MAE over folds of held-out sessions
 
@@ -45,7 +48,11 @@ temperature, the cell's out-lap, N laps of the session's 25th-percentile
 lap time (what a driver would type) and the compound. The figure is the
 hot-pressure residual at the end of each lap, prediction less the TPMS
 reading: MAE and signed bias in bar, per tyre, pooled, per car, per
-condition and per cell.
+condition (dry and wet; dry, damp and wet before 2026-12-12) and per cell.
+The buckets are keyed on the condition label, so a change to the label
+(docs/track_moisture.md) moves sessions between buckets and so between
+folds: a before/after comparison of a label change is on different folds
+unless the folds are held fixed, and says which it is.
 
 Each fold is fitted once and scored by four calculators on the same rows:
 
@@ -142,7 +149,8 @@ The report carries, by the same measure:
 - the simulated entry in place of the logged one on the cells the
   calculator has logged (leave-date-out);
 - pressure against the TPMS at flying lap 5, reported beside;
-- the wet and damp cells (against a run of the same wet day), the
+- the wet cells (against a run of the same wet day; wet and damp before
+  2026-12-12), the
   chronological first visit, and the pooled entry's cost per raw car.
 
 Two arms are always compared on the stints both have.

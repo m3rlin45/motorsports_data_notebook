@@ -116,11 +116,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_predict.add_argument(
         "--condition",
-        choices=("dry", "damp", "wet"),
+        choices=("dry", "wet"),
         default="dry",
         help="Track condition (default: dry). Picks condition-specific K, τ_sec, "
-        "⟨g²⟩, and lap_time_typ. Damp = light drizzle (~0.1–1 mm/hr); "
-        "wet = light rain or heavier (≥ 1 mm/hr).",
+        "⟨g²⟩, and lap_time_typ. Wet = raining, or the rain stopped within about "
+        "the last two or three daylight hours (spray, standing water); otherwise "
+        "dry, even if the surface still looks dark.",
     )
     p_predict.add_argument(
         "--g2-typ",

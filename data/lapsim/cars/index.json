@@ -1,0 +1,61 @@
+{
+ "made": {
+  "at_utc": "2026-12-12T08:57:53+00:00",
+  "commit": "bf97427bc3b74e608483f5a2cd0f9aed307668c8",
+  "dataset_sessions": 429
+ },
+ "attribution": {
+  "ja": "出典：国土地理院ウェブサイト（地理院タイル：https://maps.gsi.go.jp/development/ichiran.html）「地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成」",
+  "en": "Source: GSI Tiles (elevation tiles, Fundamental Geospatial Data digital elevation model), Geospatial Information Authority of Japan; processed by this project."
+ },
+ "files": [
+  {
+   "car": "Inferno 86",
+   "file": "Inferno_86.json",
+   "raw_cars": [
+    "Inferno 86"
+   ],
+   "exports": [
+    "Inferno_86__fuji_gp.json",
+    "Inferno_86__motegi_full.json",
+    "Inferno_86__sodegaura.json",
+    "Inferno_86__suzuka_full.json",
+    "Inferno_86__tsukuba_2000.json"
+   ]
+  },
+  {
+   "car": "KK-F",
+   "file": "KK-F.json",
+   "raw_cars": [
+    "KK-F",
+    "KK-F-V2"
+   ],
+   "exports": [
+    "KK-F-V2__fuji_gp.json",
+    "KK-F-V2__motegi_full.json",
+    "KK-F-V2__sodegaura.json",
+    "KK-F-V2__suzuka_full.json",
+    "KK-F-V2__tsukuba_2000.json",
+    "KK-F__fuji_gp.json",
+    "KK-F__motegi_full.json",
+    "KK-F__sodegaura.json",
+    "KK-F__suzuka_full.json",
+    "KK-F__tsukuba_2000.json"
+   ]
+  },
+  {
+   "car": "KK-SII",
+   "file": "KK-SII.json",
+   "raw_cars": [
+    "KK-SII"
+   ],
+   "exports": [
+    "KK-SII__fuji_gp.json",
+    "KK-SII__motegi_full.json",
+    "KK-SII__sodegaura.json",
+    "KK-SII__suzuka_full.json",
+    "KK-SII__tsukuba_2000.json"
+   ]
+  }
+ ]
+}

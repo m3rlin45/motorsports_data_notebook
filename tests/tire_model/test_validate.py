@@ -161,26 +161,26 @@ def test_picker_fold_index_returns_disjoint_slices() -> None:
 
 def test_picker_stratifies_by_condition_with_a_smaller_rain_threshold() -> None:
     """With session conditions, buckets are (track, car, condition): the 12
-    dry sessions need min_bucket_size, the 4 damp sessions only need the
+    dry sessions need min_bucket_size, the 4 wet sessions only need the
     rain threshold, and unknown-condition sessions are never held out."""
     dry = [f"dry_{i:02d}" for i in range(12)]
-    damp = [f"damp_{i:02d}" for i in range(4)]
+    wet = [f"wet_{i:02d}" for i in range(4)]
     unk = ["unk_00", "unk_01", "unk_02"]
-    sids = dry + damp + unk
+    sids = dry + wet + unk
     sessions = _make_sessions(
         [{"session_id": sid, "track_canonical": "tsukuba_2000", "car": "CarA"} for sid in sids]
     )
     laps = _make_laps_with_usable_per_session({sid: 8 for sid in sids})
-    cond = {**{s: "dry" for s in dry}, **{s: "damp" for s in damp}, **{s: "unknown" for s in unk}}
+    cond = {**{s: "dry" for s in dry}, **{s: "wet" for s in wet}, **{s: "unknown" for s in unk}}
     out = _pick_holdout_sessions(
         sessions, laps, n_per_bucket=2, min_bucket_size=10, session_condition=cond
     )
-    assert out == sorted(damp)[:2] + sorted(dry)[:2]
-    # fold 1 takes the next slice of each bucket; fold 2 exhausts the damp bucket
+    assert out == sorted(dry)[:2] + sorted(wet)[:2]
+    # fold 1 takes the next slice of each bucket; fold 2 exhausts the wet bucket
     out1 = _pick_holdout_sessions(
         sessions, laps, n_per_bucket=2, min_bucket_size=10, fold=1, session_condition=cond
     )
-    assert out1 == sorted(damp)[2:4] + sorted(dry)[2:4]
+    assert out1 == sorted(dry)[2:4] + sorted(wet)[2:4]
     out2 = _pick_holdout_sessions(
         sessions, laps, n_per_bucket=2, min_bucket_size=10, fold=2, session_condition=cond
     )

@@ -138,12 +138,21 @@ export function cornerColdPressureBar(targetHotPressureBar, effectiveHotTempC, c
   return roundTo(gayLussacColdPressureBar(targetHotPressureBar, effectiveHotTempC, currentTempC), 3);
 }
 
+// The track states a prediction is asked for (predict.py's
+// TRACK_CONDITIONS): dry or wet. 'damp', the third state of models before
+// 2026-12-12, is not one of them.
+export const TRACK_CONDITIONS = Object.freeze(['dry', 'wet']);
+
+// True for 'dry' or 'wet', in any case.
+export function isTrackCondition(condition) {
+  return typeof condition === 'string' && TRACK_CONDITIONS.includes(condition.toLowerCase());
+}
+
 // ---- Condition fallback chain (mirrors predict.py:_CONDITION_FALLBACK) ----
 
 const CONDITION_CHAIN = {
   dry: ['dry'],
-  damp: ['damp', 'dry'],
-  wet: ['wet', 'damp', 'dry'],
+  wet: ['wet', 'dry'], // no wet data: the dry entry
 };
 
 export function conditionChain(condition) {
@@ -317,8 +326,14 @@ export class TireModel {
     return [...new Set(observed)].sort();
   }
 
-  get availableConditions() { return this.dto.conditions.values; }
-  get defaultCondition() { return this.dto.conditions.default; }
+  // The artifact's conditions that are track states: an older artifact's
+  // 'damp' is left out, no prediction is asked for it. Its default, or 'dry'
+  // when that is not a track state.
+  get availableConditions() { return this.dto.conditions.values.filter((c) => TRACK_CONDITIONS.includes(c)); }
+  get defaultCondition() {
+    const d = this.dto.conditions.default;
+    return TRACK_CONDITIONS.includes(d) ? d : 'dry';
+  }
   get wRoad() { return this.dto.energy_balance.w_road; }
   get sunFactorDefault() { return this.dto.energy_balance.t_road_proxy.sun_factor_default; }
   get deltaSunMaxC() { return this.dto.energy_balance.t_road_proxy.delta_sun_max_c; }
@@ -589,8 +604,8 @@ export function predictCorner(model, {
   compound = null, includeOutlap = true, outlapTimeS = null,
 }) {
   const cond = condition.toLowerCase();
-  if (cond !== 'dry' && cond !== 'damp' && cond !== 'wet') {
-    throw new RangeError(`track_condition must be dry/damp/wet; got '${condition}'`);
+  if (!isTrackCondition(cond)) {
+    throw new RangeError(`track_condition must be dry or wet; got '${condition}'`);
   }
 
   // The constants are the car the model was fitted as; the entries (heat,
