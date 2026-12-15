@@ -1835,6 +1835,10 @@ rear bias collapsing from ≈−5 °C to −0.7/−1.5 °C.
 
 ### 2.9 Track condition (rain)
 
+What each weather source is worth to this model (Open-Meteo, ERA5, JMA MSM,
+satellite irradiance, the AMeDAS gauges and thermometers) was measured on
+2026-12-11 and is in [`docs/weather_sources.md`](weather_sources.md).
+
 v0.3 added a `condition` dimension derived from weather data, not run-notes.
 Since 2026-10 the category is the **expected wetness of the track surface**,
 not the rain rate of one hour (`tire_model/wetness.py`), and since

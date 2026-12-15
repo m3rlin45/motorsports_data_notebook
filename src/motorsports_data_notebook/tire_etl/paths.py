@@ -39,6 +39,10 @@ def weather_dir(dataset_root: Path) -> Path:
     return dataset_root / "weather_hourly"
 
 
+def amedas_dir(dataset_root: Path) -> Path:
+    return dataset_root / "weather_amedas_10min"
+
+
 def manifest_path(dataset_root: Path) -> Path:
     return dataset_root / "MANIFEST.jsonl"
 
