@@ -3,6 +3,9 @@
 What the lap simulation (`src/motorsports_data_notebook/tire_model/lapsim/`,
 `docs/tire_model.md` §2.12) produces that other code is built from. The
 gates' reports and caches are not here: they go to `workspace/lapsim/`.
+`exports/` (the simulated laps the pressure model's simulated entries are
+made from) and `cars/` (the car models they are made from) are written
+together by `just tire-lapsim export-entries` (`lapsim/sim_export.py`).
 
 ## `tracks/`
 
@@ -41,3 +44,47 @@ Everything else in a track file comes from the cars' own logs. A lap
 simulated on these tracks, and anything computed from one (a pace table, a
 simulated entry of the tire pressure model), carries the bank in it and
 the same attribution.
+
+## `cars/`
+
+One file per car, `<car>.json` (`Inferno_86.json`, `KK-F.json`,
+`KK-SII.json`), written by `just tire-lapsim export-entries` in the same
+run as `exports/`: the car model every export of the car's raw cars is
+solved with (the car fitted on all its laps, with its
+cornering limit, the driver's braking use, the typical use and the logged
+ranges of use put on it). A car here is a family: the KK-F-V2 is a
+powertrain of the KK-F, so `KK-F.json` holds both and an export names the
+powertrain it is solved for (`assumes.powertrain`). The files are not
+edited by hand: a change to the car fit lands by running the command
+again, and a retrain shows as a diff of these files. Numbers are to 7
+significant digits, as the export's, and keys are sorted.
+`CarModel.load` (`lapsim/car.py`) reads a file; nothing else reads them
+yet. Solved again from its file (`pace.build_table`), a car gives its
+exports again within the rounding: the lap time at the fed use the same
+to 0.0001 s on every export, and about 2 % of the binned numbers moved,
+most in the last digit and a few bins by up to 0.003 (m/s or g), as any
+change of one part in 10⁷ to the car moves them (a sample falls into the
+next one-second bin).
+
+| key | what it holds |
+|---|---|
+| `car`, `raw_car` | the car (the family; the two are the same here) |
+| `mass_kg` | the mass with the driver, where one is published |
+| `grip` | the limits: `mu_y` (cornering, as the solver takes it; set to the limit), `mu_y_limit`, `mu_b` (braking), `brake_ellipse`, `onset_s`, `drive_share` |
+| `power` | `c_drag`, `k_corner_drag`, `rho_ref`, `engines` (per powertrain: specific power, curve, gears, shift point and time), `default_engine` (the latest powertrain), its `p_specific`, the pooled `a_ft_by_v` and the day-to-day spread `day_sd` |
+| `wet` | `grip_scale`, the wet laps' grip as a share of the dry |
+| `driver` | how the car is driven apart from its limits: `brake_use`, `brake_use_ellipse`, `use_ref` (the typical use) |
+| `support` | the speed ranges the sample tables cover |
+| `ref_u` | per layout, the use of the day's best laps |
+| `meta` | the fit's workings: the limit (`limit`, `mu_y_apex_table`, `braking_best`), the typical use (`use_ref`), the logged ranges of use per layout (`use_range`, `use_range_wet`: an export's support), what it was `fitted_from`, and where each number came from |
+| `made` | the export run it belongs to: `at_utc`, `commit`, `dataset_sessions`, the same as `exports/index.json`'s and every export file's |
+| `exports` | the export files solved with this car |
+
+`index.json` lists the files (per car its raw cars and exports), with the
+run's `made` and GSI's attribution (above: a car's limit and use are read
+on the banked tracks). It is the cars' own: the export's index is what a
+retrain reads, and it is not changed by the cars.
+
+Gate C2 (`check-car-fit`) writes its own car files to
+`workspace/lapsim/cars/`; those are the gate's (each car fitted for that
+gate's report) and are not these.
