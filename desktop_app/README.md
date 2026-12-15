@@ -69,6 +69,18 @@ The first run will download and install Python in Wine (~5-10 minutes). Subseque
 
 Output: `desktop_app/dist/InfernoAnalyzer.exe`
 
+**From WSL**, still in `desktop_app/`, run the built exe on Windows:
+
+```bash
+powershell.exe -Command "Start-Process '$(wslpath -w dist/InfernoAnalyzer.exe)'"
+```
+
+or copy it to the Windows Desktop (PowerShell's `GetFolderPath` resolves the desktop, which handles OneDrive redirection):
+
+```bash
+DESKTOP=$(powershell.exe -Command '[Environment]::GetFolderPath("Desktop")' 2>/dev/null | tr -d '\r') && cp dist/InfernoAnalyzer.exe "$(wslpath "$DESKTOP")/"
+```
+
 ### Option 2: Build Native Linux Binary
 
 Build a Linux executable that runs on most modern Linux distributions.
@@ -138,8 +150,8 @@ Run directly without building an exe (requires Python):
 
 ```bash
 cd desktop_app
-pip install -e .
-python -m inferno_analyzer
+uv sync
+uv run python -m inferno_analyzer
 ```
 
 ## Usage
