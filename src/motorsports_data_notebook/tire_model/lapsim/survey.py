@@ -55,8 +55,10 @@ every metre (``just tire-lapsim survey-fuji``, :func:`run_survey`):
    height profile from the ground points (:func:`kerb_heights`).
 
 The table (:func:`write_table`) carries the attribution in its header;
-:func:`check_survey` is the gate of #251. Coordinates: JGD2011 plane
-rectangular VIII (EPSG:6676; ``x`` east and ``y`` north here, as the LAS
+:func:`check_survey` is the gate of #251. After the pit lane's table
+(:mod:`.survey_pit`), the road's surface off each table's per-station
+plane is gridded beside it as an optional layer (:mod:`.survey_residual`).
+Coordinates: JGD2011 plane rectangular VIII (EPSG:6676; ``x`` east and ``y`` north here, as the LAS
 files have them) and JGD2011 latitude/longitude (:func:`jpc_to_latlon`,
 Krüger's series to 5th order, no external library). JGD2011 is a fixed
 frame: where GSI revised coordinates after the 2011 earthquake (Aomori to
@@ -3874,6 +3876,19 @@ def run_survey(
         pit, Path(out).with_name("fuji_gp_pit.csv") if table_path else None
     )
     report.notes.append(f"Pit lane table: {pit_out}")
+    # the surface off the plane: an optional layer beside each table
+    from . import survey_residual
+
+    res_items, res_notes, _ = survey_residual.run_residuals(
+        Path(out),
+        Path(pit_out),
+        las_files,
+        dem,
+        strips={"track": survey.meta["strips"], "pit lane": pit.meta["strips"]},
+        points={"track": survey.meta.pop("ground"), "pit lane": pit.meta.pop("ground")},
+    )
+    report.items += res_items
+    report.notes += res_notes
     if figures:
         fig_dir = root / "figures"
         b2_off = None

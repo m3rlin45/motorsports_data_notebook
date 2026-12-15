@@ -2902,8 +2902,9 @@ the 10–20 m a car takes to reach or leave the limit.
 **Ready for a lap simulation of any line (the readiness review of
 2026-12-12).** An independent review judged the table "ready with listed
 fixes" as the track of a simulation that drives arbitrary lines; each was
-checked against the data before it was fixed. The table is format 2 now
-(`data/lapsim/survey/README.md` has the reading rules; the header says them too).
+checked against the data before it was fixed. The table is format 3 now
+(the heights refit on the levelled strips, below;
+`data/lapsim/survey/README.md` has the reading rules; the header says them too).
 
 - *A smooth reference line* (`lapsim/survey_line.py`). Every station is
   on a line fitted to the measured centre line by ℓ1 trend filtering of
@@ -2925,10 +2926,10 @@ checked against the data before it was fixed. The table is format 2 now
   measured line jogs by 25–30 cm over 10 m at the end of the
   construction); the closing station like any other. Heights: `z_m` is a
   piecewise parabola fitted to the height of the plane across each section
-  at the line (`z_section_m`: 1.8 mm of white noise per station, the ground
-  model at the point 7.5 mm), within 3.6 mm rms of it; grade and vertical
-  curvature are its derivatives, the bank a piecewise-linear fit to the
-  measured cross-slope, the twist its derivative.
+  at the line (`z_section_m`), grade and vertical curvature are its
+  derivatives, the bank a piecewise-linear fit to the measured
+  cross-slope, the twist its derivative. Since format 3 the sections are
+  read on the levelled LiDAR strips, not the ground model (below).
 - *The path function* (`lapsim/survey_path.py`, numpy only, so it runs in
   Pyodide). A line is the reference and an offset `d(s)`: Frenet offset
   geometry, `q = 1 − κₘd`, heading `ψ + atan2(d′, q)`, curvature
@@ -2942,15 +2943,16 @@ checked against the data before it was fixed. The table is format 2 now
   10 m, `curvature_over`): 8.9·10⁻⁵ /m rms from `kappa_heat` (the point
   curvature is 5·10⁻⁴: read κ over the same window as the track); grade
   processed as the track's (20 m mean, ± 24 m) 0.23 points rms; vertical
-  curvature r 0.991; bank (± 10 m mean) 0.50 points rms. The lap with the
+  curvature r 0.991; bank (± 10 m mean) 0.51 points rms. The lap with the
   path's curvature only: +0.012 / +0.014 / +0.014 % (Inferno 86, KK-SII,
   KK-F at u 0.9); with grade and vertical curvature too, within 0.02 %;
-  with the survey's bank too, −0.11 / −0.09 / −0.08 %, outside the
+  with the survey's bank too, −0.10 / −0.09 / −0.08 %, outside the
   review's ± 0.05 %. That is the bank, not the path function: the
   survey's bank alone moves the lap −0.07 to −0.08 % (it is the LiDAR's
   plane across the asphalt, the track's GSI's 5 m model over ± 5 m; r
-  0.988, 0.5 points rms apart, the survey leaning 0.013 points more into
-  the turns). Not tuned.
+  0.988, 0.5 points rms apart, the survey leaning 0.016 points more into
+  the turns). Not tuned. (Figures on the format 3 table; on format 2 they
+  were 0.50 points, −0.11 / −0.09 / −0.08 % and 0.013.)
 - *Limits as columns* (`LIMIT_DEFINITION`, in the header and the README):
   the paint's outer side (its width the median of the run where the LiDAR
   shows it, else 0.26 m flagged assumed: 59 % of the left and 38 % of the
@@ -2967,20 +2969,22 @@ checked against the data before it was fixed. The table is format 2 now
   out at right 304–312 as missing; its strips show the first are kerbs and
   the last is not a kerb bordering the track.
 - *The kerbs' heights* from the ground points per 10 m piece (median per
-  0.1 m bin above the asphalt inside the edge): raised (middle ≥ 1.5 cm or
-  top ≥ 2.5 cm), flat or island. Against the review's readings: Dunlop's
-  apex (left 2,888–2,904) +3.0 cm in the middle, +7.7 at the top (review
-  +2.8, +7.6); before T1 (left 640–720) +3.8 / +5.7 (+4.0 to +5.4); 100R
-  (right 1,160–1,280) a lip of +5.0 then a gutter to −1.0 (+4.6, a 5 cm
-  gutter); the last corner (left 3,770–3,860) flat, a drain −5.3 beyond
-  (−5); the hairpin's entry and the 13th +1.2 and +1.1 (+1–2); the island
-  +0.3 (0). All within 1 cm.
+  0.1 m bin above the asphalt inside the edge; on the levelled strips since
+  format 3): raised (middle ≥ 1.5 cm or top ≥ 2.5 cm), flat or island.
+  Against the review's readings: Dunlop's apex (left 2,888–2,904) +2.6 cm
+  in the middle, +7.4 at the top (review +2.8, +7.6); before T1 (left
+  640–720) +4.1 / +5.4 (+4.0 to +5.4); 100R (right 1,160–1,280) a lip of
+  +4.8, then −0.1 beyond (+4.6, −0.4); the last
+  corner (left 3,770–3,860) flat, a drain −5.0 beyond (−5); the hairpin's
+  entry and the 13th +1.3 and +1.2 (+1–2); the island +0.4 (0). All
+  within 1 cm.
 - *Pit joins*: the lane's plane is fitted over at least 4 m (at a mouth
   carried on over the track's asphalt: the first 13 stations had a frozen
   cross-slope of 0.0146; they now read 0.017–0.032, fitted 0.019–0.027,
   where the track's is 0.025),
   and held across each mouth to the track's road height on the line they
-  share: 0.32 cm at most (each fitted alone 1.5 cm). The 2.6 m step of the
+  share: 0.41 cm at most (each fitted alone 2.0 cm; on format 2, 0.32 and
+  1.5). The 2.6 m step of the
   lane's right edge at pit s 645 is real (the working lane ends; the
   garages' front gives way to the lane's line over about 5 m); the 0.28
   /m curvature at 651 was the centre line's and is gone with the fitted
@@ -3015,6 +3019,107 @@ checked against the data before it was fixed. The table is format 2 now
   sessions with GPS glitches, 2025-05-19, 61 → 53 % and 85 → 64 %), the
   shift moved by a median of 0.36 m (the limits now carry the paint's
   width everywhere).
+
+**The surface off the plane (residual grid, 2026-12-15).** `survey-fuji`
+now also grids the raw ground points' heights above `path()`'s plane
+(`z_m + d·tan(bank_rad)`) beside each table (`fuji_gp_residual.npz`,
+`fuji_gp_pit_residual.npz`, `lapsim/survey_residual.py`). The grid has
+1 m × 0.5 m cells, holds the median with a count, a spread and the
+surface's kind (asphalt, paint, kerb, island, merge area), and takes
+283 kB and 36 kB. It is an optional layer:
+`SurveyTrack.residual(s, d)` and `path(..., surface="residual")` add it
+on top, and nothing needs it.
+
+The raw points carry the flight strips' height disagreement:
+- ±2–3 cm by strip, up to 7 cm, varying with the scan angle and along
+  the strip;
+- a raw cell's median is 4.8 mm noisy, and the points scatter 15.3 mm
+  about it.
+
+Each strip's offset is read on the cells two or more strips share (10 m
+blocks, smoothed over ±20 m, zero-mean per block) and removed. After
+that:
+- a cell's median is 1.6 mm noisy (split halves) and the points scatter
+  5.6 mm about it;
+- LAS tiles agree to 2 mm where they meet;
+- the painted line reads +2 mm.
+
+On the track's asphalt (on the refit tables, below):
+- **Off the plane:** 3.8 mm rms, 95 % within 7.5 mm. The bank's slope is
+  off the residual's by 0.021 points in the median and 0.077 at the 95th
+  percentile.
+- **The level of a row** (the mean across the asphalt over 20 m) is within
+  1.2 mm of the plane at 95 % of the lap and 2.8 mm at most.
+- **Off each station's own line across:** 2.9 mm rms.
+- **Crown across** (the middle above the chord of a parabola fitted from
+  0.75 m inside each edge): −0.3 mm in the median, 5–95 % −8 to +7 mm,
+  against 1.1 mm of noise a station.
+  - It is coherent over 20–80 m: crowned 8–14 mm at s 391–416, 752–790,
+    3,036–3,061 and 3,698–3,776;
+  - dished 7–12 mm at 1,979–2,008, 2,153–2,231 and 2,816–2,836 (to
+    −26 mm), and in stretches over 3,105–3,399.
+- **One local feature beyond the bank's smoothing:** a full-width −14 mm
+  dip, 5 m long, at s 2,942–2,951, where a resurfaced band on the
+  orthophoto ends. It is the one step over 5 mm between 10 m blocks of
+  the row level (5.6 mm at s 2,950).
+
+On the pit lane, the residual is 9.8 mm rms: its fast lane and working
+lane have their own crossfalls. A 1 m strip at the garages' front lies
+5–9 cm low; it is seen by one flight strip only (a gutter, or returns
+under the canopy).
+
+The plane stays the default.
+
+**Heights on the levelled strips (the refit, format 3, 2026-12-15).** The
+first grid showed full-width bands of +15 to +20 mm (s 50–130,
+4,520–4,555) and −14 mm (3,300–3,350): `z_m` and the bank were fitted on
+the prefecture's 0.5 m ground model, which mixes the flight strips, while
+the grid levelled them. The tables' heights and bank are now fitted on the
+same levelled points (`lapsim/survey_strips.py`, called by `survey-fuji`
+whether or not a grid is written), so the plane and the grid share one
+datum.
+- *Datum.* The strips' offsets are removed with their mean held at zero
+  per 10 m. What remains of the ground model is the long wave: the levelled
+  heights get the ground model's mean over ±250 m (it adds −1.9 to
+  +2.9 mm on the track, −1.3 to +0.8 on the pit lane). The lap's level, the
+  544.3–581.3 m range and the terrain asset stay the ground model's.
+  `z_m` is off the ground model's sections by +0.0 mm on average, 4.6 mm
+  rms, 29.5 mm at most (s 49, inside the old band, where the ground model
+  followed neither strip; on format 2, 3.6 and 30.9). On the pit lane:
+  −0.5, 8.0 and 44 mm (pit s 58).
+- *Fit.* The same ℓ1 trend filters (piecewise parabola for the height,
+  piecewise linear for the bank, the same knots' rule). The sections from
+  the points are less noisy (white noise 0.39 mm and 0.0106 points a
+  station, against the ground model's 1.84 mm and 0.0475), so the
+  regularisation is scaled by that ratio (0.42 and 0.045 of format 2's on
+  the track; 0.55 and 0.055 on the pit lane). Measured on a station's
+  white noise, the smoothing is the same as before; it follows the road
+  more closely because the road's measurement is better. The bank's
+  largest errors were stiffness, not the measurement (there the points'
+  slope and the ground model's agree to 0.06–0.07 points), so no knot was
+  moved: at the widening (s 2,005–2,045) the plane's slope off the
+  surface's went from 0.134 rms / 0.234 max to 0.059 / 0.110 points, at
+  the bank's turnover (3,375–3,425) from 0.177 / 0.379 to 0.082 / 0.215.
+  Twist: rms 3.65 → 3.70·10⁻⁴ rad/m, largest 1.91 → 2.11·10⁻³.
+- *What moved.* Steepest grades over 10 m −10.02 / +8.73 → −10.06 /
+  +8.75 % (per station −10.03 / +8.77 → −10.08 / +8.81); the lap's lowest
+  station 2 m earlier; the pit join 0.32 → 0.41 cm; the kerbs' heights by
+  up to 0.9 cm, all still within 1 cm of the review's. The reference line's
+  x, y, heading and curvature and every limit and edge are unchanged byte
+  for byte. The solver on the survey's profile against the committed track
+  (Inferno 86 / KK-SII / KK-F): bank only −0.074 / −0.081 / −0.070 →
+  −0.072 / −0.079 / −0.071 %; grade only −0.016 / −0.002 / +0.001 →
+  −0.017 / −0.003 / +0.001; vertical curvature only +0.010 / +0.018 /
+  +0.019 → +0.011 / +0.019 / +0.020; all four −0.106 / −0.093 / −0.079 →
+  −0.103 / −0.091 / −0.079.
+- *Precision.* Row by row, the plane now sits on the strips' consensus
+  (above). The consensus is the strips' mean; a bias all strips share is
+  not seen, and the absolute level is the ground model's over ±250 m.
+  Every track station is seen by two or more strips. On the pit lane,
+  s 343–419 along the garages is seen by one strip only, so its level
+  there is that strip's (uncertain by ±2–3 cm), and at the exit's mouth
+  (pit s 740–752) the lane's surface lies 8–19 mm above its plane, which
+  is held to the track's on the line they share.
 
 What is left for whoever builds the simulation: a line optimiser and the
 solver reading `path()` (the solver takes the track's 2 m nodes; κ must be

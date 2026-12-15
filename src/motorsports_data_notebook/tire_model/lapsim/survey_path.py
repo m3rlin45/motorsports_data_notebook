@@ -20,10 +20,14 @@ Conventions (those of :class:`.track.TrackModel` and :mod:`.solver`):
   ``dz/ds`` (positive uphill); ``kappa_v`` is ``d(grade)/ds`` (positive in a
   sag, negative over a crest).
 
-The road across a station is a plane (its height ``z + d·tan(bank)``; the
-survey's residual from it is 1.4 cm rms with no crown), so the path's
-height, grade, vertical curvature and bank follow from the reference's and
-``d``. The path's curvature is exact for an offset curve (the Frenet form):
+The road across a station is a plane (its height ``z + d·tan(bank)``), so
+the path's height, grade, vertical curvature and bank follow from the
+reference's and ``d``. The real surface's departure from that plane (a
+crown, a dip, a patch's edge: about 6 mm rms on the asphalt) is an optional
+layer beside the table, the residual grid (:class:`ResidualGrid`,
+``<table>_residual.npz``): the geometry is complete without it, and
+:meth:`SurveyTrack.residual` / ``path(..., surface="residual")`` add it on
+top where it is there. The path's curvature is exact for an offset curve (the Frenet form):
 with ``q = 1 − κₘ·d`` (``κₘ`` the reference's mathematical curvature) its
 heading is ``ψ + atan2(d′, q)`` and its curvature
 ``(κₘ + (q·d″ − d′·q′)/(q² + d′²)) / √(q² + d′²)``.
@@ -31,6 +35,8 @@ heading is ``ψ + atan2(d′, q)`` and its curvature
 
 from __future__ import annotations
 
+import io
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -93,6 +99,9 @@ class PathSample:
     to_right_limit: np.ndarray
     left_limit_type: np.ndarray
     right_limit_type: np.ndarray
+    #: The surface's residual off the plane at each sample (m; NaN where the
+    #: grid has none), given only for ``path(..., surface="residual")``.
+    residual: np.ndarray | None = None
 
     def curvature_over(self, window_m: float = 10.0) -> np.ndarray:
         """The path's curvature as :mod:`.track` reads it (``kappa_heat``:
@@ -124,6 +133,136 @@ LIMIT_DEFINITION = (
 )
 
 
+#: The residual grid's file format (:func:`read_residual`).
+RESIDUAL_FORMAT = "motorsports_data_notebook.survey_residual/1"
+#: The int16 millimetre value of an empty cell.
+RESIDUAL_EMPTY = -32768
+#: A cell's kind (by its centre): asphalt inside the edges, the painted
+#: edge line, a raised or a flat kerb, a painted island, the merge area
+#: beyond a pit lane's blend line (asphalt, track), off the surface.
+RESIDUAL_KIND_CODES = {
+    "asphalt": 0,
+    "paint": 1,
+    "kerb_raised": 2,
+    "kerb_flat": 3,
+    "island": 4,
+    "merge": 5,
+    "off": 255,
+}
+
+
+def residual_path_for(table_path: Path) -> Path:
+    """Where a table's residual grid lies: ``<stem>_residual.npz`` beside it."""
+    table_path = Path(table_path)
+    return table_path.with_name(f"{table_path.stem}_residual.npz")
+
+
+@dataclass
+class ResidualGrid:
+    """The road's surface off the per-station plane (an optional layer).
+
+    Row ``i`` is station ``i`` of the table (the metre centred on it);
+    column ``j`` is ``d = d0 + j·dd`` (positive left, the cell ``dd`` wide).
+    ``residual_m``: the median height of the LiDAR ground points in the
+    cell above the plane ``z_m + d·tan(bank_rad)`` (the height
+    :meth:`SurveyTrack.path` gives), after the flight strips were levelled;
+    NaN off the surface or with too few points. ``count``: the points;
+    ``spread_m``: their robust spread; ``kind``: :data:`RESIDUAL_KIND_CODES`.
+    ``meta``: the file's own description (noise, attribution, ...)."""
+
+    residual_m: np.ndarray
+    count: np.ndarray
+    spread_m: np.ndarray
+    kind: np.ndarray
+    d0: float
+    dd: float
+    closed: bool
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def d(self) -> np.ndarray:
+        """The cells' centres across (m, positive left)."""
+        return np.asarray(self.d0 + self.dd * np.arange(self.residual_m.shape[1]))
+
+    def kind_mask(self, *names: str) -> np.ndarray:
+        """Cells of any of the named kinds (``"asphalt"``, ``"kerb_raised"``, ...)."""
+        codes = [RESIDUAL_KIND_CODES[n] for n in names]
+        return np.asarray(np.isin(self.kind, codes))
+
+    def at(self, s: Any, d: Any, length_m: float, spacing_m: float) -> np.ndarray:
+        """The residual at ``(s, d)`` (m): bilinear between the cells'
+        centres over the cells that have a value; NaN where the cell holding
+        the point has none or the point is off the grid (a closed line's
+        rows wrap)."""
+        s = np.asarray(s, float)
+        d = np.asarray(d, float)
+        s, d = np.broadcast_arrays(s, d)
+        n, nd = self.residual_m.shape
+        u = (np.mod(s, length_m) if self.closed else s) / spacing_m
+        v = (d - self.d0) / self.dd
+        iu = np.round(u).astype(np.int64)
+        jv = np.round(v).astype(np.int64)
+        if self.closed:
+            inside = np.isfinite(u)
+            iu = iu % n
+        else:
+            inside = (u >= -0.5) & (u <= n - 0.5)
+        inside &= (v >= -0.5) & (v <= nd - 0.5)
+        iu = np.clip(iu, 0, n - 1)
+        jv = np.clip(jv, 0, nd - 1)
+        g = self.residual_m
+        out = np.full(s.shape, np.nan)
+        ok = inside & np.isfinite(g[iu, jv])
+        if not ok.any():
+            return out
+        uu, vv = u[ok], np.clip(v[ok], 0.0, nd - 1.0)
+        i0 = np.floor(uu).astype(np.int64)
+        j0 = np.minimum(np.floor(vv).astype(np.int64), nd - 2) if nd > 1 else np.zeros_like(i0)
+        tu, tv = uu - i0, vv - j0
+        if self.closed:
+            i1 = (i0 + 1) % n
+            i0 = i0 % n
+        else:
+            i0c = np.clip(i0, 0, n - 1)
+            i1 = np.clip(i0 + 1, 0, n - 1)
+            i0 = i0c
+            tu = np.clip(tu, 0.0, 1.0)
+        j1 = np.minimum(j0 + 1, nd - 1)
+        num = np.zeros(len(uu))
+        den = np.zeros(len(uu))
+        for ii, wi in ((i0, 1.0 - tu), (i1, tu)):
+            for jj, wj in ((j0, 1.0 - tv), (j1, tv)):
+                val = g[ii, jj]
+                w = wi * wj * np.isfinite(val)
+                num += w * np.nan_to_num(val)
+                den += w
+        out[ok] = num / np.maximum(den, 1e-12)
+        return out
+
+
+def read_residual(path: Path) -> ResidualGrid:
+    """A residual grid from its ``.npz`` (no pickles; numpy only)."""
+    raw = Path(path).read_bytes()
+    with np.load(io.BytesIO(raw), allow_pickle=False) as z:
+        meta = json.loads(bytes(z["meta"]).decode("utf-8"))
+        if meta.get("format") != RESIDUAL_FORMAT:
+            raise ValueError(f"{path}: not a residual grid ({meta.get('format')!r})")
+        mm = z["residual_mm"]
+        res = np.where(mm == RESIDUAL_EMPTY, np.nan, mm.astype(float) / 1000.0)
+        count = np.asarray(z["count"])
+        spread = np.where(np.isfinite(res), z["spread_mm"].astype(float) / 1000.0, np.nan)
+        return ResidualGrid(
+            residual_m=res,
+            count=count,
+            spread_m=spread,
+            kind=np.asarray(z["kind"]),
+            d0=float(meta["d0_m"]),
+            dd=float(meta["dd_m"]),
+            closed=bool(meta["closed"]),
+            meta=meta,
+        )
+
+
 @dataclass
 class SurveyTrack:
     """The surveyed table as a reference line and its profiles, read with
@@ -149,6 +288,9 @@ class SurveyTrack:
     closed: bool
     length_m: float
     columns: dict[str, np.ndarray] = field(default_factory=dict)
+    #: The optional surface layer (:class:`ResidualGrid`); None: the plane
+    #: alone, which is the whole geometry.
+    residuals: ResidualGrid | None = None
 
     # ------------------------------------------------------------ building
 
@@ -193,10 +335,19 @@ class SurveyTrack:
         )
 
     @classmethod
-    def load(cls, path: Path | None = None, *, closed: bool | None = None) -> "SurveyTrack":
+    def load(
+        cls,
+        path: Path | None = None,
+        *,
+        closed: bool | None = None,
+        residuals: bool | Path = True,
+    ) -> "SurveyTrack":
         """The committed track (``data/lapsim/survey/fuji_gp.csv``) or the
         table at ``path`` (a pit lane's table is open: its name ends in
-        ``_pit.csv``, or say so)."""
+        ``_pit.csv``, or say so). ``residuals``: read the residual grid
+        beside the table (``<stem>_residual.npz``) or at the path given,
+        if it is there; a missing grid is no error (:attr:`residuals` is
+        None and the track is the plane alone). False: do not look."""
         if path is None:
             from ...tire_etl.paths import repo_root
 
@@ -208,7 +359,26 @@ class SurveyTrack:
         out = cls.from_columns(cols, closed=closed)
         header = [r for r in path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
         out.columns["__header__"] = np.asarray(header, dtype=object)
+        if residuals is not False:
+            rpath = residual_path_for(path) if residuals is True else Path(residuals)
+            if rpath.exists():
+                out.residuals = read_residual(rpath)
         return out
+
+    # ------------------------------------------------------------ the surface layer
+
+    @property
+    def has_residuals(self) -> bool:
+        return self.residuals is not None
+
+    def residual(self, s: Any, d: Any) -> np.ndarray:
+        """The surface's height above the plane at ``(s, d)`` (m): the
+        residual grid read bilinearly (:meth:`ResidualGrid.at`); NaN where it
+        has no value, and everywhere when there is no grid."""
+        s = np.asarray(s, float)
+        if self.residuals is None:
+            return np.full(np.broadcast(s, np.asarray(d, float)).shape, np.nan)
+        return self.residuals.at(s, d, self.length_m, self.h)
 
     # ------------------------------------------------------------ the reference
 
@@ -308,6 +478,7 @@ class SurveyTrack:
         *,
         d1: Any = None,
         d2: Any = None,
+        surface: str = "plane",
     ) -> PathSample:
         """A line at offset ``d`` (m, positive left) from the reference at
         stations ``s`` (arrays of one length; ``s`` increasing, continuous
@@ -315,7 +486,14 @@ class SurveyTrack:
         ``d′`` and ``d″`` against ``s`` where the caller has them; otherwise
         they are ``d``'s differences at the given stations (central inside,
         one-sided at the ends; a closed line's samples are not taken to
-        wrap)."""
+        wrap). ``surface``: ``"plane"`` (the default: the road across a
+        station is a plane) or ``"residual"``: ``z`` is the plane's plus the
+        residual grid's value where it has one (:meth:`residual`, also
+        returned as :attr:`PathSample.residual`; the plane where it has
+        none or there is no grid); grade, vertical curvature and bank stay
+        the plane's."""
+        if surface not in ("plane", "residual"):
+            raise ValueError(f"surface must be 'plane' or 'residual', not {surface!r}")
         s = np.atleast_1d(np.asarray(s, float))
         d = np.broadcast_to(np.asarray(d, float), s.shape).astype(float)
         if d1 is None:
@@ -351,6 +529,10 @@ class SurveyTrack:
         else:
             sigma = np.zeros_like(s)
         k = r["station"]
+        resid = None
+        if surface == "residual":
+            resid = self.residual(s, d)
+            z = z + np.nan_to_num(resid)
         return PathSample(
             s=s,
             d=d,
@@ -370,6 +552,7 @@ class SurveyTrack:
             to_right_limit=r["right_limit_m"] + d,
             left_limit_type=self.left_limit_type[k],
             right_limit_type=self.right_limit_type[k],
+            residual=resid,
         )
 
     # ------------------------------------------------------------ the inverse
