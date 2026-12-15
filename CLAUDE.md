@@ -20,6 +20,7 @@
 - A fix goes in the latest stage that can hold it: training-time cleaning, then the query-time loaders; the extractor last, since a change there is a version bump and a full re-extract (20+ min).
 - Do not tune a term, add a measure or move a pairing to make a gate pass. Turning on a default, porting the solver or deleting the logged entries is the owner's call.
 - A change to a track, a car model, the heat chain or the pressure fit is judged and landed by the recipe in `docs/calculator_evaluation.md`.
+- Read `data/lapsim/survey/README.md` before changing the Fuji survey, its readers (`track_outline.py`, `track3d.py`) or `data/track_outlines/`.
 
 ## Conventions
 

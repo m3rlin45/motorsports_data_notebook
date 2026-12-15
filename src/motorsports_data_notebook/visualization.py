@@ -38,6 +38,7 @@ __all__ = [
     "plot_tire_grip_scatter",
     "plot_tire_thermography",
     "plot_track_map",
+    "plot_track_map_3d",
     "plot_track_segments",
     "save_corner_comparison",
     "save_corner_map",
@@ -1179,6 +1180,422 @@ def plot_track_map(
                 yanchor="bottom",
                 showarrow=False,
                 font=dict(size=9, color="#666666"),
+            )
+        ],
+    )
+    return fig
+
+
+#: Colours of the 3D track (plot_track_map_3d).
+_TRACK3D_STYLE = {
+    "asphalt": "#5b5e63",
+    "pit": "#77736c",
+    "paint": "#f4f4f4",
+    "kerb": "#d0342c",
+    "blend": "#2f6fdf",
+    "sf": "#ffffff",
+    "lap": "#ff5a1f",
+    "other_laps": "#2b2b2b",
+    "background": "#f3f5f7",
+    "terrain": [[0.0, "#3f6b3a"], [0.45, "#7f9a5a"], [0.8, "#b8b083"], [1.0, "#d8d2bd"]],
+}
+#: Heights above the road at which things are drawn (metres, true scale),
+#: so that nothing lies in the road's plane with it.
+_LIFT_M = {"paint": 0.03, "kerb": 0.05, "sf": 0.06, "lap": 0.3}
+
+
+def _mesh_trace(mesh: Any, **kwargs: Any) -> go.Mesh3d:
+    return go.Mesh3d(
+        x=mesh.x.astype(np.float32),
+        y=mesh.y.astype(np.float32),
+        z=mesh.z.astype(np.float32),
+        i=mesh.i.astype(np.int32),
+        j=mesh.j.astype(np.int32),
+        k=mesh.k.astype(np.int32),
+        **kwargs,
+    )
+
+
+def plot_track_map_3d(
+    lat: ArrayLike,
+    lon: ArrayLike,
+    color_channels: list[tuple[ArrayLike, str, str]] | None = None,
+    *,
+    other_laps: dict[str, tuple[ArrayLike, ArrayLike]] | None = None,
+    outline: Any = "auto",
+    fit_to_outline: bool | tuple[float, float] = False,
+    vertical_exaggeration: float = 2.5,
+    terrain: bool = True,
+    width: int = 1000,
+    height: int = 750,
+    title: str | None = None,
+) -> go.Figure:
+    """Plot logged laps on the surveyed track in 3D.
+
+    Where the package has a 3D survey of the track (today Fuji Speedway's GP
+    course, :mod:`.track3d`), the asphalt is drawn as a surface at its
+    surveyed heights and cross-slope, with the painted edge lines, the kerbs,
+    the pit lanes' blend lines and the line across the track, the pit lane
+    where it was surveyed (its own surface in another grey, with its lane
+    line and the lines across it), and the terrain round it where its asset
+    is packaged. Each lap is mapped onto the road and the pit lane
+    (:func:`.track3d.map_lap`): its height is that of the surface it is on,
+    a little above it. Elsewhere this falls back to the 2D
+    map (:func:`plot_track_map`) with a warning.
+
+    Parameters
+    ----------
+    lat, lon : array-like
+        The main lap's GPS position.
+    color_channels : list of (values, label, colorscale), optional
+        Colour the main lap by channels; the first is shown, the others can
+        be switched on in the legend. Without, the main lap is one colour.
+    other_laps : dict of label -> (lat, lon), optional
+        More laps, drawn as thin dark lines.
+    outline : "auto", str, TrackOutline, Track3D or None, default "auto"
+        ``"auto"`` finds the layout the laps were driven on; a layout id
+        forces one; None draws the 2D GPS map.
+    fit_to_outline : bool or (east_m, north_m), default False
+        Move every lap by one rigid translation onto the survey: True fits
+        it on all the laps given (:func:`.track_outline.fit_shift`), a pair
+        gives it. Shifted positions are not the raw GPS, and the figure says
+        so in its title.
+    vertical_exaggeration : float, default 2.5
+        Heights are drawn this many times their true scale (1 is true
+        scale); plan distances are always to scale.
+    terrain : bool, default True
+        Draw the terrain round the track where its asset is packaged.
+    width, height : int
+        Figure size in pixels.
+    title : str, optional
+        Plot title.
+
+    Returns
+    -------
+    plotly.graph_objs.Figure
+        ``fig.layout.meta`` holds ``{"track3d": layout id or None,
+        "shift_m": (east, north) or None, "vertical_exaggeration": ...,
+        "terrain": bool}``.
+    """
+    from . import track3d as t3
+
+    lat_a = np.asarray(lat, dtype=np.float64)
+    lon_a = np.asarray(lon, dtype=np.float64)
+    others = {
+        k: (np.asarray(v[0], dtype=np.float64), np.asarray(v[1], dtype=np.float64))
+        for k, v in (other_laps or {}).items()
+    }
+    track = t3.resolve_track3d(outline, lat_a, lon_a)
+    if track is None:
+        msg = "No surveyed 3D track for these laps: drawing the 2D map instead."
+        warnings.warn(msg, stacklevel=2)
+        fig = plot_track_map(
+            lat_a,
+            lon_a,
+            color_channels,
+            other_laps=other_laps,
+            outline=None if outline is None else "auto",
+            fit_to_outline=fit_to_outline,
+            title=(title or "Track map") + f"<br><sup>{msg}</sup>",
+        )
+        meta = dict(fig.layout.meta or {})
+        meta.update({"track3d": None, "vertical_exaggeration": None, "terrain": False})
+        fig.update_layout(meta=meta)
+        return fig
+
+    shift: tuple[float, float] | None = None
+    if fit_to_outline is True:
+        from .track_outline import fit_shift, load_outline
+
+        all_lat = np.concatenate([lat_a] + [v[0] for v in others.values()])
+        all_lon = np.concatenate([lon_a] + [v[1] for v in others.values()])
+        shift = fit_shift(load_outline(track.layout_id), all_lat, all_lon).shift_m
+    elif isinstance(fit_to_outline, tuple):
+        shift = (float(fit_to_outline[0]), float(fit_to_outline[1]))
+
+    st = _TRACK3D_STYLE
+    fig = go.Figure()
+    ground = t3.load_terrain(track.layout_id) if terrain else None
+    credits = [track.credit]
+    if ground is not None:
+        tm = ground.mesh
+        fig.add_trace(
+            _mesh_trace(
+                tm,
+                intensity=tm.z.astype(np.float32),
+                colorscale=st["terrain"],
+                showscale=False,
+                name="Terrain",
+                hoverinfo="skip",
+                lighting=dict(ambient=0.55, diffuse=0.7, specular=0.05, roughness=0.9),
+                lightposition=dict(x=-5e4, y=5e4, z=1e5),
+                showlegend=True,
+            )
+        )
+        credits.append(ground.credit)
+
+    rib = track.ribbon()
+    sec_l, sec_r = track.edge_z("left"), track.edge_z("right")
+    custom = np.column_stack(
+        [
+            np.r_[track.s, track.s],
+            np.r_[sec_l, sec_r],
+            np.r_[track.grade, track.grade] * 100,
+            np.r_[track.cross_slope, track.cross_slope] * 100,
+        ]
+    )
+    fig.add_trace(
+        _mesh_trace(
+            rib,
+            color=st["asphalt"],
+            name="Asphalt (surveyed)",
+            customdata=custom,
+            hovertemplate=(
+                "s %{customdata[0]:.0f} m<br>edge height %{customdata[1]:.2f} m<br>"
+                "grade %{customdata[2]:.1f} %<br>cross-slope %{customdata[3]:.1f} %"
+                "<extra>Asphalt</extra>"
+            ),
+            lighting=dict(ambient=0.6, diffuse=0.6, specular=0.1, roughness=0.8),
+            showlegend=True,
+        )
+    )
+    for kind, label, colour in (
+        ("paint", "Painted line", st["paint"]),
+        ("kerb", "Kerbs", st["kerb"]),
+    ):
+        strips = [p for p in track.strips if p.kind == kind]
+        if not strips:
+            continue
+        mesh, _ = track.strip_mesh(strips, lift=_LIFT_M[kind])
+        fig.add_trace(
+            _mesh_trace(
+                mesh, color=colour, name=label, hoverinfo="skip", showlegend=True, flatshading=True
+            )
+        )
+    for idx, op in enumerate(track.openings):
+        ss = np.arange(op.s[0], op.s[-1] + 0.25, 0.5)
+        x, y, z = track.point(ss, np.interp(ss, op.s, op.offset), _LIFT_M["kerb"])
+        fig.add_trace(
+            go.Scatter3d(
+                x=x,
+                y=y,
+                z=z,
+                mode="lines",
+                line=dict(color=st["blend"], width=4),
+                name="Pit-lane blend line",
+                showlegend=idx == 0,
+                legendgroup="blend",
+                hoverinfo="skip",
+            )
+        )
+    pit = track.pit
+    if pit is not None:
+        prib = pit.ribbon()
+        pl, pr_ = pit.edge_z("left"), pit.edge_z("right")
+        pcustom = np.column_stack(
+            [
+                np.r_[pit.s, pit.s],
+                np.r_[pl, pr_],
+                np.r_[pit.grade, pit.grade] * 100,
+                np.r_[pit.cross_slope, pit.cross_slope] * 100,
+            ]
+        )
+        fig.add_trace(
+            _mesh_trace(
+                prib,
+                color=st["pit"],
+                name="Pit lane (surveyed)",
+                customdata=pcustom,
+                hovertemplate=(
+                    "pit s %{customdata[0]:.0f} m<br>edge height %{customdata[1]:.2f} m<br>"
+                    "grade %{customdata[2]:.1f} %<br>cross-slope %{customdata[3]:.1f} %"
+                    "<extra>Pit lane</extra>"
+                ),
+                lighting=dict(ambient=0.6, diffuse=0.6, specular=0.1, roughness=0.8),
+                showlegend=True,
+            )
+        )
+        for idx, (x, y, z) in enumerate(pit.lane_line_points(_LIFT_M["paint"])):
+            fig.add_trace(
+                go.Scatter3d(
+                    x=x,
+                    y=y,
+                    z=z,
+                    mode="lines",
+                    line=dict(color=st["paint"], width=3),
+                    name="Pit lane: fast / working lane line",
+                    showlegend=idx == 0,
+                    legendgroup="pit_lane_line",
+                    hoverinfo="skip",
+                )
+            )
+        for idx, ln in enumerate(pit.lines):
+            fig.add_trace(
+                _mesh_trace(
+                    pit.across(float(ln["s_m"]), 0.3, _LIFT_M["sf"]),
+                    color=st["sf"],
+                    name="Pit lane: line across",
+                    hovertext=f"{ln['label']} (pit s {float(ln['s_m']):.0f} m)",
+                    hoverinfo="text",
+                    showlegend=idx == 0,
+                    legendgroup="pit_lines",
+                )
+            )
+    if track.sf_s is not None:
+        fig.add_trace(
+            _mesh_trace(
+                track.across(track.sf_s, 0.3, _LIFT_M["sf"]),
+                color=st["sf"],
+                name="Start/finish (painted line)",
+                hovertext=track.sf_label,
+                hoverinfo="text",
+                showlegend=True,
+            )
+        )
+
+    def lap_xyz(la: np.ndarray, lo: np.ndarray) -> tuple[Any, Any, Any, Any]:
+        m = t3.map_lap(la, lo, track=track, fit_to_outline=shift if shift else False)
+        assert m is not None
+        p = m.projection
+        return m.x, m.y, p.z + _LIFT_M["lap"], p
+
+    for name, (o_lat, o_lon) in others.items():
+        x, y, z, _ = lap_xyz(o_lat, o_lon)
+        fig.add_trace(
+            go.Scatter3d(
+                x=x,
+                y=y,
+                z=z,
+                mode="lines",
+                line=dict(color=st["other_laps"], width=2),
+                opacity=0.8,
+                name=name,
+                hoverinfo="skip",
+            )
+        )
+    x, y, z, p = lap_xyz(lat_a, lon_a)
+    on_pit = p.surface == "pit" if p.surface is not None else np.zeros(len(p.s), bool)
+    s_show = np.where(on_pit, p.pit_s, p.s) if p.pit_s is not None else p.s
+    d_show = np.where(on_pit, p.pit_d, p.d) if p.pit_d is not None else p.d
+    base_cd = np.column_stack([s_show, d_show, p.z, p.grade * 100, p.cross_slope * 100])
+    if p.surface is not None:
+        where = np.where(on_pit, "pit lane", np.where(p.surface == "track", "track", "off"))
+    else:
+        where = np.where(p.on_asphalt, "track", "off")
+    hover_tail = (
+        "%{text}: s %{customdata[0]:.0f} m, %{customdata[1]:+.1f} m from the centre line<br>"
+        "road height %{customdata[2]:.2f} m<br>grade %{customdata[3]:.1f} %, "
+        "cross-slope %{customdata[4]:.1f} %"
+    )
+    lap_name = "Lap" + (" (shifted onto the survey)" if shift is not None else " (GPS)")
+    if color_channels:
+        for idx, (values, label, colorscale) in enumerate(color_channels):
+            v = np.asarray(values, dtype=np.float64)
+            fig.add_trace(
+                go.Scatter3d(
+                    x=x,
+                    y=y,
+                    z=z,
+                    mode="lines",
+                    line=dict(
+                        color=v,
+                        colorscale=colorscale,
+                        width=6,
+                        showscale=True,
+                        colorbar=dict(title=label, len=0.6, y=0.5, x=1.0),
+                    ),
+                    name=f"{lap_name}: {label}",
+                    visible=True if idx == 0 else "legendonly",
+                    customdata=np.column_stack([base_cd, v]),
+                    text=where,
+                    hovertemplate=f"{label} %{{customdata[5]:.1f}}<br>"
+                    + hover_tail
+                    + "<extra></extra>",
+                )
+            )
+    else:
+        fig.add_trace(
+            go.Scatter3d(
+                x=x,
+                y=y,
+                z=z,
+                mode="lines",
+                line=dict(color=st["lap"], width=6),
+                name=lap_name,
+                customdata=base_cd,
+                text=where,
+                hovertemplate=hover_tail + "<extra></extra>",
+            )
+        )
+
+    # the scene: plan to scale, heights exaggerated
+    if ground is not None:
+        xs, ys, zs = ground.x, ground.y, ground.z
+    else:
+        xs = np.r_[track.lx, track.rx]
+        ys = np.r_[track.ly, track.ry]
+        zs = np.r_[sec_l, sec_r]
+        if pit is not None:
+            xs = np.r_[xs, pit.lx, pit.rx]
+            ys = np.r_[ys, pit.ly, pit.ry]
+            zs = np.r_[zs, pit.edge_z("left"), pit.edge_z("right")]
+    pad = 10.0
+    xr = (float(xs.min()) - pad, float(xs.max()) + pad)
+    yr = (float(ys.min()) - pad, float(ys.max()) + pad)
+    zr = (float(np.nanmin(zs)) - 1.0, float(np.nanmax(zs)) + 1.0)
+    big = max(xr[1] - xr[0], yr[1] - yr[0])
+    exag = float(vertical_exaggeration)
+    head = title or track.name
+    head += (
+        f"<br><sup>Heights × {exag:g} (true scale × 1); plan to scale</sup>"
+        if exag != 1
+        else "<br><sup>True scale</sup>"
+    )
+    if shift is not None:
+        head += (
+            f"<br><sup>Laps shifted {math.hypot(*shift):.1f} m (E {shift[0]:+.1f}, "
+            f"N {shift[1]:+.1f}) onto the survey: not raw GPS positions</sup>"
+        )
+    hidden = dict(visible=False, showspikes=False)
+    fig.update_layout(
+        title=head,
+        width=width,
+        height=height,
+        margin=dict(l=0, r=0, t=90, b=40),
+        paper_bgcolor=st["background"],
+        scene=dict(
+            xaxis=dict(range=list(xr), **hidden),
+            yaxis=dict(range=list(yr), **hidden),
+            zaxis=dict(range=list(zr), **hidden),
+            aspectmode="manual",
+            aspectratio=dict(
+                x=(xr[1] - xr[0]) / big,
+                y=(yr[1] - yr[0]) / big,
+                z=(zr[1] - zr[0]) * exag / big,
+            ),
+            camera=dict(eye=dict(x=-0.45, y=-0.88, z=0.62), up=dict(x=0, y=0, z=1)),
+            bgcolor=st["background"],
+            domain=dict(x=[0.0, 1.0], y=[0.1, 1.0]),
+        ),
+        legend=dict(orientation="h", yanchor="bottom", y=0.0, xanchor="left", x=0.0),
+        meta={
+            "track3d": track.layout_id,
+            "shift_m": shift,
+            "vertical_exaggeration": exag,
+            "terrain": ground is not None,
+        },
+        annotations=[
+            dict(
+                text="<br>".join(credits),
+                xref="paper",
+                yref="paper",
+                x=1.0,
+                y=1.0,
+                xanchor="right",
+                yanchor="bottom",
+                showarrow=False,
+                align="right",
+                font=dict(size=9, color="#555555"),
             )
         ],
     )
