@@ -131,7 +131,7 @@ public sealed class GuardTests(TestCluster cluster)
 
         try
         {
-            await using var stranger = cluster.As("stranger");
+            await using var stranger = cluster.As("stranger", signedIn: false);
             var refused = await Assert.ThrowsAsync<PostgresException>(() => stranger.ScalarAsync<int>("select 1", Cancel));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
 

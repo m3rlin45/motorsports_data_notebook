@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using InfernoCloud.Data;
 using InfernoCloud.Schema;
 using Npgsql;
@@ -159,22 +160,132 @@ public sealed class TestCluster
         }
     }
 
-    /// <summary>A pool of one connection to the test database, signed in as <paramref name="login"/>.</summary>
-    public NpgsqlDataSource As(string login, TimeSpan? commandTimeout = null, bool errorDetail = false) =>
-        InfernoCloud.Data.Database.Open(
+    /// <summary>How long <see cref="Admitted"/> waits for its login to have its connections free.</summary>
+    private static readonly TimeSpan Admission = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// A pool of one connection to the test database, signed in as <paramref name="login"/>: its
+    /// one connection is open already, so the server has let the login in before the test asks
+    /// anything of it (<see cref="Admitted"/>).
+    /// </summary>
+    /// <param name="signedIn">
+    /// False for a test that means the sign-in to be refused, for whatever reason: the pool is
+    /// returned without signing in, and its first use is its one sign-in, which is not waited for.
+    /// </param>
+    public NpgsqlDataSource As(string login, TimeSpan? commandTimeout = null, bool errorDetail = false, bool signedIn = true)
+    {
+        var pool = InfernoCloud.Data.Database.Open(
             new DatabaseSettings(superuser.Host!, Database, login, superuser.Port),
             poolSize: 1,
             commandTimeout: commandTimeout,
             errorDetail: errorDetail
         );
+        return signedIn ? Admitted(pool, login, 1, Admission) : pool;
+    }
 
-    /// <summary>The test database as a service holds it, signed in as <paramref name="login"/>.</summary>
-    /// <param name="pool">A service's pool, or a command's.</param>
     /// <summary>The test server's host and port.</summary>
     public (string Host, int Port) Server => (superuser.Host!, superuser.Port);
 
-    public MainDatabase Service(string login, int pool = ConnectionBudget.ServicePool) =>
-        MainDatabase.Open(new DatabaseSettings(superuser.Host!, Database, login, superuser.Port), pool: pool);
+    /// <summary>
+    /// The test database as a service holds it, signed in as <paramref name="login"/>: every
+    /// connection of its pool is open already, as <see cref="As"/> has its one.
+    /// </summary>
+    /// <param name="pool">A service's pool, or a command's.</param>
+    /// <param name="signedIn">
+    /// False for a test that means the sign-in to be refused, for whatever reason: the pool is
+    /// returned without signing in, and its first use is its first sign-in, which is not waited for.
+    /// </param>
+    public MainDatabase Service(string login, int pool = ConnectionBudget.ServicePool, bool signedIn = true)
+    {
+        var source = InfernoCloud.Data.Database.Open(new DatabaseSettings(superuser.Host!, Database, login, superuser.Port), pool);
+        return MainDatabase.Over(signedIn ? Admitted(source, login, pool, Admission) : source);
+    }
+
+    /// <summary>
+    /// The pool, once the server has let its login in for <paramref name="connections"/> sessions:
+    /// that many connections opened at once and given back to it, so the caller's uses are handed
+    /// those sessions and sign in no second time (#544).
+    /// </summary>
+    /// <remarks>
+    /// The server counts a session against its login's connection limit for as long as the
+    /// session's process lives, and that process ends some time after its client has closed it:
+    /// it drops its temporary tables and sends its statistics first. So a login, closed by one
+    /// pool and signed in at once by the next, can be refused while it is at its limit. The
+    /// activity view cannot say when the last session has stopped counting: its row is cleared
+    /// before then. So each sign-in is asked again for as long as the answer is that the login's
+    /// connections are all taken, and the wait ends on the server's answer. Any other refusal or
+    /// failure of a sign-in ends it with an error of the harness's own: a refused sign-in still
+    /// counts against the login until its process ends, so handing the pool on would put the
+    /// test's own sign-in right behind it. The sessions stay in the pool for as long as the driver
+    /// keeps an idle connection (five minutes), which no test outlasts.
+    /// </remarks>
+    /// <param name="connections">How many connections to open: all of the pool's.</param>
+    /// <param name="within">
+    /// How long the login's connections may stay taken: past it, another session of the login is
+    /// still open in the test. A test of this wait makes it short.
+    /// </param>
+    internal static NpgsqlDataSource Admitted(NpgsqlDataSource pool, string login, int connections, TimeSpan within)
+    {
+        var clock = Stopwatch.StartNew();
+        var open = new List<NpgsqlConnection>();
+        try
+        {
+            while (open.Count < connections)
+            {
+                try
+                {
+                    open.Add(pool.OpenConnection());
+                }
+                catch (PostgresException full) when (full.SqlState == PostgresErrorCodes.TooManyConnections)
+                {
+                    if (clock.Elapsed >= within)
+                    {
+                        var opened = open.Count;
+                        GiveBack(open);
+                        pool.Dispose();
+                        throw new InvalidOperationException(
+                            $"The login {login} still had all its connections taken after {within.TotalSeconds:0.###} s, "
+                                + $"with {opened} of the pool's {connections} open ({full.MessageText}): another session "
+                                + "of it is still open in this test, or the pool is larger than the login's limit. A test "
+                                + "that means a second session to be refused asks for it with signedIn: false.",
+                            full
+                        );
+                    }
+
+                    // A pause only: each asking is a sign-in of its own, and the server's answer ends the wait.
+                    Thread.Sleep(2);
+                }
+                catch (NpgsqlException failed)
+                {
+                    GiveBack(open);
+                    pool.Dispose();
+                    var answer = failed is PostgresException refused ? $"{refused.SqlState} {refused.MessageText}" : failed.Message;
+                    throw new InvalidOperationException(
+                        $"The login {login} was refused its sign-in, or the sign-in failed ({answer}). A test that "
+                            + "means the sign-in to be refused asks for it with signedIn: false: the refusal then comes "
+                            + "at the pool's first use, which is the pool's only sign-in.",
+                        failed
+                    );
+                }
+            }
+
+            return pool;
+        }
+        finally
+        {
+            GiveBack(open);
+        }
+
+        static void GiveBack(List<NpgsqlConnection> open)
+        {
+            foreach (var connection in open)
+            {
+                connection.Dispose();
+            }
+
+            open.Clear();
+        }
+    }
 
     /// <summary>The test database as the server's superuser: to look, and to change things by hand.</summary>
     public NpgsqlDataSource AsSuperuser() =>
