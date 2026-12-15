@@ -2551,6 +2551,594 @@ before.
   0.014–0.020 rad per node) would cover the crossover at Suzuka and
   tracks outside Japan.
 
+#### B2c. A surveyed Fuji GP from the prefecture's LiDAR (`survey.py`, `survey-fuji`, #251, 2026-12-11)
+
+Shizuoka Prefecture's VIRTUAL SHIZUOKA 2019 airborne survey (flown
+2020-01-04/05) is the one survey-grade source of track geometry found for
+any of the six circuits (#204's review). `just tire-lapsim survey-fuji`
+turns it into `data/lapsim/survey/fuji_gp.csv`: per metre of the centre
+line from the start/finish gate, the centre line (EPSG:6676 and lat/lon),
+both asphalt edges, the width, the ground height, the grade and the
+cross-slope, with the painted line's width where it shows, the kerbs'
+outer side and flags for bridged edges and one-sided openings. Nothing
+from the logs is in it; the B2 line is only checked against it.
+
+How (`lapsim/survey.py`; as revised after an independent check against
+the raw points, 2026-12-11, below):
+
+1. **Tiles.** The 1/500 sheets `08ME39rc` (300 m × 400 m) within 100 m of
+   the seed line: 16 sheets, not the 30 the issue counted (those cover
+   more of the property). `Ground` (LAS 1.2, point format 3, about 60
+   ground points per m²), `Grid` (0.5 m ground model as text) and `Ortho`
+   (0.2 m RGB: figures and kerbs) go to `workspace/lapsim/vshizuoka/`, each
+   archive unpacked into its own directory.
+2. **Rasters.** The 0.5 m model is mosaicked as it is. Intensity is the
+   mean of the ground returns in each 0.5 m cell: class 2 and class 1
+   within 0.2 m of the model (on the main straight half the road's
+   returns are class 1, at a median 6 mm above the model). Flight lines
+   are levelled by a constant gain each, from where two lines share
+   cells (gains 0.88–1.70). The levelling is partial: one line read 0.6
+   of its neighbours on the same asphalt at one spot and 1.0 overall, so
+   the gain varies with the scan angle. Asphalt is not one level either:
+   across the main straight it reads 330 in the rubbered middle and 590
+   at the sides on both lines, so a threshold relative to the line's
+   middle fails.
+3. **Walk.** The seed is OSM way 148622740 (v9), smoothed. At every metre
+   a section of ± 30 m is read; walking outward from the darkest cell
+   near the line, every place where the median intensity outside (over
+   1 m, or 0.5 m for a narrow line) is at least 1.35 times the median over
+   1 m inside is an edge candidate (a painted line, a kerb, a change of
+   surface, grass, a wall's base). The walk ends at 4 m of surface
+   brighter than the Otsu split of the sections (1,053) or at 1.5 m with
+   no ground return: a wall, behind which nothing is the track's (before
+   the review a missing return counted as one bright candidate and the
+   walk went on into the pit lane). Per side, the path of least cost
+   round the lap picks one candidate per station (dynamic programming: a
+   weak step costs up to 1, each candidate passed on the way out 1.5, a
+   change of offset of d m per m (d / 0.25)², at most 40; three laps
+   solved, the middle kept), so the edge is the first bright thing and
+   stays on a faint line past a paved run-off.
+4. **Placed on the points.** Each chosen edge is placed on the ground
+   points within ± 1.5 m along and across it (intensity levelled per
+   flight line, 0.1 m bins): the crossing of the linear mid-level between
+   the asphalt inside and the brightest bin, and, where the bins fall back
+   to the asphalt within 1 m, the line's width rise to fall. On the
+   raster the edge sat 0.14 m inside that half-rise (0.20 m where a narrow
+   line had asphalt beyond, which a 0.5 m cell's mean dilutes); stacked
+   raw points about the placed edges put the half-rise at −0.005 to
+   −0.016 m. 4,512 of 4,531 stations are placed on each side; the rest
+   keep the raster's edge. Stations with no edge or more than 0.75 m off
+   the ± 25 m running median are then bridged by straight interpolation
+   and listed.
+5. **Openings.** Where one edge steps by more than 2 m within 15 m while
+   the other moves less than half as far, and comes back within 0.5 m of
+   the width before within 400 m, the stretch is a one-sided opening: the
+   pit entry's blend line starting inside the track (right, s 4,103–4,370)
+   and the pit exit's (right, s 507–702), flagged `right_open`. The blend
+   line is a marking, not the edge (owner's review of the map,
+   2026-12-11: "the track is still usable on the right side of it"): it
+   is kept as `right_blend_m` (where the walk's edge was bridged over
+   more than 3 m or jumps by more than 0.5 m per m it is no line and is
+   left out), and the edge there is the physical edge of the asphalt
+   beyond it. That is found like any edge: of the walk's candidates
+   outside the blend line, the first that runs unbroken (followed station
+   to station within 0.4 m, at 80 % of the stations within ± 6 m, so a
+   dashed lane line is crossed and a slanting line is kept), placed on the
+   points like the others; values more than 1 m off their ± 15 m running
+   median are dropped and the gaps interpolated (bridged). Where the
+   physical edge at an end of an opening lies more than 2 m outside the
+   edge beyond that end, a separator (a painted island, a wall, grass)
+   ends there and the lane joins with nothing between: the edge is closed
+   across the lane's mouth by a straight taper of 1 in 4 from the
+   separator's tip, bridged and listed; under 2 m the two are joined over
+   the walk's ramp. The centre line there is taken to the edge outside
+   the opening carried across (the other edge plus a width interpolated
+   between the opening's ends), so that it bends with neither the blend
+   line nor the widening; `width_m` includes the merge area and
+   `width_lines_m` is the width with the blend line as the edge.
+6. **Table.** Edges smoothed over ± 3 m; centre line = midpoint of the
+   (carried) edges, smoothed, resampled every metre from the foot of the
+   registry's start/finish gate; edge offsets re-read across it;
+   cross-slope = least-squares line through the 0.5 m model between the
+   edges less 1 m each side (positive where the left side is higher, as
+   `bank.py`); grade over ± 5 m. Kerbs are the orthophoto's red (R − G >
+   35) beginning within 0.9 m outside the edge, joined over ± 5 stations;
+   the column is the outer side (the red-and-white hatched areas at the
+   pit lanes read as kerbs too).
+
+The gate (report `workspace/lapsim/reports/SV_survey_fuji.md`; the
+grade and altitude tolerances were set before the numbers were read).
+Every item is as the issue states it; the rows marked *restated* are
+reported beside them on review and replace nothing:
+
+| Check | Threshold | Measured | Result |
+|---|---|---|---|
+| centre-line length | 4,563 m ± 0.5 % | 4,554.8 m (−0.18 %) | pass |
+| edges continuous, bridges listed | an edge at every station; every bridge listed; no step over 0.5 m per m outside a bridge or an opening | both edges at every station; 21 bridges (2 across a pit lane's mouth, 4 gaps in the edge beyond a blend line), 86 m left and 103 m right, none by hand; 2 openings; no step over 0.5 m per m (2 before the merge areas, both in flagged stretches) | pass |
+| centre line on the pit straight (added on review) | \|κ\| ≤ 0.01 /m (± 5 m) on s 3,845 → 620 m; no unflagged step | 0.0015 /m at most | pass |
+| width outside the pit straight | 15–25 m | 14.29–23.69 m, median 14.53; under 15 m at 91 % of stations | **fail** |
+| *restated:* width to the paint's outer side | 15–25 m, ± 0.2 m | 14.80–24.21 m, median 15.05 (the edge plus 0.26 m of line each side) | pass (by 0.005 m; it failed by 0.01 m at four stations while the blend lines' paint was counted in the line's width, 0.25 m) |
+| altitude | 545 / 585 m, each ± 2.5 m | 544.3 / 581.3 m | **fail** (the top by 3.7 m) |
+| *restated:* altitude as low point and relief | 545 ± 2.5 m; relief within 1 m of the B2 logs' | 544.3 m; 37.0 m against 36.7 m | pass |
+| steepest grades (± 5 m) | −10.05 / +8.88 %, ± 0.5 points | −10.42 / +8.95 % | pass |
+| B2 line between the edges | every bin | 2,253 of 2,253 bins; smallest margin +0.05 m at s 2,913 m | pass |
+| *restated:* B2 line within the edges plus the paint or kerb | every bin | 0 bins beyond the paint; smallest margin to the paint's or kerb's outer side +0.60 m (+0.59 with the line 0.25 m) | pass |
+| cross-slope against the B2 bank (GSI 5 m) | reported | rms 0.75 points; GSI = 1.015 × survey + 0.06; r 0.973 | reported |
+
+What the numbers say:
+
+- **The edges are the inner side of the painted lines.** The line is
+  about 0.25 m wide on the points (per-station median 0.27 left, 0.25
+  right, on 1,046 and 1,759 stations where its outer side shows, the
+  blend lines' paint no longer counted since 2026-12-11; the
+  stacked profile's full width at half height 0.24 / 0.23); the
+  orthophoto reads 0.35–0.40 m, its blur and the line's bright halo
+  included. The review's 0.35 ± 0.08 m was not reproduced on the points.
+  Kerbs, the lighter paved shoulders (about 850 against 450–600 on the
+  track) and paved run-off are outside. Between the lines the GP course
+  is 14.5–14.8 m wide on 80 % of the lap (P10–P90); the operator's 15 m is not
+  reached on 91 % of it, and to the paint's outer side it is 15.0 m in
+  the median and short by 0.01–0.04 m at s 1,305–1,308 only. Wider
+  places are corners (to 23.7 m).
+- **The pit straight** (s 3,845 → 620 m, where the left edge is within
+  1 m of one straight line, run on through the openings) is the edge
+  line on the right with the pit wall behind it: 14.5 m line to line on
+  the grid (s 20–320, median 14.52), cross-fall 2.5 % (median, left
+  higher). Before the review its right edge was the pit-box line beyond
+  the wall (24.5 m, cross-fall 2.0 %) on s 4,563 → 328, the pit-entry
+  lane's outer edge on s 4,117–4,335 and the asphalt's outer edge on s
+  530–690. Until the owner's review of the map (2026-12-11) the blend
+  lines at the pit entry and exit were the right edge inside the
+  openings (width 7.1–15.7 m there, `right_m` negative by up to 0.3 m
+  where a line crosses the road's middle). Now the asphalt beyond them is
+  track: at the pit exit the edge is the lane's outer edge line, 12.3 m
+  right of the centre line (s 535–665, width 19.6 m), which converges on
+  the track's edge at T1's approach (s 665–700, no mouth to close; two
+  gaps of 1–2 m bridged); at the pit entry it widens with the grass edge
+  from s 4,105 (no separator there, so no mouth to close; a 4 m gap at s
+  4,110–4,113 bridged) to the lane's edge line in
+  front of the wall, 11.4 m right (s 4,185–4,345, width 18.5 m). The
+  separators are painted islands (the red-and-white hatching): the pit
+  exit's ends at s 514, the pit entry's begins at s 4,364, and the
+  lanes' mouths beside them are closed across by the 1 in 4 taper
+  (right, s 514–533 and 4,347–4,363, bridged). Between the lines the
+  width there is still 7.1–15.7 m (`width_lines_m`), and the pit
+  exit's blend line, which crosses the road's middle at s 602–680, is
+  drawn up to the line across the lane at s 681 (the walk's ramp from
+  there to the edge, s 682–696, is no paint). The centre line, s and the
+  pit straight's curvature are unchanged to the millimetre.
+- **Bridges**: across the mouth of a joining road (left, s 2,969–2,999,
+  4.0 m off), the end of the pit exit's blend line (right, s 682–696,
+  9.5 m; the edge there is now the lane's edge line, so only its
+  `right_blend_m` is left out), the two pit lanes' mouths (right, s
+  514–533 and 4,347–4,363), short gaps in the edge beyond the blend
+  lines (right, s 682, 693–694, 4,110–4,113 and 4,334), short gaps where
+  a faint line gave no candidate (right, s 1,536–1,544 and 30–31), and
+  the rest a few decimetres at a kerb's start or where the line is broken
+  (s 2,016–2,026, 2,848–2,863, 2,919–2,934, 3,183–3,197, 4,334, 51 and
+  326).
+- **The B2 line** lies inside both edges at every bin; its smallest
+  margin is 0.05 m at the inside of the left-hander at s 2,913 m (the
+  Dunlop apex kerb, which the cars clip; before the edges were placed on
+  the points four bins there were 0.19 m outside). The margin is not
+  resolved below a few decimetres in any case: the logs' GPS, and
+  JGD2011 against today's WGS84 (the crustal motion since the frame's
+  epoch, probably 1997.0 in Shizuoka, which is outside the area GSI
+  revised after 2011), are each good to a few decimetres. The review
+  fitted the B2 line to the edges and found no shift beyond that.
+- **The bank GSI's 5 m model gives** is the survey's (slope 1.015, the
+  footprints differing): the 0.94 the Inferno 86's accelerometer read
+  at Fuji (B2b) does not look like the model under-reading the camber.
+- **Altitude and grade.** 544.3–581.3 m along the centre line; the
+  operator's 585 m is 3.7 m higher than any point of the line, while the
+  relief, 37.0 m, is the logs' 36.7 m. Steepest over 10 m −10.42 % after
+  T1 and +8.95 % in the last sector.
+- **The review** (an analyst's check of the first table against the raw
+  LAS points, 2026-12-11) found the pit straight's right edge beyond the
+  wall, S-bends in the centre line where an edge stepped on one side
+  (curvature to 0.10 /m), the edges 0.13–0.30 m inside the half-rise, and
+  a continuity item that could not fail; each was reproduced and is fixed
+  above. Its own edges, set beside these, differ by a median of −0.05 m
+  (MAD 0.02) on both sides; where they differ by more than 0.3 m they
+  are the review's at s 2,938–2,944 and 3,643–3,648 (checked on the
+  ortho: the table's edges are on the line) and this table's at right s
+  1,570–1,575 (+0.33 m, a worn patch of the line).
+- **Robustness** (measured on the first table, not run again): walked
+  from the seed moved 1.5 or 3 m to either side, the centre line moved by
+  a median of 4–15 mm, the length by −3.8 to 0 m and the median width by
+  ≤ 0.04 m.
+
+**The map outline** (`just tire-lapsim survey-map`, `lapsim/survey_map.py`;
+read by `track_outline.py`, drawn by `visualization.plot_track_map`;
+2026-12-11). The table is turned into a package asset,
+`data/track_outlines/fuji_gp.json` (48 kB): the two
+edges and the two limits (the table's `*_limit_m` since 2026-12-12) as closed
+rings, 84 painted-line strips where the line's outer side was measured, 27
+kerb strips (the painted islands are no longer among them), the two blend lines (drawn on the asphalt: the merge area
+beyond them is inside the edges), the painted line across the track at s
+−4.9 m (the LiDAR's intensity across the asphalt peaks there; the grid's
+boxes lie on both sides of it, so it is labelled as a painted line, not as
+the timing line) and the registry's lap gate; Douglas-Peucker to 0.05 m,
+coordinates as 1e-7 degree integers. A session is matched to it from its
+GPS alone (median position within 5 km of the gate and 70 % of the points
+on the asphalt or within 15 m of an edge), and the laps can be moved onto
+it by one rigid translation per session (`fit_shift`: the shift within 8 m
+that puts the most points within the limits, then Gauss-Newton with the
+antenna held 0.8 m inside them; a lower bound on the GPS offset). On the 58
+Fuji GP sessions of the dataset with full laps: 56 matched (the two not
+matched, 2025-05-19, have GPS glitches kilometres away and 70–75 % of
+their points within the limits after any shift); shift median 1.39 m
+(quartiles 0.87–2.39, ten over 3 m, at most 7.4 m); points within the
+limits, median per session 98.1 → 99.5 % (quartiles 94.5–99.3 → 98.0–
+99.9 %), on the asphalt 94.9 → 97.0 %; 56 sessions better or level, two
+worse by 0.1 point at most. With the merge areas counted as track
+(2026-12-11) 42 sessions' shifts moved by under 5 cm and 16 by more:
+mostly 0.1–0.7 m, and 1.8–4.4 m on the three sessions that fit worst
+either way (2025-05-19 a0416 and a0418, 2026-06-15 a0047: 61–94 % within
+the limits); within the limits 14 sessions better, 40 level, 4 worse
+(the mean 97.68 → 97.74 %). 18 sessions put a point beyond a blend line
+after the shift, 1.2 % of a session's points at most (`LapFit.beyond_blend`;
+per sample `track_outline.beyond_blend`). The offset is the session's, not the day's:
+the KK-F's three sessions of 2026-06-15 fit (−1.5, +2.8), (+0.3, −4.8) and
+(+1.5, −7.3) m, and a0047's laps are 99.9–100 % within the limits on its
+own shift and 51–75 % on the others'. A map of shifted laps says so in its
+title.
+
+**The 3D track** (`just tire-lapsim survey-map-3d [--terrain]`,
+`lapsim/survey_map3d.py`; read by `track3d.py`, drawn by
+`visualization.plot_track_map_3d`; 2026-12-11). The road across a station is
+a plane: z + cross_slope·d at d metres left of the centre line (since
+2026-12-12 the reference line, the fitted height and cross_slope = tan of
+the fitted bank, as the path function reads them). Against the
+DEM the table's edge heights made that way are off by a median of −0.002 /
+−0.001 m (left / right; p5–p95 ±0.03 m, at most 0.19 / 0.09 m), so the 3D
+track is made from the table alone and is rebuilt byte for byte (tested).
+`data/track_outlines/3d/fuji_gp.json` (92 kB; 81 kB before the fitted line): 1,312 of the 4,555 stations
+(Douglas-Peucker on the centre and the edges in plan and on the three
+heights along s, then every station whose interpolation is still off added
+until none is: 0.050 m in plan and in height at most), the 119 paint and
+kerb strips as widths (to 0.01 m), the blend lines as offsets from the
+centre line (to 0.01 m) and the line across the track; the asphalt is
+2,834 triangles, the merge areas beyond the blend lines included.
+`fuji_gp_terrain.npz` (466 kB): 52,899 vertices and 100,597 triangles
+from the ground model on a 5 m grid
+within 150 m of the centre line and inside the lap, joined to the road by
+rings every 2 m at the outer side of the paint or kerb (on the road's
+plane, 2 cm under it) and under the asphalt; no terrain vertex on the
+asphalt is above the road. A lap is mapped onto it by `track3d.map_lap`
+(per sample: s, offset from the centre line, distance inward of each edge,
+the road's height, grade, cross-slope, on the asphalt or not, the merge
+area beyond a blend line counting as asphalt, and how far beyond a blend
+line it is, `beyond_blend`; the edge's
+height carried flat beyond an edge; optionally after `fit_shift`'s
+translation). On the surveyed centre line the mapped height is the table's
+within 0.07 m; between stations the drawn asphalt and the mapped height
+differ by 1 mm in the median and 0.14 m at most (a lap is drawn 0.3 m
+above the road). The example of the sample session
+(`workspace/track_map/fuji_3d.html`, self-contained, 9.5 MB, of which 4.6 MB
+is plotly.js) builds in 1.6 s.
+
+**The pit lane** (`lapsim/survey_pit.py`, written by `survey-fuji` beside
+the track's table as `data/lapsim/survey/fuji_gp_pit.csv`; 2026-12-12).
+Before it the model stopped at the lanes' mouths, so in-laps and out-laps
+left the surface. The lane is surveyed as its own open line, seeded by OSM
+way 148621414 v8 ("Pit lane", which runs along the lane's left line; ODbL,
+no OSM coordinate in the table), walked three times on the intensity with
+the track's edge rules (the walk recentred on the middle of its last
+edges, since a walk started on the seed can begin on the wrong side of the
+line), refined on the ground points tile by tile, and placed on its own
+stations every metre from the foot of the pit entry's mouth to the pit
+exit's: 748 stations, 746.8 m. The joins are the track table's closed
+mouths: across each the lane's left edge is the track's right edge (the
+taper from the island's tip), the lane's right edge starts and ends on it,
+so the asphalt has no gap or overlap at a mouth (`left_join`,
+`join_track_s_m`): the entry at track s 4347.2–4362.6 (lane s 0–15.0; the
+mouth is 4347.2–4363.1, the last half metre is the island's tip), the exit
+at track s 515.2–533.3 (lane s 728.8–746.8; the mouth 514.3–533.3). The
+edges, stretch by stretch:
+
+| lane s (m) | left edge | right edge | width |
+|---|---|---|---|
+| 0–15 | the track's right edge across the entry's mouth | the lane's outer edge line | 0 → 4 m |
+| 15–188 | inner side of the chevron island's edge line, then of the buffer strip's (tyre barriers) | inner side of the edge line in front of the guard rail (the car park beyond) | 4.2–5.4 m |
+| 188–648 (`working_lane`) | the line at the base of the pit wall (`left_wall`, a band of no ground return beyond it: s 188–659 with gaps of 2–6 m at 216, 223–228, 417–423, 529–534, 648–650) | the garages' front: the end of the ground returns under their roofs and canopies (the doors may be a little further in, under cover); bridged 17 m across the passage between the garage blocks (s 528–545); the canopy's 3 m step at s 428 is real | up to 17.3 m |
+| 648–729 | the island's edge line (the wall ends at s 659, then the chevron island) | the white edge line (asphalt beyond it to the guard rail is outside the lane) | 4.0–5.8 m |
+| 729–747 | the track's right edge across the exit's mouth | the lane's outer edge line | 4 m → 0 |
+
+Along the garages the painted line between the fast lane and the working
+lane is `lane_line_m` (the fast lane about 4.0 m wide, 3.2–4.2 m p5–p95). The
+lines across the lane are found as narrow bright bands across it: the
+pit-entry speed-limit line at s 170.6 m, the control line (the line across
+the track at s −4.9 carried across; its foot at track s 4549.5) at 207.2 m,
+the pit-exit speed-limit line at 657.4 m. Nothing covers the lane in the
+survey. Bridged: left s 193, 205, 266–267, 380–381, 736–738 (one or two
+metres each), right s 205, 212–215, 218–219, 256–257, 528–545 (the
+passage), 655. The centre line is the middle of the edges smoothed over
+±10 m, kept 1 m inside the edges where the lane narrows faster than that
+(the end of the working lane, s 645–655, where it is 0.6 m inside at the
+least). Heights are the track's method: across a station the lane is a
+plane; at the joins the lane's left edge is within 5 cm of the track's
+right edge in height (each surface its own plane fit).
+
+The assets carry it: the outline gains `pit_lane` (its edges as open
+lines, the lane line, the three lines across, the joins; 49.7 kB in all),
+the 3D track gains its own stations (408, within 0.05 m in plan and height)
+and a ribbon of 812 triangles in another grey with its lines (102 kB in
+all), and the terrain leaves out the lane's corridor and is joined to its
+edges as to the track's (489 kB). Both are rebuilt byte for byte (tested).
+A sample's `surface` is `track`, `pit` or `none` by containment (the two
+share a line at each mouth and do not overlap), with the lane's station,
+offset, distances to its edges, height, grade and cross-slope
+(`track3d.Projection.pit_*`; in 2D `track_outline.surface_labels` and
+`LapFit.on_pit_lane`); `map_lap` holds a lap to continuity: a run on the
+other surface sandwiched between runs on one, away from a mouth (10 m) and
+shorter than 100 m along the lap, is a GPS sample across the wall and is
+put back with that surface's height. Off both surfaces the nearer one's
+edge is carried flat.
+
+On the dataset's Fuji GP sessions with pit passes (57 sessions, 100 in- and
+out-laps), the shift fitted per session on its full laps on the track and
+applied to the passes: samples between the mouths within 30 m of the lane
+and off the track, inside the lane's edges 68.6 → 73.5 % (moving above
+10 km/h 74.7 → 82.2 %, the session median 80.4 → 84.9 %); by stretch,
+moving, the entry road 62.6 → 70.9 %, the garages 81.7 → 88.6 % (session
+median 91.1 → 95.2 %), the exit road 58.5 → 66.7 % (median 69.6 → 99.5 %);
+beyond the left edge (the wall's side) 11.9 → 5.8 %, beyond the right edge
+19.5 → 20.7 % (12 % of the moving samples: on the narrow roads cars run
+over the edge lines; the rest are cars stopped at or beyond the garages'
+surveyed front, under the canopies). A few sessions are far off: in three
+no moving sample of the passes is inside (their median offsets 29, 10 and
+−4.6 m from the lane's centre line), so a shift fitted on the track is not
+always a pass's. Continuity moved 14 of 477,151 samples (one car
+crawling out of its box whose GPS put it 14–19 m left, on the track).
+Speed along the lane against the lines: out-laps hold 49–50 km/h (p90)
+from s 600 to the exit line at 657 and accelerate from there (p90 55 at
+660–670, 62 at 670–680, 94 at 710–720); in-laps slow from 60 km/h (p90)
+at s 140–150 to 54 at 170–180, past the entry line at 170.6, and under
+50 from s 190; between s 200 and 640 the p90 is 46, the p99 55 and the
+highest 62 km/h. The speed-limited stretch is where the lines are, within
+the 10–20 m a car takes to reach or leave the limit.
+
+**Ready for a lap simulation of any line (the readiness review of
+2026-12-12).** An independent review judged the table "ready with listed
+fixes" as the track of a simulation that drives arbitrary lines; each was
+checked against the data before it was fixed. The table is format 3 now
+(the heights refit on the levelled strips, below;
+`data/lapsim/survey/README.md` has the reading rules; the header says them too).
+
+- *A smooth reference line* (`lapsim/survey_line.py`). Every station is
+  on a line fitted to the measured centre line by ℓ1 trend filtering of
+  its curvature (piecewise quadratic, continuous slope: order 3; a
+  piecewise-linear curvature put knots that made offset lines noisy, 10⁻⁴
+  /m rms against 2·10⁻⁵ and +0.1 % of lap time against +0.01 % on a line
+  through it), relative to `1 + κ̄/0.0002` so that the corners are not
+  flattened, weight 0.05 within 10 m of an opening or a bridge (the
+  measured line is a construction there). The edges and the blend lines
+  are offsets from it; the measured line is `centre_m`. Between stations
+  it is a clothoid whose ends' heading and curvature are the stations'
+  (`station_geometry`: the tridiagonal `(κᵢ₋₁ + 4κᵢ + κᵢ₊₁)/6 = τᵢ/h`), so
+  position, heading and curvature agree to the micrometre. Measured:
+  curvature on the pit straight (s 3,950 → 400) 4.4·10⁻⁵ /m rms (the
+  measured line's, over 8 m, 2.1·10⁻⁴); Dunlop's tightest 0.0745 /m
+  (circles through the measured line over ± 3–5 m: 0.0749–0.0754); the
+  measured line within 1.3 cm rms and 8.1 cm where measured (2.4 cm rms
+  over the lap; 12 cm at most, at s 701 in the pit exit's opening, where the
+  measured line jogs by 25–30 cm over 10 m at the end of the
+  construction); the closing station like any other. Heights: `z_m` is a
+  piecewise parabola fitted to the height of the plane across each section
+  at the line (`z_section_m`), grade and vertical curvature are its
+  derivatives, the bank a piecewise-linear fit to the measured
+  cross-slope, the twist its derivative. Since format 3 the sections are
+  read on the levelled LiDAR strips, not the ground model (below).
+- *The path function* (`lapsim/survey_path.py`, numpy only, so it runs in
+  Pyodide). A line is the reference and an offset `d(s)`: Frenet offset
+  geometry, `q = 1 − κₘd`, heading `ψ + atan2(d′, q)`, curvature
+  `(κₘ + (q d″ − d′ q′)/(q² + d′²))/√(q² + d′²)`, height `z + d·tan b`,
+  grade and vertical curvature along the line's own length, bank across
+  its own direction; `locate` is the inverse (Newton on the clothoids:
+  10⁻⁶ m). Tested on a ring (offset circles exact to 10⁻¹⁰, the identity
+  `κ = κc/(1 − κₘd)`), a sine on a straight and the committed table. The
+  committed track's line (`tracks/fuji_gp.json`, smoothed through its
+  2 m nodes) through it, read as `kappa_heat` is read (the heading over
+  10 m, `curvature_over`): 8.9·10⁻⁵ /m rms from `kappa_heat` (the point
+  curvature is 5·10⁻⁴: read κ over the same window as the track); grade
+  processed as the track's (20 m mean, ± 24 m) 0.23 points rms; vertical
+  curvature r 0.991; bank (± 10 m mean) 0.51 points rms. The lap with the
+  path's curvature only: +0.012 / +0.014 / +0.014 % (Inferno 86, KK-SII,
+  KK-F at u 0.9); with grade and vertical curvature too, within 0.02 %;
+  with the survey's bank too, −0.10 / −0.09 / −0.08 %, outside the
+  review's ± 0.05 %. That is the bank, not the path function: the
+  survey's bank alone moves the lap −0.07 to −0.08 % (it is the LiDAR's
+  plane across the asphalt, the track's GSI's 5 m model over ± 5 m; r
+  0.988, 0.5 points rms apart, the survey leaning 0.016 points more into
+  the turns). Not tuned. (Figures on the format 3 table; on format 2 they
+  were 0.50 points, −0.11 / −0.09 / −0.08 % and 0.013.)
+- *Limits as columns* (`LIMIT_DEFINITION`, in the header and the README):
+  the paint's outer side (its width the median of the run where the LiDAR
+  shows it, else 0.26 m flagged assumed: 59 % of the left and 38 % of the
+  right), a kerb's outer side where one borders the paint, the painted
+  islands at the pit lanes' mouths (right 453–509 and 4,366–4,450, before
+  read as kerbs) with the limit at the paint, the merge area in an opening
+  and the taper across a mouth. The kerbs are now searched from the
+  paint's outer side, which finds the second red band at right s
+  1,349–1,411 (behind a white strip). Against the orthophoto's red (at
+  least 0.2 m wide, within 1.5 m of the paint, in 2 of 5 stations), no run
+  of 5 m or more is missing or false on either side. The review's own
+  check, stricter, reads the faded and narrow kerbs at 1,308–1,320,
+  1,880–1,915 and 2,490–2,600 as false and a pink run-off marking 3.5 m
+  out at right 304–312 as missing; its strips show the first are kerbs and
+  the last is not a kerb bordering the track.
+- *The kerbs' heights* from the ground points per 10 m piece (median per
+  0.1 m bin above the asphalt inside the edge; on the levelled strips since
+  format 3): raised (middle ≥ 1.5 cm or top ≥ 2.5 cm), flat or island.
+  Against the review's readings: Dunlop's apex (left 2,888–2,904) +2.6 cm
+  in the middle, +7.4 at the top (review +2.8, +7.6); before T1 (left
+  640–720) +4.1 / +5.4 (+4.0 to +5.4); 100R (right 1,160–1,280) a lip of
+  +4.8, then −0.1 beyond (+4.6, −0.4); the last
+  corner (left 3,770–3,860) flat, a drain −5.0 beyond (−5); the hairpin's
+  entry and the 13th +1.3 and +1.2 (+1–2); the island +0.4 (0). All
+  within 1 cm.
+- *Pit joins*: the lane's plane is fitted over at least 4 m (at a mouth
+  carried on over the track's asphalt: the first 13 stations had a frozen
+  cross-slope of 0.0146; they now read 0.017–0.032, fitted 0.019–0.027,
+  where the track's is 0.025),
+  and held across each mouth to the track's road height on the line they
+  share: 0.41 cm at most (each fitted alone 2.0 cm; on format 2, 0.32 and
+  1.5). The 2.6 m step of the
+  lane's right edge at pit s 645 is real (the working lane ends; the
+  garages' front gives way to the lane's line over about 5 m); the 0.28
+  /m curvature at 651 was the centre line's and is gone with the fitted
+  line (the lane's largest is now 0.024 /m, at s 639).
+- *Seed robustness*: the walk is seeded twice (`walk_reseeded`; the
+  second time from the middle of the first's edges, the seed kept over
+  the openings). Rebuilt with OSM's seed 1.5 m to either side: the edges
+  within 0.1 m at 99.7 / 99.5 % of the stations on the left and 98.5 /
+  99.0 % on the right (99.8 / 99.3 % outside the lanes' mouths; the
+  single walk: 97.5 % on the right at −1.5 m, 1.2 m off at 1,723–1,757,
+  69 m more opening); the openings the same but for the pit exit's start
+  (10 m later or not). The review's ± 0.1 m at 99 % is met on the left
+  and outside the mouths, not at the mouths; those stretches are flagged
+  `right_uncertain_m` (505–555 ± 3.7 m, 776–794 ± 0.6, 1,564–1,578 ± 0.3
+  as the review asked, 4,343–4,368 ± 0.5), and a raster-gated test holds
+  a walk with the seed moved to the table. The two-pass walk moved the pit
+  exit's mouth by 5 m (514–533 → 518–538) and the lap by 0.5 m.
+- *Not done (P3)*: the surface beyond the limit (paved or grass) and its
+  paved width, the wall's distance on the pit straight. Right 1,768–1,793
+  is a paved service road joining beyond the edge line (the limit is the
+  line). A TUM racetrack-format export is `lapsim survey-export-tum`
+  (`survey_path.tum_track`; widths to the limits or the edges).
+- *What moved*: in the gate's report the grades read on the fitted height
+  (−10.02 / +8.73 % over 10 m, were −10.42 / +8.95), the B2 line's
+  smallest margin to the paint or kerb +0.93 m (was +0.60, the paint now
+  counted at its width everywhere), the pit lane 751.9 m (746.8); the
+  rest as before and six items added (reference line, the lap closes,
+  heights, kerbs against the red, limits, kerbs' heights; all pass) and
+  one for the pit lane (one height across each mouth). The real laps
+  moved onto the outline (58 Fuji GP sessions): within the limits per
+  session median 99.5 → 99.6 % (35 better, 20 level, 3 worse; the two
+  sessions with GPS glitches, 2025-05-19, 61 → 53 % and 85 → 64 %), the
+  shift moved by a median of 0.36 m (the limits now carry the paint's
+  width everywhere).
+
+**The surface off the plane (residual grid, 2026-12-15).** `survey-fuji`
+now also grids the raw ground points' heights above `path()`'s plane
+(`z_m + d·tan(bank_rad)`) beside each table (`fuji_gp_residual.npz`,
+`fuji_gp_pit_residual.npz`, `lapsim/survey_residual.py`). The grid has
+1 m × 0.5 m cells, holds the median with a count, a spread and the
+surface's kind (asphalt, paint, kerb, island, merge area), and takes
+283 kB and 36 kB. It is an optional layer:
+`SurveyTrack.residual(s, d)` and `path(..., surface="residual")` add it
+on top, and nothing needs it.
+
+The raw points carry the flight strips' height disagreement:
+- ±2–3 cm by strip, up to 7 cm, varying with the scan angle and along
+  the strip;
+- a raw cell's median is 4.8 mm noisy, and the points scatter 15.3 mm
+  about it.
+
+Each strip's offset is read on the cells two or more strips share (10 m
+blocks, smoothed over ±20 m, zero-mean per block) and removed. After
+that:
+- a cell's median is 1.6 mm noisy (split halves) and the points scatter
+  5.6 mm about it;
+- LAS tiles agree to 2 mm where they meet;
+- the painted line reads +2 mm.
+
+On the track's asphalt (on the refit tables, below):
+- **Off the plane:** 3.8 mm rms, 95 % within 7.5 mm. The bank's slope is
+  off the residual's by 0.021 points in the median and 0.077 at the 95th
+  percentile.
+- **The level of a row** (the mean across the asphalt over 20 m) is within
+  1.2 mm of the plane at 95 % of the lap and 2.8 mm at most.
+- **Off each station's own line across:** 2.9 mm rms.
+- **Crown across** (the middle above the chord of a parabola fitted from
+  0.75 m inside each edge): −0.3 mm in the median, 5–95 % −8 to +7 mm,
+  against 1.1 mm of noise a station.
+  - It is coherent over 20–80 m: crowned 8–14 mm at s 391–416, 752–790,
+    3,036–3,061 and 3,698–3,776;
+  - dished 7–12 mm at 1,979–2,008, 2,153–2,231 and 2,816–2,836 (to
+    −26 mm), and in stretches over 3,105–3,399.
+- **One local feature beyond the bank's smoothing:** a full-width −14 mm
+  dip, 5 m long, at s 2,942–2,951, where a resurfaced band on the
+  orthophoto ends. It is the one step over 5 mm between 10 m blocks of
+  the row level (5.6 mm at s 2,950).
+
+On the pit lane, the residual is 9.8 mm rms: its fast lane and working
+lane have their own crossfalls. A 1 m strip at the garages' front lies
+5–9 cm low; it is seen by one flight strip only (a gutter, or returns
+under the canopy).
+
+The plane stays the default.
+
+**Heights on the levelled strips (the refit, format 3, 2026-12-15).** The
+first grid showed full-width bands of +15 to +20 mm (s 50–130,
+4,520–4,555) and −14 mm (3,300–3,350): `z_m` and the bank were fitted on
+the prefecture's 0.5 m ground model, which mixes the flight strips, while
+the grid levelled them. The tables' heights and bank are now fitted on the
+same levelled points (`lapsim/survey_strips.py`, called by `survey-fuji`
+whether or not a grid is written), so the plane and the grid share one
+datum.
+- *Datum.* The strips' offsets are removed with their mean held at zero
+  per 10 m. What remains of the ground model is the long wave: the levelled
+  heights get the ground model's mean over ±250 m (it adds −1.9 to
+  +2.9 mm on the track, −1.3 to +0.8 on the pit lane). The lap's level, the
+  544.3–581.3 m range and the terrain asset stay the ground model's.
+  `z_m` is off the ground model's sections by +0.0 mm on average, 4.6 mm
+  rms, 29.5 mm at most (s 49, inside the old band, where the ground model
+  followed neither strip; on format 2, 3.6 and 30.9). On the pit lane:
+  −0.5, 8.0 and 44 mm (pit s 58).
+- *Fit.* The same ℓ1 trend filters (piecewise parabola for the height,
+  piecewise linear for the bank, the same knots' rule). The sections from
+  the points are less noisy (white noise 0.39 mm and 0.0106 points a
+  station, against the ground model's 1.84 mm and 0.0475), so the
+  regularisation is scaled by that ratio (0.42 and 0.045 of format 2's on
+  the track; 0.55 and 0.055 on the pit lane). Measured on a station's
+  white noise, the smoothing is the same as before; it follows the road
+  more closely because the road's measurement is better. The bank's
+  largest errors were stiffness, not the measurement (there the points'
+  slope and the ground model's agree to 0.06–0.07 points), so no knot was
+  moved: at the widening (s 2,005–2,045) the plane's slope off the
+  surface's went from 0.134 rms / 0.234 max to 0.059 / 0.110 points, at
+  the bank's turnover (3,375–3,425) from 0.177 / 0.379 to 0.082 / 0.215.
+  Twist: rms 3.65 → 3.70·10⁻⁴ rad/m, largest 1.91 → 2.11·10⁻³.
+- *What moved.* Steepest grades over 10 m −10.02 / +8.73 → −10.06 /
+  +8.75 % (per station −10.03 / +8.77 → −10.08 / +8.81); the lap's lowest
+  station 2 m earlier; the pit join 0.32 → 0.41 cm; the kerbs' heights by
+  up to 0.9 cm, all still within 1 cm of the review's. The reference line's
+  x, y, heading and curvature and every limit and edge are unchanged byte
+  for byte. The solver on the survey's profile against the committed track
+  (Inferno 86 / KK-SII / KK-F): bank only −0.074 / −0.081 / −0.070 →
+  −0.072 / −0.079 / −0.071 %; grade only −0.016 / −0.002 / +0.001 →
+  −0.017 / −0.003 / +0.001; vertical curvature only +0.010 / +0.018 /
+  +0.019 → +0.011 / +0.019 / +0.020; all four −0.106 / −0.093 / −0.079 →
+  −0.103 / −0.091 / −0.079.
+- *Precision.* Row by row, the plane now sits on the strips' consensus
+  (above). The consensus is the strips' mean; a bias all strips share is
+  not seen, and the absolute level is the ground model's over ±250 m.
+  Every track station is seen by two or more strips. On the pit lane,
+  s 343–419 along the garages is seen by one strip only, so its level
+  there is that strip's (uncertain by ±2–3 cm), and at the exit's mouth
+  (pit s 740–752) the lane's surface lies 8–19 mm above its plane, which
+  is held to the track's on the line they share.
+
+What is left for whoever builds the simulation: a line optimiser and the
+solver reading `path()` (the solver takes the track's 2 m nodes; κ must be
+read over the same 10 m window); the run-off's surface and the kerbs'
+grip; whether a car may use a flat kerb or the merge area; the bank from
+the survey or GSI (they differ by 0.5 points rms, worth 0.07–0.08 % of a
+lap).
+
+Licence: the data set is dual-licensed CC BY 4.0 / ODbL as a whole (the
+catalogue, the AWS registry and the prefecture's README do not split it
+by product); the project uses it under CC BY 4.0, which asks for credit,
+a link to the licence and a note of changes (`data/lapsim/survey/README.md`).
+The OSM seed (ODbL) only says where to look and no OSM coordinate is in
+the table; whether a table found with OSM's help is an ODbL derivative
+database is not settled by anything found, so the README credits OSM
+too. Not done: the short course (no layout in the repository uses it),
+the operator's corner radii (only the 2009 guide), and checks of
+DigSpice's edges.
+
 #### B3. One track for every car (`holdout.py`, gate `check-track-holdout`, 2026-11-15)
 
 The statistic is profile against profile: the curvature from one group of

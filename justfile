@@ -115,6 +115,7 @@ tire-predict-holdout *ARGS:
 # `check-track-truth` (B2), `check-track-holdout` (B3), `check-frame` (C0),
 # `check-envelope-samples` (C1), `check-car-fit` (C2), `check-car-holdout` (C3), `check-heat-chain` and
 # `check-pace-table` (D1), `check-wet` (D2); each under two minutes, C3 about seven;
+# `survey-fuji` (#251: Fuji GP from the prefecture's LiDAR; the first run fetches 2.1 GB);
 # `check-pressure` (F: the first run refits the pressure model seventeen times, about
 # twenty minutes; later runs read the fits from workspace/lapsim/cache/pressure_folds/).
 # `check-pressure-holdout`: the calculator's standing holdout (MAE over folds of held-out
