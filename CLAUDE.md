@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-**Bar for inclusion:** a line goes in only if leaving it out would cause a wrong action, it can't be found in the code, checks or docs, and it fits in one line. The file stays under 5 KB: to add, cut. No history (results, experiments, dates, build status): that goes in `docs/tire_model.md`, `infra/README.md`, the issue or the PR. What concerns one folder goes in that folder's `CLAUDE.md`.
+**Bar for inclusion:** a line goes in only if leaving it out would cause a wrong action, it can't be found in the code, checks or docs, and it fits in one line. The file stays under 5 KB: to add, cut. No history (results, experiments, dates, build status): that goes in `docs/tire_model.md`, `infra/README.md`, the issue or the PR. What concerns one folder goes in that folder's `CLAUDE.md`, which keeps this bar and stays under 3 KB.
 
 ## Ports
 
