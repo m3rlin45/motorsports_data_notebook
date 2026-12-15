@@ -234,6 +234,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
     p_map.add_argument("--out", type=Path, default=None, help="Where the asset goes.")
+    p_map3 = sub.add_parser(
+        "survey-map-3d",
+        help="The surveyed Fuji GP's 3D track (stations with heights, cross-slope, paint and "
+        "kerbs; the pit lane) from data/lapsim/survey/fuji_gp.csv and fuji_gp_pit.csv, written "
+        "to the package's "
+        "data/track_outlines/3d/fuji_gp.json (committed); with --terrain also the terrain "
+        "from the survey's cached ground model (workspace/lapsim/vshizuoka/).",
+    )
+    p_map3.add_argument("--table", type=Path, default=None, help="The survey table to read.")
+    p_map3.add_argument("--out", type=Path, default=None, help="Where the track asset goes.")
+    p_map3.add_argument(
+        "--terrain", action="store_true", help="Also build the terrain (needs the rasters)."
+    )
+    p_map3.add_argument(
+        "--terrain-out", type=Path, default=None, help="Where the terrain asset goes."
+    )
     p_tum = sub.add_parser(
         "survey-export-tum",
         help="The surveyed Fuji GP in the TUM racetrack format (x_m, y_m, w_tr_right_m, "
@@ -275,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         "compare-pressure-holdouts",
         "survey-fuji",
         "survey-map",
+        "survey-map-3d",
         "survey-export-tum",
     )
     frame = None if own_frame else model_frame(root)
@@ -432,6 +449,16 @@ def _run(
         from . import survey_map
 
         report = survey_map.run_survey_map(args.table, args.out)
+    elif args.cmd == "survey-map-3d":
+        from . import survey_map3d
+
+        report = survey_map3d.run_survey_map3d(
+            args.table,
+            args.out,
+            terrain=args.terrain,
+            raster_root=workspace / "vshizuoka",
+            terrain_out=args.terrain_out,
+        )
     elif args.cmd == "survey-export-tum":
         from . import survey_path
 

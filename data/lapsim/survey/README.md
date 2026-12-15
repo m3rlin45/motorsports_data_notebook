@@ -154,3 +154,47 @@ and working lane and the lines across it), simplified to 0.05 m, about
 field, and every map drawn from it (`visualization.plot_track_map`) shows
 its short credit: "Track outline: VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka
 Prefecture, CC BY 4.0, processed".
+
+It also ships a 3D track and its terrain, in
+`src/motorsports_data_notebook/data/track_outlines/3d/` (`just tire-lapsim
+survey-map-3d [--terrain]`, `lapsim/survey_map3d.py`). `fuji_gp.json` (about
+100 kB) is made from the tables alone: stations of the centre line and both
+edges with the height, cross-slope and grade, kept so that interpolation is
+within 0.05 m of every surveyed station in plan and in height, the
+painted lines and kerbs as widths outward of the edges, the pit lanes'
+blend lines as offsets from the centre line, and the pit lane from
+`fuji_gp_pit.csv` the same way along its own centre line.
+`fuji_gp_terrain.npz` (about 490 kB) is made from the survey's 0.5 m ground
+model (the LiDAR's ground points, not committed): sampled on a 5 m grid
+within 150 m of the centre line and inside the lap, gaps of up to 60 m with
+no ground points (ponds, buildings) filled from their surroundings, joined
+to the road's and the pit lane's edges and triangulated. Both carry this attribution in their
+`attribution` field, and the 3D map (`visualization.plot_track_map_3d`)
+shows their credits: "Track and terrain: VIRTUAL SHIZUOKA 2019 LiDAR (c)
+Shizuoka Prefecture, CC BY 4.0, processed" and "Terrain: VIRTUAL SHIZUOKA
+2019 LiDAR ground model (c) Shizuoka Prefecture, CC BY 4.0, processed".
+
+## Working on the survey
+
+- **Rebuilt, never edited by hand.** `just tire-lapsim survey-fuji` writes
+  `survey/fuji_gp.csv` and `fuji_gp_pit.csv`. After any change to them run
+  `just tire-lapsim survey-map` and `survey-map-3d --terrain` as well: the
+  package assets under `src/motorsports_data_notebook/data/track_outlines/`
+  are tested to rebuild byte for byte from the table.
+- **The raw tiles are not committed.** The LiDAR tiles and the orthophoto
+  stay in `workspace/lapsim/vshizuoka/` (5 GB; the licence would allow
+  them, their size does not).
+- **Attribution travels with the numbers.** Anything shipped from the
+  table carries Shizuoka Prefecture's CC BY 4.0 attribution: the table's
+  header, the assets' `attribution` field, a figure's credit line.
+- **The header is the table's manual.** A column added to the table is
+  described in its header, which must stay enough to read the table by.
+- **The readers run in Pyodide.** `track_outline.py`, `track3d.py` and
+  `lapsim/survey_path.py` use numpy only; scipy is for the builders.
+- **Shifted laps are not raw GPS.** Laps moved onto the survey
+  (`fit_to_outline`) are never presented as raw GPS positions.
+- **Curvature is compared over 10 m.** Read a surveyed line's curvature
+  against a track's `kappa_heat` through `PathSample.curvature_over(10.0)`,
+  not the point curvature.
+- **Nothing reads the survey yet.** Do not make a gate, the simulation or
+  the pressure model depend on it without the owner's word.
