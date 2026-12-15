@@ -207,6 +207,64 @@ def main(argv: list[str] | None = None) -> int:
         help="Where the export goes (default: data/lapsim/exports, which is committed); the car "
         "models go beside it, in its sibling cars/.",
     )
+    p_survey = sub.add_parser(
+        "survey-fuji",
+        help="#251: Fuji GP's asphalt edges, centre line, width, cross-slope and elevation from "
+        "the VIRTUAL SHIZUOKA 2019 LiDAR (tiles fetched once into workspace/lapsim/vshizuoka/); "
+        "writes data/lapsim/survey/fuji_gp.csv and the pit lane's fuji_gp_pit.csv beside it, and "
+        "checks them against the operator's figures and the B2 line.",
+    )
+    p_survey.add_argument(
+        "--offline", action="store_true", help="Use only what is in workspace/lapsim/vshizuoka/."
+    )
+    p_survey.add_argument(
+        "--no-figures", action="store_true", help="Skip the orthophoto and the figures."
+    )
+    p_survey.add_argument(
+        "--table",
+        type=Path,
+        default=None,
+        help="Where the table goes (default: data/lapsim/survey/fuji_gp.csv, which is committed).",
+    )
+    p_map = sub.add_parser(
+        "survey-map",
+        help="The surveyed Fuji GP's map outline (edges, paint, kerbs, pit-lane openings, the pit "
+        "lane) from data/lapsim/survey/fuji_gp.csv and fuji_gp_pit.csv, written to the package's "
+        "data/track_outlines/fuji_gp.json (committed).",
+    )
+    p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
+    p_map.add_argument("--out", type=Path, default=None, help="Where the asset goes.")
+    p_map3 = sub.add_parser(
+        "survey-map-3d",
+        help="The surveyed Fuji GP's 3D track (stations with heights, cross-slope, paint and "
+        "kerbs; the pit lane) from data/lapsim/survey/fuji_gp.csv and fuji_gp_pit.csv, written "
+        "to the package's "
+        "data/track_outlines/3d/fuji_gp.json (committed); with --terrain also the terrain "
+        "from the survey's cached ground model (workspace/lapsim/vshizuoka/).",
+    )
+    p_map3.add_argument("--table", type=Path, default=None, help="The survey table to read.")
+    p_map3.add_argument("--out", type=Path, default=None, help="Where the track asset goes.")
+    p_map3.add_argument(
+        "--terrain", action="store_true", help="Also build the terrain (needs the rasters)."
+    )
+    p_map3.add_argument(
+        "--terrain-out", type=Path, default=None, help="Where the terrain asset goes."
+    )
+    p_tum = sub.add_parser(
+        "survey-export-tum",
+        help="The surveyed Fuji GP in the TUM racetrack format (x_m, y_m, w_tr_right_m, "
+        "w_tr_left_m along the reference line) from data/lapsim/survey/fuji_gp.csv, written to "
+        "workspace/lapsim/survey/fuji_gp_tum.csv (not committed).",
+    )
+    p_tum.add_argument("--table", type=Path, default=None, help="The survey table to read.")
+    p_tum.add_argument("--out", type=Path, default=None, help="Where the file goes.")
+    p_tum.add_argument(
+        "--bounds",
+        choices=("limit", "edge"),
+        default="limit",
+        help="Widths to the track limits (default) or to the asphalt's edges.",
+    )
+    p_tum.add_argument("--every", type=int, default=1, help="Keep every n-th station.")
     p_compare = sub.add_parser(
         "compare-pressure-holdouts",
         help="Two saved runs of check-pressure-holdout on the same folds, row for row "
@@ -228,7 +286,14 @@ def main(argv: list[str] | None = None) -> int:
     # The gates compare with production, so they read heat in the frame of the
     # committed tire_model.json (#376); the standing holdout has its own
     # --heat-frame (the tyres' frame by default) and sets it per fold.
-    own_frame = args.cmd in ("check-pressure-holdout", "compare-pressure-holdouts")
+    own_frame = args.cmd in (
+        "check-pressure-holdout",
+        "compare-pressure-holdouts",
+        "survey-fuji",
+        "survey-map",
+        "survey-map-3d",
+        "survey-export-tum",
+    )
     frame = None if own_frame else model_frame(root)
     if frame is not None:
         logging.getLogger(__name__).info("heat frame: %s (the committed model's)", frame)
@@ -369,6 +434,42 @@ def _run(
             tracks_dir=tracks,
             folds_dir=folds,
             out_dir=args.out_dir,
+        )
+    elif args.cmd == "survey-fuji":
+        from . import survey
+
+        report = survey.run_survey(
+            workspace,
+            tracks_dir=tracks,
+            table_path=args.table,
+            fetch=not args.offline,
+            figures=not args.no_figures,
+        )
+    elif args.cmd == "survey-map":
+        from . import survey_map
+
+        report = survey_map.run_survey_map(args.table, args.out)
+    elif args.cmd == "survey-map-3d":
+        from . import survey_map3d
+
+        report = survey_map3d.run_survey_map3d(
+            args.table,
+            args.out,
+            terrain=args.terrain,
+            raster_root=workspace / "vshizuoka",
+            terrain_out=args.terrain_out,
+        )
+    elif args.cmd == "survey-export-tum":
+        from . import survey_path
+
+        tr = survey_path.SurveyTrack.load(args.table)
+        out = args.out or workspace / "survey" / "fuji_gp_tum.csv"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(survey_path.tum_track(tr, bounds=args.bounds, every=args.every))
+        report = gates.GateReport(gate="ST", title="Fuji GP in the TUM racetrack format")
+        report.notes.append(
+            f"Written {out}: {len(tr.s[:: max(1, args.every)])} points, widths to the "
+            f"{args.bounds}s; the table's attribution is in its header."
         )
     elif args.cmd == "compare-pressure-holdouts":
         import pandas as pd
