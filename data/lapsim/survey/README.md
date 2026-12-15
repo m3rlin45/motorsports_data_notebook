@@ -141,3 +141,16 @@ contributors, ODbL. The seed only says where to look: every coordinate in
 the tables comes from the LiDAR, none from OSM.
 Anything shipped that carries the table's numbers carries this
 attribution.
+
+The package ships a map outline made from the table,
+`src/motorsports_data_notebook/data/track_outlines/fuji_gp.json` (`just
+tire-lapsim survey-map`, `lapsim/survey_map.py`: the edges, the track
+limits (the table's `*_limit_m`), the painted line's outer side where
+measured, the kerbs, the pit lanes' blend lines
+(markings on the asphalt) and the painted line across the track at the
+start/finish, and the pit lane (its edges, the line between its fast lane
+and working lane and the lines across it), simplified to 0.05 m, about
+49 kB). It carries this attribution in its `attribution`
+field, and every map drawn from it (`visualization.plot_track_map`) shows
+its short credit: "Track outline: VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka
+Prefecture, CC BY 4.0, processed".

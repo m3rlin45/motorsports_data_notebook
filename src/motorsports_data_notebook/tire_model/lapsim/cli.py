@@ -226,6 +226,14 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Where the table goes (default: data/lapsim/survey/fuji_gp.csv, which is committed).",
     )
+    p_map = sub.add_parser(
+        "survey-map",
+        help="The surveyed Fuji GP's map outline (edges, paint, kerbs, pit-lane openings, the pit "
+        "lane) from data/lapsim/survey/fuji_gp.csv and fuji_gp_pit.csv, written to the package's "
+        "data/track_outlines/fuji_gp.json (committed).",
+    )
+    p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
+    p_map.add_argument("--out", type=Path, default=None, help="Where the asset goes.")
     p_tum = sub.add_parser(
         "survey-export-tum",
         help="The surveyed Fuji GP in the TUM racetrack format (x_m, y_m, w_tr_right_m, "
@@ -266,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
         "check-pressure-holdout",
         "compare-pressure-holdouts",
         "survey-fuji",
+        "survey-map",
         "survey-export-tum",
     )
     frame = None if own_frame else model_frame(root)
@@ -419,6 +428,10 @@ def _run(
             fetch=not args.offline,
             figures=not args.no_figures,
         )
+    elif args.cmd == "survey-map":
+        from . import survey_map
+
+        report = survey_map.run_survey_map(args.table, args.out)
     elif args.cmd == "survey-export-tum":
         from . import survey_path
 
