@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file is a how-to: what the project is, how to work in it, and the rules that hold. It carries no history. Run results, gate scores, experiments that were tried, the dates of decisions and what is or is not built yet go in `docs/tire_model.md` (§2.12 for the lap simulation), `infra/README.md`, the issue or the pull request; a rule is written here in the present tense, with one clause of why.
+This file is a how-to: what the project is, how to work in it, and the rules that hold. It carries no history. Run results, gate scores, experiments that were tried, the dates of decisions and what is or is not built yet go in `docs/tire_model.md` (§2.12 for the lap simulation), `infra/README.md`, the issue or the pull request; a rule is written here in the present tense, with one clause of why. What concerns one folder alone goes in that folder's own `CLAUDE.md` (the area guides below), which is loaded only when work touches the folder.
 
 ## Project Overview
 
@@ -32,6 +32,15 @@ workspace_template/ # Example notebooks + sample .xrz data file
 scripts/           # Build utilities (lite wheel builder, notebook executor)
 tire_pressure_calculator/ # C# Avalonia cold tire pressure calculator (.NET 11)
 ```
+
+## Area guides
+
+A folder with a guide of its own is not described here. A `CLAUDE.md` in a folder is loaded when a file under it is read or edited, and not before: read it first when a question about that area comes before any of its files. What a change made outside the folder owes it is stated here, since the guide is not loaded then.
+
+- `desktop_app_cs/CLAUDE.md`: the C# desktop analyzer (.NET 11 / Avalonia 12), the rebuild of the desktop app. Its commands, how it ships, the threading and exception rules, and the conventions for kernels, charting, tabs and views. **Its kernels are ports of the Python ones in `src/`, held to them by a parity fixture per module**: a change to what a ported module computes (`corners`, `zones`, `driver_analysis`, `suspension`, `roll_gradient`, `tire_grip`) regenerates its fixture (`just cs-kernel-fixture MODULE`) and changes the C# kernel to match, in the same commit. A change of the libxrk or libibt version in `uv.lock` rebuilds its parser libraries (`just cs-native`).
+- `tire_pressure_calculator/CLAUDE.md`: the cold tire pressure calculator, a C# Avalonia app and a static web app that must stay in step. Its layout and commands; `README.md` there says what it does. **Both modeling layers are ports of `tire_model/predict.py`, pinned to one parity fixture**: a change to what `predict.py` computes is made in `Core/Services/Modeling` and in `web/js/model.js` too, and the fixture is regenerated (`uv run scripts/regen_tire_predict_fixture.py`, also after a retrain).
+- `workspace_template/CLAUDE.md`: translating the notebooks (`en/` is the source of truth, `ja/` follows it) and the translation glossary.
+- `desktop_app/README.md`: the Python desktop app (CustomTkinter). Running it, building the Windows and Linux executables, and the WSL steps. A README is never loaded by itself: read it before working there.
 
 ## Common Commands
 
@@ -73,109 +82,6 @@ When running shell commands:
 - Bad: `./build_wine.sh` (assumes correct working directory)
 - Good: `cd /home/m3rlin45/code/motorsports_data_notebook/desktop_app && ./build_wine.sh`
 - Good: `/home/m3rlin45/code/motorsports_data_notebook/desktop_app/build_wine.sh`
-
-## Desktop App (Inferno Analyzer)
-
-The `desktop_app/` directory contains a standalone CustomTkinter GUI application that combines suspension velocity histogram analysis and driver consistency analysis (throttle acceptance & braking points) into a single tabbed interface.
-
-```
-desktop_app/
-  src/inferno_analyzer/
-    app.py                      # InfernoAnalyzerApp (shared sessions + CTkTabview)
-    tabs/
-      base_tab.py               # BaseAnalysisTab (debounce, threading, stats window)
-      suspension_tab.py          # SuspensionTab
-      driver_tab.py              # DriverTab
-    suspension/                  # Suspension velocity histogram analysis
-      analysis/multi_lap.py
-      widgets/{chart_view,config_panel,stats_panel}.py
-      visualization/comparison.py
-    driver/                      # Driver consistency analysis
-      analysis/driver_consistency.py
-      widgets/{chart_view,config_panel,corner_selector,stats_panel}.py
-      visualization/{corner_detail,corner_summary,track_map}.py
-```
-
-### Running locally
-
-```bash
-cd /home/m3rlin45/code/motorsports_data_notebook/desktop_app && uv sync && python -m inferno_analyzer
-```
-
-### Building Windows exe (via Wine)
-
-```bash
-cd /home/m3rlin45/code/motorsports_data_notebook/desktop_app && ./build_wine.sh
-```
-
-Run on Windows from WSL:
-```bash
-powershell.exe -Command "Start-Process '$(wslpath -w /home/m3rlin45/code/motorsports_data_notebook/desktop_app/dist/InfernoAnalyzer.exe)'"
-```
-
-### Copying exe to Windows Desktop
-
-Use PowerShell's `GetFolderPath` macro to resolve the desktop (handles OneDrive redirection):
-```bash
-DESKTOP=$(powershell.exe -Command '[Environment]::GetFolderPath("Desktop")' 2>/dev/null | tr -d '\r') && cp /path/to/App.exe "$(wslpath "$DESKTOP")/"
-```
-
-### Building Linux Native Binary
-
-Requires `python3-tk` system package:
-```bash
-sudo apt install python3-tk  # Ubuntu/Debian
-```
-
-Build:
-```bash
-cd /home/m3rlin45/code/motorsports_data_notebook/desktop_app && uv sync --extra build && uv run pyinstaller --clean --noconfirm inferno_analyzer.spec
-```
-
-Run (displays via WSLg on WSL2):
-```bash
-/home/m3rlin45/code/motorsports_data_notebook/desktop_app/dist/InfernoAnalyzer
-```
-
-## C# Desktop Analyzer (desktop_app_cs/)
-
-The `desktop_app_cs/` directory is the .NET 11 / Avalonia 12 rebuild of the desktop analyzer (plan and status in `desktop_app_cs/PLAN.md` — read it first). It reads XRK/XRZ/IBT files through C-ABI builds of the Rust parsers (`libxrk-ffi`, `libibt-ffi`, Arrow C Data Interface) and ports the Python kernels with per-module parity fixtures.
-
-```
-desktop_app_cs/
-  Core/              # InfernoAnalyzer.Core — Io (FFI readers, LogFile), Profiles, Tracks, Analysis kernels; no UI deps
-  Charting/          # ChartSpec records, ChartTheme + ChartColors tokens, IChartSurface, CursorLinkGroup; no chart-lib deps
-  Charting.ScottPlot/ # the ScottPlot 5 backend: ScottPlotSurface<TSpec> bases, PlotStyle/MapStyle, one surface per spec kind
-  App/               # Avalonia MVVM app: ViewModels (one per tab), Views, Controls (ChartHost, custom-drawn split table + track editor), Styles/AppStyles.axaml, Settings
-  Tests/             # xunit v3 (AOT flavour) + Avalonia.Headless; Fixtures/*.json dumped by tools/extract_*_fixture.py
-  tools/             # fixture extractors (uv run), build_native.py (builds the parser FFI libs at the libxrk/libibt versions `uv.lock` pins), make_icon.py
-  native/runtimes/   # built FFI libraries (git-ignored), copied into Core's output
-  native/static/     # the same as static libraries (host builds only), linked into a NativeAOT publish
-```
-
-```bash
-just cs-native                 # build libxrk-ffi/libibt-ffi for the host (needs cargo); add --rids win-x64 for the cross-build
-just cs-build / cs-test / cs-format
-just cs-run FILE               # run the app, optionally opening a session file
-just cs-kernel-fixture MODULE  # regenerate a parity fixture from the Python library
-just cs-test-aot               # the tests as a NativeAOT executable (the shipping mode; CI runs this on Windows and Linux)
-just cs-publish-linux          # NativeAOT binary;  just cs-publish-win = trimmed single-file exe for a quick look
-```
-
-The app ships as one NativeAOT executable: the parsers are linked in statically (`Directory.Build.targets`), and with `-p:InfernoSelfExtract=true` the graphics libraries that exist as shared libraries only (SkiaSharp, HarfBuzzSharp, ANGLE on Windows) are embedded and unpacked at start-up to a per-user cache folder (`App/NativeBundle.cs`; `%LOCALAPPDATA%\InfernoAnalyzer\native\<hash>`). The Windows one can only be built on Windows, so CI builds it (`build-analyzer-cs.yml`: AOT-compiled tests, publish, `tools/check_publish.py`, a start-up check). On a published GitHub release the same workflow attaches the two executables as `InfernoAnalyzer-CS.exe` and `InfernoAnalyzer-CS-Linux` (the release's `InfernoAnalyzer.exe` and `InfernoAnalyzer-Linux` are the Python desktop app's, from `build-desktop.yml`). The test project is itself NativeAOT-publishable, which rules out reflection-based test extensions: UI tests are plain `[Fact]`s whose body runs through `Ui.Run(...)` (the headless Avalonia app's UI thread, a fresh application per test), not `[AvaloniaFact]`. Tests that drive view models go through `Ui.Run` too, so their continuations run on one thread as in the app. Save captured frames with `RenderSmokeTests.SaveRender`.
-
-Threads: on Windows Avalonia composes frames on its own thread, and ScottPlot's stock control (`AvaPlot`) runs ScottPlot's whole render there. Charts use `Charting.ScottPlot/UiThreadPlot` instead, never `AvaPlot` directly: ScottPlot renders on the UI thread into a recorded picture and the compositor only replays it, so plots are touched by one thread and ScottPlot's render events (`RenderManager.AxisLimitsChanged` and the like) arrive on the UI thread. A handler of such an event still runs inside a draw, so it posts its work (`ScottPlotStripChart.QueueLimitsChanged`) rather than changing plots or invalidating controls there. The headless tests draw everything on the UI thread and cannot see a threading mistake by themselves; `StripChartInteractionTests` covers it by counting ScottPlot renders across a composed frame and by rendering a plot from another thread.
-
-No swallowed exceptions: Avalonia reports failures inside it (an exception while a frame is drawn, for one) only to its logger and carries on. `App/AvaloniaLog.cs` is that logger's sink: an error that carries an exception is thrown again from where Avalonia caught it (`AvaloniaCaughtException`), which on the UI thread reaches the dispatcher's handler and anywhere else ends the process with the exception in `analyzer_crash.log` and a message box; other errors and warnings are written to the log. The one exception is rendering-backend selection (the `OpenGL`, `Vulkan` and `*Platform` log areas): Avalonia tries GLX/EGL/ANGLE/swap-chain kinds in turn and catches the unavailable ones, so those go to `analyzer_platform.log` (rewritten at each start) and are not thrown, or the app could not start on a machine without a usable GPU (WSLg, for one). `Ui.Run` fails a test on any error logged while it runs. Do not add catch-and-continue code of our own; `CrashLog` is the one place that decides what an unhandled exception does. `App/HangWatch.cs` logs the UI thread's native stack when it stops responding (Windows; decode with the `InfernoAnalyzer-Windows-symbols` CI artifact and `llvm-symbolizer --relative-address`).
-
-Conventions:
-
-- **Kernels** match numpy operation order before tolerances are loosened (pairwise sums, `x * (π/180)`, numpy `_lerp`, float32 round-trips). Multi-lap kernels take an optional `CancellationToken` checked between laps.
-- **Charting** code never leaks ScottPlot types above `Charting.ScottPlot`. Specs name colours by `ChartColors` token, never a hex literal, so they draw in light, dark and high-contrast themes; a backend derives from `ScottPlotSurface<TSpec>` (or `ScottPlotGridSurface<TSpec>`) and styles plots through `PlotStyle` / `MapStyle` only. Re-run the dataviz palette validator after touching the lap hues in `ChartColors`.
-- **Tabs** derive from `AnalysisTabViewModel<TParameters, TResult>`: `GetParameters` snapshots everything (labels included) on the UI thread or returns `Hint("why not")`, `Analyze` computes from the snapshot alone on a worker, `Display` shows it; `ClearDisplay` drops the specs so the chart area shows the reason instead of a stale chart. Numbers typed by the user are `NumericFieldViewModel`s: an invalid one is a `Hint`, never a silent default. Read laps with `session.SelectedIn(Scope)`. The track regions ticked in the sidebar (`RegionsViewModel`, one choice for every tab, hosted by `RegionPanelView` under the lap lists) reach a tab through its base class: it overrides `RegionUse` (`Filter`: the tab shows only what lies inside the ticked regions — the statistical tabs cut the laps, the Driver tab lists their corners; `Focus`: Time/Distance keeps whole laps, shades the regions and brings them into view; `None`: the selector is dimmed on that tab), puts `RegionSnapshot()` in its parameters and `selection.Windows(log, laps, slot)` into the kernel's `windowsByLap`, sets `RegionLabel` in `Display` (cleared in `ClearDisplay`) and shows `RegionTagView` beside its title; the chart's `ChartHost.Caption` is bound to `ImageCaption` so a copied image says what it covers. A kernel cuts to the windows after any smoothing or differentiation over the whole lap. Corners are detected once for the region list and the Driver tab (`DriverConsistencyCache`).
-- **Views** use the classes and tokens in `App/Styles/AppStyles.axaml` (no inline font sizes, paddings or colours) and host charts in `ChartHost`. A new tab adds a case to `TabViewLocator` (and `ConfigViewLocator`, `ChartSurfaces.CreateFor`) and lays its toolbar out in the common order: title, parameters, view switch, Channels…, Statistics.
-- `builtin_profiles.yaml` is embedded from `src/` so profile changes need no C# edits.
-- PR screenshots of a view are the headless render tests' PNGs (`Tests/bin/Debug/net11.0/renders/`), taken at the commit that adds the view and published as described under PR Screenshots.
 
 ## Cloud (cloud/, infra/)
 
@@ -242,55 +148,6 @@ Two environments, each a Google Cloud project in Tokyo: staging (`inferno-racing
 - **The routes are `Server/WebApi.cs`**, each a POST under `/api` through `Service/ApiRoutes.cs` (a page's group: the service's own origin from `Deployment` and `X-Inferno: 1`), strict JSON, every answer `private, no-store`, mapped only where the service was told its environment and its database. The web server reaches the sign-in service through `ISignInService` (`Server/SignInClient.cs`: no `Origin`, no cookie, no redirect, strict answers; a test puts a failing one in its place), and a failure there is a 503 that sets and clears nothing.
 - **A signed-in request goes through `Data/TeamDatabase.InRequestAsync` and nothing else**: one transaction, `team_role`, `guard.enter` with the SHA-256 of the token's 32 bytes, the team and its name from `guard.team_id()` and `guard.team_name()`; these are constants of the way in (`Transaction.WayInAsync`), **never a `Statement`**. Only the guard's 'guard: refused' is "signed out"; any other error of the guard is a failure.
 - **The pages are `cloud/web/app.*`, `signed-in.*` and `session.js`; `index.html` and `logo.png` are production's public page and do not change, and the main site's header rules are never on `**`** (the public page has an inline style; a rule on `**` also lands on the service's answers). Production publishes the pages with no API behind them.
-
-## Tire Pressure Calculator
-
-The `tire_pressure_calculator/` directory contains the cold tire pressure calculator: a manual Gay-Lussac mode (four FL/FR/RL/RR quadrants: current temp °C + target hot temp °C + target hot pressure bar → cold gauge pressure to set) and a Circuit Prediction mode that predicts per-corner hot temps from the fitted tire warmup model (`data/tire_dataset/tire_model.json`), with inputs for track, car, tire compound (forced per-car choice — one tire on all four corners), condition, lap, ambient, cloud cover, and target lap time (m:ss.s text), plus prefill of the corner-card targets (hot temp from the model's per-car medians; hot pressure from the team table `data/tire_dataset/hot_pressure_targets.yaml` per car + compound, copied into `tire_model.json`). Circuit Prediction is the default mode. In that mode a Preview button beside the mode toggle (Setup while previewing) swaps the four cards' fields for pressure-over-stint charts (`web/js/chart.js`, data from `predictCornerTrajectory` in `model.js`): time from pit exit on x with a tick per lap, gauge pressure on y, the target as a dashed line, the viewport showing 1.5 × the target lap and scrolling on to five times it; the web app only so far. Corner targets are remembered per configuration (car + compound + condition, `TargetMemory` in the settings JSON): a configuration is prefilled the first time it is opened and after Reset, otherwise the targets the user left for it come back. Where the prediction reads a simulated entry (`source: "sim"`, the cutover; the reading rules are docs/tire_model.md §2.7), both show GSI's attribution line under the model-data footer and flag a target lap time outside the car's logged pace or faster than its limit (answered either way); a saved pooled FJ reads the pooled logged entries, with a hint to pick its raw car. Two implementations share the same behavior, strings, and settings JSON shape:
-
-```
-tire_pressure_calculator/
-  Core/           # C# Avalonia shared UI + modeling (.NET 11, Avalonia 11.3)
-    Services/Modeling/   # EnergyBalance, TireModel, loader — C# port of tire_model/predict.py
-    Services/CircuitPredictor.cs
-    ViewModels/ Views/ Localization/
-  Desktop/        # Windows/Linux desktop head
-  Android/        # Android head
-  Tests/          # xunit tests incl. Python-parity fixture (Fixtures/python_predictions.json)
-  web/            # Static web app (plain HTML/CSS/JS, no build step) — deployed to tires.inferno.racing
-    js/model.js   # JS port of the modeling layer (pinned to the same parity fixture)
-    js/strings.js # Must stay in sync with Core/Localization/strings.json (tested)
-    js/app.js     # DOM wiring, localStorage settings (same key/shape as C# AppSettings)
-    sw.js         # Service worker (installable PWA, offline); cache version stamped at deploy
-    tests/        # node --test suites
-```
-
-The web app fetches `tire_model.json` at runtime; deploy workflows copy it from `data/tire_dataset/` next to `index.html`. Retraining the model (`just tire-build-warmup-table`) + redeploy is enough to update it.
-
-### Web app
-
-```bash
-just tire-web-test    # node --test parity + unit tests
-just tire-web-serve   # serve locally, open http://localhost:8080/tire_pressure_calculator/web/
-```
-
-### Building the .NET heads
-
-```bash
-# Dev run (requires display - WSLg or X11):
-cd /home/m3rlin45/code/motorsports_data_notebook/tire_pressure_calculator && dotnet run --project Desktop
-
-# Windows single-file exe (cross-compiled from Linux, trimmed, not AOT):
-cd /home/m3rlin45/code/motorsports_data_notebook/tire_pressure_calculator && \
-dotnet publish Desktop/TirePressureCalculator.Desktop.csproj -c Release -r win-x64 --self-contained \
-  -p:PublishAot=false -p:PublishTrimmed=true -p:TrimMode=full \
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-
-# Linux AOT native binary (requires clang, zlib1g-dev):
-cd /home/m3rlin45/code/motorsports_data_notebook/tire_pressure_calculator && \
-dotnet publish Desktop/TirePressureCalculator.Desktop.csproj -c Release -r linux-x64 --self-contained
-```
-
-Note: Cross-OS NativeAOT is not supported. Windows builds from Linux use trimmed single-file instead. NativeAOT works for linux-x64 when building on Linux.
 
 ## Tire Dataset (tire_etl / tire_model)
 
@@ -424,88 +281,3 @@ A PR that introduces a major user-visible feature shows a screenshot of the feat
 4. **Check the PR shows it.** Once PRs are linked as a GitHub stack (`gh stack link`), GitHub rejects Sapling's description update ("Cannot change the base branch because the pull request is part of a stack"), so after re-submitting such a stack copy the changed commit message into the PR yourself: `gh pr edit <num> -R OWNER/REPO --body-file <file>`.
 
 The links are pinned to the publishing commit (`raw.githubusercontent.com/OWNER/REPO/<commit>/PREFIX/file.png`), so re-publishing a file under the same name never changes what an older PR shows, and they keep working after the PR's own branch is deleted.
-
-## Notebook Internationalization
-
-### Directory Structure
-
-Notebooks are organized by language under `workspace_template/`:
-```
-workspace_template/
-├── data/           # Shared sample data files (.xrz)
-├── en/             # English notebooks (source of truth)
-└── ja/             # Japanese translations
-```
-
-### Translation Workflow
-
-English notebooks in `en/` are the source of truth. When English notebooks change:
-
-1. **Identify changes**: Compare the modified English notebook with its Japanese counterpart
-2. **Update Japanese version**: Translate only the changed content:
-   - Markdown cells (headers, explanations, bullet points, tables)
-   - Code comments (lines starting with `#`)
-   - Print statements and f-string user-facing text
-   - Plot titles and axis labels
-3. **Do NOT translate**:
-   - Variable/function/class names
-   - Channel names (`GPS Latitude`, `BrakePress`, `PPS`, etc.)
-   - File paths
-   - Python keywords
-   - DataFrame column names used in code (keep English for code compatibility)
-
-### Translation Glossary
-
-Consistent terminology mapping for motorsports and technical terms:
-
-| English | Japanese | Notes |
-|---------|----------|-------|
-| lap | ラップ | |
-| lap time | ラップタイム | |
-| best lap | ベストラップ | |
-| top laps / fastest laps | 上位ラップ | Plural, not single fastest |
-| corner | コーナー | |
-| apex | エイペックス | Keep katakana |
-| braking zone | ブレーキングゾーン | |
-| acceleration zone | 加速ゾーン | |
-| throttle | スロットル | |
-| brake pressure | ブレーキ圧 | |
-| steering | ステアリング | |
-| suspension | サスペンション | |
-| damper | ダンパー | |
-| shock pot | ショックポット | |
-| bump (compression) | バンプ（圧縮） | |
-| rebound (extension) | リバウンド（伸長） | |
-| motion ratio | モーションレシオ | |
-| spring rate | スプリングレート | |
-| camber | キャンバー | |
-| tire temperature | タイヤ温度 | |
-| lateral G | 横G | |
-| inline G / longitudinal G | 縦G | |
-| throttle acceptance | アクセル踏み込み点 | Include English/katakana reference: (英語: Throttle Acceptance / スロットルアクセプタンス) |
-| consistency | 一貫性 | |
-| deviation | 偏差 | |
-| standard deviation | 標準偏差 | |
-| histogram | ヒストグラム | |
-| heatmap | ヒートマップ | |
-| overlay | オーバーレイ | |
-| segment | セグメント | |
-| channel | チャンネル | |
-| upload | アップロード | |
-| widget | ウィジェット | |
-| timebase | 時間軸 | Data alignment reference |
-| friction (suspension) | 摩擦 | Use native Japanese, not フリクション |
-
-### User Correction Workflow
-
-When users provide translation corrections:
-
-1. **Update the glossary** above if the correction affects a standard term
-2. **Apply the correction** to all Japanese notebooks consistently
-3. **Document the change** in commit message with rationale
-
-Example correction flow:
-- User says: "スロットル開度 is more natural than スロットル for throttle position"
-- Update glossary: `throttle (position)` → `スロットル開度`
-- Search and replace in all `ja/*.ipynb` files
-- Commit: "Update throttle translation to スロットル開度 per user feedback"
