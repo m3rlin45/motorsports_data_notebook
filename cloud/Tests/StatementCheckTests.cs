@@ -359,7 +359,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
     public async Task TheCheckAndTheLibraryReadColumnsByOneRule()
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var database = cluster.Service(TestCluster.Logins.Migrator);
+        await using var database = cluster.Service(TestCluster.Logins.Migrator, ConnectionBudget.Step);
 
         Assert.NotNull(Transaction.RowConstructor(typeof(Taken), ["is_taken"], [typeof(bool)]));
         Assert.True(await database.InTransactionAsync(Roles.Migrator, async transaction => (await transaction.ReadOneAsync(Reads.Underscored, None.Value)).IsTaken, Cancel));
@@ -380,7 +380,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
     public async Task ArgumentsArePlannedWithTheTypesTheDriverSends()
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var database = cluster.Service(TestCluster.Logins.Migrator);
+        await using var database = cluster.Service(TestCluster.Logins.Migrator, ConnectionBudget.Step);
         var sent = new List<(Type Type, string Received, string Planned)>
         {
             await SentAsync(Guid.NewGuid()),

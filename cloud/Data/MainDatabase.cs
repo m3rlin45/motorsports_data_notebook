@@ -61,6 +61,15 @@ public sealed class MainDatabase : IAsyncDisposable
         int pool = ConnectionBudget.ServicePool
     ) => new(Database.Open(settings, pool, password), null);
 
+#if DEBUG
+    /// <summary>
+    /// The database over a pool the tests' cluster made, which signs the pool's connections in
+    /// before a test is handed it. The pool is taken in, and nothing is handed out. The tests
+    /// build Debug; the published programs are Release and do not have it.
+    /// </summary>
+    internal static MainDatabase Over(NpgsqlDataSource source) => new(source, null);
+#endif
+
     /// <summary>
     /// Signs in and asks the database for an answer, which is what <c>/health</c> reports.
     /// </summary>

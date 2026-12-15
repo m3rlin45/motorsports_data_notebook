@@ -207,7 +207,7 @@ public sealed class HealthWithADatabaseTests(TestCluster cluster)
 
         await using var superuser = cluster.AsSuperuser();
         await superuser.RunAsync($"revoke connect on database {TestCluster.Database} from \"{TestCluster.Logins.Server}\"", Cancel);
-        await using var server = cluster.Service(TestCluster.Logins.Server);
+        await using var server = cluster.Service(TestCluster.Logins.Server, signedIn: false);
 
         var (status, body) = await Health<WebServer>(server);
 

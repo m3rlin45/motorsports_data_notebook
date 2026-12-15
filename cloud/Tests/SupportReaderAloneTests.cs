@@ -254,7 +254,7 @@ public sealed class SupportReaderAloneTests(TestCluster cluster)
         var (_, _, database, reader) = await EnteredForA();
         await using var _database = database;
         await using var _reader = reader;
-        await using var second = cluster.As(TestCluster.Reader);
+        await using var second = cluster.As(TestCluster.Reader, signedIn: false);
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() => second.ScalarAsync<int>("select 1", Cancel));
 
