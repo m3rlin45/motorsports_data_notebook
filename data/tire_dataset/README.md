@@ -140,8 +140,10 @@ deltas show up in PR diffs.
   header says how to recognise a mislabelled recording (its channel set is the
   other car's).
 - `condition_overrides.yaml` — human-curated, the owner's word on a track
-  day's condition (dry / damp / wet) over the label the weather archive's
-  surface water balance gives (`tire_model/wetness.py`; #395). One entry per
+  day's condition (dry or wet: the model has two track states since
+  2026-12-12) over the label the weather archive's surface water balance gives
+  (`tire_model/wetness.py`: wet when the run's film reaches 0.98 mm, else dry;
+  why in `docs/track_moisture.md`; #395). One entry per
   track day (`track` as `sessions.track_canonical`, `date`, `condition`,
   `evidence`); it is read at training time, by the fit, the holdout and the lap
   simulation alike, never by the extractor, so editing it needs a retrain and
@@ -161,7 +163,15 @@ deltas show up in PR diffs.
   bar; the calculators prefill each corner's target from it, copied into
   `tire_model.json` (`target_hot_pressure_by_car_compound`) by the model build.
 - `weather_hourly/{track}/{YYYY}.parquet` — Open-Meteo Historical Weather Archive
-  cache (temp, humidity, wind, precip, cloud cover) keyed by track+year.
+  cache (temp, humidity, wind in km/h, precip, cloud cover, surface pressure)
+  keyed by track+year (`tire_etl/weather.py`, `just tire-weather`). One row
+  per UTC hour, `ts_utc` the hour's stamp (precipitation is the preceding
+  hour's sum); `{YYYY}` is the UTC day's year. It holds, whole (24 rows, no
+  null), the UTC days D − 3 … D of every track day D: the JST track day and
+  the two JST days before it, the history the water balance needs. Between
+  track days it has holes (weeks, months); the balance restarts from a dry
+  track after each (`tire_model/wetness.py`). Complete days are never fetched
+  again; a cached hour is never changed except to fill a null.
 
 ## Updating (delta workflow)
 

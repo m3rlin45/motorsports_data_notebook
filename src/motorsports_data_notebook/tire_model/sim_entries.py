@@ -17,7 +17,7 @@ code the standing holdout's ``served`` arm is scored with.
   (``simulation.placed`` false, with the reason).
 - **The cells.** A raw car's export at a layout serves the track the
   layout is the main layout of (its venue's ``default_layout``), in each of
-  :data:`SIM_CONDITIONS`, the dry first (a wet or damp row is read at the
+  :data:`SIM_CONDITIONS`, the dry first (a wet row is read at the
   lap time the chain then gives it).
 - **What it says it did.** ``simulation`` records the export's making, the
   conditions, the rules and GSI's attribution; ``entry_coverage`` is, per
@@ -35,13 +35,15 @@ from typing import Any
 
 import numpy as np
 
+from .wetness import CONDITION_LABELS
+
 logger = logging.getLogger(__name__)
 
-#: The conditions the simulation serves. Provisional: the lead sets it from
-#: the re-evaluation's per-condition numbers (the holdout's ``served`` arm
-#: scores all three).
-SIM_CONDITIONS: tuple[str, ...] = ("dry", "damp", "wet")
-CONDITIONS = ("dry", "damp", "wet")
+#: The conditions the simulation serves: both track states (the holdout's
+#: ``served`` arm scores each).
+SIM_CONDITIONS: tuple[str, ...] = ("dry", "wet")
+#: The conditions the calculators offer (:data:`.wetness.CONDITION_LABELS`).
+CONDITIONS = CONDITION_LABELS
 #: The lookups a prediction reads an entry through.
 LOOKUPS = ("heat", "lap_time", "outlap", "curve")
 _TABLE_OF = {

@@ -46,9 +46,9 @@ public sealed class CircuitPredictor
         ArgumentNullException.ThrowIfNull(corner);
 
         var cond = condition.ToLowerInvariant();
-        if (cond is not "dry" and not "damp" and not "wet")
+        if (!TireModel.IsTrackCondition(cond))
             throw new ArgumentException(
-                $"track_condition must be dry/damp/wet; got '{condition}'", nameof(condition));
+                $"track_condition must be dry or wet; got '{condition}'", nameof(condition));
 
         // The constants are the car the model was fitted as; the entries
         // (heat, pace curve, lap time, out-lap) are a raw car's own where the

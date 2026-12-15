@@ -23,6 +23,7 @@ const SHELL = [
   './js/model.js',
   './js/chart.js',
   './js/strings.js',
+  './js/settings.js',
   './fonts/NotoSansJP-Subset.ttf',
   './icon.svg',
   './icon-192.png',

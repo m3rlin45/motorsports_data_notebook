@@ -73,7 +73,7 @@ def _cmd_enrich_weather(args: argparse.Namespace) -> int:
     from .weather import run_enrich_weather
 
     counts = run_enrich_weather(dataset_root=args.dataset_root)
-    print(f"weather: tracks={counts['tracks']} dates={counts['dates']}")
+    print("weather: " + " ".join(f"{k}={v}" for k, v in counts.items()))
     return 0
 
 

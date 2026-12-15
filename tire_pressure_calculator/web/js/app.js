@@ -6,6 +6,7 @@ import {
   PACE_NO_SOLUTION, PACE_OUTSIDE_SUPPORT,
 } from './model.js';
 import { renderPressureChart } from './chart.js';
+import { migrateSettings } from './settings.js';
 import { STRINGS, resolveLanguage } from './strings.js';
 
 // Same key AND JSON shape as the .NET heads (C# AppSettings serialized with
@@ -30,7 +31,6 @@ const CORNERS = [
 
 const CONDITIONS = [
   { value: 'dry', key: 'ConditionDry' },
-  { value: 'damp', key: 'ConditionDamp' },
   { value: 'wet', key: 'ConditionWet' },
 ];
 
@@ -92,7 +92,7 @@ function loadSettings() {
     if (parsed.TargetMemory && typeof parsed.TargetMemory === 'object') {
       defaults.TargetMemory = parsed.TargetMemory;
     }
-    return defaults;
+    return migrateSettings(defaults); // a saved 'damp' loads as 'dry'
   } catch {
     return defaults;
   }
@@ -142,7 +142,7 @@ const els = {
   compoundLabel: $('compoundLabel'), compoundSelect: $('compoundSelect'),
   lastUpdated: $('lastUpdated'),
   gsiAttribution: $('gsiAttribution'),
-  carHint: $('carHint'),
+  conditionHint: $('conditionHint'), carHint: $('carHint'),
   paceFlag: $('paceFlag'),
 };
 
@@ -371,6 +371,7 @@ function applyStrings() {
   els.targetLapLabel.textContent = t('TargetLapTime');
   els.compoundLabel.textContent = t('Compound');
   els.gsiAttribution.textContent = t('GsiAttribution');
+  els.conditionHint.textContent = t('ConditionHint');
   els.carHint.textContent = t('PickRawCarHint');
   fillCompoundSelects();
   renderLastUpdated();

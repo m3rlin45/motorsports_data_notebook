@@ -19,8 +19,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5264115225684765,
-        "predicted_hot_temp_c": 38.004771492178065,
+        "cold_pressure_bar": 1.5261111961691056,
+        "predicted_hot_temp_c": 38.04176431827021,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -29,8 +29,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5610431229496808,
-        "predicted_hot_temp_c": 33.797193881922595,
+        "cold_pressure_bar": 1.5608618815682038,
+        "predicted_hot_temp_c": 33.81891763588991,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -39,8 +39,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4856785178108591,
-        "predicted_hot_temp_c": 43.10368862757196,
+        "cold_pressure_bar": 1.4859836480059077,
+        "predicted_hot_temp_c": 43.064871578323405,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -49,8 +49,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.5252970167687727,
-        "predicted_hot_temp_c": 38.142095456500215,
+        "cold_pressure_bar": 1.5256237702228215,
+        "predicted_hot_temp_c": 38.101821933338265,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -81,8 +81,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4535499709078432,
-        "predicted_hot_temp_c": 43.94360283056663,
+        "cold_pressure_bar": 1.4522575275654117,
+        "predicted_hot_temp_c": 44.11072455872908,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -91,8 +91,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5012090382932026,
-        "predicted_hot_temp_c": 37.90157069594711,
+        "cold_pressure_bar": 1.500232471906715,
+        "predicted_hot_temp_c": 38.023064401760045,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -101,8 +101,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4242664611189748,
-        "predicted_hot_temp_c": 47.77388047182498,
+        "cold_pressure_bar": 1.4242922109074105,
+        "predicted_hot_temp_c": 47.77047175649395,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -111,8 +111,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4740437735025704,
-        "predicted_hot_temp_c": 41.31695015365772,
+        "cold_pressure_bar": 1.4741595230359832,
+        "predicted_hot_temp_c": 41.30223832832261,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -123,68 +123,68 @@
     }
   },
   {
-    "label": "tsukuba_KKSII_damp_lap10",
+    "label": "tsukuba_FJ_pooled_wet_lap10",
     "inputs": {
       "track": "tsukuba_2000",
-      "car": "KK-SII",
+      "car": "FJ",
       "lap_within_stint": 10,
-      "track_condition": "damp",
+      "track_condition": "wet",
       "ambient_temp_c": 15.0,
       "target_hot_pressure_bar": 1.7
     },
     "g2_pace_source": null,
     "provenance": {
-      "heat": "sim",
+      "heat": "logged",
       "lap_time": "logged",
       "outlap": "logged"
     },
-    "uses_simulation": true,
-    "pace_status": "outside_support",
+    "uses_simulation": false,
+    "pace_status": null,
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4041282183160084,
-        "predicted_hot_temp_c": 50.46210773731532,
+        "cold_pressure_bar": 1.5367966359732574,
+        "predicted_hot_temp_c": 33.5379658256539,
         "K_source_bucket": [
           "FJ",
           "fl",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.4688880872422532,
-        "predicted_hot_temp_c": 41.973639674178706,
+        "cold_pressure_bar": 1.5607964624665405,
+        "predicted_hot_temp_c": 30.663681174266923,
         "K_source_bucket": [
           "FJ",
           "fr",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.387227009092061,
-        "predicted_hot_temp_c": 52.75323292961579,
+        "cold_pressure_bar": 1.5477032270578386,
+        "predicted_hot_temp_c": 32.22504986342648,
         "K_source_bucket": [
           "FJ",
           "rl",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4523306903014501,
-        "predicted_hot_temp_c": 44.10125941492197,
+        "cold_pressure_bar": 1.5683020509280023,
+        "predicted_hot_temp_c": 29.77581813688316,
         "K_source_bucket": [
           "FJ",
           "rr",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       }
     }
   },
   {
-    "label": "tsukuba_KKSII_wet_falls_back",
+    "label": "tsukuba_KKSII_wet_sim_lap10",
     "inputs": {
       "track": "tsukuba_2000",
       "car": "KK-SII",
@@ -203,8 +203,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5283030913937443,
-        "predicted_hot_temp_c": 34.5682489110194,
+        "cold_pressure_bar": 1.5377179984178717,
+        "predicted_hot_temp_c": 33.42661745120756,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -213,8 +213,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5531811566338827,
-        "predicted_hot_temp_c": 31.569858196714442,
+        "cold_pressure_bar": 1.5607492059417356,
+        "predicted_hot_temp_c": 30.669287806391242,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -223,8 +223,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.5418755055108142,
-        "predicted_hot_temp_c": 32.925178864297884,
+        "cold_pressure_bar": 1.548719631312689,
+        "predicted_hot_temp_c": 32.10326930498724,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -233,8 +233,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.563045467769352,
-        "predicted_hot_temp_c": 30.397092622241583,
+        "cold_pressure_bar": 1.5684904488095137,
+        "predicted_hot_temp_c": 29.753598633431835,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -264,8 +264,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4428185713920318,
-        "predicted_hot_temp_c": 53.0735719560157,
+        "cold_pressure_bar": 1.4416822850224782,
+        "predicted_hot_temp_c": 53.22538671116001,
         "K_source_bucket": [
           "Inferno 86",
           "fl",
@@ -274,8 +274,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.4576344319588745,
-        "predicted_hot_temp_c": 51.106931640081825,
+        "cold_pressure_bar": 1.4564394070325832,
+        "predicted_hot_temp_c": 51.26467830166169,
         "K_source_bucket": [
           "Inferno 86",
           "fr",
@@ -284,8 +284,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4435506110846963,
-        "predicted_hot_temp_c": 52.97584179144643,
+        "cold_pressure_bar": 1.4439039550307409,
+        "predicted_hot_temp_c": 52.928689941796875,
         "K_source_bucket": [
           "Inferno 86",
           "rl",
@@ -294,8 +294,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4555220389523091,
-        "predicted_hot_temp_c": 51.385877649875766,
+        "cold_pressure_bar": 1.4557713891693362,
+        "predicted_hot_temp_c": 51.35292544109855,
         "K_source_bucket": [
           "Inferno 86",
           "rr",
@@ -326,8 +326,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4998441367183002,
-        "predicted_hot_temp_c": 45.631874555645865,
+        "cold_pressure_bar": 1.4981690178374185,
+        "predicted_hot_temp_c": 45.84563012347907,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -336,8 +336,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.548140313146177,
-        "predicted_hot_temp_c": 39.58984242102634,
+        "cold_pressure_bar": 1.5467711803099533,
+        "predicted_hot_temp_c": 39.75796996651004,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -346,8 +346,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4772422921285133,
-        "predicted_hot_temp_c": 48.54037422466973,
+        "cold_pressure_bar": 1.4771892690402662,
+        "predicted_hot_temp_c": 48.54725985804216,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -356,8 +356,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.5279836749693358,
-        "predicted_hot_temp_c": 42.083443906502474,
+        "cold_pressure_bar": 1.5280191009862092,
+        "predicted_hot_temp_c": 42.07902642987082,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -388,44 +388,44 @@
     "pace_status": "outside_support",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5099861968621364,
-        "predicted_hot_temp_c": 40.040965345845564,
+        "cold_pressure_bar": 1.5096645172061796,
+        "predicted_hot_temp_c": 40.08110902293487,
         "K_source_bucket": [
           "FJ",
           "fl",
           "dry"
         ],
-        "g2_scale": 1.1407397238438204
+        "g2_scale": 1.141090302661336
       },
       "fr": {
-        "cold_pressure_bar": 1.553680324818381,
-        "predicted_hot_temp_c": 34.68218727892582,
+        "cold_pressure_bar": 1.5535294915768167,
+        "predicted_hot_temp_c": 34.70037047470182,
         "K_source_bucket": [
           "FJ",
           "fr",
           "dry"
         ],
-        "g2_scale": 1.0887035244376109
+        "g2_scale": 1.0886915340010648
       },
       "rl": {
-        "cold_pressure_bar": 1.4667665258230032,
-        "predicted_hot_temp_c": 45.528315021210496,
+        "cold_pressure_bar": 1.46709157821366,
+        "predicted_hot_temp_c": 45.48632746425768,
         "K_source_bucket": [
           "FJ",
           "rl",
           "dry"
         ],
-        "g2_scale": 1.1270216773368122
+        "g2_scale": 1.1272261827500436
       },
       "rr": {
-        "cold_pressure_bar": 1.517052543238826,
-        "predicted_hot_temp_c": 39.16171638096861,
+        "cold_pressure_bar": 1.517444433027464,
+        "predicted_hot_temp_c": 39.1130989136212,
         "K_source_bucket": [
           "FJ",
           "rr",
           "dry"
         ],
-        "g2_scale": 1.0759534224302119
+        "g2_scale": 1.075759019880054
       }
     }
   },
@@ -450,44 +450,44 @@
     "pace_status": "outside_support",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5577383099780269,
-        "predicted_hot_temp_c": 34.193795467001216,
+        "cold_pressure_bar": 1.557397088854024,
+        "predicted_hot_temp_c": 34.23480286307652,
         "K_source_bucket": [
           "FJ",
           "fl",
           "dry"
         ],
-        "g2_scale": 0.7472046586790081
+        "g2_scale": 0.7472846057761122
       },
       "fr": {
-        "cold_pressure_bar": 1.578913586564962,
-        "predicted_hot_temp_c": 31.670217356359363,
+        "cold_pressure_bar": 1.578682682958323,
+        "predicted_hot_temp_c": 31.697511946744314,
         "K_source_bucket": [
           "FJ",
           "fr",
           "dry"
         ],
-        "g2_scale": 0.8053953802166504
+        "g2_scale": 0.8054897090661665
       },
       "rl": {
-        "cold_pressure_bar": 1.522587642611437,
-        "predicted_hot_temp_c": 38.4764373618382,
+        "cold_pressure_bar": 1.5227944537233644,
+        "predicted_hot_temp_c": 38.45089116249501,
         "K_source_bucket": [
           "FJ",
           "rl",
           "dry"
         ],
-        "g2_scale": 0.7668828206938461
+        "g2_scale": 0.766951235530631
       },
       "rr": {
-        "cold_pressure_bar": 1.5463807967551872,
-        "predicted_hot_temp_c": 35.56462783638694,
+        "cold_pressure_bar": 1.5466281882598452,
+        "predicted_hot_temp_c": 35.53463783759462,
         "K_source_bucket": [
           "FJ",
           "rr",
           "dry"
         ],
-        "g2_scale": 0.8250857803241083
+        "g2_scale": 0.8251796027636967
       }
     }
   },
@@ -512,44 +512,44 @@
     "pace_status": "no_solution",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.3867361039465167,
-        "predicted_hot_temp_c": 58.476524897842836,
+        "cold_pressure_bar": 1.3897416975115218,
+        "predicted_hot_temp_c": 58.05943607596068,
         "K_source_bucket": [
           "Inferno 86",
           "fl",
           "dry"
         ],
-        "g2_scale": 1.0738706377797567
+        "g2_scale": 1.0755285273173187
       },
       "fr": {
-        "cold_pressure_bar": 1.4039280699517187,
-        "predicted_hot_temp_c": 56.10485994923999,
+        "cold_pressure_bar": 1.4063698053338394,
+        "predicted_hot_temp_c": 55.770766145581405,
         "K_source_bucket": [
           "Inferno 86",
           "fr",
           "dry"
         ],
-        "g2_scale": 1.065750498152762
+        "g2_scale": 1.0671151581330587
       },
       "rl": {
-        "cold_pressure_bar": 1.3704249845294556,
-        "predicted_hot_temp_c": 60.75847850733353,
+        "cold_pressure_bar": 1.3763410914298762,
+        "predicted_hot_temp_c": 59.92718443893128,
         "K_source_bucket": [
           "Inferno 86",
           "rl",
           "dry"
         ],
-        "g2_scale": 1.0645146933520178
+        "g2_scale": 1.0658529915196773
       },
       "rr": {
-        "cold_pressure_bar": 1.3842833331900088,
-        "predicted_hot_temp_c": 58.81767723952515,
+        "cold_pressure_bar": 1.3896386189664685,
+        "predicted_hot_temp_c": 58.073723000564065,
         "K_source_bucket": [
           "Inferno 86",
           "rr",
           "dry"
         ],
-        "g2_scale": 1.057441626407737
+        "g2_scale": 1.0585630645373185
       }
     }
   },
@@ -574,8 +574,8 @@
     "pace_status": null,
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.479808667495162,
-        "predicted_hot_temp_c": 46.02986672717533,
+        "cold_pressure_bar": 1.4860978689874567,
+        "predicted_hot_temp_c": 45.22242204884154,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -584,8 +584,8 @@
         "g2_scale": 1.423828125
       },
       "fr": {
-        "cold_pressure_bar": 1.505873315811486,
-        "predicted_hot_temp_c": 42.709941923554126,
+        "cold_pressure_bar": 1.5089860225343399,
+        "predicted_hot_temp_c": 42.31807869439498,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -594,8 +594,8 @@
         "g2_scale": 1.423828125
       },
       "rl": {
-        "cold_pressure_bar": 1.4680574557508677,
-        "predicted_hot_temp_c": 47.54958426441783,
+        "cold_pressure_bar": 1.481643781246908,
+        "predicted_hot_temp_c": 45.79384116736789,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -604,8 +604,8 @@
         "g2_scale": 1.423828125
       },
       "rr": {
-        "cold_pressure_bar": 1.4941809934271406,
-        "predicted_hot_temp_c": 44.19064291478264,
+        "cold_pressure_bar": 1.5036318512333517,
+        "predicted_hot_temp_c": 42.992726659306946,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -636,8 +636,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4399624938549054,
-        "predicted_hot_temp_c": 53.45543020928446,
+        "cold_pressure_bar": 1.432907658876076,
+        "predicted_hot_temp_c": 54.402505781556904,
         "K_source_bucket": [
           "Inferno 86",
           "A050",
@@ -647,8 +647,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.4577772824191855,
-        "predicted_hot_temp_c": 51.088085240827006,
+        "cold_pressure_bar": 1.451722246931546,
+        "predicted_hot_temp_c": 51.8888582953745,
         "K_source_bucket": [
           "Inferno 86",
           "A050",
@@ -658,8 +658,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4390798420553268,
-        "predicted_hot_temp_c": 53.573621859166465,
+        "cold_pressure_bar": 1.4329617877031637,
+        "predicted_hot_temp_c": 54.39521835392976,
         "K_source_bucket": [
           "Inferno 86",
           "A050",
@@ -669,8 +669,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4477185431982065,
-        "predicted_hot_temp_c": 52.42052044013125,
+        "cold_pressure_bar": 1.442938639188832,
+        "predicted_hot_temp_c": 53.05753841963434,
         "K_source_bucket": [
           "Inferno 86",
           "A050",
@@ -702,8 +702,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.456170180447101,
-        "predicted_hot_temp_c": 51.300238156925275,
+        "cold_pressure_bar": 1.472318975813319,
+        "predicted_hot_temp_c": 49.180980668803954,
         "K_source_bucket": [
           "Inferno 86",
           "A052",
@@ -713,8 +713,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.4729779161241998,
-        "predicted_hot_temp_c": 49.095093578901725,
+        "cold_pressure_bar": 1.4885985745319794,
+        "predicted_hot_temp_c": 47.07239671573818,
         "K_source_bucket": [
           "Inferno 86",
           "A052",
@@ -724,8 +724,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4553370263545404,
-        "predicted_hot_temp_c": 51.410331818549416,
+        "cold_pressure_bar": 1.4723658648671165,
+        "predicted_hot_temp_c": 49.17486757894621,
         "K_source_bucket": [
           "Inferno 86",
           "A052",
@@ -735,8 +735,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4634896676433415,
-        "predicted_hot_temp_c": 50.33623599560156,
+        "cold_pressure_bar": 1.4810030498834346,
+        "predicted_hot_temp_c": 48.05274904032916,
         "K_source_bucket": [
           "Inferno 86",
           "A052",
@@ -768,8 +768,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4428185713920318,
-        "predicted_hot_temp_c": 53.0735719560157,
+        "cold_pressure_bar": 1.4416822850224782,
+        "predicted_hot_temp_c": 53.22538671116001,
         "K_source_bucket": [
           "Inferno 86",
           "fl",
@@ -778,8 +778,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.4576344319588745,
-        "predicted_hot_temp_c": 51.106931640081825,
+        "cold_pressure_bar": 1.4564394070325832,
+        "predicted_hot_temp_c": 51.26467830166169,
         "K_source_bucket": [
           "Inferno 86",
           "fr",
@@ -788,8 +788,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4435506110846963,
-        "predicted_hot_temp_c": 52.97584179144643,
+        "cold_pressure_bar": 1.4439039550307409,
+        "predicted_hot_temp_c": 52.928689941796875,
         "K_source_bucket": [
           "Inferno 86",
           "rl",
@@ -798,8 +798,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4555220389523091,
-        "predicted_hot_temp_c": 51.385877649875766,
+        "cold_pressure_bar": 1.4557713891693362,
+        "predicted_hot_temp_c": 51.35292544109855,
         "K_source_bucket": [
           "Inferno 86",
           "rr",
@@ -830,8 +830,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.532578816246903,
-        "predicted_hot_temp_c": 34.04873158891324,
+        "cold_pressure_bar": 1.5456320475269387,
+        "predicted_hot_temp_c": 32.47350939752884,
         "K_source_bucket": [
           "FJ",
           "WET",
@@ -841,8 +841,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5724622203453915,
-        "predicted_hot_temp_c": 29.285928445060406,
+        "cold_pressure_bar": 1.5781611663424044,
+        "predicted_hot_temp_c": 28.617403123111593,
         "K_source_bucket": [
           "FJ",
           "WET",
@@ -852,8 +852,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.5713438926191743,
-        "predicted_hot_temp_c": 29.41746374267471,
+        "cold_pressure_bar": 1.5793665548480873,
+        "predicted_hot_temp_c": 28.476381305785715,
         "K_source_bucket": [
           "FJ",
           "WET",
@@ -863,8 +863,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.5679192839545721,
-        "predicted_hot_temp_c": 29.820971424724643,
+        "cold_pressure_bar": 1.577452803865246,
+        "predicted_hot_temp_c": 28.70033799000093,
         "K_source_bucket": [
           "FJ",
           "WET",
@@ -895,8 +895,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5175583616922146,
-        "predicted_hot_temp_c": 39.09896787362175,
+        "cold_pressure_bar": 1.516041913427566,
+        "predicted_hot_temp_c": 39.287164025260985,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -905,8 +905,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5543132786850506,
-        "predicted_hot_temp_c": 34.60590706112736,
+        "cold_pressure_bar": 1.5533758978305667,
+        "predicted_hot_temp_c": 34.71888866143878,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -915,8 +915,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4747936720497798,
-        "predicted_hot_temp_c": 44.49466221093024,
+        "cold_pressure_bar": 1.4740628586971067,
+        "predicted_hot_temp_c": 44.58849125805133,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -925,8 +925,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.517143607872773,
-        "predicted_hot_temp_c": 39.15041764058665,
+        "cold_pressure_bar": 1.5169416321739329,
+        "predicted_hot_temp_c": 39.17547864887329,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -956,8 +956,8 @@
     "pace_status": null,
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5183749054382938,
-        "predicted_hot_temp_c": 38.99772602063695,
+        "cold_pressure_bar": 1.517755264155229,
+        "predicted_hot_temp_c": 39.07454826790258,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -966,8 +966,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5595837392573104,
-        "predicted_hot_temp_c": 33.9722042643921,
+        "cold_pressure_bar": 1.5590166615125471,
+        "predicted_hot_temp_c": 34.040262503160186,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -976,8 +976,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4775915212148236,
-        "predicted_hot_temp_c": 44.135958265853894,
+        "cold_pressure_bar": 1.4772990137796103,
+        "predicted_hot_temp_c": 44.17342185073617,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -986,8 +986,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.5244634544855136,
-        "predicted_hot_temp_c": 38.2448821890189,
+        "cold_pressure_bar": 1.5244265294174117,
+        "predicted_hot_temp_c": 38.24943699665432,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -1017,8 +1017,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5264115225684765,
-        "predicted_hot_temp_c": 38.004771492178065,
+        "cold_pressure_bar": 1.5261111961691056,
+        "predicted_hot_temp_c": 38.04176431827021,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -1027,8 +1027,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5610431229496808,
-        "predicted_hot_temp_c": 33.797193881922595,
+        "cold_pressure_bar": 1.5608618815682038,
+        "predicted_hot_temp_c": 33.81891763588991,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -1037,8 +1037,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4856785178108591,
-        "predicted_hot_temp_c": 43.10368862757196,
+        "cold_pressure_bar": 1.4859836480059077,
+        "predicted_hot_temp_c": 43.064871578323405,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -1047,8 +1047,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.5252970167687727,
-        "predicted_hot_temp_c": 38.142095456500215,
+        "cold_pressure_bar": 1.5256237702228215,
+        "predicted_hot_temp_c": 38.101821933338265,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -1079,44 +1079,44 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5245287154199945,
-        "predicted_hot_temp_c": 38.236832401000996,
+        "cold_pressure_bar": 1.5242035143449235,
+        "predicted_hot_temp_c": 38.276949345646734,
         "K_source_bucket": [
           "FJ",
           "fl",
           "dry"
         ],
-        "g2_scale": 1.015977156033952
+        "g2_scale": 1.016220557865267
       },
       "fr": {
-        "cold_pressure_bar": 1.560126925867642,
-        "predicted_hot_temp_c": 33.90704160881965,
+        "cold_pressure_bar": 1.5599369693751828,
+        "predicted_hot_temp_c": 33.929826341141876,
         "K_source_bucket": [
           "FJ",
           "fr",
           "dry"
         ],
-        "g2_scale": 1.01081596949256
+        "g2_scale": 1.0109691066201465
       },
       "rl": {
-        "cold_pressure_bar": 1.4835019520066814,
-        "predicted_hot_temp_c": 43.380856504792966,
+        "cold_pressure_bar": 1.4837778822579097,
+        "predicted_hot_temp_c": 43.34569215318935,
         "K_source_bucket": [
           "FJ",
           "rl",
           "dry"
         ],
-        "g2_scale": 1.0144635600055167
+        "g2_scale": 1.0147005677346934
       },
       "rr": {
-        "cold_pressure_bar": 1.5242450419355853,
-        "predicted_hot_temp_c": 38.271825908477,
+        "cold_pressure_bar": 1.5245593266907282,
+        "predicted_hot_temp_c": 38.233056713684455,
         "K_source_bucket": [
           "FJ",
           "rr",
           "dry"
         ],
-        "g2_scale": 1.009452161302685
+        "g2_scale": 1.0096052117665175
       }
     }
   },
@@ -1141,44 +1141,44 @@
     "pace_status": "no_solution",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.518839619673523,
-        "predicted_hot_temp_c": 38.94013621196349,
+        "cold_pressure_bar": 1.518705171867535,
+        "predicted_hot_temp_c": 38.95679549966131,
         "K_source_bucket": [
           "FJ",
           "fl",
           "dry"
         ],
-        "g2_scale": 1.2532658366999498
+        "g2_scale": 1.2534962242091403
       },
       "fr": {
-        "cold_pressure_bar": 1.5640827107692905,
-        "predicted_hot_temp_c": 33.433323813352494,
+        "cold_pressure_bar": 1.5640734777970877,
+        "predicted_hot_temp_c": 33.43442778924521,
         "K_source_bucket": [
           "FJ",
           "fr",
           "dry"
         ],
-        "g2_scale": 1.1608219945824756
+        "g2_scale": 1.1606414031612529
       },
       "rl": {
-        "cold_pressure_bar": 1.4734102757609113,
-        "predicted_hot_temp_c": 44.672323172068715,
+        "cold_pressure_bar": 1.4738206354002439,
+        "predicted_hot_temp_c": 44.619602513164715,
         "K_source_bucket": [
           "FJ",
           "rl",
           "dry"
         ],
-        "g2_scale": 1.2300592949570632
+        "g2_scale": 1.2301900606271121
       },
       "rr": {
-        "cold_pressure_bar": 1.5268000124746344,
-        "predicted_hot_temp_c": 37.956932135133265,
+        "cold_pressure_bar": 1.527242002786224,
+        "predicted_hot_temp_c": 37.90252252587529,
         "K_source_bucket": [
           "FJ",
           "rr",
           "dry"
         ],
-        "g2_scale": 1.1390107650923444
+        "g2_scale": 1.1387234261883525
       }
     }
   },
@@ -1203,44 +1203,44 @@
     "pace_status": "outside_support",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5795642343446938,
-        "predicted_hot_temp_c": 31.593332045654652,
+        "cold_pressure_bar": 1.5791816650220798,
+        "predicted_hot_temp_c": 31.63853454212593,
         "K_source_bucket": [
           "FJ",
           "fl",
           "dry"
         ],
-        "g2_scale": 0.5844934151083818
+        "g2_scale": 0.5846688951260679
       },
       "fr": {
-        "cold_pressure_bar": 1.5945449130801608,
-        "predicted_hot_temp_c": 29.833770308590047,
+        "cold_pressure_bar": 1.5942460692830465,
+        "predicted_hot_temp_c": 29.868672479766143,
         "K_source_bucket": [
           "FJ",
           "fr",
           "dry"
         ],
-        "g2_scale": 0.6532809258867844
+        "g2_scale": 0.6536381589040442
       },
       "rl": {
-        "cold_pressure_bar": 1.5486695188827975,
-        "predicted_hot_temp_c": 35.28740005357269,
+        "cold_pressure_bar": 1.5487935942890827,
+        "predicted_hot_temp_c": 35.27238530470838,
         "K_source_bucket": [
           "FJ",
           "rl",
           "dry"
         ],
-        "g2_scale": 0.6144442268218591
+        "g2_scale": 0.6145913690359801
       },
       "rr": {
-        "cold_pressure_bar": 1.5651316393747678,
-        "predicted_hot_temp_c": 33.30795636110413,
+        "cold_pressure_bar": 1.5652789637686761,
+        "predicted_hot_temp_c": 33.29035643013481,
         "K_source_bucket": [
           "FJ",
           "rr",
           "dry"
         ],
-        "g2_scale": 0.6850028515151559
+        "g2_scale": 0.685332068536088
       }
     }
   },
@@ -1264,8 +1264,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.2827551738041465,
-        "predicted_hot_temp_c": 73.58232113673384,
+        "cold_pressure_bar": 1.295542735757567,
+        "predicted_hot_temp_c": 71.65081231804656,
         "K_source_bucket": [
           "Inferno 86",
           "fl",
@@ -1274,8 +1274,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.2791893001271037,
-        "predicted_hot_temp_c": 74.12479633037071,
+        "cold_pressure_bar": 1.2924504651666093,
+        "predicted_hot_temp_c": 72.11591175110757,
         "K_source_bucket": [
           "Inferno 86",
           "fr",
@@ -1284,8 +1284,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.308853026390317,
-        "predicted_hot_temp_c": 69.66307253127606,
+        "cold_pressure_bar": 1.3234387836558161,
+        "predicted_hot_temp_c": 67.5110088321785,
         "K_source_bucket": [
           "Inferno 86",
           "rl",
@@ -1294,8 +1294,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.3056623544621027,
-        "predicted_hot_temp_c": 70.13747158846394,
+        "cold_pressure_bar": 1.320651735115617,
+        "predicted_hot_temp_c": 67.92013474840358,
         "K_source_bucket": [
           "Inferno 86",
           "rr",
@@ -1325,8 +1325,8 @@
     "pace_status": "ok",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4929545237659192,
-        "predicted_hot_temp_c": 44.34676636873942,
+        "cold_pressure_bar": 1.4907670857134727,
+        "predicted_hot_temp_c": 44.625597943264125,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -1335,8 +1335,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5081375792486926,
-        "predicted_hot_temp_c": 42.424794041837885,
+        "cold_pressure_bar": 1.5058200961354355,
+        "predicted_hot_temp_c": 42.716650291729735,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -1345,8 +1345,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.4606735549270824,
-        "predicted_hot_temp_c": 48.51192805833396,
+        "cold_pressure_bar": 1.4602066657757873,
+        "predicted_hot_temp_c": 48.572971899359345,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -1355,8 +1355,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4748896360230348,
-        "predicted_hot_temp_c": 46.66426099948851,
+        "cold_pressure_bar": 1.4742225925591748,
+        "predicted_hot_temp_c": 46.75048202628315,
         "K_source_bucket": [
           "FJ",
           "rr",
@@ -1367,61 +1367,61 @@
     }
   },
   {
-    "label": "tsukuba_KKF_damp_lap10",
+    "label": "suzuka_KKF_wet_falls_back_to_dry",
     "inputs": {
-      "track": "tsukuba_2000",
+      "track": "suzuka",
       "car": "KK-F",
       "lap_within_stint": 10,
-      "track_condition": "damp",
+      "track_condition": "wet",
       "ambient_temp_c": 15.0,
       "target_hot_pressure_bar": 1.7
     },
     "g2_pace_source": null,
     "provenance": {
-      "heat": "sim",
+      "heat": "logged",
       "lap_time": "logged",
       "outlap": "logged"
     },
-    "uses_simulation": true,
-    "pace_status": "ok",
+    "uses_simulation": false,
+    "pace_status": null,
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.4050964341987808,
-        "predicted_hot_temp_c": 50.33183172088893,
+        "cold_pressure_bar": 1.4339540069961365,
+        "predicted_hot_temp_c": 46.496549509033066,
         "K_source_bucket": [
           "FJ",
           "fl",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.4666416518539758,
-        "predicted_hot_temp_c": 42.26063105588783,
+        "cold_pressure_bar": 1.4349687751013742,
+        "predicted_hot_temp_c": 46.36333748319201,
         "K_source_bucket": [
           "FJ",
           "fr",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.387004306718083,
-        "predicted_hot_temp_c": 52.78363900113235,
+        "cold_pressure_bar": 1.4998042449282885,
+        "predicted_hot_temp_c": 38.076369656124285,
         "K_source_bucket": [
           "FJ",
           "rl",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.4490921829376586,
-        "predicted_hot_temp_c": 44.52077018178702,
+        "cold_pressure_bar": 1.5004064482766815,
+        "predicted_hot_temp_c": 38.00141321772428,
         "K_source_bucket": [
           "FJ",
           "rr",
-          "damp"
+          "wet"
         ],
         "g2_scale": 1.0
       }
@@ -1447,8 +1447,8 @@
     "pace_status": "outside_support",
     "corners": {
       "fl": {
-        "cold_pressure_bar": 1.5501022557358293,
-        "predicted_hot_temp_c": 31.937765892551436,
+        "cold_pressure_bar": 1.5547783924243794,
+        "predicted_hot_temp_c": 31.379348732163564,
         "K_source_bucket": [
           "FJ",
           "fl",
@@ -1457,8 +1457,8 @@
         "g2_scale": 1.0
       },
       "fr": {
-        "cold_pressure_bar": 1.5649455749963437,
-        "predicted_hot_temp_c": 30.172225463247536,
+        "cold_pressure_bar": 1.569220171904612,
+        "predicted_hot_temp_c": 29.66756639924331,
         "K_source_bucket": [
           "FJ",
           "fr",
@@ -1467,8 +1467,8 @@
         "g2_scale": 1.0
       },
       "rl": {
-        "cold_pressure_bar": 1.5801265560509776,
-        "predicted_hot_temp_c": 28.387534341252834,
+        "cold_pressure_bar": 1.5825546288253065,
+        "predicted_hot_temp_c": 28.104034015877215,
         "K_source_bucket": [
           "FJ",
           "rl",
@@ -1477,8 +1477,8 @@
         "g2_scale": 1.0
       },
       "rr": {
-        "cold_pressure_bar": 1.5902834121529406,
-        "predicted_hot_temp_c": 27.205164361475504,
+        "cold_pressure_bar": 1.5925443564699608,
+        "predicted_hot_temp_c": 26.943226200126013,
         "K_source_bucket": [
           "FJ",
           "rr",

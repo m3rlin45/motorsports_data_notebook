@@ -21,8 +21,8 @@ def _minimal_model() -> dict:
 
     - Cars: "ToyCar" and "OtherCar"
     - Tracks: "track_a" (anchor), "track_b"
-    - Conditions: dry (covered for ToyCar + OtherCar) + damp (covered for ToyCar only)
-    - K_buckets cover every (ToyCar, corner, dry) and (ToyCar, corner, damp);
+    - Conditions: dry (covered for ToyCar + OtherCar) + wet (covered for ToyCar only)
+    - K_buckets cover every (ToyCar, corner, dry) and (ToyCar, corner, wet);
       only (OtherCar, rr, dry) is present so the OtherCar (car) fallback is
       exercised on other corners.
     """
@@ -40,11 +40,11 @@ def _minimal_model() -> dict:
             },
         },
         "conditions": {
-            "values": ["dry", "damp", "wet"],
+            "values": ["dry", "wet"],
             "default": "dry",
             "classification": {
                 "from_field": "precipitation_mm_hr",
-                "thresholds": {"dry_max": 0.1, "damp_max": 1.0},
+                "thresholds": {"wet_min_mm": 0.98},
                 "rule": "test",
             },
         },
@@ -71,8 +71,8 @@ def _minimal_model() -> dict:
                 {
                     "car": "ToyCar",
                     "corner": c,
-                    "condition": "damp",
-                    "value_seconds": 150.0 + 10.0 * i,  # lower τ in damp
+                    "condition": "wet",
+                    "value_seconds": 150.0 + 10.0 * i,  # lower τ in the wet
                     "stderr_seconds": 10.0,
                     "n_samples_used": 30,
                     "from_prior": False,
@@ -106,8 +106,8 @@ def _minimal_model() -> dict:
             ]
             + [
                 {
-                    "key": {"car": "ToyCar", "corner": c, "condition": "damp"},
-                    "value_kelvin_per_g2": 20.0 + 2.0 * i,  # lower K in damp
+                    "key": {"car": "ToyCar", "corner": c, "condition": "wet"},
+                    "value_kelvin_per_g2": 20.0 + 2.0 * i,  # lower K in the wet
                     "stderr_kelvin_per_g2": 3.0,
                     "n_samples": 30,
                     "from_prior": False,
@@ -137,8 +137,8 @@ def _minimal_model() -> dict:
             {
                 "track_canonical": "track_a",
                 "car": "ToyCar",
-                "condition": "damp",
-                "g2_typ": 0.6,  # drivers go slower in damp
+                "condition": "wet",
+                "g2_typ": 0.6,  # drivers go slower in the wet
                 "n_laps_used": 30,
             },
             {
@@ -167,7 +167,7 @@ def _minimal_model() -> dict:
             {
                 "track_canonical": "track_a",
                 "car": "ToyCar",
-                "condition": "damp",
+                "condition": "wet",
                 "lap_time_typ_s": 65.0,
                 "n_laps_used": 30,
             },
@@ -213,8 +213,8 @@ def test_predict_exact_bucket_match() -> None:
     assert fl.predicted_hot_temp_c > 20.0
 
 
-def test_predict_damp_uses_damp_K() -> None:
-    """The damp K (20-26 K/G²) is much lower than dry (50-65), so the predicted
+def test_predict_wet_uses_wet_K() -> None:
+    """The wet K (20-26 K/G²) is much lower than dry (50-65), so the predicted
     hot temp must drop and the resulting cold pressure must rise."""
     model = _minimal_model()
     dry = predict_cold_pressure(
@@ -226,27 +226,7 @@ def test_predict_damp_uses_damp_K() -> None:
         track_condition="dry",
         _model=model,
     )
-    damp = predict_cold_pressure(
-        track="track_a",
-        car="ToyCar",
-        lap_within_stint=5,
-        target_hot_pressure_bar={c: 1.95 for c in CORNERS},
-        ambient_temp_c=20.0,
-        track_condition="damp",
-        _model=model,
-    )
-    assert damp["fl"].K_kelvin_per_g2 < dry["fl"].K_kelvin_per_g2
-    assert damp["fl"].predicted_hot_temp_c < dry["fl"].predicted_hot_temp_c
-    # Cold pressure higher in damp because the tire heats less
-    assert damp["fl"].cold_pressure_bar > dry["fl"].cold_pressure_bar
-    assert damp["fl"].K_source_bucket == ("ToyCar", "fl", "damp")
-
-
-def test_predict_wet_with_no_wet_data_falls_back_to_damp_K() -> None:
-    """The synthetic model has no `wet` entries but does have `damp`;
-    requesting wet should prefer damp over dry (physically closer)."""
-    model = _minimal_model()
-    result = predict_cold_pressure(
+    wet = predict_cold_pressure(
         track="track_a",
         car="ToyCar",
         lap_within_stint=5,
@@ -255,27 +235,58 @@ def test_predict_wet_with_no_wet_data_falls_back_to_damp_K() -> None:
         track_condition="wet",
         _model=model,
     )
-    # wet → damp (closest neighbor) → dry. Synthetic model has damp data.
-    assert result["fl"].K_source_bucket == ("ToyCar", "fl", "damp")
+    assert wet["fl"].K_kelvin_per_g2 < dry["fl"].K_kelvin_per_g2
+    assert wet["fl"].predicted_hot_temp_c < dry["fl"].predicted_hot_temp_c
+    # Cold pressure higher in the wet because the tire heats less
+    assert wet["fl"].cold_pressure_bar > dry["fl"].cold_pressure_bar
+    assert wet["fl"].K_source_bucket == ("ToyCar", "fl", "wet")
 
 
-def test_predict_wet_with_no_rain_data_falls_back_to_dry_K() -> None:
-    """If neither wet nor damp has data, fall back all the way to dry."""
-    model = _minimal_model()
-    # Strip out damp buckets so the chain has to walk through to dry
-    model = {
+def _without_wet(model: dict) -> dict:
+    return {
         **model,
-        "K_buckets": [r for r in model["K_buckets"] if r["key"]["condition"] != "damp"],
+        "K_buckets": [r for r in model["K_buckets"] if r["key"]["condition"] != "wet"],
         "tau_sec_by_car_corner_cond": [
-            r for r in model["tau_sec_by_car_corner_cond"] if r["condition"] != "damp"
+            r for r in model["tau_sec_by_car_corner_cond"] if r["condition"] != "wet"
         ],
         "g2_typ_by_track_car_cond": [
-            r for r in model["g2_typ_by_track_car_cond"] if r["condition"] != "damp"
+            r for r in model["g2_typ_by_track_car_cond"] if r["condition"] != "wet"
         ],
         "lap_time_typ_by_track_car_cond": [
-            r for r in model["lap_time_typ_by_track_car_cond"] if r["condition"] != "damp"
+            r for r in model["lap_time_typ_by_track_car_cond"] if r["condition"] != "wet"
         ],
     }
+
+
+def test_predict_wet_with_no_wet_data_falls_back_to_dry_K() -> None:
+    """With no wet entries the chain walks wet → dry."""
+    result = predict_cold_pressure(
+        track="track_a",
+        car="ToyCar",
+        lap_within_stint=5,
+        target_hot_pressure_bar={c: 1.95 for c in CORNERS},
+        ambient_temp_c=20.0,
+        track_condition="wet",
+        _model=_without_wet(_minimal_model()),
+    )
+    assert result["fl"].K_source_bucket == ("ToyCar", "fl", "dry")
+    assert result["fl"].g2_typ == pytest.approx(0.9)
+
+
+def test_an_old_artifacts_damp_rows_are_never_read() -> None:
+    """An artifact made before 2026-12-12 carries a third condition, damp:
+    the wet falls back to the dry past it, as if it were not there."""
+    model = _without_wet(_minimal_model())
+    for name in ("K_buckets", "tau_sec_by_car_corner_cond"):
+        model[name] = model[name] + [
+            (
+                {**r, "key": {**r["key"], "condition": "damp"}}
+                if "key" in r
+                else {**r, "condition": "damp"}
+            )
+            for r in _minimal_model()[name]
+            if (r["key"] if "key" in r else r)["condition"] == "wet"
+        ]
     result = predict_cold_pressure(
         track="track_a",
         car="ToyCar",
@@ -286,6 +297,20 @@ def test_predict_wet_with_no_rain_data_falls_back_to_dry_K() -> None:
         _model=model,
     )
     assert result["fl"].K_source_bucket == ("ToyCar", "fl", "dry")
+
+
+@pytest.mark.parametrize("condition", ["damp", "DAMP", "drizzle"])
+def test_a_condition_other_than_dry_or_wet_is_rejected(condition: str) -> None:
+    with pytest.raises(ValueError, match="dry or wet"):
+        predict_cold_pressure(
+            track="track_a",
+            car="ToyCar",
+            lap_within_stint=5,
+            target_hot_pressure_bar={c: 1.95 for c in CORNERS},
+            ambient_temp_c=20.0,
+            track_condition=condition,
+            _model=_minimal_model(),
+        )
 
 
 def test_predict_falls_back_to_car_level_when_corner_missing() -> None:
@@ -716,7 +741,7 @@ def test_compound_k_condition_chain_falls_back_to_dry() -> None:
         lap_within_stint=5,
         target_hot_pressure_bar={c: 1.8 for c in CORNERS},
         ambient_temp_c=20.0,
-        track_condition="damp",
+        track_condition="wet",
         compound="A052",
         _model=model,
     )
@@ -849,7 +874,7 @@ def test_schema_v5_per_corner_intensity_is_used_with_fallback() -> None:
 def _raw_car_model() -> dict:
     """``_minimal_model`` with ToyCar the pooled name of two raw cars, RawA
     and RawB; RawA has its own dry entry at track_a (heat, lap time, a
-    pace curve, an out-lap) and nothing in the damp, RawB none."""
+    pace curve, an out-lap) and nothing in the wet, RawB none."""
     model = dict(_minimal_model())
     model["car_aliases"] = {"RawA": "ToyCar", "RawB": "ToyCar"}
     model["outlap_typ_by_track_car_cond"] = [
@@ -923,18 +948,18 @@ def test_a_raw_car_reads_its_own_entry_and_the_pooled_constants() -> None:
 
 def test_a_raw_car_without_its_own_entry_reads_the_pooled_one() -> None:
     model = _raw_car_model()
-    for kw in ({}, {"track": "track_b"}, {"track_condition": "damp"}):
+    for kw in ({}, {"track": "track_b"}, {"track_condition": "wet"}):
         assert _predict(model, "RawB", **kw) == _predict(model, "ToyCar", **kw)
-    # the condition chain comes first: RawA's damp reads the pooled damp
+    # the condition chain comes first: RawA's wet reads the pooled wet
     # entry, not its own dry one ...
-    damp = _predict(model, "RawA", track_condition="damp")
-    pooled = _predict(model, "ToyCar", track_condition="damp")
-    assert damp.g2_typ == pooled.g2_typ == pytest.approx(0.6)
-    assert damp.lap_time_typ_s == pooled.lap_time_typ_s == 65.0
-    # ... and each table walks the chain alone: with no damp out-lap at all,
+    wet = _predict(model, "RawA", track_condition="wet")
+    pooled = _predict(model, "ToyCar", track_condition="wet")
+    assert wet.g2_typ == pooled.g2_typ == pytest.approx(0.6)
+    assert wet.lap_time_typ_s == pooled.lap_time_typ_s == 65.0
+    # ... and each table walks the chain alone: with no wet out-lap at all,
     # the dry step reads RawA's own out-lap before the pooled one
-    assert damp.outlap_source == pooled.outlap_source == "fallback(dry)"
-    assert (damp.outlap_time_s, pooled.outlap_time_s) == (80.0, 90.0)
+    assert wet.outlap_source == pooled.outlap_source == "fallback(dry)"
+    assert (wet.outlap_time_s, pooled.outlap_time_s) == (80.0, 90.0)
 
 
 def test_an_artifact_without_raw_car_tables_answers_a_raw_car_as_before() -> None:
@@ -962,11 +987,11 @@ def test_the_track_fallbacks_average_the_pooled_entries_only() -> None:
         )
         assert _lookup_lap_time(m, "track_a", "Nobody", "dry")[2] == "track_pooled"
     # a raw car whose own rows at the track are in another condition reads them first
-    model["g2_typ_by_track_raw_car_cond"][0]["condition"] = "damp"
-    model["lap_time_typ_by_track_raw_car_cond"][0]["condition"] = "damp"
+    model["g2_typ_by_track_raw_car_cond"][0]["condition"] = "wet"
+    model["lap_time_typ_by_track_raw_car_cond"][0]["condition"] = "wet"
     model["g2_typ_by_track_car_cond"] = [
         r for r in model["g2_typ_by_track_car_cond"] if r["track_canonical"] != "track_a"
-    ] + [dict(r, condition="damp") for r in _minimal_model()["g2_typ_by_track_car_cond"][:1]]
+    ] + [dict(r, condition="wet") for r in _minimal_model()["g2_typ_by_track_car_cond"][:1]]
     value, _n, source = _lookup_g2(model, "track_a", "RawA", "dry")
     assert source == "track_car_pooled" and value == pytest.approx(1.2)
 
@@ -985,7 +1010,7 @@ def test_the_committed_artifact_answers_each_raw_car_as_its_pooled_car() -> None
     tracks = sorted({r["track_canonical"] for r in model["g2_typ_by_track_car_cond"]})
     for raw, pooled in model["car_aliases"].items():
         for track in tracks:
-            for cond in ("dry", "damp", "wet"):
+            for cond in ("dry", "wet"):
                 kw = dict(track=track, track_condition=cond, target_lap_time_s=70.0)
                 assert _predict(model, raw, **kw) == _predict(model, pooled, **kw)
 
@@ -1082,8 +1107,8 @@ def test_a_lap_time_faster_than_the_table_is_answered_at_its_fastest_knot() -> N
 def test_a_sim_row_answers_its_exact_condition_only_whatever_its_place() -> None:
     """Schema §9: a simulated row sits beside the logged one and answers
     only its exact condition; every other step reads logged rows, so a wet
-    or damp cell without a simulated row of its own reads what it reads
-    today, and so does a saved pooled car."""
+    cell without a simulated row of its own reads what it reads today, and
+    so does a saved pooled car."""
     from motorsports_data_notebook.tire_model.predict import _lookup_g2, _lookup_lap_time
 
     for sim_first in (False, True):
@@ -1093,20 +1118,20 @@ def test_a_sim_row_answers_its_exact_condition_only_whatever_its_place() -> None
 
     def strip(model: dict) -> dict:
         for name in ("g2_typ_by_track_car_cond", "lap_time_typ_by_track_car_cond"):
-            model[name] = [r for r in model[name] if r["condition"] != "damp"]
+            model[name] = [r for r in model[name] if r["condition"] != "wet"]
         return model
 
-    # with the pooled damp rows gone, RawA's wet and damp fall back to its
-    # own dry rows: the logged ones, as today, not the simulated one beside
+    # with the pooled wet rows gone, RawA's wet falls back to its own dry
+    # rows: the logged ones, as today, not the simulated one beside
     today, sim = strip(_raw_car_model()), strip(_sim_model())
-    for cond in ("wet", "damp"):
+    for cond in ("wet",):
         p = _predict(sim, "RawA", track_condition=cond, target_lap_time_s=61.0)
         assert p == _predict(today, "RawA", track_condition=cond, target_lap_time_s=61.0)
         assert p.g2_pace_source == "curve" and not p.uses_simulation
         assert _lookup_g2(sim, "track_a", "RawA", cond)[2] == "fallback(dry)"
-    # with them, the pooled damp entry, as today; and a saved pooled car reads
+    # with them, the pooled wet entry, as today; and a saved pooled car reads
     # the pooled logged rows
-    for car, conds in (("RawA", ("wet", "damp")), ("ToyCar", ("dry", "damp", "wet"))):
+    for car, conds in (("RawA", ("wet",)), ("ToyCar", ("dry", "wet"))):
         for cond in conds:
             kw = dict(track_condition=cond, target_lap_time_s=61.0)
             assert _predict(_sim_model(), car, **kw) == _predict(_raw_car_model(), car, **kw)
@@ -1151,8 +1176,8 @@ def test_the_averaged_fallbacks_read_logged_rows_only() -> None:
 
     model = _minimal_model()
     assert _lookup_g2(model, "track_a", "Nobody", "dry")[0] == pytest.approx((0.9 + 0.6 + 0.8) / 3)
-    # track_pooled: the simulated damp row is not counted
-    heat(model, "track_a", "damp")["source"] = "sim"
+    # track_pooled: the simulated wet row is not counted
+    heat(model, "track_a", "wet")["source"] = "sim"
     value, _n, step = _lookup_g2(model, "track_a", "Nobody", "dry")
     assert step == "track_pooled" and value == pytest.approx((0.9 + 0.8) / 2)
     nobody = _predict(model, "Nobody", target_lap_time_s=61.0)

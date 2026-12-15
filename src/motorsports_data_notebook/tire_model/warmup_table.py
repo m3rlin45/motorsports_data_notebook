@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -69,7 +68,8 @@ RAW_CAR_ENTRIES = True
 # sessions and has a pace curve (RAW_CAR_NEEDS_CURVE); elsewhere the raw car
 # reads the pooled entry. On the standing holdout's folds it changes no
 # scored session (docs §2.5a); it drops the thin entries no held-out session
-# read (the KK-SII's damp at Tsukuba: one session, no curve).
+# read (at the time, the KK-SII's damp entry at Tsukuba: one session, no
+# curve).
 RAW_CAR_MIN_SESSIONS = 2
 RAW_CAR_NEEDS_CURVE = True
 
@@ -122,13 +122,13 @@ G2_SCALE_MULTIPLIER_CLAMP = (0.4, 2.5)
 # compound buckets stay stable. Unlabeled sessions keep the pooled K.
 MIN_LAPS_FOR_COMPOUND_K = 10
 
-# Rain thermal parameters are fitted per condition (dry / damp / wet) with
+# Rain thermal parameters are fitted per condition (dry / wet) with
 # the one bound the physics supports placed inside the fit: rain only adds
 # cooling (evaporation off the tread, conduction into a wet, cold surface),
 # so τ_rain ≤ τ_dry for any tire; K = α/h is left free because a rain
 # compound has a different hysteresis α. A rain bucket is fitted on its own
 # only when it has enough independent sessions; otherwise the predictors'
-# wet → damp → dry fallback chain resolves it to the dry parameters.
+# wet → dry fallback chain resolves it to the dry parameters.
 MIN_SESSIONS_FOR_RAIN_FIT = 3
 
 # How tau/K are fitted: "per_lap" = the closed form on lap-end gas temperatures
@@ -140,45 +140,9 @@ MIN_SESSIONS_FOR_RAIN_FIT = 3
 BROKEN_CORNER_STD_THRESHOLD_C = 1.0  # std(temp) across session's tire-usable laps
 BROKEN_CORNER_MIN_LAPS = 4  # need at least this many laps to call it "stuck"
 
-# Precipitation thresholds for condition classification (mm/hr).
-# Lower bound for "damp" follows Open-Meteo's "trace precipitation" magnitude.
-# Upper bound for "damp" is the start of light rain.
-CONDITION_DRY_MAX_PRECIP_MM_HR = 0.1
-CONDITION_DAMP_MAX_PRECIP_MM_HR = 1.0
-CONDITIONS = ("dry", "damp", "wet")
+#: The track states the model is fitted and asked for (:mod:`.wetness`).
+CONDITIONS = _wetness.CONDITION_LABELS
 DEFAULT_CONDITION = "dry"  # used at inference when caller doesn't supply one
-
-# ---------- Condition classification (from Open-Meteo precipitation) ----------
-
-
-def classify_condition(precipitation_mm_hr: float | None) -> str:
-    """Legacy: map a precipitation rate to a categorical condition.
-
-    Production classifies from the surface water balance instead
-    (:mod:`.wetness`, see :func:`_attach_weather`); this stays as the
-    documented rain-rate convention behind the category names.
-
-    - dry    : precipitation < 0.1 mm/hr  (effectively no rain)
-    - damp   : 0.1 ≤ precipitation < 1.0  (trace to light drizzle)
-    - wet    : precipitation ≥ 1.0        (light rain or heavier)
-    - unknown: precipitation is None / NaN (no weather data for this session)
-
-    Sessions with `unknown` condition are excluded from training so we don't
-    leak ambiguity into the fit; at inference the user supplies a category
-    directly via `--condition`.
-    """
-    if precipitation_mm_hr is None:
-        return "unknown"
-    try:
-        if not math.isfinite(precipitation_mm_hr):
-            return "unknown"
-    except TypeError:
-        return "unknown"
-    if precipitation_mm_hr < CONDITION_DRY_MAX_PRECIP_MM_HR:
-        return "dry"
-    if precipitation_mm_hr < CONDITION_DAMP_MAX_PRECIP_MM_HR:
-        return "damp"
-    return "wet"
 
 
 # ---------- Public entry point ----------
@@ -512,19 +476,23 @@ def _attach_weather(
     ``t_air_c`` and ``cloud_cover`` are the instantaneous values of the hour
     containing the session start; ``precipitation`` (mm/hr, start hour,
     preceding-hour sum) is kept for reference. ``condition`` comes from the
-    surface water balance in :mod:`.wetness`: the film depth on the track at
-    roll-out and over the run (``track_wetness_start_mm``,
-    ``track_wetness_run_max_mm``), classified by :func:`wetness.classify_wetness`,
-    and then the owner's word where ``overrides``
-    (:func:`wetness.load_condition_overrides` of the same root) lists the day
-    (#395). Every caller passes them, so the fit, the folds and the scoring
-    read one label.
+    surface water balance in :mod:`.wetness` (which restarts from a dry track
+    after a hole in the hourly weather; a session with less than
+    ``wetness.LEAD_IN_HOURS`` of it before roll-out is logged): the film depth
+    on the track at roll-out and over the run (``track_wetness_start_mm``,
+    ``track_wetness_run_max_mm``), classified dry or wet by
+    :func:`wetness.classify_wetness`, and then the owner's word where
+    ``overrides`` (:func:`wetness.load_condition_overrides` of the same root)
+    lists the day (#395). Every caller passes them, so the fit, the folds and
+    the scoring read one label.
     """
     from .wetness import (
+        LEAD_IN_HOURS,
         apply_condition_overrides,
         classify_wetness,
+        history_hours,
         session_wetness,
-        surface_water_series,
+        surface_water_by_track,
     )
 
     if weather.empty:
@@ -552,18 +520,25 @@ def _attach_weather(
     out["t_air_c"] = out["t_air_c"].fillna(median_t_air)
 
     # Expected track wetness per session from the surface water balance.
-    depth_by_track = {
-        str(track): surface_water_series(grp) for track, grp in weather.groupby("track_canonical")
-    }
+    depth_by_track = surface_water_by_track(weather)
     duration = out.groupby("session_id")["on_track_s"].sum()
     feats: dict[str, dict[str, float]] = {}
+    short: list[str] = []
     for sid, grp in out.groupby("session_id"):
         track = str(grp["track_canonical"].iloc[0])
         series = depth_by_track.get(track, pd.Series(dtype=float))
-        feats[str(sid)] = session_wetness(
-            series,
-            pd.Timestamp(grp["session_start_utc"].iloc[0]),
-            float(duration.get(sid, 0.0)),
+        start = pd.Timestamp(grp["session_start_utc"].iloc[0])
+        feats[str(sid)] = session_wetness(series, start, float(duration.get(sid, 0.0)))
+        history = history_hours(series, start)  # NaN: no weather at the start ("unknown")
+        if np.isfinite(history) and history < LEAD_IN_HOURS:
+            short.append(str(sid))
+    if short:
+        logger.warning(
+            "%d session(s) have less than %.0f h of hourly weather before roll-out; their "
+            "film starts from a dry track (run enrich-weather): %s",
+            len(short),
+            LEAD_IN_HOURS,
+            ", ".join(short[:5]) + (" ..." if len(short) > 5 else ""),
         )
     out["track_wetness_start_mm"] = out["session_id"].map(
         lambda s: feats.get(str(s), {}).get("depth_start_mm", np.nan)
@@ -1598,28 +1573,27 @@ def _assemble_model(
                 "method": "surface water balance over the hourly weather (tire_model/wetness.py)",
                 "formula": (
                     "d(t+1h) = clamp(d(t) + P - E, 0, surface_storage_mm); "
-                    "E = evap_coeff * VPD(T_surface, RH) * (1 + 0.54 * wind_m_s), "
-                    "T_surface = T_air + surface_sun_excess_c * (1 - cloud/100); "
-                    "P is Open-Meteo's preceding-hour precipitation"
+                    "E = evap_coeff * VPD(T_surface, RH) * (1 + wind_factor * wind_10m_m_s "
+                    "* wind_10m_to_2m), T_surface = T_air + surface_sun_excess_c * "
+                    "(1 - cloud/100) while the sun is above the horizon at mid-hour, T_air "
+                    "otherwise; P is Open-Meteo's preceding-hour precipitation; the balance "
+                    "restarts dry after a hole in the hourly record"
                 ),
                 "params": {
                     "surface_storage_mm": _wetness.SURFACE_STORAGE_MM,
                     "evap_coeff_mm_per_h_kpa": _wetness.EVAP_COEFF_MM_PER_H_KPA,
                     "wind_factor_per_m_s": _wetness.WIND_FACTOR_PER_M_S,
+                    "wind_10m_to_2m": _wetness.WIND_10M_TO_2M,
                     "surface_sun_excess_c": _wetness.SURFACE_SUN_EXCESS_C,
                 },
                 "thresholds": {
-                    "damp_min_mm": _wetness.DAMP_FILM_MM,
                     "wet_min_mm": _wetness.WET_FILM_MM,
                 },
                 "rule": (
-                    "max film depth over the run < damp_min → dry; ≥ damp_min → damp; "
-                    "≥ wet_min → wet; no weather coverage → unknown (excluded from training)"
+                    "max film depth over the run ≥ wet_min → wet, else dry; no weather "
+                    "coverage → unknown (excluded from training); the owner's word "
+                    "(condition_overrides.yaml) over both"
                 ),
-                "legacy_precipitation_rule_mm_hr": {
-                    "dry_max": CONDITION_DRY_MAX_PRECIP_MM_HR,
-                    "damp_max": CONDITION_DAMP_MAX_PRECIP_MM_HR,
-                },
             },
         },
         "corners": list(CORNERS),

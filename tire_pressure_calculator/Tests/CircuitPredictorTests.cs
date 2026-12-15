@@ -96,7 +96,7 @@ public class CircuitPredictorTests
             corner: "fl",
             targetHotPressureBar: 1.7);
         // Rain buckets are fitted on their own when they have enough sessions
-        // and fall back through wet → damp → dry otherwise; either way the
+        // and fall back to dry (wet → dry) otherwise; either way the
         // lookup must land on a fitted (FJ, fl, *) bucket, never a prior.
         Assert.Contains("(FJ, fl,", result.KSourceBucket);
         Assert.False(result.KFromPrior);
@@ -133,15 +133,34 @@ public class CircuitPredictorTests
         Assert.True(warmTire.ColdPressureBar > noOverride.ColdPressureBar);
     }
 
-    [Fact]
-    public void Predict_RejectsUnknownCondition()
+    [Theory]
+    [InlineData("monsoon")]
+    [InlineData("damp")] // the third state of models before 2026-12-12
+    [InlineData("Damp")]
+    public void Predict_RejectsAConditionOtherThanDryOrWet(string condition)
     {
         var p = LoadPredictor();
-        Assert.Throws<ArgumentException>(() => p.Predict(
-            track: "tsukuba_2000", car: "KK-SII", condition: "monsoon",
+        var e = Assert.Throws<ArgumentException>(() => p.Predict(
+            track: "tsukuba_2000", car: "KK-SII", condition: condition,
             lapWithinStint: 5, ambientTempC: 15.0,
             trackTempC: null, cloudCoverPct: null,
             corner: "fl", targetHotPressureBar: 1.7));
+        Assert.StartsWith($"track_condition must be dry or wet; got '{condition}'", e.Message);
+    }
+
+    [Fact]
+    public void Predict_AcceptsDryAndWetInAnyCase()
+    {
+        var p = LoadPredictor();
+        foreach (var condition in new[] { "dry", "wet", "DRY", "Wet" })
+        {
+            var q = p.Predict(
+                track: "tsukuba_2000", car: "KK-SII", condition: condition,
+                lapWithinStint: 5, ambientTempC: 15.0,
+                trackTempC: null, cloudCoverPct: null,
+                corner: "fl", targetHotPressureBar: 1.7);
+            Assert.True(double.IsFinite(q.ColdPressureBar), condition);
+        }
     }
 
     [Fact]
@@ -180,7 +199,7 @@ public class CircuitPredictorTests
             ModelForm: "synthetic",
             GayLussac: new GayLussacConfigDto(1.0, 273.15, "T_air"),
             EnergyBalance: new EnergyBalanceConfigDto(0.2, false, new TRoadProxyConfigDto("x", 10.0, 1.0)),
-            Conditions: new ConditionsConfigDto(new[] { "dry", "damp", "wet" }, "dry"),
+            Conditions: new ConditionsConfigDto(new[] { "dry", "wet" }, "dry"),
             Corners: corners,
             MinSamplesPerBucket: 5,
             PriorsWhenNoFit: new PriorsDto(240.0, 60.0),
@@ -275,8 +294,8 @@ public class CircuitPredictorTests
 
     // SyntheticV5Model's "Car" pooling two raw cars, RawA and RawB: RawA has
     // its own dry entry at "synth" (heat, lap time, pace curve, out-lap),
-    // RawB has none; the pooled car also has a damp entry. Same numbers as
-    // the Python and web tests.
+    // RawB has none; the pooled car also has a wet entry (heat and lap time,
+    // no out-lap). Same numbers as the Python and web tests.
     private static TireModel RawCarModel(bool withRawTables = true)
     {
         var dto = SyntheticV5Model(withPerCorner: false).Dto;
@@ -284,9 +303,9 @@ public class CircuitPredictorTests
         {
             CarAliases = new Dictionary<string, string> { ["RawA"] = "Car", ["RawB"] = "Car" },
             G2TypByTrackCarCond = dto.G2TypByTrackCarCond
-                .Append(new G2EntryDto("synth", "Car", "damp", 0.6, 10)).ToList(),
+                .Append(new G2EntryDto("synth", "Car", "wet", 0.6, 10)).ToList(),
             LapTimeTypByTrackCarCond = dto.LapTimeTypByTrackCarCond
-                .Append(new LapTimeEntryDto("synth", "Car", "damp", 65.0, 10)).ToList(),
+                .Append(new LapTimeEntryDto("synth", "Car", "wet", 65.0, 10)).ToList(),
             G2TypByTrackRawCarCond = withRawTables
                 ? new[]
                 {
@@ -332,23 +351,25 @@ public class CircuitPredictorTests
         Assert.Equal(pooled.TauSec, own.TauSec);
         // a raw car without its own entry reads the pooled one
         Assert.Equal(pooled, PredictRaw(p, "RawB"));
-        // the condition chain comes first: RawA's damp is the pooled damp entry ...
-        var damp = PredictRaw(p, "RawA", "damp");
-        var pooledDamp = PredictRaw(p, "Car", "damp");
-        Assert.Equal(65.0, damp.LapTimeTypS);
-        Assert.Equal(pooledDamp.LapTimeTypS, damp.LapTimeTypS);
-        // ... and each table walks the chain alone: no damp out-lap anywhere,
+        // the condition chain comes first: RawA's wet is the pooled wet entry
+        // (wet's exact step), not its own dry one ...
+        var wet = PredictRaw(p, "RawA", "wet");
+        var pooledWet = PredictRaw(p, "Car", "wet");
+        Assert.Equal(65.0, wet.LapTimeTypS);
+        Assert.Equal(pooledWet.LapTimeTypS, wet.LapTimeTypS);
+        Assert.Equal(pooledWet.G2Typ, wet.G2Typ);
+        // ... and each table walks the chain alone: no wet out-lap anywhere,
         // so the dry step reads RawA's own out-lap before the pooled one
-        Assert.Equal("fallback(dry)", damp.OutlapSource);
-        Assert.Equal(80.0, damp.OutlapTimeS);
-        Assert.Equal(90.0, pooledDamp.OutlapTimeS);
+        Assert.Equal("fallback(dry)", wet.OutlapSource);
+        Assert.Equal(80.0, wet.OutlapTimeS);
+        Assert.Equal(90.0, pooledWet.OutlapTimeS);
     }
 
     [Fact]
     public void Predict_RawCar_WithoutTheTablesIsItsPooledCar()
     {
         var without = new CircuitPredictor(RawCarModel(withRawTables: false));
-        foreach (var cond in new[] { "dry", "damp", "wet" })
+        foreach (var cond in new[] { "dry", "wet" })
             Assert.Equal(PredictRaw(without, "Car", cond), PredictRaw(without, "RawA", cond));
         // a car with no entry at the track averages the pooled rows only
         var withRaw = RawCarModel();
@@ -455,30 +476,26 @@ public class CircuitPredictorTests
             Assert.Equal("sim", PredictSim(new CircuitPredictor(model), "RawA", 61.0).HeatProvenance);
             Assert.Equal(SimTyp, model.LookupLapTime("synth", "RawA", "dry").ValueSeconds);
         }
-        // with the pooled damp rows gone, RawA's wet and damp fall back to its
-        // own dry rows: the logged ones, as today, not the simulated one beside
+        // with the pooled wet rows gone, RawA's wet falls back to its own dry
+        // rows: the logged ones, as today, not the simulated one beside them
         TireModelDto Strip(TireModelDto d) => d with
         {
-            G2TypByTrackCarCond = d.G2TypByTrackCarCond.Where(r => r.Condition != "damp").ToList(),
-            LapTimeTypByTrackCarCond = d.LapTimeTypByTrackCarCond.Where(r => r.Condition != "damp").ToList(),
+            G2TypByTrackCarCond = d.G2TypByTrackCarCond.Where(r => r.Condition != "wet").ToList(),
+            LapTimeTypByTrackCarCond = d.LapTimeTypByTrackCarCond.Where(r => r.Condition != "wet").ToList(),
         };
         var todayDry = new CircuitPredictor(new TireModel(Strip(RawCarModel().Dto)));
         var simDry = new TireModel(Strip(SimModelDto()));
-        foreach (var cond in new[] { "wet", "damp" })
-        {
-            var q = PredictSim(new CircuitPredictor(simDry), "RawA", 61.0, condition: cond);
-            Assert.Equal(PredictSim(todayDry, "RawA", 61.0, condition: cond), q);
-            Assert.Equal("curve", q.G2PaceSource);
-            Assert.False(q.UsesSimulation);
-            Assert.Equal("fallback(dry)", simDry.LookupG2("synth", "RawA", cond).Source);
-        }
-        // with them, the pooled damp entry, as today; and a saved pooled car
+        var q = PredictSim(new CircuitPredictor(simDry), "RawA", 61.0, condition: "wet");
+        Assert.Equal(PredictSim(todayDry, "RawA", 61.0, condition: "wet"), q);
+        Assert.Equal("curve", q.G2PaceSource);
+        Assert.False(q.UsesSimulation);
+        Assert.Equal("fallback(dry)", simDry.LookupG2("synth", "RawA", "wet").Source);
+        // with them, the pooled wet entry, as today; and a saved pooled car
         // reads the pooled logged rows
         var today = new CircuitPredictor(RawCarModel());
         var sim = new CircuitPredictor(new TireModel(SimModelDto()));
-        foreach (var cond in new[] { "wet", "damp" })
-            Assert.Equal(PredictSim(today, "RawA", 61.0, condition: cond), PredictSim(sim, "RawA", 61.0, condition: cond));
-        foreach (var cond in new[] { "dry", "damp", "wet" })
+        Assert.Equal(PredictSim(today, "RawA", 61.0, condition: "wet"), PredictSim(sim, "RawA", 61.0, condition: "wet"));
+        foreach (var cond in new[] { "dry", "wet" })
             Assert.Equal(PredictSim(today, "Car", 61.0, condition: cond), PredictSim(sim, "Car", 61.0, condition: cond));
         // the exact step's order is raw sim, raw logged, pooled sim, pooled
         // logged: a pooled sim row does not beat the raw car's own logged
@@ -517,12 +534,12 @@ public class CircuitPredictorTests
         Assert.Equal(("logged", "sim", 70.0, true, (string?)null),
             (o.HeatProvenance, o.OutlapProvenance!, o.OutlapTimeS, o.UsesSimulation, o.PaceStatus));
         // an averaged fallback reads logged rows only (the lead's ruling of
-        // 2026-11-27): the simulated damp row is not counted ...
+        // 2026-11-27): the simulated wet row is not counted ...
         Assert.Equal((1.0 + 0.6) / 2, new TireModel(dto).LookupG2("synth", "Nobody", "dry").Value, precision: 12);
         var pooledSim = dto with
         {
             G2TypByTrackCarCond = dto.G2TypByTrackCarCond
-                .Select(r => r.Condition == "damp" ? r with { Source = "sim" } : r).ToList(),
+                .Select(r => r.Condition == "wet" ? r with { Source = "sim" } : r).ToList(),
         };
         var pooled = new TireModel(pooledSim);
         var nobody = PredictSim(new CircuitPredictor(pooled), "Nobody", 61.0);
