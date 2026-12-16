@@ -254,7 +254,7 @@ makes can be run by nobody until the script says who.
 **Who acted** (#433, ruling 90). A membership's audit row, which the trigger writes, names the
 actor the transaction named to the database: `person` and the acting member's person in that
 team (authorship in a team is by person, never by account), `user` and the account for an
-account's own step (accepting an invitation, its deletion when that comes), `operator` with no id
+account's own step (accepting an invitation, its deletion), `operator` with no id
 for the operator's commands (`cloud/Data/Actor.cs` lists the kinds; the rows a statement writes
 itself, a recovery's and a change of address's, name theirs from the same list). The data layer
 names it by one constant text with the kind and the id as parameters,
@@ -688,6 +688,7 @@ address can be asked for.
 | `POST /api/account/address/ask` | given the pass and an address. Refused at once: what is not an address, and a pass that is not a live account's pass (which tells the asker of their own pass alone). Every other ask gets the same `200 {}` at the floor, by the machinery of a recovery's ask (`cloud/SignIn/Asks.cs`: the floor, the budget, the count of asks in hand, which the two kinds share): the address free, another account's, the asker's own, one with a pending invitation, a cap met, the send or the database failed. Every ask within the caps writes a row and ends the account's earlier ones; only a free address's row holds the address, and only it is mailed a link |
 | `/address#<token>` | where the mailed link opens. Opening it sends nothing and changes nothing. One press: the sign-in ceremony again, for a new pass, then the confirmation |
 | `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, **the pass made after the change was asked for** (by the database's own times; the pass the ask was made with, or any older one, gets the usual refusal and leaves the change to be confirmed), and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written, holding neither address, and **each team the account is a live member of is given one audit entry** (`address changed`, by the account as `user`, naming its membership there, with the old address and the new: #433, ruling 100, under which an address stays in those logs for their 180 days, after its account is deleted too); and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. Once the notice is begun, an asker who goes away cuts neither its send nor the commit, so that an old address told of a change has it made; before, the asker's going away rolls the whole back. An address taken by another transaction at that instant fails on the unique key; a second short transaction, which the asker's going away does not cut, then ends the change and the answer is the usual refusal (cut at 5 seconds, it answers 503 and leaves the change pending) |
+| `POST /api/account/delete` | given a pass, the address the page showed and the word typed on the page (`delete`): the account deleted, all of it or nothing, in one transaction (below). The pass must be the account's own, unexpired, and **made by its passkey within the last two minutes** by the database's clock (a pass lasts five minutes from its passkey, and a team's pass ends with its account's, so the check reads the time left, which holds for both kinds): the page asks for the passkey again and sends the pass that touch gave. The address must be the account's as it is now, read under its hold, so that another account's passkey, offered on a shared device, deletes nothing. Answers `{"deleted":true,"ownsTeam":false}`; an account that is the owner of a team gets `{"deleted":false,"ownsTeam":true}` and nothing changes. Everything else is the one refusal (`400`, the reason in the log): another word, an older pass, a team's pass, an expired one, an address that is not the account's (the log names none), a malformed body, an account already gone |
 
 - **Confirming needs the passkey again, not the link alone**: a mistyped new address mails the
   link to a stranger, and whoever holds an account's address can recover the account. The pass
@@ -707,9 +708,46 @@ address can be asked for.
   minutes, that it needs the account's passkey and can be ignored; to the old address that the
   account was given another address (which is not named), when, that signing in is unchanged,
   and to tell the team's owner if it was not asked for (no mailbox of ours exists to write to).
+- **Deleting the account** (#434 B8; #443 K8; #433, ruling 104). Under the account's page, an
+  outlined button opens a question in the page that says what goes and what stays; the red
+  button shows once `delete` is typed, and its press asks for the passkey again. The page reads
+  the account with the fresh pass and sends the deletion only when it is the account shown (a
+  passkey of another account deletes nothing). In one transaction
+  (`cloud/Data/SignInDatabase.DeleteAccount.cs`): the account held (`for no key update`, as a
+  recovery holds it), then its passkeys (`for update`); its memberships of every team read, and
+  where one is a team's owner, nothing is written; the memberships deleted, each team's audit row
+  the trigger's, naming the account as `user`; in each of those teams the pending invitations
+  its person there made revoked, each with the team's audit row by the account; then its
+  sign-ins' last uses (`sign_in_use`, which has no key to cascade by); then the account, and by
+  cascade its passkeys, sign-ins, passes, codes, events, recoveries (with their
+  ceremonies) and changes of address. The two statements that cross teams are in
+  `SignInAcrossTeamsSql.cs`, with their reasons. No mail is sent.
+- **What stays**: each team's person rows and their names (#434 B8), the team's data, its audit
+  rows (with an address, under ruling 100, for their 180 days), invitations to the account's
+  address and invitations its person made that were not pending. Those to the account's address
+  or naming its person stay because invitations by mail make none for a live member or their
+  person, and another team's invitation to the address is that team's. **Owed to slice 7**, which have
+  no key to the account: a passkey ceremony whose state holds the address, and the ledger's
+  entry.
+- **Proved over every table**: `DeleteAccountApiTests` reads every row of every table before and
+  after and holds the difference to exactly the rows above, beside a second account that is a
+  member of the same teams and whose every row is unchanged; the owner's refusal and every other
+  refusal change no row of any table.
+- **Races, both orders, with real concurrency** (`DeleteAccountLockTests`): the account's
+  recovery, a confirmation of its address, an owner's removal of the account's membership and
+  change of its role, an invitation accepted with the account, an invitation the account makes by
+  mail (made first, the deletion revokes it; the deletion first, nothing is made and nothing
+  mailed), a sign-in under way, an owner's revocation of an invitation the account's person made,
+  and that invitation's acceptance. A sign-in moves its passkey's counter before it
+  writes the rows that share the account's key, so the account is held against its steps first
+  and whole only as it is deleted: held whole first, a sign-in under way and the deletion wait on
+  each other. No team's lock is taken: every step that writes a membership of an existing
+  account, or an invitation made by one, holds or shares the account first, and a revocation or
+  a removal by another member needs nothing the deletion holds. Owed: the hand-over of a team
+  (S11), by whichever of the two steps lands second.
 - Not built: the sweep of used and expired changes (slice 7; a pending row holds an address);
-  the web app's link to this page; the account's passkeys, sign-ins and deletion on it (slices
-  6 and 8). Not yet run on staging by a person.
+  the web app's link to this page; the account's passkeys and sign-ins on it (slice 8). Not yet
+  run on staging by a person.
 
 **The members page** (#434 B1, B4, B9; #433, rulings 89, 93, 98, 101 and 102; slice 6). `/members`
 on the sign-in host asks for one key touch (the sign-in ceremony, as `/account`), then for a team

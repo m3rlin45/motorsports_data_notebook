@@ -84,10 +84,44 @@ internal static class SignInAcrossTeamsSql
         order by m.team_id
         """
     );
+
+    /// <summary>
+    /// Every membership of an account, in every team, live or not (ended, a support membership, its
+    /// person removed): what a deletion of the account reads under the account's own hold, which
+    /// every step that writes a membership of an existing account takes first, before it writes
+    /// anything (#434 B8; #443 K8). It crosses teams because an account is
+    /// deleted from all of its teams at once, all or nothing: one that owns a team refuses the
+    /// whole deletion. It reads the account's own memberships and nothing of any other account.
+    /// </summary>
+    internal static readonly Statement<AccountId, MembershipToDelete> MembershipsOfAccountToDelete = Statement<
+        AccountId,
+        MembershipToDelete
+    >.Of(
+        """
+        select m.team_id, m.id, m.person_id, m.role
+        from team.membership m
+        where m.user_id = @Id
+        order by m.team_id, m.id
+        """
+    );
+
+    /// <summary>
+    /// Every membership of an account deleted, in every team, and never an owner's: an account's
+    /// deletion (#434 B8; #443 K8). It crosses teams because the account leaves every team it is
+    /// in at once, the example this file's rule was written for. The caller has read them under
+    /// the account's lock (<see cref="MembershipsOfAccountToDelete"/>) and checks that as many
+    /// went; the trigger writes each team's audit row, naming the account as who acted.
+    /// </summary>
+    internal static readonly MembershipWrite<AccountId> DeleteMembershipsOfAccount = new(
+        Statement<AccountId, None>.Of("delete from team.membership where user_id = @Id and role <> 'owner'")
+    );
 }
 
 /// <summary>An address's rows from a time on.</summary>
 internal sealed record AddressSince(string Email, DateTimeOffset From);
+
+/// <summary>A membership of an account's, as its deletion reads it: the team, the membership, the person and the role.</summary>
+internal sealed record MembershipToDelete(Guid TeamId, Guid Id, Guid PersonId, string Role);
 
 /// <summary>A team an account is a member of, with its name and the account's role there.</summary>
 public sealed record TeamOfAccount(Guid Id, string Name, string Role);

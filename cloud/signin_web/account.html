@@ -55,7 +55,37 @@
         <h2>What has happened to your account</h2>
         <p id="no-events" hidden>Nothing yet.</p>
         <ol id="events" class="events"></ol>
+
+        <h2>Delete this account</h2>
+        <section id="leaving" class="leaving">
+          <button id="leave" type="button" class="begin">Delete this account…</button>
+          <div id="leave-question" hidden>
+            <p>
+              This cannot be undone. What goes, at once: this account, its email address, its
+              passkeys and its sign-ins on every phone and computer; its place in every team it is
+              in; and the invitations it sent that nobody has taken up yet.
+            </p>
+            <p>
+              What stays is each team's: your name in its records, and what you did in the team. An
+              account that owns a team is not deleted: hand the team over to another member first.
+            </p>
+            <p>
+              Where you changed your email address, each team's log keeps the old and the new one
+              for up to 180 days after the change.
+            </p>
+            <label for="leave-word">Type delete to go on. Your passkey is asked for once more.</label>
+            <input id="leave-word" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20">
+            <button id="leave-do" type="button" hidden>Delete my account</button>
+            <button id="leave-keep" type="button" class="begin">Keep my account</button>
+          </div>
+          <p id="deleting" hidden>Deleting…</p>
+        </section>
       </section>
+
+      <p id="deleted" class="done" hidden>
+        Your account is deleted. Its passkeys no longer sign in: you can remove them from your phone
+        or computer.
+      </p>
 
       <p id="problem" class="problem" role="alert" hidden></p>
       <button id="retry" type="button" hidden>Try again</button>

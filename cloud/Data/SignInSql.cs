@@ -861,7 +861,8 @@ internal static class SignInSql
     /// Every pending invitation of the team (not accepted, not revoked, unexpired) that the person
     /// made for a role not among those kept, revoked (#433, ruling 104): a member whose role is
     /// lowered keeps only those their new role could have made
-    /// (<see cref="SignInDatabase.RolesInvitedBy"/>). Never an owner's, which names nobody who
+    /// (<see cref="SignInDatabase.RolesInvitedBy"/>); an account deleted keeps none, in each of its
+    /// teams (<see cref="SignInDatabase.DeleteAccountAsync"/>). Never an owner's, which names nobody who
     /// invited anyway. Its address stays on each, as every revocation keeps it. It answers each,
     /// with its role, for the team's audit row the caller writes for it (<see cref="AuditRevocation"/>).
     /// </summary>
@@ -993,6 +994,65 @@ internal static class SignInSql
         join operator.team o on o.id = @team
         where p.team_id = @team and p.id = @Person
         """
+    );
+
+    // --- Deleting an account (#434 B8; #443 K8; slice 6) ------------------------------------------
+
+    /// <summary>
+    /// Whether a pass was made by its passkey within the last two minutes
+    /// (<see cref="PassTimes.FreshFor"/>), by the database's clock, an account's pass or a team's
+    /// alike: every pass lasts five minutes from its passkey (<see cref="PassTimes.Lifetime"/>), and
+    /// a team's pass ends when its account's does, so a pass with more than three minutes left was
+    /// made by a passkey used within two (<see cref="PassFreshness.Of"/> gives the three minutes).
+    /// A team's pass is made when the team is picked, so its own time of making says nothing of the
+    /// passkey. A step that cannot be undone takes the passkey again, never a pass a sitting has
+    /// held for its five minutes.
+    /// </summary>
+    internal static readonly Statement<PassFreshness, Taken> PassIsFresh = Statement<PassFreshness, Taken>.Of(
+        "select exists (select from account.page_pass where pass_hash = @PassHash and expires_at - now() > @LeftSeconds * interval '1 second') as is_taken"
+    );
+
+    /// <summary>
+    /// The last uses of an account's sign-ins deleted, which have no key to the sign-in and so do
+    /// not go by its cascade: what is the account's goes with it (#434 B8). The caller holds the
+    /// account and deletes it next, its sign-ins with it.
+    /// </summary>
+    internal static readonly Statement<AccountId, None> DeleteSignInUsesOfAccount = Statement<AccountId, None>.Of(
+        "delete from account.sign_in_use where sign_in_id in (select id from account.sign_in where user_id = @Id)"
+    );
+
+    /// <summary>
+    /// An account's passkeys, held for update, in the order of their ids: what a deletion of the
+    /// account takes after the account's row and before it deletes the row. A sign-in moves its
+    /// passkey's counter first and then writes its pass, which shares the account's key; so the
+    /// deletion holds the account against its other steps (<see cref="HoldAccount"/>, which that
+    /// share passes) and waits here for a sign-in under way to end, rather than take the account
+    /// whole first and wait on the passkey while the sign-in waits on the account.
+    /// </summary>
+    internal static readonly Statement<AccountId, RowId> HoldPasskeysOfAccount = Statement<AccountId, RowId>.Of(
+        "select id from account.credential where user_id = @Id order by id for update"
+    );
+
+    /// <summary>
+    /// The team's audit row for an invitation revoked by an account's own act, its deletion: the
+    /// actor is the account (<see cref="Actor.UserKind"/>), as the membership's row the trigger
+    /// writes in the same transaction names it. Its detail is the invitation's role, and never its
+    /// address.
+    /// </summary>
+    internal static readonly Statement<AccountRevocationAudit, None> AuditRevocationByAccount = Statement<AccountRevocationAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+        values (@team, @Id, @User, '{Actor.UserKind}', 'invitation revoked', @Invitation, 'invitation', @Detail)
+        """
+    );
+
+    /// <summary>
+    /// The account deleted, and with it, by their keys' cascade, its passkeys, sign-ins, passes,
+    /// codes, events, recoveries and changes of address (0001, 0003 to 0005). The caller holds the
+    /// account and has removed its memberships; it checks that one row went.
+    /// </summary>
+    internal static readonly Statement<AccountId, None> DeleteAccount = Statement<AccountId, None>.Of(
+        "delete from account.user_account where id = @Id"
     );
 
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
@@ -1329,3 +1389,13 @@ internal sealed record InvitationAudit(Guid Team, Guid Id, Guid Person, Guid Inv
 
 /// <summary>A team's name and a person's of it.</summary>
 internal sealed record NamesRow(string TeamName, string PersonName);
+
+/// <summary>A team's audit row for an invitation revoked by an account's own act: the account, the invitation, and its detail.</summary>
+internal sealed record AccountRevocationAudit(Guid Team, Guid Id, Guid User, Guid Invitation, string Detail);
+
+/// <summary>A pass, and the time it must have left to have been made by its passkey within <see cref="PassTimes.FreshFor"/>.</summary>
+internal sealed record PassFreshness(byte[] PassHash, int LeftSeconds)
+{
+    /// <summary>The pass, with what is left of <see cref="PassTimes.Lifetime"/> after <see cref="PassTimes.FreshFor"/>, in whole seconds.</summary>
+    public static PassFreshness Of(byte[] pass) => new(pass, (int)(PassTimes.Lifetime - PassTimes.FreshFor).TotalSeconds);
+}

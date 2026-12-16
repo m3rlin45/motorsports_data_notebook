@@ -83,7 +83,8 @@ public sealed partial class SignInDatabase
     /// <item>the team's lock is never taken after an invitation's row: a step that takes both takes
     /// the team first;</item>
     /// <item>a step over several teams takes all its accounts first, then the teams' locks in the
-    /// order of the teams' ids.</item>
+    /// order of the teams' ids; an account's deletion takes none, its account's hold being enough
+    /// (<see cref="DeleteAccountAsync"/>).</item>
     /// <item>an invitation accepted by an account that exists takes the same order by its own steps (<see cref="AcceptWithAccountAsync"/>).</item>
     /// </list>
     /// </remarks>

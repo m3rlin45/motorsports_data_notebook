@@ -3,6 +3,15 @@
 # database describes; its text, each line after "| ". Written by `just cloud-snapshot` and held by
 # SnapshotTests; never edited by hand.
 
+SignInAcrossTeamsSql.DeleteMembershipsOfAccount
+  file Data/SignInAcrossTeamsSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | delete from team.membership where user_id = @Id and role <> 'owner'
+
 SignInAcrossTeamsSql.Invitations
   file Data/SignInAcrossTeamsSql.cs
   arguments Since
@@ -39,6 +48,22 @@ SignInAcrossTeamsSql.LiveMembershipsOfAccount
     | join operator.team o on o.id = m.team_id and o.status = 'active'
     | where m.user_id = @Id and (m.ends_at is null or m.ends_at > now())
     | order by m.team_id
+
+SignInAcrossTeamsSql.MembershipsOfAccountToDelete
+  file Data/SignInAcrossTeamsSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row MembershipToDelete
+    team_id uuid
+    id uuid
+    person_id uuid
+    role text
+  text
+    | select m.team_id, m.id, m.person_id, m.role
+    | from team.membership m
+    | where m.user_id = @Id
+    | order by m.team_id, m.id
 
 SignInAcrossTeamsSql.PendingInvitationOfAddress
   file Data/SignInAcrossTeamsSql.cs
@@ -264,6 +289,19 @@ SignInSql.AuditRevocation
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @Person, 'person', 'invitation revoked', @Invitation, 'invitation', @Detail)
 
+SignInSql.AuditRevocationByAccount
+  file Data/SignInSql.cs
+  arguments AccountRevocationAudit
+    @Detail text
+    @Id uuid
+    @Invitation uuid
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+    | values (@team, @Id, @User, 'user', 'invitation revoked', @Invitation, 'invitation', @Detail)
+
 SignInSql.BeginAssertion
   file Data/SignInSql.cs
   arguments NewAssertion
@@ -356,6 +394,24 @@ SignInSql.CloseInvitation
     |     and revoked_at is null and email is not null and person_id is not null
     |     and not scoped and guardian_consent_at is null
     | returning old.email, role, person_id
+
+SignInSql.DeleteAccount
+  file Data/SignInSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | delete from account.user_account where id = @Id
+
+SignInSql.DeleteSignInUsesOfAccount
+  file Data/SignInSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | delete from account.sign_in_use where sign_in_id in (select id from account.sign_in where user_id = @Id)
 
 SignInSql.EndAddressChange
   file Data/SignInSql.cs
@@ -487,6 +543,16 @@ SignInSql.HoldActingMember
     | join operator.team o on o.id = @team and o.status = 'active'
     | where m.team_id = @team and m.user_id = @User and (m.ends_at is null or m.ends_at > now())
     | for share of m
+
+SignInSql.HoldPasskeysOfAccount
+  file Data/SignInSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row RowId
+    id uuid
+  text
+    | select id from account.credential where user_id = @Id order by id for update
 
 SignInSql.HoldTeam
   file Data/SignInSql.cs
@@ -864,6 +930,17 @@ SignInSql.NamesOf
     | from team.person p
     | join operator.team o on o.id = @team
     | where p.team_id = @team and p.id = @Person
+
+SignInSql.PassIsFresh
+  file Data/SignInSql.cs
+  arguments PassFreshness
+    @LeftSeconds integer
+    @PassHash bytea
+    @team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from account.page_pass where pass_hash = @PassHash and expires_at - now() > @LeftSeconds * interval '1 second') as is_taken
 
 SignInSql.PassOf
   file Data/SignInSql.cs
