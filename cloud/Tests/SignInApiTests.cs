@@ -572,8 +572,13 @@ public sealed class SignInPagesTests
 
     private static readonly string Pages = Path.Combine(Cloud, "signin_web");
 
+    /// <summary>
+    /// The pages' content policy, on both sites. It names <c>worker-src 'none'</c> itself: a worker's
+    /// source falls back to <c>script-src</c>, not to <c>default-src</c>, so without it a page of the
+    /// site could register a service worker of the site's own.
+    /// </summary>
     private const string Policy =
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
     private static JsonElement Site(string target) =>
         JsonDocument
@@ -646,25 +651,42 @@ public sealed class SignInPagesTests
     }
 
     /// <summary>
-    /// The main site's (stage 4's contract): clean addresses, and the four headers on the web app's
-    /// three pages (the app, the page a sign-in returns to, and the page an invitation's link opens)
-    /// and on every script and stylesheet, by four rules and no other: each page's policy keeps
-    /// <c>frame-ancestors 'none'</c>, and none is kept by a browser. No rule is for every path: the
-    /// site's public page and its logo are production's and are given nothing, and no rule lands on
-    /// the web server's answers, which say <c>private, no-store</c> themselves. Every page of the
-    /// site but the public one has a rule.
+    /// The main site's (stage 4's contract): clean addresses; first, a rule for every path that
+    /// gives a content policy of <c>worker-src 'none'</c> and nothing else; then the four headers on
+    /// the web app's three pages (the app, the page a sign-in returns to, and the page an
+    /// invitation's link opens) and on every script and stylesheet, by four rules and no other:
+    /// each page's policy keeps <c>frame-ancestors 'none'</c>, and none is kept by a browser. Every
+    /// page of the site but the public one has a rule.
     /// </summary>
+    /// <remarks>
+    /// Every path of the site that is not one of its files goes to the web server, so the first rule
+    /// lands on the server's answers too, which is where a web server that was taken over would
+    /// answer a page that registers a service worker over the whole site. Hosting does not say what
+    /// it sends where two rules give one header, nor where a rule and the service both give it. The
+    /// pages' own policy names <c>worker-src 'none'</c> as well, so no page can register a worker
+    /// whichever rule it is given. But the pages keep their whole policy (<c>frame-ancestors
+    /// 'none'</c> and the rest) only if a later rule overrides an earlier one, or both are sent: the
+    /// rule for every path comes first for that. If the first matching rule wins instead, the
+    /// pages and scripts get <c>worker-src 'none'</c> alone. Which it is is read on staging after a
+    /// deploy (infra/README.md, "No service worker"). Nothing else is given
+    /// to the public page, its logo or the web server's answers, which say
+    /// <c>private, no-store</c> themselves.
+    /// </remarks>
     [Fact]
     public void HostingGivesTheMainSitesPagesTheirHeadersAndNothingElse()
     {
         var site = Site("server");
         Assert.True(site.TryGetProperty("cleanUrls", out var clean) && clean.GetBoolean());
         var rules = site.TryGetProperty("headers", out var given) ? given.EnumerateArray().ToList() : [];
+        Assert.NotEmpty(rules);
+        Assert.Equal("**", rules[0].GetProperty("source").GetString());
+        Assert.Equal([("Content-Security-Policy", "worker-src 'none'")], HeadersOf(rules[0]));
         Assert.Equal(
             ["**/*.@(js|css)", "/app", "/invited", "/signed-in"],
-            rules.Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
+            rules.Skip(1).Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
         );
-        Assert.All(rules, rule => Assert.Equal(PageHeaders, HeadersOf(rule)));
+        Assert.All(rules.Skip(1), rule => Assert.Equal(PageHeaders, HeadersOf(rule)));
+        Assert.Contains("; worker-src 'none';", Policy, StringComparison.Ordinal);
         Assert.Equal(
             ["/app", "/invited", "/signed-in"],
             Directory
