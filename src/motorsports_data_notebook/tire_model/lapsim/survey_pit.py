@@ -253,13 +253,20 @@ class _Track:
 
 
 def seed_line(
-    osm: dict[str, Any], track: _Track, entry: Join, exit_: Join
+    osm: dict[str, Any],
+    track: _Track,
+    entry: Join,
+    exit_: Join,
+    *,
+    way: int = PIT_OSM_WAY,
+    plane: tuple[float, float] = sv.PLANE_VIII,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The pit lane's seed: the OSM way's nodes from :data:`SEED_MARGIN_M`
-    before the entry's mouth to as far past the exit's, carried
-    :data:`SEED_EXTEND_M` past both ends, every metre, smoothed."""
-    lat, lon, _ = sv.osm_line(osm, PIT_OSM_WAY)
-    e, n = sv.latlon_to_jpc(lat, lon)
+    """The pit lane's seed: the OSM way's nodes (``way``, in plane
+    rectangular ``plane``) from :data:`SEED_MARGIN_M` before the entry's
+    mouth to as far past the exit's, carried :data:`SEED_EXTEND_M` past
+    both ends, every metre, smoothed."""
+    lat, lon, _ = sv.osm_line(osm, way)
+    e, n = sv.latlon_to_jpc(lat, lon, plane)
     s, _ = track.foot(e, n)
     start = entry.track_s_from_m - SEED_MARGIN_M
     span = float(np.mod(exit_.track_s_to_m + SEED_MARGIN_M - start, track.length))
@@ -296,16 +303,19 @@ class LaneWalk:
 
 
 def _candidates(
-    prof: np.ndarray, offsets: np.ndarray, threshold: float
+    prof: np.ndarray, offsets: np.ndarray, threshold: float | np.ndarray
 ) -> tuple[list[list[sv.Candidate]], list[list[sv.Candidate]], np.ndarray]:
     """Each station's candidates on each side (as :func:`.survey.walk_edges`)
-    and the section index the walk started from (-1: none)."""
+    and the section index the walk started from (-1: none). ``threshold``:
+    one split for every station or one per station."""
+    splits = np.broadcast_to(np.asarray(threshold, float), (len(prof),))
     i0 = int(np.argmin(np.abs(offsets)))
     left: list[list[sv.Candidate]] = []
     right: list[list[sv.Candidate]] = []
     anchors = np.full(len(prof), -1)
     step = float(offsets[1] - offsets[0])
     for r, row in enumerate(prof):
+        threshold = float(splits[r])
         dark = np.isfinite(row) & (row <= threshold) & (np.abs(offsets) <= sv.ANCHOR_M)
         near = np.flatnonzero(dark)
         if near.size == 0:
@@ -330,14 +340,39 @@ def _candidates(
 
 
 def walk_once(
-    intensity: sv.Raster, e: np.ndarray, n: np.ndarray, threshold: float | None = None
+    intensity: sv.Raster | None,
+    e: np.ndarray,
+    n: np.ndarray,
+    threshold: float | None = None,
+    *,
+    profiler: sv.Profiler | None = None,
+    left_max: Any = None,
 ) -> tuple[sv.Walk, np.ndarray, np.ndarray]:
-    """One walk along an open line: ``(walk, offsets, profiles)``."""
+    """One walk along an open line: ``(walk, offsets, profiles)``. The
+    sections are the intensity raster's, split at its Otsu threshold (or
+    ``threshold``), or what ``profiler`` reads (:data:`.survey.Profiler`:
+    a split per station). ``left_max``: a function of the stations (``east,
+    north, te, tn``) giving the furthest left a left edge may be (NaN: no
+    limit); candidates beyond it are not taken."""
     te, tn = tangents_open(e, n, max(1, int(round(3.0 / sv.DS_M))))
     offsets = np.arange(-SECTION_HALF_M, SECTION_HALF_M + 1e-9, sv.SECTION_STEP_M)
-    prof = sv.sections(intensity, e, n, te, tn, offsets)
-    th = sv.otsu_threshold(prof) if threshold is None else threshold
-    left, right, _ = _candidates(prof, offsets, th)
+    splits: float | np.ndarray
+    if profiler is None:
+        if intensity is None:
+            raise ValueError("walk_once needs an intensity raster or a profiler")
+        prof = sv.sections(intensity, e, n, te, tn, offsets)
+        th = sv.otsu_threshold(prof) if threshold is None else threshold
+        splits = th
+    else:
+        prof, splits = profiler(e, n, te, tn, offsets)
+        th = float(np.nanmedian(splits))
+    left, right, _ = _candidates(prof, offsets, splits)
+    if left_max is not None:
+        lim = np.asarray(left_max(e, n, te, tn), float)
+        left = [
+            [c for c in cs if not (np.isfinite(lim[r]) and c.offset_m > lim[r])]
+            for r, cs in enumerate(left)
+        ]
     left_raw = sv.choose_edge(left, closed=False)
     right_raw = sv.choose_edge(right, closed=False)
     left_b, br_l = sv.bridge_edge(left_raw, "left", closed=False)
@@ -362,7 +397,13 @@ def walk_once(
 
 
 def apron_edges(
-    prof: np.ndarray, offsets: np.ndarray, left: np.ndarray, right: np.ndarray
+    prof: np.ndarray,
+    offsets: np.ndarray,
+    left: np.ndarray,
+    right: np.ndarray,
+    *,
+    empty: np.ndarray | None = None,
+    wall_along_m: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The working lane's outer edge, metres right of the line (NaN where
     there is none), whether a wall stands beyond the left edge and whether
@@ -372,19 +413,22 @@ def apron_edges(
     all the way to it; it is kept beside a pit wall on the left, over runs
     of :data:`APRON_RUN_M` or more (gaps up to :data:`APRON_GAP_M`
     bridged), and placed at the band's start (half a cell outside the last
-    return)."""
+    return). ``empty``: the cells that count as no return (a building, a
+    wall), per section; by default where ``prof`` has none; ``wall_along_m``:
+    the working lane is kept only beside a wall seen over at least this
+    along the lane (a station's flag alone is not a pit wall)."""
     step = float(offsets[1] - offsets[0])
     wall_k = max(1, int(round(sv.WALL_RUN_M / step)))
     m = len(prof)
     apron = np.full(m, np.nan)
     wall = np.zeros(m, bool)
+    blocked = ~np.isfinite(prof) if empty is None else np.asarray(empty, bool)
     for r in range(m):
-        row = prof[r]
-        empty = ~np.isfinite(row)
+        empty_r = blocked[r]
         # the wall beyond the left edge
         lo = np.searchsorted(offsets, left[r])
         hi = np.searchsorted(offsets, left[r] + WALL_NEAR_M + sv.WALL_RUN_M)
-        seg = empty[lo:hi]
+        seg = empty_r[lo:hi]
         run = 0
         for v in seg:
             run = run + 1 if v else 0
@@ -396,7 +440,7 @@ def apron_edges(
         j = int(np.searchsorted(offsets, start, side="right")) - 1
         run = 0
         while j >= 0 and offsets[j] >= -right[r] - APRON_MAX_M - sv.WALL_RUN_M:
-            if empty[j]:
+            if empty_r[j]:
                 run += 1
                 if run >= wall_k:
                     first = j + run - 1  # the band's first cell, nearest the lane
@@ -407,7 +451,12 @@ def apron_edges(
             elif run:
                 break  # a gap of no return shorter than a wall: not open ground
             j -= 1
-    ok = np.isfinite(apron) & wall
+    beside = wall.copy()
+    if wall_along_m > 0.0:
+        for a, b in open_runs(wall):
+            if (b - a) * sv.DS_M < wall_along_m:
+                beside[a:b] = False
+    ok = np.isfinite(apron) & beside
     for a, b in open_runs(~ok):
         if 0 < a and b < m and (b - a) * sv.DS_M <= APRON_GAP_M:
             ok[a:b] = True
@@ -427,13 +476,42 @@ def apron_edges(
 WALKS = 3
 
 
-def walk_lane(intensity: sv.Raster, seed_e: np.ndarray, seed_n: np.ndarray) -> LaneWalk:
+def walk_lane(
+    intensity: sv.Raster | None,
+    seed_e: np.ndarray,
+    seed_n: np.ndarray,
+    *,
+    profiler: sv.Profiler | None = None,
+    empty: Any = None,
+    join_left: Any = None,
+    join_margin_m: float | None = None,
+    wall_along_m: float = 0.0,
+) -> LaneWalk:
     """Walk the lane :data:`WALKS` times: along the seed, then along the
     middle of the last walk's edges (where its left edge held; elsewhere
     its right edge and half the lane's median width), smoothed over
     :data:`CENTRE_SMOOTH_M`. The seed runs along the lane's left line, where
-    a walk can start on the wrong side of it; from the middle it cannot."""
-    walk, offsets, prof = walk_once(intensity, seed_e, seed_n)
+    a walk can start on the wrong side of it; from the middle it cannot.
+    ``profiler``: the sections' reader where there is no intensity
+    (:func:`walk_once`); ``empty``: a function of the last walk's
+    profiles and offsets giving the cells that count as no return for
+    :func:`apron_edges` (by default the cells with none); ``join_left``: a
+    function of a walk's stations (``east, north, te, tn``) giving the
+    offset of a join's line left of each (NaN where none), which caps the
+    left edge the next walk is centred on (a join along the lane, where the
+    walk may not see the track's edge as the lane's: :func:`join_crossings`);
+    ``join_margin_m``: if given, no walk takes a left edge further than this
+    beyond a join's line (on the track, past the line the two share), so
+    that its edge is not carried from the track past the join's end;
+    ``wall_along_m``: :func:`apron_edges`'s."""
+    left_max = None
+    if join_left is not None and join_margin_m is not None:
+        jl, jm = join_left, join_margin_m
+
+        def left_max(e: np.ndarray, n: np.ndarray, te: np.ndarray, tn: np.ndarray) -> np.ndarray:
+            return np.asarray(jl(e, n, te, tn), float) + jm
+
+    walk, offsets, prof = walk_once(intensity, seed_e, seed_n, profiler=profiler, left_max=left_max)
     half = int(round(CENTRE_SMOOTH_M / sv.DS_M))
     half_widths = []
     for _ in range(WALKS - 1):
@@ -441,16 +519,31 @@ def walk_lane(intensity: sv.Raster, seed_e: np.ndarray, seed_n: np.ndarray) -> L
         for b in walk.bridges:
             if b.side == "left":
                 held[int(b.s_from_m) : int(b.s_to_m)] = False
-        half_w = float(np.median((walk.left + walk.right)[held])) / 2.0
+        left_w = walk.left
+        if join_left is not None:
+            cap = np.asarray(join_left(walk.east, walk.north, walk.te, walk.tn), float)
+            capped = np.isfinite(cap)
+            left_w = np.where(capped, np.minimum(walk.left, np.where(capped, cap, 0.0)), walk.left)
+            held |= capped
+        half_w = float(np.median((left_w + walk.right)[held])) / 2.0
         half_widths.append(round(half_w, 3))
-        mid = np.where(held, (walk.left - walk.right) / 2.0, -walk.right + half_w)
+        mid = np.where(held, (left_w - walk.right) / 2.0, -walk.right + half_w)
         mid = moving_mean_open(mid, half)
         e = walk.east - walk.tn * mid
         n = walk.north + walk.te * mid
         e, n, _ = resample_open(e, n)
         e, n, _ = resample_open(moving_mean_open(e, half), moving_mean_open(n, half))
-        walk, offsets, prof = walk_once(intensity, e, n, walk.threshold)
-    apron, wall, apron_bridged = apron_edges(prof, offsets, walk.left, walk.right)
+        walk, offsets, prof = walk_once(
+            intensity, e, n, walk.threshold, profiler=profiler, left_max=left_max
+        )
+    apron, wall, apron_bridged = apron_edges(
+        prof,
+        offsets,
+        walk.left,
+        walk.right,
+        empty=None if empty is None else empty(prof, offsets),
+        wall_along_m=wall_along_m,
+    )
     walk.right_outer = apron
     return LaneWalk(
         walk=walk,
@@ -511,11 +604,15 @@ class PitSurvey:
 
 
 def cross_lines(
-    intensity: sv.Raster,
+    intensity: sv.Surface,
     cols: dict[str, np.ndarray],
+    *,
+    ratio_min: float = CROSS_RATIO,
 ) -> list[dict[str, Any]]:
     """The painted lines across the lane (:data:`CROSS_RATIO` and the rest):
-    ``{"s_m", "width_m", "ratio"}`` in order along the lane."""
+    ``{"s_m", "width_m", "ratio"}`` in order along the lane. ``intensity``:
+    anything that samples a brightness at points (the return intensity, a
+    photo's luminance); ``ratio_min``: :data:`CROSS_RATIO` for it."""
     s = cols["s_m"]
     te, tn = tangents_open(cols["x_m"], cols["y_m"], 3)
     ss = np.arange(s[0], s[-1], CROSS_STEP_M)
@@ -540,14 +637,15 @@ def cross_lines(
     back = sv.moving_median_closed(across, half, closed=False)
     ratio = across / np.maximum(back, 1.0)
     out = []
+    last_b = -1
     i = 0
     m = len(ss)
     while i < m:
-        if ratio[i] < CROSS_RATIO:
+        if ratio[i] < ratio_min:
             i += 1
             continue
         j = i
-        while j < m and ratio[j] >= CROSS_RATIO:
+        while j < m and ratio[j] >= ratio_min:
             j += 1
         pk = i + int(np.argmax(across[i:j]))
         level = 0.5 * (across[pk] + back[pk])
@@ -558,7 +656,10 @@ def cross_lines(
         while b < m - 1 and across[b + 1] >= level:
             b += 1
         width = (b - a + 1) * CROSS_STEP_M
-        if width <= CROSS_WIDTH_M:
+        # two runs above the ratio either side of a dip in one line widen to
+        # the same or overlapping half-level extents: one line
+        if width <= CROSS_WIDTH_M and a > last_b:
+            last_b = b
             out.append(
                 {
                     "s_m": round(float(0.5 * (ss[a] + ss[b])), 1),
@@ -579,6 +680,9 @@ MOUTH_SECTION_M = 4.0
 #: and the rounds.
 MOUTH_WEIGHT = 50.0
 MOUTH_ROUNDS = 3
+#: A station's left edge is put on a mouth's line only where its foot on
+#: the track lies within this of the mouth.
+JOIN_REACH_M = 20.0
 
 
 def track_height_at(
@@ -642,15 +746,106 @@ def pit_profiles(
     return prof, out
 
 
+def bridged_stations(
+    bridges: list[Any], ws: np.ndarray, s: np.ndarray, ds: float, by_walk_s: bool
+) -> dict[str, np.ndarray]:
+    """Per side, the lane's stations (arc lengths ``s``) that a walk's
+    bridges cover: the walk's stations (each at lane arc length ``ws``)
+    within a bridge, which runs over the walk's own arc length (its station
+    index times ``ds``) if ``by_walk_s``; otherwise its bounds are read
+    as the lane's arc length (Fuji's table was built so)."""
+    out = {"left": np.zeros(len(s), bool), "right": np.zeros(len(s), bool)}
+    walk_s = np.arange(len(ws)) * ds
+    for b in bridges:
+        if by_walk_s:
+            sl = (walk_s >= b.s_from_m - 1e-6) & (walk_s < b.s_to_m - 1e-6)
+        else:
+            sl = (ws >= b.s_from_m - 0.5) & (ws <= b.s_to_m - 0.5)
+        hit = np.unique(np.clip(np.searchsorted(s, ws[sl]), 0, len(s) - 1))
+        out[b.side][hit] = True
+    return out
+
+
+def join_crossings(
+    track_cols: dict[str, np.ndarray],
+    joins: tuple[Join, ...],
+    east: np.ndarray,
+    north: np.ndarray,
+    nx: np.ndarray,
+    ny: np.ndarray,
+) -> np.ndarray:
+    """Per point, the offset along its normal (``nx, ny``) at which the
+    normal line crosses a join's line (the track's right edge between the
+    join's ends), for the points whose foot on the track lies within
+    :data:`JOIN_REACH_M` of the join; NaN elsewhere."""
+    track = _Track(track_cols)
+    out = np.full(len(east), np.nan)
+    foot, _ = track.foot(east, north)
+    for jn in joins:
+        pe, pn, _ = track.right_edge_between(jn)
+        t, _ = _cross(east, north, nx, ny, pe, pn)
+        span = float(np.mod(jn.track_s_to_m - jn.track_s_from_m, track.length))
+        rel = np.mod(foot - jn.track_s_from_m + JOIN_REACH_M, track.length)
+        ok = np.isfinite(t) & (rel <= span + 2 * JOIN_REACH_M)
+        out[ok] = t[ok]
+    return out
+
+
 def derive_pit_table(
-    dem: sv.Raster,
-    intensity: sv.Raster,
+    dem: sv.Surface,
+    intensity: sv.Surface,
     lane: LaneWalk,
     track_cols: dict[str, np.ndarray],
     joins: tuple[Join, Join],
     ds: float = sv.DS_M,
+    *,
+    plane: tuple[float, float] = sv.PLANE_VIII,
+    covered_of: Any = None,
+    sf_track_s: float | None = None,
+    speed_lines: bool = True,
+    cross_ratio: float = CROSS_RATIO,
+    join_line_m: float = 0.0,
+    centre_on_join: bool = False,
+    join_pins: bool = False,
+    control_tol_m: float | None = None,
+    bridges_by_walk_s: bool = False,
+    join_bridged: bool = False,
+    join_shared: tuple[bool, bool] = (True, True),
 ) -> PitSurvey:
-    """The pit lane's table from the walk (see the module's docstring)."""
+    """The pit lane's table from the walk (see the module's docstring).
+    ``intensity`` is read for the lines across the lane
+    (:func:`cross_lines`) and, unless ``covered_of`` is given (a function
+    of the section's points, ``(east, north)`` arrays of stations by
+    points, giving whether each station is covered), for where the lane has
+    no ground returns. ``plane``: the plane rectangular system of the
+    coordinates; ``sf_track_s``: the track's s of its line across it that
+    the lane's control line continues (:data:`SF_TRACK_S_M` by default);
+    ``speed_lines``: name the first and last other line the pit-entry and
+    pit-exit speed-limit lines (Fuji, where their positions say so), or
+    leave every other line a line across the lane; ``cross_ratio``: the lines'
+    contrast on ``intensity`` (:func:`cross_lines`); ``join_line_m``: across a
+    join the left edge is put on the track's right edge also where that lies
+    up to this right of it (a painted line between the two, the track's edge
+    on one side of it and the lane's on the other: the lane takes the line;
+    Fuji's taper crosses the lane, 0); ``centre_on_join``: the centre line is
+    taken from the join's line where the walk's normals cross it (a join that
+    runs along the lane), not from the walk's left edge held across the
+    mouth (Fuji's, a taper across the lane); ``join_pins``: the first and last
+    stations are on the joins even where their normals miss the joins' lines
+    by the feet's rounding, and a bridge of the right edge that reaches the
+    lane's first or last station runs from A or D; ``control_tol_m``: how near the track's line
+    the lane's control line lies (:data:`CONTROL_TOL_M` by default);
+    ``bridges_by_walk_s``: a walk's bridges are placed by the walk's own arc
+    length (its station index), which is what they carry; by default they
+    are read as the lane's arc length, which shifts them by the walk's start
+    before the lane's (Fuji's table was built so); ``join_bridged``: a
+    station whose foot lies between a join's ends and whose left edge the
+    walk did not read (bridged) is joined, its edge the join's line, however
+    far the bridge lies from it (a join's line too faint for the walk);
+    ``join_shared``: for the entry and the exit, whether ``join_line_m``,
+    ``centre_on_join`` and ``join_bridged`` apply to it (a line the lane
+    shares with the track); a join they do not apply to is Fuji's taper
+    across the lane."""
     walk = lane.walk
     track = _Track(track_cols)
     entry, exit_ = joins
@@ -674,11 +869,27 @@ def derive_pit_table(
     )
     s_a, s_b, s_c, s_d = (float(v) for v in sw)
     held_left = np.asarray(walk.left, float).copy()
+    on_line = tuple(j for j, sh in zip(joins, join_shared) if sh) if centre_on_join else ()
+    if on_line:
+        tj = join_crossings(track_cols, on_line, walk.east, walk.north, -walk.tn, walk.te)
+        on = np.isfinite(tj)
+        on[on] &= tj[on] < held_left[on] + join_line_m + 1e-9
+        held_left[on] = tj[on]
+        # before the entry's line (the lane is not there yet) and past the
+        # exit's, the left edge is held from its first or last station on
+        # it, as Fuji's is held from beyond the taper
+        k_on = np.flatnonzero(on)
+        if k_on.size and entry in on_line:
+            held_left[: k_on[0]] = held_left[k_on[0]]
+        if k_on.size and exit_ in on_line:
+            held_left[k_on[-1] + 1 :] = held_left[k_on[-1]]
     guard = 5.0
-    i_b = int(np.searchsorted(walk_s, s_b + guard))
-    i_c = int(np.searchsorted(walk_s, s_c - guard))
-    held_left[:i_b] = held_left[i_b]
-    held_left[i_c:] = held_left[max(i_c - 1, 0)]
+    if entry not in on_line:
+        i_b = int(np.searchsorted(walk_s, s_b + guard))
+        held_left[:i_b] = held_left[i_b]
+    if exit_ not in on_line:
+        i_c = int(np.searchsorted(walk_s, s_c - guard))
+        held_left[i_c:] = held_left[max(i_c - 1, 0)]
     mid = (held_left - right_edge) / 2.0
     half = int(round(CENTRE_SMOOTH_M / ds))
     mid = moving_mean_open(mid, half)
@@ -733,21 +944,40 @@ def derive_pit_table(
     apron_here = has_apron[nearest]
     lane_line = np.where(apron_here, lane_line, np.nan)
     bridged = {"left": np.zeros(m, bool), "right": np.zeros(m, bool)}
-    for b in walk.bridges:
-        sl = (ws >= b.s_from_m - 0.5) & (ws <= b.s_to_m - 0.5)
-        hit = np.unique(np.clip(np.searchsorted(s, ws[sl]), 0, m - 1))
-        bridged[b.side][hit] = True
+    for side, rows in bridged_stations(walk.bridges, ws, s, ds, bridges_by_walk_s).items():
+        bridged[side] |= rows
     bridged["right"] |= np.asarray(lane.apron_bridged, bool)[nearest]
     # the ends: the right edge through the mouths' outer ends exactly
     right[0] = -((a_e - ce[0]) * nx[0] + (a_n - cn[0]) * ny[0])
     right[-1] = -((d_e - ce[-1]) * nx[-1] + (d_n - cn[-1]) * ny[-1])
-    # the mouths: the left edge on the track's right edge across them
+    if join_pins:
+        # a bridge of the right edge that reaches an end is bridged from that
+        # end's point (A, D), not from the walk's edge held past the bridge
+        runs = open_runs(bridged["right"])
+        if runs and runs[0][0] <= 1 and runs[0][1] < m:
+            k = runs[0][1]
+            right[: k + 1] = np.interp(s[: k + 1], [s[0], s[k]], [right[0], right[k]])
+            bridged["right"][:k] = True
+        if runs and runs[-1][1] >= m - 1 and runs[-1][0] > 0:
+            k = runs[-1][0] - 1
+            right[k:] = np.interp(s[k:], [s[k], s[-1]], [right[k], right[-1]])
+            bridged["right"][k + 1 :] = True
+    # the mouths: the left edge on the track's right edge across them (the
+    # stations whose foot on the track is within JOIN_REACH_M of the mouth:
+    # a lane that bends away may cross the line's extension far from it)
     join_s = np.full(m, np.nan)
     join_rows = []
-    for jn in joins:
+    foot_s, _ = track.foot(ce, cn)
+    for jn, shared in zip(joins, join_shared):
         pe, pn, ps = track.right_edge_between(jn)
         t, kf = _cross(ce, cn, nx, ny, pe, pn)
-        cut = np.isfinite(t) & (t < left + 1e-9)
+        span_j = float(np.mod(jn.track_s_to_m - jn.track_s_from_m, track.length))
+        rel = np.mod(foot_s - jn.track_s_from_m + JOIN_REACH_M, track.length)
+        near = rel <= span_j + 2 * JOIN_REACH_M
+        cut = np.isfinite(t) & (t < left + (join_line_m if shared else 0.0) + 1e-9) & near
+        if join_bridged and shared:
+            inside = (rel > JOIN_REACH_M) & (rel < span_j + JOIN_REACH_M)
+            cut |= np.isfinite(t) & inside & bridged["left"]
         idx = np.flatnonzero(cut)
         left[cut] = t[cut]
         kk = np.floor(kf[cut]).astype(int)
@@ -764,6 +994,12 @@ def derive_pit_table(
                 "s_to_m": round(float(s[idx[-1]]), 2) if idx.size else float("nan"),
             }
         )
+    # the lane's ends are the feet of A and D, on the joins' outer ends: where
+    # the crossing misses its line by the foot's rounding, the end is joined
+    if join_pins and not np.isfinite(join_s[0]):
+        join_s[0] = np.mod(entry.track_s_from_m, track.length)
+    if join_pins and not np.isfinite(join_s[-1]):
+        join_s[-1] = np.mod(exit_.track_s_to_m, track.length)
     joined = np.isfinite(join_s)
     if joined[0]:
         left[0] = right[0] * -1.0  # the lane starts on a point: A
@@ -778,7 +1014,7 @@ def derive_pit_table(
     slope, rms, z_sec = sv.cross_plane(dem, ce, cn, te, tn, left_sec, right)
     slope, z_sec = _fill(slope), _fill(z_sec)
     prof, mouth_dz = pit_profiles(z_sec, slope, ref.h, left, join_s, track_cols)
-    lat, lon = sv.jpc_to_latlon(ce, cn)
+    lat, lon = sv.jpc_to_latlon(ce, cn, plane)
     l_e, l_n = ce + nx * left, cn + ny * left
     r_e, r_n = ce - nx * right, cn - ny * right
     # covered: no ground returns across the lane
@@ -786,9 +1022,13 @@ def derive_pit_table(
     lo = left - COVER_INSET_M
     hi = -(right - COVER_INSET_M)
     oo = lo[:, None] + (hi - lo)[:, None] * frac[None, :]
-    iv = intensity.sample(ce[:, None] + nx[:, None] * oo, cn[:, None] + ny[:, None] * oo)
-    empty = np.mean(~np.isfinite(iv), axis=1)
-    covered = (empty > COVER_SHARE) & (width > 2 * COVER_INSET_M + 1.0)
+    pe_c, pn_c = ce[:, None] + nx[:, None] * oo, cn[:, None] + ny[:, None] * oo
+    if covered_of is None:
+        iv = intensity.sample(pe_c, pn_c)
+        empty = np.mean(~np.isfinite(iv), axis=1)
+        covered = (empty > COVER_SHARE) & (width > 2 * COVER_INSET_M + 1.0)
+    else:
+        covered = np.asarray(covered_of(pe_c, pn_c), bool) & (width > 2 * COVER_INSET_M + 1.0)
     track_s, _ = track.foot(ce, cn)
     wall_here = np.asarray(lane.wall_left, bool)[nearest] & ~joined
     cols = {
@@ -830,18 +1070,19 @@ def derive_pit_table(
     # lines across the lane itself, not across a mouth (the track's paint)
     lines = [
         ln
-        for ln in cross_lines(intensity, cols)
+        for ln in cross_lines(intensity, cols, ratio_min=cross_ratio)
         if not joined[int(np.clip(np.searchsorted(s, ln["s_m"]), 0, m - 1))]
     ]
-    sf = np.mod(SF_TRACK_S_M, track.length)
+    sf = np.mod(SF_TRACK_S_M if sf_track_s is None else sf_track_s, track.length)
     for k, ln in enumerate(lines):
         i = int(np.argmin(np.abs(s - ln["s_m"])))
         ts = float(track_s[i])
-        if abs((ts - sf + track.length / 2) % track.length - track.length / 2) <= CONTROL_TOL_M:
+        tol = CONTROL_TOL_M if control_tol_m is None else control_tol_m
+        if abs((ts - sf + track.length / 2) % track.length - track.length / 2) <= tol:
             kind = LINE_CONTROL
-        elif k == 0:
+        elif speed_lines and k == 0:
             kind = LINE_ENTRY
-        elif k == len(lines) - 1:
+        elif speed_lines and k == len(lines) - 1:
             kind = LINE_EXIT
         else:
             kind = LINE_OTHER
@@ -1058,13 +1299,22 @@ def pit_header(pit: PitSurvey) -> list[str]:
     ]
 
 
-def write_pit_table(pit: PitSurvey, path: Path | None = None) -> Path:
+def write_pit_table(
+    pit: PitSurvey,
+    path: Path | None = None,
+    *,
+    header: list[str] | None = None,
+    columns: dict[str, tuple[str, int]] | None = None,
+    attribution: str = PIT_ATTRIBUTION,
+) -> Path:
+    """The pit lane's table at ``path`` (Fuji's by default), with Fuji's
+    header, columns and attribution unless others are given."""
     return sv.write_table(
         pit,
         Path(path) if path is not None else default_pit_table_path(),
-        pit_header(pit),
-        columns=PIT_TABLE_COLUMNS,
-        attribution=PIT_ATTRIBUTION,
+        pit_header(pit) if header is None else header,
+        columns=PIT_TABLE_COLUMNS if columns is None else columns,
+        attribution=attribution,
     )
 
 
@@ -1107,8 +1357,17 @@ def survey_pit_lane(
     return pit
 
 
-def check_pit(pit: PitSurvey) -> tuple[list[Any], list[str]]:
-    """The pit lane's items for the survey's gate report and its notes."""
+def check_pit(
+    pit: PitSurvey,
+    *,
+    mouth_tol_m: float = 0.01,
+    speed_lines: bool = True,
+    way: int = PIT_OSM_WAY,
+    way_version: int = PIT_OSM_WAY_VERSION,
+) -> tuple[list[Any], list[str]]:
+    """The pit lane's items for the survey's gate report and its notes.
+    ``speed_lines``: the two speed-limit lines are a check (Fuji's);
+    otherwise the lines across the lane are reported."""
     from .gates import GateItem
 
     c = pit.columns
@@ -1142,28 +1401,35 @@ def check_pit(pit: PitSurvey) -> tuple[list[Any], list[str]]:
         items.append(
             GateItem(
                 name="pit lane: one height across each mouth",
-                threshold="the lane's and the track's planes within 1 cm on the line they share",
+                threshold=(
+                    "the lane's and the track's planes within "
+                    f"{mouth_tol_m * 100:.0f} cm on the line they share"
+                ),
                 measured=(
                     f"largest difference {dz['after_max_m'] * 100:.2f} cm "
                     f"(rms {dz['after_rms_m'] * 100:.2f}; each fitted alone "
                     f"{dz['before_max_m'] * 100:.1f} cm)"
                 ),
-                passed=bool(dz["after_max_m"] <= 0.01),
+                passed=bool(dz["after_max_m"] <= mouth_tol_m),
             )
         )
     kinds = sorted(ln["kind"] for ln in pit.meta["lines"])
     items.append(
         GateItem(
             name="pit lane: lines across",
-            threshold="the pit-entry and pit-exit speed-limit lines found",
+            threshold=(
+                "the pit-entry and pit-exit speed-limit lines found"
+                if speed_lines
+                else "reported: the lines across the lane found"
+            ),
             measured="; ".join(f"{ln['name']} s {ln['s_m']:.1f} m" for ln in pit.meta["lines"])
             or "none",
-            passed=LINE_ENTRY in kinds and LINE_EXIT in kinds,
+            passed=(LINE_ENTRY in kinds and LINE_EXIT in kinds) if speed_lines else None,
         )
     )
     notes.append(
-        f"Pit lane: seed OSM way {PIT_OSM_WAY} v{pit.meta.get('osm_version')} (built from "
-        f"v{PIT_OSM_WAY_VERSION}); working lane s {_stretch_text(pit.meta['working_lane'])} m; "
+        f"Pit lane: seed OSM way {way} v{pit.meta.get('osm_version')} (built from "
+        f"v{way_version}); working lane s {_stretch_text(pit.meta['working_lane'])} m; "
         f"covered s {_stretch_text(pit.meta['covered'])} m; bridged left "
         f"{_stretch_text(pit.meta['bridges']['left'])} m, right "
         f"{_stretch_text(pit.meta['bridges']['right'])} m."
