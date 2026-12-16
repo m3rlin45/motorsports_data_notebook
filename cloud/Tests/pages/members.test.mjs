@@ -775,3 +775,257 @@ test("the question says what else a change takes away: the limit of a scoped mem
   assert.equal(await asked(markup, "a viewer"), "");
   assert.equal(await asked("Val Viewer", "an engineer"), "");
 });
+
+// --- Inviting someone by mail (S8) ---
+
+// A node of the tree under `root` that `holds`, depth first; undefined where none does.
+const findIn = (root, holds) => {
+  if (typeof root !== "object") {
+    return undefined;
+  }
+  if (holds(root)) {
+    return root;
+  }
+  for (const child of root.children) {
+    const found = findIn(child, holds);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+};
+
+const byId = (page, id) => findIn(page.found.get("invite-entry"), (each) => each.id === id);
+
+const people = [
+  { person: "p-f", name: "Fay Former" },
+  { person: "p-x", name: markup },
+];
+
+// The members page signed in to a team where the account has the role, its crew read with the
+// people who may be invited again (an owner's and an admin's page has them; an engineer's not).
+const openedToInvite = (role, answers = {}) =>
+  openedAsRole(role, {
+    "/api/members/read": answer(200, role === "engineer" ? { role, invitations: [] } : { ...roleCrew(role), people }),
+    ...answers,
+  });
+
+// The invite block's form opened, its fields filled, and Go on pressed.
+const inviteGoOn = async (page, { address = "", role = null, person = null, name = "" }) => {
+  const entry = page.found.get("invite-entry");
+  if (findIn(entry, (each) => each.id === "invite-address") === undefined) {
+    await pressIn(entry.children[0], "Invite someone");
+  }
+  byId(page, "invite-address").value = address;
+  if (role !== null) {
+    byId(page, "invite-role").value = role;
+  }
+  if (person !== null) {
+    byId(page, "invite-person").value = person;
+    byId(page, "invite-person").fire("change");
+  }
+  byId(page, "invite-name").value = name;
+  await pressIn(entry.children[1], "Go on");
+  return entry;
+};
+
+test("the invite block is offered as each role invites: the roles it may give, and to an owner or an admin the team's people too; a driver or a viewer is offered none", async () => {
+  const offered = async (role) => {
+    const page = await openedToInvite(role);
+    if (!page.shown("invite-part")) {
+      return null;
+    }
+    const entry = page.found.get("invite-entry");
+    assert.deepEqual(entry.children.map((each) => [each.className, textOf(each)]), [["actions", "Invite someone"]]);
+    await pressIn(entry.children[0], "Invite someone");
+    assert.equal(focused, byId(page, "invite-address"));
+    const person = byId(page, "invite-person");
+    return {
+      roles: byId(page, "invite-role").children.map((each) => [each.value, each.textContent]),
+      role: byId(page, "invite-role").value,
+      people: person === undefined ? null : person.children.map((each) => [each.value, each.textContent]),
+    };
+  };
+  const all = [["admin", "an admin"], ["engineer", "an engineer"], ["driver", "a driver"], ["viewer", "a viewer"]];
+  const theirs = [["", "Someone new"], ["p-f", "Fay Former"], ["p-x", markup]];
+
+  assert.deepEqual(await offered("owner"), { roles: all, role: "driver", people: theirs });
+  assert.deepEqual(await offered("admin"), { roles: all, role: "driver", people: theirs });
+  assert.deepEqual(await offered("engineer"), { roles: all.slice(2), role: "driver", people: null });
+  const page = await openedAsRole("driver");
+  assert.equal(page.shown("invite-part"), false);
+});
+
+test("Go on asks in the block, naming the person, the address, the team and the role, and sends nothing until Send the invitation; then the invitation is sent with the kept pass and the team read again", async () => {
+  const page = await openedToInvite("owner", { "/api/members/invite": answer(200, { invited: true }) });
+
+  const entry = await inviteGoOn(page, { address: " dee@example.com ", role: "driver", name: markup });
+
+  const [words, yes, no] = question(entry).children;
+  assert.equal(
+    words.textContent,
+    "Invite " + markup + " (dee@example.com) to Alpha Racing as a driver? An email with a link goes to that address now. " +
+      "The link works once, within 7 days: they open it, then use a passkey to join the team."
+  );
+  assert.deepEqual([yes.textContent, no.textContent], ["Send the invitation", "Leave it"]);
+  assert.equal(focused, no);
+  assert.equal(page.paths().includes("/api/members/invite"), false);
+
+  yes.fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/invite", "/api/members/read"]);
+  assert.deepEqual(page.sent.at(-2).body, { address: "dee@example.com", role: "driver", person: null, name: markup, pass: teamPass });
+  assert.equal(page.text("done"), "An invitation is on its way to dee@example.com.");
+  assert.deepEqual(page.found.get("invite-entry").children.map((each) => textOf(each)), ["Invite someone"]);
+  // What it said goes when the form is opened again.
+  await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
+  assert.equal(page.shown("done"), false);
+});
+
+test("one of the team's people picked hides the name, and is sent by id with no name; Leave it in the form puts the button back and sends nothing", async () => {
+  const page = await openedToInvite("admin", { "/api/members/invite": answer(200, { invited: true }) });
+
+  const entry = await inviteGoOn(page, { address: "fay@example.com", role: "viewer", person: "p-f", name: "typed then hidden" });
+  assert.equal(findIn(entry, (each) => each.tag === "label" && each.children.includes(byId(page, "invite-name"))).hidden, true);
+  assert.match(question(entry).children[0].textContent, /^Invite Fay Former \(fay@example.com\) to Alpha Racing as a viewer\? /);
+  question(entry).children[1].fire("click");
+  await settle();
+  assert.deepEqual(page.sent.at(-2).body, { address: "fay@example.com", role: "viewer", person: "p-f", name: null, pass: teamPass });
+
+  await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
+  await pressIn(page.found.get("invite-entry").children[1], "Leave it");
+  assert.deepEqual(page.found.get("invite-entry").children.map((each) => textOf(each)), ["Invite someone"]);
+  assert.equal(page.paths().filter((path) => path === "/api/members/invite").length, 1);
+});
+
+test("Go on with no address or no name asks for them and sends nothing", async () => {
+  const page = await openedToInvite("owner");
+
+  const entry = await inviteGoOn(page, { address: "dee@example.com", name: "  " });
+  const missing = findIn(entry, (each) => each.className === "problem");
+  assert.deepEqual([missing.hidden, missing.textContent], [false, "Give their email address and their name."]);
+  assert.equal(question(entry), undefined);
+
+  await inviteGoOn(page, { address: "", name: "Dee" });
+  assert.equal(question(entry), undefined);
+  await inviteGoOn(page, { address: "dee@example.com", name: "Dee" });
+  assert.equal(missing.hidden, true);
+  assert.notEqual(question(entry), undefined);
+  assert.equal(page.paths().includes("/api/members/invite"), false);
+});
+
+test("an admin who would invite an admin is told first that they cannot take it back; the owner is not", async () => {
+  const told = async (reader, role) => {
+    const page = await openedToInvite(reader);
+    const entry = await inviteGoOn(page, { address: "abe@example.com", role, name: "Abe" });
+    return / You cannot take this back once they join: only the owner can change an admin's role\.$/.test(question(entry).children[0].textContent);
+  };
+
+  assert.equal(await told("admin", "admin"), true);
+  assert.equal(await told("admin", "engineer"), false);
+  assert.equal(await told("owner", "admin"), false);
+});
+
+test("an invitation that cannot be sent now is said so, and the team read again; one refused is told as every refused step is; one the service failed, as unavailable", async () => {
+  const sent = async (status) => {
+    const page = await openedToInvite("engineer", { "/api/members/invite": answer(status, { error: "x" }) });
+    const entry = await inviteGoOn(page, { address: "dee@example.com", name: "Dee" });
+    question(entry).children[1].fire("click");
+    await settle();
+    return [page.shown("team"), page.text("problem"), page.paths().at(-1)];
+  };
+
+  assert.deepEqual(await sent(429), [true, "That invitation cannot be sent now, and nothing was sent. The team's invitations for today may be used up: try again tomorrow.", "/api/members/read"]);
+
+  // What it said is not the answer to the next invitation, and goes when its form is opened.
+  const page = await openedToInvite("owner", { "/api/members/invite": answer(429, { error: "not-now" }) });
+  const entry = await inviteGoOn(page, { address: "dee@example.com", name: "Dee" });
+  question(entry).children[1].fire("click");
+  await settle();
+  assert.equal(page.shown("problem"), true);
+  await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
+  assert.equal(page.shown("problem"), false);
+  assert.deepEqual(await sent(503), [true, "Something went wrong on our side. Wait a minute, then try again.", "/api/members/read"]);
+  assert.deepEqual(await sent(400), [false, "That was not done. Sign in again to see the team as it is now and go on.", "/api/sign-in/begin"]);
+});
+
+test("the page says first what it holds of the address: to an owner or an admin, that it is a member's, and nothing is sent; to every reader, that a pending invitation they may not revoke keeps another from being sent, or that those they may are replaced", async () => {
+  const pendingTo = (invitation, address, role, mayRevoke) => ({
+    invitation,
+    address,
+    role,
+    scoped: false,
+    person: null,
+    invitedBy: "Ada Owner",
+    expiresAt: "2026-12-19T12:00:00+00:00",
+    mayRevoke,
+  });
+  const pending = [
+    pendingTo("i-p", "pat@example.com", "engineer", true),
+    pendingTo("i-k", "kim@example.com", "viewer", false),
+    pendingTo("i-q", "quinn@example.com", "driver", true),
+    pendingTo("i-r", "quinn@example.com", "viewer", true),
+  ];
+  // What the reader is told after Go on: the words added to the question, or what stopped it.
+  const told = async (reader, address) => {
+    const read = reader === "engineer" ? { role: reader, invitations: pending } : { ...roleCrew(reader), invitations: pending, people };
+    const page = await openedToInvite(reader, { "/api/members/read": answer(200, read) });
+    const entry = await inviteGoOn(page, { address, name: "Dee" });
+    const missing = findIn(entry, (each) => each.className === "problem");
+    assert.equal(page.paths().includes("/api/members/invite"), false);
+    if (!missing.hidden) {
+      assert.equal(question(entry), undefined);
+      return "stopped: " + missing.textContent;
+    }
+    return question(entry).children[0].textContent.replace(/^.* to join the team\./, "");
+  };
+
+  for (const reader of ["owner", "admin"]) {
+    assert.equal(await told(reader, "DAN@Example.com"), "stopped: " + markup + " has that address and is a member of this team already: no invitation is sent to it.");
+    assert.equal(await told(reader, "Kim@example.com"), "stopped: An invitation to that address is pending that you may not revoke, so no other can be sent to it now.");
+    assert.equal(await told(reader, "pat@example.com"), " The invitation to that address pending as an engineer is revoked when this one is sent.");
+    assert.equal(await told(reader, "quinn@example.com"), " The 2 invitations to that address pending are revoked when this one is sent.");
+    assert.equal(await told(reader, "dee@example.com"), "");
+  }
+  // An engineer's page holds no members, and only the invitations they made.
+  assert.equal(await told("engineer", "dan@example.com"), "");
+  assert.equal(await told("engineer", "kim@example.com"), "stopped: An invitation to that address is pending that you may not revoke, so no other can be sent to it now.");
+  assert.equal(await told("engineer", "pat@example.com"), " The invitation to that address pending as an engineer is revoked when this one is sent.");
+
+  // Stopped, another address goes on to the question.
+  const page = await openedToInvite("owner", { "/api/members/read": answer(200, { ...roleCrew("owner"), invitations: pending, people }) });
+  const entry = await inviteGoOn(page, { address: "dan@example.com", name: "Dee" });
+  assert.equal(question(entry), undefined);
+  await inviteGoOn(page, { address: "dee@example.com", name: "Dee" });
+  assert.equal(findIn(entry, (each) => each.className === "problem").hidden, true);
+  assert.notEqual(question(entry), undefined);
+});
+
+test("a name typed for someone new is held to the service's rules before anything is sent, and the page says in plain words what is wrong; J.R., Team 2.0 and Japanese names pass", async () => {
+  const told = async (name) => {
+    const page = await openedToInvite("owner");
+    const entry = await inviteGoOn(page, { address: "dee@example.com", name });
+    assert.equal(byId(page, "invite-name").maxLength, 80);
+    assert.equal(page.paths().includes("/api/members/invite"), false);
+    const missing = findIn(entry, (each) => each.className === "problem");
+    return missing.hidden ? null : missing.textContent;
+  };
+  const link = "Their name cannot have a full stop followed straight away by two letters, as in example.com: an email program would make it a link. J.R. or J. R. is fine.";
+  const at = "Their name cannot hold @ or ://: an email program would make it an address or a link.";
+  const shown = "Their name holds a character that an email cannot show as it is written.";
+
+  for (const name of ["J.R. Smith", "J. R. Smith", "J.R.", "Team 2.0", "Racing: Blue", "Team A/B", "山田 太郎", "やまだ・たろう", "Inferno レーシング", "10.0.0.1", "Ana\u{200C}Lee", "क्\u{200D}ष", "a".repeat(80)]) {
+    assert.equal(await told(name), null, name);
+  }
+  for (const name of ["see www.example.com/x", "example.com", "Dee example.co", "2.uk", "例え。テスト", "ｗｗｗ．ｅｘａｍｐｌｅ", "a｡bc", "example.\u{200B}com", "example.\u{AD}com", "example\u{2060}.com", "example.\u{1D41C}\u{1D428}\u{1D426}"]) {
+    assert.equal(await told(name), link, name);
+  }
+  for (const name of ["dee@example", "https://x", "x://y"]) {
+    assert.equal(await told(name), at, name);
+  }
+  for (const name of ["Dee" + String.fromCharCode(9) + "Driver", "Dee" + String.fromCharCode(0x2028) + "Driver", "Dee" + String.fromCharCode(0x202e) + "Driver", "Dee" + String.fromCharCode(0xd800)]) {
+    assert.equal(await told(name), shown, JSON.stringify(name));
+  }
+  assert.equal(await told("a".repeat(81)), "Their name can be at most 80 characters long.");
+});

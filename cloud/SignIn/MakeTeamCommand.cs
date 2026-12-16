@@ -113,7 +113,19 @@ public static class MakeTeamCommand
         try
         {
             result = await new SignInDatabase(database).MakeTeamAsync(
-                new NewTeam(team, owner, address, InvitationLink.HashOf(token), expires),
+                new NewTeam(
+                    team,
+                    owner,
+                    address,
+                    InvitationLink.HashOf(token),
+                    expires,
+                    new InvitationCounts(
+                        Asks.DayOf(clock.GetUtcNow()),
+                        clock.GetUtcNow() - Invitations.Window,
+                        MailDay.Of(here).Invitations,
+                        Invitations.PerAddress
+                    )
+                ),
                 async made =>
                 {
                     // Before the commit (the class's remarks): what this throws rolls the team back.
@@ -161,6 +173,16 @@ public static class MakeTeamCommand
                 );
                 output.WriteLine(id is null ? $"{Mailed}." : $"{Mailed}; the mail service's id of the message: {id}.");
                 return 0;
+            case TeamMaking.AtACount { Environment: true }:
+                output.WriteLine(
+                    $"{Name}: refused: this environment has made {MailDay.Of(here).Invitations} invitations in the UTC day, the most it mails. Nothing is made; run it again tomorrow."
+                );
+                return 1;
+            case TeamMaking.AtACount { Environment: false }:
+                output.WriteLine(
+                    $"{Name}: refused: the owner's address has been sent {Invitations.PerAddress} invitations within {Invitations.Window.TotalHours} hours. Nothing is made."
+                );
+                return 1;
             default:
                 throw new InvalidOperationException($"{Name}: no answer for {result}.");
         }
@@ -198,13 +220,14 @@ public static class MakeTeamCommand
     }
 
     /// <summary>
-    /// A name's own limits, then what keeps it out of a message's text (<see cref="MailText"/>):
-    /// a name goes into the owner's invitation as it is written.
+    /// A name's own limits, then what keeps it out of a message's text and what keeps it from being
+    /// read as an address or a link (<see cref="MailText"/>): a name goes into an invitation as it is written, the owner's here and a member's from the
+    /// members page (<see cref="MemberInvitationMail"/>).
     /// </summary>
-    private static string? NameRefusal(string name) =>
+    internal static string? NameRefusal(string name) =>
         name.Length == 0 || string.IsNullOrWhiteSpace(name) ? "is empty"
         : name.Length > NameLength ? $"is longer than {NameLength} characters"
         : name.Trim().Length != name.Length ? "begins or ends with a space"
         : name.Any(char.IsControl) ? "holds a control character"
-        : MailText.Refusal(name);
+        : MailText.Refusal(name) ?? MailText.LinkRefusal(name);
 }

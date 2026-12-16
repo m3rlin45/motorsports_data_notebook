@@ -1,8 +1,9 @@
 // The members page (#434 B4, B9; #433 rulings 89 and 93): the person signs in with a passkey,
 // picks one of the teams where they are the owner, an admin or an engineer, and the team's pass
 // shows the team's live members and pending invitations to an owner or an admin, and to an
-// engineer the pending invitations they made. Which of these the page shows is the service's
-// answer, never the page's choice. Loaded after common.js.
+// engineer the pending invitations they made; and each of them invites someone by mail, as their
+// role lets them. Which of these the page shows is the service's answer, never the page's choice.
+// Loaded after common.js.
 //
 // The web app links here with a team's id in the fragment: a hint of which team to offer first,
 // and nothing more. It is taken out of the address bar at once. Neither pass is kept anywhere but
@@ -20,6 +21,7 @@ const messages = {
   notShown: "This team's members cannot be shown. Sign in again to go on.",
   unavailable: "Something went wrong on our side. Wait a minute, then try again.",
   notDone: "That was not done. Sign in again to see the team as it is now and go on.",
+  notNow: "That invitation cannot be sent now, and nothing was sent. The team's invitations for today may be used up: try again tomorrow.",
 };
 
 // The roles this page opens for; the service holds them too.
@@ -217,8 +219,9 @@ function ask(entry, words, doIt, act) {
 // A step on the team: `body` sent to `path` with the kept pass, then the team read again with the
 // same pass and shown afresh, `done` said above it. Where the service refuses the step, or the
 // pass is at its end (the step is not sent then), the team is taken off the page and the person
-// asked to sign in again, without saying which: the service does not say why it refuses.
-async function change(path, body, done) {
+// asked to sign in again, without saying which: the service does not say why it refuses. An
+// answer the step has words of its own for (`said`, by status) is said, and the team read again.
+async function change(path, body, done, said = {}) {
   problem(null);
   note(null);
   if (timedOut()) {
@@ -234,7 +237,7 @@ async function change(path, body, done) {
     return lost(messages.notDone);
   }
   if (answered === null || answered.status !== 200) {
-    problem(messages.unavailable);
+    problem((answered !== null && said[answered.status]) || messages.unavailable);
     return reread();
   }
   if (await reread()) {
@@ -480,6 +483,178 @@ function roleButton(item, member, reader) {
   return actions;
 }
 
+// --- Inviting someone by mail (S8) ---
+
+// The invitation's block, under the invitations, where the reader's role invites anyone (#433,
+// rulings 93 and 102): a button that opens the form; the form, their address, the role (those the
+// reader's role invites) and who they are, someone new by name or, for an owner or an admin, one
+// of the team's people who may be invited again; and a button that asks once more, naming the
+// address, the person, the team and the role, before the invitation is mailed.
+function showInvite(page) {
+  const offered = invitedBy(page.role);
+  const entry = document.getElementById("invite-entry");
+  show("invite-part", offered.length > 0);
+  if (offered.length === 0) {
+    entry.replaceChildren();
+    return;
+  }
+  const people = Array.isArray(page.people) ? page.people : [];
+  const option = (label, value) => {
+    const element = document.createElement("option");
+    element.textContent = label;
+    element.value = value;
+    return element;
+  };
+  const field = (label, control) => {
+    const element = document.createElement("label");
+    element.append(label, control);
+    return element;
+  };
+  const begin = () => {
+    const actions = document.createElement("span");
+    actions.className = "actions";
+    actions.append(stepButton("Invite someone", form));
+    entry.replaceChildren(actions);
+  };
+  const form = () => {
+    // What an earlier step said is not this invitation's answer.
+    problem(null);
+    note(null);
+    const address = document.createElement("input");
+    address.type = "email";
+    address.id = "invite-address";
+    address.autocomplete = "off";
+    address.spellcheck = false;
+    const role = document.createElement("select");
+    role.id = "invite-role";
+    role.append(...offered.map((each) => option(roles[each] ?? each, each)));
+    // A driver where the reader may invite one: never an admin unless chosen.
+    role.value = offered.includes("driver") ? "driver" : offered[0];
+    const name = document.createElement("input");
+    name.type = "text";
+    name.id = "invite-name";
+    name.autocomplete = "off";
+    name.maxLength = nameLength;
+    const nameField = field("Their name, as the team will see it", name);
+    const parts = [field("Their email address", address), field("Their role", role)];
+    let person = null;
+    if (people.length > 0) {
+      person = document.createElement("select");
+      person.id = "invite-person";
+      person.append(option("Someone new", ""), ...people.map((each) => option(each.name, each.person)));
+      person.value = "";
+      person.addEventListener("change", () => {
+        nameField.hidden = person.value !== "";
+      });
+      parts.push(field("Who", person));
+    }
+    parts.push(nameField);
+    const missing = document.createElement("p");
+    missing.className = "problem";
+    missing.hidden = true;
+    const asking = document.createElement("div");
+    asking.className = "asking";
+    asking.append(...parts, missing);
+    const actions = document.createElement("span");
+    actions.className = "actions";
+    actions.append(
+      stepButton("Go on", () => {
+        const given = {
+          address: address.value.trim(),
+          role: role.value,
+          person: person !== null && person.value !== "" ? person.value : null,
+          name: person !== null && person.value !== "" ? null : name.value.trim(),
+        };
+        const who = given.person === null ? given.name : people.find((each) => each.person === given.person).name;
+        if (given.address === "" || who === "") {
+          missing.textContent = "Give their email address and their name.";
+          missing.hidden = false;
+          return;
+        }
+        const known = knownOf(page, given.address);
+        const stop = (given.name === null ? null : nameProblem(given.name)) ?? known.stop;
+        if (stop !== null) {
+          missing.textContent = stop;
+          missing.hidden = false;
+          return;
+        }
+        missing.hidden = true;
+        ask(entry, inviteWords(page.role, who, given) + known.more, "Send the invitation", () =>
+          change("/api/members/invite", given, "An invitation is on its way to " + given.address + ".", { 429: messages.notNow })
+        );
+      }),
+      stepButton("Leave it", begin, true)
+    );
+    entry.replaceChildren(asking, actions);
+    address.focus();
+  };
+  begin();
+}
+
+// The longest name typed for someone new (the service's Invitations.NameLength).
+const nameLength = 80;
+
+// What is wrong with a name typed for someone new, in plain words, or null: the service's rules
+// (MakeTeamCommand.NameRefusal and MailText), said before anything is sent. The service refuses
+// such a name too, with the one answer every refused step has.
+function nameProblem(name) {
+  if (name.length > nameLength) {
+    return "Their name can be at most " + nameLength + " characters long.";
+  }
+  if (/[\p{Cc}\p{Cs}\u{2028}\u{2029}\u{202A}-\u{202E}\u{2066}-\u{2069}]/u.test(name)) {
+    return "Their name holds a character that an email cannot show as it is written.";
+  }
+  // Read as the service reads it: format characters (a soft hyphen, a zero width space or joiner)
+  // left out, and letters by code point.
+  const plain = Array.from(name)
+    .filter((each) => !/\p{Cf}/u.test(each))
+    .join("");
+  if (plain.includes("@") || plain.includes("://")) {
+    return "Their name cannot hold @ or ://: an email program would make it an address or a link.";
+  }
+  if (/[\p{L}\p{Nd}][.\u{3002}\u{FF0E}\u{FF61}]\p{L}{2}/u.test(plain)) {
+    return "Their name cannot have a full stop followed straight away by two letters, as in example.com: an email program would make it a link. J.R. or J. R. is fine.";
+  }
+  return null;
+}
+
+// What the page already holds of the address, compared as the service keeps addresses,
+// lower-cased. An owner's or an admin's page holds the members: a member's address is not sent to
+// (the page says so and sends nothing). Every page holds pending invitations, an engineer's only
+// those they made: one the reader may not revoke keeps any other from being sent; those they may
+// are replaced by this one, as the question says. The service decides all of it again.
+function knownOf(page, address) {
+  const kept = address.toLowerCase();
+  const member = (Array.isArray(page.members) ? page.members : []).find((each) => typeof each.address === "string" && each.address.toLowerCase() === kept);
+  if (member !== undefined) {
+    return { stop: member.name + " has that address and is a member of this team already: no invitation is sent to it.", more: "" };
+  }
+  const pending = page.invitations.filter((each) => each.address.toLowerCase() === kept);
+  if (pending.some((each) => each.mayRevoke !== true)) {
+    return { stop: "An invitation to that address is pending that you may not revoke, so no other can be sent to it now.", more: "" };
+  }
+  if (pending.length === 1) {
+    return { stop: null, more: " The invitation to that address pending as " + (roles[pending[0].role] ?? pending[0].role) + " is revoked when this one is sent." };
+  }
+  if (pending.length > 1) {
+    return { stop: null, more: " The " + pending.length + " invitations to that address pending are revoked when this one is sent." };
+  }
+  return { stop: null, more: "" };
+}
+
+// The question before an invitation is mailed: whom, at what address, to which team, as what, and
+// what the mail does. An admin who would invite an admin is told they cannot take it back (#433,
+// ruling 102).
+function inviteWords(reader, who, given) {
+  const team = opened?.team.name ?? "the team";
+  const role = roles[given.role] ?? given.role;
+  return (
+    "Invite " + who + " (" + given.address + ") to " + team + " as " + role + "? " +
+    "An email with a link goes to that address now. The link works once, within 7 days: they open it, then use a passkey to join the team." +
+    (reader === "admin" && given.role === "admin" ? " You cannot take this back once they join: only the owner can change an admin's role." : "")
+  );
+}
+
 // The team as the service answered: an owner's or an admin's page has members; an engineer's has
 // only the invitations they made.
 function showTeam(name, page) {
@@ -491,6 +666,7 @@ function showTeam(name, page) {
   document.getElementById("invitations-title").textContent = hasMembers ? "Pending invitations" : "Your pending invitations";
   document.getElementById("invitations").replaceChildren(...page.invitations.map(invitationItem));
   show("no-invitations", page.invitations.length === 0);
+  showInvite(page);
   show("team", true);
 }
 

@@ -8,9 +8,8 @@ namespace InfernoCloud.SignIn;
 /// <remarks>
 /// Every ask a live account pass makes within the counts is counted, whether its address could be
 /// had or not, so that the counts say nothing of another account's address. Each environment mails
-/// at most <see cref="PerDay"/> links a UTC day, and a notice to the old address for each change
-/// made, which needs a link: with recovery's <see cref="Recovery.PerDayAtMost"/>, the two
-/// environments at every ceiling send 2 × (40 + 5 + 5) = 100 a day, the mail service's day.
+/// at most its <see cref="MailDay.AddressChanges"/> links a UTC day, and a notice to the old
+/// address for each change made, which needs a link (#433, rulings 98 and 99).
 /// </remarks>
 public static class AddressChange
 {
@@ -22,9 +21,6 @@ public static class AddressChange
 
     /// <summary>The window an account's asks are counted over, back from each ask.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromHours(24);
-
-    /// <summary>How many changes every account of an environment may ask for in a UTC day (as the mail service counts a day).</summary>
-    public const int PerDay = 5;
 
     /// <summary>
     /// How long the notice to the old address may take to be sent: past it the send is given up

@@ -41,7 +41,7 @@ button:disabled { background: #999; cursor: default; }
 .teams .role { display: block; font-weight: 400; font-size: 0.9em; }
 .asking { margin: 1.5rem 0 0; text-align: left; }
 .asking label { display: block; margin: 1rem 0 0; color: #555; }
-.asking input {
+.asking input, .asking select {
   display: block;
   width: 100%;
   margin: 0.25rem 0 0;

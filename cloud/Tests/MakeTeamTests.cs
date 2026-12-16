@@ -365,6 +365,62 @@ public sealed class MakeTeamTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The owner's invitation counts as a member's does (#433, ruling 98): at the environment's day
+    /// (staging's 6, every team's invitations together) and at the address's 3 in 24 hours (one
+    /// revoked, which keeps its address, among them), the command says so, makes and mails
+    /// nothing, and prints no address. Past them, it makes the team.
+    /// </summary>
+    [Fact]
+    public async Task AtTheCountsNothingIsMadeOrMailed()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var hand = cluster.AsSuperuser();
+        async Task PlantAsync(string address, string made, bool revoked = false) =>
+            await hand.RunAsync(
+                """
+                insert into team.invitation (team_id, email, role, invited_by, token_hash, expires_at, created_at, revoked_at)
+                values (@team, @email, 'viewer', @by, @hash, now() + interval '7 days', now() - cast(@made as interval), case when @revoked then now() end)
+                """,
+                Cancel,
+                ("team", alpha.Team),
+                ("email", address),
+                ("by", alpha.Person),
+                ("hash", World.MadeUp()),
+                ("made", made),
+                ("revoked", revoked)
+            );
+        for (var i = 1; i < MailDay.Staging.Invitations; i++)
+        {
+            await PlantAsync($"other{i}@example.com", "0 hours");
+        }
+
+        var before = await Rows();
+        var mail = new RecordingMail();
+        var day = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", Address], Cancel);
+        Assert.Equal(1, day.Code);
+        Assert.StartsWith("make-team: refused: this environment has made 6 invitations in the UTC day, the most it mails. Nothing is made", day.Said, StringComparison.Ordinal);
+        Assert.Equal(before, await Rows());
+
+        await hand.RunAsync("update team.invitation set created_at = created_at - interval '25 hours'", Cancel);
+        await PlantAsync(Address, "23 hours", revoked: true);
+        await PlantAsync(Address, "1 hour", revoked: true);
+        await PlantAsync(Address, "0 hours", revoked: true);
+        var counted = await Rows();
+        var window = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", Address], Cancel);
+        Assert.Equal(1, window.Code);
+        Assert.StartsWith("make-team: refused: the owner's address has been sent 3 invitations within 24 hours. Nothing is made.", window.Said, StringComparison.Ordinal);
+        Assert.DoesNotContain(Address, day.Said + window.Said, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(mail.Sent);
+        Assert.Equal(counted, await Rows());
+        Assert.NotEqual(before, counted);
+
+        await hand.RunAsync("update team.invitation set created_at = created_at - interval '25 hours' where email = @email", Cancel, ("email", Address));
+        Assert.Equal(0, (await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", Address], Cancel)).Code);
+        Assert.Single(mail.Sent);
+    }
+
+    /// <summary>
     /// One transaction: whichever statement fails, nothing of the team is left. Each case takes
     /// away, by hand, the right one statement needs.
     /// </summary>

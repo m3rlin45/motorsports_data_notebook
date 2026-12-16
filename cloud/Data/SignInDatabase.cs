@@ -79,6 +79,9 @@ public sealed partial class SignInDatabase(MainDatabase database)
     /// a second team by an invitation to its own address (#433, ruling 97), which it accepts with
     /// its passkey, and of two invitations to an address that has no account the first accepted
     /// makes the account and the second is accepted by it.
+    /// Where it is given counts, the owner's invitation is held to the environment's day of
+    /// invitations and the address's window, as a member's is (#433, ruling 98); runs at once can
+    /// pass them together, by as many as run.
     /// </remarks>
     /// <param name="team">The team, its owner and the invitation's token's hash.</param>
     /// <param name="beforeCommit">What is done with the team made before it is committed.</param>
@@ -89,6 +92,22 @@ public sealed partial class SignInDatabase(MainDatabase database)
             Role,
             async transaction =>
             {
+                if (team.Counts is { } counts)
+                {
+                    if ((await transaction.ReadOneAsync(SignInAcrossTeamsSql.Invitations, new Since(counts.DayFrom))).Count >= counts.PerEnvironment)
+                    {
+                        return new TeamMaking.AtACount(true);
+                    }
+
+                    if (
+                        (await transaction.ReadOneAsync(SignInAcrossTeamsSql.InvitationsToAddress, new AddressSince(team.OwnerAddress, counts.AddressFrom))).Count
+                        >= counts.PerAddress
+                    )
+                    {
+                        return new TeamMaking.AtACount(false);
+                    }
+                }
+
                 var made = new TeamMaking.Made(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
                 await transaction.RunAsync(SignInSql.MakeRegistryRow, new RegistryRow(made.Team, team.Name));
                 await transaction.RunAsync(SignInSql.MakeAnchor, new Anchor(made.Team));
@@ -1456,7 +1475,25 @@ public abstract record InvitationAcceptance
 /// <param name="OwnerAddress">The address the owner's invitation is for.</param>
 /// <param name="TokenHash">The SHA-256 of the invitation's token, which is never stored.</param>
 /// <param name="ExpiresAt">When the invitation can no longer be accepted.</param>
-public sealed record NewTeam(string Name, string OwnerName, string OwnerAddress, byte[] TokenHash, DateTimeOffset ExpiresAt);
+/// <param name="Counts">
+/// The invitations' counts the owner's is held to, the environment's and the address's (#433,
+/// ruling 98: make-team's among them); null where none is, as for a test's team.
+/// </param>
+public sealed record NewTeam(
+    string Name,
+    string OwnerName,
+    string OwnerAddress,
+    byte[] TokenHash,
+    DateTimeOffset ExpiresAt,
+    InvitationCounts? Counts = null
+);
+
+/// <summary>The counts an invitation across teams is held to (#433, ruling 98).</summary>
+/// <param name="DayFrom">The start of the UTC day the environment's count is taken from.</param>
+/// <param name="AddressFrom">The start of the address's window.</param>
+/// <param name="PerEnvironment">How many invitations the environment makes in a UTC day.</param>
+/// <param name="PerAddress">How many invitations an address is sent in its window.</param>
+public sealed record InvitationCounts(DateTimeOffset DayFrom, DateTimeOffset AddressFrom, int PerEnvironment, int PerAddress);
 
 /// <summary>What became of a team to make.</summary>
 public abstract record TeamMaking
@@ -1466,4 +1503,7 @@ public abstract record TeamMaking
     /// <summary>It is made: the team, the owner's person, the owner's invitation.</summary>
     public sealed record Made(Guid Team, Guid Person, Guid Invitation) : TeamMaking;
 
+    /// <summary>A count is reached, the environment's day or the address's window: nothing is made.</summary>
+    /// <param name="Environment">Whether it is the environment's day; else the address's window.</param>
+    public sealed record AtACount(bool Environment) : TeamMaking;
 }

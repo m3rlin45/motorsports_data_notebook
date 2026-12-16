@@ -10,7 +10,8 @@ public sealed partial class SignInDatabase
     /// pass's account's row is shared and the pass read again (see the class's remarks), then the
     /// account's live membership of the pass's team is read again with its role, since a pass
     /// carries no role. An owner or an admin is answered every live member and every pending
-    /// invitation of the team; an engineer, the pending invitations they made and nothing else
+    /// invitation of the team, and the team's people who may be invited again (none removed, none a
+    /// member, none invited); an engineer, the pending invitations they made and nothing else
     /// (#433, ruling 93); any other role is refused. It takes no lock beyond the account's share:
     /// a role changed while it reads can be answered once more as it was when it began.
     /// </summary>
@@ -37,8 +38,14 @@ public sealed partial class SignInDatabase
                     case "owner" or "admin":
                         var members = await transaction.ReadAsync(SignInSql.MembersOfTeam, new TeamAt(team));
                         var invited = await transaction.ReadAsync(SignInSql.PendingInvitations, new TeamAt(team));
+                        var people = await transaction.ReadAsync(SignInSql.InvitablePeople, new TeamAt(team));
                         return new SignInStep<MembersPage>.Done(
-                            new MembersPage.Whole(actor.Role, [.. members.Select(MemberOf)], [.. invited.Select(row => InvitationOf(row, actor))])
+                            new MembersPage.Whole(
+                                actor.Role,
+                                [.. members.Select(MemberOf)],
+                                [.. invited.Select(row => InvitationOf(row, actor))],
+                                [.. people.Select(row => new InvitablePerson(row.Id, row.Name))]
+                            )
                         );
                     case "engineer":
                         var own = await transaction.ReadAsync(SignInSql.PendingInvitationsBy, new InvitationsBy(team, actor.PersonId));
@@ -156,8 +163,13 @@ public abstract record MembersPage
 {
     private MembersPage() { }
 
-    /// <summary>An owner's or an admin's: every live member, and every pending invitation.</summary>
-    public sealed record Whole(string Role, IReadOnlyList<Member> Members, IReadOnlyList<PendingInvitation> Invitations) : MembersPage;
+    /// <summary>An owner's or an admin's: every live member, every pending invitation, and the people who may be invited again.</summary>
+    public sealed record Whole(
+        string Role,
+        IReadOnlyList<Member> Members,
+        IReadOnlyList<PendingInvitation> Invitations,
+        IReadOnlyList<InvitablePerson> People
+    ) : MembersPage;
 
     /// <summary>An engineer's: the pending invitations they made, and nothing else (#433, ruling 93).</summary>
     public sealed record OwnInvitations(string Role, IReadOnlyList<PendingInvitation> Invitations) : MembersPage;
@@ -195,3 +207,6 @@ public sealed record PendingInvitation(
     DateTimeOffset ExpiresAt,
     bool MayRevoke
 );
+
+/// <summary>A person of the team who may be invited again: not removed, with no membership and no pending invitation.</summary>
+public sealed record InvitablePerson(Guid Person, string Name);

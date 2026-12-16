@@ -93,7 +93,8 @@ internal sealed record Side(
 /// <see cref="B"/>, whose rows in every team table have the same ids, and two accounts that are
 /// members of both (<see cref="First"/> and <see cref="Second"/>). A statement is sent for A, or
 /// for <see cref="First"/> where it crosses teams by design; the other side is B, or
-/// <see cref="Second"/>.
+/// <see cref="Second"/>. Each team has a person beside its members and its invited one,
+/// <see cref="FormerPerson"/>, with no membership and no invitation: one who may be invited.
 /// </summary>
 /// <remarks>
 /// It is planted by hand, as the superuser, and not by the flows <see cref="World"/> runs: those
@@ -109,6 +110,7 @@ internal sealed record TwoTeams(
     Guid InvitedPerson,
     Guid FirstPerson,
     Guid SecondPerson,
+    Guid FormerPerson,
     Guid OwnerMembership,
     Guid FirstMembership,
     Guid SecondMembership,
@@ -128,6 +130,7 @@ internal sealed record TwoTeams(
         new(
             Side.Of("alpha", "driver"),
             Side.Of("bravo", "engineer"),
+            Guid.CreateVersion7(),
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
@@ -169,7 +172,8 @@ internal sealed record TwoTeams(
                     (@team, @ownerPerson, 'Owner of ' || @name),
                     (@team, @invitedPerson, 'Invited to ' || @name),
                     (@team, @firstPerson, 'First member of ' || @name),
-                    (@team, @secondPerson, 'Second member of ' || @name);
+                    (@team, @secondPerson, 'Second member of ' || @name),
+                    (@team, @formerPerson, 'Former member of ' || @name);
                 insert into account.user_account (id, email, email_verified_at) values
                     (@owner, 'owner@' || @name || '.example', @when),
                     (@joiner, 'joiner@' || @name || '.example', @when);
@@ -210,6 +214,7 @@ internal sealed record TwoTeams(
                 ("invitedPerson", InvitedPerson),
                 ("firstPerson", FirstPerson),
                 ("secondPerson", SecondPerson),
+                ("formerPerson", FormerPerson),
                 ("ownerMembership", OwnerMembership),
                 ("firstMembership", FirstMembership),
                 ("secondMembership", SecondMembership),
