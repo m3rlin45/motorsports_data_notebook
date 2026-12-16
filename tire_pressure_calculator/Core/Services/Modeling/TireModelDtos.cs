@@ -35,7 +35,11 @@ public sealed record TireModelDto(
     // pools under another name. See TireModel.EntryRow.
     [property: JsonPropertyName("g2_typ_by_track_raw_car_cond")] IReadOnlyList<G2EntryDto>? G2TypByTrackRawCarCond = null,
     [property: JsonPropertyName("lap_time_typ_by_track_raw_car_cond")] IReadOnlyList<LapTimeEntryDto>? LapTimeTypByTrackRawCarCond = null,
-    [property: JsonPropertyName("outlap_typ_by_track_raw_car_cond")] IReadOnlyList<OutlapEntryDto>? OutlapTypByTrackRawCarCond = null
+    [property: JsonPropertyName("outlap_typ_by_track_raw_car_cond")] IReadOnlyList<OutlapEntryDto>? OutlapTypByTrackRawCarCond = null,
+    // The fitted per-(car, compound) ratios to the car's base K; the
+    // compound K lookup scales the car's K of a condition by them where the
+    // compound has no K of that condition. See TireModel.LookupCompoundK.
+    [property: JsonPropertyName("K_compound_multipliers")] IReadOnlyList<KCompoundMultiplierDto>? KCompoundMultipliers = null
 );
 
 /// <summary>What every entry row (heat, lap time, out-lap) is keyed by, and
@@ -60,6 +64,12 @@ public sealed record KCompoundEntryDto(
     [property: JsonPropertyName("value_kelvin_per_g2")] double ValueKelvinPerG2,
     [property: JsonPropertyName("stderr_kelvin_per_g2")] double StderrKelvinPerG2,
     [property: JsonPropertyName("n_laps")] int NLaps
+);
+
+public sealed record KCompoundMultiplierDto(
+    [property: JsonPropertyName("car")] string Car,
+    [property: JsonPropertyName("compound")] string Compound,
+    [property: JsonPropertyName("multiplier")] double Multiplier
 );
 
 public sealed record CornerDefaultsEntryDto(

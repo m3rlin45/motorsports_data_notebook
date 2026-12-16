@@ -1643,7 +1643,9 @@ Fitted tables:
   `from_single_track` flags
 - `K_by_car_compound_corner_cond` — compound-specific K (decomposed
   base × multiplier products, ready to use; see §2.11)
-- `K_compound_multipliers` — the fitted per-(car, compound) ratios, for audit
+- `K_compound_multipliers` — the fitted per-(car, compound) ratios; the
+  predictors scale the car's wet K by them for a compound with no wet K
+  (§2.11)
 - `heat_input` — the schema-v5 heat input: form, `v_ref_ms`, `force_exp`,
   `speed_exp`, `geometry_by_car`, `drive_by_car`, `brake_by_car`
 - `g2_typ_by_track_car_cond` — ⟨q⟩ lookup; each entry carries the
@@ -1823,9 +1825,21 @@ the fitted per-(car, compound, corner, condition) K products in
 without compound support ignore the table).
 
 Prediction: ``predict_cold_pressure(compound=...)`` (CLI ``--compound``)
-swaps in the compound K on every corner when a fitted bucket exists
-(condition chain applies); unknown compounds and unlabeled cars keep the
-pooled K.
+swaps in the compound K on every corner (``predict._lookup_compound_k``,
+``lookupCompoundK`` in the web app, ``TireModel.LookupCompoundK`` in C#), in
+this order: the compound's own K of the condition; in the wet, the car's
+fitted wet K (a ``K_buckets`` entry, not a prior) times the compound's
+multiplier (1 without one), source ``(car, compound, corner, wet,
+car_k_x_multiplier)`` with the car bucket's stderr and sample count; then
+the compound's dry K; else the car's K. In the dry the compound's dry K
+answers as before; an unknown compound and an unlabeled car read the car's
+K (an unknown compound in the wet through the second step, multiplier 1).
+The holdout's ``validate._fold_constants`` takes K in the same order, so a
+change to the order is made in the three predictors and there together.
+Before 2026-12-12 the
+compound's dry K came before the car's wet K, which put the dry heating on
+a compound with no wet laps in the wet: on the Inferno 86 on the A050 front
+K 12.4 in place of 7.1 (docs/track_moisture.md §8.2).
 
 **Decomposed K with partial supervision**
 (``tire_model/compound_infer.py``): the compound K is not fitted as free
@@ -1979,10 +1993,10 @@ docs/track_moisture.md):
   35.9 mbar against 36.2 before (−0.09 ± 0.58 by session on the 129
   sessions both runs hold out).
   On the built model it is 40.7, of which two sessions of one fold are
-  201 mbar too high because the K lookup takes a compound's dry K before
-  the car's wet K; without them 34.1, and −1.71 ± 0.74 by session against
-  the archive alone on the sessions both hold out
-  (docs/track_moisture.md §8.2).
+  201 mbar too high because the K lookup then took a compound's dry K
+  before the car's wet K (changed on 2026-12-12, §2.11); without them 34.1,
+  and −1.71 ± 0.74 by session against the archive alone on the sessions
+  both hold out (docs/track_moisture.md §8.2).
 
 The condition's definition for the *user*: wet means raining, or the rain
 stopped within about the last two or three daylight hours (spray, standing

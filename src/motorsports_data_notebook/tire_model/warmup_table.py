@@ -1714,8 +1714,10 @@ def _assemble_model(
         ],
         "g2_typ_by_track_car_cond": entries["g2_typ_by_track_car_cond"],
         # Compound decomposition: K_effective = K_base × m[compound].
-        # The multipliers document the fitted per-compound ratios; the table
-        # below carries the ready-to-use products.
+        # The multipliers are the fitted per-compound ratios; the table below
+        # carries the ready-to-use products. In the wet, a compound with no
+        # wet K is predicted with the car's wet K times m
+        # (predict._lookup_compound_k).
         "K_compound_multipliers": [
             {"car": car, "compound": comp, "multiplier": mult}
             for car, comps in sorted(compound_multipliers.items())

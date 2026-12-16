@@ -876,6 +876,146 @@
     }
   },
   {
+    "label": "tsukuba_Inferno_wet_A050_car_k_x_multiplier",
+    "inputs": {
+      "track": "tsukuba_2000",
+      "car": "Inferno 86",
+      "lap_within_stint": 10,
+      "track_condition": "wet",
+      "ambient_temp_c": 15.0,
+      "target_hot_pressure_bar": 1.7,
+      "compound": "A050"
+    },
+    "g2_pace_source": null,
+    "provenance": {
+      "heat": "sim",
+      "lap_time": "logged",
+      "outlap": "logged"
+    },
+    "uses_simulation": true,
+    "pace_status": "ok",
+    "corners": {
+      "fl": {
+        "cold_pressure_bar": 1.4805085017976256,
+        "predicted_hot_temp_c": 40.497382960461316,
+        "K_source_bucket": [
+          "Inferno 86",
+          "A050",
+          "fl",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      },
+      "fr": {
+        "cold_pressure_bar": 1.4972413316646653,
+        "predicted_hot_temp_c": 38.39578059197047,
+        "K_source_bucket": [
+          "Inferno 86",
+          "A050",
+          "fr",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      },
+      "rl": {
+        "cold_pressure_bar": 1.509594997955948,
+        "predicted_hot_temp_c": 36.862173531458666,
+        "K_source_bucket": [
+          "Inferno 86",
+          "A050",
+          "rl",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      },
+      "rr": {
+        "cold_pressure_bar": 1.5220084188507723,
+        "predicted_hot_temp_c": 35.3362818794717,
+        "K_source_bucket": [
+          "Inferno 86",
+          "A050",
+          "rr",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      }
+    }
+  },
+  {
+    "label": "tsukuba_KKSII_wet_compound_DRY_car_k_x_multiplier",
+    "inputs": {
+      "track": "tsukuba_2000",
+      "car": "KK-SII",
+      "lap_within_stint": 10,
+      "track_condition": "wet",
+      "ambient_temp_c": 15.0,
+      "target_hot_pressure_bar": 1.7,
+      "compound": "DRY"
+    },
+    "g2_pace_source": null,
+    "provenance": {
+      "heat": "sim",
+      "lap_time": "logged",
+      "outlap": "logged"
+    },
+    "uses_simulation": true,
+    "pace_status": "ok",
+    "corners": {
+      "fl": {
+        "cold_pressure_bar": 1.5310601775432775,
+        "predicted_hot_temp_c": 34.23305114308065,
+        "K_source_bucket": [
+          "FJ",
+          "DRY",
+          "fl",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      },
+      "fr": {
+        "cold_pressure_bar": 1.554305006527727,
+        "predicted_hot_temp_c": 31.435786745023435,
+        "K_source_bucket": [
+          "FJ",
+          "DRY",
+          "fr",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      },
+      "rl": {
+        "cold_pressure_bar": 1.5466650363575143,
+        "predicted_hot_temp_c": 32.349541122525416,
+        "K_source_bucket": [
+          "FJ",
+          "DRY",
+          "rl",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      },
+      "rr": {
+        "cold_pressure_bar": 1.5661159903631057,
+        "predicted_hot_temp_c": 30.033879030313134,
+        "K_source_bucket": [
+          "FJ",
+          "DRY",
+          "rr",
+          "wet",
+          "car_k_x_multiplier"
+        ],
+        "g2_scale": 1.0
+      }
+    }
+  },
+  {
     "label": "tsukuba_KKF_alias_dry_lap5",
     "inputs": {
       "track": "tsukuba_2000",

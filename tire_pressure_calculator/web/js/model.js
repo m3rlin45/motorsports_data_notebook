@@ -41,6 +41,11 @@ export const PACE_OK = 'ok';
 export const PACE_OUTSIDE_SUPPORT = 'outside_support';
 export const PACE_NO_SOLUTION = 'no_solution';
 
+// The last element of a compound K's source where the K is the car's fitted
+// K of the condition times the compound's multiplier (lookupCompoundK).
+// Mirrors predict.py.
+export const CAR_K_X_MULTIPLIER = 'car_k_x_multiplier';
+
 // The steps of answeringRows that answer with an average of rows.
 const AVERAGED_STEPS = ['track_car_pooled', 'track_pooled', 'global'];
 
@@ -435,12 +440,26 @@ export class TireModel {
     return [...new Set(rows.filter((r) => r.car === car).map((r) => r.compound))].sort();
   }
 
-  // Compound-specific K via the condition chain, or null when the artifact
-  // has no fitted bucket (caller falls back to the pooled K).
+  // A compound's fitted ratio to the car's base K (K_compound_multipliers);
+  // 1 where the artifact has none.
+  compoundMultiplier(car, compound) {
+    car = this.resolveCar(car);
+    const hit = (this.dto.K_compound_multipliers ?? []).find(
+      (r) => r.car === car && r.compound === compound);
+    return hit ? hit.multiplier : 1;
+  }
+
+  // Compound-specific K, or null when the artifact has none (caller keeps
+  // the car's K). Order (predict.py:_lookup_compound_k): the compound's own
+  // K of the condition; off the dry, the car's fitted K bucket of the
+  // condition (not a prior) times the compound's multiplier, the decomposed
+  // form K_base × m (source ends in CAR_K_X_MULTIPLIER); then the
+  // compound's K down the rest of the condition chain (the dry).
   lookupCompoundK(car, compound, corner, condition) {
     car = this.resolveCar(car);
     const rows = this.dto.K_by_car_compound_corner_cond ?? [];
-    for (const cond of conditionChain(condition)) {
+    const chain = conditionChain(condition);
+    for (const cond of chain) {
       const hit = rows.find(
         (r) => r.car === car && r.compound === compound
           && r.corner === corner && r.condition === cond);
@@ -452,6 +471,20 @@ export class TireModel {
           sourceBucket: `(${car}, ${compound}, ${corner}, ${cond})`,
           fromPrior: false,
         };
+      }
+      if (cond === chain[0] && cond !== 'dry') {
+        const base = this.dto.K_buckets.find(
+          (r) => r.key.car === car && r.key.corner === corner
+            && r.key.condition === cond && !r.from_prior);
+        if (base) {
+          return {
+            valueKelvinPerG2: base.value_kelvin_per_g2 * this.compoundMultiplier(car, compound),
+            stderrKelvinPerG2: base.stderr_kelvin_per_g2,
+            nSamples: base.n_samples,
+            sourceBucket: `(${car}, ${compound}, ${corner}, ${cond}, ${CAR_K_X_MULTIPLIER})`,
+            fromPrior: false,
+          };
+        }
       }
     }
     return null;

@@ -352,6 +352,58 @@ def test_fold_constants_take_the_compound_k_and_fall_back_to_dry() -> None:
     assert pick("other", "fl", "dry", None) == (None, None)
 
 
+def _wet_harness_model() -> dict:
+    """The harness model with a wet K for the car on every corner, a wet K
+    for the compound on the rear left, and a multiplier for the compound."""
+    model = _harness_model()
+    model["K_buckets"] += [
+        {
+            "key": {"car": "c", "corner": k, "condition": "wet"},
+            "value_kelvin_per_g2": 3.0,
+            "from_prior": False,
+        }
+        for k in ("fl", "fr", "rl", "rr")
+    ]
+    model["K_by_car_compound_corner_cond"].append(
+        {
+            "car": "c",
+            "compound": "soft",
+            "corner": "rl",
+            "condition": "wet",
+            "value_kelvin_per_g2": 2.5,
+        }
+    )
+    model["K_compound_multipliers"] = [{"car": "c", "compound": "soft", "multiplier": 1.2}]
+    return model
+
+
+def test_fold_constants_take_the_cars_wet_k_times_the_multiplier_before_the_compounds_dry_k() -> (
+    None
+):
+    pick = _fold_constants(_wet_harness_model())
+    K, _ = pick("c", "fl", "wet", "soft")
+    assert K == 3.0 * 1.2
+    # the compound's own wet K still wins
+    assert pick("c", "rl", "wet", "soft")[0] == 2.5
+    # the dry is unchanged
+    assert pick("c", "fl", "dry", "soft")[0] == 7.0
+    # no compound: the car's wet K
+    assert pick("c", "fl", "wet", None)[0] == 3.0
+    # a compound without a multiplier: 1.0
+    assert pick("c", "fl", "wet", "hard")[0] == 3.0
+
+
+def test_fold_constants_fall_to_the_compounds_dry_k_without_a_fitted_car_wet_k() -> None:
+    # no car wet K at all
+    assert _fold_constants(_harness_model())("c", "fl", "wet", "soft")[0] == 7.0
+    # the car's wet K from a prior is not taken
+    model = _wet_harness_model()
+    for b in model["K_buckets"]:
+        if b["key"]["condition"] == "wet":
+            b["from_prior"] = True
+    assert _fold_constants(model)("c", "fl", "wet", "soft")[0] == 7.0
+
+
 def test_score_fold_laps_scores_one_preparation_under_several_entry_tables() -> None:
     """The laps are prepared once and scored against any number of models:
     another entry in the cell's table moves the prediction, the rows stay

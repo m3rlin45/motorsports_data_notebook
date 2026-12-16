@@ -251,12 +251,13 @@ folds, 131 sessions, 5,927 rows) against 35.9 for the two-state rule on the
 archive alone and 36.2 before either change. Two sessions of one fold are
 201 mbar too high, and the cause is the K lookup, not the weather: they are
 the only wet sessions on their compound on the record, the fold holds out
-both, and the lookup then takes the compound's dry K before the car's wet
+both, and the lookup then took the compound's dry K before the car's wet
 K. Without them it is 34.1. On the sessions held out both here and on the
 archive alone, without the one of the two they share, the record is
 −1.71 ± 0.74 mbar by session (−1.92 ± 1.10 by date); with it −0.51 ± 1.41.
-`docs/track_moisture.md` section 8.2 has the breakdown and what a corrected
-lookup scores (34.7).
+With the lookup corrected (2026-12-12) the built model scores 34.7, and
+−1.85 ± 0.74 by session against the archive alone on every session both
+hold out (`docs/track_moisture.md` section 8.2).
 
 ## Pressure and humidity
 
@@ -322,8 +323,8 @@ lookup scores (34.7).
   on the same record was measured on 2026-12-11 and superseded; its
   figures are in `docs/track_moisture.md` section 4.
   The standing holdout on the built model is 40.7 mbar, 34.1 without two
-  sessions of one fold that the K lookup predicts with a compound's dry K
-  in the wet (above); the lap-simulation gates keep their verdicts
+  sessions of one fold that the K lookup then predicted with a compound's
+  dry K in the wet (above); the lap-simulation gates keep their verdicts
   (`docs/track_moisture.md` section 8.2).
 - **Not taken:** the switch to JMA MSM, satellite or paid irradiance,
   paid grids, a barometer.

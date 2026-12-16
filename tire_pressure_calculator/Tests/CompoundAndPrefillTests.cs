@@ -57,6 +57,78 @@ public class CompoundAndPrefillTests : IDisposable
         Assert.Equal(pooled.KKelvinPerG2, Predict("rr", "SLICKS9000").KKelvinPerG2);
     }
 
+    // ---------- Compound K in the wet ----------
+
+    [Fact]
+    public void LookupCompoundK_NoWetK_TakesTheCarsWetKTimesTheMultiplier()
+    {
+        var carWet = Model.LookupK("Inferno 86", "fl", "wet");
+        var m = Model.CompoundMultiplier("Inferno 86", "A050");
+        Assert.NotEqual(1.0, m);
+        var hit = Model.LookupCompoundK("Inferno 86", "A050", "fl", "wet");
+        Assert.NotNull(hit);
+        var a050 = hit.Value;
+        Assert.Equal(carWet.ValueKelvinPerG2 * m, a050.ValueKelvinPerG2);
+        Assert.Equal($"(Inferno 86, A050, fl, wet, {TireModel.CarKXMultiplier})", a050.SourceBucket);
+        Assert.Equal(carWet.StderrKelvinPerG2, a050.StderrKelvinPerG2);
+        Assert.Equal(carWet.NSamples, a050.NSamples);
+        Assert.False(a050.FromPrior);
+        // A raw FJ car reads the pooled FJ's constants.
+        Assert.Equal(Model.LookupCompoundK("FJ", "DRY", "rl", "wet"),
+            Model.LookupCompoundK("KK-SII", "DRY", "rl", "wet"));
+        Assert.Equal($"(FJ, DRY, rl, wet, {TireModel.CarKXMultiplier})",
+            Model.LookupCompoundK("KK-SII", "DRY", "rl", "wet")!.Value.SourceBucket);
+    }
+
+    [Fact]
+    public void LookupCompoundK_OwnWetK_AndTheDry_AreUnchanged()
+    {
+        Assert.Equal("(Inferno 86, A052, fl, wet)",
+            Model.LookupCompoundK("Inferno 86", "A052", "fl", "wet")!.Value.SourceBucket);
+        Assert.Equal("(Inferno 86, A050, fl, dry)",
+            Model.LookupCompoundK("Inferno 86", "A050", "fl", "dry")!.Value.SourceBucket);
+    }
+
+    [Fact]
+    public void LookupCompoundK_NoMultiplier_IsOne()
+    {
+        var bare = new TireModel(Model.Dto with { KCompoundMultipliers = null });
+        Assert.Equal(Model.LookupK("Inferno 86", "fl", "wet").ValueKelvinPerG2,
+            bare.LookupCompoundK("Inferno 86", "A050", "fl", "wet")!.Value.ValueKelvinPerG2);
+    }
+
+    [Fact]
+    public void LookupCompoundK_CarWetKFromAPriorOrNone_TakesTheCompoundsDryK()
+    {
+        var dry = Model.LookupCompoundK("Inferno 86", "A050", "fl", "dry");
+        var prior = new TireModel(Model.Dto with
+        {
+            KBuckets = Model.Dto.KBuckets
+                .Select(b => b.Key.Condition == "wet" ? b with { FromPrior = true } : b).ToList(),
+        });
+        Assert.Equal(dry, prior.LookupCompoundK("Inferno 86", "A050", "fl", "wet"));
+        var noWet = new TireModel(Model.Dto with
+        {
+            KBuckets = Model.Dto.KBuckets.Where(b => b.Key.Condition != "wet").ToList(),
+        });
+        Assert.Equal(dry, noWet.LookupCompoundK("Inferno 86", "A050", "fl", "wet"));
+    }
+
+    [Fact]
+    public void Predict_CompoundWithoutWetK_ReportsTheCarKTimesMultiplierSource()
+    {
+        var predictor = new CircuitPredictor(Model);
+        foreach (var corner in new[] { "fl", "fr", "rl", "rr" })
+        {
+            var p = predictor.Predict(
+                track: "tsukuba_2000", car: "Inferno 86", condition: "wet",
+                lapWithinStint: 10, ambientTempC: 15.0, trackTempC: null,
+                cloudCoverPct: null, corner: corner, targetHotPressureBar: 1.7,
+                compound: "A050");
+            Assert.EndsWith($", wet, {TireModel.CarKXMultiplier})", p.KSourceBucket);
+        }
+    }
+
     // ---------- The raw cars in the picker (#383) ----------
 
     // The bundled artifact with its raw-car rows taken out: a pooled-only

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from motorsports_data_notebook.tire_model.predict import (
+    CAR_K_X_MULTIPLIER,
     CORNERS,
     Prediction,
     predict_cold_pressure,
@@ -733,19 +734,110 @@ def test_unknown_compound_falls_back_to_pooled_k() -> None:
         assert unknown[c].K_source_bucket == pooled[c].K_source_bucket
 
 
-def test_compound_k_condition_chain_falls_back_to_dry() -> None:
-    model = _model_with_compound_k()  # only dry compound entries exist
-    p = predict_cold_pressure(
+def _predict_compound(model: dict, condition: str, compound: str | None = "A052") -> dict:
+    return predict_cold_pressure(
         track="track_a",
         car="ToyCar",
         lap_within_stint=5,
         target_hot_pressure_bar={c: 1.8 for c in CORNERS},
         ambient_temp_c=20.0,
-        track_condition="wet",
-        compound="A052",
+        track_condition=condition,
+        compound=compound,
         _model=model,
     )
+
+
+def _without_car_wet_k(model: dict) -> dict:
+    model["K_buckets"] = [b for b in model["K_buckets"] if b["key"]["condition"] != "wet"]
+    return model
+
+
+def test_compound_k_condition_chain_falls_back_to_dry() -> None:
+    # only dry compound entries exist, and the car has no wet K
+    model = _without_car_wet_k(_model_with_compound_k())
+    p = _predict_compound(model, "wet")
     assert p["fl"].K_source_bucket == ("ToyCar", "A052", "fl", "dry")
+    assert p["fl"].K_kelvin_per_g2 == pytest.approx(40.0)
+
+
+def test_compound_without_a_wet_k_takes_the_cars_wet_k_times_its_multiplier() -> None:
+    """Off the dry, a compound with no K of the condition takes the car's
+    fitted K of the condition times the compound's multiplier, before the
+    compound's dry K."""
+    model = _model_with_compound_k()
+    model["K_compound_multipliers"] = [{"car": "ToyCar", "compound": "A052", "multiplier": 1.1}]
+    p = _predict_compound(model, "wet")
+    car_wet = _predict_compound(model, "wet", compound=None)
+    for i, c in enumerate(CORNERS):
+        assert car_wet[c].K_source_bucket == ("ToyCar", c, "wet")
+        assert p[c].K_kelvin_per_g2 == pytest.approx((20.0 + 2.0 * i) * 1.1)
+        assert p[c].K_source_bucket == ("ToyCar", "A052", c, "wet", CAR_K_X_MULTIPLIER)
+        assert p[c].K_n_samples == car_wet[c].K_n_samples == 30
+        assert p[c].K_stderr == car_wet[c].K_stderr
+        assert not p[c].K_from_prior
+
+
+def test_compound_without_a_multiplier_takes_the_cars_wet_k_as_is() -> None:
+    model = _model_with_compound_k()  # no K_compound_multipliers
+    p = _predict_compound(model, "wet")
+    car_wet = _predict_compound(model, "wet", compound=None)
+    for c in CORNERS:
+        assert p[c].K_kelvin_per_g2 == car_wet[c].K_kelvin_per_g2
+        assert p[c].K_source_bucket == ("ToyCar", "A052", c, "wet", CAR_K_X_MULTIPLIER)
+
+
+def test_compound_wet_k_still_wins_over_the_cars_wet_k() -> None:
+    model = _model_with_compound_k()
+    model["K_compound_multipliers"] = [{"car": "ToyCar", "compound": "A052", "multiplier": 1.1}]
+    model["K_by_car_compound_corner_cond"].append(
+        {
+            "car": "ToyCar",
+            "compound": "A052",
+            "corner": "fl",
+            "condition": "wet",
+            "value_kelvin_per_g2": 15.0,
+            "stderr_kelvin_per_g2": 2.0,
+            "n_laps": 12,
+        }
+    )
+    p = _predict_compound(model, "wet")
+    assert p["fl"].K_kelvin_per_g2 == pytest.approx(15.0)
+    assert p["fl"].K_source_bucket == ("ToyCar", "A052", "fl", "wet")
+    assert p["fl"].K_n_samples == 12
+    # the other corners have no compound wet K
+    assert p["fr"].K_source_bucket == ("ToyCar", "A052", "fr", "wet", CAR_K_X_MULTIPLIER)
+
+
+def test_compound_k_in_the_dry_is_unchanged_by_the_multiplier_step() -> None:
+    model = _model_with_compound_k()
+    model["K_compound_multipliers"] = [{"car": "ToyCar", "compound": "A052", "multiplier": 1.1}]
+    p = _predict_compound(model, "dry")
+    for c in CORNERS:
+        assert p[c].K_kelvin_per_g2 == pytest.approx(40.0)
+        assert p[c].K_source_bucket == ("ToyCar", "A052", c, "dry")
+
+
+def test_compound_skips_a_car_wet_k_from_a_prior() -> None:
+    """A car K bucket from the prior is not a fitted K: the compound's dry
+    K answers."""
+    model = _model_with_compound_k()
+    model["K_compound_multipliers"] = [{"car": "ToyCar", "compound": "A052", "multiplier": 1.1}]
+    for b in model["K_buckets"]:
+        if b["key"]["condition"] == "wet":
+            b["from_prior"] = True
+    p = _predict_compound(model, "wet")
+    assert p["fl"].K_source_bucket == ("ToyCar", "A052", "fl", "dry")
+    assert p["fl"].K_kelvin_per_g2 == pytest.approx(40.0)
+
+
+def test_unknown_compound_in_the_wet_takes_the_cars_wet_k() -> None:
+    """A compound the model has no K for at all reads the car's wet K
+    (multiplier 1.0), the same number as without a compound."""
+    model = _model_with_compound_k()
+    p = _predict_compound(model, "wet", compound="RE-71RS")
+    car_wet = _predict_compound(model, "wet", compound=None)
+    assert p["fl"].K_kelvin_per_g2 == car_wet["fl"].K_kelvin_per_g2
+    assert p["fl"].K_source_bucket == ("ToyCar", "RE-71RS", "fl", "wet", CAR_K_X_MULTIPLIER)
 
 
 def test_predict_integrates_the_outlap_first_when_the_artifact_has_one() -> None:
