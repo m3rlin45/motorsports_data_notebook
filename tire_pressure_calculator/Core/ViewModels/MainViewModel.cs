@@ -65,7 +65,6 @@ public class MainViewModel : INotifyPropertyChanged
     public IReadOnlyList<ConditionOption> AvailableConditions { get; } = new[]
     {
         new ConditionOption("dry", "ConditionDry"),
-        new ConditionOption("damp", "ConditionDamp"),
         new ConditionOption("wet", "ConditionWet"),
     };
 
@@ -80,6 +79,9 @@ public class MainViewModel : INotifyPropertyChanged
     public string T_Track => Localizer.Instance["Track"];
     public string T_Car => Localizer.Instance["Car"];
     public string T_Condition => Localizer.Instance["Condition"];
+    /// <summary>What the condition label means (wet: a film of water on
+    /// the track), shown under the prediction inputs.</summary>
+    public string T_ConditionHint => Localizer.Instance["ConditionHint"];
     public string T_LapWithinStint => Localizer.Instance["LapWithinStint"];
     public string T_Ambient => Localizer.Instance["Ambient"];
     public string T_CloudCover => Localizer.Instance["CloudCover"];
@@ -698,7 +700,7 @@ public class RelayCommand(Action execute) : ICommand
 }
 
 /// <summary>
-/// Picker item that pairs a string value (the data key — "dry"/"damp"/"wet")
+/// Picker item that pairs a string value (the data key — "dry"/"wet")
 /// with a localization key for the display label.
 /// </summary>
 public sealed class ConditionOption : INotifyPropertyChanged

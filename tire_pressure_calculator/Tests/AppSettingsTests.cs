@@ -4,6 +4,66 @@ namespace TirePressureCalculator.Tests;
 
 public class AppSettingsTests
 {
+    private sealed class InMemoryStorage(string? contents) : ISettingsStorage
+    {
+        public string? Contents = contents;
+        public string? Read() => Contents;
+        public void Write(string contents) => Contents = contents;
+    }
+
+    private static AppSettings LoadFrom(string json)
+    {
+        var original = AppSettings.Storage;
+        AppSettings.Storage = new InMemoryStorage(json);
+        try { return AppSettings.Load(); }
+        finally { AppSettings.Storage = original; }
+    }
+
+    // The track condition is dry or wet since 2026-12-12: a setting saved
+    // as "damp" (or anything else) loads as "dry". Mirrors the web test.
+    [Theory]
+    [InlineData("\"damp\"", "dry")]
+    [InlineData("\"Damp\"", "dry")]
+    [InlineData("\"monsoon\"", "dry")]
+    [InlineData("null", "dry")]
+    [InlineData("\"wet\"", "wet")]
+    [InlineData("\"WET\"", "wet")]
+    [InlineData("\"dry\"", "dry")]
+    public void Load_MigratesTheCondition(string saved, string loaded)
+    {
+        var s = LoadFrom($$"""{ "Prediction": { "Car": "FJ", "Condition": {{saved}}, "LapWithinStint": 7 } }""");
+        Assert.True(s.LoadedFromStorage);
+        Assert.Equal(loaded, s.Prediction.Condition);
+        Assert.Equal("FJ", s.Prediction.Car);
+        Assert.Equal(7, s.Prediction.LapWithinStint);
+    }
+
+    [Fact]
+    public void Load_DropsTargetsRememberedUnderDamp()
+    {
+        var s = LoadFrom("""
+            {
+              "Prediction": { "Condition": "damp" },
+              "TargetMemory": {
+                "FJ|DRY|damp": { "fl": { "TargetHotTemp": 70.0, "TargetHotPressure": 1.6 } },
+                "FJ|DRY|dry": { "fl": { "TargetHotTemp": 75.0, "TargetHotPressure": 1.7 } },
+                "FJ|DRY|wet": { "fl": { "TargetHotTemp": 60.0, "TargetHotPressure": 1.5 } },
+                "Inferno 86||damp": { "rr": { "TargetHotTemp": 90.0, "TargetHotPressure": 2.0 } }
+              }
+            }
+            """);
+        Assert.Equal(new[] { "FJ|DRY|dry", "FJ|DRY|wet" }, s.TargetMemory.Keys.Order());
+        Assert.Equal(1.7, s.TargetMemory["FJ|DRY|dry"]["fl"].TargetHotPressure);
+    }
+
+    [Fact]
+    public void Load_ANullPredictionOrMemory_IsTheDefault()
+    {
+        var s = LoadFrom("""{ "Prediction": null, "TargetMemory": null }""");
+        Assert.Equal("dry", s.Prediction.Condition);
+        Assert.Empty(s.TargetMemory);
+    }
+
     [Fact]
     public void CornerSettings_Defaults_AreSensible()
     {
@@ -61,7 +121,7 @@ public class AppSettingsTests
             {
                 Track = "tsukuba_2000",
                 Car = "KK-SII",
-                Condition = "damp",
+                Condition = "wet",
                 LapWithinStint = 7,
                 AmbientTempC = 18.5,
                 TrackTempC = 22.0,
@@ -74,7 +134,7 @@ public class AppSettingsTests
         Assert.Equal(AppMode.CircuitPrediction, deserialized.Mode);
         Assert.Equal("tsukuba_2000", deserialized.Prediction.Track);
         Assert.Equal("KK-SII", deserialized.Prediction.Car);
-        Assert.Equal("damp", deserialized.Prediction.Condition);
+        Assert.Equal("wet", deserialized.Prediction.Condition);
         Assert.Equal(7, deserialized.Prediction.LapWithinStint);
         Assert.Equal(18.5, deserialized.Prediction.AmbientTempC);
         Assert.Equal(22.0, deserialized.Prediction.TrackTempC);

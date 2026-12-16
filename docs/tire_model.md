@@ -24,10 +24,11 @@ model. The constraints we adopted:
   142 ok sessions (34%) and strings are messy. Including it as a model
   dimension makes K + compound mutually unidentifiable in the
   current data. Deferred until coverage improves.
-- **Rain awareness via the weather data, not the run-notes.** v0.3 adds
-  `condition ∈ {dry, damp, wet}` as a model dimension, classified from
-  Open-Meteo's `precipitation` field (mm/hr). 75% of sessions have weather
-  coverage vs only ~25% with notes-derived condition. See §2.9.
+- **Rain awareness via the weather data, not the run-notes.** v0.3 added
+  `condition` as a model dimension, classified from Open-Meteo's weather
+  (75% of sessions have weather coverage vs only ~25% with notes-derived
+  condition). Since 2026-12-12 it has two values, `dry` and `wet`, from a
+  surface water balance. See §2.9 and docs/track_moisture.md.
 
 ## 2.0 The schema-v5 model in one page (2026-10-09)
 
@@ -239,7 +240,7 @@ scored on 5 session folds and leave-one-track-out:
   the solar term: it is what says whether the sun reaches the asphalt. On
   its own (the flat proxy) it is worth 0.7 % on an unseen circuit; paired
   with the sun height, 1.3 %. The cloud cover also feeds the surface
-  wetness model that classifies sessions dry / damp / wet (``wetness.py``),
+  wetness model that classifies sessions dry / wet (``wetness.py``),
   which is a separate and larger use.
 - **A cooling exponent of 1.38 is the one cooling change that helps on
   both known and unseen circuits**, by under 1 %, and it is the most
@@ -1295,8 +1296,8 @@ the pooled car's shares). A raw car has a row only where it has its own heat
 at the cell; its lap time, curve and out-lap come with it. The lookups
 (`predict._entry_row`, the web and C# ports alike) walk the condition chain
 and at each step read the raw car's own row before the pooled car's, so the
-condition comes first: a KK-F damp session with no KK-F damp entry reads the
-FJ damp entry, not the KK-F dry one. Each table walks the chain alone, so an
+condition comes first: a KK-F wet session with no KK-F wet entry reads the
+FJ wet entry, not the KK-F dry one. Each table walks the chain alone, so an
 out-lap can come from another step than the heat. The `track_car_pooled`
 step reads the raw car's rows at the track first; the track and global
 fallbacks average the pooled rows only. K, tau, kappa, the shares, the
@@ -1662,9 +1663,9 @@ Fitted tables:
     them, rising lap times, `method: "sim"`, read linearly as every curve
     is. It carries `support: {lap_time_min_s, lap_time_max_s}`: the lap
     times of the car's logged range of use at the layout, or of its range
-    over its layouts where it has not run this one. A wet or damp row's slow
-    end is the wet laps'.
-  - **Wet and damp:** a wet or damp cell carries a simulated row only where
+    over its layouts where it has not run this one. A wet row's slow end is
+    the wet laps'.
+  - **Wet:** a wet cell carries a simulated row only where
     the model has a logged lap time for that exact condition (rule (c),
     §2.12 "The cutover"). Elsewhere it reads the logged chain.
   - **How they are read** (schema §9 of the cutover; `predict._entry_row`,
@@ -1672,7 +1673,7 @@ Fitted tables:
     - A simulated row answers only its own exact condition, chosen by its
       `source`, never by its place in the table. The order at the exact
       step is raw sim, raw logged, pooled sim, pooled logged.
-    - A condition fallback (wet → damp → dry) reads logged rows only, the
+    - A condition fallback (wet → dry) reads logged rows only, the
       raw car's before the pooled car's.
     - The averaged steps (`track_car_pooled`, `track_pooled`, `global`)
       average logged rows only, and a step with none is skipped. So a car
@@ -1688,7 +1689,7 @@ Fitted tables:
     Both are display only: the calculators show the GSI line and a short
     flag. No number depends on them.
 - `entry_coverage` — one row per cell the calculators offer (every track
-  with a row × every car the picker lists × dry, damp, wet), with
+  with a row × every car the picker lists × dry, wet), with
   `layout_id`. For each of `heat`, `lap_time`, `outlap` and `curve` it gives
   the kind of row the lookup answers with: `sim`, `logged`, `averaged` (a
   track or global mean) or `none`. It also carries `sim_only`, and a
@@ -1832,7 +1833,8 @@ down-weighting by best-fit χ²/lap so a session matching no known tire is
 still assigned (flagged ``poor_fit``) but cannot drag a cluster toward
 itself. Weather-driven tire choices use
 declarative ``condition_seeds`` in the sidecar (KK-SII: all-dry session ⇒
-DRY tires, all-wet ⇒ WET; damp/mixed left to the classifier — the EM
+DRY tires, all-wet ⇒ WET; a session whose laps mix conditions is left to
+the classifier — the EM
 independently recovers the known 2026-04-04 rain day as WET at ≥0.998).
 A seed belongs to the tyres a car runs, so the sidecar lists it per raw
 car and it is matched on the car the session names (``raw_car``), not on
@@ -1869,7 +1871,10 @@ rear bias collapsing from ≈−5 °C to −0.7/−1.5 °C.
 
 v0.3 added a `condition` dimension derived from weather data, not run-notes.
 Since 2026-10 the category is the **expected wetness of the track surface**,
-not the rain rate of one hour (`tire_model/wetness.py`):
+not the rain rate of one hour (`tire_model/wetness.py`), and since
+2026-12-12 it has **two values, `dry` and `wet`** (the owner's decision; the
+evidence, the constants' sources and what is still open are in
+docs/track_moisture.md):
 
 - Open-Meteo's hourly `precipitation` is the sum of the *preceding* hour, so
   the old "precipitation of the hour containing the session start" rule
@@ -1879,32 +1884,53 @@ not the rain rate of one hour (`tire_model/wetness.py`):
   said damp). It also called a trace of grid-cell drizzle "damp" regardless
   of whether the asphalt could possibly be wet.
 - Instead we integrate a surface water balance over the hourly series:
-  `d(t+1h) = clamp(d(t) + P − E, 0, 1 mm)`, with `E` a bulk evaporation rate
-  from the vapour-pressure deficit between the sun-warmed surface
-  (`T_air + 10·(1 − cloud/100)`, the same proxy as T_road) and the air, times
-  a Penman-style wind factor. The clamp says a track holds about a
-  millimetre before the rest runs off, and that a dry track has forgotten
-  earlier rain. 0.6 mm evaporates in ~20 min at 38 °C / 36 % RH and takes
-  hours at 10 °C under cloud.
-- A session's class comes from the maximum film depth over the hours that
-  overlap the run: `dry` < 0.05 mm ≤ `damp` < 0.5 mm ≤ `wet`; `unknown`
-  when the weather series does not cover the session (excluded from
-  training). The per-session depths are kept on the laps frame as
-  `track_wetness_start_mm` / `track_wetness_run_max_mm` for a future
-  continuous rain-cooling factor.
-- The evaporation coefficient (0.2 mm/h per kPa) and storage depth are
-  physical priors. Against the dry model's per-session residuals the water
-  balance separates sessions in the physically expected direction
-  (film present → over-predicted by ≈ +1 °C, dry → ≈ −1 °C) and explains
-  about twice the session-level variance of the old labels, which is still
-  little: most session-level error is compound and track structure, not
-  rain. Weather explains little either way; the point of the change is to
-  stop putting dry sessions in the rain buckets.
+  `d(t+1h) = clamp(d(t) + P − E, 0, 1 mm)`, with
+  `E = 0.109 mm/h/kPa · VPD · (1 + 0.54 · u₂)`: Penman's (1948) open-water
+  wind function, the archive's 10 m wind brought to 2 m by FAO-56 eq. 47
+  (× 0.748), and the deficit between saturation at the surface and the air's
+  vapour pressure, the surface at `T_air + 10·(1 − cloud/100)` (the same
+  proxy as T_road) while the sun is above the horizon at the middle of the
+  hour and at `T_air` otherwise. None of the constants is fitted. The clamp
+  says a track's texture holds about a millimetre before the rest runs off,
+  and that a dry track has forgotten earlier rain.
+- The balance starts from a dry track at the first hour of the record and
+  again after any hole in it (a row more than an hour after the one before).
+  The archive cache holds every track day and the two JST days before it
+  (`tire_etl/weather.py`, UTC days D − 3 … D), so every session has 48 hours
+  or more of unbroken record before it (`wetness.LEAD_IN_HOURS`);
+  `_attach_weather` logs any session with less, which is still labelled from
+  a dry start. Until 2026-12-12 the film was carried across holes of weeks,
+  and some archive blocks began at 09:00 JST of the track day itself.
+- A session is **wet when the maximum film over the hours that overlap the
+  run is at least 0.98 mm** (`wetness.WET_FILM_MM`: the texture full,
+  which it is while rain falls and in the hours just after), **else dry**;
+  `unknown` when the weather series does not cover the session (excluded
+  from training). The per-session depths are kept on the laps frame as
+  `track_wetness_start_mm` / `track_wetness_run_max_mm`.
+- Why two states: by the cars' own telemetry a session runs at dry grip or
+  at wet grip; below about 0.9 mm the film predicts neither grip nor tyre
+  temperature, and the damp class (from 0.05 mm, wet from 0.5 mm, with an
+  evaporation coefficient of 0.2 mm/h per kPa that was a prior) held
+  sessions of both kinds and carried the model's excess error. Do not bring
+  back a third state or a film-depth covariate without new evidence. The
+  run notes' "damp" is the driver's word, not a model condition: no rule on
+  pace or on notes relabels a session (the owner's word goes in
+  `condition_overrides.yaml`, below).
+- On the committed archive the fit's 168 sessions are labelled dry 143 /
+  wet 25 (dry 126 / damp 14 / wet 28 before); on the fixed-fold harness the
+  pressure holdout is 35.91 mbar against 36.09 for the old labels
+  (−0.18 ± 0.75 by session).
+  Through the built code the labels are the same, and the standing holdout
+  is 35.9 mbar against 36.2 before (−0.09 ± 0.58 by session on the 129
+  sessions both runs hold out; docs/track_moisture.md §8).
 
-The condition's definition for the *user* is unchanged: at prediction time
-they say how wet the track is.
+The condition's definition for the *user*: wet means raining, or the rain
+stopped within about the last two or three daylight hours (spray, standing
+water); otherwise dry, even if the surface still looks dark. A calculator
+setting of "damp" saved before 2026-12-12 loads as dry.
 
-**The owner's word over the archive (#395, 2026-11-26).** The archive is a
+**The owner's word over the archive (#395, 2026-11-26; the three-state label
+of the time).** The archive is a
 reanalysis grid, and at the damp boundary its label is no better than a guess.
 The water balance called the KK-F-V2's dry Fuji afternoon of 2026-11-25 damp
 (a0434–a0441: 0.2–0.5 mm/h at 12–15 JST, a film of 0.07–0.24 mm), on the
@@ -1939,8 +1965,9 @@ folds and their scoring, every caller passing
 `wetness.load_condition_overrides` of its root) and the lap simulation's
 `geometry.session_conditions` (its lap index is keyed on the file's bytes, and
 the fold cache lists it in `pressure_gate._FIT_SIDECARS`). The film depths
-stay as computed. Its one entry, Fuji 2026-11-25 dry, relabels exactly the
-five sessions (damp → dry) and nothing else; none of them is in the dataset
+stay as computed. Its one entry, Fuji 2026-11-25 dry, relabelled exactly the
+five sessions (damp → dry) and nothing else (under the two-state label of
+2026-12-12 their film is 0.74–0.88 mm and they are dry without it); none of them is in the dataset
 before the 2026-11-25 refresh, so the standing holdout on the committed data
 is unchanged by construction.
 
@@ -1957,10 +1984,12 @@ bucket is fitted on its own only when it has ≥ 3 sessions and ≥ 30 laps
 predictors' fallback chain resolves it to dry:
 
 ```
-wet  → damp → dry      (physically closest neighbors)
-damp → dry
+wet  → dry
 dry  → dry
 ```
+
+(`wet → damp → dry` and `damp → dry` until 2026-12-12; a `tire_model.json`
+made before then carries damp rows, which no chain reads.)
 
 **History of this choice (2026-10).** With the old start-hour rain labels
 the rain buckets were a mix of dry and wet days, an independent rain fit
@@ -1984,8 +2013,8 @@ clips are gone; the τ bound inside the fit replaces them.
 | wet | 14 / 8 | 212 | saturated film; Tsukuba 2025-10-25, 2025-12-14, 2026-04-04, 2026-09-26, Fuji 2026-02-25, Sodegaura 2026-02-07 |
 | unknown | — | excluded | no weather coverage |
 
-**Known limitation**: damp is thin (7 sessions) and the Inferno's wet
-buckets are small (6 sessions); where a bucket falls back to dry the
+**Known limitation** (2026-10): damp was thin (7 sessions) and the Inferno's
+wet buckets are small (6 sessions); where a bucket falls back to dry the
 prediction over-reads the hot temperature in the rain by a few degrees,
 which skews the cold-pressure recommendation slightly low.
 
@@ -2702,6 +2731,10 @@ gate:
 | B2 line between the edges | every bin | 2,253 of 2,253 bins; smallest margin +0.05 m at s 2,913 m | pass |
 | *restated:* B2 line within the edges plus the paint or kerb | every bin | 0 bins beyond the paint; smallest margin to the paint's or kerb's outer side +0.60 m (+0.59 with the line 0.25 m) | pass |
 | cross-slope against the B2 bank (GSI 5 m) | reported | rms 0.75 points; GSI = 1.015 × survey + 0.06; r 0.973 | reported |
+
+The rows read against the B2 track (the relief, the 2,253 bins of its
+line and the cross-slope against its bank) were measured on the Fuji track
+built from 216 laps, which the one built from 248 laps replaces.
 
 What the numbers say:
 
@@ -5877,6 +5910,13 @@ use on the dry track. `wet.py` keeps the readings and
 by it; nothing in the kernel changed, and gates C2 and C3 are unchanged
 byte for byte), for when there are more wet days.
 
+*Rerun on the two-state labels (2026-12-12; `docs/track_moisture.md`
+§8).* The lap index now has 46 wet sessions where it had 50 wet and 18
+damp. The null reaches 15 of 52 same-day cells and 7 of 8 other-day
+cells; the braking term is nearer on 9 of 13 car-days (10 needed) and
+the wet line on 5 of 8 (7 needed). Neither meets the entry rule, and
+the wet stays as above.
+
 *The pace table's wet entry is the dry table, with the wet laps in its
 support.* Read as built, the table flagged every one of the wet laps as
 outside its support (their use of the dry limit is 0.48 to 0.77, under
@@ -7335,7 +7375,7 @@ direct solve.
 - **What a cell is served** (`lapsim/served.py`, the shipping rules):
   - **dry:** the table read log-log at the fed use's lap time, with the
     knots as its curve (`method: "sim"`, `support`);
-  - **wet and damp:** served only where the model has a logged typical lap
+  - **wet:** served only where the model has a logged typical lap
     time for exactly that condition. The dry table is read there (#208's
     ruling), and the lap-time row stays the logged one. Elsewhere the cell
     keeps its logged answer (the lead, 2026-11-27: a dry pace must not
@@ -7373,7 +7413,8 @@ direct solve.
     and each step from them to the shipping ones in the same run, as side
     arms kept out of the common rows: the simulated out-lap, the raw-car
     rows, the rounding.
-  - `SIM_CONDITIONS` is dry, damp and wet, on the re-evaluation below.
+  - `SIM_CONDITIONS` was dry, damp and wet, on the re-evaluation below;
+    dry and wet since damp was removed (2026-12-12, §2.9).
 - **Two commits** (the lead's ruling (B)):
   - The Python commit carries the code, the export and the tests, with
     `tire_model.json` untouched. predict.py reads today's artifact as
@@ -7564,7 +7605,7 @@ removes.
 
 - **Bucket selection, stratified by condition.** Buckets are
   (track, car, condition). Dry buckets need ≥ 10 sessions to be eligible;
-  damp and wet buckets are far smaller and need ≥ 3, otherwise no rain
+  wet buckets are far smaller and need ≥ 3, otherwise no rain
   session would ever be held out and the rain numbers would be whatever
   happened to fall into the dry slices (before 2026-10 that was 3 damp
   sessions out of 30 held out). Sessions with unknown condition (no weather)
@@ -7573,7 +7614,7 @@ removes.
   sorted and `--n-folds` disjoint slices of `--n-per-bucket` are swept
   through them, so k-fold CV evaluates every session once until a bucket
   runs out. Deterministic, reproducible. The per-fold line prints how many
-  dry / damp / wet sessions are held out.
+  dry / wet sessions are held out (dry / damp / wet before 2026-12-12).
 - **Lap filtering.** The first full lap of each stint
   (`lap_within_stint == 0`) is not scored, so numbers stay comparable with
   the v0 reports; the stint's first finite TPMS reading is the initial
@@ -7934,7 +7975,7 @@ just tire-predict --track tsukuba_2000 --car KK-SII --lap 5 --ambient 18 --hot-a
 
 # Predict per-corner cold pressures, with rain condition
 just tire-predict --track tsukuba_2000 --car KK-SII --lap 5 --ambient 15 \
-                  --condition damp --hot-all 1.5
+                  --condition wet --hot-all 1.5
 
 # Predict with a target lap time (scales each corner's heat input along the
 # simulated-lap curve and sets time-on-track t = N × target)

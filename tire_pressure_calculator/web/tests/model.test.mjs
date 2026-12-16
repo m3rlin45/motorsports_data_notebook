@@ -117,7 +117,7 @@ function syntheticV5Model({ withPerCorner = true } = {}) {
       w_road: 0.2, w_road_fitted: false,
       t_road_proxy: { formula: 'x', delta_sun_max_c: 10.0, sun_factor_default: 1.0 },
     },
-    conditions: { values: ['dry', 'damp', 'wet'], default: 'dry' },
+    conditions: { values: ['dry', 'wet'], default: 'dry' },
     corners,
     min_samples_per_bucket: 5,
     priors_when_no_fit: { tau_sec_seconds: 240.0, K_kelvin_per_g2: 60.0 },
@@ -231,18 +231,33 @@ test('available tracks and cars are sorted and non-empty', () => {
 
 test('condition fallback chain mirrors predict.py', () => {
   assert.deepEqual(conditionChain('dry'), ['dry']);
-  assert.deepEqual(conditionChain('damp'), ['damp', 'dry']);
-  assert.deepEqual(conditionChain('wet'), ['wet', 'damp', 'dry']);
+  assert.deepEqual(conditionChain('wet'), ['wet', 'dry']);
   assert.deepEqual(conditionChain('snow'), ['snow', 'dry']);
 });
 
-test('predictCorner rejects unknown conditions', () => {
+test('predictCorner accepts dry or wet only', () => {
   const model = new TireModel(modelDto);
-  assert.throws(() => predictCorner(model, {
-    track: model.availableTracks[0], car: model.availableCars[0],
-    condition: 'snow', lapWithinStint: 5, ambientTempC: 20,
+  const args = {
+    track: 'tsukuba_2000', car: 'KK-SII', lapWithinStint: 5, ambientTempC: 20,
     corner: 'fl', targetHotPressureBar: 1.8,
-  }), /dry\/damp\/wet/);
+  };
+  // 'damp' is the third state of models before 2026-12-12
+  for (const condition of ['snow', 'damp', 'Damp']) {
+    assert.throws(() => predictCorner(model, { ...args, condition }),
+      { name: 'RangeError', message: `track_condition must be dry or wet; got '${condition}'` });
+  }
+  for (const condition of ['dry', 'wet', 'DRY', 'Wet']) {
+    assert.ok(Number.isFinite(predictCorner(model, { ...args, condition }).coldPressureBar), condition);
+  }
+});
+
+test('the conditions offered are dry and wet, an older artifact\'s damp left out', () => {
+  assert.deepEqual(new TireModel(modelDto).availableConditions, ['dry', 'wet']);
+  const older = structuredClone(modelDto);
+  older.conditions = { ...older.conditions, values: ['dry', 'damp', 'wet'], default: 'damp' };
+  const model = new TireModel(older);
+  assert.deepEqual(model.availableConditions, ['dry', 'wet']);
+  assert.equal(model.defaultCondition, 'dry');
 });
 
 test('unknown track/car fall back to priors and pooled values', () => {
@@ -369,15 +384,16 @@ test('car aliases resolve raw names to the pooled label', () => {
 
 // A synthetic v5 model whose 'Car' pools two raw cars, RawA and RawB:
 // RawA has its own dry entry at 'synth' (heat, lap time, pace curve,
-// out-lap), RawB has none; the pooled car also has a damp entry.
+// out-lap), RawB has none; the pooled car also has a wet entry (heat and
+// lap time, no out-lap). Same numbers as the C# and Python tests.
 function rawCarModel() {
   const dto = syntheticV5Model();
   dto.car_aliases = { RawA: 'Car', RawB: 'Car' };
   dto.g2_typ_by_track_car_cond.push({
-    track_canonical: 'synth', car: 'Car', condition: 'damp', g2_typ: 0.6, n_laps_used: 10,
+    track_canonical: 'synth', car: 'Car', condition: 'wet', g2_typ: 0.6, n_laps_used: 10,
   });
   dto.lap_time_typ_by_track_car_cond.push({
-    track_canonical: 'synth', car: 'Car', condition: 'damp', lap_time_typ_s: 65.0, n_laps_used: 10,
+    track_canonical: 'synth', car: 'Car', condition: 'wet', lap_time_typ_s: 65.0, n_laps_used: 10,
   });
   dto.g2_typ_by_track_raw_car_cond = [{
     track_canonical: 'synth', car: 'RawA', condition: 'dry', g2_typ: 1.2, n_laps_used: 4,
@@ -415,16 +431,18 @@ test('raw-car entries: a raw car reads its own entry and the pooled constants', 
   assert.equal(own.tauSec, pooled.tauSec);
   // a raw car without its own entry reads the pooled one
   assert.deepEqual(predictCorner(model, { ...args, car: 'RawB' }), pooled);
-  // the condition chain comes first: RawA's damp is the pooled damp entry
-  const damp = predictCorner(model, { ...args, car: 'RawA', condition: 'damp' });
-  const pooledDamp = predictCorner(model, { ...args, car: 'Car', condition: 'damp' });
-  assert.equal(damp.lapTimeTypS, 65.0);
-  assert.equal(damp.lapTimeTypS, pooledDamp.lapTimeTypS);
-  // ... and each table walks the chain alone: no damp out-lap anywhere, so
+  // the condition chain comes first: RawA's wet is the pooled wet entry
+  // (wet's exact step), not its own dry one
+  const wet = predictCorner(model, { ...args, car: 'RawA', condition: 'wet' });
+  const pooledWet = predictCorner(model, { ...args, car: 'Car', condition: 'wet' });
+  assert.equal(wet.lapTimeTypS, 65.0);
+  assert.equal(wet.lapTimeTypS, pooledWet.lapTimeTypS);
+  assert.equal(wet.g2Typ, pooledWet.g2Typ);
+  // ... and each table walks the chain alone: no wet out-lap anywhere, so
   // the dry step reads RawA's own out-lap before the pooled one
-  assert.equal(damp.outlapSource, 'fallback(dry)');
-  assert.equal(damp.outlapTimeS, 80);
-  assert.equal(pooledDamp.outlapTimeS, 90);
+  assert.equal(wet.outlapSource, 'fallback(dry)');
+  assert.equal(wet.outlapTimeS, 80);
+  assert.equal(pooledWet.outlapTimeS, 90);
 });
 
 test('raw-car entries: without the tables a raw car is its pooled car, and track fallbacks read pooled rows', () => {
@@ -608,29 +626,25 @@ test('simulated entries: a sim row answers its exact condition only, whatever it
     assert.equal(predictCorner(model, args).heatProvenance, 'sim', `simFirst=${simFirst}`);
     assert.equal(model.lookupLapTime('synth', 'RawA', 'dry').valueSeconds, SIM_TYP);
   }
-  // with the pooled damp rows gone, RawA's wet and damp fall back to its own
-  // dry rows: the logged ones, as today, not the simulated one beside them
+  // with the pooled wet rows gone, RawA's wet falls back to its own dry
+  // rows: the logged ones, as today, not the simulated one beside them
   const strip = (dto) => {
-    dto.g2_typ_by_track_car_cond = dto.g2_typ_by_track_car_cond.filter((r) => r.condition !== 'damp');
-    dto.lap_time_typ_by_track_car_cond = dto.lap_time_typ_by_track_car_cond.filter((r) => r.condition !== 'damp');
+    dto.g2_typ_by_track_car_cond = dto.g2_typ_by_track_car_cond.filter((r) => r.condition !== 'wet');
+    dto.lap_time_typ_by_track_car_cond = dto.lap_time_typ_by_track_car_cond.filter((r) => r.condition !== 'wet');
     return dto;
   };
   const todayDry = new TireModel(strip(rawCarModel()));
   const sim = new TireModel(strip(simModel()));
-  for (const condition of ['wet', 'damp']) {
-    const p = predictCorner(sim, { ...args, condition });
-    assert.deepEqual(p, predictCorner(todayDry, { ...args, condition }), condition);
-    assert.equal(p.g2PaceSource, 'curve');
-    assert.equal(p.usesSimulation, false);
-    assert.equal(sim.lookupG2('synth', 'RawA', condition).source, 'fallback(dry)');
-  }
-  // and with the pooled damp rows, as today: the pooled damp entry
-  for (const condition of ['wet', 'damp']) {
-    assert.deepEqual(predictCorner(new TireModel(simModel()), { ...args, condition }),
-      predictCorner(today, { ...args, condition }), condition);
-  }
+  const p = predictCorner(sim, { ...args, condition: 'wet' });
+  assert.deepEqual(p, predictCorner(todayDry, { ...args, condition: 'wet' }));
+  assert.equal(p.g2PaceSource, 'curve');
+  assert.equal(p.usesSimulation, false);
+  assert.equal(sim.lookupG2('synth', 'RawA', 'wet').source, 'fallback(dry)');
+  // and with the pooled wet rows, as today: the pooled wet entry
+  assert.deepEqual(predictCorner(new TireModel(simModel()), { ...args, condition: 'wet' }),
+    predictCorner(today, { ...args, condition: 'wet' }));
   // a saved pooled car reads the pooled logged rows, as today
-  for (const condition of ['dry', 'damp', 'wet']) {
+  for (const condition of ['dry', 'wet']) {
     assert.deepEqual(predictCorner(new TireModel(simModel()), { ...args, car: 'Car', condition }),
       predictCorner(today, { ...args, car: 'Car', condition }), condition);
   }
@@ -669,7 +683,7 @@ test('simulated entries: logged rows carry no attribution and no flag, averages 
   assert.deepEqual([o.heatProvenance, o.outlapProvenance, o.outlapTimeS, o.usesSimulation, o.paceStatus],
     ['logged', 'sim', 70, true, null]);
   // an averaged fallback reads logged rows only (the lead's ruling of
-  // 2026-11-27): the simulated damp row is not counted ...
+  // 2026-11-27): the simulated wet row is not counted ...
   const before = new TireModel(dto).lookupG2('synth', 'Nobody', 'dry', 'rr');
   assert.equal(before.value, (0.7 + 0.6) / 2);
   dto.g2_typ_by_track_car_cond[1].source = 'sim';

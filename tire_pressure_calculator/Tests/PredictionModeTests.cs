@@ -117,9 +117,7 @@ public class PredictionModeTests
         Assert.True(vm.TireModelAvailable);
         Assert.Contains("tsukuba_2000", vm.AvailableTracks);
         Assert.Contains("FJ", vm.AvailableCars);
-        Assert.Contains(vm.AvailableConditions, o => o.Value == "dry");
-        Assert.Contains(vm.AvailableConditions, o => o.Value == "damp");
-        Assert.Contains(vm.AvailableConditions, o => o.Value == "wet");
+        Assert.Equal(new[] { "dry", "wet" }, vm.AvailableConditions.Select(o => o.Value));
     }
 
     [Fact]
@@ -189,10 +187,10 @@ public class PredictionModeTests
 
         vm.SelectedCondition = "dry";
         var dryHot = vm.FrontLeft.PredictedHotTempC!.Value;
-        vm.SelectedCondition = "damp";
-        var dampHot = vm.FrontLeft.PredictedHotTempC!.Value;
-        // Damp should equilibrate to a different hot temp than dry.
-        Assert.NotEqual(dryHot, dampHot);
+        vm.SelectedCondition = "wet";
+        var wetHot = vm.FrontLeft.PredictedHotTempC!.Value;
+        // Wet should equilibrate to a different hot temp than dry.
+        Assert.NotEqual(dryHot, wetHot);
     }
 
     [Fact]

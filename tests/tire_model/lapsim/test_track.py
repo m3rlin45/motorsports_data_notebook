@@ -337,7 +337,7 @@ class TestWetBasis:
 
     def test_unknown_basis(self, root):
         with pytest.raises(KeyError):
-            trk.build_track_model(root, LAYOUT_ID, basis="damp")
+            trk.build_track_model(root, LAYOUT_ID, basis="snow")
 
 
 class TestInertial:

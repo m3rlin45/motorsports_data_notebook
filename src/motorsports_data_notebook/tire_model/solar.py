@@ -15,6 +15,7 @@ import math
 from datetime import datetime, timezone
 
 import numpy as np
+import pandas as pd
 
 
 def solar_elevation_deg(ts_utc: datetime, lat_deg: float, lon_deg: float) -> float:
@@ -45,6 +46,40 @@ def solar_elevation_deg(ts_utc: datetime, lat_deg: float, lon_deg: float) -> flo
     lat = math.radians(lat_deg)
     cos_zen = math.sin(lat) * math.sin(decl) + math.cos(lat) * math.cos(decl) * math.cos(ha)
     return math.degrees(math.asin(max(-1.0, min(1.0, cos_zen))))
+
+
+def solar_elevation_deg_array(
+    ts_utc: pd.DatetimeIndex, lat_deg: float, lon_deg: float
+) -> np.ndarray:
+    """:func:`solar_elevation_deg` of every time in ``ts_utc`` at once (the
+    same formula on arrays; naive times are taken as UTC)."""
+    t = pd.DatetimeIndex(ts_utc)
+    t = t.tz_convert("UTC") if t.tz is not None else t.tz_localize("UTC")
+    doy = t.dayofyear.to_numpy(dtype=float)
+    hour = (t.hour + t.minute / 60.0 + t.second / 3600.0).to_numpy(dtype=float)
+    g = 2.0 * np.pi / 365.0 * (doy - 1 + (hour - 12.0) / 24.0)
+    eqtime = 229.18 * (
+        0.000075
+        + 0.001868 * np.cos(g)
+        - 0.032077 * np.sin(g)
+        - 0.014615 * np.cos(2 * g)
+        - 0.040849 * np.sin(2 * g)
+    )
+    decl = (
+        0.006918
+        - 0.399912 * np.cos(g)
+        + 0.070257 * np.sin(g)
+        - 0.006758 * np.cos(2 * g)
+        + 0.000907 * np.sin(2 * g)
+        - 0.002697 * np.cos(3 * g)
+        + 0.00148 * np.sin(3 * g)
+    )
+    tst = hour * 60.0 + eqtime + 4.0 * lon_deg
+    ha = np.radians(tst / 4.0 - 180.0)
+    lat = math.radians(lat_deg)
+    cos_zen = np.sin(lat) * np.sin(decl) + np.cos(lat) * np.cos(decl) * np.cos(ha)
+    elevation: np.ndarray = np.degrees(np.arcsin(np.clip(cos_zen, -1.0, 1.0)))
+    return elevation
 
 
 def cloud_transmission(cloud_cover_pct: float | None) -> float:
