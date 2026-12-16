@@ -615,12 +615,12 @@ internal static class SignInSql
     /// <summary>
     /// The team's pending invitations (not accepted, not revoked, unexpired, still holding their
     /// address), oldest first: the address, the role, whether it is scoped, the name of the person
-    /// it names and of the person who invited (none where there is no such person), and when it
-    /// expires.
+    /// it names, who invited (the person's id, and their name: none where there is no such
+    /// person), and when it expires.
     /// </summary>
     internal static readonly Statement<TeamAt, PendingInvitationRow> PendingInvitations = Statement<TeamAt, PendingInvitationRow>.Of(
         """
-        select i.id, i.email, i.role, i.scoped, p.name as person_name, b.name as invited_by_name, i.expires_at
+        select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
         from team.invitation i
         left join team.person p on p.team_id = @team and p.id = i.person_id
         left join team.person b on b.team_id = @team and b.id = i.invited_by
@@ -636,13 +636,61 @@ internal static class SignInSql
         PendingInvitationRow
     >.Of(
         """
-        select i.id, i.email, i.role, i.scoped, p.name as person_name, b.name as invited_by_name, i.expires_at
+        select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
         from team.invitation i
         left join team.person p on p.team_id = @team and p.id = i.person_id
         left join team.person b on b.team_id = @team and b.id = i.invited_by
         where i.team_id = @team and i.invited_by = @Person and i.accepted_at is null and i.revoked_at is null
             and i.expires_at > now() and i.email is not null
         order by i.created_at, i.id
+        """
+    );
+
+    // --- Revoking an invitation (#434, slice 6) ---------------------------------------------------
+
+    /// <summary>
+    /// A pending invitation of the team (not accepted, not revoked, unexpired, still holding its
+    /// address), by its id: its role and who invited, which decide whether the member who acts may
+    /// revoke it (<see cref="SignInDatabase.MayRevoke"/>). Read without a lock, under the members
+    /// step's: neither ever changes, and the update that revokes states again that it is pending.
+    /// </summary>
+    internal static readonly Statement<InvitationOf, InvitationToRevokeRow> InvitationToRevoke = Statement<
+        InvitationOf,
+        InvitationToRevokeRow
+    >.Of(
+        """
+        select role, invited_by from team.invitation
+        where team_id = @team and id = @Invitation and accepted_at is null and revoked_at is null
+            and expires_at > now() and email is not null
+        """
+    );
+
+    /// <summary>
+    /// The invitation revoked: the one update that finds it still pending (as
+    /// <see cref="InvitationToRevoke"/> states it) and not an owner's, so that of a revocation and
+    /// an acceptance one has it (<see cref="CloseInvitation"/> states the same). It keeps the
+    /// address: a revoked invitation that holds it is still counted against the address's day
+    /// (0006). It answers the invitation's id.
+    /// </summary>
+    internal static readonly Statement<InvitationOf, RowId> RevokeInvitation = Statement<InvitationOf, RowId>.Of(
+        """
+        update team.invitation set revoked_at = now()
+        where team_id = @team and id = @Invitation and role <> 'owner' and accepted_at is null and revoked_at is null
+            and expires_at > now() and email is not null
+        returning id
+        """
+    );
+
+    /// <summary>
+    /// The team's audit row for an invitation revoked, naming the member who revoked it by their
+    /// person in the team and the invitation by its id; an invitation has no trigger, so the step
+    /// writes it, in the transaction that revokes. Its detail is the invitation's role, and never
+    /// its address.
+    /// </summary>
+    internal static readonly Statement<RevocationAudit, None> AuditRevocation = Statement<RevocationAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+        values (@team, @Id, @Person, '{Actor.PersonKind}', 'invitation revoked', @Invitation, 'invitation', @Detail)
         """
     );
 
@@ -891,6 +939,7 @@ internal sealed record InvitationsBy(Guid Team, Guid Person);
 
 /// <summary>A pending invitation as the members page shows it.</summary>
 /// <param name="PersonName">The name of the person it names; null where it names none.</param>
+/// <param name="InvitedBy">The person who invited; null where there is none (an owner's invitation, the operator's).</param>
 /// <param name="InvitedByName">The name of the person who invited; null where the id names nobody, or there is none.</param>
 /// <param name="ExpiresAt">When it expires (UTC).</param>
 internal sealed record PendingInvitationRow(
@@ -899,6 +948,14 @@ internal sealed record PendingInvitationRow(
     string Role,
     bool Scoped,
     string? PersonName,
+    Guid? InvitedBy,
     string? InvitedByName,
     DateTime ExpiresAt
 );
+
+/// <summary>A pending invitation's role and who invited: what decides who may revoke it.</summary>
+/// <param name="InvitedBy">The person who invited; null where there is none.</param>
+internal sealed record InvitationToRevokeRow(string Role, Guid? InvitedBy);
+
+/// <summary>A team's audit row for an invitation revoked: who revoked it (their person), the invitation, and its detail.</summary>
+internal sealed record RevocationAudit(Guid Team, Guid Id, Guid Person, Guid Invitation, string Detail);

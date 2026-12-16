@@ -6,7 +6,8 @@
 //
 // The web app links here with a team's id in the fragment: a hint of which team to offer first,
 // and nothing more. It is taken out of the address bar at once. Neither pass is kept anywhere but
-// in this page, for as long as the service takes it (five minutes; no storage).
+// in this page, for as long as the service takes it (five minutes; no storage): the team's pass is
+// what a step on the team is sent with, and the team is read again with it after each step.
 "use strict";
 
 const messages = {
@@ -18,6 +19,7 @@ const messages = {
   pressAgain: "Press the button again to sign in.",
   notShown: "This team's members cannot be shown. Sign in again to go on.",
   unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+  notDone: "That was not done. Sign in again to see the team as it is now and go on.",
 };
 
 // The roles this page opens for; the service holds them too.
@@ -125,26 +127,161 @@ function list(pass, teams) {
   show("teams", true);
 }
 
-// The team's pass for the account's, then the team as that pass shows it.
+// The team's pass for the account's, kept for the steps on the team, then the team as that pass
+// shows it.
 async function read(pass, team) {
   show("teams", false);
   show("reading", true);
   problem(null);
+  let picked;
+  try {
+    picked = await post("/api/sign-in/team", { pass, team: team.id });
+  } catch {
+    picked = null;
+  }
+  if (picked === null || picked.status !== 200) {
+    show("reading", false);
+    return lost(picked !== null && picked.status === 400 ? messages.notShown : messages.unavailable);
+  }
+  keep(picked.body.pass, team);
+  return reread();
+}
+
+// --- Steps on the team: what every step that changes the team shares (S6, S7, S9) ---
+
+// How long the service takes a team's pass, and how near its end a step is no longer sent.
+const passLasts = 5 * 60 * 1000;
+const passMargin = 15 * 1000;
+
+// The team shown and its pass, in this page's memory alone (no storage), for as long as the
+// service takes the pass: the pass, when it was given, and the team as the account's teams named
+// it. Null until a team is read, and again once it is lost.
+let opened = null;
+
+// The question open in an entry, as the function that closes it; null where none is. One at a time.
+let closeQuestion = null;
+
+function keep(pass, team) {
+  opened = { pass, takenAt: Date.now(), team };
+}
+
+// Whether the team's pass is at its end, or past it: no step is sent with it then.
+function timedOut() {
+  return opened === null || Date.now() - opened.takenAt >= passLasts - passMargin;
+}
+
+// A small button of an entry; `second` for the one that leaves things as they are.
+function stepButton(label, pressed, second = false) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  if (second) {
+    button.className = "second";
+  }
+  button.addEventListener("click", pressed);
+  return button;
+}
+
+// Nothing is done on one press: the entry asks once more, in the page and not in a dialog. Into
+// the entry go the words (who, and what will happen; put in as text), a button labelled `doIt`
+// and one that leaves it, which has the focus. Opening a question closes any other. Pressed, the
+// first turns both off and runs `act` (a step, as `change` runs one), after which the team is
+// shown afresh or taken off the page.
+function ask(entry, words, doIt, act) {
+  if (closeQuestion !== null) {
+    closeQuestion();
+  }
+  const question = document.createElement("div");
+  question.className = "question";
+  const text = document.createElement("p");
+  text.textContent = words;
+  const close = () => {
+    question.remove();
+    if (closeQuestion === close) {
+      closeQuestion = null;
+    }
+  };
+  const yes = stepButton(doIt, async () => {
+    yes.disabled = true;
+    no.disabled = true;
+    closeQuestion = null;
+    await act();
+  });
+  const no = stepButton("Leave it", close, true);
+  question.append(text, yes, no);
+  entry.append(question);
+  closeQuestion = close;
+  no.focus();
+}
+
+// A step on the team: `body` sent to `path` with the kept pass, then the team read again with the
+// same pass and shown afresh, `done` said above it. Where the service refuses the step, or the
+// pass is at its end (the step is not sent then), the team is taken off the page and the person
+// asked to sign in again, without saying which: the service does not say why it refuses.
+async function change(path, body, done) {
+  problem(null);
+  note(null);
+  if (timedOut()) {
+    return lost(messages.notDone);
+  }
   let answered;
   try {
-    const picked = await post("/api/sign-in/team", { pass, team: team.id });
-    answered = picked.status === 200 ? await post("/api/members/read", { pass: picked.body.pass }) : picked;
+    answered = await post(path, { ...body, pass: opened.pass });
+  } catch {
+    answered = null;
+  }
+  if (answered !== null && answered.status === 400) {
+    return lost(messages.notDone);
+  }
+  if (answered === null || answered.status !== 200) {
+    problem(messages.unavailable);
+    return reread();
+  }
+  if (await reread()) {
+    note(done);
+  }
+  return undefined;
+}
+
+// The team read with the kept pass: when it is first shown, and again after every step. Whether
+// it is shown.
+async function reread() {
+  show("reading", true);
+  let answered;
+  try {
+    answered = await post("/api/members/read", { pass: opened.pass });
   } catch {
     answered = null;
   }
   show("reading", false);
   if (answered !== null && answered.status === 200) {
-    showTeam(team.name, answered.body);
-    return undefined;
+    closeQuestion = null;
+    showTeam(opened.team.name, answered.body);
+    return true;
   }
-  problem(answered !== null && answered.status === 400 ? messages.notShown : messages.unavailable);
+  lost(answered !== null && answered.status === 400 ? messages.notShown : messages.unavailable);
+  return false;
+}
+
+// The team can no longer be shown: it is taken off the page, its pass forgotten, and the
+// person asked to sign in again.
+function lost(message) {
+  opened = null;
+  closeQuestion = null;
+  show("team", false);
+  note(null);
+  problem(message);
   return keeper.renew();
 }
+
+// What a step did, said above the team as it is shown afresh.
+function note(text) {
+  const element = document.getElementById("done");
+  element.textContent = text ?? "";
+  element.hidden = text === null;
+}
+
+// --- End of what the steps share ---
 
 // A time as the person's own clock writes it, in an element that holds it as the service gave it.
 function time(at) {
@@ -201,7 +338,36 @@ function invitationItem(invitation) {
     item.append(line("Invited by " + invitation.invitedBy));
   }
   item.append(line("Expires ", time(invitation.expiresAt)));
+  if (invitation.mayRevoke === true) {
+    item.append(revokeButton(item, invitation));
+  }
   return item;
+}
+
+// --- Revoking an invitation (S9) ---
+
+// The button that begins a revocation, in the invitation's own entry, where the service said the
+// reader may (it decides; the page only spares a useless button). Its press asks once more.
+function revokeButton(item, invitation) {
+  const role = roles[invitation.role] ?? invitation.role;
+  const person = invitation.person === null ? "" : ", for " + invitation.person;
+  const words =
+    "Revoke the invitation to " + invitation.address + " as " + role + person + "? " +
+    "The link in its email will no longer open anything, and nobody can join this team with it.";
+  const actions = document.createElement("span");
+  actions.className = "actions";
+  actions.append(
+    stepButton("Revoke", () =>
+      ask(item, words, "Revoke the invitation", () =>
+        change(
+          "/api/members/invitation/revoke",
+          { invitation: invitation.invitation },
+          "The invitation to " + invitation.address + " is revoked."
+        )
+      )
+    )
+  );
+  return actions;
 }
 
 // The team as the service answered: an owner's or an admin's page has members; an engineer's has

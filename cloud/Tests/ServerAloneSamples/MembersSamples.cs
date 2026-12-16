@@ -22,7 +22,7 @@ internal sealed class MembersSamples : SampleFile
                 new MemberRow(world.FirstMembership, "First member of alpha", "driver", false, "first@members.example", null, null, null, null),
             }.OrderBy(row => row.Id),
         ];
-        var invited = new PendingInvitationRow(world.Invitation, a.InvitedAddress, "driver", false, "Invited to alpha", "Owner of alpha", world.Later);
+        var invited = new PendingInvitationRow(world.Invitation, a.InvitedAddress, "driver", false, "Invited to alpha", world.OwnerPerson, "Owner of alpha", world.Later);
         return
         [
             Reads(SignInSql.ActingMember, new MemberAt(a.Team, a.Owner), owner),

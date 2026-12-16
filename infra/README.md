@@ -637,7 +637,8 @@ address can be asked for.
 **The members page** (#434 B4, B9; #433, rulings 89 and 93; slice 6). `/members` on the sign-in
 host asks for one key touch (the sign-in ceremony, as `/account`), then for a team among the
 account's teams where its role is owner, admin or engineer (straight on where there is one),
-takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes nothing.
+takes that team's pass from `/api/sign-in/team`, and reads the team with it. The one thing it
+changes is a pending invitation, revoked (below).
 The web app's `/app` offers "Members" to those three roles: it asks the web server for the
 sign-in host's origin and sends the browser to `/members#team=<the team's id>`. The id is a hint
 of which team to offer first and picks nothing; no token, pass or code is in the address.
@@ -645,6 +646,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 | | |
 |---|---|
 | `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member and every pending invitation; an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
+| `POST /api/members/invitation/revoke` | given a team's pass and a pending invitation's id: the members step's locks (below), the invitation read again under them, then one update that finds it pending sets its `revoked_at`, and the team's audit row is written in the same transaction (`invitation revoked`, by the acting member's person, naming the invitation and its role, and not its address). Answers `{"revoked":true}`. Refused alike, nothing written: anyone the read refuses, an invitation of another team, one accepted, revoked, expired or that does not exist, and one the actor may not revoke |
 
 - **A member** is shown by the person's name, the role, whether scoped, the account's address
   (none where the account is gone), a support membership's reason, the end where there is one,
@@ -653,14 +655,15 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   Live members only: not ended, the person not removed. **A pending invitation** is one not
   accepted, not revoked, unexpired and holding its address; it is shown by its address, role,
   whether scoped, the person it names and who invited (by name; none where the id names nobody
-  or there is none), and when it expires. No statement of the page reads a birth date, a country
-  or a guardian's consent.
+  or there is none), when it expires, and whether the reader may revoke it (`mayRevoke`, which the
+  service works out; the page shows the button only there). No statement of the page reads a
+  birth date, a country or a guardian's consent.
 - **Every statement binds its team** (`SignInSql`, "The members page"); none crosses teams. The
   page puts every text in as text.
 - **The read takes no lock but the account's share**, so a role changed while it reads can be
   answered once as it was when the read began.
 - **A members step that changes something takes its locks in one order**
-  (`SignInDatabase.HoldMembersStepAsync`; no route calls it yet): every account the step names,
+  (`SignInDatabase.HoldMembersStepAsync`): every account the step names,
   in the order of their ids, the pass's own shared and the others held (`for no key update`, or
   `for update` where the step changes an address); the pass read again; **the team's lock**, the
   owner's membership `for no key update`, the one row that every team with members has and that
@@ -677,8 +680,23 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   then refused, and its person asks again. Tested with real concurrency: two steps of one team,
   two actors naming each other's accounts, a hand-over waiting on a step while a key's check
   does not, a step by the former owner against a hand-over.
-- Not built: removing a member, changing a role, inviting, revoking an invitation and handing
-  the team over.
+- **Who may revoke an invitation** (rulings 91 and 93): the owner, any; an admin, any but an
+  invitation to be an admin that another made; an engineer, the ones they made; nobody, an
+  owner's invitation (the operator's, by `make-team`). A driver, a viewer and a support
+  membership revoke none.
+- **A step on the page asks twice**: the button stands in the entry, and its press asks once
+  more there (for a revocation, naming the address, the role and the person), with a button that
+  does it and one that leaves it, which has the focus; one question at a time, no browser dialog.
+  The page keeps the team's pass in memory for its five minutes. Done, the team is read again with
+  it and shown afresh; a step refused, or not sent because the pass is at its end, takes the team
+  off the page with the one message and the way to sign in again, since the service does not say
+  which.
+- **A revoked invitation keeps its address**, which still counts against the address's day
+  (`0006`). Nothing clears it yet: that is owed to slice 7's sweep.
+- **A revocation against an acceptance** of one invitation: the invitation's row decides, and
+  whichever commits second finds it no longer pending, is refused and leaves nothing (an
+  acceptance refused so has spent only its ceremony). Tested with real concurrency in both orders.
+- Not built: removing a member, changing a role, inviting and handing the team over.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,

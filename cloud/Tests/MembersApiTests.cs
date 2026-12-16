@@ -271,7 +271,7 @@ public sealed class MembersApiTests(TestCluster cluster)
             invitations,
             invitation =>
                 Assert.Equal(
-                    ["invitation", "address", "role", "scoped", "person", "invitedBy", "expiresAt"],
+                    ["invitation", "address", "role", "scoped", "person", "invitedBy", "expiresAt", "mayRevoke"],
                     invitation.EnumerateObject().Select(each => each.Name)
                 )
         );

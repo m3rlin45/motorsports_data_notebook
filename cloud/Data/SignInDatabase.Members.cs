@@ -38,11 +38,13 @@ public sealed partial class SignInDatabase
                         var members = await transaction.ReadAsync(SignInSql.MembersOfTeam, new TeamAt(team));
                         var invited = await transaction.ReadAsync(SignInSql.PendingInvitations, new TeamAt(team));
                         return new SignInStep<MembersPage>.Done(
-                            new MembersPage.Whole(actor.Role, [.. members.Select(MemberOf)], [.. invited.Select(InvitationOf)])
+                            new MembersPage.Whole(actor.Role, [.. members.Select(MemberOf)], [.. invited.Select(row => InvitationOf(row, actor))])
                         );
                     case "engineer":
                         var own = await transaction.ReadAsync(SignInSql.PendingInvitationsBy, new InvitationsBy(team, actor.PersonId));
-                        return new SignInStep<MembersPage>.Done(new MembersPage.OwnInvitations(actor.Role, [.. own.Select(InvitationOf)]));
+                        return new SignInStep<MembersPage>.Done(
+                            new MembersPage.OwnInvitations(actor.Role, [.. own.Select(row => InvitationOf(row, actor))])
+                        );
                     default:
                         return Refuse<MembersPage>($"the account is {actor.Role} in the pass's team, for whom the members page does not open");
                 }
@@ -122,8 +124,17 @@ public sealed partial class SignInDatabase
     private static Member MemberOf(MemberRow row) =>
         new(row.Id, row.Name, row.Role, row.Scoped, row.Email, row.SupportReason, Utc(row.EndsAt), Utc(row.LastSeenAt), Utc(row.RecoveredAt));
 
-    private static PendingInvitation InvitationOf(PendingInvitationRow row) =>
-        new(row.Id, row.Email, row.Role, row.Scoped, row.PersonName, row.InvitedByName, Utc(row.ExpiresAt));
+    private static PendingInvitation InvitationOf(PendingInvitationRow row, ActingMemberRow reader) =>
+        new(
+            row.Id,
+            row.Email,
+            row.Role,
+            row.Scoped,
+            row.PersonName,
+            row.InvitedByName,
+            Utc(row.ExpiresAt),
+            MayRevoke(reader.Role, reader.PersonId, row.Role, row.InvitedBy)
+        );
 
     private static DateTimeOffset Utc(DateTime at) => new(DateTime.SpecifyKind(at, DateTimeKind.Utc));
 
@@ -170,6 +181,7 @@ public sealed record Member(
 /// <summary>A pending invitation as the members page shows it.</summary>
 /// <param name="Person">The name of the person it names; null where it names none.</param>
 /// <param name="InvitedBy">The name of the person who invited; null where the id names nobody, or there is none.</param>
+/// <param name="MayRevoke">Whether the member who reads may revoke it (<see cref="SignInDatabase.MayRevoke"/>).</param>
 public sealed record PendingInvitation(
     Guid Invitation,
     string Address,
@@ -177,5 +189,6 @@ public sealed record PendingInvitation(
     bool Scoped,
     string? Person,
     string? InvitedBy,
-    DateTimeOffset ExpiresAt
+    DateTimeOffset ExpiresAt,
+    bool MayRevoke
 );
