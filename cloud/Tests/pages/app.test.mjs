@@ -1,0 +1,577 @@
+// The web app's pages (cloud/web: session.js with app.js or signed-in.js) outside a browser, as
+// the tabs of one browser: each page's scripts run in a context of their own, against the elements
+// its HTML file has, with one localStorage and one cookie jar that every tab shares, a
+// sessionStorage of the tab's own, and a stand-in for the web server that answers as WebApi does.
+// A change to localStorage is told to every other tab that is awake, as a "storage" event; a tab
+// that is asleep (frozen, in the back-forward cache) is told nothing. Everything a page awaits is
+// answered on the event loop that settle() turns, never on node's thread pool, so that no step
+// depends on the machine's speed. Run by `just cloud-pages-test` and by build-cloud.yml.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import vm from "node:vm";
+
+const read = (name) => readFileSync(new URL(`../../web/${name}`, import.meta.url), "utf8");
+
+// The page's crypto: node's random values, and a SHA-256 that answers at once, in a resolved
+// promise. Node's own crypto.subtle.digest runs on its thread pool, which settle() does not wait
+// for, so a slow or busy machine would leave "Sign in" unfinished when the test goes on.
+const crypto = {
+  getRandomValues: (array) => globalThis.crypto.getRandomValues(array),
+  subtle: {
+    digest(algorithm, data) {
+      if (algorithm !== "SHA-256") {
+        return Promise.reject(new Error(`the page's stand-in digests SHA-256 alone, not ${algorithm}`));
+      }
+      const digest = createHash("sha256").update(ArrayBuffer.isView(data) ? data : new Uint8Array(data)).digest();
+      return Promise.resolve(digest.buffer.slice(digest.byteOffset, digest.byteOffset + digest.byteLength));
+    },
+  },
+};
+
+const signInHost = "https://auth.staging.inferno.racing";
+
+// A node of a page's HTML file: text is only ever text.
+function node(tag, attributes = "") {
+  const listeners = {};
+  return {
+    tag,
+    hidden: /\shidden\b/.test(attributes),
+    disabled: false,
+    textContent: "",
+    addEventListener(type, listener) {
+      (listeners[type] ??= []).push(listener);
+    },
+    fire(type, event = {}) {
+      for (const listener of listeners[type] ?? []) {
+        listener(event);
+      }
+    },
+  };
+}
+
+// The elements a page's HTML has, by id: an element the script asks for that the page lacks fails.
+function elements(html) {
+  const found = new Map();
+  for (const [, tag, attributes] of html.matchAll(/<([a-z0-9]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
+    found.set(/\bid="([^"]+)"/.exec(attributes)[1], node(tag, attributes));
+  }
+  return found;
+}
+
+// Letters a mark, a token or a code may hold, padded to the 43 characters of 32 bytes in base64url.
+const padded = (text) => text.padEnd(43, "x");
+
+// The web server, as WebApi answers the pages, over the browser's one cookie: a sign-in for each
+// token, with its mark, its team and whether it is live. A request whose cookie and mark do not
+// answer to each other is refused (401) and the cookie kept; one whose session has ended is
+// refused and the cookie cleared. The codes are the sign-in host's, each for a team and a
+// challenge.
+class Server {
+  sessions = new Map();
+  codes = new Map();
+  made = 0;
+
+  code(team, challenge) {
+    const code = padded(`code${++this.made}`);
+    this.codes.set(code, { team, challenge });
+    return code;
+  }
+
+  // The live session the stored mark is the mark of, by team; null when there is none.
+  teamOf(mark) {
+    const session = [...this.sessions.values()].find((each) => each.mark === mark);
+    return session?.live ? session.team : null;
+  }
+
+  answer(browser, path, body, mark) {
+    if (path === "/api/sign-in-host") {
+      return [200, { signInHost }];
+    }
+    if (path === "/api/session/create") {
+      const given = this.codes.get(body.code);
+      this.codes.delete(body.code);
+      if (given === undefined || createHash("sha256").update(body.verifier).digest("base64url") !== given.challenge) {
+        return [400];
+      }
+      const made = ++this.made;
+      const session = { token: padded(`token${made}`), mark: padded(`mark${made}`), team: given.team, live: true };
+      this.sessions.set(session.token, session);
+      browser.cookie = session.token;
+      return [200, { mark: session.mark }];
+    }
+    const session = this.sessions.get(browser.cookie);
+    if (session === undefined || mark !== session.mark) {
+      return [401];
+    }
+    if (!session.live) {
+      browser.cookie = null;
+      return [401];
+    }
+    if (path === "/api/session/read") {
+      return [200, { team: { id: "t", name: session.team }, person: { id: "p", name: "Ada Owner" }, role: "owner" }];
+    }
+    session.live = false;
+    browser.cookie = null;
+    return [200, {}];
+  }
+}
+
+// A browser's storage for one origin. Every change is told to the browser, from the page that made it.
+class Storage {
+  items = new Map();
+
+  constructor(changed = () => {}) {
+    this.changed = changed;
+  }
+
+  get length() {
+    return this.items.size;
+  }
+
+  getItem(key) {
+    return this.items.has(key) ? this.items.get(key) : null;
+  }
+
+  setItem(key, value) {
+    const old = this.getItem(key);
+    this.items.set(key, String(value));
+    this.changed(key, old, String(value));
+  }
+
+  removeItem(key) {
+    const old = this.getItem(key);
+    if (this.items.delete(key)) {
+      this.changed(key, old, null);
+    }
+  }
+
+  clear() {
+    this.items.clear();
+    this.changed(null, null, null);
+  }
+}
+
+// What a page's own localStorage is: the browser's one, whose changes are told to the other tabs.
+function localFor(browser, page) {
+  const shared = browser.local;
+  return {
+    get length() {
+      return shared.items.size;
+    },
+    getItem: (key) => shared.getItem(key),
+    setItem(key, value) {
+      shared.changed = (...change) => browser.changed(page, ...change);
+      shared.setItem(key, value);
+    },
+    removeItem(key) {
+      shared.changed = (...change) => browser.changed(page, ...change);
+      shared.removeItem(key);
+    },
+    clear() {
+      shared.changed = (...change) => browser.changed(page, ...change);
+      shared.clear();
+    },
+  };
+}
+
+class Browser {
+  server = new Server();
+  local = new Storage();
+  cookie = null;
+  tabs = [];
+
+  tab() {
+    const tab = new Tab(this);
+    this.tabs.push(tab);
+    return tab;
+  }
+
+  get mark() {
+    return this.local.getItem("inferno.session.mark");
+  }
+
+  // A change to localStorage, told to the page each other tab shows if that tab is awake.
+  changed(from, key, oldValue, newValue) {
+    for (const tab of this.tabs) {
+      const page = tab.page;
+      if (page === null || page === from || !tab.awake) {
+        continue;
+      }
+      setImmediate(() => {
+        if (tab.page === page && tab.awake) {
+          page.fireWindow("storage", { key, oldValue, newValue });
+        }
+      });
+    }
+  }
+}
+
+class Tab {
+  page = null;
+  pages = [];
+  awake = true;
+  session = new Storage();
+  atSignInHost = null;
+  holdNext = false;
+  held = [];
+
+  constructor(browser) {
+    this.browser = browser;
+  }
+
+  // The tab goes to one of the web app's pages.
+  go(name, hash = "") {
+    this.page = load(this, name, hash);
+    this.pages.push(this.page);
+    return this.page;
+  }
+
+  // The tab goes to the sign-in host, with the challenge and the state in the fragment.
+  leave(address) {
+    const url = new URL(address);
+    assert.equal(url.origin, signInHost);
+    const given = new URLSearchParams(url.hash.slice(1));
+    this.atSignInHost = { challenge: given.get("challenge"), state: given.get("state") };
+    this.page = null;
+  }
+
+  // At the sign-in host: the passkey and the team, and back to /signed-in with the code.
+  signInAs(team) {
+    const { challenge, state } = this.atSignInHost;
+    this.atSignInHost = null;
+    const code = this.browser.server.code(team, challenge);
+    return this.go("signed-in", `#code=${code}&state=${state}`);
+  }
+
+  sleep() {
+    this.awake = false;
+  }
+
+  // Awake again: shown again ("visibilitychange"), back from the back-forward cache ("pageshow"),
+  // or with nothing said to the page ("unannounced").
+  wake(how) {
+    this.awake = true;
+    if (how === "visibilitychange") {
+      this.page.document.visibilityState = "visible";
+      this.page.fireDocument("visibilitychange", {});
+    } else if (how === "pageshow") {
+      this.page.fireWindow("pageshow", { persisted: true });
+    }
+  }
+
+  // Answers the requests whose answers were held, in the order they were sent.
+  release() {
+    for (const answer of this.held.splice(0)) {
+      answer();
+    }
+  }
+
+  // The team the tab's page shows; null where it shows none.
+  get shows() {
+    const page = this.page;
+    return page !== null && page.shown("signed-in") ? page.text("team") : null;
+  }
+}
+
+// A page of the web app loaded in a tab: session.js, then the page's own script.
+function load(tab, name, hash) {
+  const browser = tab.browser;
+  const found = elements(read(`${name}.html`));
+  const windowListeners = {};
+  const documentListeners = {};
+  const page = {
+    name,
+    found,
+    loadedWith: browser.mark,
+    sent: [],
+    reloads: 0,
+    document: null,
+    shown: (id) => !found.get(id).hidden,
+    text: (id) => found.get(id).textContent,
+    click: (id) => found.get(id).fire("click"),
+    fireWindow(type, event) {
+      for (const listener of windowListeners[type] ?? []) {
+        listener(event);
+      }
+    },
+    fireDocument(type, event) {
+      for (const listener of documentListeners[type] ?? []) {
+        listener(event);
+      }
+    },
+  };
+  const navigate = (then) =>
+    setImmediate(() => {
+      if (tab.page === page) {
+        then();
+      }
+    });
+  page.document = {
+    visibilityState: "visible",
+    getElementById(id) {
+      const element = found.get(id);
+      if (element === undefined) {
+        throw new Error(`${name}.html has no element ${id}`);
+      }
+      return element;
+    },
+    addEventListener(type, listener) {
+      (documentListeners[type] ??= []).push(listener);
+    },
+  };
+  const context = {
+    atob,
+    btoa,
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    crypto,
+    console,
+    localStorage: localFor(browser, page),
+    sessionStorage: tab.session,
+    document: page.document,
+    location: {
+      hash,
+      pathname: `/${name}`,
+      assign: (address) => navigate(() => tab.leave(address)),
+      replace: (address) => navigate(() => tab.go(address.slice(1))),
+      reload() {
+        page.reloads++;
+        navigate(() => tab.go(name));
+      },
+    },
+    history: { replaceState: () => {} },
+    addEventListener(type, listener) {
+      (windowListeners[type] ??= []).push(listener);
+    },
+    async fetch(path, init) {
+      const mark = init.headers["X-Inferno-Session"] ?? null;
+      page.sent.push({ path, mark });
+      const [status, body = null] = browser.server.answer(browser, path, JSON.parse(init.body), mark);
+      const response = { status, ok: status === 200, json: async () => body };
+      if (!tab.holdNext) {
+        return response;
+      }
+      tab.holdNext = false;
+      return new Promise((resolve) => tab.held.push(() => resolve(response)));
+    },
+  };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(read("session.js"), context, { filename: "session.js" });
+  vm.runInContext(read(`${name}.js`), context, { filename: `${name}.js` });
+  return page;
+}
+
+// Lets every awaited step, event and navigation run.
+const settle = async () => {
+  for (let i = 0; i < 50; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+};
+
+// The whole way in, from a tab showing "Sign in": the sign-in host, then /signed-in, then /app.
+async function signIn(tab, team) {
+  assert.equal(tab.page.shown("signed-out"), true);
+  tab.page.click("sign-in");
+  await settle();
+  tab.signInAs(team);
+  await settle();
+  assert.equal(tab.page.name, "app");
+}
+
+// Every request each page of the tab sent that carried a mark carried the one the page loaded with.
+function sentOnlyItsOwnMark(tab) {
+  for (const page of tab.pages) {
+    for (const request of page.sent.filter((each) => each.mark !== null)) {
+      assert.equal(request.mark, page.loadedWith, `${request.path} was sent with a mark the page did not load with`);
+    }
+  }
+}
+
+// A browser with two tabs on the app, signed in to Alpha Racing in the first.
+async function twoTabsOnAlpha() {
+  const browser = new Browser();
+  const a = browser.tab();
+  a.go("app");
+  await settle();
+  await signIn(a, "Alpha Racing");
+  const b = browser.tab();
+  b.go("app");
+  await settle();
+  assert.equal(a.shows, "Alpha Racing");
+  assert.equal(b.shows, "Alpha Racing");
+  return { browser, a, b, alpha: browser.mark };
+}
+
+test("a tab open on one team reloads when another tab signs out, and again when it signs in to a second team", async () => {
+  const { browser, a, b, alpha } = await twoTabsOnAlpha();
+  const first = a.page;
+
+  b.page.click("sign-out");
+  await settle();
+  assert.equal(browser.mark, null);
+  assert.equal(first.reloads, 1);
+  assert.equal(a.shows, null);
+  assert.equal(a.page.shown("signed-out"), true);
+
+  await signIn(b, "Bravo Racing");
+  assert.notEqual(browser.mark, alpha);
+  assert.equal(b.shows, "Bravo Racing");
+  assert.equal(a.shows, "Bravo Racing");
+  const after = a.pages.slice(a.pages.indexOf(first));
+  assert.deepEqual(after.map((page) => page.reloads), [1, 1, 0]);
+  sentOnlyItsOwnMark(a);
+  assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+});
+
+for (const how of ["visibilitychange", "pageshow"]) {
+  test(`a tab asleep while another signed out and in reloads when it wakes (${how}), having sent nothing`, async () => {
+    const { browser, a, b } = await twoTabsOnAlpha();
+    const first = a.page;
+    a.sleep();
+
+    b.page.click("sign-out");
+    await settle();
+    await signIn(b, "Bravo Racing");
+    assert.equal(a.page, first);
+    assert.equal(a.shows, "Alpha Racing");
+
+    a.wake(how);
+    await settle();
+    assert.equal(first.reloads, 1);
+    assert.equal(a.shows, "Bravo Racing");
+    assert.deepEqual(first.sent.map((request) => request.path), ["/api/session/read"]);
+    sentOnlyItsOwnMark(a);
+    assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+  });
+}
+
+test("a tab that wakes unannounced and is pressed \"Sign out\" sends nothing, reloads, and the second team's session lives", async () => {
+  const { browser, a, b } = await twoTabsOnAlpha();
+  const first = a.page;
+  a.sleep();
+  b.page.click("sign-out");
+  await settle();
+  await signIn(b, "Bravo Racing");
+  a.wake("unannounced");
+
+  first.click("sign-out");
+  await settle();
+
+  sentOnlyItsOwnMark(a);
+  assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+  assert.deepEqual(first.sent.map((request) => request.path), ["/api/session/read"]);
+  assert.equal(first.reloads, 1);
+  assert.equal(a.shows, "Bravo Racing");
+  assert.equal(b.shows, "Bravo Racing");
+});
+
+for (const awake of [true, false]) {
+  test(`a sign-in finishing in one tab while another is open on the first team (${awake ? "awake" : "asleep"}): the open tab never sends the new mark`, async () => {
+    const browser = new Browser();
+    const a = browser.tab();
+    const c = browser.tab();
+    a.go("app");
+    c.go("app");
+    await settle();
+    c.page.click("sign-in");
+    await settle();
+    await signIn(a, "Alpha Racing");
+    const first = a.page;
+    assert.equal(a.shows, "Alpha Racing");
+    if (!awake) {
+      a.sleep();
+    }
+
+    c.signInAs("Bravo Racing");
+    await settle();
+    assert.equal(c.shows, "Bravo Racing");
+    if (!awake) {
+      a.wake("unannounced");
+      first.click("sign-out");
+      await settle();
+    }
+
+    sentOnlyItsOwnMark(a);
+    assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+    assert.equal(first.reloads, 1);
+    assert.equal(a.shows, "Bravo Racing");
+  });
+}
+
+test("a refusal that arrives after another tab kept a new mark leaves that mark, and the tab reloads", async () => {
+  const browser = new Browser();
+  const a = browser.tab();
+  const c = browser.tab();
+  a.go("app");
+  c.go("app");
+  await settle();
+  c.page.click("sign-in");
+  await settle();
+  await signIn(a, "Alpha Racing");
+  const first = a.page;
+
+  // The new session's cookie is in the jar and its mark not yet kept, as "Sign out" is pressed.
+  c.holdNext = true;
+  c.signInAs("Bravo Racing");
+  await settle();
+  a.holdNext = true;
+  first.click("sign-out");
+  await settle();
+  assert.deepEqual(first.sent.at(-1), { path: "/api/session/end", mark: first.loadedWith });
+  c.release();
+  await settle();
+  a.release();
+  await settle();
+
+  assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+  assert.equal(c.shows, "Bravo Racing");
+  assert.equal(a.shows, "Bravo Racing");
+  assert.ok(first.reloads >= 1);
+  sentOnlyItsOwnMark(a);
+});
+
+test("a session that has ended is signed out and its mark forgotten, and the other tab follows", async () => {
+  const { browser, a, b, alpha } = await twoTabsOnAlpha();
+  for (const session of browser.server.sessions.values()) {
+    session.live = false;
+  }
+
+  a.go("app");
+  await settle();
+
+  assert.equal(browser.mark, null);
+  assert.equal(browser.cookie, null);
+  assert.equal(a.page.shown("signed-out"), true);
+  assert.equal(b.shows, null);
+  assert.equal(b.page.shown("signed-out"), true);
+  assert.notEqual(alpha, null);
+});
+
+test("/signed-in does not reload when the kept mark changes while it finishes", async () => {
+  const browser = new Browser();
+  const a = browser.tab();
+  const c = browser.tab();
+  a.go("app");
+  c.go("app");
+  await settle();
+  c.page.click("sign-in");
+  await settle();
+  await signIn(a, "Alpha Racing");
+  c.holdNext = true;
+  const finishing = c.signInAs("Bravo Racing");
+  await settle();
+
+  a.page.click("sign-out");
+  await settle();
+  c.release();
+  await settle();
+
+  assert.equal(finishing.reloads, 0);
+  assert.equal(c.page.name, "app");
+  assert.equal(c.shows, "Bravo Racing");
+  assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+});
