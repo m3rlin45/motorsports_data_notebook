@@ -614,6 +614,66 @@ def cooling_factor(v: np.ndarray, beta: float) -> np.ndarray:
     return np.asarray((1.0 + beta * np.asarray(v, dtype=float) / V_REF_MS) / (1.0 + beta))
 
 
+def _sum_blocks(seg_start: np.ndarray) -> list[list[int]]:
+    """Where the running sums of :meth:`_Design._integrate` restart.
+
+    A row's temperature is a difference of running sums taken between the
+    row and its segment's start, so the sums may restart anywhere no segment
+    spans. Restarting there keeps each sum to the rows of one stint (or one
+    stretch of it): a difference never comes from a sum that other stints
+    grew, whose size would set the rounding error of every later row.
+
+    Parameters
+    ----------
+    seg_start : np.ndarray
+        ``(n, 4)`` int, the row each (row, corner) is integrated from
+        (``_Design.seg_start``).
+
+    Returns
+    -------
+    list of list of int
+        Per corner, the block edges ``[0, e_1, …, n]``: rows ``e_k`` to
+        ``e_{k+1} − 1`` are a block, the smallest such that every row and
+        its segment's start lie in the same block. A stint always starts a
+        block, since its segments never leave it.
+    """
+    n = seg_start.shape[0]
+    rows = np.arange(n)
+    edges = []
+    for j in range(seg_start.shape[1]):
+        lo = np.minimum(rows, seg_start[:, j])
+        hi = np.maximum(rows, seg_start[:, j])
+        # covered[r] > 0: some segment spans the step from row r to row r + 1
+        covered = np.cumsum(np.bincount(lo, minlength=n + 1) - np.bincount(hi, minlength=n + 1))
+        cuts = np.flatnonzero(covered[: max(n - 1, 0)] == 0) + 1
+        edges.append([0, *cuts.tolist(), n])
+    return edges
+
+
+def _blockwise_cumsum(x: np.ndarray, blocks: list[list[int]]) -> np.ndarray:
+    """Cumulative sum down each column of ``x``, restarted at every block.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        ``(n, 4)`` float, the terms.
+    blocks : list of list of int
+        Per column, the block edges from :func:`_sum_blocks`.
+
+    Returns
+    -------
+    np.ndarray
+        ``(n, 4)``: in each block, ``np.cumsum`` of that block's terms
+        alone, so a block's sums do not depend on the rows outside it.
+    """
+    out = np.empty_like(x)
+    for j, edges in enumerate(blocks):
+        col, res = x[:, j], out[:, j]
+        for s, e in zip(edges[:-1], edges[1:]):
+            np.cumsum(col[s:e], out=res[s:e])
+    return out
+
+
 # ---------------------------------------------------------------- design + fit
 
 
@@ -758,6 +818,7 @@ class _Design:
         self.sun = np.concatenate(suns)
         self.obs = np.concatenate(obs)
         self.seg_start = np.concatenate(seg_start)
+        self.sum_blocks = _sum_blocks(self.seg_start)
         self.t0 = np.concatenate(t0)
         self.cell = np.concatenate(cell_i)
         self.fin = np.isfinite(self.obs)
@@ -1081,8 +1142,30 @@ class _Design:
         teff: np.ndarray,
         t0: np.ndarray | None = None,
     ) -> np.ndarray:
-        # exact per-second update, segment-wise via cumulative sums
-        S = np.cumsum(b, 0)
+        """Temperatures per (second, corner), the exact per-second update.
+
+        Each (row, corner) is integrated from its segment's start
+        (``seg_start``) through two running sums: of ``b``, and of the
+        heat terms, which grow like ``exp(b · seconds since the segment's
+        start)``. The sums restart at every block of :func:`_sum_blocks`
+        (at least every stint), so a row's rounding error is set by its own
+        stint's sums, not by every stint before it in the design.
+
+        Parameters
+        ----------
+        a, b, q, teff : np.ndarray
+            ``(n, 4)``: gain, cooling rate (1/s), heat input and sink
+            temperature per (second, corner).
+        t0 : np.ndarray, optional
+            ``(n, 4)`` the temperature each row's segment starts from;
+            ``self.t0`` when omitted.
+
+        Returns
+        -------
+        np.ndarray
+            ``(n, 4)`` the simulated temperatures.
+        """
+        S = _blockwise_cumsum(b, self.sum_blocks)
         S_prev = S - b
         d = np.exp(-b)
         teq = teff + a * q / b
@@ -1090,7 +1173,7 @@ class _Design:
         srel_next = S - s_at
         srel = S_prev - s_at
         G = np.exp(np.minimum(srel_next, 600.0)) * (1 - d) * teq
-        CG = np.cumsum(G, 0)
+        CG = _blockwise_cumsum(G, self.sum_blocks)
         CG_prev = CG - G
         cg_at = np.take_along_axis(CG_prev, self.seg_start, 0)
         start = self.t0 if t0 is None else t0
