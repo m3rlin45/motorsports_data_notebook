@@ -82,6 +82,9 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string RemoveMemberRoute = "/members/remove";
 
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string ChangeRoleRoute = "/members/role";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -129,6 +132,9 @@ public static class SignInApi
 
     /// <inheritdoc cref="OpenPath"/>
     public const string RemoveMemberPath = ApiRoutes.PagesPrefix + RemoveMemberRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string ChangeRolePath = ApiRoutes.PagesPrefix + ChangeRoleRoute;
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -744,6 +750,53 @@ public static class SignInApi
                         logger,
                         _ => Results.Json(new MemberRemovedAnswer(true), SignInJson.Strict.MemberRemovedAnswer)
                     );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // A member's role changed on the members page (#434 B4; #433, ruling 91; slice 6), given
+        // the team's pass: by the owner or an admin, as their role, read again here, lets them.
+        // The team is the pass's; the request names the membership and the role alone.
+        api.MapPost(
+            ChangeRoleRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.ChangeRoleRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "role change", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "role change", "the pass is not 32 bytes in base64url");
+                }
+
+                if (!SignInDatabase.RolesToGive.Contains(request.Role))
+                {
+                    return RefusedFor(logger, "role change", "the role is not one a member is given here");
+                }
+
+                try
+                {
+                    var changed = await signIn.ChangeRoleAsync(pass, request.Membership, request.Role, cancel);
+                    if (changed is SignInStep<RoleChanged>.Done { Made: var made })
+                    {
+                        logger.LogInformation(
+                            "The role of membership {Membership} of team {Team} was changed from {From} to {To}{Unscoped}, and {Invitations} pending invitations it made were revoked.",
+                            made.Membership,
+                            made.Team,
+                            made.From,
+                            made.To,
+                            made.Unscoped ? ", no longer scoped" : "",
+                            made.Invitations
+                        );
+                    }
+
+                    return Answered(changed, "role change", logger, _ => Results.Json(new RoleChangedAnswer(true), SignInJson.Strict.RoleChangedAnswer));
                 }
                 catch (DatabaseException failed)
                 {
@@ -1472,6 +1525,12 @@ internal sealed record RemoveMemberRequest(string Pass, Guid Membership);
 /// <summary>The membership was removed, with every way in its account had to the team.</summary>
 internal sealed record MemberRemovedAnswer(bool Removed);
 
+/// <summary>A member's role to change: the team's pass, the membership, and the role it is given.</summary>
+internal sealed record ChangeRoleRequest(string Pass, Guid Membership, string Role);
+
+/// <summary>A member's role was changed.</summary>
+internal sealed record RoleChangedAnswer(bool Changed);
+
 /// <summary>An owner's or an admin's members page: the reader's role, every live member, and every pending invitation.</summary>
 internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations);
 
@@ -1574,6 +1633,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(RevokedAnswer))]
 [JsonSerializable(typeof(RemoveMemberRequest))]
 [JsonSerializable(typeof(MemberRemovedAnswer))]
+[JsonSerializable(typeof(ChangeRoleRequest))]
+[JsonSerializable(typeof(RoleChangedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>

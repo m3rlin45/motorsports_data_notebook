@@ -267,6 +267,22 @@ SignInSql.ChangeAddress
   text
     | update account.user_account set email = @Email, email_verified_at = now() where id = @Id
 
+SignInSql.ChangeRole
+  file Data/SignInSql.cs
+  arguments RoleChange
+    @ActorRole text
+    @Id uuid
+    @Role text
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | update team.membership set role = @Role, scoped = case when @Role = 'admin' then false else scoped end
+    | where team_id = @team and id = @Id and user_id = @User
+    |     and support_reason is null and (ends_at is null or ends_at > now())
+    |     and role <> 'owner' and role <> @Role and @Role in ('admin', 'engineer', 'driver', 'viewer')
+    |     and (@ActorRole = 'owner' or (@ActorRole = 'admin' and role in ('engineer', 'driver', 'viewer')))
+
 SignInSql.CloseInvitation
   file Data/SignInSql.cs
   arguments InvitationOf
@@ -623,6 +639,26 @@ SignInSql.MakeSignInUse
   text
     | insert into account.sign_in_use (sign_in_id, last_seen_at) values (@SignIn, now())
 
+SignInSql.MemberOfTeam
+  file Data/SignInSql.cs
+  arguments MembershipOf
+    @Membership uuid
+    @Team uuid
+  row TargetMemberRow
+    id uuid
+    user_id uuid
+    person_id uuid
+    role text
+    scoped boolean
+    is_support boolean
+    team_name text
+  text
+    | select m.id, m.user_id, m.person_id, m.role, m.scoped, m.support_reason is not null as is_support, o.name as team_name
+    | from team.membership m
+    | join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
+    | join operator.team o on o.id = @team
+    | where m.team_id = @team and m.id = @Membership and (m.ends_at is null or m.ends_at > now())
+
 SignInSql.MembersOfTeam
   file Data/SignInSql.cs
   arguments TeamAt
@@ -798,6 +834,17 @@ SignInSql.RecordRemoval
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'removed from team', @Detail)
 
+SignInSql.RecordRoleChange
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'role changed', @Detail)
+
 SignInSql.RecordSignIn
   file Data/SignInSql.cs
   arguments SecurityEvent
@@ -920,6 +967,21 @@ SignInSql.RevokeInvitation
     | where team_id = @team and id = @Invitation and role <> 'owner' and accepted_at is null and revoked_at is null
     |     and expires_at > now() and email is not null
     | returning id
+
+SignInSql.RevokeInvitationsMadeBy
+  file Data/SignInSql.cs
+  arguments InvitationsMadeBy
+    @Kept text[]
+    @Person uuid
+    @Team uuid
+  row RevokedInvitation
+    id uuid
+    role text
+  text
+    | update team.invitation set revoked_at = now()
+    | where team_id = @team and invited_by = @Person and role <> 'owner' and not (role = any(@Kept))
+    |     and accepted_at is null and revoked_at is null and expires_at > now()
+    | returning id, role
 
 SignInSql.RevokeInvitationsOfMember
   file Data/SignInSql.cs

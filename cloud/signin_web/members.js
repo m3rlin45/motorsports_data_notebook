@@ -323,6 +323,9 @@ function memberItem(member, role) {
   if (mayRemove(role, member)) {
     item.append(removeButton(item, member));
   }
+  if (mayChangeRole(role, member)) {
+    item.append(roleButton(item, member, role));
+  }
   return item;
 }
 
@@ -402,6 +405,78 @@ function removeButton(item, member) {
       )
     )
   );
+  return actions;
+}
+
+// --- Changing a member's role (S7) ---
+
+// The roles a member may be given here: a new owner comes by the hand-over alone.
+const rolesToGive = ["admin", "engineer", "driver", "viewer"];
+
+// The roles a member of each role may invite someone to be, as the service holds it (#433, ruling
+// 104), and in words: a member whose role is lowered loses the pending invitations they made that
+// the new role could not have made.
+const rolesInvitedBy = { owner: rolesToGive, admin: rolesToGive, engineer: ["driver", "viewer"] };
+const invitesInWords = {
+  engineer: "an engineer invites drivers and viewers alone",
+  driver: "a driver invites nobody",
+  viewer: "a viewer invites nobody",
+};
+const invitedBy = (role) => rolesInvitedBy[role] ?? [];
+
+// Whether the reader may change the member's role, as the service holds it (#433, ruling 91): the
+// owner, every member's but the owner's own and a support membership's; an admin, an engineer's, a
+// driver's or a viewer's. The service decides; the page only spares a useless button. A member
+// whose account is gone has no address to name, and is not offered.
+function mayChangeRole(reader, member) {
+  if (member.role === "owner" || member.supportReason !== null || member.address === null) {
+    return false;
+  }
+  return reader === "owner" || (reader === "admin" && ["engineer", "driver", "viewer"].includes(member.role));
+}
+
+// The button that begins a change of role, in the member's own entry. Its press offers the roles
+// the member may be given; a role pressed puts the button back and asks once more, naming the
+// person, the address and what will happen: a scoped member made an admin loses the limit on what
+// they see (#433, ruling 103), and a member whose role is lowered the invitations the new role
+// could not have made, which the page cannot see and names by their roles (ruling 104). An admin
+// who would make someone an admin is told they cannot take it back.
+function roleButton(item, member, reader) {
+  const actions = document.createElement("span");
+  actions.className = "actions change-role";
+  const was = roles[member.role] ?? member.role;
+  const offer = () => actions.replaceChildren(stepButton("Change role", choose));
+  const choose = () =>
+    actions.replaceChildren(
+      ...rolesToGive
+        .filter((role) => role !== member.role)
+        .map((role) =>
+          stepButton("Make them " + roles[role], () => {
+            offer();
+            ask(item, words(role), "Yes, make them " + roles[role], () =>
+              change("/api/members/role", { membership: member.membership, role }, member.name + " is " + roles[role] + " now.")
+            );
+          })
+        ),
+      stepButton("Leave it", offer, true)
+    );
+  const unscoped = (role) =>
+    member.scoped && role === "admin" ? " They will see all of the team's data: the limit on what they see is taken away." : "";
+  const uninvited = (role) => {
+    const lost = invitedBy(member.role).filter((each) => !invitedBy(role).includes(each));
+    if (lost.length === 0) {
+      return "";
+    }
+    const which = invitedBy(role).length === 0 ? "" : " to be " + lost.map((each) => roles[each]).join(" or ");
+    return " Any pending invitations they made" + which + " are revoked: " + invitesInWords[role] + ".";
+  };
+  const words = (role) =>
+    member.name + " (" + member.address + ") will be " + roles[role] + " of this team instead of " + was + ". " +
+    "They stay signed in, and their next step in the app is taken as " + roles[role] + "." +
+    unscoped(role) +
+    uninvited(role) +
+    (reader === "admin" && role === "admin" ? " You cannot take this back: only the owner can change an admin's role." : "");
+  offer();
   return actions;
 }
 

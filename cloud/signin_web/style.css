@@ -68,9 +68,10 @@ h2 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
 .people li { margin: 0.75rem 0 0; }
 .people time { color: #555; }
 .people .detail { display: block; color: #555; font-size: 0.85em; overflow-wrap: anywhere; }
-.people .actions, .people .question { display: block; }
+.people .question { display: block; }
+.people .actions { display: inline; }
 .people .question p { margin: 0.5rem 0 0; font-size: 0.9em; overflow-wrap: anywhere; }
 .people li button { display: inline-block; width: auto; margin: 0.5rem 0.5rem 0 0; padding: 0.4rem 0.9rem; font-size: 0.9em; }
-.people li button.second { background: #fff; color: #111; border: 1px solid #999; }
-.people li button.second:disabled { color: #999; }
+.people li button.second, .people .actions button { background: #fff; color: #111; border: 1px solid #999; }
+.people li button.second:disabled, .people .actions button:disabled { color: #999; }
 .done { color: #0b5d1e; font-weight: 600; }
