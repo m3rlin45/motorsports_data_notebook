@@ -41,11 +41,13 @@ internal static class SignInAcrossTeamsSql
 
     /// <summary>
     /// The account's live memberships (not ended, its person not removed, the team active), each
-    /// with its team. It crosses teams because a recovery is the account's, and every team the
-    /// account is a live member of is told of it (#434, "The email address, and recovery": it is
-    /// shown to the owner and admins of the user's teams): it reads the account's own memberships
-    /// and nothing of any other account. The audit rows themselves are written one team at a
-    /// time, each bound to its team (<see cref="SignInSql.AuditRecovery"/>).
+    /// with its team. It crosses teams because a recovery and a change of address are the
+    /// account's, and every team the account is a live member of is told of each (#434, "The email
+    /// address, and recovery": a recovery is shown to the owner and admins of the user's teams;
+    /// #433, ruling 100: a change of address is written to the audit log of each of its teams): it
+    /// reads the account's own memberships and nothing of any other account. The audit rows
+    /// themselves are written one team at a time, each bound to its team
+    /// (<see cref="SignInSql.AuditRecovery"/>, <see cref="SignInSql.AuditAddressChange"/>).
     /// </summary>
     internal static readonly Statement<AccountId, MembershipOfAccount> LiveMembershipsOfAccount = Statement<
         AccountId,

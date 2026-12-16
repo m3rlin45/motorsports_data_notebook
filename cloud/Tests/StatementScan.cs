@@ -16,7 +16,11 @@ namespace InfernoCloud.Tests;
 /// <param name="Arguments">Its argument record (<see cref="None"/> for none).</param>
 /// <param name="Row">Its row record (<see cref="None"/> for none); null only for a statement of the tests' own, whose columns are not held to a record.</param>
 /// <param name="CrossesTeams">Whether it is written in the file of the statements that cross teams by design (<see cref="StatementScan.AcrossTeamsFile"/>).</param>
-internal sealed record FoundStatement(string Name, string File, string Text, Type Arguments, Type? Row, bool CrossesTeams = false)
+/// <param name="IsMembershipWrite">
+/// Whether it is made into a <see cref="MembershipWrite{TArguments}"/> as it is made, which only a
+/// transaction that has named who acts sends.
+/// </param>
+internal sealed record FoundStatement(string Name, string File, string Text, Type Arguments, Type? Row, bool CrossesTeams = false, bool IsMembershipWrite = false)
 {
     public override string ToString() => $"{Name} ({File})";
 }
@@ -136,9 +140,14 @@ internal static partial class StatementScan
                 }
 
                 var text = method.Module.ResolveString((int)code[index - 1].Operand);
+
+                // Made into a membership's statement by the instruction right after: the one
+                // expression MembershipWrite asks for.
+                var membership = index + 1 < code.Count && IsAMembershipWrite(code[index + 1], method);
+                var stored = index + (membership ? 2 : 1);
                 var name =
-                    index + 1 < code.Count && code[index + 1].Code == OpCodes.Stsfld
-                        ? method.Module.ResolveField((int)code[index + 1].Operand, TypeArguments(method), MethodArguments(method)) is { } field
+                    stored < code.Count && code[stored].Code == OpCodes.Stsfld
+                        ? method.Module.ResolveField((int)code[stored].Operand, TypeArguments(method), MethodArguments(method)) is { } field
                             ? $"{field.DeclaringType!.Name}.{field.Name}"
                             : where
                         : where;
@@ -150,7 +159,8 @@ internal static partial class StatementScan
                         text,
                         records[0],
                         records[1],
-                        CrossesTeams: file == Path.Combine(Path.GetDirectoryName(SourceOf(typeof(Statement<,>)))!, AcrossTeamsFile)
+                        CrossesTeams: file == Path.Combine(Path.GetDirectoryName(SourceOf(typeof(Statement<,>)))!, AcrossTeamsFile),
+                        IsMembershipWrite: membership
                     )
                 );
             }
@@ -168,6 +178,12 @@ internal static partial class StatementScan
             DeclaringType: { IsGenericType: true } type,
         }
         && type.GetGenericTypeDefinition() == typeof(Statement<,>);
+
+    /// <summary>Whether an instruction makes a <see cref="MembershipWrite{TArguments}"/> of the statement it is handed.</summary>
+    private static bool IsAMembershipWrite(Instruction instruction, MethodBase method) =>
+        instruction.Code == OpCodes.Newobj
+        && method.Module.ResolveMethod((int)instruction.Operand, TypeArguments(method), MethodArguments(method)) is { DeclaringType: { IsGenericType: true } type }
+        && type.GetGenericTypeDefinition() == typeof(MembershipWrite<>);
 
     /// <summary>Every method with a body: of every type, nested and compiler-made ones included, and of the module.</summary>
     private static IEnumerable<MethodBase> MethodsOf(Assembly assembly) =>

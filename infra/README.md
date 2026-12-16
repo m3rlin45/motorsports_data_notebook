@@ -174,7 +174,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
 | `team.person` | the team's record of someone, with the name the team wrote |
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check |
-| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger |
+| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below) |
 | `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
 | `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one |
@@ -221,6 +221,25 @@ makes can be run by nobody until the script says who.
 | `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes two things there, in a recovery only: the account's passkeys and its passes; every other row goes with its account. It cannot enter a team |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
+
+**Who acted** (#433, ruling 90). A membership's audit row, which the trigger writes, names the
+actor the transaction named to the database: `person` and the acting member's person in that
+team (authorship in a team is by person, never by account), `user` and the account for an
+account's own step (accepting an invitation, its deletion when that comes), `operator` with no id
+for the operator's commands (`cloud/Data/Actor.cs` lists the kinds; the rows a statement writes
+itself, a recovery's and a change of address's, name theirs from the same list). The data layer
+names it by one constant text with the kind and the id as parameters,
+`select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)`,
+local to the transaction, so that it ends with the transaction (committed, rolled back or
+abandoned) and a pooled connection hands nothing to the next one; it is the one door of the
+statement check's list that is there by this ruling. It is named at the start, or, where the
+transaction learns the actor from what it reads (an invitation accepted: the account is the
+passkey's), as soon as it knows it, and once. A transaction that named none gets the role that
+wrote (`database role signin_role`, `database role migrator`), so that a change made outside the
+services never looks like a person's. A step cannot write a membership without naming the actor:
+a membership's statement is a `MembershipWrite`, which the data layer refuses to send in a
+transaction that has named none, and the statement check refuses a plain statement whose plan
+writes `team.membership` (and a `MembershipWrite` that writes none).
 
 **Making a team** (#434 B9; slice 4). A team is made by `make-team`, never by a request: a
 command of the sign-in service's own code, run as the Cloud Run job `make-team` under the sign-in
@@ -343,7 +362,7 @@ does not sign in.
 |---|---|
 | The page | reads the team and the token from the link's fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again). Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else, and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
 | `POST /api/invitation/open` | given the team and the token: a registration ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address) |
-| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's) and the account's security event `enrolled` are written |
+| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`) and the account's security event `enrolled` are written |
 
 - **Every route of the API is a write and is checked before its body is read**: exactly one
   `Origin`, equal to the sign-in host's origin from the service's compiled table, and the header
@@ -516,7 +535,7 @@ address can be asked for.
 | `POST /api/account/read` | given the pass: the address and the events |
 | `POST /api/account/address/ask` | given the pass and an address. Refused at once: what is not an address, and a pass that is not a live account's pass (which tells the asker of their own pass alone). Every other ask gets the same `200 {}` at the floor, by the machinery of a recovery's ask (`cloud/SignIn/Asks.cs`: the floor, the budget, the count of asks in hand, which the two kinds share): the address free, another account's, the asker's own, one with a pending invitation, a cap met, the send or the database failed. Every ask within the caps writes a row and ends the account's earlier ones; only a free address's row holds the address, and only it is mailed a link |
 | `/address#<token>` | where the mailed link opens. Opening it sends nothing and changes nothing. One press: the sign-in ceremony again, for a new pass, then the confirmation |
-| `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, **the pass made after the change was asked for** (by the database's own times; the pass the ask was made with, or any older one, gets the usual refusal and leaves the change to be confirmed), and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written; and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. Once the notice is begun, an asker who goes away cuts neither its send nor the commit, so that an old address told of a change has it made; before, the asker's going away rolls the whole back. An address taken by another transaction at that instant fails on the unique key; a second short transaction, which the asker's going away does not cut, then ends the change and the answer is the usual refusal (cut at 5 seconds, it answers 503 and leaves the change pending) |
+| `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, **the pass made after the change was asked for** (by the database's own times; the pass the ask was made with, or any older one, gets the usual refusal and leaves the change to be confirmed), and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written, holding neither address, and **each team the account is a live member of is given one audit entry** (`address changed`, by the account as `user`, naming its membership there, with the old address and the new: #433, ruling 100, under which an address stays in those logs for their 180 days, after its account is deleted too); and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. Once the notice is begun, an asker who goes away cuts neither its send nor the commit, so that an old address told of a change has it made; before, the asker's going away rolls the whole back. An address taken by another transaction at that instant fails on the unique key; a second short transaction, which the asker's going away does not cut, then ends the change and the answer is the usual refusal (cut at 5 seconds, it answers 503 and leaves the change pending) |
 
 - **Confirming needs the passkey again, not the link alone**: a mistyped new address mails the
   link to a stranger, and whoever holds an account's address can recover the account. The pass
