@@ -243,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=None,
         help="Where the table goes (default: data/lapsim/survey/okayama_gp.csv, which is "
-        "committed).",
+        "committed); the pit lane's, okayama_gp_pit.csv, goes beside it.",
     )
     p_map = sub.add_parser(
         "survey-map",

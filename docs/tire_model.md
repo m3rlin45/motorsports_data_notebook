@@ -3315,6 +3315,38 @@ is removed: an indication (not applied) that Okayama's width reads about
 residual surface) is left empty. Details, the datum and the attribution:
 `data/lapsim/survey/README.md`.
 
+The pit lane (`survey_okayama_pit.py`, 2026-12-16) is written by the same
+command after the track, as `okayama_gp_pit.csv` in the format of Fuji's
+pit table, by B2c's pit steps (`survey_pit.py`, parametrised by circuit,
+Fuji's output unchanged byte for byte) on the photo and GSI: 725.2 m from
+track s 3015 across the lap's start to the exit's mouth at track s 91.3.
+The exit is Fuji's: from the pit wall's end the lane runs between the line
+from the wall's end to the track and the line right of the fast lane
+carried on, and the track's lane mouth (79.3-91.3) is a taper across it;
+the paved strip outside that right line (to about s 185) is in neither
+table. OSM's way runs on that line and strip, so the walk that is kept
+starts from a second seed past the working lane. The entry is not Fuji's:
+its join is a painted line the lane shares with the track (the dashed
+separator to the pit-in line, its ends read by eye to about 3 m); after it
+the left edge is the lane's own line beyond Mike Knight's inside kerb (no
+walk takes a left edge past that line onto the track: the first build's
+edge ran 7.2 m onto it). The track's table, which has no mouth at the
+entry, is unchanged. The hatched separator after the entry is not one of
+Fuji's painted islands (white hatching, no mouth). The working lane runs
+along the garages to the pit wall's end (s 358-643), whose front is the
+roofs' front edge on the photo (two readings of the roof agree to about
+1.5 m; how far the doors lie behind it is not measured; the edge is wrong
+by 2-5 m over three short stretches, listed); walls come from the iBox
+model's cells without a laser point. Six lines across are found, none
+named a speed-limit or control line (the drawing marks neither in the
+lane); against a by-eye list, 5 of 6 within 1 m, one 1.8 m off (a miss).
+Across each join the two planes meet to 0.90 cm (gate 1 cm; not a blind
+pass: it read 0.6-2.3 cm in development runs as the edges were corrected). A gate item keeps the lane
+off the track (outside the joins no edge over 0.10 m inside its right
+edge, beside the kerb at 3068-3100 none over 0.10 m inside the kerb's
+outer side): it FAILs on both, 0.13 m at the exit mouth's start and
+0.22 m at the kerb's tip, left standing.
+
 #### B3. One track for every car (`holdout.py`, gate `check-track-holdout`, 2026-11-15)
 
 The statistic is profile against profile: the curvature from one group of

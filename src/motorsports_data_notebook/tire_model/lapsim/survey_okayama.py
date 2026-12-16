@@ -338,15 +338,38 @@ class Asphalt:
     def ref(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         return self.y[:, None], self.a[:, None], self.b[:, None]
 
+    def without_grass(self, b_min: float) -> "Asphalt":
+        """Each station whose colour reads as grass (yellow - blue at least
+        ``b_min``, or none) given the nearest station's along the line that
+        does not (all as they are if none or every station does)."""
+        bad = ~(self.b < b_min)
+        if not bad.any() or bad.all():
+            return self
+        good = np.flatnonzero(~bad)
+        idx = np.arange(len(self.b))
+        near = good[np.argmin(np.abs(good[None, :] - idx[:, None]), axis=1)]
+        near = np.where(bad, near, idx)
+        return Asphalt(self.y[near], self.a[near], self.b[near], self.spread[near])
 
-def asphalt_reference(rgb: np.ndarray, offsets: np.ndarray) -> Asphalt:
-    """Each station's asphalt (:data:`REF_HALF_M`) from its section's
-    colours ``rgb`` (stations × offsets × 3, a closed lap)."""
+
+def asphalt_reference(
+    rgb: np.ndarray,
+    offsets: np.ndarray,
+    *,
+    half_m: float = REF_HALF_M,
+    closed: bool = True,
+) -> Asphalt:
+    """Each station's asphalt (:data:`REF_HALF_M`, or ``half_m`` either side
+    of the line) from its section's colours ``rgb`` (stations × offsets × 3,
+    a closed lap, or an open line whose ends take their neighbours on one
+    side)."""
     m = rgb.shape[0]
-    win = np.abs(offsets) <= REF_HALF_M
+    win = np.abs(offsets) <= half_m
     px = rgb[:, win, :]
     along = np.arange(-REF_ALONG, REF_ALONG + 1)
-    block = px[(np.arange(m)[:, None] + along[None, :]) % m].reshape(m, -1, 3)
+    rows = np.arange(m)[:, None] + along[None, :]
+    rows = rows % m if closed else np.clip(rows, 0, m - 1)
+    block = px[rows].reshape(m, -1, 3)
     y, a, b = colour_parts(block)
     import warnings
 
@@ -369,11 +392,31 @@ def asphalt_reference(rgb: np.ndarray, offsets: np.ndarray) -> Asphalt:
 class OrthoProfiler:
     """The walk's sections read on the orthophoto (:data:`.survey.Profiler`):
     each pixel's distance from its station's asphalt in spreads, as
-    :data:`REF_HALF_M` says. Keeps the last asphalt it read."""
+    :data:`REF_HALF_M` says. Keeps the last asphalt it read and the
+    sections' luminance (``lum``). ``along_m``: each section the mean of
+    the photo's sections every 0.25 m over ± this along the line (0: one
+    section); ``ref_half_m``: the asphalt is read this far either side of
+    the line; ``closed``: the line is a lap (else open); ``grass_b_min``: a
+    station whose asphalt reads as grass takes its nearest neighbour's
+    (:meth:`Asphalt.without_grass`; None: as read)."""
 
-    def __init__(self, ortho: sv.Ortho) -> None:
+    def __init__(
+        self,
+        ortho: sv.Ortho,
+        *,
+        along_m: float = 0.0,
+        ref_half_m: float = REF_HALF_M,
+        closed: bool = True,
+        grass_b_min: float | None = None,
+    ) -> None:
         self.ortho = ortho
+        self.along_m = along_m
+        self.ref_half_m = ref_half_m
+        self.closed = closed
+        self.grass_b_min = grass_b_min
         self.asphalt: Asphalt | None = None
+        self.lum: np.ndarray | None = None
+        self.last: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
 
     def __call__(
         self,
@@ -386,8 +429,21 @@ class OrthoProfiler:
         pe = east[:, None] - tn[:, None] * offsets[None, :]
         pn = north[:, None] + te[:, None] * offsets[None, :]
         rgb = ortho_bilinear(self.ortho, pe, pn)
-        asp = asphalt_reference(rgb, offsets)
+        if self.along_m > 0.0:
+            shifts = np.arange(-self.along_m, self.along_m + 1e-9, self.ortho.cell)
+            rgb = np.mean(
+                [
+                    ortho_bilinear(self.ortho, pe + te[:, None] * a, pn + tn[:, None] * a)
+                    for a in shifts
+                ],
+                axis=0,
+            )
+        asp = asphalt_reference(rgb, offsets, half_m=self.ref_half_m, closed=self.closed)
+        if self.grass_b_min is not None:
+            asp = asp.without_grass(self.grass_b_min)
         self.asphalt = asp
+        self.lum = colour_parts(rgb)[0]
+        self.last = (east, north, te, tn)
         c = colour_distance(rgb, asp.ref()) / asp.spread[:, None]
         prof = 1.0 + np.maximum(c - NOISE_C, 0.0)
         return prof, np.full(len(east), 1.0 + SPLIT_C - NOISE_C)
@@ -435,10 +491,13 @@ def half_rise(dist: np.ndarray, rel: np.ndarray) -> np.ndarray:
     return out
 
 
-def refine_on_ortho(walk: sv.Walk, ortho: sv.Ortho, asphalt: Asphalt) -> sv.Walk:
+def refine_on_ortho(
+    walk: sv.Walk, ortho: sv.Ortho, asphalt: Asphalt, *, closed: bool = True
+) -> sv.Walk:
     """The walk's edges placed at the half-rise of the step on the photo
-    (:data:`FINE_STEP_M`), then bridged again for continuity; the openings'
-    physical edges are kept as the walk found them."""
+    (:data:`FINE_STEP_M`), then bridged again for continuity (round the
+    lap, or along an open line); the openings' physical edges are kept as
+    the walk found them."""
     import dataclasses
 
     rel = np.arange(-FINE_INSIDE_M[0], FINE_PEAK_M[1] + 1e-9, FINE_STEP_M)
@@ -454,8 +513,8 @@ def refine_on_ortho(walk: sv.Walk, ortho: sv.Ortho, asphalt: Asphalt) -> sv.Walk
         ok = np.isfinite(fine) & (np.abs(fine) <= FINE_MAX_M) & np.isfinite(edge)
         raw[side] = np.where(ok, edge + np.where(ok, fine, 0.0), edge)
         count.append(int(np.count_nonzero(ok)))
-    left_b, br_l = sv.bridge_edge(raw["left"], "left", sv.DS_M)
-    right_b, br_r = sv.bridge_edge(raw["right"], "right", sv.DS_M)
+    left_b, br_l = sv.bridge_edge(raw["left"], "left", sv.DS_M, closed=closed)
+    right_b, br_r = sv.bridge_edge(raw["right"], "right", sv.DS_M, closed=closed)
     return dataclasses.replace(
         walk,
         left_raw=raw["left"],
@@ -1342,7 +1401,7 @@ def run_survey_okayama(
     east, north = sv.latlon_to_jpc(lat, lon, PLANE)
     logger.info("seed: OSM way %s v%s, %d nodes", OSM_WAY, version, len(lat))
     ortho = ortho_mosaic(root, fetch=fetch)
-    grid, _ = grid_mosaic(root, fetch=fetch)
+    grid, flag = grid_mosaic(root, fetch=fetch)
     gsi = GsiSurface(GsiPngTiles(root / "gsi", GSI_LAYER, GSI_ZOOM, fetch=fetch), PLANE)
     profiler = OrthoProfiler(ortho)
     ce, cn = centred_seed(east, north, profiler)
@@ -1414,6 +1473,19 @@ def run_survey_okayama(
     ]
     out = write_table(survey, table_path or default_table_path(), header)
     report.notes.append(f"Table: {out}")
+    # the pit lane, between its joins on the table just written
+    from . import survey_okayama_pit as sop
+
+    pit = sop.survey_pit_lane(
+        root, survey.columns, survey.meta["mouths"], ortho, gsi, grid, flag, fetch=fetch
+    )
+    pit_items, pit_notes = sop.check_pit(pit)
+    report.items += pit_items
+    report.notes += pit_notes
+    pit_out = sop.write_pit_table(
+        pit, Path(out).with_name("okayama_gp_pit.csv") if table_path else None
+    )
+    report.notes.append(f"Pit lane table: {pit_out}")
     if figures:
         fig_dir = root / "figures"
         paths = [
@@ -1427,6 +1499,7 @@ def run_survey_okayama(
             )
         ]
         paths += draw_strips(survey, ortho, fig_dir)
+        paths += sop.draw_pit_strips(pit, ortho, fig_dir)
         report.notes.append("Figures: " + ", ".join(str(p) for p in paths))
     return report
 

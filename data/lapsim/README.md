@@ -97,9 +97,9 @@ pit lane as surveyed from the air (#251):
 with the asphalt's edges, the track limits, kerbs, height, grade and bank.
 Written by `just tire-lapsim survey-fuji`; not edited by hand. Derived from
 VIRTUAL SHIZUOKA 2019 LiDAR, Shizuoka Prefecture (静岡県), CC BY 4.0,
-processed. Okayama International Circuit's full course (#558):
-`okayama_gp.csv`, the same format, written by `just tire-lapsim
-survey-okayama`; edges from the Okayama iBox orthophoto (Okayama
+processed. Okayama International Circuit's full course and pit lane
+(#558): `okayama_gp.csv` and `okayama_gp_pit.csv`, the same formats,
+written by `just tire-lapsim survey-okayama`; edges from the Okayama iBox orthophoto (Okayama
 Prefecture, CC BY 4.0, edited), heights from GSI's elevation tiles
 (出典：国土地理院ウェブサイト, 加工して作成); OpenStreetMap only seeds the search.
 The columns, the full attribution and the rules for working on them are in
