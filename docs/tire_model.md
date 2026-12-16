@@ -1433,6 +1433,40 @@ recurrence, 450 k residuals). Parameter recovery on synthetic stints, with
 and without the 0.03 bar quantisation and with the speed-pressure effect, is
 unit-tested.
 
+**The running sums restart per stint (2026-12-15).** A row's temperature
+is `exp(−S) · (T_start + ΣG)` between the row and its segment's start, the
+heat terms `G` growing like `exp(b · seconds since the start)`. The two
+running sums (`S` of `b`, `ΣG`) were one cumulative sum down the whole
+design, so a row's difference was taken from a sum every earlier stint had
+grown, and its rounding error was set by that sum's size. On the committed
+dataset the sum reaches 8e5 in the dry design and 1e5 in the rain design
+(exponents up to 8), for errors up to 1.2e-9 K; but it grows with every
+long stint at a short τ, and once the errors approach the change a forward
+finite-difference step makes (about 1e-6 K) the Jacobian the fit is solved
+with is wrong in places and the solver can stop short of the minimum, at a
+point that moves with last-bit noise in the linear algebra.
+`_Design._integrate` now restarts both sums at every block of rows no
+segment spans
+(`statespace._sum_blocks`: at least every stint, and a stretch re-anchored
+after the last hole); the arithmetic within a block is unchanged. A stint's
+temperatures are now the same bits alone or behind any other stints, and on
+thirty-one hour-long stints at a wet τ of 200 s the integration matches the
+closed form to 1e-11 K (8e-5 K before); both are unit-tested.
+
+Measured on the committed dataset: the production fit moves by at most
+1.1e-4 in τ, 2.3e-5 in K and 2.6e-4 in `g_transfer`, and the compound
+multipliers not at all (κ of the FJ, 1.2e-7, sits near its lower bound of
+0, and its 1 % move means nothing). Runs that differ only by last-bit noise in the
+linear algebra moved the fitted τ by up to 2.6e-4, K by 2.1e-4 and
+`g_transfer` by 9e-4 before, and move them by 7.5e-5, 2.3e-5 and 4.9e-5
+now; the rain solve's final cost spread over such runs went from 1.5e-4 to
+1.6e-5 relative (it stopped on `ftol` every time, before and after). On the
+standing holdout (`lapsim check-pressure-holdout`: 15 folds, 129 sessions,
+5,703 rows, the same rows both sides) no fold's τ or K moved by more than
+4.2e-4, the calculator stays at 36.19 mbar (per session −0.0002 ± 0.0002
+mbar) and the served arm at 36.12 (−0.0001 ± 0.0002); the largest single
+prediction moved by 0.04 mbar.
+
 History: the per-second fit replaced the per-lap closed form in 2026-10
 (τ 5–15 % shorter, K 5–15 % higher, the τ·K product unchanged; held-out
 results in §4.0a); the per-track constant it still carried then was
