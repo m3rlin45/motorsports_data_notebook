@@ -312,6 +312,28 @@ internal static class StatementCheck
         return new TeamTables(columns, indexes);
     }
 
+    /// <summary>
+    /// A statement's arguments as the data layer sends them: its record's readable properties, as
+    /// the library sends them; and, where it names no team, the team the request's transaction adds
+    /// beside them (Transaction.OfTeam, a Guid), as a statement of TeamSql is sent. A statement sent
+    /// without one leaves @team unbound and fails, closed. The snapshot of the statements writes the
+    /// same list (<see cref="Snapshot"/>).
+    /// </summary>
+    internal static List<(string Name, Type Type)> ArgumentsOf(FoundStatement statement)
+    {
+        var arguments = statement
+            .Arguments.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
+            .Select(property => (property.Name, Type: Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType))
+            .ToList();
+        if (!arguments.Any(argument => argument.Name.Equals(Transaction.TeamParameter, StringComparison.OrdinalIgnoreCase)))
+        {
+            arguments.Add((Transaction.TeamParameter, typeof(Guid)));
+        }
+
+        return arguments;
+    }
+
     /// <summary>One statement, inside its savepoint.</summary>
     private static async Task PlanAsync(
         NpgsqlConnection connection,
@@ -323,18 +345,7 @@ internal static class StatementCheck
     {
         void Find(StatementRule rule, string what) => findings.Add(new Finding(statement, rule, what));
 
-        // A record's readable properties, as the library sends them; and, where it names no team, the
-        // team the request's transaction adds beside them (Transaction.OfTeam, a Guid), as a statement
-        // of TeamSql is sent. A statement sent without one leaves @team unbound and fails, closed.
-        var arguments = statement
-            .Arguments.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
-            .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
-            .Select(property => (property.Name, Type: Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType))
-            .ToList();
-        if (!arguments.Any(argument => argument.Name.Equals(Transaction.TeamParameter, StringComparison.OrdinalIgnoreCase)))
-        {
-            arguments.Add((Transaction.TeamParameter, typeof(Guid)));
-        }
+        var arguments = ArgumentsOf(statement);
 
         var typed = true;
         foreach (var (argument, type) in arguments)

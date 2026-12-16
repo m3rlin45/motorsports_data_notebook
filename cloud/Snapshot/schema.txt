@@ -1,0 +1,266 @@
+# The schema as a database migrated from empty reports it (#443 K10.5): every table of our
+# schemas, with its columns in order, its constraints and the indexes no constraint owns.
+# Written by `just cloud-snapshot` and held by SnapshotTests; never edited by hand.
+
+account.address_change
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column new_email text
+  column token_hash bytea not null
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column used_at timestamp with time zone
+  column ended_at timestamp with time zone
+  constraint address_change_new_email_lower CHECK ((new_email = lower(new_email)))
+  constraint address_change_no_address_ended CHECK (((new_email IS NOT NULL) OR (ended_at IS NOT NULL)))
+  constraint address_change_pkey PRIMARY KEY (id)
+  constraint address_change_token_hash_key UNIQUE (token_hash)
+  constraint address_change_token_hash_length CHECK ((octet_length(token_hash) = 32))
+  constraint address_change_used_or_ended CHECK (((used_at IS NULL) OR (ended_at IS NULL)))
+  constraint address_change_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
+  CREATE INDEX address_change_created_at_idx ON account.address_change USING btree (created_at)
+  CREATE INDEX address_change_user_id_created_at_idx ON account.address_change USING btree (user_id, created_at)
+
+account.auth_code
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column team_id uuid not null
+  column client text not null
+  column code_hash bytea not null
+  column pkce_challenge bytea not null
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column used_at timestamp with time zone
+  constraint auth_code_code_hash_key UNIQUE (code_hash)
+  constraint auth_code_code_hash_length CHECK ((octet_length(code_hash) = 32))
+  constraint auth_code_pkce_challenge_length CHECK ((octet_length(pkce_challenge) = 32))
+  constraint auth_code_pkey PRIMARY KEY (id)
+  constraint auth_code_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
+
+account.credential
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column place smallint not null
+  column credential_id bytea not null
+  column public_key bytea not null
+  column sign_count bigint not null
+  column is_backup_eligible boolean not null
+  column transports text[]
+  column created_at timestamp with time zone not null default now()
+  column last_used_at timestamp with time zone
+  constraint credential_credential_id_key UNIQUE (credential_id)
+  constraint credential_credential_id_length CHECK (((octet_length(credential_id) >= 1) AND (octet_length(credential_id) <= 1023)))
+  constraint credential_pkey PRIMARY KEY (id)
+  constraint credential_place_range CHECK (((place >= 1) AND (place <= 10)))
+  constraint credential_sign_count_range CHECK (((sign_count >= 0) AND (sign_count <= '4294967295'::bigint)))
+  constraint credential_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
+  constraint credential_user_id_place_key UNIQUE (user_id, place)
+
+account.page_pass
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column team_id uuid
+  column pass_hash bytea not null
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  constraint page_pass_pass_hash_key UNIQUE (pass_hash)
+  constraint page_pass_pass_hash_length CHECK ((octet_length(pass_hash) = 32))
+  constraint page_pass_pkey PRIMARY KEY (id)
+  constraint page_pass_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
+
+account.recovery
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column token_hash bytea not null
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column used_at timestamp with time zone
+  column ended_at timestamp with time zone
+  constraint recovery_pkey PRIMARY KEY (id)
+  constraint recovery_token_hash_key UNIQUE (token_hash)
+  constraint recovery_token_hash_length CHECK ((octet_length(token_hash) = 32))
+  constraint recovery_used_or_ended CHECK (((used_at IS NULL) OR (ended_at IS NULL)))
+  constraint recovery_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
+  CREATE INDEX recovery_created_at_idx ON account.recovery USING btree (created_at)
+  CREATE INDEX recovery_user_id_created_at_idx ON account.recovery USING btree (user_id, created_at)
+
+account.sign_in
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column team_id uuid not null
+  column kind text not null
+  column credential_hash bytea not null
+  column device_name text
+  column asserted_at timestamp with time zone
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column revoked_at timestamp with time zone
+  constraint sign_in_credential_hash_key UNIQUE (credential_hash)
+  constraint sign_in_credential_hash_length CHECK ((octet_length(credential_hash) = 32))
+  constraint sign_in_pkey PRIMARY KEY (id)
+  constraint sign_in_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
+  CREATE INDEX sign_in_team_id_user_id_idx ON account.sign_in USING btree (team_id, user_id)
+  CREATE INDEX sign_in_user_id_idx ON account.sign_in USING btree (user_id)
+
+account.sign_in_use
+  column sign_in_id uuid not null
+  column last_seen_at timestamp with time zone not null
+  constraint sign_in_use_pkey PRIMARY KEY (sign_in_id)
+
+account.user_account
+  column id uuid not null default uuidv7()
+  column email text not null
+  column email_verified_at timestamp with time zone
+  column name text
+  column created_at timestamp with time zone not null default now()
+  column birth_date date
+  column country text
+  constraint user_account_birth_date_floor CHECK ((birth_date >= '1900-01-01'::date))
+  constraint user_account_country_code CHECK ((country ~ '^[A-Z]{2}$'::text))
+  constraint user_account_email_key UNIQUE (email)
+  constraint user_account_email_lower CHECK ((email = lower(email)))
+  constraint user_account_pkey PRIMARY KEY (id)
+
+account.user_security_event
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column kind text not null
+  column at timestamp with time zone not null default clock_timestamp()
+  column detail text
+  constraint user_security_event_pkey PRIMARY KEY (id)
+  constraint user_security_event_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
+  CREATE INDEX user_security_event_user_id_at_idx ON account.user_security_event USING btree (user_id, at)
+
+account.webauthn_ceremony
+  column id uuid not null default uuidv7()
+  column kind text not null
+  column state text not null
+  column team_id uuid
+  column invitation_id uuid
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column used_at timestamp with time zone
+  column recovery_id uuid
+  constraint webauthn_ceremony_invitation CHECK (((team_id IS NULL) = (invitation_id IS NULL)))
+  constraint webauthn_ceremony_one_binding CHECK (((recovery_id IS NULL) OR (invitation_id IS NULL)))
+  constraint webauthn_ceremony_pkey PRIMARY KEY (id)
+  constraint webauthn_ceremony_recovery_fkey FOREIGN KEY (recovery_id) REFERENCES account.recovery(id) ON DELETE CASCADE
+
+operator.policy_script
+  column one boolean not null default true
+  column hash text not null
+  column applied_at timestamp with time zone not null default now()
+  constraint policy_script_one_check CHECK (one)
+  constraint policy_script_pkey PRIMARY KEY (one)
+
+operator.schema_version
+  column version integer not null
+  column name text not null
+  column hash text not null
+  column applied_at timestamp with time zone not null default now()
+  constraint schema_version_pkey PRIMARY KEY (version)
+
+operator.support_entry
+  column id uuid not null default uuidv7()
+  column team_id uuid not null
+  column reason text not null
+  column login text not null
+  column entered_at timestamp with time zone not null
+  column ends_at timestamp with time zone not null
+  constraint support_entry_ends_after_entered CHECK ((ends_at > entered_at))
+  constraint support_entry_pkey PRIMARY KEY (id)
+  constraint support_entry_reason_length CHECK ((length(reason) >= 10))
+  CREATE INDEX support_entry_login_entered_at_idx ON operator.support_entry USING btree (login, entered_at DESC)
+
+operator.team
+  column id uuid not null
+  column name text not null
+  column status text not null default 'active'::text
+  column status_reason text
+  column created_at timestamp with time zone not null default now()
+  constraint team_pkey PRIMARY KEY (id)
+
+setup.script
+  column name text not null
+  column hash text not null
+  column applied_at timestamp with time zone not null default now()
+  constraint script_pkey PRIMARY KEY (name)
+
+team.audit_outbox
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column at timestamp with time zone not null default clock_timestamp()
+  column actor_id uuid
+  column actor_kind text not null
+  column action text not null
+  column target_id uuid
+  column target_kind text
+  column detail text
+  constraint audit_outbox_pkey PRIMARY KEY (team_id, id)
+  constraint audit_outbox_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+
+team.invitation
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column email text
+  column role text not null
+  column person_id uuid
+  column token_hash bytea not null
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column accepted_at timestamp with time zone
+  column invited_by uuid
+  column revoked_at timestamp with time zone
+  column scoped boolean not null default false
+  column guardian_consent_at timestamp with time zone
+  constraint invitation_accepted_clears_email CHECK (((accepted_at IS NULL) OR (email IS NULL)))
+  constraint invitation_accepted_or_revoked CHECK (((accepted_at IS NULL) OR (revoked_at IS NULL)))
+  constraint invitation_email_lower CHECK ((email = lower(email)))
+  constraint invitation_inviter CHECK (((role = 'owner'::text) OR (invited_by IS NOT NULL)))
+  constraint invitation_owner_shape CHECK (((role <> 'owner'::text) OR ((NOT scoped) AND (guardian_consent_at IS NULL))))
+  constraint invitation_person_fkey FOREIGN KEY (team_id, person_id) REFERENCES team.person(team_id, id) ON DELETE SET NULL (person_id)
+  constraint invitation_pkey PRIMARY KEY (team_id, id)
+  constraint invitation_role CHECK ((role = ANY (ARRAY['owner'::text, 'admin'::text, 'engineer'::text, 'driver'::text, 'viewer'::text])))
+  constraint invitation_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint invitation_token_hash_key UNIQUE (team_id, token_hash)
+  constraint invitation_token_hash_length CHECK ((octet_length(token_hash) = 32))
+  CREATE INDEX invitation_email_created_at_idx ON team.invitation USING btree (email, created_at)
+  CREATE INDEX invitation_team_id_created_at_idx ON team.invitation USING btree (team_id, created_at)
+
+team.membership
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column person_id uuid not null
+  column user_id uuid not null
+  column role text not null
+  column scoped boolean not null default false
+  column created_at timestamp with time zone not null default now()
+  column ends_at timestamp with time zone
+  column support_reason text
+  column by_operator boolean not null default false
+  column guardian_consent_at timestamp with time zone
+  column guardian_consent_by uuid
+  constraint membership_guardian_consent_shape CHECK (((guardian_consent_by IS NULL) OR (guardian_consent_at IS NOT NULL)))
+  constraint membership_owner_consent CHECK (((role <> 'owner'::text) OR (guardian_consent_at IS NULL)))
+  constraint membership_owner_shape CHECK (((role <> 'owner'::text) OR ((NOT scoped) AND (ends_at IS NULL))))
+  constraint membership_person_fkey FOREIGN KEY (team_id, person_id) REFERENCES team.person(team_id, id) ON DELETE RESTRICT
+  constraint membership_person_key UNIQUE (team_id, person_id)
+  constraint membership_pkey PRIMARY KEY (team_id, id)
+  constraint membership_role CHECK ((role = ANY (ARRAY['owner'::text, 'admin'::text, 'engineer'::text, 'driver'::text, 'viewer'::text])))
+  constraint membership_support_shape CHECK ((((support_reason IS NULL) AND (NOT by_operator)) OR ((support_reason IS NOT NULL) AND (length(support_reason) >= 10) AND (role = 'viewer'::text) AND (NOT scoped) AND (ends_at IS NOT NULL) AND (ends_at <= (created_at + '72:00:00'::interval)))))
+  constraint membership_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  constraint membership_user_key UNIQUE (team_id, user_id)
+  CREATE UNIQUE INDEX membership_one_owner ON team.membership USING btree (team_id) WHERE (role = 'owner'::text)
+
+team.person
+  column team_id uuid not null
+  column id uuid not null default uuidv7()
+  column name text not null
+  column removed_at timestamp with time zone
+  column created_at timestamp with time zone not null default now()
+  constraint person_pkey PRIMARY KEY (team_id, id)
+  constraint person_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+
+team.team
+  column team_id uuid not null
+  constraint team_pkey PRIMARY KEY (team_id)
