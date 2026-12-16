@@ -14,7 +14,7 @@ public static class InvitationMail
     public const string Subject = "Your invitation to Inferno Racing";
 
     /// <summary>The message to the owner a team was made for.</summary>
-    /// <param name="from">The environment: its sender, and the sign-in host the link is on.</param>
+    /// <param name="from">The environment: its sender, and the web app the link is on.</param>
     /// <param name="address">The owner's address, plain (<see cref="MailAddresses.IsPlain"/>).</param>
     /// <param name="team">The team's name, as the operator wrote it.</param>
     /// <param name="person">The owner's name, as the operator wrote it.</param>
@@ -39,7 +39,7 @@ public static class InvitationMail
 
             To accept, open this link and save a passkey:
 
-            {link.At(from.SignInOrigin)}
+            {link.At(from.WebOrigin)}
 
             The link works once, within {MakeTeamCommand.InvitationLifetime.Days} days. If you were not
             expecting this invitation, ignore it: nothing happens unless the

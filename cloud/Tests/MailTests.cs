@@ -34,7 +34,10 @@ public sealed class MailTests
         Assert.Equal("Your invitation to Inferno Racing", read.Subject);
         Assert.Equal(new Dictionary<string, string> { ["Auto-Submitted"] = "auto-generated" }, read.Headers);
 
-        var link = Link.At("https://auth.staging.inferno.racing");
+        // The link opens the web app's page, which starts the sign-in that enrolling ends in
+        // (#433 ruling 101): an origin of the compiled table, never the sign-in host's.
+        var link = Link.At("https://staging.inferno.racing");
+        Assert.StartsWith($"https://staging.inferno.racing/invited#{Link.Team:D}.", link, StringComparison.Ordinal);
         Assert.Equal(
             "Hello Ada Owner,\n"
                 + "\n"
@@ -355,7 +358,7 @@ public sealed class MailTests
             printed
         );
         Assert.Contains("\n\nHello Ada Owner,\n\nYou are invited to be the owner of the team \"東京レーシング\" on Inferno Racing.\n", printed);
-        Assert.Contains($"\n{Link.At("http://localhost:8081")}\n", printed);
+        Assert.Contains($"\n{Link.At("http://localhost:8080")}\n", printed);
     }
 #endif
 

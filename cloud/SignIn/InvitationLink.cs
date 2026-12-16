@@ -4,9 +4,13 @@ using System.Security.Cryptography;
 namespace InfernoCloud.SignIn;
 
 /// <summary>
-/// An invitation's link (#434 B2, B9; #443 K3.3): <c>&lt;sign-in origin&gt;/invitation#&lt;team&gt;.&lt;token&gt;</c>,
+/// An invitation's link (#434 B2, B9; #443 K3.3; #433 ruling 101): <c>&lt;web origin&gt;/invited#&lt;team&gt;.&lt;token&gt;</c>,
 /// the team's id and the token in base64url. The two are after <c>#</c>, which a browser does not
-/// send, so that neither reaches a server's log; the page hands them to the sign-in service. The
+/// send, so that neither reaches a server's log. The web app's page starts a sign-in and sends the
+/// browser on to the invitation page of the sign-in host its own table names (never a server's
+/// answer) with the two in its fragment, keeping nothing and sending nothing to the web app's
+/// server; that page hands them to the sign-in service. A link
+/// on the sign-in host itself (<c>/invitation#&lt;team&gt;.&lt;token&gt;</c>, as mailed before) still enrols. The
 /// database keeps the token's hash only (<see cref="Hash"/>), found within its team.
 /// </summary>
 /// <param name="Team">The team the invitation is to.</param>
@@ -16,8 +20,8 @@ public sealed record InvitationLink(Guid Team, byte[] Token)
     /// <summary>A token's length: 256 random bits.</summary>
     public const int TokenBytes = 32;
 
-    /// <summary>The path of the sign-in host's page that takes an invitation.</summary>
-    public const string Path = "/invitation";
+    /// <summary>The path of the web app's page that a link opens.</summary>
+    public const string Path = "/invited";
 
     /// <summary>A new token, from the system's cryptographic random source.</summary>
     public static byte[] NewToken() => RandomNumberGenerator.GetBytes(TokenBytes);
@@ -28,8 +32,8 @@ public sealed record InvitationLink(Guid Team, byte[] Token)
     /// <summary>What the database keeps of a token: its SHA-256.</summary>
     public static byte[] HashOf(ReadOnlySpan<byte> token) => SHA256.HashData(token);
 
-    /// <summary>The link on the sign-in host at <paramref name="signInOrigin"/>.</summary>
-    public string At(string signInOrigin) => $"{signInOrigin}{Path}#{Fragment}";
+    /// <summary>The link on the web app at <paramref name="webOrigin"/>.</summary>
+    public string At(string webOrigin) => $"{webOrigin}{Path}#{Fragment}";
 
     /// <summary>What follows <c>#</c>.</summary>
     public string Fragment => $"{Team:D}.{Base64Url.EncodeToString(Token)}";

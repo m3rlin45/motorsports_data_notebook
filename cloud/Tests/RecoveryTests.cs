@@ -250,7 +250,7 @@ public sealed class RecoveryTests(TestCluster cluster)
         var credential = RandomNumberGenerator.GetBytes(16);
         var recovered = await World.RecoverAsync(cluster, World.OwnerAddress("alpha"), credential, Cancel);
 
-        Assert.Equal((alpha.User, 2, 4, 1, 2, 2), (recovered.Account, recovered.PasskeysRemoved, recovered.PassesRemoved, recovered.CodesEnded, recovered.SignInsEnded, recovered.TeamsTold));
+        Assert.Equal((alpha.User, 2, 5, 1, 2, 2), (recovered.Account, recovered.PasskeysRemoved, recovered.PassesRemoved, recovered.CodesEnded, recovered.SignInsEnded, recovered.TeamsTold));
         Assert.Equal(
             $"{recovered.Credential} place 1, id {Convert.ToHexStringLower(credential)}, count 0",
             await Look<string>(
@@ -292,7 +292,7 @@ public sealed class RecoveryTests(TestCluster cluster)
             Assert.Equal(("28000", "guard: refused"), (refused.SqlState, refused.MessageText));
         }
 
-        var detail = $"by recovery {recovered.Recovery}: passkey {recovered.Credential} saved, 2 passkeys and 4 passes removed, 1 codes and 2 sign-ins ended";
+        var detail = $"by recovery {recovered.Recovery}: passkey {recovered.Credential} saved, 2 passkeys and 5 passes removed, 1 codes and 2 sign-ins ended";
         Assert.Equal(
             $"{alpha.User} recovered: {detail}",
             await Look<string>("select format('%s %s: %s', user_id, kind, detail) from account.user_security_event where kind = 'recovered'")
@@ -505,6 +505,7 @@ public sealed class RecoveryTests(TestCluster cluster)
                 key,
                 recovery,
                 (state, _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16))),
+                new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
                 Cancel
             )
         );
@@ -698,7 +699,7 @@ public sealed class RecoveryTests(TestCluster cluster)
             );
             (alphaKey, bravoKey) = (new InvitationKey(alpha.Team, alphaInvited), new InvitationKey(bravo.Team, bravoInvited));
             usedRegistration = Assert.IsType<InvitationOpening.Opened>(await signIn.OpenInvitationAsync(alphaKey, DateTimeOffset.UtcNow.AddMinutes(5), Begin, Cancel)).Ceremony;
-            account = Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, Cancel)).Account;
+            account = Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel)).Account;
             unusedRegistration = Assert.IsType<InvitationOpening.Opened>(await signIn.OpenInvitationAsync(bravoKey, DateTimeOffset.UtcNow.AddMinutes(5), Begin, Cancel)).Ceremony;
             usedAssertion = (await signIn.OpenSignInAsync(DateTimeOffset.UtcNow.AddMinutes(5), _ => Task.FromResult(new SignInCeremony("{}", "{}")), Cancel)).Ceremony;
             Assert.IsType<SignInStep<SignedIn>.Done>(
@@ -719,8 +720,8 @@ public sealed class RecoveryTests(TestCluster cluster)
         {
             var signIn = new SignInDatabase(database);
             Task<VerifiedPasskey?> Verify(string state, IPasskeyLookups _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16)));
-            Assert.IsType<InvitationAcceptance.Refused>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, Cancel));
-            Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(bravoKey, unusedRegistration, Verify, Cancel));
+            Assert.IsType<InvitationAcceptance.Refused>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel));
+            Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(bravoKey, unusedRegistration, Verify, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel));
             foreach (var (ceremony, step) in new[] { (usedAssertion, "Refused"), (unusedAssertion, "Done") })
             {
                 var finished = await signIn.FinishSignInAsync(

@@ -1,6 +1,6 @@
-// The web app's pages (cloud/web: session.js with app.js or signed-in.js) outside a browser, as
-// the tabs of one browser: each page's scripts run in a context of their own, against the elements
-// its HTML file has, with one localStorage and one cookie jar that every tab shares, a
+// The web app's pages (cloud/web: session.js with app.js, signed-in.js or invited.js) outside a
+// browser, as the tabs of one browser: each page's scripts run in a context of their own, against
+// the elements its HTML file has, with one localStorage and one cookie jar that every tab shares, a
 // sessionStorage of the tab's own, and a stand-in for the web server that answers as WebApi does.
 // A change to localStorage is told to every other tab that is awake, as a "storage" event; a tab
 // that is asleep (frozen, in the back-forward cache) is told nothing. Everything a page awaits is
@@ -85,9 +85,13 @@ class Server {
     return session?.live ? session.team : null;
   }
 
+  // What /api/sign-in-host answers: the sign-in host's origin, unless a test says otherwise (404
+  // where the service has no API, as production's until its switch).
+  signInHostAnswer = [200, { signInHost }];
+
   answer(browser, path, body, mark) {
     if (path === "/api/sign-in-host") {
-      return [200, { signInHost }];
+      return this.signInHostAnswer;
     }
     if (path === "/api/session/create") {
       const given = this.codes.get(body.code);
@@ -153,6 +157,16 @@ class Storage {
   }
 }
 
+// Storage the browser refuses the site: every use throws, as a browser that blocks a site's data does.
+const refused = new Proxy(
+  {},
+  {
+    get() {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    },
+  },
+);
+
 // What a page's own localStorage is: the browser's one, whose changes are told to the other tabs.
 function localFor(browser, page) {
   const shared = browser.local;
@@ -177,10 +191,21 @@ function localFor(browser, page) {
 }
 
 class Browser {
+  // The web app's origin the tabs are on, and the sign-in host a page of it is to send them to.
+  origin = "https://staging.inferno.racing";
+  signInHost = signInHost;
   server = new Server();
   local = new Storage();
   cookie = null;
   tabs = [];
+  // Whether the web server answers at all; a fetch fails where it does not.
+  reachable = true;
+  // Whether the browser lets the site keep anything (a refusal throws at every use), and whether
+  // it has crypto.subtle (a secure context).
+  storing = true;
+  subtle = true;
+  // Whether crypto.subtle's digest fails where it exists.
+  digestFails = false;
 
   tab() {
     const tab = new Tab(this);
@@ -228,13 +253,34 @@ class Tab {
     return this.page;
   }
 
-  // The tab goes to the sign-in host, with the challenge and the state in the fragment.
+  // The tab goes to the sign-in host, with the challenge and the state in the fragment: to its
+  // sign-in page, or to its invitation page with the invitation as well.
   leave(address) {
     const url = new URL(address);
-    assert.equal(url.origin, signInHost);
+    assert.equal(url.origin, this.browser.signInHost);
+    assert.ok(["/", "/invitation"].includes(url.pathname), url.pathname);
     const given = new URLSearchParams(url.hash.slice(1));
-    this.atSignInHost = { challenge: given.get("challenge"), state: given.get("state") };
+    this.atSignInHost = {
+      page: url.pathname,
+      invitation: given.get("invitation"),
+      challenge: given.get("challenge"),
+      state: given.get("state"),
+      fragment: url.hash.slice(1),
+    };
     this.page = null;
+  }
+
+  // At the sign-in host's invitation page: the passkey saved, and back to /signed-in with a code
+  // for the team where the web app sent a challenge and a state. Where it sent none, the person is
+  // enrolled and not signed in (null), and signs in from the app.
+  enrolIn(team) {
+    const { page, challenge } = this.atSignInHost;
+    assert.equal(page, "/invitation");
+    if (challenge === null) {
+      this.atSignInHost = null;
+      return null;
+    }
+    return this.signInAs(team);
   }
 
   // At the sign-in host: the passkey and the team, and back to /signed-in with the code.
@@ -286,6 +332,8 @@ function load(tab, name, hash) {
     found,
     loadedWith: browser.mark,
     sent: [],
+    bodies: [],
+    replaced: [],
     reloads: 0,
     document: null,
     shown: (id) => !found.get(id).hidden,
@@ -327,28 +375,39 @@ function load(tab, name, hash) {
     URL,
     URLSearchParams,
     TextEncoder,
-    crypto,
+    // The page's crypto (above): without subtle where the browser has none, and with a digest
+    // that fails where a test says so.
+    crypto: !browser.subtle
+      ? { getRandomValues: crypto.getRandomValues }
+      : browser.digestFails
+        ? { getRandomValues: crypto.getRandomValues, subtle: { digest: () => Promise.reject(new DOMException("The operation failed.", "OperationError")) } }
+        : crypto,
     console,
-    localStorage: localFor(browser, page),
-    sessionStorage: tab.session,
+    localStorage: browser.storing ? localFor(browser, page) : refused,
+    sessionStorage: browser.storing ? tab.session : refused,
     document: page.document,
     location: {
+      origin: browser.origin,
       hash,
       pathname: `/${name}`,
       assign: (address) => navigate(() => tab.leave(address)),
-      replace: (address) => navigate(() => tab.go(address.slice(1))),
+      replace: (address) => navigate(() => (address.startsWith("/") ? tab.go(address.slice(1)) : tab.leave(address))),
       reload() {
         page.reloads++;
         navigate(() => tab.go(name));
       },
     },
-    history: { replaceState: () => {} },
+    history: { replaceState: (state, title, address) => page.replaced.push(address) },
     addEventListener(type, listener) {
       (windowListeners[type] ??= []).push(listener);
     },
     async fetch(path, init) {
       const mark = init.headers["X-Inferno-Session"] ?? null;
       page.sent.push({ path, mark });
+      page.bodies.push(init.body);
+      if (!browser.reachable) {
+        throw new TypeError("Failed to fetch");
+      }
       const [status, body = null] = browser.server.answer(browser, path, JSON.parse(init.body), mark);
       const response = { status, ok: status === 200, json: async () => body };
       if (!tab.holdNext) {
@@ -574,4 +633,179 @@ test("/signed-in does not reload when the kept mark changes while it finishes", 
   assert.equal(c.page.name, "app");
   assert.equal(c.shows, "Bravo Racing");
   assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+});
+
+for (const [what, set, said] of [
+  ["no crypto.subtle", (browser) => (browser.subtle = false), /needs a recent browser, on a secure \(https\) address/],
+  ["the site's storage refused", (browser) => (browser.storing = false), /does not let the page keep what signing in needs/],
+]) {
+  test(`/app signed out where the browser cannot sign in (${what}) says why and offers no "Sign in"`, async () => {
+    const browser = new Browser();
+    set(browser);
+    const tab = browser.tab();
+    const page = tab.go("app");
+    await settle();
+
+    assert.deepEqual(page.sent.map((request) => request.path), ["/api/sign-in-host"]);
+    assert.equal(page.shown("signed-out"), false);
+    assert.equal(page.shown("opening"), false);
+    assert.match(page.text("problem"), said);
+  });
+}
+
+// --- The page an invitation's link opens (/invited) ----------------------------------------------
+
+const invitedTeam = "0193b6a0-0000-7000-8000-000000000001";
+const invitedToken = "T".repeat(42) + "w";
+const invitation = `${invitedTeam}.${invitedToken}`;
+
+// Everything the browser holds for the site, and every body the pages of a tab sent its server:
+// where the invitation's token must never be.
+function heldAnywhere(browser, tab) {
+  return [
+    ...browser.local.items.values(),
+    ...tab.session.items.values(),
+    String(browser.cookie),
+    ...tab.pages.flatMap((page) => page.bodies),
+  ].join("\n");
+}
+
+test("an invitation's link: the fragment goes at once, a sign-in is started in the tab, and enrolling ends signed in to the team", async () => {
+  const browser = new Browser();
+  const tab = browser.tab();
+  // Whatever the web server would name, the page asks it nothing.
+  browser.server.signInHostAnswer = [200, { signInHost: "https://elsewhere.example" }];
+  const page = tab.go("invited", `#${invitation}`);
+  assert.deepEqual(page.replaced, ["/invited"]);
+  await settle();
+
+  assert.deepEqual(page.sent, []);
+  const at = tab.atSignInHost;
+  assert.equal(at.page, "/invitation");
+  assert.equal(at.invitation, invitation);
+  assert.deepEqual([...new URLSearchParams(at.fragment).keys()], ["invitation", "challenge", "state"]);
+  const kept = JSON.parse(tab.session.getItem("inferno.sign-in"));
+  assert.equal(at.state, kept.state);
+  assert.equal(at.challenge, createHash("sha256").update(kept.verifier).digest("base64url"));
+  assert.ok(!heldAnywhere(browser, tab).includes(invitedToken));
+
+  tab.enrolIn("Alpha Racing");
+  await settle();
+
+  assert.equal(tab.page.name, "app");
+  assert.equal(tab.shows, "Alpha Racing");
+  assert.equal(tab.session.getItem("inferno.sign-in"), null);
+  assert.ok(!heldAnywhere(browser, tab).includes(invitedToken));
+});
+
+test("a code that comes back with a state this tab did not make is not redeemed, though an invitation started one", async () => {
+  const browser = new Browser();
+  const tab = browser.tab();
+  tab.go("invited", `#${invitation}`);
+  await settle();
+  const { challenge } = tab.atSignInHost;
+
+  // Another's code and state, handed to this browser: what a link to the sign-in host made elsewhere would bring.
+  const code = browser.server.code("Mallory Racing", challenge);
+  const page = tab.go("signed-in", `#code=${code}&state=${"S".repeat(22)}`);
+  await settle();
+
+  assert.deepEqual(page.sent, []);
+  assert.match(page.text("problem"), /could not be finished here/);
+  assert.equal(browser.cookie, null);
+  assert.equal(browser.mark, null);
+});
+
+test("a browser signed in to another team: enrolling replaces that session, as \"Sign in\" would, and an open tab follows", async () => {
+  const { browser, a, alpha } = await twoTabsOnAlpha();
+  const c = browser.tab();
+  c.go("invited", `#${invitation}`);
+  await settle();
+  c.enrolIn("Bravo Racing");
+  await settle();
+
+  assert.equal(c.shows, "Bravo Racing");
+  assert.notEqual(browser.mark, alpha);
+  assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
+  // The first session is not ended: no cookie holds it any more, as when a second sign-in finishes.
+  assert.equal([...browser.server.sessions.values()].find((session) => session.mark === alpha).live, true);
+  assert.equal(a.shows, "Bravo Racing");
+  sentOnlyItsOwnMark(a);
+});
+
+for (const [what, set] of [
+  ["no crypto.subtle", (browser) => (browser.subtle = false)],
+  ["the site's storage refused", (browser) => (browser.storing = false)],
+  ["a digest that fails", (browser) => (browser.digestFails = true)],
+]) {
+  test(`an invitation's link where the browser cannot start a sign-in (${what}): sent on with the invitation alone, to enrol and then sign in`, async () => {
+    const browser = new Browser();
+    set(browser);
+    const tab = browser.tab();
+    const page = tab.go("invited", `#${invitation}`);
+    await settle();
+
+    assert.deepEqual(page.replaced, ["/invited"]);
+    assert.deepEqual(page.sent, []);
+    assert.equal(tab.atSignInHost.invitation, invitation);
+    assert.deepEqual([...new URLSearchParams(tab.atSignInHost.fragment).keys()], ["invitation"]);
+    assert.equal(tab.enrolIn("Alpha Racing"), null);
+    assert.equal(tab.session.getItem("inferno.sign-in"), null);
+    assert.ok(!heldAnywhere(browser, tab).includes(invitedToken));
+  });
+}
+
+test("an invitation's link on production, where the web server has no API: the page sends the browser on to production's sign-in host all the same", async () => {
+  const browser = new Browser();
+  browser.origin = "https://inferno.racing";
+  browser.signInHost = "https://auth.inferno.racing";
+  browser.server.signInHostAnswer = [404];
+  const tab = browser.tab();
+  const page = tab.go("invited", `#${invitation}`);
+  await settle();
+
+  assert.deepEqual(page.sent, []);
+  assert.equal(tab.atSignInHost.page, "/invitation");
+  assert.equal(tab.atSignInHost.invitation, invitation);
+  assert.equal(tab.atSignInHost.state, JSON.parse(tab.session.getItem("inferno.sign-in")).state);
+});
+
+test("an invitation's link opened on an origin the page's table does not hold: it says so, and the invitation goes nowhere", async () => {
+  for (const origin of [
+    "https://inferno-racing.web.app",
+    "https://www.inferno.racing",
+    "http://staging.inferno.racing",
+    "https://staging.inferno.racing:8443",
+    "https://auth.staging.inferno.racing",
+    "http://127.0.0.1:8080",
+  ]) {
+    const browser = new Browser();
+    browser.origin = origin;
+    const tab = browser.tab();
+    const page = tab.go("invited", `#${invitation}`);
+    await settle();
+
+    assert.deepEqual(page.replaced, ["/invited"], origin);
+    assert.equal(tab.page, page, origin);
+    assert.equal(tab.atSignInHost, null, origin);
+    assert.deepEqual(page.sent, [], origin);
+    assert.match(page.text("problem"), /cannot be accepted at this address/, origin);
+    assert.equal(page.shown("opening"), false, origin);
+    assert.equal(tab.session.getItem("inferno.sign-in"), null, origin);
+    assert.ok(!heldAnywhere(browser, tab).includes(invitedToken), origin);
+  }
+});
+
+test("the page opened without an invitation asks for the link and sends nothing", async () => {
+  for (const hash of ["", "#", "#x", `#${invitedTeam}`, `#${invitedTeam}.`, `#${invitation}x`, `#${invitation.slice(1)}`, `#invitation=${invitation}`]) {
+    const browser = new Browser();
+    const tab = browser.tab();
+    const page = tab.go("invited", hash);
+    await settle();
+
+    assert.deepEqual(page.sent, [], hash);
+    assert.equal(tab.atSignInHost, null, hash);
+    assert.match(page.text("problem"), /opens from the link in your invitation/, hash);
+    assert.equal(tab.session.getItem("inferno.sign-in"), null, hash);
+  }
 });

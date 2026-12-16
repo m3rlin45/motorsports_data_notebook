@@ -540,7 +540,7 @@ public sealed class SignInApiTests(TestCluster cluster)
             [(HttpStatusCode.OK, false, true), (HttpStatusCode.OK, false, true), (HttpStatusCode.BadRequest, false, true), (HttpStatusCode.Forbidden, false, true)],
             new[] { opened, accepted, refused, forbidden }.Select(answer => (answer.Status, answer.SetsCookie, answer.NoStore))
         );
-        Assert.Equal("""{"enrolled":true}""", accepted.Body);
+        Assert.Equal(["pass", "team"], accepted.Json.EnumerateObject().Select(property => property.Name));
         Assert.Equal((Answer.RefusedBody, Forbidden), (refused.Body, forbidden.Body));
     }
 
@@ -583,12 +583,36 @@ public sealed class SignInPagesTests
             .Single(entry => entry.GetProperty("target").GetString() == target)
             .Clone();
 
-    /// <summary>The link make-team mails is the address of the invitation's page.</summary>
+    /// <summary>
+    /// The link make-team mails is the address of the web app's page that sends it on, and that page
+    /// sends it to the sign-in host's invitation page, where a link mailed before still opens too.
+    /// </summary>
     [Fact]
-    public void TheLinksPathIsTheInvitationsPage()
+    public void TheLinksPathIsTheWebAppsPageWhichSendsItToTheInvitationsPage()
     {
-        Assert.True(File.Exists(Path.Combine(Pages, InvitationLink.Path.TrimStart('/') + ".html")));
+        Assert.True(File.Exists(Path.Combine(Cloud, "web", InvitationLink.Path.TrimStart('/') + ".html")));
+        Assert.True(Site("server").GetProperty("cleanUrls").GetBoolean());
+        Assert.Contains("\"/invitation#\"", File.ReadAllText(Path.Combine(Cloud, "web", InvitationLink.Path.TrimStart('/') + ".js")), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(Pages, "invitation.html")));
         Assert.True(Site("signin").GetProperty("cleanUrls").GetBoolean());
+    }
+
+    /// <summary>
+    /// Where the web app's page sends an invitation is its own table's (#433, ruling 101): each
+    /// environment's web app and sign-in host as the compiled table names them, the desk's
+    /// included, in that order and no other row. The page asks no server anything.
+    /// </summary>
+    [Fact]
+    public void TheInvitedPagesTableIsTheCompiledTable()
+    {
+        var script = File.ReadAllText(Path.Combine(Cloud, "web", InvitationLink.Path.TrimStart('/') + ".js"));
+        var table = Regex.Match(script, @"\nconst signInHosts = new Map\(\[\n((?:  \[""[^""\n]*"", ""[^""\n]*""\],\n)*)\]\);\n");
+        Assert.True(table.Success);
+        Assert.Equal(
+            [(Deployment.Staging.WebOrigin, Deployment.Staging.SignInOrigin), (Deployment.Production.WebOrigin, Deployment.Production.SignInOrigin), (Deployment.Local.WebOrigin, Deployment.Local.SignInOrigin)],
+            Regex.Matches(table.Groups[1].Value, @"\[""([^""]*)"", ""([^""]*)""\]").Select(row => (row.Groups[1].Value, row.Groups[2].Value))
+        );
+        Assert.DoesNotMatch(@"\b(?:post|fetch)\(|/api/", script);
     }
 
     /// <summary>The four headers Hosting gives a page of either site: its policy, and that no browser keeps it.</summary>
@@ -623,9 +647,12 @@ public sealed class SignInPagesTests
 
     /// <summary>
     /// The main site's (stage 4's contract): clean addresses, and the four headers on the web app's
-    /// two pages and on every script and stylesheet, by three rules and no other. No rule is for
-    /// every path: the site's public page and its logo are production's and are given nothing, and
-    /// no rule lands on the web server's answers, which say <c>private, no-store</c> themselves.
+    /// three pages (the app, the page a sign-in returns to, and the page an invitation's link opens)
+    /// and on every script and stylesheet, by four rules and no other: each page's policy keeps
+    /// <c>frame-ancestors 'none'</c>, and none is kept by a browser. No rule is for every path: the
+    /// site's public page and its logo are production's and are given nothing, and no rule lands on
+    /// the web server's answers, which say <c>private, no-store</c> themselves. Every page of the
+    /// site but the public one has a rule.
     /// </summary>
     [Fact]
     public void HostingGivesTheMainSitesPagesTheirHeadersAndNothingElse()
@@ -633,8 +660,19 @@ public sealed class SignInPagesTests
         var site = Site("server");
         Assert.True(site.TryGetProperty("cleanUrls", out var clean) && clean.GetBoolean());
         var rules = site.TryGetProperty("headers", out var given) ? given.EnumerateArray().ToList() : [];
-        Assert.Equal(["**/*.@(js|css)", "/app", "/signed-in"], rules.Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["**/*.@(js|css)", "/app", "/invited", "/signed-in"],
+            rules.Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
+        );
         Assert.All(rules, rule => Assert.Equal(PageHeaders, HeadersOf(rule)));
+        Assert.Equal(
+            ["/app", "/invited", "/signed-in"],
+            Directory
+                .GetFiles(Path.Combine(Cloud, "web"), "*.html")
+                .Select(page => $"/{Path.GetFileNameWithoutExtension(page)}")
+                .Where(page => page != "/index")
+                .Order(StringComparer.Ordinal)
+        );
     }
 
     /// <summary>

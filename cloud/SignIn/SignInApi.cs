@@ -198,7 +198,9 @@ public static class SignInApi
             }
         );
 
-        // The browser's answer: the account, its passkey and its membership, or nothing.
+        // The browser's answer: the account, its passkey, its membership and its pass, or nothing.
+        // The pass is the account's, as finish gives one: the page goes on with it to the team and
+        // the web app's code by the sign-in's own routes (#433 rulings 88, 101).
         api.MapPost(
             AcceptRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -219,14 +221,16 @@ public static class SignInApi
                 try
                 {
                     var credential = request.Credential.GetRawText();
+                    var pass = Secret.New();
                     var acceptance = await signIn.AcceptInvitationAsync(
                         new InvitationKey(link.Team, link.Hash),
                         request.Ceremony,
                         (state, lookups) => passkeys.VerifyRegistrationAsync(state, credential, lookups, http, cancel),
+                        new PassToMake(pass.Hash, clock.GetUtcNow() + PassLifetime),
                         cancel
                     );
-                    return acceptance is InvitationAcceptance.Accepted
-                        ? Results.Json(new AcceptAnswer(true), SignInJson.Strict.AcceptAnswer)
+                    return acceptance is InvitationAcceptance.Accepted accepted
+                        ? Results.Json(new AcceptAnswer(pass.Text, accepted.Team), SignInJson.Strict.AcceptAnswer)
                         : Refused;
                 }
                 catch (DatabaseException failed)
@@ -1247,8 +1251,12 @@ internal sealed record AcceptRequest(string Team, string Token, Guid Ceremony, J
 /// <param name="Options">The options for <c>navigator.credentials.create</c>, in WebAuthn's JSON form.</param>
 internal sealed record OpenAnswer(Guid Ceremony, JsonElement Options, string TeamName, string Role, string Address, string PersonName);
 
-/// <summary>The passkey is saved and the account made. Enrolling does not sign in.</summary>
-internal sealed record AcceptAnswer(bool Enrolled);
+/// <summary>
+/// The invitation accepted: the account's pass, which ends as finish's does, and the team it is now a
+/// member of, which the page picks with that pass. An invitation accepted by an account that exists
+/// answers the same (slice 6).
+/// </summary>
+internal sealed record AcceptAnswer(string Pass, Guid Team);
 
 /// <summary>The web app's origin.</summary>
 internal sealed record WebAppAnswer(string WebApp);

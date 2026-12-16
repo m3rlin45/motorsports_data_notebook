@@ -22,21 +22,13 @@ const messages = {
 
 const request = readRequest();
 
-// The app's challenge and state; null when the page was not opened by the app. The challenge is
-// base64url of 32 bytes (the SHA-256 of the app's verifier), which the service holds it to as
-// well: one that cannot be is not carried through a sign-in that would be refused at its end.
+// The app's challenge and state (appRequest); null when the page was not opened by the app.
 function readRequest() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
     window.history.replaceState(null, "", window.location.pathname);
   }
-  const given = new URLSearchParams(fragment);
-  const challenge = given.get("challenge");
-  const state = given.get("state");
-  if (challenge === null || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || state === null || state === "") {
-    return null;
-  }
-  return { challenge, state };
+  return appRequest(new URLSearchParams(fragment));
 }
 
 // An assertion's ceremony; begin names no account and is never refused but by the checks every
@@ -126,27 +118,13 @@ function list(pass, teams) {
   show("teams", true);
 }
 
-// The team's pass, the code for the app's challenge, and the way back to the app with the code
-// and the app's state.
+// The team picked, and the way back to the app (backToApp).
 async function pick(pass, team) {
   show("teams", false);
   show("going", true);
   problem(null);
-  try {
-    const picked = await post("/api/sign-in/team", { pass, team });
-    if (picked.status !== 200) {
-      return again(picked.status);
-    }
-    const coded = await post("/api/sign-in/code", { pass: picked.body.pass, challenge: request.challenge });
-    if (coded.status !== 200) {
-      return again(coded.status);
-    }
-    const back = new URLSearchParams({ code: coded.body.code, state: request.state });
-    window.location.replace(coded.body.returnTo + "#" + back.toString());
-    return undefined;
-  } catch {
-    return again(0);
-  }
+  const status = await backToApp(pass, team, request);
+  return status === 200 ? undefined : again(status);
 }
 
 // A step after the passkey was refused (the pass ran out, or the membership ended) or not

@@ -1340,8 +1340,8 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 /// <summary>
 /// A run at a desk of the web server (<c>just cloud-run</c>): the main site's pages served by the
 /// server itself, with what Hosting gives them by the contract's entry of <c>firebase.json</c>
-/// (stage 4): clean addresses, and the four headers on <c>/app</c>, <c>/signed-in</c> and every
-/// script and stylesheet only. The pages here are stand-ins in a folder of the test's own.
+/// (stage 4): clean addresses, and the four headers on <c>/app</c>, <c>/signed-in</c>,
+/// <c>/invited</c> and every script and stylesheet only. The pages here are stand-ins in a folder of the test's own.
 /// </summary>
 public sealed class WebPagesTests : IDisposable
 {
@@ -1350,7 +1350,18 @@ public sealed class WebPagesTests : IDisposable
     private const string Policy =
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-    private static readonly string[] Files = ["index.html", "logo.png", "app.html", "app.js", "app.css", "signed-in.html", "signed-in.js"];
+    private static readonly string[] Files =
+    [
+        "index.html",
+        "logo.png",
+        "app.html",
+        "app.js",
+        "app.css",
+        "signed-in.html",
+        "signed-in.js",
+        "invited.html",
+        "invited.js",
+    ];
 
     private readonly string cloud = Directory.CreateTempSubdirectory("web-pages").FullName;
 
@@ -1379,6 +1390,7 @@ public sealed class WebPagesTests : IDisposable
             ["headers"] = new JsonArray(
                 new JsonObject { ["source"] = "/app", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "/signed-in", ["headers"] = Headers() },
+                new JsonObject { ["source"] = "/invited", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "**/*.@(js|css)", ["headers"] = Headers() }
             ),
         };
@@ -1404,12 +1416,14 @@ public sealed class WebPagesTests : IDisposable
         : response.Content.Headers.NonValidated.TryGetValues(name, out var content) ? string.Join(" | ", content)
         : null;
 
-    /// <summary>The web app's two pages, and every script and stylesheet, with the four headers.</summary>
+    /// <summary>The web app's three pages, and every script and stylesheet, with the four headers.</summary>
     [Theory]
     [InlineData("/app", "app.html", "text/html")]
     [InlineData("/signed-in", "signed-in.html", "text/html")]
+    [InlineData("/invited", "invited.html", "text/html")]
     [InlineData("/app.js", "app.js", "text/javascript")]
     [InlineData("/signed-in.js", "signed-in.js", "text/javascript")]
+    [InlineData("/invited.js", "invited.js", "text/javascript")]
     [InlineData("/app.css", "app.css", "text/css")]
     public async Task ThePagesOfTheWebAppHaveHostingsHeaders(string path, string file, string type)
     {
@@ -1450,6 +1464,7 @@ public sealed class WebPagesTests : IDisposable
     [Theory]
     [InlineData("/app.html", "/app")]
     [InlineData("/signed-in.html", "/signed-in")]
+    [InlineData("/invited.html", "/invited")]
     [InlineData("/index.html", "/")]
     public async Task APagesAddressWithHtmlIsSentToItsCleanOne(string path, string clean)
     {

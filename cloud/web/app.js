@@ -117,63 +117,21 @@ async function signedOut() {
   const unable = cannotSignIn();
   if (unable !== null) {
     only(null);
-    return problem(unable);
+    return problem(messages[unable]);
   }
   signInHost = host;
   return only("signed-out");
 }
 
-// An origin of http or https, or null: nothing else is navigated to.
-function originOf(text) {
-  try {
-    const url = new URL(text);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
-// Why this browser cannot sign in here, or null. crypto.subtle exists only in a secure context
-// (https, or localhost); a browser can refuse a site its storage.
-function cannotSignIn() {
-  if (!window.crypto?.subtle) {
-    return messages.noCrypto;
-  }
-  try {
-    void sessionStorage.length;
-    void localStorage.length;
-  } catch {
-    return messages.noStorage;
-  }
-  return null;
-}
-
-function toBase64Url(buffer) {
-  let binary = "";
-  for (const byte of new Uint8Array(buffer)) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function randomBase64Url(length) {
-  return toBase64Url(crypto.getRandomValues(new Uint8Array(length)));
-}
-
-// "Sign in": a verifier of 32 random bytes and a state of 16, kept for /signed-in; the challenge
-// is the SHA-256 of the verifier's characters. The verifier goes nowhere but this tab's storage
-// and, from /signed-in, the body of one request to this site's server.
+// "Sign in": a sign-in started in this tab (startSignIn), and the sign-in host with its challenge
+// and state.
 async function signIn() {
   problem(null);
-  const verifier = randomBase64Url(32);
-  const state = randomBase64Url(16);
-  const challenge = toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  try {
-    sessionStorage.setItem(signInKey, JSON.stringify({ verifier, state }));
-  } catch {
+  const started = await startSignIn();
+  if (started === null) {
     return problem(messages.noStorage);
   }
-  const fragment = new URLSearchParams({ challenge, state });
+  const fragment = new URLSearchParams(started);
   window.location.assign(signInHost + "/#" + fragment.toString());
   return undefined;
 }

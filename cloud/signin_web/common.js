@@ -37,6 +37,42 @@ async function post(path, body) {
   return { status: response.status, body: response.ok ? await response.json() : null };
 }
 
+// The web app's challenge and state in a fragment's parameters; null where they are not there or
+// cannot be. The challenge is base64url of 32 bytes (the SHA-256 of the app's verifier), which the
+// service holds it to as well: one that cannot be is not carried through a sign-in that would be
+// refused at its end.
+function appRequest(given) {
+  const challenge = given.get("challenge");
+  const state = given.get("state");
+  if (challenge === null || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || state === null || state === "") {
+    return null;
+  }
+  return { challenge, state };
+}
+
+// The steps after the passkey, for the app's request: the team's pass for the account's pass, the
+// code for the app's challenge, and the way back to the app with the code and the app's state in
+// the fragment of the address the service names. Neither pass goes anywhere but these two
+// requests. Answers the status of the step the service did not take (0 where it did not answer);
+// the browser is on its way back to the app otherwise.
+async function backToApp(pass, team, request) {
+  try {
+    const picked = await post("/api/sign-in/team", { pass, team });
+    if (picked.status !== 200) {
+      return picked.status;
+    }
+    const coded = await post("/api/sign-in/code", { pass: picked.body.pass, challenge: request.challenge });
+    if (coded.status !== 200) {
+      return coded.status;
+    }
+    const back = new URLSearchParams({ code: coded.body.code, state: request.state });
+    window.location.replace(coded.body.returnTo + "#" + back.toString());
+    return 200;
+  } catch {
+    return 0;
+  }
+}
+
 // The web app's address, where sign-in starts; null when the service does not answer.
 async function webApp() {
   try {
