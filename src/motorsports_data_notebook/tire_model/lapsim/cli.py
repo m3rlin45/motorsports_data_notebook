@@ -211,8 +211,9 @@ def main(argv: list[str] | None = None) -> int:
         "survey-fuji",
         help="#251: Fuji GP's asphalt edges, centre line, width, cross-slope and elevation from "
         "the VIRTUAL SHIZUOKA 2019 LiDAR (tiles fetched once into workspace/lapsim/vshizuoka/); "
-        "writes data/lapsim/survey/fuji_gp.csv and the pit lane's fuji_gp_pit.csv beside it, and "
-        "checks them against the operator's figures and the B2 line.",
+        "writes data/lapsim/survey/fuji_gp.csv and the pit lane's fuji_gp_pit.csv beside it (and "
+        "each one's surface residual grid, *_residual.npz), and checks them against the "
+        "operator's figures and the B2 line.",
     )
     p_survey.add_argument(
         "--offline", action="store_true", help="Use only what is in workspace/lapsim/vshizuoka/."

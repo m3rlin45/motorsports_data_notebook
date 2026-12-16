@@ -131,6 +131,107 @@ the asphalt is real. The lane's stations carry the track's arc length at
 their foot (`track_s_m`). The comment lines at the top say what every
 column is.
 
+## The surface off the plane: `*_residual.npz` (optional)
+
+`fuji_gp_residual.npz` and `fuji_gp_pit_residual.npz` hold what the
+road's surface does beyond each table's plane: a crown, a dip, a patch's
+edge, a drain. They are an **optional layer**. The tables and the plane
+model are the complete geometry without them: `SurveyTrack.load()` reads a
+grid if one lies beside the table and is fine without one
+(`track.residuals` is then `None`). `path()` gives the plane unless asked
+otherwise. Both files are written by `survey-fuji`, from the raw LiDAR
+ground points and the tables it has just written, and rebuild byte for
+byte.
+
+- **What a cell is.** Row `i` is station `i` of the table: the metre
+  centred on it, so the rows wrap on the closed track. Column `j` is
+  `d = d0_m + j·dd_m`, 0.5 m wide, positive left. The axis is uniform:
+  −13.0 to +12.5 m on the track (the widest limits, kerbs, islands and
+  merge areas) and −10.5 to +8.0 m on the pit lane.
+- **What a cell holds.**
+  - `residual_mm` (int16): the median height of the ground points in the
+    cell above the plane `z_m + d·tan(bank_rad)`, which is the height
+    `path()` gives at the point's own `(s, d)`. The point's `s` and `d`
+    come from `locate`. The empty marker is −32768. A cell is empty off
+    the surface (beyond the outermost limit, kerb or island) or with fewer
+    than 5 points.
+  - `count` (uint8, capped at 255) and `spread_mm` (uint8: the points'
+    1.4826·MAD about the median).
+  - `kind` (uint8, by the cell's centre): 0 asphalt, 1 painted line,
+    2 raised kerb, 3 flat kerb, 4 painted island, 5 merge area (beyond a
+    pit lane's blend line), 255 off the surface.
+  - `meta`: UTF-8 JSON with the format (`motorsports_data_notebook.survey_residual/1`),
+    the axis, the plane's and the cell's definitions, the noise figures
+    and the attribution.
+- **Flight strips levelled first, on the tables' datum.** The survey's
+  flight strips disagree in height by ±2–3 cm, up to 7 cm. The
+  disagreement varies by strip, along the strip and with the scan angle,
+  and it is larger than the road's own shape, so a raw cell's median mixes
+  strips.
+  - Each strip's offset from the others is read where two or more strips
+    see the same asphalt cell, per 10 m of `s`, smoothed over ±20 m, and
+    removed.
+  - The level over ±250 m is tied to the prefecture's ground model.
+  - This is the same levelling the tables' heights and bank were fitted
+    on (`lapsim/survey_strips.py`), so the plane and the grid share one
+    datum.
+  - A real feature is seen by every strip alike and is not taken out.
+- **Precision.** All figures are for the track (pit lane in brackets).
+  - A cell's median: 1.6 mm (2.3), from split halves of each cell's
+    points. Before levelling it was 4.8 mm.
+  - The points about the median: 5.6 mm (6.8), and 15.3 mm before
+    levelling.
+  - Cells holding two LAS tiles: the tiles agree to 2 mm, so there is no
+    seam step.
+  - The painted line reads +2 mm against the asphalt beside it. There is
+    no range bias of bright returns worth a correction.
+  - What is real: a feature of 1 m × 0.5 m or more and about 5 mm or more
+    (3 noise).
+  - **The level of a whole row against the plane.** On the track, the
+    mean across the asphalt over 20 m is within 1.2 mm at 95 % of the lap
+    and 2.8 mm at most. Before the refit it reached 18 mm in bands at
+    s 50–130, 3,300–3,350 and 4,520–4,555; those bands are gone.
+  - **Absolute level.** It is the strips' consensus, tied to the ground
+    model over ±250 m. Every track station is seen by two or more strips.
+    On the pit lane, s 343–419 along the garages is seen by one strip only;
+    there its level is that strip's, uncertain by its offset (±2–3 cm).
+- **Reading it.** Use `SurveyTrack.residual(s, d)` (bilinear between
+  cells' centres, renormalised over the cells that have a value; NaN off
+  the grid, in an empty cell or with no grid), or
+  `path(s, d, surface="residual")`. The latter gives `z` = plane +
+  residual (the plane where there is none) and the residual itself in
+  `PathSample.residual`; grade, vertical curvature and bank stay the
+  plane's. `track.residuals` is the grid (`ResidualGrid`: `d`,
+  `kind_mask("asphalt")`, `meta`). `survey_path.read_residual(path)` reads
+  a file on its own (numpy, no pickles).
+- **What it shows.**
+  - Track: the asphalt cells are 3.8 mm rms off the plane, and 95 % lie
+    within 7.5 mm (5.7 and 11.5 mm before the refit). Off each station's
+    own straight line across, the surface is 2.9 mm rms (95 % within
+    5.8 mm). The plane's cross-slope differs from the surface's by 0.021
+    points in the median and 0.077 at the 95th percentile (0.036 and 0.136
+    before).
+  - The crown across the asphalt (the middle above the chord, on a
+    parabola fitted from 0.75 m inside each edge) is −0.3 mm in the median
+    (5–95 %: −8 to +7 mm; 1.1 mm of noise a station). It has the same sign
+    for tens of metres in places:
+    - crowned 8–14 mm at s 391–416, 752–790, 3,036–3,061 and 3,698–3,776;
+    - dished 7–12 mm at 1,979–2,008, 2,153–2,231, 2,816–2,836 (to −26 mm)
+      and in stretches over 3,105–3,399.
+  - A full-width dip of −14 mm, 5 m long, at s 2,942–2,951 lies where a
+    resurfaced band on the orthophoto ends. All three strips over it see
+    it.
+  - Pit lane: 9.8 mm rms off its plane (14 mm before the refit). The fast
+    lane and the working lane have their own crossfalls, which one plane
+    cannot hold.
+  - At the pit exit's mouth (pit s 740–752) the lane's surface lies
+    8–19 mm above its plane. That plane is held to the track's on the
+    line they share. Along the
+    garages, a strip 1 m wide in front of them lies 5–9 cm low (seen by
+    one flight strip): a gutter, or returns under the canopy.
+  - The gate's report (`SV_survey_fuji.md`) lists the crowns and the
+    coherent features with their stations.
+
 ## Attribution: VIRTUAL SHIZUOKA
 
 The table is derived from Shizuoka Prefecture's open point cloud data
@@ -147,7 +248,10 @@ CC BY 4.0 or ODbL. This project uses it under **CC BY 4.0**
 - Changed: the asphalt edges, centre line and a smooth reference line,
   width, track limits, cross-slope, bank, elevation, grade, painted-line
   width, kerbs and their heights were derived from it by this project
-  (`lapsim/survey.py`). The tiles themselves are not redistributed here.
+  (`lapsim/survey.py`), and the ground points' heights off the
+  per-station plane gridded (`lapsim/survey_residual.py`, the
+  `*_residual.npz`, whose `meta` carries this attribution). The tiles
+  themselves are not redistributed here.
 
 The search was seeded with OpenStreetMap way 148622740 (version 9), and
 the pit lane's with way 148621414 ("Pit lane", version 8), © OpenStreetMap
@@ -191,7 +295,7 @@ Shizuoka Prefecture, CC BY 4.0, processed" and "Terrain: VIRTUAL SHIZUOKA
 ## Working on the survey
 
 - **Rebuilt, never edited by hand.** `just tire-lapsim survey-fuji` writes
-  `survey/fuji_gp.csv` and `fuji_gp_pit.csv`. After any change to them run
+  `survey/fuji_gp.csv` and `fuji_gp_pit.csv`, and their residual grids. After any change to them run
   `just tire-lapsim survey-map` and `survey-map-3d --terrain` as well: the
   package assets under `src/motorsports_data_notebook/data/track_outlines/`
   are tested to rebuild byte for byte from the table.
@@ -205,6 +309,9 @@ Shizuoka Prefecture, CC BY 4.0, processed" and "Terrain: VIRTUAL SHIZUOKA
   described in its header, which must stay enough to read the table by.
 - **The readers run in Pyodide.** `track_outline.py`, `track3d.py` and
   `lapsim/survey_path.py` use numpy only; scipy is for the builders.
+- **The residual grid is a layer, not a dependency.** Nothing that reads
+  the tables may require `*_residual.npz`: a missing grid means the plane
+  alone.
 - **Shifted laps are not raw GPS.** Laps moved onto the survey
   (`fit_to_outline`) are never presented as raw GPS positions.
 - **Curvature is compared over 10 m.** Read a surveyed line's curvature
