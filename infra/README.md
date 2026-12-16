@@ -407,7 +407,7 @@ to the web app, in three steps:
 
 | | |
 |---|---|
-| The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s four headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
+| The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s five headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
 | The sign-in host's `/invitation` | reads the team and the token from the fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again); the same for the web app's challenge and state, carried on only where the challenge is 32 bytes in base64url and the state is not empty. A fragment of the invitation alone (`<team id>.<token>`, a link that names this page directly) enrols as well. Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else (no service worker), and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
 | `POST /api/invitation/open` | given the team and the token: a registration ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address) |
 | `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; answers the pass and the team. A refusal makes no pass |
@@ -464,7 +464,8 @@ to the web app, in three steps:
 - **At a desk** (`just cloud-run-signin` and `just cloud-run`, then `just cloud-local-make-team
   TEAM OWNER ADDRESS`): the service on `http://localhost:8081` with the throwaway PostgreSQL of the
   tests and the web server on `http://localhost:8080`, each serving its site's pages itself with the
-  headers `firebase.json` gives them; the printed link opens the web server's `/invited`. The environment `local`, its
+  headers `firebase.json` gives them, which its own answers with `200` are given too, as Hosting
+  gives them; the printed link opens the web server's `/invited`. The environment `local`, its
   database by host and port with no password, and the page serving are compiled into a Debug
   build only: the published programs stop at start on `INFERNO_ENVIRONMENT=local` like any name
   they do not know, and the reference check refuses a published assembly that holds a desk-only
@@ -735,42 +736,51 @@ whatever its mark.
   a verifier and a mark never reach a log.
 - **The main site's page headers are on `/app`, `/signed-in`, `/invited` and the scripts and styles only**
   (`firebase.json`): the public page `/` has an inline style and is served as before, with
-  `logo.png`, given only the policy below.
+  `logo.png`, given only the first rule's two headers below.
 - **No service worker, on either site.** Every path of the main site that is not one of its files
   goes to the web server, so a web server that was taken over could answer a page of its own that
   registers a service worker for the whole site. In a browser that opened it, that worker would
   answer the site's pages, read what they are given (an invitation's token at `/invited`, the code
-  and the state at `/signed-in`, the session's requests from `/app`), and outlast the server's recovery until the site's data is
-  cleared in that browser. A browser refuses a registration from a page whose policy says
-  `worker-src 'none'`, so:
-  - the main site's first header rule is on `**` and gives that policy and nothing else: it lands
-    on the web server's answers, which is where such a page would be, and on `/` and `logo.png`;
-  - the pages' own policy, on both sites, names `worker-src 'none'` as well (a worker's source
-    falls back to `script-src`, not to `default-src`), so no page can register a worker whichever
-    rule it is given. The sign-in site's one rule is on `**` already.
+  and the state at `/signed-in`, the session's requests from `/app`), and outlast the server's
+  recovery until the site's data is cleared in that browser.
+  - **What Hosting sends** (read on staging on 2026-12-16): a rule's headers on a file and on a service's answer
+    with `200` (`/version`, `/health`); **on an error answer of either service** (`404`, `403`)
+    **none at all**; and where two rules match a page, the later rule's header, once (`/app`,
+    `/signed-in`, `/invited` and `/app.js` carry the pages' whole policy, `/` `worker-src 'none'`
+    alone). So a policy cannot stop the registration: a server that was taken over answers an
+    error status with a page whose script registers the worker, and that page carries nothing of
+    ours.
+  - **What stops it**: a worker's script must come with a `2xx` status, and its
+    `Service-Worker-Allowed` sets the most a worker's scope may cover. Every rule of both sites
+    gives `Service-Worker-Allowed: /no-service-worker/`, a path of the site that no page of ours is
+    under, so a browser refuses a worker over our pages whatever page asks, with a scope given or
+    left to the script's folder (Chromium, Firefox and WebKit, against a stand-in for Hosting). It
+    is a path and not another origin's address: Firefox reads the path of the value whatever its
+    origin. The pages' policy keeps `worker-src 'none'` and the main site's first rule gives it as
+    well, for the answers it does reach.
+  - **Open until read on staging**: it holds only if (a) where a service sends
+    `Service-Worker-Allowed` itself, Hosting's replaces it or comes first (with the server's first,
+    Chromium and WebKit take a scope over the whole site; with the server's alone, all three do),
+    and (b) Hosting gives its rules to every `2xx` a script may come with, `201` to `206` as
+    well as `200` (all three browsers take a worker's script with `203` or `206`). Neither can be
+    read yet: no service of ours sends that header or another `2xx`.
+  - **Open whatever is done**: while it is held, a web server answers every path that is not a
+    file, and can run its own script there for anyone who opens it, with the site's storage and the
+    session's requests; and a worker registered before the rule was given stays.
 
-  Hosting applies matching rules in the order they are defined and does not say what it sends
-  where two give one header. The pages keep their whole policy (`frame-ancestors 'none'` and the
-  rest) only if a later rule overrides an earlier one, or both are sent; the rule on `**` comes
-  first for that. If the first matching rule wins instead, the pages and scripts get
-  `worker-src 'none'` alone, and the order is to be swapped at once. What Hosting sends is read on
-  staging after a deploy:
+  What Hosting sends is read on staging after a deploy:
 
   ```sh
-  for path in / /app /signed-in /invited /app.js /no-such-page; do
+  for path in / /app /signed-in /invited /app.js /version /no-such-page; do
     echo "== $path"
-    curl -sS -o /dev/null -D - "https://staging.inferno.racing$path" | grep -iE '^(HTTP/|content-security-policy|cache-control)'
+    curl -sS -o /dev/null -D - "https://staging.inferno.racing$path" | grep -iE '^(HTTP/|content-security-policy|service-worker-allowed|cache-control)'
   done
   echo "== POST /api/session/read"
-  curl -sS -o /dev/null -D - -X POST "https://staging.inferno.racing/api/session/read" | grep -iE '^(HTTP/|content-security-policy|cache-control)'
+  curl -sS -o /dev/null -D - -X POST "https://staging.inferno.racing/api/session/read" | grep -iE '^(HTTP/|content-security-policy|service-worker-allowed|cache-control)'
   ```
 
-  `/` and `/no-such-page` (a `404`) should show `worker-src 'none'` alone; the `/api` route (a
-  `403`, with no `Origin`) the same beside its own `private, no-store`; `/app`, `/signed-in`,
-  `/invited` and `/app.js` the pages' whole policy, alone or beside `worker-src 'none'`. What a
-  browser is given where the service sets a policy of its own cannot be read here, since neither
-  service sets one; it decides only whether the rule stops a server that was taken over, never
-  what an answer of ours is given.
+  Every `200` carries `service-worker-allowed: /no-service-worker/`; `/no-such-page` (`404`) and
+  the `/api` route (`403`, with no `Origin`) carry no header of ours.
 - **Pages**: no inline script or style, every text from the server put in as text, the fragment
   taken out of the address bar before any request, and `/signed-in` makes no request without a
   kept verifier and a state that matches.
