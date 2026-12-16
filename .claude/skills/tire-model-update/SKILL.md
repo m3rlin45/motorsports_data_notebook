@@ -230,7 +230,7 @@ accelerometer fallback is worth a line; lateral slopes of 0.92–0.97 on an
 ## 3. Notes and weather
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-notes 2>&1 | tail -5 && just tire-weather 2>&1 | tail -3
+cd /home/m3rlin45/code/motorsports_data_notebook && just tire-notes 2>&1 | tail -5 && just tire-weather 2>&1 | tail -3 && just tire-amedas 2>&1 | tail -3
 ```
 
 `tire-notes` makes one `claude -p` (Sonnet) call per track day that has run
@@ -250,6 +250,10 @@ less than 48 h of weather history). `differing` above zero means the archive has
 revised hours already cached; they are kept as cached; report it. The notes'
 `track_condition` is the driver's word ("damp" included) and is not the model's
 condition, which is dry or wet from the weather (`docs/track_moisture.md`).
+`tire-amedas` fetches JMA's 10-minute pages (one request a second) for each new
+track day and the two days before it, at the circuit's station; it prints
+`fetched= incomplete= failed=`. A failed or incomplete day is a warning and is
+fetched again on the next run; report it and continue.
 
 ## 4. Sensor audit
 
