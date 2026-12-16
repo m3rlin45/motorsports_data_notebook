@@ -8,7 +8,10 @@
       "headers": [
         {
           "source": "**",
-          "headers": [{ "key": "Content-Security-Policy", "value": "worker-src 'none'" }]
+          "headers": [
+            { "key": "Content-Security-Policy", "value": "worker-src 'none'" },
+            { "key": "Service-Worker-Allowed", "value": "/no-service-worker/" }
+          ]
         },
         {
           "source": "/app",
@@ -19,7 +22,8 @@
             },
             { "key": "Referrer-Policy", "value": "no-referrer" },
             { "key": "X-Content-Type-Options", "value": "nosniff" },
-            { "key": "Cache-Control", "value": "no-store" }
+            { "key": "Cache-Control", "value": "no-store" },
+            { "key": "Service-Worker-Allowed", "value": "/no-service-worker/" }
           ]
         },
         {
@@ -31,7 +35,8 @@
             },
             { "key": "Referrer-Policy", "value": "no-referrer" },
             { "key": "X-Content-Type-Options", "value": "nosniff" },
-            { "key": "Cache-Control", "value": "no-store" }
+            { "key": "Cache-Control", "value": "no-store" },
+            { "key": "Service-Worker-Allowed", "value": "/no-service-worker/" }
           ]
         },
         {
@@ -43,7 +48,8 @@
             },
             { "key": "Referrer-Policy", "value": "no-referrer" },
             { "key": "X-Content-Type-Options", "value": "nosniff" },
-            { "key": "Cache-Control", "value": "no-store" }
+            { "key": "Cache-Control", "value": "no-store" },
+            { "key": "Service-Worker-Allowed", "value": "/no-service-worker/" }
           ]
         },
         {
@@ -55,7 +61,8 @@
             },
             { "key": "Referrer-Policy", "value": "no-referrer" },
             { "key": "X-Content-Type-Options", "value": "nosniff" },
-            { "key": "Cache-Control", "value": "no-store" }
+            { "key": "Cache-Control", "value": "no-store" },
+            { "key": "Service-Worker-Allowed", "value": "/no-service-worker/" }
           ]
         }
       ],
@@ -81,7 +88,8 @@
             },
             { "key": "Referrer-Policy", "value": "no-referrer" },
             { "key": "X-Content-Type-Options", "value": "nosniff" },
-            { "key": "Cache-Control", "value": "no-store" }
+            { "key": "Cache-Control", "value": "no-store" },
+            { "key": "Service-Worker-Allowed", "value": "/no-service-worker/" }
           ]
         }
       ],

@@ -1342,9 +1342,10 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 /// <summary>
 /// A run at a desk of the web server (<c>just cloud-run</c>): the main site's pages served by the
 /// server itself, with what Hosting gives them by the contract's entry of <c>firebase.json</c>
-/// (stage 4): clean addresses, a content policy of <c>worker-src 'none'</c> on every file, and the
-/// four headers on <c>/app</c>, <c>/signed-in</c>, <c>/invited</c> and every script and stylesheet,
-/// whose own policy comes after it. The pages here are stand-ins in a folder of the test's own.
+/// (stage 4): clean addresses, a content policy of <c>worker-src 'none'</c> and the most a service
+/// worker's scope may cover on every file and on every answer of the server with 200, and the
+/// five headers on <c>/app</c>, <c>/signed-in</c>, <c>/invited</c> and every script and stylesheet,
+/// whose own rules come after it. The pages here are stand-ins in a folder of the test's own.
 /// </summary>
 public sealed class WebPagesTests : IDisposable
 {
@@ -1352,6 +1353,8 @@ public sealed class WebPagesTests : IDisposable
 
     private const string Policy =
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+    private const string NoWorker = "/no-service-worker/";
 
     private static readonly string[] Files =
     [
@@ -1384,6 +1387,7 @@ public sealed class WebPagesTests : IDisposable
                 new JsonObject { ["key"] = "Referrer-Policy", ["value"] = "no-referrer" },
                 new JsonObject { ["key"] = "X-Content-Type-Options", ["value"] = "nosniff" },
                 new JsonObject { ["key"] = "Cache-Control", ["value"] = "no-store" },
+                new JsonObject { ["key"] = "Service-Worker-Allowed", ["value"] = NoWorker },
             ];
         var server = new JsonObject
         {
@@ -1394,7 +1398,10 @@ public sealed class WebPagesTests : IDisposable
                 new JsonObject
                 {
                     ["source"] = "**",
-                    ["headers"] = new JsonArray(new JsonObject { ["key"] = "Content-Security-Policy", ["value"] = "worker-src 'none'" }),
+                    ["headers"] = new JsonArray(
+                        new JsonObject { ["key"] = "Content-Security-Policy", ["value"] = "worker-src 'none'" },
+                        new JsonObject { ["key"] = "Service-Worker-Allowed", ["value"] = NoWorker }
+                    ),
                 },
                 new JsonObject { ["source"] = "/app", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "/signed-in", ["headers"] = Headers() },
@@ -1424,7 +1431,7 @@ public sealed class WebPagesTests : IDisposable
         : response.Content.Headers.NonValidated.TryGetValues(name, out var content) ? string.Join(" | ", content)
         : null;
 
-    /// <summary>The web app's three pages, and every script and stylesheet, with the four headers.</summary>
+    /// <summary>The web app's three pages, and every script and stylesheet, with the five headers.</summary>
     [Theory]
     [InlineData("/app", "app.html", "text/html")]
     [InlineData("/signed-in", "signed-in.html", "text/html")]
@@ -1444,8 +1451,14 @@ public sealed class WebPagesTests : IDisposable
         Assert.Equal(type, response.Content.Headers.ContentType?.MediaType);
         Assert.Equal($"stand-in {file}", await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(
-            (Policy, "no-referrer", "nosniff", "no-store"),
-            (Header(response, "Content-Security-Policy"), Header(response, "Referrer-Policy"), Header(response, "X-Content-Type-Options"), Header(response, "Cache-Control"))
+            (Policy, "no-referrer", "nosniff", "no-store", NoWorker),
+            (
+                Header(response, "Content-Security-Policy"),
+                Header(response, "Referrer-Policy"),
+                Header(response, "X-Content-Type-Options"),
+                Header(response, "Cache-Control"),
+                Header(response, "Service-Worker-Allowed")
+            )
         );
     }
 
@@ -1453,7 +1466,7 @@ public sealed class WebPagesTests : IDisposable
     [Theory]
     [InlineData("/", "index.html")]
     [InlineData("/logo.png", "logo.png")]
-    public async Task ThePublicPageAndTheLogoAreGivenOnlyTheWorkerPolicy(string path, string file)
+    public async Task ThePublicPageAndTheLogoAreGivenOnlyTheWorkerRule(string path, string file)
     {
         await using var factory = Desk(Deployment.Local);
         using var client = factory.CreateClient();
@@ -1463,8 +1476,14 @@ public sealed class WebPagesTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal($"stand-in {file}", await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(
-            ("worker-src 'none'", null, null, null),
-            (Header(response, "Content-Security-Policy"), Header(response, "Referrer-Policy"), Header(response, "X-Content-Type-Options"), Header(response, "Cache-Control"))
+            ("worker-src 'none'", NoWorker, null, null, null),
+            (
+                Header(response, "Content-Security-Policy"),
+                Header(response, "Service-Worker-Allowed"),
+                Header(response, "Referrer-Policy"),
+                Header(response, "X-Content-Type-Options"),
+                Header(response, "Cache-Control")
+            )
         );
     }
 
@@ -1487,7 +1506,8 @@ public sealed class WebPagesTests : IDisposable
 
     /// <summary>
     /// The API is the server's at a desk too, from the desk's own web origin, which is told the
-    /// desk's sign-in host; a page's headers are not put on it.
+    /// desk's sign-in host. Its answer with 200 is given the rule for every path, as Hosting gives
+    /// it, beside its own <c>Cache-Control</c>; a page's headers are not put on it.
     /// </summary>
     [Fact]
     public async Task TheApiAnswersBesideThePages()
@@ -1502,17 +1522,27 @@ public sealed class WebPagesTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("""{"signInHost":"http://localhost:8081"}""", await response.Content.ReadAsStringAsync(Cancel));
-        Assert.Equal(("private, no-store", null), (Header(response, "Cache-Control"), Header(response, "Content-Security-Policy")));
+        Assert.Equal(
+            ("private, no-store", "worker-src 'none'", NoWorker, null),
+            (Header(response, "Cache-Control"), Header(response, "Content-Security-Policy"), Header(response, "Service-Worker-Allowed"), Header(response, "Referrer-Policy"))
+        );
     }
 
-    /// <summary>Anything else is not a page, and outside the folder is never one.</summary>
+    /// <summary>
+    /// Anything else is not a page, and outside the folder is never one. An error is given no
+    /// header of the rules, as Hosting gives an error none.
+    /// </summary>
     [Fact]
     public async Task AnythingElseIsNotAPage()
     {
         await using var factory = Desk(Deployment.Local);
         using var client = factory.CreateClient();
 
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/nothing", Cancel)).StatusCode);
+        using var nothing = await client.GetAsync("/nothing", Cancel);
+        Assert.Equal(
+            (HttpStatusCode.NotFound, null, null),
+            (nothing.StatusCode, Header(nothing, "Content-Security-Policy"), Header(nothing, "Service-Worker-Allowed"))
+        );
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/../firebase.json", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/%2e%2e/firebase.json", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/version", Cancel)).StatusCode);
