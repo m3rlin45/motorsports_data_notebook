@@ -30,6 +30,7 @@ const kinds = {
   "signed out": "Signed out of the app",
   recovered: "Recovered by email",
   "address changed": "Email address changed",
+  "removed from team": "Removed from a team",
 };
 
 // The service takes a pass for five minutes; the page holds it for a little less.

@@ -637,8 +637,8 @@ address can be asked for.
 **The members page** (#434 B4, B9; #433, rulings 89 and 93; slice 6). `/members` on the sign-in
 host asks for one key touch (the sign-in ceremony, as `/account`), then for a team among the
 account's teams where its role is owner, admin or engineer (straight on where there is one),
-takes that team's pass from `/api/sign-in/team`, and reads the team with it. The one thing it
-changes is a pending invitation, revoked (below).
+takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes two
+things: a member, removed, and a pending invitation, revoked (below).
 The web app's `/app` offers "Members" to those three roles: it asks the web server for the
 sign-in host's origin and sends the browser to `/members#team=<the team's id>`. The id is a hint
 of which team to offer first and picks nothing; no token, pass or code is in the address.
@@ -647,6 +647,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 |---|---|
 | `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member and every pending invitation; an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
 | `POST /api/members/invitation/revoke` | given a team's pass and a pending invitation's id: the members step's locks (below), the invitation read again under them, then one update that finds it pending sets its `revoked_at`, and the team's audit row is written in the same transaction (`invitation revoked`, by the acting member's person, naming the invitation and its role, and not its address). Answers `{"revoked":true}`. Refused alike, nothing written: anyone the read refuses, an invitation of another team, one accepted, revoked, expired or that does not exist, and one the actor may not revoke |
+| `POST /api/members/remove` | given a team's pass and a membership of its team: the membership removed, with every way in its account had to the team (below); `200 {"removed":true}`. Refused alike (`400`, the reason in the log): the owner's membership, the actor's own, an admin's or any by an admin but an engineer's, a driver's or a viewer's (ruling 91), any by an engineer, a driver or a viewer, a membership of another team or of none, a pass that is not a team's and unexpired, and an actor no longer a live member |
 
 - **A member** is shown by the person's name, the role, whether scoped, the account's address
   (none where the account is gone), a support membership's reason, the end where there is one,
@@ -696,7 +697,33 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 - **A revocation against an acceptance** of one invitation: the invitation's row decides, and
   whichever commits second finds it no longer pending, is refused and leaves nothing (an
   acceptance refused so has spent only its ceremony). Tested with real concurrency in both orders.
-- Not built: removing a member, changing a role, inviting and handing the team over.
+- **Removing a member** (`SignInDatabase.RemoveMemberAsync`; #434 B4, B8; #443 K8), in one
+  transaction: a reader who is no owner or admin of the team is refused on a plain read first,
+  before any account is held; the membership is found in the pass's team by a plain read, which
+  names its account; the step's locks are taken, that account held `for no key update` as a recovery
+  holds it; who acts is named by their person, so the membership's audit row (`membership removed`,
+  the trigger's) names them; the membership is read again under the locks, and must still be that
+  account's. Then the membership is removed by a statement that says its account and role again and
+  never the owner's, one row or nothing; the account's passes for the team are removed, its codes
+  for the team used and its sign-ins to the team ended (the guard refuses them at the next request,
+  and a later membership of the same person finds them ended); every pending invitation of the team
+  that names the person, or is to the account's address as it is now (whomever it names, or none),
+  or that the person made (ruling 104), is revoked once, keeping its address, which still counts
+  against its day, each with the team's audit row a revocation writes (`invitation revoked`, by the
+  actor's person, naming the invitation and its role); and the account's event `removed from team`
+  is written, naming the team and not why (the address is in no event and no log line). The person
+  stays, and nothing of the account's in another team, nor its own pass, is touched. A support
+  membership is removed like any other. A membership whose account is gone holds no account, tells
+  none, and has its invitations found by the person alone (those to them and those they made). Every
+  step of signing in shares the account's row first, so none runs beside a removal: a code made or
+  redeemed while it runs waits, then finds the pass gone, the code used or the membership gone; one
+  that ran first is waited for, and its sign-in is ended with the rest. Tested with real
+  concurrency: a code redeemed first, a code made and redeemed while the removal runs, members
+  removing each other (no deadlock; the owner removes an admin, the admin's attempt on the owner and
+  two admins' on each other refused), and the member's own recovery before and after the removal (a
+  recovery after it tells the team nothing). On the page the step asks twice, as every step does
+  (above), naming the person, the address and what happens.
+- Not built: changing a role, inviting and handing the team over.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,

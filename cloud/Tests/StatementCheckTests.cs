@@ -300,7 +300,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.Equal(($"{nameof(WaysRound)}.{nameof(WaysRound.Membership)}", true), (made.Name, made.IsMembershipWrite));
         Assert.False(Assert.Single(statements, found => found.Text == WaysRound.FieldText).IsMembershipWrite);
         Assert.Equal(
-            [$"{nameof(SignInSql)}.{nameof(SignInSql.MakeMembership)}"],
+            [$"{nameof(SignInSql)}.{nameof(SignInSql.MakeMembership)}", $"{nameof(SignInSql)}.{nameof(SignInSql.RemoveMembership)}"],
             StatementScan.OfTheBuild().Statements.Where(found => found.IsMembershipWrite).Select(found => found.Name)
         );
     }

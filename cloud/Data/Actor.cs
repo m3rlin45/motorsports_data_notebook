@@ -10,9 +10,9 @@ namespace InfernoCloud.Data;
 /// <remarks>
 /// <list type="bullet">
 /// <item><b><see cref="PersonKind"/></b>: a member acting in a team, named by the acting member's
-/// person in that team, since authorship in a team is by person and never by account (#434 B1). For
-/// the coming steps of the members page: an owner or an admin who removes a member, changes a role
-/// or hands the team over.</item>
+/// person in that team, since authorship in a team is by person and never by account (#434 B1): an
+/// owner or an admin who removes a member, and, in the coming steps of the members page, who
+/// changes a role or hands the team over.</item>
 /// <item><b><see cref="UserKind"/></b>: an account's own step, named by the account: accepting an
 /// invitation, a recovery, a change of its address, and its deletion when that comes.</item>
 /// <item><b><see cref="OperatorKind"/></b>: the operator's commands (#434 B9), with no id: the

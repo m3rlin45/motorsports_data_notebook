@@ -299,7 +299,7 @@ function line(...parts) {
   return element;
 }
 
-function memberItem(member) {
+function memberItem(member, role) {
   const name = document.createElement("strong");
   name.textContent = member.name;
   const item = document.createElement("li");
@@ -319,6 +319,9 @@ function memberItem(member) {
   item.append(member.lastActive === null ? line("Not yet active in this team") : line("Last active ", time(member.lastActive)));
   if (member.lastRecovered !== null) {
     item.append(line("Account recovered by email ", time(member.lastRecovered)));
+  }
+  if (mayRemove(role, member)) {
+    item.append(removeButton(item, member));
   }
   return item;
 }
@@ -370,13 +373,45 @@ function revokeButton(item, invitation) {
   return actions;
 }
 
+// --- Removing a member (S6) ---
+
+// Whom the reader's role may remove (ruling 91): the owner anyone but the owner, an admin an
+// engineer, a driver or a viewer. The service decides; the page only spares a useless button.
+function mayRemove(role, member) {
+  if (member.role === "owner") {
+    return false;
+  }
+  return role === "owner" || (role === "admin" && ["engineer", "driver", "viewer"].includes(member.role));
+}
+
+// The button that begins a removal, in the member's own entry. Its press asks once more, naming
+// the person, their address and the team, and what happens to them.
+function removeButton(item, member) {
+  const whom = member.address === null ? member.name : member.name + " (" + member.address + ")";
+  const team = opened?.team.name ?? "the team";
+  const words =
+    "Remove " + whom + " from " + team + "? Their sign-ins to the team end at once, and the team's pending " +
+    "invitations to them, and those they sent to others, are revoked. Their account stays theirs, and they can " +
+    "be invited again.";
+  const actions = document.createElement("span");
+  actions.className = "actions";
+  actions.append(
+    stepButton("Remove", () =>
+      ask(item, words, "Remove " + member.name, () =>
+        change("/api/members/remove", { membership: member.membership }, member.name + " is removed.")
+      )
+    )
+  );
+  return actions;
+}
+
 // The team as the service answered: an owner's or an admin's page has members; an engineer's has
 // only the invitations they made.
 function showTeam(name, page) {
   document.getElementById("team-name").textContent = name;
   document.getElementById("role").textContent = roles[page.role] ?? page.role;
   const hasMembers = Array.isArray(page.members);
-  document.getElementById("members").replaceChildren(...(hasMembers ? page.members.map(memberItem) : []));
+  document.getElementById("members").replaceChildren(...(hasMembers ? page.members.map((member) => memberItem(member, page.role)) : []));
   show("members-part", hasMembers);
   document.getElementById("invitations-title").textContent = hasMembers ? "Pending invitations" : "Your pending invitations";
   document.getElementById("invitations").replaceChildren(...page.invitations.map(invitationItem));
