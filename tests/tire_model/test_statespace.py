@@ -268,3 +268,104 @@ def test_fit_trains_around_a_discarded_window(tmp_path: Path) -> None:
     comp = ss.lap_heat_components(stints)
     holed = comp[comp["session_id"] == "s_tsukuba"]["lap_num"].unique()
     assert 180 // LAP_S not in holed and 0 in holed
+
+
+# ------------------------------------------------- running sums of _integrate
+
+RAIN_TAU_S = 200.0  # short wet τ: the heat terms grow like exp(t / τ) through a stint
+RAIN_STINT_S = 3500  # an hour's stint: exponents up to ~17.5, as in the rain design
+
+
+def _bare_stint(
+    sid: str, n: int, t_start: float, seg_anchor: np.ndarray | None = None
+) -> ss.StintSeries:
+    """A stint with only what :class:`ss._Design` reads to lay out its rows."""
+    return ss.StintSeries(
+        session_id=sid,
+        stint_id=1,
+        car="FJ",
+        track="tsukuba_2000",
+        condition="wet",
+        t_eff_c=T_EFF,
+        g2=np.ones(n),
+        v=np.full(n, 25.0),
+        surf=np.full((n, 4), np.nan),
+        surf_zone_range=np.full((n, 4), np.nan),
+        obs=np.full((n, 4), 30.0),
+        anchor_idx=np.zeros(4, dtype=int),
+        t_start=np.full(4, t_start),
+        p_start=np.full(4, P_START),
+        n_laps=n // LAP_S,
+        lap_ends=np.arange(n) % LAP_S == LAP_S - 1,
+        seg_anchor=seg_anchor,
+    )
+
+
+def _lap_inputs(n: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(b, q, teff)`` per (second, corner) of one stint: ``b`` constant per
+    corner near the wet τ, ``q`` constant within each lap and varying lap to
+    lap (so a closed form holds lap by lap)."""
+    rng = np.random.default_rng(seed)
+    b = np.broadcast_to(1.0 / (RAIN_TAU_S * rng.uniform(0.9, 1.1, 4)), (n, 4)).copy()
+    q_lap = rng.uniform(0.5, 1.5, (int(np.ceil(n / LAP_S)), 4))
+    q = np.repeat(q_lap, LAP_S, axis=0)[:n]
+    return b, q, np.full((n, 4), T_EFF)
+
+
+def _rain_design(n_before: int) -> tuple[ss._Design, list[np.ndarray]]:
+    """``n_before`` long wet stints and then the stint under test (seed 0),
+    with their ``(b, q, teff)`` stacked in design order."""
+    stints = [_bare_stint(f"s{i}", RAIN_STINT_S, 20.0 + i % 7) for i in range(n_before)]
+    stints.append(_bare_stint("x", RAIN_STINT_S, T_START))
+    d = ss._Design(stints, [("FJ", "wet")], {})
+    parts = [_lap_inputs(RAIN_STINT_S, seed) for seed in [*range(1, n_before + 1), 0]]
+    return d, [np.concatenate([p[k] for p in parts]) for k in range(3)]
+
+
+def test_integrate_is_local_to_the_stint() -> None:
+    """A stint's temperatures are bit for bit the same alone and after many
+    long stints: no running sum carries another stint's terms."""
+    a = TRUE_K / TRUE_TAU
+    alone, (b1, q1, te1) = _rain_design(0)
+    T_alone = alone._integrate(np.full_like(b1, a), b1, q1, te1)
+    many, (b, q, te) = _rain_design(30)
+    T_many = many._integrate(np.full_like(b, a), b, q, te)
+    np.testing.assert_array_equal(T_many[-RAIN_STINT_S:], T_alone)
+
+
+def test_integrate_matches_the_closed_form_in_a_large_design() -> None:
+    """Thirty hour-long wet stints (a running sum over all of them would
+    reach ~1e11) integrate to the closed form, lap by lap, to rounding."""
+    a = TRUE_K / TRUE_TAU
+    n_before = 30
+    d, (b, q, te) = _rain_design(n_before)
+    T = d._integrate(np.full_like(b, a), b, q, te)
+    worst = 0.0
+    for i in range(n_before + 1):
+        rows = slice(i * RAIN_STINT_S, (i + 1) * RAIN_STINT_S)
+        bb, qq, tt = b[rows], q[rows], te[rows]
+        ref = np.empty_like(bb)
+        t_lap = d.t0[rows][0].copy()
+        for k0 in range(0, RAIN_STINT_S, LAP_S):
+            k = np.arange(min(LAP_S, RAIN_STINT_S - k0))[:, None]
+            teq = tt[k0] + a * qq[k0] / bb[k0]
+            ref[k0 : k0 + k.size] = teq + (t_lap - teq) * np.exp(-bb[k0] * k)
+            t_lap = teq + (t_lap - teq) * np.exp(-bb[k0] * k.size)
+        worst = max(worst, float(np.max(np.abs(T[rows] - ref))))
+    assert worst < 1e-9
+
+
+def test_sum_blocks_restart_at_stints_and_never_split_a_segment() -> None:
+    """The sums restart at every stint and at a re-anchored stretch no
+    segment reaches back over, and never between a row and its segment's
+    start."""
+    n = 400
+    seg = np.full((n, 4), -1, dtype=int)
+    seg[320:] = 330  # the last stretch, re-anchored on its first scored second
+    stints = [_bare_stint("a", n, T_START, seg), _bare_stint("b", 300, T_START)]
+    d = ss._Design(stints, [("FJ", "wet")], {})
+    for j, edges in enumerate(d.sum_blocks):
+        assert edges[0] == 0 and edges[-1] == 700
+        assert {320, 400} <= set(edges)  # the stretch after the hole, the second stint
+        block = np.searchsorted(edges, np.arange(700), side="right")
+        np.testing.assert_array_equal(block, block[d.seg_start[:, j]])
