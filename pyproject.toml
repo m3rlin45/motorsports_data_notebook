@@ -65,7 +65,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-motorsports_data_notebook = ["py.typed", "data/*.yaml", "data/track_outlines/*.json"]
+motorsports_data_notebook = ["py.typed", "data/*.yaml", "data/track_outlines/*.json", "data/track_outlines/3d/*.json", "data/track_outlines/3d/*.npz"]
 
 [tool.uv]
 prerelease = "if-necessary-or-explicit"

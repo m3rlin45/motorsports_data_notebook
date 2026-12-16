@@ -1,0 +1,540 @@
+"""Tests for the surveyed 3D track (track3d), its builder and its map."""
+
+import json
+import math
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from motorsports_data_notebook import track3d as t3
+from motorsports_data_notebook.tire_model.lapsim import survey as sv
+from motorsports_data_notebook.tire_model.lapsim import survey_map3d as sm3
+from motorsports_data_notebook.visualization import plot_track_map, plot_track_map_3d
+from tests._pit_ring import ring_pit, ring_xy_to_latlon
+
+ASSET = Path(t3.__file__).parent / "data" / "track_outlines" / "3d" / "fuji_gp.json"
+TERRAIN = ASSET.with_name("fuji_gp_terrain.npz")
+TABLE = Path(__file__).resolve().parents[1] / "data" / "lapsim" / "survey" / "fuji_gp.csv"
+PIT_TABLE = TABLE.with_name("fuji_gp_pit.csv")
+TSUKUBA = (36.15010, 139.91944)
+CENTRE = (35.3722, 138.9271)
+
+
+def _check_mesh(mesh, n_vertices=None):
+    """Indices in range, no degenerate triangle, every one wound
+    counter-clockwise seen from above."""
+    n = len(mesh.x) if n_vertices is None else n_vertices
+    tri = np.c_[mesh.i, mesh.j, mesh.k]
+    assert tri.min() >= 0 and tri.max() < n
+    x, y = mesh.x, mesh.y
+    cross = (x[tri[:, 1]] - x[tri[:, 0]]) * (y[tri[:, 2]] - y[tri[:, 0]]) - (
+        y[tri[:, 1]] - y[tri[:, 0]]
+    ) * (x[tri[:, 2]] - x[tri[:, 0]])
+    assert (cross > 1e-6).all(), f"{(cross <= 1e-6).sum()} degenerate or downward triangles"
+    assert np.isfinite(mesh.z).all()
+
+
+# ---------------------------------------------------------------- synthetic
+
+
+def _slope_table(radius=100.0, half=7.0, cs=0.04, opening=False):
+    """A circular survey table near Fuji's gate, driven clockwise, its centre
+    rising and falling 3 m once a lap, cross-slope ``cs`` (left higher), a
+    kerb on the right and a painted line on the left. With ``opening``, a pit
+    lane's blend line on the right over stations 400-479, 4 m right of the
+    centre, and the asphalt beyond it to 10 m (the merge area)."""
+    e0, n0 = sv.latlon_to_jpc(np.array([CENTRE[0]]), np.array([CENTRE[1]]))
+    n = int(round(2 * math.pi * radius))
+    a = -np.arange(n) / radius
+    s = np.arange(n, dtype=float) * (2 * math.pi * radius / n)
+    lap = 2 * math.pi * radius
+    z = 500.0 + 3.0 * np.sin(2 * math.pi * s / lap)
+    left_m = np.full(n, half)
+    right_m = np.full(n, half)
+    right_open = np.zeros(n)
+    right_blend = np.full(n, np.nan)
+    if opening:
+        right_m[400:480] = half + 3.0
+        right_blend[400:480] = half - 3.0
+        right_open[400:480] = 1
+    r_left, r_right = radius + left_m, radius - right_m
+    x = e0[0] + radius * np.cos(a)
+    y = n0[0] + radius * np.sin(a)
+    i = np.arange(n)
+    return {
+        "s_m": s,
+        "x_m": x,
+        "y_m": y,
+        "lat": sv.jpc_to_latlon(x, y)[0],
+        "lon": sv.jpc_to_latlon(x, y)[1],
+        "left_x_m": e0[0] + r_left * np.cos(a),
+        "left_y_m": n0[0] + r_left * np.sin(a),
+        "right_x_m": e0[0] + r_right * np.cos(a),
+        "right_y_m": n0[0] + r_right * np.sin(a),
+        "left_m": left_m,
+        "right_m": right_m,
+        "width_m": left_m + right_m,
+        "z_m": z,
+        "grade": 3.0 * 2 * math.pi / lap * np.cos(2 * math.pi * s / lap),
+        "cross_slope": np.full(n, cs),
+        "left_line_m": np.where((i > 100) & (i < 250), 0.25, np.nan),
+        "right_line_m": np.full(n, np.nan),
+        "left_kerb_m": np.full(n, np.nan),
+        "right_kerb_m": np.where((i > 300) & (i < 380), half + 1.0, np.nan),
+        "left_bridged": np.zeros(n),
+        "right_bridged": np.zeros(n),
+        "left_open": np.zeros(n),
+        "right_open": right_open,
+        "left_blend_m": np.full(n, np.nan),
+        "right_blend_m": right_blend,
+    }
+
+
+@pytest.fixture(scope="module")
+def ring():
+    table = _slope_table()
+    doc = sm3.build_track3d(table)
+    return t3.track3d_from_dict(json.loads(json.dumps(doc))), table, doc
+
+
+class TestSynthetic:
+    def test_stations_within_tolerance(self, ring):
+        track, table, doc = ring
+        assert doc["meta"]["max_departure_m"] <= sm3.TOLERANCE_M + 1e-9
+        assert doc["meta"]["max_height_departure_m"] <= sm3.TOLERANCE_M + 1e-9
+        assert len(track.s) < len(table["s_m"])
+        sec = track.section(table["s_m"])
+        assert np.abs(sec["z"] - table["z_m"]).max() <= sm3.TOLERANCE_M + 2e-3
+        assert np.abs(sec["left"] - 7.0).max() < 0.02
+
+    def test_meshes(self, ring):
+        track, _, _ = ring
+        rib = track.ribbon()
+        _check_mesh(rib)
+        assert rib.n_triangles == 2 * len(track.s)
+        for kind in ("paint", "kerb"):
+            strips = [p for p in track.strips if p.kind == kind]
+            assert len(strips) == 1
+            mesh, parity = track.strip_mesh(strips, lift=0.05, stripe_m=1.0)
+            _check_mesh(mesh)
+            assert len(parity) == mesh.n_triangles and set(parity.tolist()) <= {0, 1}
+        _check_mesh(track.across(1.0))
+
+    def test_lap_heights_on_the_slope(self, ring):
+        track, _, _ = ring
+        rng = np.random.default_rng(1)
+        s = rng.uniform(0, track.lap_m, 2000)
+        d = rng.uniform(-6.5, 6.5, len(s))
+        x, y, z = track.point(s, d)
+        p = track.project(x, y)
+        lap = track.lap_m
+        assert np.abs((p.s - s + lap / 2) % lap - lap / 2).max() < 0.25
+        assert np.abs(p.d - d).max() < 0.05
+        # the road's plane: the centre's height plus the cross-slope across
+        expect = 500.0 + 3.0 * np.sin(2 * math.pi * s / lap) + 0.04 * d
+        assert np.abs(p.z - expect).max() < 0.06
+        assert np.abs(p.cross_slope - 0.04).max() < 1e-9
+        assert p.on_asphalt.all()
+        assert np.allclose(p.to_left_edge + p.to_right_edge, 14.0, atol=0.02)
+        assert np.allclose(p.to_left_edge, 7.0 - p.d, atol=0.02)
+
+    def test_beyond_the_edges_and_far_away(self, ring):
+        track, _, _ = ring
+        s = np.array([50.0, 50.0, 50.0])
+        x, y, _ = track.point(s, np.array([10.0, -10.0, 0.0]))
+        x[2], y[2] = x[2] + 500.0, y[2]
+        p = track.project(x, y)
+        sec = track.section(s[:1])
+        edge_l = sec["z"][0] + 0.04 * 7.0
+        edge_r = sec["z"][0] - 0.04 * 7.0
+        assert p.z[0] == pytest.approx(edge_l, abs=0.02)  # the edge's height, carried flat
+        assert p.z[1] == pytest.approx(edge_r, abs=0.02)
+        assert not p.on_asphalt[0] and not p.on_asphalt[1]
+        assert p.to_left_edge[0] == pytest.approx(-3.0, abs=0.02)
+        assert p.to_right_edge[1] == pytest.approx(-3.0, abs=0.02)
+        assert np.isnan(p.s[2]) and np.isnan(p.z[2]) and not p.on_asphalt[2]
+
+    def test_map_lap_with_a_shift(self, ring):
+        track, _, _ = ring
+        s = np.linspace(0, track.lap_m, 300, endpoint=False)
+        x, y, z = track.point(s, 0.0 * s + 1.0)
+        shift = (1.5, -0.7)
+        lat, lon = track.to_latlon(x - shift[0], y - shift[1])
+        lat[5] = np.nan
+        lon[6] = 0.0
+        m = t3.map_lap(lat, lon, track=track, fit_to_outline=shift)
+        assert m is not None and m.shift_m == shift and "onto the survey" in m.describe()
+        p = m.projection
+        good = np.ones(len(s), bool)
+        good[[5, 6]] = False
+        assert np.isnan(p.z[[5, 6]]).all() and not p.on_asphalt[[5, 6]].any()
+        assert np.abs(p.z[good] - z[good]).max() < 0.06
+        assert np.abs(p.d[good] - 1.0).max() < 0.05
+        raw = t3.map_lap(lat, lon, track=track)
+        assert raw is not None and raw.shift_m is None and raw.describe() == "raw GPS positions"
+        assert np.nanmax(np.abs(raw.projection.d - 1.0)) > 0.5
+        assert set(p.as_dict()) >= {"s", "d", "z", "grade", "cross_slope", "on_asphalt"}
+
+
+def test_the_merge_area_beyond_a_blend_line_is_on_the_track():
+    table = _slope_table(opening=True)
+    track = t3.track3d_from_dict(json.loads(json.dumps(sm3.build_track3d(table))))
+    # the centre line is the table's, straight through the opening
+    p0 = track.project(*track.to_xy(table["lat"], table["lon"]))
+    assert np.abs(p0.d).max() < 0.06 and p0.on_asphalt.all()
+    assert len(track.openings) == 1
+    op = track.openings[0]
+    assert op.side == "right" and np.allclose(op.offset, -4.0, atol=0.01)
+    s = np.full(5, 440.0)
+    d = np.array([-9.0, -2.0, -11.0, 3.0, -4.5])
+    p = track.project(*track.point(s, d)[:2])
+    assert list(p.on_asphalt) == [True, True, False, True, True]
+    assert p.beyond_blend[[0, 1, 3, 4]] == pytest.approx([5.0, -2.0, -7.0, 0.5], abs=0.05)
+    assert p.to_right_edge[0] == pytest.approx(1.0, abs=0.05)
+    assert track.section(np.array([440.0]))["right"][0] == pytest.approx(10.0, abs=0.05)
+    # no blend line beside the road elsewhere
+    q = track.project(*track.point(np.array([100.0]), np.array([-5.0]))[:2])
+    assert np.isnan(q.beyond_blend).all() and q.on_asphalt.all()
+    # the ribbon covers the merge area: a quad reaches 10 m right at the opening
+    rib = track.ribbon()
+    _check_mesh(rib)
+    assert track.right_m.max() == pytest.approx(10.0, abs=0.05)
+
+
+# ---------------------------------------------------------------- the pit lane
+
+
+@pytest.fixture(scope="module")
+def pit_ring():
+    table = _slope_table()
+    pit = ring_pit()
+    doc = sm3.build_track3d(table, pit=pit)
+    return t3.track3d_from_dict(json.loads(json.dumps(doc))), pit, doc
+
+
+def _on_ring(track, r, track_s):
+    return track.to_xy(*ring_xy_to_latlon(np.asarray(r, float), np.asarray(track_s, float)))
+
+
+class TestPitLane:
+    def test_stations_and_parse(self, pit_ring):
+        track, pit, doc = pit_ring
+        meta = doc["pit_lane"]["meta"]
+        assert max(meta["max_departure_m"], meta["max_height_departure_m"]) <= sm3.TOLERANCE_M
+        p = track.pit
+        assert p is not None and p.length_m == pytest.approx(pit["s_m"][-1], abs=1e-3)
+        assert len(p.s) < len(pit["s_m"])
+        assert [j["name"] for j in p.joins] == ["entry", "exit"]
+        assert p.joins[0]["track_s_from_m"] == pytest.approx(100.0, abs=0.1)
+        assert p.joins[1]["track_s_to_m"] == pytest.approx(300.0, abs=0.1)
+        assert [(ln["kind"], ln["s_m"]) for ln in p.lines] == [
+            (1, 30.0),
+            (3, round(float(pit["s_m"][-1]) - 30.0, 2)),
+        ]
+        sec = p.section(pit["s_m"])
+        assert np.abs(sec["z"] - pit["z_m"]).max() <= sm3.TOLERANCE_M + 2e-3
+        assert np.abs(sec["track_s"] - pit["track_s_m"]).max() < 0.1
+        # the lane line: 1 m right of the centre line
+        assert len(p.lane_line) == 1 and np.allclose(p.lane_line[0][1], -1.0, atol=0.01)
+
+    def test_meshes(self, pit_ring):
+        track, _, _ = pit_ring
+        p = track.pit
+        rib = p.ribbon()
+        _check_mesh(rib)
+        # a quad a station, less the two triangles of no width at the outer ends
+        assert rib.n_triangles == 2 * (len(p.s) - 1) - 2
+        _check_mesh(p.across(30.0))
+        lx, ly, lz = p.lane_line_points()[0]
+        assert np.isfinite(lz).all() and len(lx) > 100
+
+    def test_the_lane_meets_the_track(self, pit_ring):
+        track, _, _ = pit_ring
+        p = track.pit
+        for j in p.joins:
+            k = (p.s >= j["s_from_m"]) & (p.s <= j["s_to_m"])
+            pr = track.project(p.lx[k], p.ly[k])
+            assert np.abs(pr.to_right_edge).max() < 0.06
+            zt = track.point(pr.s, -track.section(pr.s)["right"])[2]
+            assert np.abs(p.edge_z("left")[k] - zt).max() < 0.06
+
+    def test_surfaces_by_containment(self, pit_ring):
+        track, _, _ = pit_ring
+        # at track s 200: on the track, in the wall, in the lane, beyond it
+        x, y = _on_ring(track, [96.0, 92.0, 88.5, 84.0], np.full(4, 200.0))
+        pr = track.project(x, y)
+        assert pr.surface.tolist() == ["track", "none", "pit", "none"]
+        assert pr.on_pit_lane.tolist() == [False, False, True, False]
+        assert pr.on_asphalt.tolist() == [True, False, False, False]
+        # the lane's height in the lane, the nearer surface's edge carried flat outside
+        z200 = 500.0 + 3.0 * np.sin(2 * math.pi * 200.0 / track.lap_m)
+        assert pr.z[0] == pytest.approx(z200 + 0.04 * -4.0, abs=0.06)
+        assert pr.z[2] == pytest.approx(z200 + 0.04 * -11.5, abs=0.06)
+        assert pr.z[3] == pytest.approx(z200 + 0.04 * -14.0, abs=0.06)
+        assert pr.pit_d[2] == pytest.approx(0.0, abs=0.05)
+        assert pr.pit_to_left_edge[2] == pytest.approx(2.5, abs=0.05)
+        assert pr.pit_to_right_edge[3] == pytest.approx(-2.0, abs=0.05)
+        assert np.isfinite(pr.pit_s).all()
+        # far from the lane: no pit station
+        q = track.project(*_on_ring(track, [96.0], [500.0]))
+        assert np.isnan(q.pit_s).all() and q.surface.tolist() == ["track"]
+
+    def test_a_sample_across_the_wall_stays_in_the_lane(self, pit_ring):
+        track, _, _ = pit_ring
+        # down the pit lane from its entry onto the track at its exit, 0.5 m apart,
+        # with three samples thrown across the wall onto the track at track s 200
+        ts = np.arange(101.0, 330.0, 0.5)
+        r = np.where(ts < 285, 88.5, 96.0)
+        r = np.where((ts >= 100) & (ts < 115), 93.0 - 2.5 * (ts - 100) / 15, r)
+        r[(ts >= 200) & (ts < 201.5)] = 95.0
+        lat, lon = ring_xy_to_latlon(r, ts)
+        raw = t3.map_lap(lat, lon, track=track, continuity=False)
+        held = t3.map_lap(lat, lon, track=track)
+        assert raw is not None and held is not None
+        hop = (ts >= 200) & (ts < 201.5)
+        assert (raw.projection.surface[hop] == "track").all()
+        assert (held.projection.surface[hop] == "pit").all()
+        pp = track.pit.project(*_on_ring(track, r[hop], ts[hop]))
+        assert np.allclose(held.projection.z[hop], pp.z)
+        # the real change of surface, at the exit's mouth, is kept
+        assert (held.projection.surface[ts > 300] == "track").all()
+        changed = held.projection.surface != raw.projection.surface
+        assert changed.sum() == hop.sum()
+
+    def test_a_long_stay_or_a_mouth_is_not_a_hop(self, pit_ring):
+        track, _, _ = pit_ring
+        ts = np.arange(120.0, 280.0, 0.5)
+        r = np.full(len(ts), 88.5)
+        r[(ts >= 150) & (ts < 150 + t3.HOP_MAX_M + 5)] = 96.0  # longer than a hop
+        lat, lon = ring_xy_to_latlon(r, ts)
+        m = t3.map_lap(lat, lon, track=track)
+        assert m is not None and (m.projection.surface[r > 90] == "track").all()
+        # at a mouth: in the lane, on the track beside the mouth, back in the lane
+        ts = np.arange(101.0, 140.0, 0.25)
+        r = np.full(len(ts), 89.5)
+        r = np.where(ts < 115, 92.5 - 1.5 * (ts - 101) / 14, r)
+        r[(ts >= 104) & (ts < 106)] = 94.0
+        lat, lon = ring_xy_to_latlon(r, ts)
+        m = t3.map_lap(lat, lon, track=track)
+        assert m is not None and (m.projection.surface[(ts >= 104) & (ts < 106)] == "track").all()
+        # the lap's first and last runs have nothing on one side: never moved
+        ts = np.arange(150.0, 200.0, 0.5)
+        for r in (np.where(ts < 152, 88.5, 96.0), np.where(ts < 198, 96.0, 88.5)):
+            lat, lon = ring_xy_to_latlon(r, ts)
+            m = t3.map_lap(lat, lon, track=track)
+            assert m is not None
+            assert m.projection.surface.tolist() == np.where(r < 90, "pit", "track").tolist()
+
+    def test_figure_draws_the_lane(self, pit_ring):
+        track, _, _ = pit_ring
+        ts = np.arange(120.0, 280.0, 1.0)  # the middle of the lane, past the mouths
+        lat, lon = ring_xy_to_latlon(np.full(len(ts), 88.5), ts)
+        fig = plot_track_map_3d(lat, lon, [(ts, "s", "Viridis")], outline=track, terrain=False)
+        names = [tr.name for tr in fig.data]
+        assert "Pit lane (surveyed)" in names and "Pit lane: line across" in names
+        assert "Pit lane: fast / working lane line" in names
+        lap = [tr for tr in fig.data if tr.name and tr.name.startswith("Lap")][0]
+        assert set(lap.text) == {"pit lane"}
+
+
+def test_no_track_elsewhere():
+    a = np.linspace(0, 2 * np.pi, 200)
+    lat, lon = TSUKUBA[0] + 1e-3 * np.sin(a), TSUKUBA[1] + 1e-3 * np.cos(a)
+    assert t3.map_lap(lat, lon) is None
+    with pytest.warns(UserWarning, match="No surveyed 3D track"):
+        fig = plot_track_map_3d(lat, lon, [(np.arange(200.0), "Speed", "Viridis")])
+    assert fig.layout.meta["track3d"] is None
+    assert all(tr.type != "mesh3d" for tr in fig.data)
+
+
+def test_terrain_npz_round_trip(tmp_path):
+    meta = {
+        "format": t3.TERRAIN_FORMAT,
+        "credit": "c",
+        "attribution": "a",
+        "xy_scale": 10.0,
+        "z_scale": 100.0,
+        "z_base_m": 500.0,
+    }
+    arrays = {
+        "meta": np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8),
+        "x": np.array([0, 100, 0], np.int16),
+        "y": np.array([0, 0, 100], np.int16),
+        "z": np.array([0, 50, 125], np.uint16),
+        "tri": np.array([[0, 1, 2]], np.int32),
+    }
+    a = t3.write_npz(tmp_path / "a.npz", arrays)
+    b = t3.write_npz(tmp_path / "b.npz", arrays)
+    assert a.read_bytes() == b.read_bytes()
+    ter = t3.load_terrain(a)
+    assert ter is not None
+    assert ter.x.tolist() == [0.0, 10.0, 0.0] and ter.z.tolist() == [500.0, 500.5, 501.25]
+    _check_mesh(ter.mesh)
+
+
+def test_fill_holes_and_inside_ring():
+    z = np.ones((20, 20))
+    z[8:11, 8:11] = np.nan  # a hole
+    z[:, :2] = np.nan  # the edge of the data
+    f = sm3.fill_holes(z, 5)
+    assert np.isfinite(f[8:11, 8:11]).all() and np.allclose(f[8:11, 8:11], 1.0)
+    assert np.isnan(f[:, :2]).all()
+    a = np.linspace(0, 2 * np.pi, 50, endpoint=False)
+    inside = sm3.inside_ring(
+        np.array([0.0, 2.0, 0.5]), np.array([0.0, 0.0, 0.5]), np.cos(a), np.sin(a)
+    )
+    assert inside.tolist() == [True, False, True]
+
+
+# ---------------------------------------------------------------- the assets
+
+
+@pytest.fixture(scope="module")
+def fuji():
+    return t3.load_track3d("fuji_gp")
+
+
+@pytest.mark.skipif(not ASSET.exists(), reason="the 3D asset is not in this checkout")
+class TestPackaged:
+    def test_attribution(self, fuji):
+        assert "CC BY 4.0" in fuji.credit and "Shizuoka" in fuji.attribution
+        assert t3.available_tracks3d() == ["fuji_gp"]
+
+    def test_meshes(self, fuji):
+        _check_mesh(fuji.ribbon())
+        for kind in ("paint", "kerb"):
+            mesh, _ = fuji.strip_mesh([p for p in fuji.strips if p.kind == kind], lift=0.05)
+            _check_mesh(mesh)
+
+    @pytest.mark.skipif(not TABLE.exists(), reason="the survey table is not here")
+    def test_heights_match_the_table(self, fuji):
+        t = sv.read_table(TABLE)
+        sec = fuji.section(t["s_m"])
+        tol = 0.05 + 2e-3
+        assert np.abs(sec["z"] - t["z_m"]).max() <= tol
+        # the road's plane as the path function reads it: tan of the fitted bank
+        cs = np.tan(t["bank_rad"])
+        zl = t["z_m"] + cs * t["left_m"]
+        zr = t["z_m"] - cs * t["right_m"]
+        assert np.abs(sec["z"] + sec["cross_slope"] * sec["left"] - zl).max() <= tol + 0.01
+        assert np.abs(sec["z"] - sec["cross_slope"] * sec["right"] - zr).max() <= tol + 0.01
+        ex, ey = fuji.to_xy(*sv.jpc_to_latlon(t["left_x_m"], t["left_y_m"]))
+        px = sec["cx"] + sec["nx"] * sec["left"]
+        py = sec["cy"] + sec["ny"] * sec["left"]
+        assert np.hypot(px - ex, py - ey).max() <= tol + 0.02
+        # the surveyed centre line maps to itself
+        cx, cy = fuji.to_xy(t["lat"], t["lon"])
+        p = fuji.project(cx, cy)
+        assert np.abs(p.z - t["z_m"]).max() <= tol + 0.02
+        assert np.abs(p.d).max() < 0.06
+        # on the asphalt everywhere: in the pit lanes' openings the edge is the
+        # asphalt's beyond the blend line, which the centre line crosses
+        assert p.on_asphalt.all()
+        opened = t["right_open"] > 0
+        # NaN: no line there; the reference line crosses the pit exit's blend
+        # line before T1 by 0.13 m at most (the measured centre line by more)
+        crossed = opened & (t["right_blend_m"] < -0.05)
+        assert crossed.sum() > 10
+        assert (p.beyond_blend[crossed] > 0).all()
+        assert np.isnan(p.beyond_blend[~opened]).all()
+        inside = opened & (t["right_blend_m"] > 0.05)
+        drawn = np.isfinite(p.beyond_blend)  # a run of one station is not drawn
+        assert drawn[inside].mean() > 0.99
+        assert (p.beyond_blend[inside & drawn] < 0).all()
+        # the blend lines drawn where the table has them
+        given = np.isfinite(t["right_blend_m"])
+        assert given.sum() > 400 and not given[~opened].any()
+        # the asset keeps s to the millimetre; the table to the micrometre
+        off, sign = fuji.blend_offset(np.round(t["s_m"][given], 3))
+        assert (sign == -1).all()
+        assert np.abs(off + t["right_blend_m"][given]).max() < 0.02
+
+    @pytest.mark.skipif(not PIT_TABLE.exists(), reason="the pit lane's table is not here")
+    def test_the_pit_lane(self, fuji):
+        from motorsports_data_notebook.tire_model.lapsim import survey_pit as sp
+
+        p = fuji.pit
+        assert p is not None and "OpenStreetMap" in fuji.attribution
+        _check_mesh(p.ribbon())
+        t = sp.read_pit_table(PIT_TABLE)
+        sec = p.section(t["s_m"])
+        tol = 0.05 + 2e-3
+        assert np.abs(sec["z"] - t["z_m"]).max() <= tol
+        zl = t["z_m"] + t["cross_slope"] * t["left_m"]
+        assert np.abs(sec["z"] + sec["cross_slope"] * sec["left"] - zl).max() <= tol + 0.01
+        assert [j["name"] for j in p.joins] == ["entry", "exit"]
+        assert p.joins[0]["track_s_from_m"] == pytest.approx(4347.2, abs=1.0)
+        assert p.joins[1]["track_s_to_m"] == pytest.approx(538.3, abs=1.0)
+        # across each mouth the lane's left edge is the track's right edge, at its
+        # height: each surface a plane across a station, measured apart (within 5 cm
+        # in the tables), each kept to 5 cm
+        for j in p.joins:
+            k = (p.s >= j["s_from_m"]) & (p.s <= j["s_to_m"])
+            pr = fuji.project(p.lx[k], p.ly[k])
+            assert np.abs(pr.to_right_edge).max() < 0.06
+            zt = fuji.point(pr.s, -fuji.section(pr.s)["right"])[2]
+            assert np.abs(p.edge_z("left")[k] - zt).max() < 0.1
+        # the lane's centre line is in the lane, not on the track, away from the mouths
+        mid = (t["s_m"] > 20) & (t["s_m"] < t["s_m"][-1] - 20)
+        cx, cy = fuji.to_xy(t["lat"][mid], t["lon"][mid])
+        pr = fuji.project(cx, cy)
+        assert (pr.surface == "pit").all()
+        assert np.abs(pr.z - t["z_m"][mid]).max() <= tol + 0.02
+
+    @pytest.mark.skipif(not TERRAIN.exists(), reason="the terrain asset is not packaged")
+    def test_terrain(self, fuji):
+        ter = t3.load_terrain("fuji_gp")
+        assert ter is not None and "CC BY 4.0" in ter.credit
+        _check_mesh(ter.mesh)
+        # the terrain stays under the road: no vertex within the asphalt is above it
+        p = fuji.project(ter.x, ter.y)
+        on = p.on_asphalt & (np.minimum(p.to_left_edge, p.to_right_edge) > 0.3)
+        assert (ter.z[on] <= p.z[on] + 0.02).all()
+        # nor within the pit lane
+        assert p.on_pit_lane is not None and p.pit_to_left_edge is not None
+        inside = p.on_pit_lane & (np.minimum(p.pit_to_left_edge, p.pit_to_right_edge) > 0.3)
+        assert inside.sum() > 0 and (ter.z[inside] <= p.z[inside] + 0.02).all()
+
+    @pytest.mark.skipif(not TABLE.exists(), reason="the survey table is not here")
+    def test_figure(self, fuji):
+        t = sv.read_table(TABLE)
+        lat, lon = t["lat"][::7], t["lon"][::7]
+        speed = np.linspace(60, 200, len(lat))
+        fig = plot_track_map_3d(
+            lat, lon, [(speed, "Speed (km/h)", "Viridis")], other_laps={"Lap 2": (lat, lon)}
+        )
+        names = [tr.name for tr in fig.data]
+        assert "Asphalt (surveyed)" in names and "Kerbs" in names
+        assert "Pit lane (surveyed)" in names
+        assert fig.layout.meta["track3d"] == "fuji_gp"
+        assert fig.layout.meta["terrain"] == TERRAIN.exists()
+        assert ("Terrain" in names) == TERRAIN.exists()
+        assert "CC BY 4.0" in fig.layout.annotations[0].text
+        lap = [tr for tr in fig.data if tr.name and tr.name.startswith("Lap (GPS)")][0]
+        assert np.allclose(np.asarray(lap.z) - 0.3, t["z_m"][::7], atol=0.07)
+        ar = fig.layout.scene.aspectratio
+        xr, yr, zr = (fig.layout.scene[a].range for a in ("xaxis", "yaxis", "zaxis"))
+        big = max(xr[1] - xr[0], yr[1] - yr[0])
+        assert ar.z == pytest.approx((zr[1] - zr[0]) * 2.5 / big)
+        bare = plot_track_map_3d(lat, lon, terrain=False, vertical_exaggeration=1.0)
+        assert "Terrain" not in [tr.name for tr in bare.data]
+        assert bare.layout.meta["terrain"] is False and "True scale" in bare.layout.title.text
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            shifted = plot_track_map_3d(lat, lon, fit_to_outline=(1.0, -0.5), terrain=False)
+        assert shifted.layout.meta["shift_m"] == (1.0, -0.5)
+        assert "not raw GPS" in shifted.layout.title.text
+        # the 2D map is unchanged by the 3D one
+        flat = plot_track_map(lat, lon)
+        assert all(tr.type == "scatter" for tr in flat.data)
+
+
+@pytest.mark.skipif(
+    not (ASSET.exists() and TABLE.exists()), reason="the asset or the table is not here"
+)
+def test_asset_is_reproducible_from_the_table(tmp_path):
+    report = sm3.run_survey_map3d(TABLE, tmp_path / "fuji_gp.json")
+    assert report.passed
+    assert (tmp_path / "fuji_gp.json").read_bytes() == ASSET.read_bytes()
