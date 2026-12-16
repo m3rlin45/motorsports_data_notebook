@@ -183,7 +183,9 @@ class TestCommittedTable:
         turns = round((p.heading[-1] - p.heading[0]) / (2 * np.pi)) * 2 * np.pi
         se = np.r_[sig - lap, sig, sig + lap]
         he = np.r_[p.heading - turns, p.heading, p.heading + turns]
-        nodes = np.arange(m) * lap / m
+        # each node at its own distance along the path: they are not evenly
+        # spaced along it, and even steps shift them by tenths of a metre
+        nodes = np.interp(np.arange(m) * hb, np.arange(len(sig)) * step, sig)
         k10 = -(np.interp(nodes + 5, se, he) - np.interp(nodes - 5, se, he)) / 10.0
         assert np.sqrt(np.mean((k10 - kh) ** 2)) < 1e-4
 

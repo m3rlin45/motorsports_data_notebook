@@ -2978,7 +2978,9 @@ checked against the data before it was fixed. The table is format 3 now
   `κ = κc/(1 − κₘd)`), a sine on a straight and the committed table. The
   committed track's line (`tracks/fuji_gp.json`, smoothed through its
   2 m nodes) through it, read as `kappa_heat` is read (the heading over
-  10 m, `curvature_over`): 8.9·10⁻⁵ /m rms from `kappa_heat` (the point
+  10 m, `curvature_over`) at each node's own distance along the path (the
+  nodes are not evenly spaced along it; at even steps it was 8.9·10⁻⁵):
+  3.8·10⁻⁵ /m rms from `kappa_heat` (the point
   curvature is 5·10⁻⁴: read κ over the same window as the track); grade
   processed as the track's (20 m mean, ± 24 m) 0.23 points rms; vertical
   curvature r 0.991; bank (± 10 m mean) 0.51 points rms. The lap with the
