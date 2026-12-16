@@ -79,6 +79,9 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string RevokeInvitationRoute = "/members/invitation/revoke";
 
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string RemoveMemberRoute = "/members/remove";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -123,6 +126,9 @@ public static class SignInApi
 
     /// <inheritdoc cref="OpenPath"/>
     public const string RevokeInvitationPath = ApiRoutes.PagesPrefix + RevokeInvitationRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string RemoveMemberPath = ApiRoutes.PagesPrefix + RemoveMemberRoute;
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -691,6 +697,52 @@ public static class SignInApi
                         "invitation revoke",
                         logger,
                         _ => Results.Json(new RevokedAnswer(true), SignInJson.Strict.RevokedAnswer)
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // A member removed (#434 B4, B8; #443 K8; #433, ruling 91), given the team's pass and the
+        // membership: the reader's role, read again under the step's locks, says whether they may.
+        api.MapPost(
+            RemoveMemberRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RemoveMemberRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "member remove", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "member remove", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var removed = await signIn.RemoveMemberAsync(pass, request.Membership, cancel);
+                    if (removed is SignInStep<MemberRemoved>.Done { Made: var made })
+                    {
+                        logger.LogInformation(
+                            "Membership {Membership} of team {Team} was removed: {Passes} passes removed, {Codes} codes and {SignIns} sign-ins ended, {Invitations} invitations revoked.",
+                            made.Membership,
+                            made.Team,
+                            made.Passes,
+                            made.Codes,
+                            made.SignIns,
+                            made.Invitations
+                        );
+                    }
+
+                    return Answered(
+                        removed,
+                        "member remove",
+                        logger,
+                        _ => Results.Json(new MemberRemovedAnswer(true), SignInJson.Strict.MemberRemovedAnswer)
                     );
                 }
                 catch (DatabaseException failed)
@@ -1414,6 +1466,12 @@ internal sealed record AddressChangedAnswer(bool Changed);
 /// <summary>A team's pass.</summary>
 internal sealed record MembersRequest(string Pass);
 
+/// <summary>A team's pass, and the membership of its team to remove.</summary>
+internal sealed record RemoveMemberRequest(string Pass, Guid Membership);
+
+/// <summary>The membership was removed, with every way in its account had to the team.</summary>
+internal sealed record MemberRemovedAnswer(bool Removed);
+
 /// <summary>An owner's or an admin's members page: the reader's role, every live member, and every pending invitation.</summary>
 internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations);
 
@@ -1514,6 +1572,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(OwnInvitationsAnswer))]
 [JsonSerializable(typeof(RevokeInvitationRequest))]
 [JsonSerializable(typeof(RevokedAnswer))]
+[JsonSerializable(typeof(RemoveMemberRequest))]
+[JsonSerializable(typeof(MemberRemovedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>

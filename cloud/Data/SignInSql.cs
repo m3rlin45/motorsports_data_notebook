@@ -694,6 +694,85 @@ internal static class SignInSql
         """
     );
 
+    // --- Removing a member (#434 B4, B8; #443 K8; slice 6) -------------------------------------
+
+    /// <summary>
+    /// A membership of the team, by its id, whatever its state: its account, its person, its role,
+    /// and the team's name. Read once with no lock, to name the account a removal holds, and again
+    /// under the step's locks (<see cref="SignInDatabase.HoldMembersStepAsync"/>).
+    /// </summary>
+    internal static readonly Statement<MembershipOf, TargetRow> TargetMembership = Statement<MembershipOf, TargetRow>.Of(
+        """
+        select m.user_id, m.person_id, m.role, o.name as team_name
+        from team.membership m
+        join operator.team o on o.id = @team
+        where m.team_id = @team and m.id = @Membership
+        """
+    );
+
+    /// <summary>
+    /// A membership removed (#434 B4; #433, ruling 91), as it was read under the step's locks: of
+    /// that account, with that role, and never the owner's. The trigger writes its audit row,
+    /// naming who acted; the caller checks that one row went.
+    /// </summary>
+    internal static readonly MembershipWrite<MembershipGone> RemoveMembership = new(
+        Statement<MembershipGone, None>.Of(
+            """
+            delete from team.membership
+            where team_id = @team and id = @Membership and user_id = @User and role = @Role and role <> 'owner'
+            """
+        )
+    );
+
+    /// <summary>Every pass of the account for the team, removed. It answers each.</summary>
+    internal static readonly Statement<AccountInTeam, RowId> RemoveTeamPasses = Statement<AccountInTeam, RowId>.Of(
+        "delete from account.page_pass where team_id = @team and user_id = @User returning id"
+    );
+
+    /// <summary>Every code of the account for the team not yet redeemed, used. It answers each.</summary>
+    internal static readonly Statement<AccountInTeam, RowId> EndTeamCodes = Statement<AccountInTeam, RowId>.Of(
+        "update account.auth_code set used_at = now() where team_id = @team and user_id = @User and used_at is null returning id"
+    );
+
+    /// <summary>
+    /// Every sign-in of the account to the team not already ended, ended (#443 K8; the index on
+    /// team and account was made for this). It answers each.
+    /// </summary>
+    internal static readonly Statement<AccountInTeam, RowId> EndTeamSignIns = Statement<AccountInTeam, RowId>.Of(
+        "update account.sign_in set revoked_at = now() where team_id = @team and user_id = @User and revoked_at is null returning id"
+    );
+
+    /// <summary>
+    /// Every pending invitation of the team (not accepted, not revoked, unexpired, and never an
+    /// owner's, as <see cref="RevokeInvitation"/> says) to or by a member removed, revoked: each
+    /// that names the person, and each to the account's address as it is now, whomever it names or
+    /// if it names nobody, so that none brings the account straight back; and each the person made,
+    /// whomever it is to (#433, ruling 104). The caller holds the account, so its address does not
+    /// change meanwhile; where the account is gone it has no address, and the person alone decides.
+    /// The address is read here and goes nowhere else. An invitation that matches more than once is
+    /// one row, revoked and answered once. Its address stays on each invitation: a revoked
+    /// invitation is still counted against its address's day. It answers each, with its role, for
+    /// the team's audit row the caller writes for it (<see cref="AuditRevocation"/>).
+    /// </summary>
+    internal static readonly Statement<MemberInvitations, RevokedInvitation> RevokeInvitationsOfMember = Statement<MemberInvitations, RevokedInvitation>.Of(
+        """
+        update team.invitation set revoked_at = now()
+        where team_id = @team
+            and (
+                person_id = @Person
+                or invited_by = @Person
+                or email = (select a.email from account.user_account a where a.id = @User)
+            )
+            and role <> 'owner' and accepted_at is null and revoked_at is null and expires_at > now()
+        returning id, role
+        """
+    );
+
+    /// <summary>The account's security event for its membership of a team removed: the team, and not why.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordRemoval = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'removed from team', @Detail)"
+    );
+
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
 
     /// <summary>Whether an account has the id.</summary>
@@ -959,3 +1038,21 @@ internal sealed record InvitationToRevokeRow(string Role, Guid? InvitedBy);
 
 /// <summary>A team's audit row for an invitation revoked: who revoked it (their person), the invitation, and its detail.</summary>
 internal sealed record RevocationAudit(Guid Team, Guid Id, Guid Person, Guid Invitation, string Detail);
+
+/// <summary>A membership of a team, by its id.</summary>
+internal sealed record MembershipOf(Guid Team, Guid Membership);
+
+/// <summary>A membership as a removal reads it: its account, its person, its role, and the team's name.</summary>
+internal sealed record TargetRow(Guid UserId, Guid PersonId, string Role, string TeamName);
+
+/// <summary>A membership to remove, as it was read under the step's locks.</summary>
+internal sealed record MembershipGone(Guid Team, Guid Membership, Guid User, string Role);
+
+/// <summary>An account's rows for one team.</summary>
+internal sealed record AccountInTeam(Guid Team, Guid User);
+
+/// <summary>A member removed, as the invitations to and by them are found: the team, their person and their account.</summary>
+internal sealed record MemberInvitations(Guid Team, Guid Person, Guid User);
+
+/// <summary>An invitation a removal revoked, and its role.</summary>
+internal sealed record RevokedInvitation(Guid Id, string Role);

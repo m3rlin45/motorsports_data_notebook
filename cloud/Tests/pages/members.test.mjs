@@ -551,3 +551,62 @@ test("Revoke asks in the entry, naming the address, the role and the person, and
   assert.deepEqual(page.sent.at(-2).body, { invitation: "i-1", pass: teamPass });
   assert.equal(page.text("done"), "The invitation to pat@example.com is revoked.");
 });
+
+// --- Removing a member (S6) ---
+
+const removeOf = (entry) => actionsOf(entry)?.children[0];
+
+test("the owner may remove every member but the owner; an admin an engineer, a driver or a viewer alone", async () => {
+  const owner = await opened();
+  assert.deepEqual(
+    owner.found.get("members").children.map((entry) => removeOf(entry)?.textContent ?? null),
+    [null, "Remove", "Remove"]
+  );
+
+  const admin = { ...whole.members[2], membership: "m-4", name: "Bea Admin", role: "admin", address: "bea@example.com" };
+  const engineer = { ...whole.members[2], membership: "m-5", name: "Eli Engineer", role: "engineer", address: "eli@example.com" };
+  const asAdmin = await signedIn([{ id: alpha, name: "Alpha Racing", role: "admin" }], {
+    "/api/members/read": answer(200, { ...whole, role: "admin", members: [...whole.members, admin, engineer] }),
+  });
+  assert.deepEqual(
+    asAdmin.found.get("members").children.map((entry) => removeOf(entry) !== undefined),
+    [false, true, true, false, true]
+  );
+});
+
+test("Remove asks in the entry, naming the person, the address and the team, and sends nothing until the second press", async () => {
+  const page = await opened({ "/api/members/remove": answer(200, { removed: true }) });
+  const entry = page.found.get("members").children[2];
+
+  removeOf(entry).fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().filter((path) => path.includes("remove")), []);
+  const [words, yes, no] = question(entry).children;
+  assert.equal(
+    words.textContent,
+    "Remove Sam Support (sam@example.com) from Alpha Racing? Their sign-ins to the team end at once, and the team's pending " +
+      "invitations to them, and those they sent to others, are revoked. Their account stays theirs, and they can " +
+      "be invited again."
+  );
+  assert.deepEqual([yes.textContent, no.textContent], ["Remove Sam Support", "Leave it"]);
+
+  yes.fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/members/read"]);
+  assert.deepEqual(page.sent.at(-2).body, { membership: "m-3", pass: teamPass });
+  assert.equal(page.text("done"), "Sam Support is removed.");
+});
+
+test("a member with no address is named alone, put in as text", async () => {
+  const page = await opened();
+  const entry = page.found.get("members").children[1];
+
+  removeOf(entry).fire("click");
+
+  const [words, yes] = question(entry).children;
+  assert.ok(words.textContent.startsWith("Remove " + markup + " from Alpha Racing? "));
+  assert.equal(words.children.length, 0);
+  assert.equal(yes.textContent, "Remove " + markup);
+});
