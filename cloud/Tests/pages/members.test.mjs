@@ -610,3 +610,168 @@ test("a member with no address is named alone, put in as text", async () => {
   assert.equal(words.children.length, 0);
   assert.equal(yes.textContent, "Remove " + markup);
 });
+
+// --- Changing a member's role (S7) ---
+
+const roleMember = (membership, name, role, more = {}) => ({
+  membership,
+  name,
+  role,
+  scoped: false,
+  address: name.toLowerCase().replace(/[^a-z]+/g, ".") + "@example.com",
+  supportReason: null,
+  endsAt: null,
+  lastActive: null,
+  lastRecovered: null,
+  ...more,
+});
+
+const roleCrew = (role) => ({
+  role,
+  members: [
+    roleMember("m-o", "Ada Owner", "owner"),
+    roleMember("m-a", "Abe Admin", "admin"),
+    roleMember("m-e", "Eve Engineer", "engineer", { scoped: true }),
+    roleMember("m-d", markup, "driver", { address: "dan@example.com" }),
+    roleMember("m-v", "Val Viewer", "viewer"),
+    roleMember("m-s", "Sam Support", "viewer", { supportReason: "Looking into a report", endsAt: "2026-12-13T12:00:00+00:00" }),
+    roleMember("m-g", "Gil Gone", "driver", { address: null }),
+  ],
+  invitations: [],
+});
+
+// The members page signed in to a team where the account has the role, and its crew read.
+const openedAsRole = (role, answers = {}) =>
+  opened({
+    "/api/sign-in/finish": answer(200, { pass, teams: [{ id: alpha, name: "Alpha Racing", role }] }),
+    "/api/members/read": answer(200, roleCrew(role)),
+    ...answers,
+  });
+
+// A member's entry, by the person's name.
+const roleEntry = (page, name) => page.found.get("members").children.find((item) => item.children[0].textContent === name);
+
+// The actions part of a member's entry, if it has one.
+const roleActionsOf = (entry) => entry.children.find((each) => each.className === "actions change-role");
+
+const pressIn = async (part, text) => {
+  const found = part.children.find((child) => child.tag === "button" && child.textContent === text);
+  assert.ok(found, "no button " + text);
+  found.fire("click");
+  await settle();
+};
+
+test("the owner is offered a change of role on every member but the owner, a support membership and one whose account is gone; an admin on engineers, drivers and viewers alone", async () => {
+  const offered = async (role) => {
+    const page = await openedAsRole(role);
+    return roleCrew(role)
+      .members.filter((each) => roleActionsOf(roleEntry(page, each.name)) !== undefined)
+      .map((each) => each.name);
+  };
+
+  assert.deepEqual(await offered("owner"), ["Abe Admin", "Eve Engineer", markup, "Val Viewer"]);
+  assert.deepEqual(await offered("admin"), ["Eve Engineer", markup, "Val Viewer"]);
+});
+
+test("Change role offers the other roles; a role pressed asks in the entry, naming the person, the address and what will happen, and sends nothing until the second press", async () => {
+  let reads = 0;
+  const after = roleCrew("owner");
+  after.members[3] = { ...after.members[3], role: "viewer" };
+  const page = await openedAsRole("owner", {
+    "/api/members/read": () => answer(200, reads++ === 0 ? roleCrew("owner") : after),
+    "/api/members/role": answer(200, { changed: true }),
+  });
+  const entry = roleEntry(page, markup);
+  const actions = roleActionsOf(entry);
+
+  await pressIn(actions, "Change role");
+  assert.deepEqual(
+    actions.children.map((each) => [each.textContent, each.className]),
+    [
+      ["Make them an admin", ""],
+      ["Make them an engineer", ""],
+      ["Make them a viewer", ""],
+      ["Leave it", "second"],
+    ]
+  );
+  await pressIn(actions, "Make them a viewer");
+  const [words, yes, no] = question(entry).children;
+  assert.equal(
+    words.textContent,
+    markup + " (dan@example.com) will be a viewer of this team instead of a driver. " +
+      "They stay signed in, and their next step in the app is taken as a viewer."
+  );
+  assert.deepEqual([yes.textContent, no.textContent], ["Yes, make them a viewer", "Leave it"]);
+  assert.deepEqual(
+    actions.children.map((each) => each.textContent),
+    ["Change role"]
+  );
+  assert.equal(page.paths().filter((path) => path === "/api/members/role").length, 0);
+
+  yes.fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/role", "/api/members/read"]);
+  assert.deepEqual(page.sent.at(-2).body, { membership: "m-d", role: "viewer", pass: teamPass });
+  assert.match(textOf(roleEntry(page, markup)), /, a viewer/);
+  assert.equal(page.text("done"), markup + " is a viewer now.");
+});
+
+test("an admin who would make someone an admin is told first that they cannot take it back; Leave it offers Change role again and sends nothing", async () => {
+  const page = await openedAsRole("admin");
+  const entry = roleEntry(page, "Eve Engineer");
+  const actions = roleActionsOf(entry);
+
+  await pressIn(actions, "Change role");
+  await pressIn(actions, "Make them an admin");
+  assert.match(question(entry).children[0].textContent, / You cannot take this back: only the owner can change an admin's role\.$/);
+
+  await pressIn(actions, "Change role");
+  await pressIn(actions, "Make them a driver");
+  assert.doesNotMatch(question(entry).children[0].textContent, /cannot take this back/);
+  question(entry).children[2].fire("click");
+  assert.equal(question(entry), undefined);
+  await pressIn(actions, "Change role");
+  await pressIn(actions, "Leave it");
+  assert.deepEqual(
+    actions.children.map((each) => each.textContent),
+    ["Change role"]
+  );
+  assert.equal(page.paths().filter((path) => path === "/api/members/role").length, 0);
+});
+
+test("a change of role refused is told as every refused step is, with the way to sign in again", async () => {
+  const page = await openedAsRole("owner", { "/api/members/role": answer(400) });
+  const entry = roleEntry(page, "Val Viewer");
+  await pressIn(roleActionsOf(entry), "Change role");
+  await pressIn(roleActionsOf(entry), "Make them a driver");
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.equal(page.shown("team"), false);
+  assert.equal(page.text("problem"), "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+});
+
+test("the question says what else a change takes away: the limit of a scoped member made an admin, and the invitations a lowered role could not have made", async () => {
+  const page = await openedAsRole("owner");
+  const asked = async (name, role) => {
+    const entry = roleEntry(page, name);
+    await pressIn(roleActionsOf(entry), "Change role");
+    await pressIn(roleActionsOf(entry), "Make them " + role);
+    const words = question(entry).children[0].textContent;
+    return words.slice(words.indexOf(" taken as ") + " taken as ".length + role.length + 1);
+  };
+  const unscoped = " They will see all of the team's data: the limit on what they see is taken away.";
+
+  assert.equal(await asked("Eve Engineer", "an admin"), unscoped);
+  assert.equal(await asked("Eve Engineer", "a driver"), " Any pending invitations they made are revoked: a driver invites nobody.");
+  assert.equal(
+    await asked("Abe Admin", "an engineer"),
+    " Any pending invitations they made to be an admin or an engineer are revoked: an engineer invites drivers and viewers alone."
+  );
+  assert.equal(await asked("Abe Admin", "a viewer"), " Any pending invitations they made are revoked: a viewer invites nobody.");
+  assert.equal(await asked(markup, "an admin"), "");
+  assert.equal(await asked(markup, "a viewer"), "");
+  assert.equal(await asked("Val Viewer", "an engineer"), "");
+});

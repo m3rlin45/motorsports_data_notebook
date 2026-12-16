@@ -637,8 +637,8 @@ address can be asked for.
 **The members page** (#434 B4, B9; #433, rulings 89 and 93; slice 6). `/members` on the sign-in
 host asks for one key touch (the sign-in ceremony, as `/account`), then for a team among the
 account's teams where its role is owner, admin or engineer (straight on where there is one),
-takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes two
-things: a member, removed, and a pending invitation, revoked (below).
+takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes three
+things: a member's role, changed; a member, removed; and a pending invitation, revoked (below).
 The web app's `/app` offers "Members" to those three roles: it asks the web server for the
 sign-in host's origin and sends the browser to `/members#team=<the team's id>`. The id is a hint
 of which team to offer first and picks nothing; no token, pass or code is in the address.
@@ -648,6 +648,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 | `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member and every pending invitation; an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
 | `POST /api/members/invitation/revoke` | given a team's pass and a pending invitation's id: the members step's locks (below), the invitation read again under them, then one update that finds it pending sets its `revoked_at`, and the team's audit row is written in the same transaction (`invitation revoked`, by the acting member's person, naming the invitation and its role, and not its address). Answers `{"revoked":true}`. Refused alike, nothing written: anyone the read refuses, an invitation of another team, one accepted, revoked, expired or that does not exist, and one the actor may not revoke |
 | `POST /api/members/remove` | given a team's pass and a membership of its team: the membership removed, with every way in its account had to the team (below); `200 {"removed":true}`. Refused alike (`400`, the reason in the log): the owner's membership, the actor's own, an admin's or any by an admin but an engineer's, a driver's or a viewer's (ruling 91), any by an engineer, a driver or a viewer, a membership of another team or of none, a pass that is not a team's and unexpired, and an actor no longer a live member |
+| `POST /api/members/role` | given a team's pass, a membership of the pass's team and a role (admin, engineer, driver or viewer): the membership given that role, by the owner on any member but themself and a support membership, and by an admin on an engineer, a driver or a viewer alone (ruling 91), who may make one of them an admin and cannot take it back. A member made an admin is no longer scoped (ruling 103), and the pending invitations the member made that the new role could not make are revoked (ruling 104). Answers `{"changed":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any other reader, the owner's membership, the role the membership has, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass |
 
 - **A member** is shown by the person's name, the role, whether scoped, the account's address
   (none where the account is gone), a support membership's reason, the end where there is one,
@@ -664,9 +665,10 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 - **The read takes no lock but the account's share**, so a role changed while it reads can be
   answered once as it was when the read began.
 - **A members step that changes something takes its locks in one order**
-  (`SignInDatabase.HoldMembersStepAsync`): every account the step names,
+  (`SignInDatabase.HoldMembersStepAsync`; a change of role takes them): every account the step names,
   in the order of their ids, the pass's own shared and the others held (`for no key update`, or
-  `for update` where the step changes an address); the pass read again; **the team's lock**, the
+  `for update` where the step changes an address) or shared, where the step only writes a row
+  that points at the account (a change of role); the pass read again; **the team's lock**, the
   owner's membership `for no key update`, the one row that every team with members has and that
   signin_role may lock without a new grant (a hand-over's update of the role waits on it, since
   the role's unique index is partial and so takes no stronger lock; a row that points at the
@@ -688,6 +690,8 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 - **A step on the page asks twice**: the button stands in the entry, and its press asks once
   more there (for a revocation, naming the address, the role and the person), with a button that
   does it and one that leaves it, which has the focus; one question at a time, no browser dialog.
+  The buttons that only begin a step are outlined, in one row for an entry; the one that does it
+  is the only red one.
   The page keeps the team's pass in memory for its five minutes. Done, the team is read again with
   it and shown afresh; a step refused, or not sent because the pass is at its end, takes the team
   off the page with the one message and the way to sign in again, since the service does not say
@@ -723,7 +727,51 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   two admins' on each other refused), and the member's own recovery before and after the removal (a
   recovery after it tells the team nothing). On the page the step asks twice, as every step does
   (above), naming the person, the address and what happens.
-- Not built: changing a role, inviting and handing the team over.
+- **A change of role** (`SignInDatabase.ChangeRoleAsync`) is one transaction: a plain read of
+  the pass and of the membership names its account; the step's locks, that account shared beside
+  the pass's own, before the team's lock as every account a step names is; the membership read
+  again, which must still be that account's, live and this team's; the acting member's person
+  named as who acts (ruling 90); one update that states every rule again (the team, the account,
+  not the owner's, not a support membership, not the role it has, the new role one of the four, an
+  admin's only on the three roles below admin), whose row count must be one; the pending
+  invitations the member made that the new role could not make, revoked; and the member's
+  account's security event `role changed`, naming the team by its name, both roles and the scoped
+  mark taken away, and not who acted.
+  The membership's audit row is the trigger's, `membership changed`, naming the acting person; its
+  detail shows the mark as it now is. No mail is sent.
+- **A member made an admin is no longer scoped** (ruling 103): an admin sees all of the team's
+  data. The same update clears the mark, and any other change leaves it as it is; made a driver
+  again later, they stay unscoped. A scope is the membership's `scoped` mark alone: no table holds
+  what a scoped member may see, so nothing else is cleared, and the scope editor (#438) begins
+  from no limit each time someone is scoped again.
+- **A lowered role loses the invitations it could not have made** (ruling 104). What a role may
+  invite is one rule, `SignInDatabase.RolesInvitedBy`: the owner and an admin, any role but the
+  owner's; an engineer, a driver or a viewer; a driver and a viewer, nobody. Under the same locks,
+  every pending invitation the member's person made for a role the new role may not invite is
+  revoked (`RevokeInvitationsMadeBy`: the team, who invited, never an owner's, still pending),
+  keeping its address, each with the team's audit row `invitation revoked` naming the acting
+  person and its role, one row each or the step is rolled back. Made an admin, a member loses
+  none; another member's invitations are never touched.
+- **Nothing else is ended by a change of role.** A pass carries no role and a sign-in holds none:
+  `guard.enter` reads the role as each request of the member's begins, so their next request is
+  taken as the new role, and a request already entered ends as the role it entered with. Their
+  sign-ins, passes and codes stay.
+- **Its races**, tested both ways round with real concurrency: an admin demoted while their own
+  change waits on the team's lock is refused, since who acts is read after that lock; an admin's
+  change of a member the owner made an admin meanwhile is refused, since the membership is read
+  again under the locks and the update states the rule again (either alone holds it). Against a
+  removal of the same member, both ways round: a change of a member removed meanwhile is refused;
+  an admin's removal of a member the owner made an admin meanwhile is refused, since the removal
+  reads the membership again under the locks.
+- **The page** offers "Change role" in a member's own entry where the reader's role allows it (the
+  owner: every member but the owner, a support membership and one whose account is gone; an admin:
+  engineers, drivers and viewers), then the other roles; a role pressed asks twice, as every step
+  does (above), naming the person and the address and saying what will happen: for a scoped
+  member made an admin, that they will see all of the team's data, the limit taken away; for a
+  lowered role, that any pending invitations they made for the roles the new one cannot invite are
+  revoked, which the page says whether or not there are any, since it does not see them. An admin
+  who would make someone an admin is told first that they cannot take it back.
+- Not built: inviting and handing the team over.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,

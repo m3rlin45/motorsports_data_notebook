@@ -36,8 +36,8 @@ namespace InfernoCloud.Data;
 /// the account's page (<see cref="ReadAccountAsync"/>) and the members page
 /// (<see cref="ReadMembersAsync"/>) share it the same way;</item>
 /// <item>a step of the members page that changes something takes every account it names in the
-/// order of their ids, the pass's own shared and the others held, before the team's lock and any
-/// membership (<see cref="HoldMembersStepAsync"/>);</item>
+/// order of their ids, the pass's own shared and the others held or shared, before the team's lock
+/// and any membership (<see cref="HoldMembersStepAsync"/>);</item>
 /// <item><see cref="FinishSignInAsync"/> takes none of it: the passkey's own row keeps it from a
 /// recovery, which deletes the passkeys before it deletes the passes. A sign-in that moved the
 /// passkey's counter first is waited for and its pass is deleted; one that comes second finds no

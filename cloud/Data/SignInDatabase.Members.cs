@@ -82,7 +82,9 @@ public sealed partial class SignInDatabase
     /// <param name="pass">The SHA-256 of the team's pass.</param>
     /// <param name="others">
     /// The other accounts the step holds, each once, with <see cref="SignInSql.HoldAccount"/> or
-    /// <see cref="SignInSql.HoldAccountWhole"/>.
+    /// <see cref="SignInSql.HoldAccountWhole"/>, or shares with <see cref="SignInSql.ShareAccount"/>
+    /// where it only writes a row that points at the account: that row's key share, taken after the
+    /// team's lock, would otherwise wait there on a step that holds the account first.
     /// </param>
     /// <returns>Who acts, or null where the pass is not a live team pass, an account named is gone, the team has no owner, or the account is no live member of it.</returns>
     internal static async Task<ActingMember?> HoldMembersStepAsync(Transaction transaction, byte[] pass, IReadOnlyList<AccountHold> others)
@@ -142,7 +144,7 @@ public sealed partial class SignInDatabase
 }
 
 /// <summary>An account a step of the members page holds beside the pass's own, and how (<see cref="SignInDatabase.HoldMembersStepAsync"/>).</summary>
-/// <param name="Hold"><see cref="SignInSql.HoldAccount"/> or <see cref="SignInSql.HoldAccountWhole"/>.</param>
+/// <param name="Hold"><see cref="SignInSql.HoldAccount"/>, <see cref="SignInSql.HoldAccountWhole"/> or <see cref="SignInSql.ShareAccount"/>.</param>
 internal sealed record AccountHold(Guid Account, Statement<AccountId, AccountRow> Hold);
 
 /// <summary>Who acts on the members page: the account, the team, its membership and person there, and its role, as read under the step's locks.</summary>

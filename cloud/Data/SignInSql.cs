@@ -773,6 +773,71 @@ internal static class SignInSql
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'removed from team', @Detail)"
     );
 
+    // --- A member's role changed (#434 B4; #433, rulings 91, 103 and 104; slice 6) ------------------
+
+    /// <summary>
+    /// A live membership of the team by its id (not ended, its person not removed): its account,
+    /// its person, its role, whether it is scoped, whether it is a support membership, and the
+    /// team's name, which the member's account is told. Read without a lock to name the account a
+    /// change of its role holds, and read again once the step's locks are taken, when it must still
+    /// be that account's.
+    /// </summary>
+    internal static readonly Statement<MembershipOf, TargetMemberRow> MemberOfTeam = Statement<MembershipOf, TargetMemberRow>.Of(
+        """
+        select m.id, m.user_id, m.person_id, m.role, m.scoped, m.support_reason is not null as is_support, o.name as team_name
+        from team.membership m
+        join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
+        join operator.team o on o.id = @team
+        where m.team_id = @team and m.id = @Membership and (m.ends_at is null or m.ends_at > now())
+        """
+    );
+
+    /// <summary>
+    /// A member's role changed, by the owner or an admin of the team: never the owner's membership
+    /// (a new owner comes by the hand-over alone) and never a support membership, nor to the role
+    /// it has; an admin changes an engineer's, a driver's or a viewer's alone (#433, ruling 91).
+    /// Every rule the step holds is stated again here, so that the row it changes is the one it
+    /// read: one row, or none. A member made an admin is no longer scoped (#433, ruling 103): an
+    /// admin sees all of the team's data; any other change leaves the mark as it is. The trigger
+    /// writes the audit row, naming who acts.
+    /// </summary>
+    internal static readonly MembershipWrite<RoleChange> ChangeRole = new(
+        Statement<RoleChange, None>.Of(
+            """
+            update team.membership set role = @Role, scoped = case when @Role = 'admin' then false else scoped end
+            where team_id = @team and id = @Id and user_id = @User
+                and support_reason is null and (ends_at is null or ends_at > now())
+                and role <> 'owner' and role <> @Role and @Role in ('admin', 'engineer', 'driver', 'viewer')
+                and (@ActorRole = 'owner' or (@ActorRole = 'admin' and role in ('engineer', 'driver', 'viewer')))
+            """
+        )
+    );
+
+    /// <summary>
+    /// Every pending invitation of the team (not accepted, not revoked, unexpired) that the person
+    /// made for a role not among those kept, revoked (#433, ruling 104): a member whose role is
+    /// lowered keeps only those their new role could have made
+    /// (<see cref="SignInDatabase.RolesInvitedBy"/>). Never an owner's, which names nobody who
+    /// invited anyway. Its address stays on each, as every revocation keeps it. It answers each,
+    /// with its role, for the team's audit row the caller writes for it (<see cref="AuditRevocation"/>).
+    /// </summary>
+    internal static readonly Statement<InvitationsMadeBy, RevokedInvitation> RevokeInvitationsMadeBy = Statement<
+        InvitationsMadeBy,
+        RevokedInvitation
+    >.Of(
+        """
+        update team.invitation set revoked_at = now()
+        where team_id = @team and invited_by = @Person and role <> 'owner' and not (role = any(@Kept))
+            and accepted_at is null and revoked_at is null and expires_at > now()
+        returning id, role
+        """
+    );
+
+    /// <summary>The account's security event for its role in a team changed. It names the team, by its name, and the roles, and nobody who acted.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordRoleChange = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'role changed', @Detail)"
+    );
+
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
 
     /// <summary>Whether an account has the id.</summary>
@@ -1056,3 +1121,12 @@ internal sealed record MemberInvitations(Guid Team, Guid Person, Guid User);
 
 /// <summary>An invitation a removal revoked, and its role.</summary>
 internal sealed record RevokedInvitation(Guid Id, string Role);
+
+/// <summary>A live membership whose role a step would change: its account, its person, its role, whether it is scoped, whether it is a support membership, and the team's name.</summary>
+internal sealed record TargetMemberRow(Guid Id, Guid UserId, Guid PersonId, string Role, bool Scoped, bool IsSupport, string TeamName);
+
+/// <summary>The pending invitations a person of the team made, but for those of the roles kept.</summary>
+internal sealed record InvitationsMadeBy(Guid Team, Guid Person, string[] Kept);
+
+/// <summary>A member's role changed: the membership, its account as read under the step's locks, the new role, and the role of who acts.</summary>
+internal sealed record RoleChange(Guid Team, Guid Id, Guid User, string Role, string ActorRole);
