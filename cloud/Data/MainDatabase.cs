@@ -107,10 +107,16 @@ public sealed class MainDatabase : IAsyncDisposable
     /// The role, a constant of the data layer's: it is written into the statement's text, so the
     /// analyser holds it to a constant as it holds a statement's (<see cref="Statement{TArguments, TRow}"/>).
     /// </param>
+    /// <param name="actor">
+    /// Who acts, named to the database right after the role, for the transaction only
+    /// (<see cref="Transaction.ActAsAsync"/>; #433, ruling 90); null where the work names it once it
+    /// knows it, or where it writes no membership.
+    /// </param>
     internal async Task<T> InTransactionAsync<T>(
         [ConstantExpected] string role,
         Func<Transaction, Task<T>> work,
-        CancellationToken cancel
+        CancellationToken cancel,
+        Actor? actor = null
     )
     {
         try
@@ -123,6 +129,11 @@ public sealed class MainDatabase : IAsyncDisposable
             }
 
             var held = new Transaction(connection, transaction, cancel);
+            if (actor is not null)
+            {
+                await held.ActAsAsync(actor);
+            }
+
             var done = await work(held);
             if (held.Abandoned)
             {

@@ -464,7 +464,9 @@ internal static class ServerAlone
             .SelectMany(assembly => assembly.GetTypes())
             .Where(type => !type.ContainsGenericParameters)
             .SelectMany(type => type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            .Where(field => field.FieldType.IsGenericType && field.FieldType.GetGenericTypeDefinition() == typeof(Statement<,>))
+            .Where(field =>
+                field.FieldType.IsGenericType && field.FieldType.GetGenericTypeDefinition() is var kind && (kind == typeof(Statement<,>) || kind == typeof(MembershipWrite<>))
+            )
             .ToDictionary(field => field.GetValue(null)!, field => $"{field.DeclaringType!.Name}.{field.Name}", ReferenceEqualityComparer.Instance)
     );
 

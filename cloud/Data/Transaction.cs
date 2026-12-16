@@ -49,6 +49,46 @@ internal sealed class Transaction
     internal bool Abandoned { get; private set; }
 
     /// <summary>
+    /// Who acts in the transaction, once named (<see cref="ActAsAsync"/>); null until then, and in a
+    /// transaction that never names one.
+    /// </summary>
+    internal Actor? Actor { get; private set; }
+
+    /// <summary>
+    /// Names who acts, for the rest of the transaction (#433, ruling 90): the two settings the
+    /// trigger on a membership reads for its audit row (<c>audit.actor_kind</c>,
+    /// <c>audit.actor_id</c>), set by one constant text with the kind and the id as parameters, and
+    /// local to the transaction, so that they end with it, committed, rolled back or abandoned,
+    /// and a pooled connection carries nothing to the next transaction. Named once: at the start
+    /// (<see cref="MainDatabase.InTransactionAsync{T}"/>), or, where the actor is known only from
+    /// what the transaction reads (an invitation accepted: the account is the passkey's), as soon
+    /// as it is known and before any membership is written.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The transaction has named its actor already.</exception>
+    internal async Task ActAsAsync(Actor actor)
+    {
+        if (Actor is { } named)
+        {
+            throw new InvalidOperationException($"The transaction named its actor ({named.Kind}) already: a transaction has one actor, named once.");
+        }
+
+        await using (
+            var name = new NpgsqlCommand(
+                "select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
+                connection,
+                transaction
+            )
+        )
+        {
+            name.Parameters.AddWithValue("kind", actor.Kind);
+            name.Parameters.AddWithValue("id", actor.Id?.ToString() ?? "");
+            await name.ExecuteNonQueryAsync(cancel);
+        }
+
+        Actor = actor;
+    }
+
+    /// <summary>
     /// Gives the transaction up: it is rolled back when the work returns. For a statement the
     /// database refused in a way the work has an answer for, after which the transaction can do
     /// nothing more.
@@ -59,6 +99,15 @@ internal sealed class Transaction
     /// <returns>How many rows it wrote.</returns>
     internal Task<int> RunAsync<TArguments>(Statement<TArguments, None> statement, TArguments arguments)
         where TArguments : notnull => connection.ExecuteAsync(Command(statement.Text, arguments));
+
+    /// <summary>
+    /// Runs a statement that writes a membership, once the transaction has named who acts: the
+    /// trigger's audit row names that actor.
+    /// </summary>
+    /// <returns>How many rows it wrote.</returns>
+    /// <exception cref="InvalidOperationException">The transaction has named no actor; nothing is sent.</exception>
+    internal Task<int> RunAsync<TArguments>(MembershipWrite<TArguments> write, TArguments arguments)
+        where TArguments : notnull => write.RunAsync(this, arguments);
 
     /// <summary>Runs a statement that answers exactly one row.</summary>
     internal Task<TRow> ReadOneAsync<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments)

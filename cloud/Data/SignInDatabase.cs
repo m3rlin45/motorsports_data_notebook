@@ -10,6 +10,12 @@ namespace InfernoCloud.Data;
 /// </summary>
 /// <remarks>
 /// <para>
+/// A method that writes a membership names who acts first (<see cref="Actor"/>; #433, ruling 90):
+/// a membership's statement is a <see cref="MembershipWrite{TArguments}"/>, which a transaction
+/// that has named no actor refuses to send. An owner's or an admin's step on the members page
+/// names the acting member's person in that team, once the pass has named the member.
+/// </para>
+/// <para>
 /// An account's row is what keeps a recovery and the steps of signing in from running beside each
 /// other (<see cref="FinishRecoveryAsync"/>), and a transaction that holds it takes it before any
 /// other row of the account, so that no two wait on each other:
@@ -51,9 +57,10 @@ public sealed class SignInDatabase(MainDatabase database)
 
     /// <summary>
     /// make-team (#434 B9): a new team's registry row, its anchor row, the owner's person, the
-    /// owner's invitation and the team's audit row for it, in one transaction: all of them or none.
-    /// Its ids are made here. The sign-in service's login may make a team; that it is never done
-    /// by a request is kept by its callers: the command alone calls this.
+    /// owner's invitation and the team's audit row for it, in one transaction: all of them or none,
+    /// the operator named as who acts. Its ids are made here. The sign-in service's login may make
+    /// a team; that it is never done by a request is kept by its callers: the command alone calls
+    /// this.
     /// <para>
     /// <paramref name="beforeCommit"/> runs once every row is written and before the transaction
     /// commits, given the ids made (the command mails the owner's invitation there, #434 slice 5):
@@ -115,7 +122,8 @@ public sealed class SignInDatabase(MainDatabase database)
                 await beforeCommit(made);
                 return made;
             },
-            cancel
+            cancel,
+            Actor.Operator
         );
 
     /// <summary>
@@ -172,10 +180,11 @@ public sealed class SignInDatabase(MainDatabase database)
     /// transaction of the sign-in service's). In order: the ceremony is used, by the one update
     /// that finds it unused and unexpired, before anything is verified; it must be the link's
     /// invitation's, which must still be acceptable; <paramref name="verify"/> (the passkey
-    /// library) must accept the answer against the ceremony's state; then the invitation is
-    /// closed and its address cleared, by the one update that finds it pending, and the account
-    /// (its address the invitation's, verified now), its first passkey, the membership (its audit
-    /// row is the trigger's) and the account's security event are written.
+    /// library) must accept the answer against the ceremony's state; then the account, which the
+    /// passkey names, is named as who acts, the invitation is closed and its address cleared, by
+    /// the one update that finds it pending, and the account (its address the invitation's,
+    /// verified now), its first passkey, the membership (its audit row is the trigger's, naming the
+    /// account) and the account's security event are written.
     /// </summary>
     /// <remarks>
     /// A refusal commits what was written before it, which is the ceremony used and nothing else:
@@ -220,6 +229,8 @@ public sealed class SignInDatabase(MainDatabase database)
                     return InvitationAcceptance.Refused.Instance;
                 }
 
+                // The account acts for itself, and is known from here: the passkey is its.
+                await transaction.ActAsAsync(Actor.User(passkey.Account));
                 var closing = new InvitationOf(invitation.Team, found.Id);
                 if (await transaction.ReadOptionalAsync(SignInSql.CloseInvitation, closing) is not { } closed)
                 {
@@ -885,7 +896,8 @@ public sealed class SignInDatabase(MainDatabase database)
     /// change is ended in a transaction of its own, and the confirmation is refused;</item>
     /// <item>the account's other changes, and every recovery not yet used (its link is in the old
     /// mailbox), ended;</item>
-    /// <item>the account's security event, which holds neither address;</item>
+    /// <item>the account's security event, which holds neither address, and an audit row in each
+    /// team the account is a live member of, which holds both (#433, ruling 100);</item>
     /// <item><paramref name="beforeCommit"/>, given what was done and the address the account had:
     /// the notice to it is sent there.</item>
     /// </list>
@@ -981,6 +993,15 @@ public sealed class SignInDatabase(MainDatabase database)
                         SignInSql.RecordAddressChange,
                         new SecurityEvent(Guid.CreateVersion7(), user, $"by change {found.Id}")
                     );
+                    var told = $"from {old.Email} to {found.NewEmail}";
+                    foreach (var membership in await transaction.ReadAsync(SignInAcrossTeamsSql.LiveMembershipsOfAccount, account))
+                    {
+                        await transaction.RunAsync(
+                            SignInSql.AuditAddressChange,
+                            new AddressAudit(membership.TeamId, Guid.CreateVersion7(), user, membership.Id, told)
+                        );
+                    }
+
                     var made = new AddressChanged(user, found.Id, old.Email);
 
                     // Let go once and looked at once: either the caller had gone before the

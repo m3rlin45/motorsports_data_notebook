@@ -46,9 +46,9 @@ internal static class SignInSql
 
     /// <summary>The team's audit row for an action of the operator's (#434 B9).</summary>
     internal static readonly Statement<OperatorAudit, None> AuditOperator = Statement<OperatorAudit, None>.Of(
-        """
+        $"""
         insert into team.audit_outbox (team_id, id, actor_kind, action, target_id, target_kind, detail)
-        values (@team, @Id, 'operator', @Action, @Target, @TargetKind, @Detail)
+        values (@team, @Id, '{Actor.OperatorKind}', @Action, @Target, @TargetKind, @Detail)
         """
     );
 
@@ -132,9 +132,14 @@ internal static class SignInSql
         """
     );
 
-    /// <summary>A membership, with the role and the person its invitation names; its audit row is the trigger's.</summary>
-    internal static readonly Statement<NewMembership, None> MakeMembership = Statement<NewMembership, None>.Of(
-        "insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @Id, @Person, @User, @Role)"
+    /// <summary>
+    /// A membership, with the role and the person its invitation names; its audit row is the
+    /// trigger's, naming the actor the transaction named.
+    /// </summary>
+    internal static readonly MembershipWrite<NewMembership> MakeMembership = new(
+        Statement<NewMembership, None>.Of(
+            "insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @Id, @Person, @User, @Role)"
+        )
     );
 
     /// <summary>The account's security event for its enrolment.</summary>
@@ -414,9 +419,9 @@ internal static class SignInSql
     /// account's, across its teams, and is in the account's own event.
     /// </summary>
     internal static readonly Statement<RecoveryAudit, None> AuditRecovery = Statement<RecoveryAudit, None>.Of(
-        """
+        $"""
         insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
-        values (@team, @Id, @User, 'user', 'account recovered', @Membership, 'membership', 'by email')
+        values (@team, @Id, @User, '{Actor.UserKind}', 'account recovered', @Membership, 'membership', 'by email')
         """
     );
 
@@ -510,6 +515,19 @@ internal static class SignInSql
     /// <summary>The account's security event for its address changed. It holds neither address.</summary>
     internal static readonly Statement<SecurityEvent, None> RecordAddressChange = Statement<SecurityEvent, None>.Of(
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'address changed', @Detail)"
+    );
+
+    /// <summary>
+    /// A team's audit row for a member's account given another address (#433, ruling 100), naming
+    /// the member's membership, as a recovery's row does, with the address it had and the address
+    /// it has; written for each team the account is a live member of, one team a statement, beside
+    /// the account's own event, which holds neither.
+    /// </summary>
+    internal static readonly Statement<AddressAudit, None> AuditAddressChange = Statement<AddressAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+        values (@team, @Id, @User, '{Actor.UserKind}', 'address changed', @Membership, 'membership', @Detail)
+        """
     );
 
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
@@ -725,3 +743,6 @@ internal sealed record UsableAddressChange(Guid Id, Guid UserId, string NewEmail
 
 /// <summary>An account's new address.</summary>
 internal sealed record NewAddress(Guid Id, string Email);
+
+/// <summary>A team's audit row for a member's account given another address: the old address and the new, in its detail.</summary>
+internal sealed record AddressAudit(Guid Team, Guid Id, Guid User, Guid Membership, string Detail);

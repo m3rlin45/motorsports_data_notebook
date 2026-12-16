@@ -32,7 +32,10 @@ internal sealed record Door(string Kind, string Caller, string Text)
 /// <c>System.Data.Common</c> that takes a command's text): a literal at the call, or one of two
 /// named funnels, each read exactly: <c>Transaction.Command</c>, handed only a statement's text or
 /// the way in's, and <c>MainDatabase.InTransactionAsync</c>'s first line, a literal around the
-/// role (listed with the role as a hole, the role being held at every call above). The assembly
+/// role (listed with the role as a hole, the role being held at every call above). One literal
+/// is a door by ruling (#433, ruling 90): the one by which a transaction names who acts
+/// (<see cref="Transaction.ActAsAsync"/>), its kind and id handed as parameters, for the trigger on
+/// a membership to write into the audit row. The assembly
 /// of the scripts (<c>Schema</c>: the roles and policy scripts, the catalog test, the migration
 /// runner) sends text of its own making by design, its rules' queries and statements, and is out
 /// of this rule's scope.</item>
