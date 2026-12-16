@@ -9,7 +9,7 @@ namespace InfernoCloud.SignIn;
 /// <summary>
 /// The sign-in service's JSON API (#434 B2): what the sign-in host's static pages call (enrolling
 /// by invitation; signing in, picking a team and the web app's one-time code; recovery by email;
-/// the account's page and a change of its address),
+/// the account's page and a change of its address; the members page),
 /// and what the web app's server calls (the code redeemed for a sign-in's token; a sign-in
 /// ended). Mapped only where the service was told both its environment and its database; told
 /// neither (production, until its switch is on) the service's routes are the pipeline's two.
@@ -73,6 +73,9 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string ConfirmAddressRoute = "/account/address/confirm";
 
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string ReadMembersRoute = "/members/read";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -111,6 +114,9 @@ public static class SignInApi
 
     /// <inheritdoc cref="OpenPath"/>
     public const string ConfirmAddressPath = ApiRoutes.PagesPrefix + ConfirmAddressRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string ReadMembersPath = ApiRoutes.PagesPrefix + ReadMembersRoute;
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -622,6 +628,35 @@ public static class SignInApi
                         (long)AddressChange.NoticeBudget.TotalMilliseconds
                     );
                     return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
+                }
+            }
+        );
+
+        // The members page (#434 B4, B9; slice 6): who is in the team and who is invited, given the
+        // team's pass, as the reader's role, read again here, lets them see. The team is the
+        // pass's; no request names one.
+        api.MapPost(
+            ReadMembersRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.MembersRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "members read", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "members read", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var page = await signIn.ReadMembersAsync(pass, cancel);
+                    return Answered(page, "members read", logger, MembersAnswered);
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
                 }
             }
         );
@@ -1233,6 +1268,21 @@ public static class SignInApi
             _ => throw new InvalidOperationException($"A step of signing in ended as {step.GetType().Name}, which is neither done nor refused."),
         };
 
+    /// <summary>The members page as the reader's role shows it: an engineer's answer has no members at all.</summary>
+    private static IResult MembersAnswered(MembersPage page) =>
+        page switch
+        {
+            MembersPage.Whole whole => Results.Json(
+                new MembersAnswer(whole.Role, [.. whole.Members.Select(MemberAnswer.Of)], [.. whole.Invitations.Select(InvitationAnswer.Of)]),
+                SignInJson.Strict.MembersAnswer
+            ),
+            MembersPage.OwnInvitations own => Results.Json(
+                new OwnInvitationsAnswer(own.Role, [.. own.Invitations.Select(InvitationAnswer.Of)]),
+                SignInJson.Strict.OwnInvitationsAnswer
+            ),
+            _ => throw new InvalidOperationException($"The members page was read as {page.GetType().Name}, which is no page the route answers."),
+        };
+
     private static IResult Unavailable(ILogger logger, DatabaseException failed)
     {
         logger.LogError(failed, "The database failed a request of the sign-in API.");
@@ -1322,6 +1372,56 @@ internal sealed record ConfirmAddressRequest(string Pass, string Token);
 /// <summary>The account has the new address, and the old one was told.</summary>
 internal sealed record AddressChangedAnswer(bool Changed);
 
+/// <summary>A team's pass.</summary>
+internal sealed record MembersRequest(string Pass);
+
+/// <summary>An owner's or an admin's members page: the reader's role, every live member, and every pending invitation.</summary>
+internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations);
+
+/// <summary>An engineer's members page: the reader's role, and the pending invitations they made (#433, ruling 93).</summary>
+internal sealed record OwnInvitationsAnswer(string Role, InvitationAnswer[] Invitations);
+
+/// <summary>
+/// A live member: the membership, the person's name, the role, whether it is scoped, the account's
+/// address, a support membership's reason, when it ends, the last activity in the team and the
+/// account's last recovery (each null where there is none).
+/// </summary>
+internal sealed record MemberAnswer(
+    Guid Membership,
+    string Name,
+    string Role,
+    bool Scoped,
+    string? Address,
+    string? SupportReason,
+    DateTimeOffset? EndsAt,
+    DateTimeOffset? LastActive,
+    DateTimeOffset? LastRecovered
+)
+{
+    public static MemberAnswer Of(Member member) =>
+        new(
+            member.Membership,
+            member.Name,
+            member.Role,
+            member.Scoped,
+            member.Address,
+            member.SupportReason,
+            member.EndsAt,
+            member.LastActive,
+            member.LastRecovered
+        );
+}
+
+/// <summary>
+/// A pending invitation: its address, role, whether it is scoped, the person it names, who
+/// invited (each name null where there is none), and when it expires.
+/// </summary>
+internal sealed record InvitationAnswer(Guid Invitation, string Address, string Role, bool Scoped, string? Person, string? InvitedBy, DateTimeOffset ExpiresAt)
+{
+    public static InvitationAnswer Of(PendingInvitation invitation) =>
+        new(invitation.Invitation, invitation.Address, invitation.Role, invitation.Scoped, invitation.Person, invitation.InvitedBy, invitation.ExpiresAt);
+}
+
 /// <summary>The sign-in API's own records, read and written strictly (<see cref="StrictJson.Options"/>).</summary>
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AcceptRequest))]
@@ -1345,6 +1445,9 @@ internal sealed record AddressChangedAnswer(bool Changed);
 [JsonSerializable(typeof(AskAddressRequest))]
 [JsonSerializable(typeof(ConfirmAddressRequest))]
 [JsonSerializable(typeof(AddressChangedAnswer))]
+[JsonSerializable(typeof(MembersRequest))]
+[JsonSerializable(typeof(MembersAnswer))]
+[JsonSerializable(typeof(OwnInvitationsAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>

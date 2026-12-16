@@ -1,0 +1,181 @@
+namespace InfernoCloud.Data;
+
+// The members page (#434 B4, B9; slice 6): who is in a team and who is invited, read with a team's
+// pass by a member the role lets see them; and the order in which a step of the page that changes
+// something takes its locks.
+public sealed partial class SignInDatabase
+{
+    /// <summary>
+    /// The members page read (#434 B4, B9; slice 6), with a team's pass that is unexpired: the
+    /// pass's account's row is shared and the pass read again (see the class's remarks), then the
+    /// account's live membership of the pass's team is read again with its role, since a pass
+    /// carries no role. An owner or an admin is answered every live member and every pending
+    /// invitation of the team; an engineer, the pending invitations they made and nothing else
+    /// (#433, ruling 93); any other role is refused. It takes no lock beyond the account's share:
+    /// a role changed while it reads can be answered once more as it was when it began.
+    /// </summary>
+    /// <param name="pass">The SHA-256 of the team's pass.</param>
+    /// <returns>What the page shows, or a refusal with its reason for the log.</returns>
+    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    public Task<SignInStep<MembersPage>> ReadMembersAsync(byte[] pass, CancellationToken cancel) =>
+        database.InTransactionAsync(
+            Role,
+            async transaction =>
+            {
+                if (await HeldPassAsync(transaction, pass) is not { IsOpen: true, TeamId: { } team } held)
+                {
+                    return Refuse<MembersPage>("the pass is not a team's pass that is unexpired");
+                }
+
+                if (await transaction.ReadOptionalAsync(SignInSql.ActingMember, new MemberAt(team, held.UserId)) is not { } actor)
+                {
+                    return Refuse<MembersPage>("the account has no live membership of the pass's team");
+                }
+
+                switch (actor.Role)
+                {
+                    case "owner" or "admin":
+                        var members = await transaction.ReadAsync(SignInSql.MembersOfTeam, new TeamAt(team));
+                        var invited = await transaction.ReadAsync(SignInSql.PendingInvitations, new TeamAt(team));
+                        return new SignInStep<MembersPage>.Done(
+                            new MembersPage.Whole(actor.Role, [.. members.Select(MemberOf)], [.. invited.Select(InvitationOf)])
+                        );
+                    case "engineer":
+                        var own = await transaction.ReadAsync(SignInSql.PendingInvitationsBy, new InvitationsBy(team, actor.PersonId));
+                        return new SignInStep<MembersPage>.Done(new MembersPage.OwnInvitations(actor.Role, [.. own.Select(InvitationOf)]));
+                    default:
+                        return Refuse<MembersPage>($"the account is {actor.Role} in the pass's team, for whom the members page does not open");
+                }
+            },
+            cancel
+        );
+
+    /// <summary>
+    /// The locks of a step of the members page that changes something, in the one order every such
+    /// step takes them (the class's remarks): a plain read of the pass names its account and its
+    /// team; then every account the step names, in the order of their ids, each in its own mode:
+    /// the pass's account shared (<see cref="SignInSql.ShareAccount"/>) unless the step names it
+    /// with a stronger hold, every other account as <paramref name="others"/> says; then the pass
+    /// read again, which must still be unexpired and the same team's; then the team's lock
+    /// (<see cref="SignInSql.HoldTeam"/>), asked once more where the owner changed while it
+    /// waited; then the account's live membership of the team, shared, with its role, as it is
+    /// after any hand-over waited on (a statement of its own, read after the team's lock). The
+    /// accounts' order keeps two steps that name each other's accounts from waiting on each
+    /// other; the team's lock puts every such step of one team in a line. Where the team was
+    /// handed over twice while the step waited, the second ask can find no owner either, and the
+    /// step is refused: it is asked again by its person.
+    /// </summary>
+    /// <remarks>
+    /// For the steps that take these locks:
+    /// <list type="bullet">
+    /// <item>the others are named by the caller from a read made before any lock, so a step that
+    /// changes a membership reads again, under the locks, that the membership still is that
+    /// account's and this team's, and refuses otherwise;</item>
+    /// <item>the team's lock is never taken after an invitation's row: a step that takes both takes
+    /// the team first;</item>
+    /// <item>a step over several teams takes all its accounts first, then the teams' locks in the
+    /// order of the teams' ids.</item>
+    /// </list>
+    /// </remarks>
+    /// <param name="pass">The SHA-256 of the team's pass.</param>
+    /// <param name="others">
+    /// The other accounts the step holds, each once, with <see cref="SignInSql.HoldAccount"/> or
+    /// <see cref="SignInSql.HoldAccountWhole"/>.
+    /// </param>
+    /// <returns>Who acts, or null where the pass is not a live team pass, an account named is gone, the team has no owner, or the account is no live member of it.</returns>
+    internal static async Task<ActingMember?> HoldMembersStepAsync(Transaction transaction, byte[] pass, IReadOnlyList<AccountHold> others)
+    {
+        var at = new PassAt(pass);
+        if (await transaction.ReadOptionalAsync(SignInSql.PassOf, at) is not { TeamId: { } team } named)
+        {
+            return null;
+        }
+
+        var holds = others.ToDictionary(other => other.Account, other => other.Hold);
+        holds.TryAdd(named.UserId, SignInSql.ShareAccount);
+        foreach (var (account, hold) in holds.OrderBy(each => each.Key))
+        {
+            if (await transaction.ReadOptionalAsync(hold, new AccountId(account)) is null)
+            {
+                return null;
+            }
+        }
+
+        if (await transaction.ReadOptionalAsync(SignInSql.PassOf, at) is not { IsOpen: true } held || held.TeamId != team || held.UserId != named.UserId)
+        {
+            return null;
+        }
+
+        if (
+            await transaction.ReadOptionalAsync(SignInSql.HoldTeam, new TeamAt(team)) is null
+            && await transaction.ReadOptionalAsync(SignInSql.HoldTeam, new TeamAt(team)) is null
+        )
+        {
+            return null;
+        }
+
+        return await transaction.ReadOptionalAsync(SignInSql.HoldActingMember, new MemberAt(team, named.UserId)) is { } actor
+            ? new ActingMember(named.UserId, team, actor.Id, actor.PersonId, actor.Role)
+            : null;
+    }
+
+    private static Member MemberOf(MemberRow row) =>
+        new(row.Id, row.Name, row.Role, row.Scoped, row.Email, row.SupportReason, Utc(row.EndsAt), Utc(row.LastSeenAt), Utc(row.RecoveredAt));
+
+    private static PendingInvitation InvitationOf(PendingInvitationRow row) =>
+        new(row.Id, row.Email, row.Role, row.Scoped, row.PersonName, row.InvitedByName, Utc(row.ExpiresAt));
+
+    private static DateTimeOffset Utc(DateTime at) => new(DateTime.SpecifyKind(at, DateTimeKind.Utc));
+
+    private static DateTimeOffset? Utc(DateTime? at) => at is { } given ? Utc(given) : null;
+}
+
+/// <summary>An account a step of the members page holds beside the pass's own, and how (<see cref="SignInDatabase.HoldMembersStepAsync"/>).</summary>
+/// <param name="Hold"><see cref="SignInSql.HoldAccount"/> or <see cref="SignInSql.HoldAccountWhole"/>.</param>
+internal sealed record AccountHold(Guid Account, Statement<AccountId, AccountRow> Hold);
+
+/// <summary>Who acts on the members page: the account, the team, its membership and person there, and its role, as read under the step's locks.</summary>
+internal sealed record ActingMember(Guid Account, Guid Team, Guid Membership, Guid Person, string Role);
+
+/// <summary>What the members page shows, by the role of who reads it.</summary>
+public abstract record MembersPage
+{
+    private MembersPage() { }
+
+    /// <summary>An owner's or an admin's: every live member, and every pending invitation.</summary>
+    public sealed record Whole(string Role, IReadOnlyList<Member> Members, IReadOnlyList<PendingInvitation> Invitations) : MembersPage;
+
+    /// <summary>An engineer's: the pending invitations they made, and nothing else (#433, ruling 93).</summary>
+    public sealed record OwnInvitations(string Role, IReadOnlyList<PendingInvitation> Invitations) : MembersPage;
+}
+
+/// <summary>A live member as the members page shows them.</summary>
+/// <param name="Address">The account's address; null where no account has the membership's id.</param>
+/// <param name="SupportReason">A support membership's reason; null for any other.</param>
+/// <param name="EndsAt">When the membership ends; null where it does not.</param>
+/// <param name="LastActive">The latest last use of the account's sign-ins to the team; null where it has none.</param>
+/// <param name="LastRecovered">The account's last recovery; null where it was never recovered.</param>
+public sealed record Member(
+    Guid Membership,
+    string Name,
+    string Role,
+    bool Scoped,
+    string? Address,
+    string? SupportReason,
+    DateTimeOffset? EndsAt,
+    DateTimeOffset? LastActive,
+    DateTimeOffset? LastRecovered
+);
+
+/// <summary>A pending invitation as the members page shows it.</summary>
+/// <param name="Person">The name of the person it names; null where it names none.</param>
+/// <param name="InvitedBy">The name of the person who invited; null where the id names nobody, or there is none.</param>
+public sealed record PendingInvitation(
+    Guid Invitation,
+    string Address,
+    string Role,
+    bool Scoped,
+    string? Person,
+    string? InvitedBy,
+    DateTimeOffset ExpiresAt
+);

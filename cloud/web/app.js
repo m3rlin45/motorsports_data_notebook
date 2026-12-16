@@ -1,7 +1,8 @@
 // The app's page (#434 B2, as amended by #433 ruling 83). Signed out, it offers "Sign in", which
 // makes a PKCE verifier and a state, keeps them in this site's session storage and sends the
 // browser to the sign-in host; /signed-in finishes it. Signed in, it shows the team, the person
-// and the role, and offers "Sign out". Loaded after session.js.
+// and the role, and offers "Sign out" (and "Members", where the role is one the sign-in host's
+// members page opens for). Loaded after session.js.
 //
 // The page keeps the mark it loaded with and sends that one, and reloads when the kept mark is no
 // longer it (watchMark): what another tab did to the session is shown by loading it afresh.
@@ -35,6 +36,11 @@ let mark = keptMark();
 
 // The sign-in host's origin, as the server named it; set while "Sign in" is offered.
 let signInHost = null;
+
+// The roles the sign-in host's members page opens for (#433, rulings 89 and 93), and the team the
+// page shows, which "Members" names to it.
+const opensMembers = ["owner", "admin", "engineer"];
+let shownTeam = null;
 
 function only(id) {
   for (const each of views) {
@@ -96,6 +102,8 @@ async function read() {
   document.getElementById("person").textContent = person.name;
   document.getElementById("role").textContent = roles[role] ?? role;
   document.getElementById("sign-out").disabled = false;
+  shownTeam = team.id;
+  show("members", opensMembers.includes(role));
   only("signed-in");
   return undefined;
 }
@@ -167,12 +175,31 @@ async function signOut() {
   for (const id of ["team", "person", "role"]) {
     document.getElementById(id).textContent = "";
   }
+  shownTeam = null;
+  show("members", false);
   only("opening");
   signedOut().catch(wentWrong);
 }
 
+// "Members": the sign-in host's members page, which asks for the passkey itself. The team's id goes
+// in the fragment as a hint of which team to offer first, and nothing more: no token, pass or code
+// goes in the address.
+async function members() {
+  problem(null);
+  const answer = await post("/api/sign-in-host", {});
+  const host = answer.status === 200 ? originOf(answer.body.signInHost) : null;
+  if (host === null) {
+    problem(messages.unavailable);
+    return;
+  }
+  window.location.assign(host + "/members#" + new URLSearchParams({ team: shownTeam }).toString());
+}
+
 document.getElementById("sign-in").addEventListener("click", () => {
   signIn().catch(wentWrong);
+});
+document.getElementById("members").addEventListener("click", () => {
+  members().catch(() => problem(messages.unavailable));
 });
 document.getElementById("sign-out").addEventListener("click", signOut);
 document.getElementById("retry").addEventListener("click", start);

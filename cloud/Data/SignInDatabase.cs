@@ -33,7 +33,11 @@ namespace InfernoCloud.Data;
 /// <item>a step that turns a pass or a code into the next thing (<see cref="PickTeamAsync"/>,
 /// <see cref="MakeCodeAsync"/>, <see cref="RedeemCodeAsync"/>) shares it (<c>for share</c>) as
 /// soon as a plain read has named the account, and reads its pass or uses its code only after;
-/// the account's page (<see cref="ReadAccountAsync"/>) shares it the same way;</item>
+/// the account's page (<see cref="ReadAccountAsync"/>) and the members page
+/// (<see cref="ReadMembersAsync"/>) share it the same way;</item>
+/// <item>a step of the members page that changes something takes every account it names in the
+/// order of their ids, the pass's own shared and the others held, before the team's lock and any
+/// membership (<see cref="HoldMembersStepAsync"/>);</item>
 /// <item><see cref="FinishSignInAsync"/> takes none of it: the passkey's own row keeps it from a
 /// recovery, which deletes the passkeys before it deletes the passes. A sign-in that moved the
 /// passkey's counter first is waited for and its pass is deleted; one that comes second finds no
@@ -47,7 +51,7 @@ namespace InfernoCloud.Data;
 /// </para>
 /// </remarks>
 /// <param name="database">The main database, signed in to as the sign-in service's login.</param>
-public sealed class SignInDatabase(MainDatabase database)
+public sealed partial class SignInDatabase(MainDatabase database)
 {
     /// <summary>The role the sign-in service's login takes in every transaction (Schema/Roles.cs).</summary>
     internal const string Role = "signin_role";

@@ -633,6 +633,52 @@ address can be asked for.
   the web app's link to this page; the account's passkeys, sign-ins and deletion on it (slices
   6 and 8). Not yet run on staging by a person.
 
+**The members page** (#434 B4, B9; #433, rulings 89 and 93; slice 6). `/members` on the sign-in
+host asks for one key touch (the sign-in ceremony, as `/account`), then for a team among the
+account's teams where its role is owner, admin or engineer (straight on where there is one),
+takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes nothing.
+The web app's `/app` offers "Members" to those three roles: it asks the web server for the
+sign-in host's origin and sends the browser to `/members#team=<the team's id>`. The id is a hint
+of which team to offer first and picks nothing; no token, pass or code is in the address.
+
+| | |
+|---|---|
+| `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member and every pending invitation; an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
+
+- **A member** is shown by the person's name, the role, whether scoped, the account's address
+  (none where the account is gone), a support membership's reason, the end where there is one,
+  the last activity in this team (the latest last use of the account's sign-ins to this team; one
+  to another team does not count) and the account's last recovery (its `recovered` event).
+  Live members only: not ended, the person not removed. **A pending invitation** is one not
+  accepted, not revoked, unexpired and holding its address; it is shown by its address, role,
+  whether scoped, the person it names and who invited (by name; none where the id names nobody
+  or there is none), and when it expires. No statement of the page reads a birth date, a country
+  or a guardian's consent.
+- **Every statement binds its team** (`SignInSql`, "The members page"); none crosses teams. The
+  page puts every text in as text.
+- **The read takes no lock but the account's share**, so a role changed while it reads can be
+  answered once as it was when the read began.
+- **A members step that changes something takes its locks in one order**
+  (`SignInDatabase.HoldMembersStepAsync`; no route calls it yet): every account the step names,
+  in the order of their ids, the pass's own shared and the others held (`for no key update`, or
+  `for update` where the step changes an address); the pass read again; **the team's lock**, the
+  owner's membership `for no key update`, the one row that every team with members has and that
+  signin_role may lock without a new grant (a hand-over's update of the role waits on it, since
+  the role's unique index is partial and so takes no stronger lock; a row that points at the
+  membership by a key does not); then the actor's membership, shared, with its role.
+  The accounts' order keeps two steps that name each other's accounts from a deadlock; the
+  team's lock puts every such step of one team in a line, and the guard's and the sign-in steps'
+  plain reads of a membership never wait on it. A step that waited on the owner's row while the
+  team was handed over finds no row (the row it waited on is no longer the owner's, and the new
+  owner's was not when the statement began), so the team's lock is asked once more, and the
+  actor's role is read after it, as the hand-over left it (a former owner goes on as an admin).
+  Two hand-overs while one step waits can leave the second ask without a row too: the step is
+  then refused, and its person asks again. Tested with real concurrency: two steps of one team,
+  two actors naming each other's accounts, a hand-over waiting on a step while a key's check
+  does not, a step by the former owner against a hand-over.
+- Not built: removing a member, changing a role, inviting, revoking an invitation and handing
+  the team over.
+
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
 which an invitation's link opens and which starts a sign-in as "Sign in" does ("Enrolling by
@@ -645,7 +691,7 @@ whatever its mark.
 
 | Route | What it does |
 |---|---|
-| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table, for "Sign in" (`/invited` holds its own table). Reads no cookie |
+| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table, for "Sign in" and "Members" (`/invited` holds its own table). Reads no cookie |
 | `POST /api/session/create` | given the code and the verifier: asks the sign-in service for the token, sets the cookie (`__session`, `Path=/`, 90 days, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`) and answers the mark. **Never reads a cookie**; `400` when the sign-in service refuses, `503` when it cannot be reached |
 | `POST /api/session/read` | the team (id and name), the person (id and name) and the role, in one request entered through the guard |
 | `POST /api/session/end` | ends the sign-in at the sign-in service and clears the cookie; `503` with nothing cleared when the sign-in service cannot be reached. The guard is not asked |

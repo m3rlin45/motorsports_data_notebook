@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="robots" content="noindex">
+    <title>Your team's members: Inferno Racing</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/common.js" defer></script>
+    <script src="/members.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing</h1>
+      <p id="opening">Getting sign-in ready…</p>
+      <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
+
+      <section id="ready" hidden>
+        <p>
+          Sign in with your passkey to see your team's members and its pending invitations. Your
+          phone or computer will ask for your fingerprint, your face or its screen lock.
+        </p>
+        <button id="sign-in" type="button">Sign in with a passkey</button>
+      </section>
+
+      <section id="teams" class="teams" hidden>
+        <p>Which team's members?</p>
+        <ul id="team-list"></ul>
+      </section>
+
+      <section id="no-team" hidden>
+        <p>This page is for a team's owner, its admins and its engineers, and your account is none of these in any team now.</p>
+      </section>
+
+      <p id="reading" hidden>Opening the team…</p>
+
+      <section id="team" class="team" hidden>
+        <h2 id="team-name"></h2>
+        <p>You are <strong id="role"></strong> here.</p>
+
+        <section id="members-part">
+          <h2>Members</h2>
+          <ul id="members" class="people"></ul>
+        </section>
+
+        <h2 id="invitations-title">Pending invitations</h2>
+        <p id="no-invitations" hidden>None.</p>
+        <ul id="invitations" class="people"></ul>
+      </section>
+
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Try again</button>
+
+      <p class="aside"><a href="/account">Your account: its email address, and what has happened to it.</a></p>
+    </main>
+  </body>
+</html>
