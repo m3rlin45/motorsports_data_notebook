@@ -23,6 +23,12 @@ public sealed class ProveMailTests
     private const string Works = "prove-mail: result: every step held: staging's key sends, from staging's domain alone, and does nothing else.";
     private const string DoesNotWork = "prove-mail: result: not every step held.";
 
+    /// <summary>
+    /// The limit each call of a run is given. The planted clock that times it moves only past a call
+    /// that hangs, so no call that is answered can run out of time.
+    /// </summary>
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
+
     private static string Production => PlantedResend.Domain(Deployment.Production.SenderAddress);
 
     private static string Staging => PlantedResend.Domain(Deployment.Staging.SenderAddress);
@@ -54,18 +60,20 @@ public sealed class ProveMailTests
         plant?.Invoke(resend);
         var made = false;
         await using var output = new StringWriter();
-        var exit = await ProveMailCommand.RunAsync(
+        var running = ProveMailCommand.RunAsync(
             arguments ?? [Address],
             deployment ?? Deployment.Staging,
             told ? PlantedResend.Secret : null,
             key =>
             {
                 made = true;
-                return new ResendMail(resend, key, TimeSpan.FromSeconds(1));
+                return new ResendMail(resend, key, Limit, resend.Clock);
             },
             output,
             Cancel
         );
+        await resend.OutwaitAsync(running, Limit, Cancel);
+        var exit = await running;
         var said = output.ToString();
         var lines = said.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
         // Resend's words ("This API key is …", in every refusal planted) are never printed either.

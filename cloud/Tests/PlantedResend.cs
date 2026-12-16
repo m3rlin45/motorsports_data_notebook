@@ -64,11 +64,50 @@ internal sealed class PlantedResend : HttpMessageHandler
     /// <summary>The requests that are never answered.</summary>
     public Func<Request, bool> Hang { get; set; } = _ => false;
 
+    /// <summary>
+    /// The time a sender's calls to the far side are limited by (<see cref="ResendMail"/>'s clock): it
+    /// moves only when a test moves it, so a call that is answered never loses to its limit, however
+    /// slowly the machine runs it, and one that hangs is past its limit when the test says so.
+    /// </summary>
+    public ManualClock Clock { get; } = new(DateTimeOffset.UnixEpoch);
+
     /// <summary>What is thrown in place of an answer, for the requests it returns one for.</summary>
     public Func<Request, Exception?> Throw { get; set; } = _ => null;
 
     private int metadataTokens;
     private int sent;
+
+    /// <summary>One count for each request that has come to hang, taken by <see cref="HeldAsync"/>.</summary>
+    private readonly SemaphoreSlim held = new(0);
+
+    /// <summary>Waits for the next request that hangs to have come to hang, its call's limit set and not yet passed.</summary>
+    public Task HeldAsync(CancellationToken cancel) => held.WaitAsync(cancel);
+
+    /// <summary>
+    /// Until <paramref name="call"/> ends, moves <see cref="Clock"/> past <paramref name="limit"/>
+    /// each time a request has come to hang: the hung call fails at its limit, and every call
+    /// answered before it was answered in no time at all.
+    /// </summary>
+    /// <param name="call">What sends the requests: a sender's call, or a command that makes several.</param>
+    /// <param name="limit">The limit the sender gives each call.</param>
+    public async Task OutwaitAsync(Task call, TimeSpan limit, CancellationToken cancel)
+    {
+        while (!call.IsCompleted)
+        {
+            using var ended = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            var holding = HeldAsync(ended.Token);
+            if (await Task.WhenAny(holding, call) == holding)
+            {
+                await holding;
+                Clock.Advance(limit);
+            }
+            else
+            {
+                // A wait given up takes no count, so a later hang is not missed.
+                await ended.CancelAsync();
+            }
+        }
+    }
 
     /// <summary>The requests to an address.</summary>
     public int To(string address) => Requests.Count(request => request.Address == address);
@@ -93,7 +132,9 @@ internal sealed class PlantedResend : HttpMessageHandler
         Requests.Add(seen);
         if (Hang(seen))
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            var hanging = Task.Delay(Timeout.Infinite, cancellationToken);
+            held.Release();
+            await hanging;
         }
 
         if (Throw(seen) is { } thrown)
