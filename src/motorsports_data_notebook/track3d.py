@@ -17,9 +17,12 @@ Two package assets per layout, beside the 2D outline
   to where it rejoins, with the lines painted on it. Made from the committed
   survey tables alone, so it is rebuilt byte for byte.
 - ``data/track_outlines/3d/<layout>_terrain.npz``, the ground round the
-  track, optional: a triangulated surface from the survey's ground model,
-  joined to the road's edges. Made from the survey's rasters, which are not
-  committed.
+  track, optional: a triangulated surface from a height model (Fuji's
+  survey's ground model, Okayama's GSI tiles), joined to the road's edges.
+  Made from the cached rasters or tiles, which are not committed.
+
+The layouts are ``fuji_gp`` and ``okayama_gp``; each asset carries its own
+sources' attribution and credit lines.
 
 The road across a station is a plane: a point ``d`` metres left of the
 centre line (negative to the right) is ``z + cross_slope·d`` high, which is
@@ -175,8 +178,10 @@ class Projection:
     d : offset from the centre line, metres to the left (negative right).
     to_left_edge, to_right_edge : distance inward of each edge (m): positive
         on the asphalt side of that edge, negative beyond it.
-    z : the road's height at the point (m above the geoid, JGD2011 / JGD2011
-        vertical), the edge's height carried flat beyond an edge.
+    z : the road's height at the point (m above the geoid, in the asset's
+        heights: ``Track3D.meta["heights"]``; Fuji's JGD2011 vertical,
+        Okayama's GSI's 2024 revision), the edge's height carried flat beyond
+        an edge.
     grade : the grade along the centre line at ``s`` (rise over run).
     cross_slope : rise over run across the road at ``s``, positive where the
         left side is higher.

@@ -805,6 +805,13 @@ _OUTLINE_STYLE = {
 }
 
 
+def _credit_lines(credit: str) -> str:
+    """A survey's credit line as the figure shows it: one line per source
+    (the sources are separated by "; "), so that a long credit is not cut
+    off at the figure's edge."""
+    return credit.replace("; ", ";<br>")
+
+
 def _resolve_outline(outline: Any, lat: np.ndarray, lon: np.ndarray) -> Any:
     from . import track_outline as to
 
@@ -1001,8 +1008,9 @@ def plot_track_map(
 ) -> go.Figure:
     """Plot logged laps on the surveyed track: asphalt, edges, paint, kerbs.
 
-    Where the package has a surveyed outline of the track (today Fuji
-    Speedway's GP course, :mod:`.track_outline`), the laps are drawn over
+    Where the package has a surveyed outline of the track (Fuji Speedway's
+    GP course, Okayama International Circuit: :mod:`.track_outline`), the
+    laps are drawn over
     it: the asphalt between its edges (the inner side of the painted
     lines), the painted lines where their width was measured, the kerbs, the
     pit lanes' blend lines and the painted line across the track at the
@@ -1024,7 +1032,7 @@ def plot_track_map(
     outline : "auto", str, TrackOutline or None, default "auto"
         ``"auto"`` finds the outline the laps were driven on
         (:func:`.track_outline.find_outline`) and falls back to the plain map
-        when there is none; a layout id (``"fuji_gp"``) or an outline forces
+        when there is none; a layout id (``"fuji_gp"``, ``"okayama_gp"``) or an outline forces
         one; None draws the plain map.
     fit_to_outline : bool or (east_m, north_m), default False
         Move every lap by one rigid translation onto the outline: True fits
@@ -1171,7 +1179,7 @@ def plot_track_map(
         meta={"outline": found.layout_id, "shift_m": shift},
         annotations=[
             dict(
-                text=found.credit,
+                text=_credit_lines(found.credit),
                 xref="paper",
                 yref="paper",
                 x=1.0,
@@ -1232,8 +1240,9 @@ def plot_track_map_3d(
 ) -> go.Figure:
     """Plot logged laps on the surveyed track in 3D.
 
-    Where the package has a 3D survey of the track (today Fuji Speedway's GP
-    course, :mod:`.track3d`), the asphalt is drawn as a surface at its
+    Where the package has a 3D survey of the track (Fuji Speedway's GP
+    course, Okayama International Circuit: :mod:`.track3d`), the asphalt is
+    drawn as a surface at its
     surveyed heights and cross-slope, with the painted edge lines, the kerbs,
     the pit lanes' blend lines and the line across the track, the pit lane
     where it was surveyed (its own surface in another grey, with its lane
@@ -1586,7 +1595,7 @@ def plot_track_map_3d(
         },
         annotations=[
             dict(
-                text="<br>".join(credits),
+                text="<br>".join(_credit_lines(c) for c in credits),
                 xref="paper",
                 yref="paper",
                 x=1.0,

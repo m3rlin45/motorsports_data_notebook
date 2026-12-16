@@ -1,7 +1,9 @@
-"""The surveyed track's 3D assets (``data/track_outlines/3d/``).
+"""The surveyed tracks' 3D assets (``data/track_outlines/3d/``).
 
-:func:`build_track3d` turns the surveyed table (``data/lapsim/survey/
-fuji_gp.csv``, :mod:`.survey`) into the 3D track the package ships and
+:func:`build_track3d` turns a surveyed table (``data/lapsim/survey/
+fuji_gp.csv``, :mod:`.survey`; ``okayama_gp.csv``, :mod:`.survey_okayama`;
+the circuit's particulars in :class:`.survey_map.Circuit`) into the 3D track
+the package ships and
 :mod:`motorsports_data_notebook.track3d` reads: stations along the centre
 line with the centre, both edges, the height, the cross-slope and the grade,
 chosen so that linear interpolation between them is within
@@ -11,12 +13,17 @@ edge; the pit lanes' blend lines and the painted line across the track. It
 reads the table alone, so the asset is remade byte for byte from what is
 committed.
 
-:func:`build_terrain` makes the optional terrain from the survey's ground
-model (``survey.build_mosaics``, the 0.5 m DEM of the LiDAR's ground
-points, cached in ``workspace/lapsim/vshizuoka/``): a :data:`GRID_M` grid
-within :data:`CROP_M` of the centre line, joined to the road by rings of
+:func:`build_terrain` makes the optional terrain from a height model: at
+Fuji the survey's ground model (``survey.build_mosaics``, the 0.5 m DEM of
+the LiDAR's ground points, cached in ``workspace/lapsim/vshizuoka/``), at
+Okayama GSI's 1 m model (``dem1a_png``, the tiles the table's heights come
+from, cached in ``workspace/lapsim/okayama_ibox/gsi/``): a :data:`GRID_M`
+grid within :data:`CROP_M` of the centre line, joined to the road by rings of
 vertices along its edges and triangulated, the asphalt itself left to the
-track's surface. ``just tire-lapsim survey-map-3d [--terrain]``.
+track's surface. Where the model has no height (Fuji: no ground points;
+Okayama: GSI's water areas, the ponds) the gaps are filled as
+:func:`fill_holes` (Fuji) or :func:`fill_water` (Okayama) says.
+``just tire-lapsim survey-map-3d [LAYOUT] [--terrain]``.
 """
 
 from __future__ import annotations
@@ -39,20 +46,23 @@ from ...track_outline import encode_path
 from . import survey as sv
 from .gates import GateItem, GateReport
 from .survey_map import (
+    FUJI,
     LAYOUT_ID,
-    NAME,
-    SF_LABEL,
-    SF_LINE_S_M,
+    Circuit,
     blend_runs,
     _Frame,
+    circuit,
+    default_table_path,
     pit_joins,
     pit_lane_runs,
+    pit_seed_of,
+    pit_seed_sentence,
     read_pit,
     simplify,
     simplify_ring,
     strip_runs,
 )
-from .survey_pit import LINE_NAMES, PIT_OSM_WAY, PIT_OSM_WAY_VERSION
+from .survey_pit import LINE_NAMES
 
 #: Largest distance (position, and height of the centre and the edges) of a
 #: surveyed station from the stations kept, interpolated linearly.
@@ -70,15 +80,14 @@ RING_M = 2.0
 #: A gap in the ground model (no ground points) is filled when there is
 #: ground within this on all four sides.
 HOLE_M = 60.0
+GSI_TILES_NOTE = "dem1a_png"
 #: Under the road the terrain is this far below the surface (it is hidden
 #: there), at the outer side of the paint or kerb this far below it.
 UNDER_M = 0.05
 LIMIT_UNDER_M = 0.02
 
-CREDIT = (
-    "Track and terrain: VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka Prefecture, CC BY 4.0, processed"
-)
-TERRAIN_CREDIT = "Terrain: VIRTUAL SHIZUOKA 2019 LiDAR ground model (c) Shizuoka Prefecture, CC BY 4.0, processed"
+CREDIT = FUJI.credit_3d
+TERRAIN_CREDIT = FUJI.terrain_credit
 
 
 def asset_dir() -> Path:
@@ -227,7 +236,13 @@ def select_pit_stations(
     return k, float(e_xy.max()), float(e_z.max())
 
 
-def build_pit3d(pit: dict[str, np.ndarray], *, tolerance_m: float = TOLERANCE_M) -> dict[str, Any]:
+def build_pit3d(
+    pit: dict[str, np.ndarray],
+    *,
+    tolerance_m: float = TOLERANCE_M,
+    plane: tuple[float, float] = sv.PLANE_VIII,
+    source: str = "data/lapsim/survey/fuji_gp_pit.csv",
+) -> dict[str, Any]:
     """The pit lane's part of the 3D track: its stations (centre, both
     edges, height, cross-slope, grade and the track's arc length at each),
     the line between the fast lane and the working lane as an offset from
@@ -236,7 +251,7 @@ def build_pit3d(pit: dict[str, np.ndarray], *, tolerance_m: float = TOLERANCE_M)
     keep, plan_err, z_err = select_pit_stations(pit, tolerance_m)
 
     def path(x: np.ndarray, y: np.ndarray) -> dict[str, list[int]]:
-        lat, lon = sv.jpc_to_latlon(x[keep], y[keep])
+        lat, lon = sv.jpc_to_latlon(x[keep], y[keep], plane)
         return encode_path(lat, lon)
 
     stations = {
@@ -271,7 +286,7 @@ def build_pit3d(pit: dict[str, np.ndarray], *, tolerance_m: float = TOLERANCE_M)
         "lines": lines,
         "joins": pit_joins(pit),
         "meta": {
-            "source": "data/lapsim/survey/fuji_gp_pit.csv",
+            "source": source,
             "length_m": round(float(t["s_m"][-1]), 3),
             "stations": int(len(keep)),
             "max_departure_m": round(plan_err, 3),
@@ -286,18 +301,23 @@ def build_track3d(
     *,
     tolerance_m: float = TOLERANCE_M,
     pit: dict[str, np.ndarray] | None = None,
+    circuit: "str | Circuit" = LAYOUT_ID,
+    pit_seed: str | None = None,
 ) -> dict[str, Any]:
     """The 3D track document (JSON-ready) of a surveyed table (and, with
-    ``pit``, of the pit lane's table)."""
+    ``pit``, of the pit lane's table) of ``circuit`` (a layout id of
+    :data:`.survey_map.CIRCUITS`)."""
     from ...tire_etl.layouts import VENUES
 
+    c = _circuit(circuit)
+    plane = c.plane
     f = _Frame(table)
     t = table
     n = f.n
     keep, plan_err, z_err = select_stations(table, tolerance_m)
 
     def path(x: np.ndarray, y: np.ndarray) -> dict[str, list[int]]:
-        lat, lon = sv.jpc_to_latlon(x[keep], y[keep])
+        lat, lon = sv.jpc_to_latlon(x[keep], y[keep], plane)
         return encode_path(lat, lon)
 
     stations = {
@@ -346,55 +366,62 @@ def build_track3d(
                 }
             )
 
-    venue = VENUES["fuji"]
-    gate = venue.gates[venue.layout(LAYOUT_ID).sf_gate]
+    venue = VENUES[c.venue]
+    gate = venue.gates[venue.layout(c.layout_id).sf_gate]
+    pit_source = "data/lapsim/survey/" + c.table.replace(".csv", "_pit.csv")
+    meta: dict[str, Any] = {
+        "source": f"data/lapsim/survey/{c.table}",
+        "survey_flown": c.survey_flown,
+        "lap_m": round(f.length, 3),
+        "stations": int(len(keep)),
+        "tolerance_m": tolerance_m,
+        "max_departure_m": round(plan_err, 3),
+        "max_height_departure_m": round(z_err, 3),
+        "max_width_departure_m": round(width_err, 3),
+        "heights": f"{c.heights}; across a station "
+        "the road is a plane: z + cross_slope * d, d metres left of the table's reference "
+        "line (cross_slope: the tangent of the table's fitted bank)",
+        "coordinates": "JGD2011 latitude/longitude, delta-encoded integers of 1e-7 degree",
+    }
+    if c.paint_note:
+        meta["paint"] = c.paint_note
     doc: dict[str, Any] = {
         "format": FORMAT_3D,
-        "layout_id": LAYOUT_ID,
-        "name": NAME,
-        "credit": CREDIT,
-        "attribution": sv.ATTRIBUTION
-        + (
-            f" The pit lane's seed: OpenStreetMap way {PIT_OSM_WAY} v{PIT_OSM_WAY_VERSION}, "
-            "(c) OpenStreetMap contributors, ODbL; no OSM coordinate is in this track."
-            if pit is not None
-            else ""
-        )
+        "layout_id": c.layout_id,
+        "name": c.name,
+        "credit": c.credit_3d,
+        "attribution": c.attribution
+        + (pit_seed_sentence(c.pit_seed or pit_seed, "track") if pit is not None else "")
         + " This 3D track: stations of the table's centre line and edges with the height, "
         "cross-slope and grade, kept so that linear interpolation is within "
-        f"{tolerance_m:.2f} m of every surveyed station in plan and in height; the painted "
-        "lines and kerbs as widths outward of the edges; the pit lanes' blend lines as offsets "
-        "from the centre line"
+        f"{tolerance_m:.2f} m of every surveyed station in plan and in height; "
         + (
-            "; the pit lane (data/lapsim/survey/fuji_gp_pit.csv) the same way, its own stations "
+            "the painted lines and kerbs as widths outward of the edges"
+            if c.paint_note is None
+            else "the kerbs as widths outward of the edges (no painted line: its width is not "
+            "measured here)"
+        )
+        + "; the pit lanes' blend lines as offsets from the centre line"
+        + (
+            f"; the pit lane ({pit_source}) the same way, its own stations "
             "along its own centre line"
             if pit is not None
             else ""
         )
         + " (src/motorsports_data_notebook/tire_model/lapsim/survey_map3d.py).",
         "gate": {"lat": gate.lat, "lon": gate.lon, "source": "tire_etl.layouts (lap gate)"},
-        "meta": {
-            "source": "data/lapsim/survey/fuji_gp.csv",
-            "survey_flown": "2020-01-04/05",
-            "lap_m": round(f.length, 3),
-            "stations": int(len(keep)),
-            "tolerance_m": tolerance_m,
-            "max_departure_m": round(plan_err, 3),
-            "max_height_departure_m": round(z_err, 3),
-            "max_width_departure_m": round(width_err, 3),
-            "heights": "m, JGD2011 vertical (the LiDAR's orthometric heights); across a station "
-            "the road is a plane: z + cross_slope * d, d metres left of the table's reference "
-            "line (cross_slope: the tangent of the table's fitted bank)",
-            "coordinates": "JGD2011 latitude/longitude, delta-encoded integers of 1e-7 degree",
-        },
+        "meta": meta,
         "stations": stations,
         "strips": strips,
         "openings": openings,
-        "sf_line": {"s_m": SF_LINE_S_M, "label": SF_LABEL},
+        "sf_line": {"s_m": c.sf_s_m, "label": c.sf_label},
     }
     if pit is not None:
-        doc["pit_lane"] = build_pit3d(pit, tolerance_m=tolerance_m)
+        doc["pit_lane"] = build_pit3d(pit, tolerance_m=tolerance_m, plane=plane, source=pit_source)
     return doc
+
+
+_circuit = circuit
 
 
 def write_track3d(doc: dict[str, Any], path: Path | None = None) -> Path:
@@ -441,6 +468,31 @@ def fill_holes(z: np.ndarray, reach: int) -> np.ndarray:
     return np.where(hole, filled, z)
 
 
+def fill_water(z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A grid's enclosed holes filled flat: each run of NaN cells (joined
+    along the grid's rows and columns) that does not reach the grid's border
+    takes the lowest height of the cells round it. GSI's 1 m model has no
+    height over water (a pond), whose surface is level and no higher than its
+    lowest bank. A run that reaches the border (the edge of the data) is left
+    NaN. Returns the grid and the holes' labels (0 where nothing was
+    filled, k on hole k)."""
+    from scipy import ndimage
+
+    nan = ~np.isfinite(z)
+    lab, n = ndimage.label(nan)
+    border = set(np.unique(np.r_[lab[0], lab[-1], lab[:, 0], lab[:, -1]]).tolist()) - {0}
+    out = z.copy()
+    filled = np.zeros(z.shape, np.int32)
+    for k in range(1, n + 1):
+        if k in border:
+            continue
+        m = lab == k
+        rim = ndimage.binary_dilation(m) & ~m
+        out[m] = float(np.min(z[rim]))
+        filled[m] = k
+    return out, filled
+
+
 def inside_ring(px: np.ndarray, py: np.ndarray, rx: np.ndarray, ry: np.ndarray) -> np.ndarray:
     """Whether each point is inside the closed ring (even-odd)."""
     inside = np.zeros(len(px), bool)
@@ -455,21 +507,43 @@ def inside_ring(px: np.ndarray, py: np.ndarray, rx: np.ndarray, ry: np.ndarray) 
     return inside
 
 
+#: Per layout: the terrain's height model as the attribution names it, how
+#: its holes are filled (``fill``: :func:`fill_holes`; ``water``:
+#: :func:`fill_water`) and its cache under the workspace.
+TERRAIN_SOURCES = {
+    "fuji_gp": ("the 0.5 m ground model of the LiDAR's ground points", "fill", "vshizuoka"),
+    "okayama_gp": (
+        "GSI's 1 m elevation model (dem1a_png, zoom 17: the tiles the table's heights come "
+        "from)",
+        "water",
+        "okayama_ibox",
+    ),
+}
+
+
 def build_terrain(
     track_doc: dict[str, Any],
-    dem: sv.Raster,
+    dem: sv.Surface,
     *,
     grid_m: float = GRID_M,
     crop_m: float = CROP_M,
+    circuit: "str | Circuit | None" = None,
 ) -> dict[str, np.ndarray]:
-    """The terrain's arrays: a ``grid_m`` grid of the DEM within ``crop_m``
-    of the centre line, none closer than :data:`GAP_M` outside the paint or
-    kerb; rings along both edges every :data:`RING_M` (one at the outer side
-    of the paint or kerb on the road's plane, one just inside the edge under
-    the road) and the centre line; Delaunay triangulated, the triangles
-    under the road and those spanning a hole or the crop's edge dropped."""
+    """The terrain's arrays: a ``grid_m`` grid of the DEM (read at the
+    circuit's plane coordinates) within ``crop_m`` of the centre line, none
+    closer than :data:`GAP_M` outside the paint or kerb; rings along both
+    edges every :data:`RING_M` (one at the outer side of the paint or kerb on
+    the road's plane, one just inside the edge under the road) and the centre
+    line; Delaunay triangulated, the triangles under the road and those
+    spanning a hole or the crop's edge dropped. The circuit is the track
+    document's layout unless given. At Okayama the holes filled
+    (:func:`fill_water`) are listed in ``meta["holes"]`` and the grid
+    points within the crop left without a height counted in
+    ``meta["unfilled_points"]``."""
     from scipy.spatial import Delaunay
 
+    circ = _circuit(circuit if circuit is not None else track_doc["layout_id"])
+    source, hole_rule, _ = TERRAIN_SOURCES[circ.layout_id]
     track = track3d_from_dict(track_doc)
     lap = track.lap_m
 
@@ -481,9 +555,13 @@ def build_terrain(
         np.arange(np.floor(y0 / grid_m), np.ceil(y1 / grid_m) + 1) * grid_m,
     )
     lat, lon = track.to_latlon(mx, my)
-    pe, pn = sv.latlon_to_jpc(lat, lon)
-    mz = fill_holes(dem.sample(pe, pn), int(round(HOLE_M / grid_m)))
-    gx, gy, gz = mx.ravel(), my.ravel(), mz.ravel()
+    pe, pn = sv.latlon_to_jpc(lat, lon, circ.plane)
+    if hole_rule == "water":
+        mz, hole_id = fill_water(dem.sample(pe, pn))
+    else:
+        mz = fill_holes(dem.sample(pe, pn), int(round(HOLE_M / grid_m)))
+        hole_id = np.zeros(mz.shape, np.int32)
+    gx, gy, gz, gh = mx.ravel(), my.ravel(), mz.ravel(), hole_id.ravel()
     # crop: within crop_m of the densified centre line, or inside the lap
     ss = np.arange(0.0, lap, 1.0)
     sec = track.section(ss)
@@ -493,7 +571,7 @@ def build_terrain(
         dy = gy[:, None] - sec["cy"][None, c : c + 200]
         near = np.minimum(near, np.sqrt(dx * dx + dy * dy).min(axis=1))
     g = (near <= crop_m) | inside_ring(gx, gy, sec["cx"], sec["cy"])
-    gx, gy, gz = gx[g], gy[g], gz[g]
+    gx, gy, gz, gh = gx[g], gy[g], gz[g], gh[g]
     pr = track.project(gx, gy)
     reach_l = track.edge_offset("left", np.nan_to_num(pr.s)) + track.strip_extent(
         "left", np.nan_to_num(pr.s)
@@ -509,8 +587,21 @@ def build_terrain(
         corridor |= (
             np.isfinite(pp.d) & (pp.d <= sec_p["left"] + GAP_M) & (pp.d >= -sec_p["right"] - GAP_M)
         )
+    unfilled = int((~np.isfinite(gz) & ~corridor).sum())
     g = np.isfinite(gz) & ~corridor
-    gx, gy, gz = gx[g], gy[g], gz[g]
+    gx, gy, gz, gh = gx[g], gy[g], gz[g], gh[g]
+    holes = []
+    for k in np.unique(gh[gh > 0]):
+        m = gh == k
+        holes.append(
+            {
+                "x_m": round(float(gx[m].mean()), 1),
+                "y_m": round(float(gy[m].mean()), 1),
+                "points": int(m.sum()),
+                "area_m2": round(float(m.sum() * grid_m * grid_m)),
+                "level_m": round(float(gz[m][0]), 2),
+            }
+        )
 
     # the rings along the road
     rs = np.arange(0.0, lap, RING_M)
@@ -575,15 +666,20 @@ def build_terrain(
     used = np.unique(tri)
     remap = np.full(len(qx), -1, np.int64)
     remap[used] = np.arange(len(used))
-    meta = {
+    meta: dict[str, Any] = {
         "format": TERRAIN_FORMAT,
         "layout_id": track.layout_id,
-        "credit": TERRAIN_CREDIT,
-        "attribution": sv.ATTRIBUTION
-        + " This terrain: the 0.5 m ground model of the LiDAR's ground points sampled on a "
+        "credit": circ.terrain_credit,
+        "attribution": circ.attribution + f" This terrain: {source} sampled on a "
         f"{grid_m:g} m grid within {crop_m:g} m of the centre line and joined to the surveyed "
         "road's edges"
         + (" and the pit lane's" if pit is not None else "")
+        + (
+            "; where the model has no height (water: GSI's model leaves ponds empty), each "
+            "enclosed hole is filled flat at the lowest height round it (meta holes)"
+            if hole_rule == "water"
+            else ""
+        )
         + " (src/motorsports_data_notebook/tire_model/lapsim/survey_map3d.py).",
         "grid_m": grid_m,
         "crop_m": crop_m,
@@ -592,6 +688,14 @@ def build_terrain(
         "z_base_m": z_base,
         "frame": "metres east and north of the 3D track's gate",
     }
+    if hole_rule == "water":
+        meta["holes"] = holes
+        meta["holes_rule"] = (
+            "a run of grid points with no height that does not reach the grid's border is "
+            "water (GSI's 1 m model has none over a pond): filled flat at the lowest height of "
+            "the points round it; x_m, y_m: its centre in the frame; level_m: that height"
+        )
+        meta["unfilled_points"] = unfilled
     return {
         "meta": np.frombuffer(json.dumps(meta, sort_keys=True).encode("utf-8"), dtype=np.uint8),
         "x": qx[used],
@@ -604,6 +708,28 @@ def build_terrain(
 # ------------------------------------------------------------------ run
 
 
+def terrain_cache(layout: str = LAYOUT_ID) -> str:
+    """The folder under the workspace the layout's height model is cached in."""
+    return TERRAIN_SOURCES[circuit(layout).layout_id][2]
+
+
+def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
+    """The height model the terrain of ``layout`` is sampled on, from its
+    cache ``root``: Fuji's ground model (the survey's mosaics, never
+    fetched here) or GSI's tiles (missing ones fetched unless ``fetch`` is
+    False)."""
+    if circuit(layout).layout_id == "okayama_gp":
+        from .dem import GsiPngTiles
+        from .survey_okayama import GSI_LAYER, GSI_ZOOM, PLANE, GsiSurface
+
+        return GsiSurface(GsiPngTiles(root / "gsi", GSI_LAYER, GSI_ZOOM, fetch=fetch), PLANE)
+    from .survey import build_mosaics
+
+    codes = json.loads((root / "mosaic.json").read_text())["key"]["codes"]
+    dem, _ = build_mosaics(root, codes, fetch=False)
+    return dem
+
+
 def run_survey_map3d(
     table_path: Path | None = None,
     out: Path | None = None,
@@ -611,16 +737,25 @@ def run_survey_map3d(
     terrain: bool = False,
     raster_root: Path | None = None,
     terrain_out: Path | None = None,
+    layout: str = LAYOUT_ID,
+    fetch: bool = True,
 ) -> GateReport:
-    """Build and write the 3D track (and with ``terrain`` the terrain, from
-    the survey's cached rasters); the report lists what is in them."""
-    table = sv.read_table(Path(table_path) if table_path else sv.default_table_path())
-    doc = build_track3d(table, pit=read_pit(table_path))
+    """Build and write the 3D track of ``layout`` (a layout id of
+    :data:`.survey_map.CIRCUITS`) from its table and its pit lane's beside it
+    (where there is one), and with ``terrain`` the terrain, from the height
+    model cached in ``raster_root`` (:func:`terrain_surface`); the report
+    lists what is in them."""
+    c = circuit(layout)
+    table_path = Path(table_path) if table_path else default_table_path(c)
+    table = sv.read_table(table_path)
+    doc = build_track3d(
+        table, pit=read_pit(table_path), circuit=c, pit_seed=pit_seed_of(table_path)
+    )
     path = write_track3d(doc, out)
     track = track3d_from_dict(json.loads(path.read_text(encoding="utf-8")))
     rib = track.ribbon()
     m = doc["meta"]
-    report = GateReport(gate="SM3", title="Fuji GP 3D track from the survey table")
+    report = GateReport(gate="SM3" + c.report, title=f"{c.title} 3D track from the survey table")
     report.items.append(
         GateItem(
             name="stations",
@@ -658,17 +793,30 @@ def run_survey_map3d(
                 <= TOLERANCE_M + 1e-9,
             )
         )
+    else:
+        report.notes.append("No pit lane: no pit lane's table beside the track's.")
     report.notes.append(f"Written {path}.")
     if terrain:
-        from .survey import build_mosaics
-
         from .cli import default_workspace
 
-        root = Path(raster_root) if raster_root else default_workspace() / "vshizuoka"
-        codes = json.loads((root / "mosaic.json").read_text())["key"]["codes"]
-        dem, _ = build_mosaics(root, codes, fetch=False)
-        arrays = build_terrain(doc, dem)
-        tpath = write_npz(Path(terrain_out) if terrain_out else default_terrain_path(), arrays)
+        root = (
+            Path(raster_root) if raster_root else default_workspace() / terrain_cache(c.layout_id)
+        )
+        surface = terrain_surface(c.layout_id, root, fetch=fetch)
+        arrays = build_terrain(doc, surface, circuit=c)
+        missing = sorted(
+            k
+            for k, v in getattr(getattr(surface, "tiles", None), "_tiles", {}).items()
+            if v is None
+        )
+        if missing:
+            raise RuntimeError(
+                f"GSI has no {GSI_TILES_NOTE} tile at {missing}: the terrain would have a hole "
+                "that is not water"
+            )
+        tpath = write_npz(
+            Path(terrain_out) if terrain_out else default_terrain_path(c.layout_id), arrays
+        )
         ter = load_terrain(tpath)
         assert ter is not None
         report.items.append(
@@ -682,5 +830,23 @@ def run_survey_map3d(
                 passed=None,
             )
         )
+        if "holes" in ter.meta:
+            holes = ter.meta["holes"]
+            report.items.append(
+                GateItem(
+                    name="terrain holes",
+                    threshold="every grid point within the crop has a height (water filled flat)",
+                    measured=(
+                        f"{len(holes)} holes filled ("
+                        + ", ".join(
+                            f"{h['area_m2']} m² at ({h['x_m']:.0f}, {h['y_m']:.0f}) level "
+                            f"{h['level_m']:.2f} m"
+                            for h in holes
+                        )
+                        + f"); {ter.meta['unfilled_points']} points left without a height"
+                    ),
+                    passed=ter.meta["unfilled_points"] == 0,
+                )
+            )
         report.notes.append(f"Written {tpath}.")
     return report

@@ -1,5 +1,6 @@
 """A synthetic pit lane beside the test rings of test_track_outline and
-test_track3d (radius 100 m about a point near Fuji's gate, driven clockwise,
+test_track3d (radius 100 m about a point near Fuji's gate, or with ``centre``
+and ``plane`` about another, e.g. :data:`OKAYAMA` near Okayama's, driven clockwise,
 7 m each side of the centre line, the left side outside; cross-slope 0.04,
 left higher; the centre's height 500 + 3·sin(2πs/lap)).
 
@@ -24,6 +25,8 @@ RADIUS = 100.0
 HALF = 7.0
 CS = 0.04
 CENTRE = (35.3722, 138.9271)
+#: A centre near Okayama's gate, in plane rectangular V.
+OKAYAMA = (34.9150, 134.2210)
 T0, T1, MOUTH = 100.0, 300.0, 15.0
 WALL = 2.0
 WIDTH = 5.0
@@ -34,10 +37,12 @@ def ring_z(track_s: np.ndarray, radius: float = RADIUS) -> np.ndarray:
     return np.asarray(500.0 + 3.0 * np.sin(2 * math.pi * track_s / lap))
 
 
-def ring_pit(radius: float = RADIUS) -> dict[str, np.ndarray]:
+def ring_pit(
+    radius: float = RADIUS, centre: tuple[float, float] = CENTRE, plane=sv.PLANE_VIII
+) -> dict[str, np.ndarray]:
     """The pit lane's table (the columns of :data:`.survey_pit.PIT_TABLE_COLUMNS`
     that the builders read)."""
-    e0, n0 = sv.latlon_to_jpc(np.array([CENTRE[0]]), np.array([CENTRE[1]]))
+    e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), plane)
     edge = radius - HALF  # the track's right edge
     ts = np.arange(T0, T1 + 1e-9, 0.05)
     up = np.clip((ts - T0) / MOUTH, 0, 1)
@@ -67,7 +72,7 @@ def ring_pit(radius: float = RADIUS) -> dict[str, np.ndarray]:
         kind[i], line_s[i] = k, at_s
     join = (t_s <= T0 + MOUTH) | (t_s >= T1 - MOUTH)
     x, y = e0[0] + rc_s * np.cos(ang), n0[0] + rc_s * np.sin(ang)
-    lat, lon = sv.jpc_to_latlon(x, y)
+    lat, lon = sv.jpc_to_latlon(x, y, plane)
     return {
         "s_m": s,
         "x_m": x,
@@ -93,9 +98,15 @@ def ring_pit(radius: float = RADIUS) -> dict[str, np.ndarray]:
     }
 
 
-def ring_xy_to_latlon(r: np.ndarray, track_s: np.ndarray, radius: float = RADIUS):
+def ring_xy_to_latlon(
+    r: np.ndarray,
+    track_s: np.ndarray,
+    radius: float = RADIUS,
+    centre: tuple[float, float] = CENTRE,
+    plane=sv.PLANE_VIII,
+):
     """Latitude and longitude of points ``r`` metres from the ring's centre
     at the angle of track arc length ``track_s``."""
-    e0, n0 = sv.latlon_to_jpc(np.array([CENTRE[0]]), np.array([CENTRE[1]]))
+    e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), plane)
     a = -np.asarray(track_s, float) / radius
-    return sv.jpc_to_latlon(e0[0] + r * np.cos(a), n0[0] + r * np.sin(a))
+    return sv.jpc_to_latlon(e0[0] + r * np.cos(a), n0[0] + r * np.sin(a), plane)
