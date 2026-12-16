@@ -26,7 +26,7 @@ public sealed class ResendMailTests
     private static (ResendMail Mail, PlantedResend Resend) Sender(TimeSpan? timeout = null)
     {
         var resend = new PlantedResend();
-        return (new ResendMail(resend, PlantedResend.Secret, timeout ?? ResendMail.Timeout), resend);
+        return (new ResendMail(resend, PlantedResend.Secret, timeout ?? ResendMail.Timeout, resend.Clock), resend);
     }
 
     private static string[] Calls(PlantedResend resend) => [.. resend.Requests.Select(request => $"{request.Method} {request.Address}")];
@@ -416,34 +416,40 @@ public sealed class ResendMailTests
         HoldsNoSecret(failed);
     }
 
-    /// <summary>A call has its limit: past it the step fails, saying so, and may have sent; the caller's own cancellation still cancels.</summary>
+    /// <summary>
+    /// A call has its limit: past it the step fails, saying so, and may have sent; the caller's own
+    /// cancellation still cancels. The limit is timed by the planted clock, which moves only once
+    /// the call that hangs is held, so the calls before it cannot run out of time first.
+    /// </summary>
     [Fact]
     public async Task ACallThatDoesNotAnswerInTimeFails()
     {
-        var (mail, resend) = Sender(TimeSpan.FromMilliseconds(50));
+        var (mail, resend) = Sender();
         using var _ = mail;
         resend.Hang = request => request.Address == ResendMail.Emails;
 
-        var failed = await Assert.ThrowsAsync<MailFailed>(() => mail.SendAsync(Invitation(), Cancel));
+        var sending = mail.SendAsync(Invitation(), Cancel);
+        await resend.OutwaitAsync(sending, ResendMail.Timeout, Cancel);
+        var failed = await Assert.ThrowsAsync<MailFailed>(() => sending);
 
         Assert.Equal((MailStep.Send, (int?)null, null, false, true), (failed.Step, failed.Status, failed.Code, failed.KeyNotForSendersDomain, failed.MayHaveBeenSent));
-        Assert.Equal("mail: the message cannot be said to be sent: Resend did not answer within 0.05 s", failed.Message);
+        Assert.Equal("mail: the message cannot be said to be sent: Resend did not answer within 10 s", failed.Message);
 
-        resend.Hang = request => request.Address == PlantedResend.SecretAddress;
-        using var slow = new ResendMail(resend, PlantedResend.Secret, TimeSpan.FromMilliseconds(50));
-        failed = await Assert.ThrowsAsync<MailFailed>(() => slow.SendAsync(Invitation(), Cancel));
-        Assert.Equal("mail: the mail key could not be read: Secret Manager did not answer within 0.05 s", failed.Message);
+        var (slow, unread) = Sender();
+        using var __ = slow;
+        unread.Hang = request => request.Address == PlantedResend.SecretAddress;
+        sending = slow.SendAsync(Invitation(), Cancel);
+        await unread.OutwaitAsync(sending, ResendMail.Timeout, Cancel);
+        failed = await Assert.ThrowsAsync<MailFailed>(() => sending);
+        Assert.Equal("mail: the mail key could not be read: Secret Manager did not answer within 10 s", failed.Message);
 
+        // The caller gives up while the clock stands still: its own cancellation, not the limit.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
-        var (patient, hung) = Sender(TimeSpan.FromMinutes(1));
-        using var __ = patient;
+        var (patient, hung) = Sender();
+        using var ___ = patient;
         hung.Hang = request => request.Address == ResendMail.Emails;
-        var sending = patient.SendAsync(Invitation(), stop.Token);
-        while (hung.To(ResendMail.Emails) == 0)
-        {
-            await Task.Delay(5, Cancel);
-        }
-
+        sending = patient.SendAsync(Invitation(), stop.Token);
+        await Task.WhenAny(hung.HeldAsync(Cancel), sending);
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
     }
@@ -480,8 +486,9 @@ public sealed class ResendMailTests
         resend.SendOnly = false;
         Assert.Equal(new ResendMail.Asked(200, null, null), await mail.AskForDomainsAsync(Cancel));
         resend.Hang = request => request.Address == ResendMail.Domains;
-        using var slow = new ResendMail(resend, PlantedResend.Secret, TimeSpan.FromMilliseconds(50));
-        Assert.Equal(new ResendMail.Asked(null, null, "Resend did not answer within 0.05 s"), await slow.AskForDomainsAsync(Cancel));
+        var asking = mail.AskForDomainsAsync(Cancel);
+        await resend.OutwaitAsync(asking, ResendMail.Timeout, Cancel);
+        Assert.Equal(new ResendMail.Asked(null, null, "Resend did not answer within 10 s"), await asking);
 
         var asked = resend.Requests.First(request => request.Address == ResendMail.Domains);
         Assert.Equal((HttpMethod.Get, $"Bearer {PlantedResend.FirstKey}", ""), (asked.Method, asked.Authorization, asked.Body));
