@@ -344,6 +344,26 @@ SignInSql.EndSignIns
   text
     | update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id
 
+SignInSql.EndTeamCodes
+  file Data/SignInSql.cs
+  arguments AccountInTeam
+    @Team uuid
+    @User uuid
+  row RowId
+    id uuid
+  text
+    | update account.auth_code set used_at = now() where team_id = @team and user_id = @User and used_at is null returning id
+
+SignInSql.EndTeamSignIns
+  file Data/SignInSql.cs
+  arguments AccountInTeam
+    @Team uuid
+    @User uuid
+  row RowId
+    id uuid
+  text
+    | update account.sign_in set revoked_at = now() where team_id = @team and user_id = @User and revoked_at is null returning id
+
 SignInSql.EventsOfAccount
   file Data/SignInSql.cs
   arguments EventsOf
@@ -767,6 +787,17 @@ SignInSql.RecordRecovery
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'recovered', @Detail)
 
+SignInSql.RecordRemoval
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'removed from team', @Detail)
+
 SignInSql.RecordSignIn
   file Data/SignInSql.cs
   arguments SecurityEvent
@@ -835,6 +866,18 @@ SignInSql.RecoveryToUse
     | join account.user_account u on u.id = r.user_id
     | where r.token_hash = @TokenHash and r.used_at is null and r.ended_at is null and r.expires_at > now()
 
+SignInSql.RemoveMembership
+  file Data/SignInSql.cs
+  arguments MembershipGone
+    @Membership uuid
+    @Role text
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | delete from team.membership
+    | where team_id = @team and id = @Membership and user_id = @User and role = @Role and role <> 'owner'
+
 SignInSql.RemovePasses
   file Data/SignInSql.cs
   arguments AccountId
@@ -855,6 +898,16 @@ SignInSql.RemovePasskeys
   text
     | delete from account.credential where user_id = @Id returning id
 
+SignInSql.RemoveTeamPasses
+  file Data/SignInSql.cs
+  arguments AccountInTeam
+    @Team uuid
+    @User uuid
+  row RowId
+    id uuid
+  text
+    | delete from account.page_pass where team_id = @team and user_id = @User returning id
+
 SignInSql.RevokeInvitation
   file Data/SignInSql.cs
   arguments InvitationOf
@@ -867,6 +920,26 @@ SignInSql.RevokeInvitation
     | where team_id = @team and id = @Invitation and role <> 'owner' and accepted_at is null and revoked_at is null
     |     and expires_at > now() and email is not null
     | returning id
+
+SignInSql.RevokeInvitationsOfMember
+  file Data/SignInSql.cs
+  arguments MemberInvitations
+    @Person uuid
+    @Team uuid
+    @User uuid
+  row RevokedInvitation
+    id uuid
+    role text
+  text
+    | update team.invitation set revoked_at = now()
+    | where team_id = @team
+    |     and (
+    |         person_id = @Person
+    |         or invited_by = @Person
+    |         or email = (select a.email from account.user_account a where a.id = @User)
+    |     )
+    |     and role <> 'owner' and accepted_at is null and revoked_at is null and expires_at > now()
+    | returning id, role
 
 SignInSql.ShareAccount
   file Data/SignInSql.cs
@@ -933,6 +1006,22 @@ SignInSql.SpendRegistration
     | where id = @Ceremony and kind = 'registration' and invitation_id is not null
     |     and used_at is null and expires_at > now()
     | returning state, team_id, invitation_id
+
+SignInSql.TargetMembership
+  file Data/SignInSql.cs
+  arguments MembershipOf
+    @Membership uuid
+    @Team uuid
+  row TargetRow
+    user_id uuid
+    person_id uuid
+    role text
+    team_name text
+  text
+    | select m.user_id, m.person_id, m.role, o.name as team_name
+    | from team.membership m
+    | join operator.team o on o.id = @team
+    | where m.team_id = @team and m.id = @Membership
 
 SignInSql.UseAddressChange
   file Data/SignInSql.cs
