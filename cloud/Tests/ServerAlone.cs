@@ -177,8 +177,8 @@ internal sealed record TwoTeams(
                     (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
                     (@team, @firstMembership, @firstPerson, @first, 'driver'),
                     (@team, @secondMembership, @secondPerson, @second, 'viewer');
-                insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
-                values (@team, @invitation, 'invited@' || @name || '.example', @invitedRole, @invitedPerson, @invitationHash, @later);
+                insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+                values (@team, @invitation, 'invited@' || @name || '.example', @invitedRole, @invitedPerson, @ownerPerson, @invitationHash, @later);
                 insert into team.audit_outbox (team_id, id, actor_kind, action, detail) values (@team, @audit, 'operator', 'team made', @name);
                 insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports, created_at)
                 values (@credential, @owner, 1, @credentialId, @publicKey, 5, true, '{internal}', @when);

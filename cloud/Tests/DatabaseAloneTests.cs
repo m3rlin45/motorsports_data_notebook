@@ -213,6 +213,9 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
     [InlineData("select count(*) from account.user_security_event")]
     [InlineData("select count(*) from account.recovery")]
     [InlineData("select count(*) from account.address_change")]
+    // An account's birth date and country are the account's (#434 B7).
+    [InlineData("select birth_date from account.user_account")]
+    [InlineData("select country from account.user_account")]
     // An invitation it reads without its token's hash, and writes none (#434 B4).
     [InlineData("select token_hash from team.invitation")]
     [InlineData("select * from team.invitation")]
@@ -223,12 +226,17 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
     )]
     [InlineData("update team.invitation set expires_at = now() + interval '1 year'")]
     [InlineData("update team.invitation set accepted_at = null")]
+    [InlineData("update team.invitation set revoked_at = now()")]
+    [InlineData("update team.invitation set scoped = true")]
+    [InlineData("update team.invitation set invited_by = person_id")]
+    [InlineData("update team.invitation set guardian_consent_at = now()")]
     [InlineData("delete from team.invitation")]
     [InlineData("select * from guard.resolve(sha256('x'))")]
     [InlineData("select guard.touch(uuidv7())")]
     [InlineData("select guard.stamp()")]
     [InlineData("insert into team.membership select * from team.membership")]
     [InlineData("update team.membership set role = 'owner'")]
+    [InlineData("update team.membership set guardian_consent_at = now(), guardian_consent_by = person_id")]
     [InlineData("delete from team.membership")]
     [InlineData("insert into team.team values (uuidv7())")]
     [InlineData("delete from team.team")]
@@ -248,7 +256,10 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
     }
 
-    /// <summary>Its own team's invitations it reads, every column but the token's hash.</summary>
+    /// <summary>
+    /// Its own team's invitations it reads, every column but the token's hash: who invited, the
+    /// revocation, the scope and the consent with the rest.
+    /// </summary>
     [Fact]
     public async Task TheWebServersRoleReadsItsTeamsInvitationsWithoutTheirHash()
     {
@@ -260,7 +271,9 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             connection =>
                 connection.ScalarAsync<string>(
                     """
-                    select string_agg(format('%s %s %s %s %s', id, role, person_id, email is null, accepted_at is not null), ',')
+                    select string_agg(
+                        format('%s %s %s %s %s %s %s %s %s', id, role, person_id, email is null, accepted_at is not null,
+                            invited_by is null, revoked_at is null, scoped, guardian_consent_at is null), ',')
                     from team.invitation
                     """,
                     Cancel
@@ -268,7 +281,7 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
             Cancel
         );
 
-        Assert.Equal($"{a.Invitation} owner {a.Person} t t", seen);
+        Assert.Equal($"{a.Invitation} owner {a.Person} t t t t f t", seen);
     }
 
     [Fact]

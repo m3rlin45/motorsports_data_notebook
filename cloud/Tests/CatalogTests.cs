@@ -526,6 +526,37 @@ public sealed class CatalogTests(TestCluster cluster)
         "a right on a table that is not on the list: UPDATE (token_hash) on team.invitation to signin_role"
     )]
     [InlineData("grant delete on team.invitation to signin_role", "a right on a table that is not on the list: DELETE on team.invitation to signin_role")]
+    // Slice 6's columns (0006): an invitation's revocation is the sign-in service's to write, and
+    // no other new column of it; an account's birth date and country are read by it alone; and it
+    // changes four columns of an account, not every one.
+    [InlineData(
+        "grant update (scoped) on team.invitation to signin_role",
+        "a right on a table that is not on the list: UPDATE (scoped) on team.invitation to signin_role"
+    )]
+    [InlineData(
+        "grant update (invited_by) on team.invitation to signin_role",
+        "a right on a table that is not on the list: UPDATE (invited_by) on team.invitation to signin_role"
+    )]
+    [InlineData(
+        "grant update (revoked_at) on team.invitation to team_role",
+        "a right on a table that is not on the list: UPDATE (revoked_at) on team.invitation to team_role"
+    )]
+    [InlineData(
+        "grant update (guardian_consent_at) on team.membership to team_role",
+        "a right on a table that is not on the list: UPDATE (guardian_consent_at) on team.membership to team_role"
+    )]
+    [InlineData(
+        "grant select (birth_date) on account.user_account to support_role",
+        "a right on a table that is not on the list: SELECT (birth_date) on account.user_account to support_role"
+    )]
+    [InlineData(
+        "grant select (country) on account.user_account to guard_owner",
+        "a right on a table that is not on the list: SELECT (country) on account.user_account to guard_owner"
+    )]
+    [InlineData(
+        "grant update (name) on account.user_account to signin_role",
+        "a right on a table that is not on the list: UPDATE (name) on account.user_account to signin_role"
+    )]
     [InlineData(
         "grant update (kind) on account.user_security_event to signin_role",
         "a right on a table that is not on the list: UPDATE (kind) on account.user_security_event to signin_role"

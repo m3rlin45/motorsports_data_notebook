@@ -38,10 +38,11 @@ public sealed record TableGrant(string Schema, string Table, string Role, string
 /// very script: what it finds to change then was changed by hand (<see cref="Guard"/>).
 /// </para>
 /// <para>
-/// It gives and puts back. It takes away one kind of thing: a function of ours that is not on
-/// its list, since a release that changes a function's arguments leaves the old one behind. A
-/// grant, a policy or a trigger that is on no list is the catalog test's to find
-/// (<see cref="Catalog"/>), and fails the deploy: it is never taken away silently.
+/// It gives and puts back. It takes away two kinds of thing: a function of ours that is not on
+/// its list, since a release that changes a function's arguments leaves the old one behind; and a
+/// right on a whole table that an earlier release gave and this one has withdrawn, by name
+/// (<see cref="Withdrawn"/>). A grant, a policy or a trigger that is on no list is the catalog
+/// test's to find (<see cref="Catalog"/>), and fails the deploy: it is never taken away silently.
 /// </para>
 /// </remarks>
 public static class Policies
@@ -166,7 +167,12 @@ public static class Policies
         // The sign-in service: the accounts, and what a way in rests on.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "insert"),
-        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update"),
+        // An account's address and the time it was verified (enrolling, a change of address), and
+        // its birth date and country (#434 B7, slice 6); no other column (Withdrawn).
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "email"),
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "email_verified_at"),
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "birth_date"),
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "country"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "insert"),
@@ -222,11 +228,12 @@ public static class Policies
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "delete"),
         // make-team writes the owner's invitation; enrolling finds one by its hash, and accepts it
-        // and clears its address.
+        // and clears its address; the members tool revokes one (#434, slice 6).
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "select"),
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "accepted_at"),
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "email"),
+        new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "revoked_at"),
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert"),
         // The guard's functions run as their owner, which reads what an entry rests on and moves
         // a sign-in's last use.
@@ -247,6 +254,21 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.Support, "select", AllBut("token_hash")),
     ];
 
+    /// <summary>
+    /// The rights on a whole table that an earlier release gave and this one does not, each taken
+    /// back where it is found: on a database that release deployed, or given again by a hand. A
+    /// new database never has one, so it is told nothing. Taking a right on a whole table back
+    /// takes the role's rights on its columns with it, so these are taken back before the rights
+    /// of the list are given (<see cref="TableGrants"/>), which gives the columns again. A right
+    /// here is never one the list gives on the whole table.
+    /// </summary>
+    public static readonly TableGrant[] Withdrawn =
+    [
+        // A security review found that the sign-in service could change every column of an
+        // account, where it writes four (#434, slice 6).
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update"),
+    ];
+
     /// <summary>The rules, in the order they are put right.</summary>
     public static IReadOnlyList<Rule> Script() =>
         [
@@ -261,6 +283,7 @@ public static class Policies
             RowLevelSecurity("on", "enable", "relrowsecurity"),
             RowLevelSecurity("forced, the tables' owner included", "force", "relforcerowsecurity"),
             .. TablePolicies.Select(PolicyOf),
+            .. Withdrawn.Select(WithdrawnOf),
             .. TableGrants.Select(GrantOf),
             NoStatistics,
             NoIndexStatistics,
@@ -639,6 +662,33 @@ public static class Policies
                 As = Roles.Migrator,
             };
     }
+
+    /// <summary>
+    /// A right withdrawn (<see cref="Withdrawn"/>): taken back from the role where it holds it on
+    /// the whole table. Only the tables' owner gives a right on them, so it is the owner's to take.
+    /// </summary>
+    private static Rule WithdrawnOf(TableGrant grant) =>
+        new(
+            $"{grant.Role} may not {grant.Privilege} the whole of {grant.Schema}.{grant.Table}",
+            """
+            select format('revoke %s on %I.%I from %I', @privilege, n.nspname, c.relname, r.rolname)
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            join pg_roles r on r.rolname = @role
+            where n.nspname = @schema and c.relname = @table and c.relkind in ('r', 'p')
+                and exists (
+                    select from aclexplode(c.relacl) a
+                    where a.grantee = r.oid and a.privilege_type = upper(@privilege)
+                )
+            """,
+            ("schema", grant.Schema),
+            ("table", grant.Table),
+            ("role", grant.Role),
+            ("privilege", grant.Privilege)
+        )
+        {
+            As = Roles.Migrator,
+        };
 
     /// <summary>
     /// With statistics the planner's estimates for one team's query are made from every team's
