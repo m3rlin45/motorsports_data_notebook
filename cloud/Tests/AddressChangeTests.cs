@@ -84,11 +84,12 @@ public sealed class AddressChangeTests(TestCluster cluster)
             "changes 2 (1 pending, 0 used, 1 ended, 0 without an address), address owner@alpha.example, recoveries open 0, events 0",
             await State(team.User)
         );
+        var confirming = await PassAsync(team);
         Assert.Equal(
             "the link names no change of address that can be made: unknown, made, ended or expired",
-            Assert.IsType<SignInStep<AddressChanged>.Refused>(await ConfirmAsync(pass, first)).Why
+            Assert.IsType<SignInStep<AddressChanged>.Refused>(await ConfirmAsync(confirming, first)).Why
         );
-        Assert.IsType<SignInStep<AddressChanged>.Done>(await ConfirmAsync(pass, second));
+        Assert.IsType<SignInStep<AddressChanged>.Done>(await ConfirmAsync(confirming, second));
         Assert.Equal("other@example.com", await AddressOf(team.User));
     }
 
@@ -350,6 +351,53 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.False(ran);
         Assert.Equal(before, await State(team.User));
         Assert.Equal(bravos, await State(bravo.User));
+    }
+
+    /// <summary>
+    /// A confirmation takes a pass made after the change was asked for, by the database's own
+    /// times: the pass the change was asked with, and one made at the very time it was asked for,
+    /// are refused for that reason and change nothing, the change left to be confirmed; one made
+    /// a microsecond after it confirms it.
+    /// </summary>
+    [Fact]
+    public async Task AConfirmationTakesAPassMadeAfterTheChangeWasAskedFor()
+    {
+        var team = await OneTeam();
+        var asking = await PassAsync(team);
+        var link = await MadeAsync(asking);
+        var before = await State(team.User);
+        var ran = false;
+        Task Told(AddressChanged _)
+        {
+            ran = true;
+            return Task.CompletedTask;
+        }
+
+        // A pass made now, its time then set to the change's own, or a microsecond after it.
+        async Task<byte[]> MadeAtAsync(bool after)
+        {
+            var pass = await PassAsync(team);
+            await Hand(
+                "update account.page_pass set created_at = (select created_at + case when @after then interval '1 microsecond' else interval '0' end from account.address_change where token_hash = @link) where pass_hash = @pass",
+                ("after", after),
+                ("link", link),
+                ("pass", pass)
+            );
+            return pass;
+        }
+
+        foreach (var pass in new[] { asking, await MadeAtAsync(false) })
+        {
+            Assert.Equal(
+                "the pass was not made after the change was asked for: confirming takes the passkey again",
+                Assert.IsType<SignInStep<AddressChanged>.Refused>(await ConfirmAsync(pass, link, Told)).Why
+            );
+        }
+
+        Assert.False(ran);
+        Assert.Equal(before, await State(team.User));
+        Assert.IsType<SignInStep<AddressChanged>.Done>(await ConfirmAsync(await MadeAtAsync(true), link, Told));
+        Assert.True(ran);
     }
 
     /// <summary>A link is confirmed once: confirmed again, by a new pass, it is refused and nothing changes.</summary>
