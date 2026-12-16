@@ -166,6 +166,22 @@ foreign key that leaves `team_id` out, and hangs from the team's anchor row by a
 with cascade. It puts nothing right: a finding fails `migrate`, the release is not committed, and
 the log names each.
 
+**The snapshot** (#443 K10.4, K10.5; `cloud/Snapshot/`): two committed texts, so that a pull
+request that changes a table or a statement shows the change as a plain diff. `schema.txt` is every
+table of our schemas as a database migrated from empty reports it: its columns in order, with type,
+nullability and default; its constraints, and the indexes no constraint owns, as PostgreSQL writes
+them back (grants, policies, functions and triggers are the policy script's and are not in it).
+`statements.txt` is every statement of the build by name: its file, each argument with the type the
+data layer sends it as, each column its row answers with the type the database describes, and its
+text. A table or a statement starts a line and what it holds is indented under it, a line for each
+column, constraint, argument or line of text; both are sorted and hold no object id, version or
+time, so they are the same from any server. The tests (`SnapshotTests`) fail while either differs
+from what the migrations and the build make, and print the lines that differ under the table or the
+statement each belongs to: run `just cloud-snapshot`, read what it changed, and commit it with the
+change that moved it. Neither is edited by hand. `statements.txt` holds what planning a statement
+needs, so the last release's statements can be planned against a newer schema from the file as it
+stands at the release's tag, without building that commit.
+
 **The first tables** (`cloud/Schema/migrations/0001_people_and_access.sql`; #443 K3.1 to K3.3):
 what the guard reads to admit a request to a team, and what a way in rests on.
 
@@ -915,6 +931,8 @@ cloud/                  the services, their tests, their image, the sites' pages
   Server/, SignIn/        the web server; the sign-in service
   web/, signin_web/       the main site's page; the sign-in host's
   firebase.json           each site's page and its rule, by the service it is in front of
+  Snapshot/               the schema and the statements as committed text, which the tests hold
+                          (`just cloud-snapshot` writes it)
   deploy/staging.yaml     a run in staging: the steps Cloud Build takes, in order
   deploy/production.yaml  a run in production
   deploy/steps/           one script per step
@@ -1190,7 +1208,8 @@ in 22 s):
 - **A change to the database is a numbered file or a rule, never a hand.** A table is a new file
   in `cloud/Schema/migrations/` (`0007_what_it_adds.sql`: tables and nothing else, every name with
   its schema), and a released file is never edited: the database keeps each file's hash and
-  `migrate` refuses a changed one. A role, a membership or a login's limit is a rule in
+  `migrate` refuses a changed one. A new file, or a changed statement, is committed with the
+  snapshot it moves (`just cloud-snapshot`). A role, a membership or a login's limit is a rule in
   `cloud/Schema/Roles.cs`. A new login is its service account in `database.tf`'s list, and its
   name given to the `guard` job and to the roles script.
 - **A new service or site is three things in one commit**: its resource behind the switch with
@@ -1208,6 +1227,8 @@ in 22 s):
 
 ```bash
 just cloud-test          # the services' tests
+just cloud-snapshot      # writes the snapshot of the schema and the statements afresh
+                         # (cloud/Snapshot), which the tests hold
 just cloud-infra-check   # OpenTofu's formatting and validity, what each environment's plan holds
                          # (production's switch), the shell scripts, and the tests of the frame,
                          # the steps and the issue script

@@ -60,6 +60,9 @@ internal static partial class StatementScan
         Path.GetDirectoryName(Path.GetDirectoryName(SourceOf(typeof(Statement<,>)))!)!
     );
 
+    /// <summary>The folder of <c>cloud/</c> in the source the build was compiled from.</summary>
+    public static string CloudFolder => Cloud.Value;
+
     /// <summary>Every statement of the build, and what the scan refuses in how one is made.</summary>
     public static (IReadOnlyList<FoundStatement> Statements, IReadOnlyList<string> Findings) OfTheBuild()
     {
