@@ -77,6 +77,7 @@ public sealed partial class SignInDatabase
     /// the team first;</item>
     /// <item>a step over several teams takes all its accounts first, then the teams' locks in the
     /// order of the teams' ids.</item>
+    /// <item>an invitation accepted by an account that exists takes the same order by its own steps (<see cref="AcceptWithAccountAsync"/>).</item>
     /// </list>
     /// </remarks>
     /// <param name="pass">The SHA-256 of the team's pass.</param>

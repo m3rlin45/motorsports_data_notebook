@@ -197,7 +197,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log |
 | `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent, which is carried to the membership: until slice 6 honours them, an invitation that is scoped or carries a consent is not accepted. An owner's is never scoped and carries no consent. Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
-| `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one |
+| `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists |
 | `account.page_pass` | the sign-in host's pass, by its hash: for an account, and for a team if it names one. A row is never changed: picking a team makes a second pass, which ends when the first does |
 | `account.auth_code` | the one-time code of the redirect from the sign-in host, by its hash, with the PKCE challenge as its 32 bytes (so the one method is S256) |
 | `account.user_security_event` | what happened to an account, shown to its user |
@@ -287,9 +287,9 @@ infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
 - In one transaction: the registry row, the anchor row, the owner's person, the owner's
   invitation (seven days; only the SHA-256 of its token is stored) and the team's audit row
   (`operator`, `team made`). Stopped anywhere it leaves nothing.
-- Refused, with nothing made: an address that has an account, or a pending invitation in any
-  team (a second team for one account comes with slice 6). Two runs at once for one address can
-  both invite it; the second acceptance is then refused by the account's unique address.
+- An address that has an account, or that another team has invited, is invited all the same
+  (#433, ruling 97): an account accepts with its own passkey ("Accepting with an account" below).
+  Two runs at once for one address both invite it, and each invitation is accepted on its own.
 - **The command mails the owner's invitation, before its transaction commits** ("Mail" below).
   The link is `<web app>/invited#<team id>.<token>`, built from the compiled table's web origin
   ("Enrolling by invitation" below), and is in the message alone: no
@@ -398,8 +398,9 @@ to the web app, in three steps:
    two equal, the desk's pair included), and on an origin the table does not hold it says so and
    sends the invitation nowhere. The token is never kept, logged or sent to the web app's server.
 2. The sign-in host's page `/invitation` (`cloud/signin_web/`) enrols the person: the passkey is
-   saved and the account made. `accept` answers the new account's pass, made in its own
-   transaction as `finish` makes one; the page keeps it in its memory alone and goes on by the
+   saved and the account made; or, where the invitation's address has an account, the account's
+   own passkey accepts it ("Accepting with an account" below). `accept` answers the account's
+   pass, made in its own transaction as `finish` makes one; the page keeps it in its memory alone and goes on by the
    sign-in's own routes, `team` (which checks that the membership is live) and `code`, back to the
    web app's `/signed-in` (below, "Signing in").
 3. `/signed-in` finishes it as any sign-in: the web app takes only a code whose state and verifier
@@ -409,8 +410,8 @@ to the web app, in three steps:
 |---|---|
 | The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s five headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
 | The sign-in host's `/invitation` | reads the team and the token from the fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again); the same for the web app's challenge and state, carried on only where the challenge is 32 bytes in base64url and the state is not empty. A fragment of the invitation alone (`<team id>.<token>`, a link that names this page directly) enrols as well. Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else (no service worker), and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
-| `POST /api/invitation/open` | given the team and the token: a registration ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address) |
-| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; answers the pass and the team. A refusal makes no pass |
+| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s |
+| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and, to a registration's, the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; to an assertion's, what "Accepting with an account" says. Answers the pass and the team. A refusal makes no pass |
 
 - **What the person sees where it does not sign in.** Enrolling stands whatever comes after it:
   - the sign-in host's `team` or `code` refused or not answered after `accept`: the page says the
@@ -435,6 +436,75 @@ to the web app, in three steps:
   part of the pages, and `/invited` reads no server's answer.
 - **Recovery is unchanged**: it enrols a passkey and does not sign in.
 
+**Accepting with an account** (#434 slice 6; #433, rulings 97, 101 and 104). An invitation to an
+address that has an account is accepted with that account's passkey: the account joins another
+team only by an invitation to its own address.
+
+- **What the link's holder learns**: the invitation's own fields, which the link shows anyway, and
+  that the address has an account (`hasAccount`), which they need to know which passkey to use.
+  Nothing else of the account: not its teams, not its passkeys (the options list none), not its
+  name. The page asks for that account's passkey. Every answer that does not accept is refused
+  alike (`400 {"error":"refused"}`): a passkey the service does not know, one of an account of
+  another address, and the passkey of the account whose address changed between the opening and
+  the answer. The page then says that the passkey could not accept the invitation, to use the
+  passkey of the account at this address, and, if the address has changed since, to ask for a new
+  invitation to it; it names no other address, and does not tell the browser to forget the
+  passkey (it is another account's, or this account's from another device). A registration
+  refused still tells it to forget the one just made. An invitation opened before an account took
+  its address (the page saving a passkey for it) is refused at `accept`, nothing made, and asks
+  for the account's passkey when opened again.
+- **What a refusal writes**: the ceremony used, always, and nothing that names an account until
+  the address is matched. A passkey of an account of another address leaves no trace in that
+  account: its counter is not moved and no `passkey used` event is written, since the address is
+  compared, under the account's hold, before the counter and before any event. The counter is
+  moved only once the address matched, the team's lock was taken and no membership of the
+  account or the person was found; a refusal after that (the invitation revoked or accepted
+  meanwhile) keeps the counter moved and writes no event. `passkey used` and `joined` are
+  written only with the membership.
+- **In one transaction, under the locks, in this order**: the ceremony used (an assertion's, bound
+  to the invitation; a sign-in's `finish` cannot use it, nor `accept` a sign-in's); the
+  invitation read again (pending, unexpired, not scoped, carrying no consent, its person not
+  removed, its team active); the answer verified by the passkey library; the account the passkey
+  names shared (`for share`), before any row of the team, so that its recovery, the confirmation
+  of a change of its address and a removal of it run before or after and never beside; its
+  address, read under that hold, the invitation's; the team's lock, as every step of the members
+  page takes it (asked twice where the owner changed meanwhile; an owner's invitation, from
+  `make-team`, takes none, its team having no owner yet); no membership of the team, live or
+  ended, of the account or of the invitation's person; the passkey's counter moved, which reads
+  the passkey again under the hold, since a recovery deletes passkeys; the account named as who
+  acts; the invitation closed by the one update that finds it pending; the membership with the invitation's role and person (its audit row the
+  trigger's, naming the account as `user`); the account's events `passkey used` and `joined`
+  (naming the team, the invitation and the passkey; "Joined a team by an invitation" on the
+  account's page); the account's pass. Nothing of its other teams, its sign-ins or its other
+  passkeys is touched. A refusal commits what came before it and nothing more (above). A
+  membership that is ended counts: its account and person
+  are not made members of the team again by an invitation while it is there.
+- **Then the page goes on as after enrolling**: `team` and `code` with the pass, back to the web
+  app's `/signed-in`, signed in to the new team (ruling 101). Where they fail, the page says the
+  person is a member and to sign in from the app. **A tab of `/app` signed in to another team**
+  (#564): `/signed-in` replaces the cookie and the mark, and that tab, which keeps the mark it
+  loaded with, reloads into the new session before its next request, when it is shown again, or
+  when the other tab writes the mark; it is then in the new team. The old sign-in is not ended,
+  as above.
+- **A member removed and invited back** joins as a new membership (the same person where the
+  invitation names them): the sign-ins the removal ended stay ended, and only a new sign-in
+  enters.
+- **Registrations to one new address from two teams**: the account is made by an insert that
+  does nothing where the address was taken meanwhile; the second, finding that after closing its
+  invitation, is rolled back whole (its ceremony unused, as where the database refuses), and its
+  invitation stays pending, and that invitation, opened again, asks for the passkey the
+  first saved.
+- **Tested with real concurrency, both orders each** (`AcceptExistingLockTests`): against the
+  account's recovery and the confirmation of a change of its address (the account's hold decides);
+  against a revocation of the invitation (the team's lock, and the invitation's update); against
+  the removal of the member who made the invitation (ruling 104: the team's lock); two acceptances
+  into one team, of one account for two people or of two accounts for one person (the team's lock:
+  the second is refused, not failed on a unique key); and two registrations to one new address.
+  A registration takes no team's lock: one and an acceptance with an account that name one person
+  at once meet on the membership's unique key, and the second is rolled back whole and answered
+  503; its invitation stays pending, and is refused when tried again.
+  Against the deletion of the account: with that step (slice 6, S12).
+
 - **Every route of the API is a write and is checked before its body is read**: exactly one
   `Origin`, equal to the sign-in host's origin from the service's compiled table, and the header
   `X-Inferno: 1`, which a page of another origin cannot send without the browser asking first;
@@ -443,8 +513,9 @@ to the web app, in three steps:
   `run.app` address is refused like any other origin. No route reads a cookie or sets one.
 - **A refusal says nothing of why** (`400 {"error":"refused"}`): a link that names no
   invitation, one accepted or expired, one whose person was removed or whose team is not
-  active, an address that already has an account, a ceremony used, expired or another
-  invitation's, an answer the passkey library refuses. Why goes to the service's log, without
+  active, a registration to an address that has an account by then, a ceremony used, expired or
+  another invitation's, an answer the passkey library refuses, a passkey of an account that is
+  not the invitation's address's, an account or person a member of the team already. Why goes to the service's log, without
   the address or the token. A database that cannot be reached is a 503.
 - **An answer uses its ceremony whatever comes of it**: the ceremony is marked used by the one
   update that finds it unused, before anything is verified, and a refusal after that is
@@ -621,9 +692,7 @@ address can be asked for.
 - **Limits** (`cloud/SignIn/AddressChange.cs`): 30 minutes a link; 3 asks an account in 24
   hours; 5 an environment in a UTC day. With recovery's, both environments at every count send
   2 × (40 + 5 links + 5 notices) = 100 a day, the plan's whole day.
-- **Stated costs**: an invitation made by `make-team` while a confirmation to that same address
-  is in flight cannot be accepted until it expires (the command's check cannot see an
-  uncommitted change); where the database is unreachable as the pass is checked the ask answers
+- **Stated costs**: where the database is unreachable as the pass is checked the ask answers
   503 at once and not at the floor, which says nothing of the address; while a confirmation
   sends its notice, the account's own sign-ins wait for it.
 - The two mails are plain text with no name: to the new address what it is, the link, 30

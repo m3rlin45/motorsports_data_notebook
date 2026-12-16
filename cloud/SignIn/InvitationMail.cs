@@ -37,7 +37,7 @@ public static class InvitationMail
 
             You are invited to be the owner of the team "{team}" on Inferno Racing.
 
-            To accept, open this link and save a passkey:
+            To accept, open this link:
 
             {link.At(from.WebOrigin)}
 

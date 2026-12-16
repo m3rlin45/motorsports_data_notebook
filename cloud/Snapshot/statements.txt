@@ -59,6 +59,17 @@ SignInSql.AccountExists
   text
     | select exists (select from account.user_account where id = @Id) as is_taken
 
+SignInSql.AccountHasAddress
+  file Data/SignInSql.cs
+  arguments AccountAddress
+    @Email text
+    @Id uuid
+    @team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from account.user_account where id = @Id and email = @Email) as is_taken
+
 SignInSql.AccountOfAddress
   file Data/SignInSql.cs
   arguments Address
@@ -231,6 +242,19 @@ SignInSql.BeginAssertion
     | insert into account.webauthn_ceremony (id, kind, state, expires_at)
     | values (@Id, 'authentication', @State, @ExpiresAt)
 
+SignInSql.BeginInvitationSignIn
+  file Data/SignInSql.cs
+  arguments NewInvitationCeremony
+    @ExpiresAt timestamptz
+    @Id uuid
+    @Invitation uuid
+    @State text
+    @Team uuid
+  row None
+  text
+    | insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, expires_at)
+    | values (@Id, 'invitation sign-in', @State, @team, @Invitation, @ExpiresAt)
+
 SignInSql.BeginRecovery
   file Data/SignInSql.cs
   arguments NewRecoveryCeremony
@@ -246,7 +270,7 @@ SignInSql.BeginRecovery
 
 SignInSql.BeginRegistration
   file Data/SignInSql.cs
-  arguments NewRegistration
+  arguments NewInvitationCeremony
     @ExpiresAt timestamptz
     @Id uuid
     @Invitation uuid
@@ -448,17 +472,17 @@ SignInSql.InvitationToAccept
     id uuid
     email text
     role text
+    person_id uuid
     person_name text
     team_name text
   text
-    | select i.id, i.email, i.role, p.name as person_name, o.name as team_name
+    | select i.id, i.email, i.role, i.person_id, p.name as person_name, o.name as team_name
     | from team.invitation i
     | join team.person p on p.team_id = @team and p.id = i.person_id and p.removed_at is null
     | join operator.team o on o.id = @team and o.status = 'active'
     | where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
     |     and i.revoked_at is null and i.email is not null
     |     and not i.scoped and i.guardian_consent_at is null
-    |     and not exists (select from account.user_account u where u.email = i.email)
 
 SignInSql.InvitationToRevoke
   file Data/SignInSql.cs
@@ -508,9 +532,10 @@ SignInSql.MakeAccount
     @Email text
     @Id uuid
     @team uuid
-  row None
+  row AccountRow
+    id uuid
   text
-    | insert into account.user_account (id, email, email_verified_at) values (@Id, @Email, now())
+    | insert into account.user_account (id, email, email_verified_at) values (@Id, @Email, now()) on conflict (email) do nothing returning id
 
 SignInSql.MakeAddressChange
   file Data/SignInSql.cs
@@ -690,6 +715,17 @@ SignInSql.MembersOfTeam
     | where m.team_id = @team and (m.ends_at is null or m.ends_at > now())
     | order by m.created_at, m.id
 
+SignInSql.MembershipOfAccountOrPerson
+  file Data/SignInSql.cs
+  arguments Joining
+    @Person uuid
+    @Team uuid
+    @User uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from team.membership where team_id = @team and (user_id = @User or person_id = @Person)) as is_taken
+
 SignInSql.MovePasskeyCount
   file Data/SignInSql.cs
   arguments PasskeyUse
@@ -800,6 +836,17 @@ SignInSql.RecordEnrolment
   row None
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'enrolled', @Detail)
+
+SignInSql.RecordJoin
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'joined', @Detail)
 
 SignInSql.RecordPasskeyUse
   file Data/SignInSql.cs
@@ -1040,6 +1087,22 @@ SignInSql.SpendCode
     | where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
     | returning user_id, team_id, pkce_challenge
 
+SignInSql.SpendInvitationCeremony
+  file Data/SignInSql.cs
+  arguments CeremonyId
+    @Ceremony uuid
+    @team uuid
+  row SpentInvitationCeremony
+    kind text
+    state text
+    team_id uuid
+    invitation_id uuid
+  text
+    | update account.webauthn_ceremony set used_at = now()
+    | where id = @Ceremony and kind in ('registration', 'invitation sign-in') and invitation_id is not null
+    |     and used_at is null and expires_at > now()
+    | returning kind, state, team_id, invitation_id
+
 SignInSql.SpendRecoveryCeremony
   file Data/SignInSql.cs
   arguments CeremonyId
@@ -1053,21 +1116,6 @@ SignInSql.SpendRecoveryCeremony
     | where id = @Ceremony and kind = 'recovery' and recovery_id is not null
     |     and used_at is null and expires_at > now()
     | returning state, recovery_id
-
-SignInSql.SpendRegistration
-  file Data/SignInSql.cs
-  arguments CeremonyId
-    @Ceremony uuid
-    @team uuid
-  row SpentRegistration
-    state text
-    team_id uuid
-    invitation_id uuid
-  text
-    | update account.webauthn_ceremony set used_at = now()
-    | where id = @Ceremony and kind = 'registration' and invitation_id is not null
-    |     and used_at is null and expires_at > now()
-    | returning state, team_id, invitation_id
 
 SignInSql.TargetMembership
   file Data/SignInSql.cs

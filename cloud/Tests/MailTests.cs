@@ -43,7 +43,7 @@ public sealed class MailTests
                 + "\n"
                 + "You are invited to be the owner of the team \"Alpha Racing\" on Inferno Racing.\n"
                 + "\n"
-                + "To accept, open this link and save a passkey:\n"
+                + "To accept, open this link:\n"
                 + "\n"
                 + $"{link}\n"
                 + "\n"

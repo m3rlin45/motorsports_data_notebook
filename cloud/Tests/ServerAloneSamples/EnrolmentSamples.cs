@@ -11,6 +11,7 @@ internal sealed class EnrolmentSamples : SampleFile
     {
         var a = world.A;
         var later = new DateTimeOffset(world.Later);
+        var made = Guid.CreateVersion7();
         return
         [
             // B's twin of the invitation has A's id and A's token hash, and B's address, role,
@@ -18,17 +19,21 @@ internal sealed class EnrolmentSamples : SampleFile
             Reads(
                 SignInSql.InvitationToAccept,
                 new InvitationAt(a.Team, world.InvitationHash),
-                new AcceptableInvitation(world.Invitation, a.InvitedAddress, "driver", "Invited to alpha", "alpha")
+                new AcceptableInvitation(world.Invitation, a.InvitedAddress, "driver", world.InvitedPerson, "Invited to alpha", "alpha")
             ),
-            Writes(SignInSql.BeginRegistration, new NewRegistration(a.Team, Guid.CreateVersion7(), "{}", world.Invitation, later), 1),
-            Reads(SignInSql.SpendRegistration, new CeremonyId(a.Registration), new SpentRegistration("registration of alpha", a.Team, world.Invitation)),
+            Writes(SignInSql.BeginRegistration, new NewInvitationCeremony(a.Team, Guid.CreateVersion7(), "{}", world.Invitation, later), 1),
+            Reads(
+                SignInSql.SpendInvitationCeremony,
+                new CeremonyId(a.Registration),
+                new SpentInvitationCeremony(SignInSql.RegistrationKind, "registration of alpha", a.Team, world.Invitation)
+            ),
             // B's twin is as pending, so a statement that lost its team closes both.
             Reads(
                 SignInSql.CloseInvitation,
                 new InvitationOf(a.Team, world.Invitation),
                 new ClosedInvitation(a.InvitedAddress, "driver", world.InvitedPerson)
             ),
-            Writes(SignInSql.MakeAccount, new NewAccount(Guid.CreateVersion7(), "new@charlie.example"), 1),
+            Reads(SignInSql.MakeAccount, new NewAccount(made, "new@charlie.example"), new AccountRow(made)),
             // The first account has no passkey.
             Writes(
                 SignInSql.AddFirstPasskey,

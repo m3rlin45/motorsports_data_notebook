@@ -65,6 +65,7 @@ public sealed class RevokeInvitationLockTests(TestCluster cluster)
                     account = registrant.Account;
                     return Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D")));
                 },
+                World.NoSignIn,
                 Cancel
             )
         );
@@ -82,6 +83,7 @@ public sealed class RevokeInvitationLockTests(TestCluster cluster)
                 Task.FromResult<VerifiedPasskey?>(
                     new VerifiedPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16), RandomNumberGenerator.GetBytes(77), 0, true, ["internal"])
                 ),
+            World.NoAssertion,
             new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
             Cancel
         );

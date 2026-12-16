@@ -10,9 +10,10 @@ internal static class SignInAcrossTeamsSql
 {
     /// <summary>
     /// Whether any team has a pending invitation to the address that has not expired nor been
-    /// revoked. It crosses teams because an address is invited by one team at a time until an
-    /// account can belong to several (#434, slice 6): make-team asks it of every team before
-    /// inviting a new team's owner.
+    /// revoked. It crosses teams because no account may take such an address by a change of
+    /// address, whichever team invited it: an invitation is accepted by the account that has its
+    /// address (#433, ruling 97), so an account that took it would join that team, invited by
+    /// nobody.
     /// </summary>
     internal static readonly Statement<Address, Taken> PendingInvitationOfAddress = Statement<Address, Taken>.Of(
         """

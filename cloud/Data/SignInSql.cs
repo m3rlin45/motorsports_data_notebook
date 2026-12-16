@@ -55,10 +55,12 @@ internal static class SignInSql
     // --- Enrolling by invitation (#434 B2, B7) ---------------------------------------------------
 
     /// <summary>
-    /// The invitation a link names, if it can be accepted now, with what its page shows: pending
-    /// and unexpired, not revoked, with its address, naming a person the team has not removed (an
-    /// invitation that names none is not accepted), of a team that is active, its address no
-    /// account's. One that is scoped or carries a guardian's consent is not accepted either, as
+    /// The invitation a link names, if it can be accepted now, with what its page shows and the
+    /// person it names: pending and unexpired, not revoked, with its address, naming a person the
+    /// team has not removed (an invitation that names none is not accepted), of a team that is
+    /// active. Whether an account has its address is asked apart (<see cref="AccountOfAddress"/>):
+    /// it decides how the invitation is accepted, by a new account or by that account's passkey.
+    /// One that is scoped or carries a guardian's consent is not accepted either, as
     /// <see cref="CloseInvitation"/> refuses it: this release cannot honour either (#434, slice 6
     /// lifts it when it does).
     /// </summary>
@@ -67,41 +69,59 @@ internal static class SignInSql
         AcceptableInvitation
     >.Of(
         """
-        select i.id, i.email, i.role, p.name as person_name, o.name as team_name
+        select i.id, i.email, i.role, i.person_id, p.name as person_name, o.name as team_name
         from team.invitation i
         join team.person p on p.team_id = @team and p.id = i.person_id and p.removed_at is null
         join operator.team o on o.id = @team and o.status = 'active'
         where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
             and i.revoked_at is null and i.email is not null
             and not i.scoped and i.guardian_consent_at is null
-            and not exists (select from account.user_account u where u.email = i.email)
         """
     );
 
-    /// <summary>A registration ceremony bound to an invitation, holding the passkey library's state.</summary>
-    internal static readonly Statement<NewRegistration, None> BeginRegistration = Statement<NewRegistration, None>.Of(
-        """
+    /// <summary>A registration ceremony bound to an invitation, holding the passkey library's state: a new account's passkey.</summary>
+    internal static readonly Statement<NewInvitationCeremony, None> BeginRegistration = Statement<NewInvitationCeremony, None>.Of(
+        $"""
         insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, expires_at)
-        values (@Id, 'registration', @State, @team, @Invitation, @ExpiresAt)
+        values (@Id, '{RegistrationKind}', @State, @team, @Invitation, @ExpiresAt)
         """
     );
 
     /// <summary>
-    /// A registration ceremony bound to an invitation, used: the one update that finds it unused
-    /// and unexpired, so that of two answers one has it. It answers the library's state and the
-    /// invitation, which the caller then compares with the one the link names.
+    /// An assertion ceremony bound to an invitation, holding the passkey library's state: the
+    /// passkey of the account that has the invitation's address (#433, ruling 97). Its state names
+    /// no account, as a sign-in's does; and a sign-in's finish never uses it
+    /// (<see cref="SpendAssertion"/> takes only a ceremony bound to no invitation).
     /// </summary>
-    internal static readonly Statement<CeremonyId, SpentRegistration> SpendRegistration = Statement<
-        CeremonyId,
-        SpentRegistration
-    >.Of(
-        """
-        update account.webauthn_ceremony set used_at = now()
-        where id = @Ceremony and kind = 'registration' and invitation_id is not null
-            and used_at is null and expires_at > now()
-        returning state, team_id, invitation_id
+    internal static readonly Statement<NewInvitationCeremony, None> BeginInvitationSignIn = Statement<NewInvitationCeremony, None>.Of(
+        $"""
+        insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, expires_at)
+        values (@Id, '{InvitationSignInKind}', @State, @team, @Invitation, @ExpiresAt)
         """
     );
+
+    /// <summary>
+    /// A ceremony bound to an invitation, of either kind, used: the one update that finds it unused
+    /// and unexpired, so that of two answers one has it. It answers its kind, the library's state
+    /// and the invitation, which the caller then compares with the one the link names.
+    /// </summary>
+    internal static readonly Statement<CeremonyId, SpentInvitationCeremony> SpendInvitationCeremony = Statement<
+        CeremonyId,
+        SpentInvitationCeremony
+    >.Of(
+        $"""
+        update account.webauthn_ceremony set used_at = now()
+        where id = @Ceremony and kind in ('{RegistrationKind}', '{InvitationSignInKind}') and invitation_id is not null
+            and used_at is null and expires_at > now()
+        returning kind, state, team_id, invitation_id
+        """
+    );
+
+    /// <summary>The kind of an invitation's ceremony that saves a new account's passkey.</summary>
+    internal const string RegistrationKind = "registration";
+
+    /// <summary>The kind of an invitation's ceremony answered by the passkey of the account that has its address.</summary>
+    internal const string InvitationSignInKind = "invitation sign-in";
 
     /// <summary>
     /// The invitation accepted and its address cleared: the one update that finds it still
@@ -124,9 +144,33 @@ internal static class SignInSql
         """
     );
 
-    /// <summary>An account, its address verified by the invitation it was mailed (#434 B2).</summary>
-    internal static readonly Statement<NewAccount, None> MakeAccount = Statement<NewAccount, None>.Of(
-        "insert into account.user_account (id, email, email_verified_at) values (@Id, @Email, now())"
+    /// <summary>
+    /// An account, its address verified by the invitation it was mailed (#434 B2); no row where an
+    /// account has the address already, made meanwhile by another invitation to it: the unique key
+    /// decides, once that other's transaction has ended, and the caller refuses.
+    /// </summary>
+    internal static readonly Statement<NewAccount, AccountRow> MakeAccount = Statement<NewAccount, AccountRow>.Of(
+        "insert into account.user_account (id, email, email_verified_at) values (@Id, @Email, now()) on conflict (email) do nothing returning id"
+    );
+
+    // --- Accepting an invitation with an account that exists (#434 slice 6; #433, ruling 97) ----
+
+    /// <summary>Whether the account has the address: the invitation's, read once the account is held.</summary>
+    internal static readonly Statement<AccountAddress, Taken> AccountHasAddress = Statement<AccountAddress, Taken>.Of(
+        "select exists (select from account.user_account where id = @Id and email = @Email) as is_taken"
+    );
+
+    /// <summary>
+    /// Whether the team has a membership of the account or of the person, live or ended: either
+    /// keeps an invitation from making one, as the table's keys would.
+    /// </summary>
+    internal static readonly Statement<Joining, Taken> MembershipOfAccountOrPerson = Statement<Joining, Taken>.Of(
+        "select exists (select from team.membership where team_id = @team and (user_id = @User or person_id = @Person)) as is_taken"
+    );
+
+    /// <summary>The account's security event for a team it joined by an invitation.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordJoin = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'joined', @Detail)"
     );
 
     /// <summary>
@@ -885,16 +929,16 @@ internal sealed record OperatorAudit(Guid Team, Guid Id, string Action, Guid Tar
 internal sealed record InvitationAt(Guid Team, byte[] TokenHash);
 
 /// <summary>An invitation that can be accepted, with what its page shows.</summary>
-internal sealed record AcceptableInvitation(Guid Id, string Email, string Role, string PersonName, string TeamName);
+internal sealed record AcceptableInvitation(Guid Id, string Email, string Role, Guid PersonId, string PersonName, string TeamName);
 
-/// <summary>A registration ceremony to begin, bound to an invitation of the team.</summary>
-internal sealed record NewRegistration(Guid Team, Guid Id, string State, Guid Invitation, DateTimeOffset ExpiresAt);
+/// <summary>A ceremony to begin, of either kind, bound to an invitation of the team.</summary>
+internal sealed record NewInvitationCeremony(Guid Team, Guid Id, string State, Guid Invitation, DateTimeOffset ExpiresAt);
 
 /// <summary>A ceremony, by its id.</summary>
 internal sealed record CeremonyId(Guid Ceremony);
 
-/// <summary>A registration ceremony as it was when it was used.</summary>
-internal sealed record SpentRegistration(string State, Guid TeamId, Guid InvitationId);
+/// <summary>A ceremony bound to an invitation, of either kind, as it was when it was used.</summary>
+internal sealed record SpentInvitationCeremony(string Kind, string State, Guid TeamId, Guid InvitationId);
 
 /// <summary>An invitation of a team, by its id.</summary>
 internal sealed record InvitationOf(Guid Team, Guid Invitation);
@@ -904,6 +948,12 @@ internal sealed record ClosedInvitation(string Email, string Role, Guid PersonId
 
 /// <summary>An account to make.</summary>
 internal sealed record NewAccount(Guid Id, string Email);
+
+/// <summary>An account, and the address it is to have.</summary>
+internal sealed record AccountAddress(Guid Id, string Email);
+
+/// <summary>An account joining a team, as the person an invitation names.</summary>
+internal sealed record Joining(Guid Team, Guid User, Guid Person);
 
 /// <summary>An account's first passkey.</summary>
 internal sealed record FirstPasskey(
