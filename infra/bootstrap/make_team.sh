@@ -8,8 +8,9 @@
 # make-team writes, in one transaction as the sign-in service's database login, the team's row in
 # the registry, its anchor row, the owner's person, the owner's invitation (to ADDRESS, for 7
 # days) and the team's audit row for it, and mails the invitation to ADDRESS before it commits
-# (cloud/SignIn/MakeTeamCommand.cs; #434, slice 5). It refuses an ADDRESS that has an account or a
-# pending invitation, and then makes nothing; a send that fails makes nothing either. The link
+# (cloud/SignIn/MakeTeamCommand.cs; #434, slices 5 and 6). An ADDRESS that has an account, or that
+# another team has invited, is invited all the same (#433, ruling 97: that account accepts with its
+# own passkey); a send that fails makes nothing. The link
 # that lets its holder enrol as the team's owner is in the message alone: the job's log and this
 # script's output never hold it. A team made ends the log with the line that says the invitation
 # was mailed, with the mail service's id of the message.

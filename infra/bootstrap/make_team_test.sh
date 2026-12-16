@@ -129,9 +129,9 @@ command_of="$(cd "$ROOT" && ENVIRONMENT=staging COMMIT=test bash -c '. cloud/dep
 expect "the job's command is lib.sh's command_of make-team" \
   called "--args=^${SEPARATOR}^${command_of//,/$SEPARATOR}${SEPARATOR}Alpha Racing, Inc."
 
-printf '%s\n' "make-team: refused: an account has the owner's address, and an account joins a second team only from #434's slice 6. Nothing is made." > "$work/log"
+printf '%s\n' "make-team: refused: this environment keeps no mail key (MAIL_KEY_SECRET), so the owner's invitation cannot be mailed. Nothing is made." > "$work/log"
 OUTCOME=failed expect "a refusal of the job's: fails" not run staging "Alpha" "Ada Owner" "$ADDRESS"
-expect "a refusal: prints the job's refusal" said "make-team: refused: an account has the owner's address"
+expect "a refusal: prints the job's refusal" said "make-team: refused: this environment keeps no mail key"
 expect "a refusal: says the execution did not succeed" \
   said "make-team: execution make-team-x7k2p did not succeed (succeeded, failed, cancelled: 0 1 0)"
 expect "a refusal: never prints the address" never_said "$ADDRESS"

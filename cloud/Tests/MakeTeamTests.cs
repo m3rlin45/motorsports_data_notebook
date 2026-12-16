@@ -332,48 +332,30 @@ public sealed class MakeTeamTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// The address must be free (#434, slice 4): an account has it, or a team has a pending
-    /// invitation to it that has not expired, and nothing is made. An accepted invitation, which
-    /// keeps no address, and an expired one do not hold it.
+    /// An address an account has, or another team has a pending invitation to, is invited all the
+    /// same (#434 slice 6): the account joins the new team by accepting with its passkey (#433,
+    /// ruling 97), and of two invitations to an address that has no account the first accepted
+    /// makes it.
     /// </summary>
     [Fact]
-    public async Task AnAddressThatAnAccountOrAPendingInvitationHoldsIsRefused()
+    public async Task AnAddressThatAnAccountOrAnotherInvitationHoldsIsInvitedAllTheSame()
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
-        var before = await Rows();
 
-        var account = await Run(Deployment.Staging, "Bravo", "Bo Owner", "Owner@Alpha.Example");
-        Assert.Equal(1, account.Code);
-        Assert.StartsWith("make-team: refused: an account has the owner's address", account.Said);
-        Assert.DoesNotContain("owner@alpha.example", account.Said, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(before, await Rows());
-
-        Assert.Equal(0, (await Run(Deployment.Staging, "Bravo", "Bo Owner", Address)).Code);
-        var made = await Rows();
-        var invited = await Run(Deployment.Staging, "Charlie", "Cy Owner", "ADA@example.com");
-        Assert.Equal(1, invited.Code);
-        Assert.StartsWith("make-team: refused: a team has a pending invitation to the owner's address", invited.Said);
-        Assert.DoesNotContain(Address, invited.Said, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(made, await Rows());
-
-        // Expired, the invitation holds the address no more.
-        await using (var hand = cluster.AsSuperuser())
-        {
-            await hand.RunAsync("update team.invitation set expires_at = now() - interval '1 second' where email = @email", Cancel, ("email", Address));
-        }
-
+        Assert.Equal(0, (await Run(Deployment.Staging, "Bravo", "Bo Owner", "Owner@Alpha.Example")).Code);
         Assert.Equal(0, (await Run(Deployment.Staging, "Charlie", "Cy Owner", Address)).Code);
+        Assert.Equal(0, (await Run(Deployment.Staging, "Delta", "Di Owner", "ADA@example.com")).Code);
+
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
-            "1 pending, 1 expired, 1 accepted",
+            "owner@alpha.example 1 pending, ada@example.com 2 pending",
             await look.ScalarAsync<string>(
                 """
-                select format('%s pending, %s expired, %s accepted',
-                    count(*) filter (where accepted_at is null and expires_at > now() and email = @email),
-                    count(*) filter (where accepted_at is null and expires_at <= now() and email = @email),
-                    count(*) filter (where accepted_at is not null and email is null and team_id = @alpha))
-                from team.invitation
+                select format('owner@alpha.example %s pending, %s %s pending',
+                    count(*) filter (where accepted_at is null and email = 'owner@alpha.example'),
+                    @email, count(*) filter (where accepted_at is null and email = @email))
+                from team.invitation where team_id <> @alpha
                 """,
                 Cancel,
                 ("email", Address),
@@ -387,8 +369,6 @@ public sealed class MakeTeamTests(TestCluster cluster)
     /// away, by hand, the right one statement needs.
     /// </summary>
     [Theory]
-    [InlineData("revoke select on team.invitation from signin_role")]
-    [InlineData("revoke select on account.user_account from signin_role")]
     [InlineData("revoke insert on operator.team from signin_role")]
     [InlineData("revoke insert on team.team from signin_role")]
     [InlineData("revoke insert on team.person from signin_role")]
@@ -474,19 +454,18 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.Contains($"\"{team}\"", read.Text);
     }
 
-    /// <summary>An address that is not free is refused before anything is mailed.</summary>
+    /// <summary>An address that has an account is mailed its invitation as any other (#434 slice 6).</summary>
     [Fact]
-    public async Task AnAddressThatIsNotFreeIsNeverMailed()
+    public async Task AnAddressThatHasAnAccountIsMailed()
     {
         await World.DeployAsync(cluster, Cancel);
         await World.MakeTeamAsync(cluster, "alpha", Cancel);
         var mail = new RecordingMail();
 
-        var (code, said) = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", "owner@alpha.example"], Cancel);
+        var (code, _) = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", "owner@alpha.example"], Cancel);
 
-        Assert.Equal(1, code);
-        Assert.StartsWith("make-team: refused: an account has the owner's address", said);
-        Assert.Empty(mail.Sent);
+        Assert.Equal(0, code);
+        Assert.Equal("owner@alpha.example", (await DecodedMail.PostedAsync(Assert.Single(mail.Sent))).To);
     }
 
     /// <summary>A send that fails (here at reading the key) rolls everything back, and says the mail failed, with nothing of the mail in it.</summary>

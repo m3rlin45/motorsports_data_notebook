@@ -161,16 +161,6 @@ public static class MakeTeamCommand
                 );
                 output.WriteLine(id is null ? $"{Mailed}." : $"{Mailed}; the mail service's id of the message: {id}.");
                 return 0;
-            case TeamMaking.AddressHasAnAccount:
-                output.WriteLine(
-                    $"{Name}: refused: an account has the owner's address, and an account joins a second team only from #434's slice 6. Nothing is made."
-                );
-                return 1;
-            case TeamMaking.AddressIsInvited:
-                output.WriteLine(
-                    $"{Name}: refused: a team has a pending invitation to the owner's address that has not expired. Nothing is made."
-                );
-                return 1;
             default:
                 throw new InvalidOperationException($"{Name}: no answer for {result}.");
         }

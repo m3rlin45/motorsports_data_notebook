@@ -174,7 +174,8 @@ public static class SignInApi
         var api = app.MapPagesGroup();
         var server = app.MapServerGroup();
 
-        // The invitation's page, opened from its link: a registration ceremony bound to it.
+        // The invitation's page, opened from its link: a ceremony bound to it, a registration or,
+        // where an account has its address, an assertion for that account's passkey.
         api.MapPost(
             OpenRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -195,6 +196,7 @@ public static class SignInApi
                         new InvitationKey(link.Team, link.Hash),
                         clock.GetUtcNow() + Passkeys.CeremonyLifetime,
                         (registrant, lookups) => passkeys.BeginRegistrationAsync(registrant, lookups, http, cancel),
+                        lookups => passkeys.BeginSignInAsync(lookups, http, cancel),
                         cancel
                     );
                     if (opening is not InvitationOpening.Opened opened)
@@ -210,7 +212,8 @@ public static class SignInApi
                             opened.Invited.TeamName,
                             opened.Invited.Role,
                             opened.Invited.Address,
-                            opened.Invited.PersonName
+                            opened.Invited.PersonName,
+                            opened.HasAccount
                         ),
                         SignInJson.Strict.OpenAnswer
                     );
@@ -222,7 +225,8 @@ public static class SignInApi
             }
         );
 
-        // The browser's answer: the account, its passkey, its membership and its pass, or nothing.
+        // The browser's answer: the membership, the account with its passkey where it is new, and
+        // the account's pass, or nothing.
         // The pass is the account's, as finish gives one: the page goes on with it to the team and
         // the web app's code by the sign-in's own routes (#433 rulings 88, 101).
         api.MapPost(
@@ -250,6 +254,7 @@ public static class SignInApi
                         new InvitationKey(link.Team, link.Hash),
                         request.Ceremony,
                         (state, lookups) => passkeys.VerifyRegistrationAsync(state, credential, lookups, http, cancel),
+                        (state, lookups) => passkeys.VerifySignInAsync(state, credential, lookups, http, cancel),
                         new PassToMake(pass.Hash, clock.GetUtcNow() + PassLifetime),
                         cancel
                     );
@@ -1442,13 +1447,21 @@ internal sealed record OpenRequest(string Team, string Token);
 internal sealed record AcceptRequest(string Team, string Token, Guid Ceremony, JsonElement Credential);
 
 /// <summary>A ceremony for the invitation, with what the page shows.</summary>
-/// <param name="Options">The options for <c>navigator.credentials.create</c>, in WebAuthn's JSON form.</param>
-internal sealed record OpenAnswer(Guid Ceremony, JsonElement Options, string TeamName, string Role, string Address, string PersonName);
+/// <param name="Options">
+/// The options, in WebAuthn's JSON form: for <c>navigator.credentials.create</c>, or where
+/// <paramref name="HasAccount"/> for <c>navigator.credentials.get</c>, naming no account and listing
+/// no passkey.
+/// </param>
+/// <param name="HasAccount">
+/// Whether an account has the invitation's address, which accepts it with its passkey (#433,
+/// ruling 97): all the page learns of that account.
+/// </param>
+internal sealed record OpenAnswer(Guid Ceremony, JsonElement Options, string TeamName, string Role, string Address, string PersonName, bool HasAccount);
 
 /// <summary>
 /// The invitation accepted: the account's pass, which ends as finish's does, and the team it is now a
 /// member of, which the page picks with that pass. An invitation accepted by an account that exists
-/// answers the same (slice 6).
+/// answers the same.
 /// </summary>
 internal sealed record AcceptAnswer(string Pass, Guid Team);
 

@@ -75,35 +75,20 @@ public sealed partial class SignInDatabase(MainDatabase database)
     /// </para>
     /// </summary>
     /// <remarks>
-    /// The address must be free: no team has a pending invitation to it that has not expired, and
-    /// no account has it (a second team for an account comes with #434's slice 6). Both are asked
-    /// inside the transaction, at the database's default isolation (read committed), before
-    /// anything is written, the invitation first: an enrolment that accepts the address's
-    /// invitation and makes its account between the two questions is then seen by one of them.
-    /// Two runs at once for one address can both find it free and both invite it: no key holds an
-    /// invitation's address unique, and only the key on an account's address refuses a second
-    /// account, when the second invitation is accepted.
+    /// The address may be an account's, or invited by other teams (#434 slice 6): an account joins
+    /// a second team by an invitation to its own address (#433, ruling 97), which it accepts with
+    /// its passkey, and of two invitations to an address that has no account the first accepted
+    /// makes the account and the second is accepted by it.
     /// </remarks>
     /// <param name="team">The team, its owner and the invitation's token's hash.</param>
-    /// <param name="beforeCommit">What is done with the team made before it is committed; not run when the address is not free.</param>
-    /// <returns>The team made, or why it was not: nothing is written then.</returns>
+    /// <param name="beforeCommit">What is done with the team made before it is committed.</param>
+    /// <returns>The team made.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached, before or at the commit.</exception>
     public Task<TeamMaking> MakeTeamAsync(NewTeam team, Func<TeamMaking.Made, Task> beforeCommit, CancellationToken cancel) =>
         database.InTransactionAsync<TeamMaking>(
             Role,
             async transaction =>
             {
-                var address = new Address(team.OwnerAddress);
-                if ((await transaction.ReadOneAsync(SignInAcrossTeamsSql.PendingInvitationOfAddress, address)).IsTaken)
-                {
-                    return new TeamMaking.AddressIsInvited();
-                }
-
-                if ((await transaction.ReadOneAsync(SignInSql.AccountOfAddress, address)).IsTaken)
-                {
-                    return new TeamMaking.AddressHasAnAccount();
-                }
-
                 var made = new TeamMaking.Made(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
                 await transaction.RunAsync(SignInSql.MakeRegistryRow, new RegistryRow(made.Team, team.Name));
                 await transaction.RunAsync(SignInSql.MakeAnchor, new Anchor(made.Team));
@@ -131,24 +116,30 @@ public sealed partial class SignInDatabase(MainDatabase database)
         );
 
     /// <summary>
-    /// Opens an invitation for enrolling (#434 B2, B7): the invitation the link names, if it can
-    /// be accepted now, and a registration ceremony bound to it. The new account's id is made
-    /// here and handed to <paramref name="begin"/>, which makes the passkey library's options and
-    /// its state; the ceremony keeps the state, single use, until <paramref name="ends"/>.
+    /// Opens an invitation (#434 B2, B7; slice 6): the invitation the link names, if it can be
+    /// accepted now, and a ceremony bound to it, of the kind its address asks. Where no account has
+    /// the address, a registration: the new account's id is made here and handed to
+    /// <paramref name="beginRegistration"/>, which makes the passkey library's options and its
+    /// state. Where an account has it, an assertion for that account's passkey (#433, ruling 97):
+    /// <paramref name="beginSignIn"/> makes options that name no account and list no passkey, as a
+    /// sign-in's do, so that the page learns of the account only that there is one. The ceremony
+    /// keeps the state, single use, until <paramref name="ends"/>.
     /// </summary>
     /// <param name="invitation">The invitation, as its link names it.</param>
     /// <param name="ends">When the ceremony can no longer be answered.</param>
-    /// <param name="begin">The passkey library, given the account to be and what it may ask of the database.</param>
+    /// <param name="beginRegistration">The passkey library, given the account to be and what it may ask of the database.</param>
+    /// <param name="beginSignIn">The passkey library, given what it may ask of the database: an assertion for nobody named.</param>
     /// <returns>
-    /// The ceremony with the library's options and what the page shows; or a refusal that says
-    /// nothing of why (unknown, accepted, expired, naming no person, an address that has an
-    /// account), and nothing is written.
+    /// The ceremony with the library's options, what the page shows and whether an account has the
+    /// address; or a refusal that says nothing of why (unknown, accepted, expired, revoked, naming
+    /// no person), and nothing is written.
     /// </returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<InvitationOpening> OpenInvitationAsync(
         InvitationKey invitation,
         DateTimeOffset ends,
-        Func<Registrant, IPasskeyLookups, Task<RegistrationCeremony>> begin,
+        Func<Registrant, IPasskeyLookups, Task<RegistrationCeremony>> beginRegistration,
+        Func<IPasskeyLookups, Task<SignInCeremony>> beginSignIn,
         CancellationToken cancel
     ) =>
         database.InTransactionAsync<InvitationOpening>(
@@ -161,48 +152,68 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return InvitationOpening.Refused.Instance;
                 }
 
-                var ceremony = await begin(
+                var id = Guid.CreateVersion7();
+                var invited = new Invited(found.TeamName, found.Role, found.Email, found.PersonName);
+                if ((await transaction.ReadOneAsync(SignInSql.AccountOfAddress, new Address(found.Email))).IsTaken)
+                {
+                    var assertion = await beginSignIn(new PasskeyLookups(transaction));
+                    await transaction.RunAsync(
+                        SignInSql.BeginInvitationSignIn,
+                        new NewInvitationCeremony(invitation.Team, id, assertion.State, found.Id, ends)
+                    );
+                    return new InvitationOpening.Opened(id, assertion.OptionsJson, invited, HasAccount: true);
+                }
+
+                var ceremony = await beginRegistration(
                     new Registrant(Guid.CreateVersion7(), found.Email, found.PersonName),
                     new PasskeyLookups(transaction)
                 );
-                var id = Guid.CreateVersion7();
                 await transaction.RunAsync(
                     SignInSql.BeginRegistration,
-                    new NewRegistration(invitation.Team, id, ceremony.State, found.Id, ends)
+                    new NewInvitationCeremony(invitation.Team, id, ceremony.State, found.Id, ends)
                 );
-                return new InvitationOpening.Opened(
-                    id,
-                    ceremony.OptionsJson,
-                    new Invited(found.TeamName, found.Role, found.Email, found.PersonName)
-                );
+                return new InvitationOpening.Opened(id, ceremony.OptionsJson, invited, HasAccount: false);
             },
             cancel
         );
 
     /// <summary>
     /// Accepts an invitation (#434 B2, B4: a step that touches an account and a team, one
-    /// transaction of the sign-in service's). In order: the ceremony is used, by the one update
-    /// that finds it unused and unexpired, before anything is verified; it must be the link's
-    /// invitation's, which must still be acceptable; <paramref name="verify"/> (the passkey
-    /// library) must accept the answer against the ceremony's state; then the account, which the
-    /// passkey names, is named as who acts, the invitation is closed and its address cleared, by
-    /// the one update that finds it pending, and the account (its address the invitation's,
-    /// verified now), its first passkey, the membership (its audit row is the trigger's, naming the
-    /// account) and the account's security event are written; last, the account's pass (no team),
-    /// as <see cref="FinishSignInAsync"/> makes one, so that the page can go on to the team and the
-    /// web app's code by the same steps as a sign-in (#433 rulings 88, 101), and the team's pass is
-    /// made only where <see cref="PickTeamAsync"/> finds the membership live.
+    /// transaction of the sign-in service's). The ceremony is used first, by the one update that
+    /// finds it unused and unexpired, before anything is verified; it must be the link's
+    /// invitation's, which must still be acceptable. Then by the ceremony's kind:
+    /// <list type="bullet">
+    /// <item>a registration (no account had the address): no account may have it now;
+    /// <paramref name="verifyRegistration"/> (the passkey library) must accept the answer against
+    /// the ceremony's state; the account, which the passkey names, is named as who acts, the
+    /// invitation is closed and its address cleared, by the one update that finds it pending, and
+    /// the account (its address the invitation's, verified now; refused whole where another
+    /// invitation to the address made an account meanwhile), its first passkey, the membership and
+    /// the account's event 'enrolled' are written;</item>
+    /// <item>an assertion (an account had the address; #433, ruling 97):
+    /// <see cref="AcceptWithAccountAsync"/>.</item>
+    /// </list>
+    /// The membership's audit row is the trigger's, naming the account. Last, the account's pass
+    /// (no team), as <see cref="FinishSignInAsync"/> makes one, so that the page can go on to the
+    /// team and the web app's code by the same steps as a sign-in (#433 rulings 88, 101), and the
+    /// team's pass is made only where <see cref="PickTeamAsync"/> finds the membership live.
     /// </summary>
     /// <remarks>
     /// A refusal commits what was written before it, which is the ceremony used and nothing else:
-    /// an answer that fails uses its ceremony too, and makes no pass. Anything the database
-    /// refuses rolls the whole back, the ceremony's use included.
+    /// an answer that fails uses its ceremony too, and makes no pass. A refusal found after
+    /// something else was written gives the transaction up (<see cref="Transaction.Abandon"/>), the
+    /// ceremony's use included. Anything the database refuses rolls the whole back as well.
     /// </remarks>
     /// <param name="invitation">The invitation, as its link names it.</param>
     /// <param name="ceremony">The ceremony the answer is to.</param>
-    /// <param name="verify">
-    /// The passkey library: given the ceremony's state and what it may ask of the database, the
-    /// passkey and the account it is for, or null when it refuses the answer.
+    /// <param name="verifyRegistration">
+    /// The passkey library, for a registration: given the ceremony's state and what it may ask of
+    /// the database, the passkey and the account it is for, or null when it refuses the answer.
+    /// </param>
+    /// <param name="verifySignIn">
+    /// The passkey library, for an assertion: given the ceremony's state and what it may ask of the
+    /// database, the passkey with its new counter and the account it is of, or null when it refuses
+    /// the answer.
     /// </param>
     /// <param name="pass">The account's pass to make: the SHA-256 of its token, and when it ends.</param>
     /// <returns>What was made, or a refusal that says nothing of why.</returns>
@@ -210,7 +221,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
     public Task<InvitationAcceptance> AcceptInvitationAsync(
         InvitationKey invitation,
         Guid ceremony,
-        Func<string, IPasskeyLookups, Task<VerifiedPasskey?>> verify,
+        Func<string, IPasskeyLookups, Task<VerifiedPasskey?>> verifyRegistration,
+        Func<string, IPasskeyLookups, Task<AssertedPasskey?>> verifySignIn,
         PassToMake pass,
         CancellationToken cancel
     ) =>
@@ -218,7 +230,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
             Role,
             async transaction =>
             {
-                if (await transaction.ReadOptionalAsync(SignInSql.SpendRegistration, new CeremonyId(ceremony)) is not { } spent)
+                if (await transaction.ReadOptionalAsync(SignInSql.SpendInvitationCeremony, new CeremonyId(ceremony)) is not { } spent)
                 {
                     return InvitationAcceptance.Refused.Instance;
                 }
@@ -233,7 +245,17 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return InvitationAcceptance.Refused.Instance;
                 }
 
-                if (await verify(spent.State, new PasskeyLookups(transaction)) is not { } passkey)
+                if (spent.Kind == SignInSql.InvitationSignInKind)
+                {
+                    return await AcceptWithAccountAsync(transaction, invitation.Team, found, spent.State, verifySignIn, pass);
+                }
+
+                if ((await transaction.ReadOneAsync(SignInSql.AccountOfAddress, new Address(found.Email))).IsTaken)
+                {
+                    return InvitationAcceptance.Refused.Instance;
+                }
+
+                if (await verifyRegistration(spent.State, new PasskeyLookups(transaction)) is not { } passkey)
                 {
                     return InvitationAcceptance.Refused.Instance;
                 }
@@ -246,7 +268,14 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return InvitationAcceptance.Refused.Instance;
                 }
 
-                await transaction.RunAsync(SignInSql.MakeAccount, new NewAccount(passkey.Account, closed.Email));
+                if (await transaction.ReadOptionalAsync(SignInSql.MakeAccount, new NewAccount(passkey.Account, closed.Email)) is null)
+                {
+                    // Another invitation to the address made its account meanwhile: that account
+                    // accepts this one by its passkey, from a fresh opening.
+                    transaction.Abandon();
+                    return InvitationAcceptance.Refused.Instance;
+                }
+
                 var credential = Guid.CreateVersion7();
                 await transaction.RunAsync(
                     SignInSql.AddFirstPasskey,
@@ -281,6 +310,100 @@ public sealed partial class SignInDatabase(MainDatabase database)
             },
             cancel
         );
+
+    /// <summary>
+    /// An invitation accepted by the passkey of the account that has its address (#434 slice 6;
+    /// #433, ruling 97), once its ceremony is used and the invitation found acceptable. In order:
+    /// <paramref name="verify"/> (the passkey library) must accept the answer against the
+    /// ceremony's state and the passkey the database holds; the account the passkey names is
+    /// shared (<see cref="SignInSql.ShareAccount"/>), before any other row of it and of the team, so
+    /// that its recovery and a confirmation of a change of its address run before or after and
+    /// never beside; its address, read under that hold, must be the invitation's; then the team's
+    /// lock (<see cref="SignInSql.HoldTeam"/>), asked once more where the owner changed while it
+    /// waited, which puts the acceptance in line with every step of the members page of the team;
+    /// an owner's invitation (make-team's) takes none, its team having no owner yet; the team must
+    /// have no membership of the account or of the invitation's person, live or ended; the
+    /// passkey's counter must rise (or stay at zero), which reads the passkey again under the
+    /// hold, since a recovery deletes passkeys; the account is named as who acts, and the
+    /// invitation closed, by the one update that finds it pending; then the membership with the
+    /// invitation's role and person, the account's events 'passkey used' and 'joined' (naming the
+    /// team), and the account's pass. Nothing of the account's other teams, its sign-ins or its
+    /// passkeys but this one's counter is touched, and nothing of an earlier membership of the
+    /// team: a member removed and invited back has a new membership, and the sign-ins the removal
+    /// ended stay ended. A refusal commits what came before it and nothing more.
+    /// </summary>
+    private static async Task<InvitationAcceptance> AcceptWithAccountAsync(
+        Transaction transaction,
+        Guid team,
+        AcceptableInvitation found,
+        string state,
+        Func<string, IPasskeyLookups, Task<AssertedPasskey?>> verify,
+        PassToMake pass
+    )
+    {
+        if (await verify(state, new PasskeyLookups(transaction)) is not { } passkey)
+        {
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        if (
+            await transaction.ReadOptionalAsync(SignInSql.ShareAccount, new AccountId(passkey.Account)) is null
+            || !(await transaction.ReadOneAsync(SignInSql.AccountHasAddress, new AccountAddress(passkey.Account, found.Email))).IsTaken
+        )
+        {
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        if (
+            found.Role != "owner"
+            && await transaction.ReadOptionalAsync(SignInSql.HoldTeam, new TeamAt(team)) is null
+            && await transaction.ReadOptionalAsync(SignInSql.HoldTeam, new TeamAt(team)) is null
+        )
+        {
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        if ((await transaction.ReadOneAsync(SignInSql.MembershipOfAccountOrPerson, new Joining(team, passkey.Account, found.PersonId))).IsTaken)
+        {
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        // A recovery that deleted the passkey since the library read it leaves no row here. Moved
+        // before the invitation is closed, so that every refusal commits what came before it (the
+        // ceremony used; past this point, the counter the verified answer carried) and nothing more.
+        var use = new PasskeyUse(passkey.Account, passkey.CredentialId, passkey.SignCount);
+        if (await transaction.ReadOptionalAsync(SignInSql.MovePasskeyCount, use) is not { } moved)
+        {
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        await transaction.ActAsAsync(Actor.User(passkey.Account));
+        if (await transaction.ReadOptionalAsync(SignInSql.CloseInvitation, new InvitationOf(team, found.Id)) is not { } closed)
+        {
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        // The row closed is the one read: nothing changes a pending invitation's address or
+        // person, so this is never met; if it were, the close is rolled back with the rest.
+        if (closed.Email != found.Email || closed.PersonId != found.PersonId)
+        {
+            transaction.Abandon();
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        var membership = Guid.CreateVersion7();
+        await transaction.RunAsync(SignInSql.MakeMembership, new NewMembership(team, membership, closed.PersonId, passkey.Account, closed.Role));
+        await transaction.RunAsync(SignInSql.RecordPasskeyUse, new SecurityEvent(Guid.CreateVersion7(), passkey.Account, $"passkey {moved.Id}"));
+        await transaction.RunAsync(
+            SignInSql.RecordJoin,
+            new SecurityEvent(Guid.CreateVersion7(), passkey.Account, $"the team {found.TeamName}, by invitation {found.Id}, passkey {moved.Id}")
+        );
+        await transaction.RunAsync(
+            SignInSql.MakePass,
+            new NewPass(Guid.CreateVersion7(), passkey.Account, null, pass.Hash, pass.ExpiresAt.UtcDateTime)
+        );
+        return new InvitationAcceptance.Accepted(passkey.Account, team, membership, moved.Id);
+    }
 
     /// <summary>
     /// Opens an assertion ceremony for signing in (#434 B2): <paramref name="begin"/> (the passkey
@@ -1060,8 +1183,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
 
     /// <summary>
     /// Whether an address cannot be given to an account: a team has a pending invitation to it
-    /// (accepting it makes an account of the address), or an account has it. Asked in that order,
-    /// as make-team asks it.
+    /// (accepting it makes an account of the address, or is done by the account that has it, #433
+    /// ruling 97: an account that took it would join that team), or an account has it.
     /// </summary>
     private static async Task<bool> AddressIsHadAsync(Transaction transaction, string address)
     {
@@ -1286,8 +1409,8 @@ public abstract record InvitationOpening
 {
     private InvitationOpening() { }
 
-    /// <summary>A ceremony is open for it.</summary>
-    public sealed record Opened(Guid Ceremony, string OptionsJson, Invited Invited) : InvitationOpening;
+    /// <summary>A ceremony is open for it: a registration, or where an account has the address (<c>HasAccount</c>) an assertion for that account's passkey.</summary>
+    public sealed record Opened(Guid Ceremony, string OptionsJson, Invited Invited, bool HasAccount) : InvitationOpening;
 
     /// <summary>It cannot be accepted, for a reason not said; nothing is written.</summary>
     public sealed record Refused : InvitationOpening
@@ -1314,7 +1437,7 @@ public abstract record InvitationAcceptance
 {
     private InvitationAcceptance() { }
 
-    /// <summary>The account is made, with its passkey and its membership.</summary>
+    /// <summary>The membership is made, and the account with its first passkey where it was new; <c>Credential</c> is the passkey made or used.</summary>
     public sealed record Accepted(Guid Account, Guid Team, Guid Membership, Guid Credential) : InvitationAcceptance;
 
     /// <summary>It is refused, for a reason not said; nothing but the ceremony's use is written.</summary>
@@ -1343,9 +1466,4 @@ public abstract record TeamMaking
     /// <summary>It is made: the team, the owner's person, the owner's invitation.</summary>
     public sealed record Made(Guid Team, Guid Person, Guid Invitation) : TeamMaking;
 
-    /// <summary>An account has the owner's address: nothing is made.</summary>
-    public sealed record AddressHasAnAccount : TeamMaking;
-
-    /// <summary>A team has a pending invitation to the owner's address: nothing is made.</summary>
-    public sealed record AddressIsInvited : TeamMaking;
 }

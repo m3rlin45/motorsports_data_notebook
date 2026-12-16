@@ -129,8 +129,9 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
     /// pending invitation that names them is revoked, keeping its address, with the team's audit
     /// row for it; and their account is
     /// told, naming the team. Their person stays, and nothing of theirs in the other team, nor
-    /// their account's own pass, nor another person's invitation, is touched. Made a member again
-    /// (as an accepted invitation makes one), the person's old sign-in stays refused.
+    /// their account's own pass, nor another person's invitation, is touched. Invited back, as the
+    /// same person and to the account's own address, and accepted with the account's passkey
+    /// (#434 slice 6), they are a member again, and the person's old sign-in stays refused.
     /// </summary>
     [Fact]
     public async Task TheOwnerRemovesAMemberWithEveryWayInTheyHadToTheTeam()
@@ -207,19 +208,61 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         );
         Assert.Equal((false, true), (await AdmittedAsync(alphaSignIn), await AdmittedAsync(bravoSignIn)));
 
-        // Made a member again, as an accepted invitation makes one (#434, slice 6's acceptance by an
-        // account that exists): the person's old sign-in to the team is still refused.
-        await World.AsSignInAsync(
-            cluster,
-            connection =>
-                connection.RunAsync(
-                    "insert into team.membership (team_id, person_id, user_id, role) values (@team, @person, @user, 'driver')",
-                    Cancel,
-                    ("team", alpha.Team),
-                    ("person", person),
-                    ("user", driver.User)
-                ),
-            Cancel
+        // Invited back, and accepted by the data layer's own methods, which the routes call (the
+        // passkey library stood in for: the answer is taken as the account's passkey, planted):
+        // a new membership, and the person's old sign-in to the team is still refused.
+        var credential = RandomNumberGenerator.GetBytes(16);
+        await HandAsync(
+            """
+            insert into account.credential (user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
+            values (@user, 1, @credential, @key, 0, true, '{internal}')
+            """,
+            ("user", driver.User),
+            ("credential", credential),
+            ("key", RandomNumberGenerator.GetBytes(77))
+        );
+        var token = InvitationLink.NewToken();
+        var back = await InvitationAsync(
+            alpha.Team,
+            person,
+            alpha.Person,
+            await Look<string>("select email from account.user_account where id = @user", ("user", driver.User))
+        );
+        await HandAsync("update team.invitation set token_hash = @hash where id = @id", ("hash", InvitationLink.HashOf(token)), ("id", back));
+        var key = new InvitationKey(alpha.Team, InvitationLink.HashOf(token));
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            var signIn = new SignInDatabase(database);
+            var opened = Assert.IsType<InvitationOpening.Opened>(
+                await signIn.OpenInvitationAsync(
+                    key,
+                    DateTimeOffset.UtcNow.AddMinutes(5),
+                    (_, _) => throw new InvalidOperationException("The address has an account: no registration is opened."),
+                    _ => Task.FromResult(new SignInCeremony("{}", "{}")),
+                    Cancel
+                )
+            );
+            Assert.True(opened.HasAccount);
+            Assert.IsType<InvitationAcceptance.Accepted>(
+                await signIn.AcceptInvitationAsync(
+                    key,
+                    opened.Ceremony,
+                    (_, _) => throw new InvalidOperationException("The ceremony is an assertion."),
+                    (_, _) => Task.FromResult<AssertedPasskey?>(new AssertedPasskey(driver.User, credential, 1)),
+                    new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
+                    Cancel
+                )
+            );
+        }
+
+        Assert.Equal(
+            "driver, person kept",
+            await Look<string>(
+                "select role || case when person_id = @person then ', person kept' end from team.membership where team_id = @team and user_id = @user",
+                ("team", alpha.Team),
+                ("user", driver.User),
+                ("person", person)
+            )
         );
         Assert.False(await AdmittedAsync(alphaSignIn));
         Assert.True(await AdmittedAsync(await World.SignInAsync(cluster, alpha.Team, driver.User, Cancel)));

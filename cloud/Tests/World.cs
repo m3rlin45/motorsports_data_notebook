@@ -52,6 +52,14 @@ internal static class World
     /// </summary>
     public static readonly Func<TeamMaking.Made, Task> Unmailed = _ => Task.CompletedTask;
 
+    /// <summary>The passkey library's assertion for an invitation, where no account has the invitation's address: never asked.</summary>
+    public static readonly Func<IPasskeyLookups, Task<SignInCeremony>> NoSignIn = _ =>
+        throw new InvalidOperationException("An account has the invitation's address, which this test does not make.");
+
+    /// <summary>The passkey library's check of an answer to an invitation's assertion, where no account has the invitation's address: never asked.</summary>
+    public static readonly Func<string, IPasskeyLookups, Task<AssertedPasskey?>> NoAssertion = (_, _) =>
+        throw new InvalidOperationException("An invitation's assertion was answered, which this test does not open.");
+
     /// <summary>The hash of a token nobody was given.</summary>
     public static byte[] MadeUp() => SHA256.HashData(Guid.NewGuid().ToByteArray());
 
@@ -95,6 +103,7 @@ internal static class World
                     key,
                     DateTimeOffset.UtcNow.AddMinutes(5),
                     (registrant, _) => Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D"))),
+                    NoSignIn,
                     cancel
                 )
             );
@@ -106,6 +115,7 @@ internal static class World
                         Task.FromResult<VerifiedPasskey?>(
                             new VerifiedPasskey(Guid.Parse(state), credential, RandomNumberGenerator.GetBytes(77), 0, true, ["internal", "hybrid"])
                         ),
+                    NoAssertion,
                     new PassToMake(MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
                     cancel
                 )
