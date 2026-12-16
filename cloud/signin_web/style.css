@@ -63,3 +63,8 @@ h2 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
 .events li { margin: 0.75rem 0 0; }
 .events time { color: #555; }
 .events .detail { display: block; color: #555; font-size: 0.85em; overflow-wrap: anywhere; }
+.team { margin: 1.5rem 0 0; text-align: left; }
+.people { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.people li { margin: 0.75rem 0 0; }
+.people time { color: #555; }
+.people .detail { display: block; color: #555; font-size: 0.85em; overflow-wrap: anywhere; }

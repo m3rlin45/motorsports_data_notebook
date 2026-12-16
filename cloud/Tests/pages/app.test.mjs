@@ -73,6 +73,9 @@ class Server {
   codes = new Map();
   made = 0;
 
+  // The role a session's read answers.
+  role = "owner";
+
   code(team, challenge) {
     const code = padded(`code${++this.made}`);
     this.codes.set(code, { team, challenge });
@@ -114,7 +117,7 @@ class Server {
       return [401];
     }
     if (path === "/api/session/read") {
-      return [200, { team: { id: "t", name: session.team }, person: { id: "p", name: "Ada Owner" }, role: "owner" }];
+      return [200, { team: { id: "t", name: session.team }, person: { id: "p", name: "Ada Owner" }, role: this.role }];
     }
     session.live = false;
     browser.cookie = null;
@@ -254,11 +257,12 @@ class Tab {
   }
 
   // The tab goes to the sign-in host, with the challenge and the state in the fragment: to its
-  // sign-in page, or to its invitation page with the invitation as well.
+  // sign-in page, or to its invitation page with the invitation as well; or to its members page,
+  // with the team.
   leave(address) {
     const url = new URL(address);
     assert.equal(url.origin, this.browser.signInHost);
-    assert.ok(["/", "/invitation"].includes(url.pathname), url.pathname);
+    assert.ok(["/", "/invitation", "/members"].includes(url.pathname), url.pathname);
     const given = new URLSearchParams(url.hash.slice(1));
     this.atSignInHost = {
       page: url.pathname,
@@ -808,4 +812,49 @@ test("the page opened without an invitation asks for the link and sends nothing"
     assert.match(page.text("problem"), /opens from the link in your invitation/, hash);
     assert.equal(tab.session.getItem("inferno.sign-in"), null, hash);
   }
+});
+
+test("\"Members\" is offered to an owner, an admin and an engineer, and goes to the sign-in host's members page with the team's id alone", async () => {
+  for (const role of ["owner", "admin", "engineer"]) {
+    const browser = new Browser();
+    browser.server.role = role;
+    const tab = browser.tab();
+    tab.go("app");
+    await settle();
+    await signIn(tab, "Alpha Racing");
+    const page = tab.page;
+    assert.equal(page.shown("members"), true, role);
+    const before = page.sent.length;
+
+    page.click("members");
+    await settle();
+
+    assert.deepEqual(page.sent.slice(before), [{ path: "/api/sign-in-host", mark: null }], role);
+    assert.equal(tab.page, null, role);
+    assert.equal(tab.atSignInHost.page, "/members", role);
+    assert.equal(tab.atSignInHost.fragment, "team=t", role);
+  }
+});
+
+test("\"Members\" is not offered to a driver or a viewer, and goes away when the page is signed out", async () => {
+  for (const role of ["driver", "viewer"]) {
+    const browser = new Browser();
+    browser.server.role = role;
+    const tab = browser.tab();
+    tab.go("app");
+    await settle();
+    await signIn(tab, "Alpha Racing");
+    assert.equal(tab.page.shown("members"), false, role);
+  }
+
+  const browser = new Browser();
+  const tab = browser.tab();
+  tab.go("app");
+  await settle();
+  await signIn(tab, "Alpha Racing");
+  assert.equal(tab.page.shown("members"), true);
+  tab.page.click("sign-out");
+  await settle();
+  assert.equal(tab.page.shown("signed-out"), true);
+  assert.equal(tab.page.shown("members"), false);
 });

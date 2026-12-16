@@ -538,6 +538,114 @@ internal static class SignInSql
         """
     );
 
+    // --- The members page (#434 B4, B9; slice 6) -----------------------------------------------
+
+    /// <summary>
+    /// The account's live membership of the team (not ended, its person not removed, the team
+    /// active) and its role: who acts on the members page, read again in the step's own
+    /// transaction, since a pass carries no role. Read without a lock.
+    /// </summary>
+    internal static readonly Statement<MemberAt, ActingMemberRow> ActingMember = Statement<MemberAt, ActingMemberRow>.Of(
+        """
+        select m.id, m.person_id, m.role
+        from team.membership m
+        join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
+        join operator.team o on o.id = @team and o.status = 'active'
+        where m.team_id = @team and m.user_id = @User and (m.ends_at is null or m.ends_at > now())
+        """
+    );
+
+    /// <summary>
+    /// The same, its membership's row shared until the transaction ends: the last lock a step of
+    /// the members page takes (<see cref="SignInDatabase.HoldMembersStepAsync"/>), so that the
+    /// role it acts by is the one it read.
+    /// </summary>
+    internal static readonly Statement<MemberAt, ActingMemberRow> HoldActingMember = Statement<MemberAt, ActingMemberRow>.Of(
+        """
+        select m.id, m.person_id, m.role
+        from team.membership m
+        join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
+        join operator.team o on o.id = @team and o.status = 'active'
+        where m.team_id = @team and m.user_id = @User and (m.ends_at is null or m.ends_at > now())
+        for share of m
+        """
+    );
+
+    /// <summary>
+    /// The team's lock: its owner's membership, held (for no key update) until the transaction
+    /// ends, which puts the members page's steps of one team in a line, and a hand-over's update of
+    /// the role in that line too (the role's unique index is a partial one, which no key can use,
+    /// so the update takes no stronger lock). A plain read of a membership (the guard's, a step of
+    /// signing in) never waits on it, and neither does a row that points at it by a key. No row where the team has no owner, and
+    /// none where the owner changed while it waited: the row it waited on is then no longer the
+    /// owner's, and the new owner's was not the owner's when the statement began, so the caller
+    /// asks once more.
+    /// </summary>
+    internal static readonly Statement<TeamAt, RowId> HoldTeam = Statement<TeamAt, RowId>.Of(
+        "select id from team.membership where team_id = @team and role = 'owner' for no key update"
+    );
+
+    /// <summary>
+    /// The team's live memberships (not ended, the person not removed), oldest first: the person's
+    /// name, the role, whether it is scoped, the account's address (none where the account is
+    /// gone), a support membership's reason, the end, the account's last activity in this team
+    /// (the latest last use of its sign-ins to the team) and the account's last recovery. Nothing
+    /// of the account's birth date or country, and nothing of a guardian's consent.
+    /// </summary>
+    internal static readonly Statement<TeamAt, MemberRow> MembersOfTeam = Statement<TeamAt, MemberRow>.Of(
+        """
+        select m.id, p.name, m.role, m.scoped, u.email, m.support_reason, m.ends_at,
+            (
+                select max(s_use.last_seen_at)
+                from account.sign_in s
+                join account.sign_in_use s_use on s_use.sign_in_id = s.id
+                where s.team_id = @team and s.user_id = m.user_id
+            ) as last_seen_at,
+            (
+                select max(e.at) from account.user_security_event e where e.user_id = m.user_id and e.kind = 'recovered'
+            ) as recovered_at
+        from team.membership m
+        join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
+        left join account.user_account u on u.id = m.user_id
+        where m.team_id = @team and (m.ends_at is null or m.ends_at > now())
+        order by m.created_at, m.id
+        """
+    );
+
+    /// <summary>
+    /// The team's pending invitations (not accepted, not revoked, unexpired, still holding their
+    /// address), oldest first: the address, the role, whether it is scoped, the name of the person
+    /// it names and of the person who invited (none where there is no such person), and when it
+    /// expires.
+    /// </summary>
+    internal static readonly Statement<TeamAt, PendingInvitationRow> PendingInvitations = Statement<TeamAt, PendingInvitationRow>.Of(
+        """
+        select i.id, i.email, i.role, i.scoped, p.name as person_name, b.name as invited_by_name, i.expires_at
+        from team.invitation i
+        left join team.person p on p.team_id = @team and p.id = i.person_id
+        left join team.person b on b.team_id = @team and b.id = i.invited_by
+        where i.team_id = @team and i.accepted_at is null and i.revoked_at is null and i.expires_at > now()
+            and i.email is not null
+        order by i.created_at, i.id
+        """
+    );
+
+    /// <summary>The same, of those one person of the team made: what an engineer is shown (#433, ruling 93).</summary>
+    internal static readonly Statement<InvitationsBy, PendingInvitationRow> PendingInvitationsBy = Statement<
+        InvitationsBy,
+        PendingInvitationRow
+    >.Of(
+        """
+        select i.id, i.email, i.role, i.scoped, p.name as person_name, b.name as invited_by_name, i.expires_at
+        from team.invitation i
+        left join team.person p on p.team_id = @team and p.id = i.person_id
+        left join team.person b on b.team_id = @team and b.id = i.invited_by
+        where i.team_id = @team and i.invited_by = @Person and i.accepted_at is null and i.revoked_at is null
+            and i.expires_at > now() and i.email is not null
+        order by i.created_at, i.id
+        """
+    );
+
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
 
     /// <summary>Whether an account has the id.</summary>
@@ -754,3 +862,43 @@ internal sealed record NewAddress(Guid Id, string Email);
 
 /// <summary>A team's audit row for a member's account given another address: the old address and the new, in its detail.</summary>
 internal sealed record AddressAudit(Guid Team, Guid Id, Guid User, Guid Membership, string Detail);
+
+/// <summary>A team, by its id.</summary>
+internal sealed record TeamAt(Guid Team);
+
+/// <summary>A membership of the account that acts, its person and its role.</summary>
+internal sealed record ActingMemberRow(Guid Id, Guid PersonId, string Role);
+
+/// <summary>A live membership as the members page shows it.</summary>
+/// <param name="Email">The account's address; null where no account has the membership's id.</param>
+/// <param name="EndsAt">When it ends (UTC); null where it does not.</param>
+/// <param name="LastSeenAt">The latest last use of the account's sign-ins to the team (UTC); null where it has none.</param>
+/// <param name="RecoveredAt">The account's last recovery (UTC); null where it was never recovered.</param>
+internal sealed record MemberRow(
+    Guid Id,
+    string Name,
+    string Role,
+    bool Scoped,
+    string? Email,
+    string? SupportReason,
+    DateTime? EndsAt,
+    DateTime? LastSeenAt,
+    DateTime? RecoveredAt
+);
+
+/// <summary>The pending invitations one person of a team made.</summary>
+internal sealed record InvitationsBy(Guid Team, Guid Person);
+
+/// <summary>A pending invitation as the members page shows it.</summary>
+/// <param name="PersonName">The name of the person it names; null where it names none.</param>
+/// <param name="InvitedByName">The name of the person who invited; null where the id names nobody, or there is none.</param>
+/// <param name="ExpiresAt">When it expires (UTC).</param>
+internal sealed record PendingInvitationRow(
+    Guid Id,
+    string Email,
+    string Role,
+    bool Scoped,
+    string? PersonName,
+    string? InvitedByName,
+    DateTime ExpiresAt
+);

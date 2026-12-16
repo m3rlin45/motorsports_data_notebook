@@ -96,6 +96,7 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.ReadAccountPath,
                 SignInApi.AcceptPath,
                 SignInApi.OpenPath,
+                SignInApi.ReadMembersPath,
                 SignInApi.AskRecoveryPath,
                 SignInApi.FinishRecoveryPath,
                 SignInApi.OpenRecoveryPath,
@@ -129,6 +130,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.ReadAccountPath,
         SignInApi.AskAddressPath,
         SignInApi.ConfirmAddressPath,
+        SignInApi.ReadMembersPath,
     ];
 
     public static readonly TheoryData<string, string?> NotTheSignInHost = new()
@@ -708,7 +710,7 @@ public sealed class SignInPagesTests
     {
         var pages = Directory.GetFiles(Pages, "*.html");
         Assert.Equal(
-            ["account.html", "address.html", "index.html", "invitation.html", "recover.html", "recovery.html"],
+            ["account.html", "address.html", "index.html", "invitation.html", "members.html", "recover.html", "recovery.html"],
             pages.Select(Path.GetFileName).Order(StringComparer.Ordinal)
         );
         var titles = pages.Select(page => Regex.Match(File.ReadAllText(page), "<title>[^<]*</title>").Value).ToList();
@@ -770,7 +772,7 @@ public sealed class SignInPagesTests
     {
         var scripts = Directory.GetFiles(Pages, "*.js");
         Assert.Equal(
-            ["account.js", "address.js", "common.js", "invitation.js", "recover.js", "recovery.js", "sign-in.js"],
+            ["account.js", "address.js", "common.js", "invitation.js", "members.js", "recover.js", "recovery.js", "sign-in.js"],
             scripts.Select(Path.GetFileName).Order(StringComparer.Ordinal)
         );
         foreach (var file in scripts)
@@ -810,6 +812,8 @@ public sealed class SignInPagesTests
     [InlineData("/account.js", "account.js", "text/javascript")]
     [InlineData("/address", "address.html", "text/html")]
     [InlineData("/address.js", "address.js", "text/javascript")]
+    [InlineData("/members", "members.html", "text/html")]
+    [InlineData("/members.js", "members.js", "text/javascript")]
     [InlineData("/common.js", "common.js", "text/javascript")]
     [InlineData("/sign-in.js", "sign-in.js", "text/javascript")]
     [InlineData("/style.css", "style.css", "text/css")]

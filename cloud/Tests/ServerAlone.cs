@@ -184,7 +184,7 @@ internal sealed record TwoTeams(
                 values (@credential, @owner, 1, @credentialId, @publicKey, 5, true, '{internal}', @when);
                 insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
                 values (@signIn, @owner, @team, 'browser', @signInHash, @later);
-                insert into account.sign_in_use (sign_in_id, last_seen_at) values (@signIn, now());
+                insert into account.sign_in_use (sign_in_id, last_seen_at) values (@signIn, @when);
                 insert into account.page_pass (id, user_id, team_id, pass_hash, created_at, expires_at) values
                     (@accountPass, @owner, null, @accountPassHash, @when, @later),
                     (@teamPass, @owner, @team, @teamPassHash, @when, @later);
