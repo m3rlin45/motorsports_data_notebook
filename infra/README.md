@@ -567,9 +567,23 @@ whatever its mark.
   only `create`'s answer carries it, and it is not the hash the database keeps (the SHA-256 of the
   32 bytes alone). The page keeps it in `localStorage`; the PKCE verifier and the state are in
   `sessionStorage` from the press of "Sign in" until `/signed-in` has read them.
-- **Signed out is one answer, `401`, with the server's own cookie cleared**: no cookie, more than
-  one, a value that is not a token, no mark, more than one, a mark that is not the cookie's
-  (compared in constant time), a token the guard admits to nothing. Nothing is revoked by a 401.
+- **A tab sends the mark it loaded with** (`web/session.js`). Every tab of the site shares the
+  cookie and the kept mark, and another tab can sign out and in as a second team at any moment.
+  `/app` sends the mark it loaded with, never the one kept at that moment, and reloads when the
+  kept mark is no longer that one, signed out included: told at once by the browser's `storage`
+  event; a tab that was asleep (frozen, or in the back-forward cache) is told nothing, so the
+  page looks again whenever it is shown and before every request, which it then does not send.
+  At a 401 it drops the kept mark only if that is still its own, and otherwise reloads.
+  `/signed-in` does not reload: it shows no session, and a reload would lose the sign-in in hand.
+- **Signed out is one answer, `401`**: no cookie, more than one, a value that is not a token, no
+  mark, more than one, a mark that is not the cookie's (compared in constant time), a token the
+  guard admits to nothing. Nothing is revoked by a 401. **The cookie is cleared where its
+  session has ended** (it answers to the mark and the guard admits its token to nothing) **and
+  where two arrived**, one at least planted by another host: while that one lives no request is
+  served and the page drops its mark, so ours would be a live token nobody can use or end.
+  Every other 401 leaves it as it is (`WebApi.HoldsNone` says why): a tab that has not yet
+  reloaded sends its old mark with a new session's cookie, and a clearing would sign the new
+  session out, since it lands on whatever cookie the browser holds when the answer arrives.
 - **A signed-in request is one read-write READ COMMITTED transaction** that takes `team_role`
   and enters the guard with the token's hash (`Data/TeamDatabase.cs`, the one way in). The
   guard's "refused" is signed out; any other failure of the guard is a 503. The team is what the

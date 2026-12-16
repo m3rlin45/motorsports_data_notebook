@@ -23,10 +23,12 @@ namespace InfernoCloud.Server;
 /// </para>
 /// <para>
 /// The session (<see cref="Session"/>): <c>create</c> sets the cookie and never reads one; a
-/// request that does not hold a session is signed out (401), and its answer clears the cookie;
-/// no other answer sets a cookie. Nothing is revoked on a 401. A signed-in request is one
-/// transaction entered by the guard with the hash of the token (<see cref="TeamDatabase"/>); the
-/// team is what the guard resolved, never a value of the request.
+/// request that does not hold a session is signed out (401), and its answer clears the cookie
+/// only where <see cref="HoldsNone"/> says; a session the guard admits to nothing is signed out
+/// with the cookie cleared, and a sign-out's answer clears it; no other answer sets a cookie.
+/// Nothing is revoked on a 401. A signed-in request is one transaction entered by the guard with
+/// the hash of the token (<see cref="TeamDatabase"/>); the team is what the guard resolved, never
+/// a value of the request.
 /// </para>
 /// <para>
 /// A reason goes to the service's log without a token, a code, a verifier, a mark or a cookie.
@@ -144,7 +146,7 @@ public static class WebApi
                 var session = Session.Read(http.Request);
                 if (session is Session.Held.None none)
                 {
-                    return SignedOut(http, logger, "read", none.Why);
+                    return HoldsNone(http, logger, "read", none);
                 }
 
                 var held = (Session.Held.Token)session;
@@ -152,9 +154,12 @@ public static class WebApi
                 try
                 {
                     var entry = await teams.InRequestAsync(SHA256.HashData(held.Bytes), ReadSessionAsync, cancel);
+                    // The cookie answered to the mark, so it is the session of the page that sent
+                    // it, and the guard admits it to nothing (revoked, expired, the membership
+                    // ended, the person gone): that session has ended, and its cookie is cleared.
                     return entry is Entry<SessionAnswer?>.Admitted { Answer: { } answer }
                         ? Results.Json(answer, WebJson.Strict.SessionAnswer)
-                        : SignedOut(http, logger, "read", "the guard admits the token to nothing");
+                        : SignedOut(http, logger, "read", "the guard admits the token to nothing", clear: true);
                 }
                 catch (DatabaseException failed)
                 {
@@ -177,7 +182,7 @@ public static class WebApi
                 var session = Session.Read(http.Request);
                 if (session is Session.Held.None none)
                 {
-                    return SignedOut(http, logger, "end", none.Why);
+                    return HoldsNone(http, logger, "end", none);
                 }
 
                 var held = (Session.Held.Token)session;
@@ -219,13 +224,51 @@ public static class WebApi
         return Refused;
     }
 
-    /// <summary>Signed out: the cookie cleared, nothing revoked, and the reason in the log.</summary>
-    private static IResult SignedOut(HttpContext http, ILogger logger, string route, string why)
+    /// <summary>
+    /// Signed out (401): nothing revoked, the reason in the log, and the cookie cleared where
+    /// <paramref name="clear"/>.
+    /// </summary>
+    private static IResult SignedOut(HttpContext http, ILogger logger, string route, string why, bool clear)
     {
-        logger.LogInformation("A request of the web app's API was signed out at {Route}: {Why}.", route, why);
-        http.Response.Headers.Append(HeaderNames.SetCookie, Session.Cleared);
+        if (clear)
+        {
+            logger.LogInformation("A request of the web app's API was signed out at {Route}: {Why}.", route, why);
+            http.Response.Headers.Append(HeaderNames.SetCookie, Session.Cleared);
+        }
+        else
+        {
+            logger.LogInformation("A request of the web app's API was signed out at {Route}, its cookie kept: {Why}.", route, why);
+        }
+
         return Results.Json(Refusal.SignedOut, ApiJson.Strict.Refusal, statusCode: StatusCodes.Status401Unauthorized);
     }
+
+    /// <summary>
+    /// A request that holds no session (<see cref="Session.Held.None"/>): signed out, with the
+    /// cookie cleared where it arrived with another beside it, and left as it is otherwise.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A clearing lands on whatever <c>__session</c> of ours the browser holds when the answer
+    /// arrives, not on the one the request carried, and every tab of the site shares it. A tab left
+    /// open while another signed out and in as a second team sends its old mark with the new
+    /// session's cookie, and a clearing would sign the new session out. So the cookie is kept where
+    /// it was sent with a mark that is not its own, with no mark or with two: the page is not this
+    /// session's, and the session may be live. With no cookie there is nothing to clear, and the
+    /// answer could land after another tab's <c>create</c> has set one. A cookie that is not a token
+    /// was not written by this server, and ours is not beside it.
+    /// </para>
+    /// <para>
+    /// Two cookies are cleared. One at least was written by another host under the domain (#433,
+    /// ruling 83); it is refused and never followed, and while it lives no tab's request is served
+    /// and every page drops its mark at this 401. Ours, if it is one of them, would then be a live
+    /// token that the person can neither use nor end, since signing out is refused too; cleared, it
+    /// leaves the browser. No tab can cause this by an old mark: the browser holds one cookie of
+    /// ours. The clearing names no <c>Domain</c> and does not remove the planted cookie.
+    /// </para>
+    /// </remarks>
+    private static IResult HoldsNone(HttpContext http, ILogger logger, string route, Session.Held.None none) =>
+        SignedOut(http, logger, route, none.Why, clear: none.Several);
 
     private static IResult Unavailable(ILogger logger, string route, string why)
     {

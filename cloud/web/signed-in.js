@@ -8,6 +8,10 @@
 // kept pair is read and removed at once, whatever comes of it, so a second visit with the same
 // fragment finds nothing. With no kept pair, no code, or a state that is not the kept one, the
 // page makes no request at all.
+//
+// This page shows no session and sends no mark, so it does not reload when another tab changes the
+// kept mark (watchMark): a reload here would lose the sign-in in hand, whose fragment and kept pair
+// are already gone. The mark it keeps is the new cookie's, and every other tab reloads for it.
 "use strict";
 
 const messages = {
