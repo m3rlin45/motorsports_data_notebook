@@ -194,7 +194,7 @@ internal static class SignInSql
 
     /// <summary>A pass by its hash, whatever it is: the caller says why one is not the pass it needs.</summary>
     internal static readonly Statement<PassAt, PassRow> PassOf = Statement<PassAt, PassRow>.Of(
-        "select user_id, team_id, expires_at > now() as is_open, expires_at from account.page_pass where pass_hash = @PassHash"
+        "select user_id, team_id, expires_at > now() as is_open, created_at, expires_at from account.page_pass where pass_hash = @PassHash"
     );
 
     /// <summary>
@@ -471,14 +471,15 @@ internal static class SignInSql
 
     /// <summary>
     /// The change of address a link names, if it can be made now (neither used nor ended, and
-    /// unexpired), with its account and the address asked for; read without holding anything.
+    /// unexpired), with its account, the address asked for and when it was asked for; read
+    /// without holding anything.
     /// </summary>
     internal static readonly Statement<AddressChangeAt, UsableAddressChange> AddressChangeToUse = Statement<
         AddressChangeAt,
         UsableAddressChange
     >.Of(
         """
-        select id, user_id, new_email
+        select id, user_id, new_email, created_at
         from account.address_change
         where token_hash = @TokenHash and used_at is null and ended_at is null and expires_at > now()
         """
@@ -626,8 +627,9 @@ internal sealed record NewPass(Guid Id, Guid User, Guid? Team, byte[] PassHash, 
 internal sealed record PassAt(byte[] PassHash);
 
 /// <summary>A pass as its row holds it, and whether it is unexpired now.</summary>
+/// <param name="CreatedAt">When it was made (UTC): the start of the transaction that made it.</param>
 /// <param name="ExpiresAt">When it ends (UTC).</param>
-internal sealed record PassRow(Guid UserId, Guid? TeamId, bool IsOpen, DateTime ExpiresAt);
+internal sealed record PassRow(Guid UserId, Guid? TeamId, bool IsOpen, DateTime CreatedAt, DateTime ExpiresAt);
 
 /// <summary>An account in a team.</summary>
 internal sealed record MemberAt(Guid Team, Guid User);
@@ -718,7 +720,8 @@ internal sealed record AddressChangeOf(Guid Id, Guid User);
 internal sealed record AddressChangeAt(byte[] TokenHash);
 
 /// <summary>A change of address that can be made, its account, and the address asked for.</summary>
-internal sealed record UsableAddressChange(Guid Id, Guid UserId, string NewEmail);
+/// <param name="CreatedAt">When it was asked for (UTC): the start of the transaction that wrote it.</param>
+internal sealed record UsableAddressChange(Guid Id, Guid UserId, string NewEmail, DateTime CreatedAt);
 
 /// <summary>An account's new address.</summary>
 internal sealed record NewAddress(Guid Id, string Email);

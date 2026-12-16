@@ -291,6 +291,78 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The transaction that ends the change of a confirmation that lost its address to another
+    /// account's does not follow the confirmation's caller. It is made to wait on the change's row,
+    /// which the test takes as the first transaction lets it go. The caller gone while it waits,
+    /// it is not cut: once the row is let go the change is ended and the confirmation refused as
+    /// ever. The row held past <see cref="SignInDatabase.EndingTakes"/>, it is cut there, as a
+    /// database that failed, and the change is left pending.
+    /// </summary>
+    [Theory]
+    [InlineData("the caller goes away")]
+    [InlineData("the row is held past the bound")]
+    public async Task TheTransactionThatEndsALostChangeDoesNotFollowItsCaller(string what)
+    {
+        var alpha = await OneTeam();
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var alphasLink = await MadeAsync(alpha);
+        var bravosLink = await MadeAsync(bravo);
+        var (first, gate) = await HeldConfirmationAsync(alpha, alphasLink);
+        using var away = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var second = World.ConfirmAddressAsync(cluster, await PassAsync(bravo), bravosLink, away.Token);
+        await WaitingAsync(1);
+
+        // Bravo's change, asked for while bravo's first transaction holds it: taken once that one
+        // is rolled back, before bravo's second transaction asks for it.
+        var taking = RecoveryLockTests.Held.BeginAsync(
+            cluster,
+            "select from account.address_change where token_hash = @link for update",
+            ("link", bravosLink)
+        );
+        await WaitingAsync(2);
+        gate.Go.SetResult();
+        Assert.IsType<SignInStep<AddressChanged>.Done>(await first.WaitAsync(Ends, Cancel));
+        var held = await taking.WaitAsync(Ends, Cancel);
+        try
+        {
+            await WaitingAsync(1);
+            if (what == "the row is held past the bound")
+            {
+                var cut = await Assert.ThrowsAsync<DatabaseException>(() => second.WaitAsync(Ends, Cancel));
+                Assert.Equal($"the database did not end the change within {SignInDatabase.EndingTakes.TotalSeconds} seconds", cut.Message);
+            }
+            else
+            {
+                await away.CancelAsync();
+
+                // A cancellation that reaches a statement ends it within a moment; this one must not.
+                await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(1), Cancel));
+                Assert.False(second.IsCompleted, "the caller's going away cut the transaction that ends the change");
+            }
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+
+        if (what == "the caller goes away")
+        {
+            Assert.Equal(
+                "another account took the address while the change was confirmed",
+                Assert.IsType<SignInStep<AddressChanged>.Refused>(await second.WaitAsync(Ends, Cancel)).Why
+            );
+        }
+
+        Assert.Equal(
+            what == "the caller goes away" ? "ended" : "pending",
+            await Look<string>(
+                "select case when used_at is not null then 'made' when ended_at is not null then 'ended' else 'pending' end from account.address_change where token_hash = @link",
+                ("link", bravosLink)
+            )
+        );
+    }
+
+    /// <summary>
     /// A sign-in beside a confirmation, in either order. The confirmation first: the sign-in's
     /// rows that point at the account (its event, its pass) wait for the confirmation to commit,
     /// since the address's update takes the row's whole lock, and then are written. The sign-in

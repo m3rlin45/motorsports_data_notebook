@@ -8,6 +8,8 @@ using System.Text.RegularExpressions;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 using InfernoCloud.SignIn;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace InfernoCloud.Tests;
@@ -246,8 +248,9 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
     /// <summary>
     /// Every ask is answered the same, in status, headers and body, and at the same moment, the
     /// floor after the address was read, and not a tick before: whether an account has the
-    /// address or not, at its own cap or the environment's, when the send fails at once or never
-    /// answers (given up at the budget), when the database cannot be reached, and when it does not
+    /// address or not, at its own cap or the environment's, when the send fails at once, throws what
+    /// the work does not answer, or never answers (given up at the budget), when the database
+    /// cannot be reached, and when it does not
     /// answer by the budget (the account's row held by another transaction: the ask's is rolled
     /// back, and nothing is made or mailed). What became of each is in the service's log alone,
     /// and no line of it holds the address.
@@ -288,6 +291,13 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
                 new SilentMail(),
                 true,
                 "Error: An ask for a recovery was cut at 2500 ms, the most it may take, while its link was being sent"
+            ),
+            (
+                "a send that throws what the work does not answer",
+                World.OwnerAddress("alpha"),
+                new RecordingMail { Fails = new InvalidOperationException("planted") },
+                true,
+                "Error: An ask for a recovery failed in a way its work does not answer (InvalidOperationException): what became of it is unknown."
             ),
             ("a database that cannot be reached", World.OwnerAddress("alpha"), new RecordingMail(), false, "Error: The database failed an ask for a recovery"),
             (
@@ -371,7 +381,8 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
     /// <summary>
     /// An ask whose asker goes away is carried to its end: for an account's address the recovery
     /// is made and its link mailed, and for an address no account has neither, wherever the ask
-    /// was when its request was aborted; the log says the asker went away and where the ask was.
+    /// was when its request was aborted, and the request is let go at the floor, as every ask's
+    /// is; the log says the asker went away and where the ask was.
     /// "Before the lookup" is the ask waiting for the accounts' table, which the test holds; "after
     /// the commit" is the abort as the send begins; "during the send", while the send waits;
     /// "before the answer" while the answer waits for the floor.
@@ -409,10 +420,10 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
         };
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
-        await using var site = new SignInSite(cluster, mail: mail, clock: clock);
+        var aborted = new AbortedRequest();
+        await using var site = new SignInSite(cluster, mail: mail, clock: clock, more: services => services.AddSingleton<IStartupFilter>(aborted));
 
-        // The ask is let go only after its asker went away: the test's client is answered when the
-        // service's work ends.
+        // The ask is let go only after its asker went away and the service has seen it.
         Task<string> asking;
         if (when == "before the lookup")
         {
@@ -422,6 +433,7 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
                 asking = AskWithAsync(site, AskBody(address), away.Token);
                 await RecoveryLockTests.WaitingAsync(cluster, 1);
                 await away.CancelAsync();
+                await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
             }
             finally
             {
@@ -435,19 +447,28 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
             {
                 case "after the commit":
                     await sending.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+                    await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
                     break;
                 case "during the send":
                     await sending.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
                     await away.CancelAsync();
+                    await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
                     go.TrySetResult();
                     break;
                 default:
                     await Until(() => clock.Waits(floor), "the ask never came to wait for the floor");
                     await away.CancelAsync();
+                    await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
                     break;
             }
         }
 
+        // Its work done, the ask waits for its floor, and is let go at it: the test's client is
+        // answered (with its own cancellation) when the service lets the request go.
+        await Until(() => clock.Waits(floor), "the ask never came to wait for the floor");
+        Assert.False(aborted.Ended.Task.IsCompleted, "the ask was let go before its floor");
+        clock.Advance(floor - clock.GetUtcNow());
+        await aborted.Ended.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asking.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
 
         var line = $"Warning: The asker of a recovery went away {logged}: the ask was carried to its end, as the line before it says.";

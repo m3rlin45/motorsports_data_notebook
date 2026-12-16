@@ -529,9 +529,9 @@ public static class SignInApi
                 InHandAsync(asks, AskKind.AddressChange, logger, () => AskAddressChangeAsync(http, signIn, mail, deployment, clock, logger, cancel))
         );
 
-        // The change's link, opened and confirmed with the account's passkey (the page signs in
-        // first, for the pass): the address is changed and the old address is told, both or
-        // neither.
+        // The change's link, opened and confirmed with the account's passkey: the page signs in
+        // afresh, for a pass made after the change was asked for. The address is changed and the
+        // old address is told, both or neither.
         api.MapPost(
             ConfirmAddressRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -551,7 +551,7 @@ public static class SignInApi
                     return RefusedFor(logger, "address confirm", "the token is not 32 bytes in base64url");
                 }
 
-                // Set where the notice's own budget gave its send up, not the asker.
+                // Set where the notice's own budget gave its send up.
                 var noticeCut = false;
                 try
                 {
@@ -562,16 +562,19 @@ public static class SignInApi
                         {
                             // The notice is sent before the change commits: a notice that cannot
                             // be sent, or not within its budget, leaves the address as it was.
+                            // From here the asker's going away cuts nothing (the transaction no
+                            // longer follows the request): the budget alone bounds the send, and
+                            // the commit after it is not cut, so that an old address told of the
+                            // change has it made.
                             var notice = AddressChangeMail.Notice(deployment, changed.OldAddress, clock.GetUtcNow());
                             var sent = clock.GetTimestamp();
                             using var budget = new CancellationTokenSource(AddressChange.NoticeBudget, clock);
-                            using var sending = CancellationTokenSource.CreateLinkedTokenSource(cancel, budget.Token);
                             string? id;
                             try
                             {
-                                id = await mail.SendAsync(notice, sending.Token);
+                                id = await mail.SendAsync(notice, budget.Token);
                             }
-                            catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancel.IsCancellationRequested)
+                            catch (OperationCanceledException) when (budget.IsCancellationRequested)
                             {
                                 noticeCut = true;
                                 throw;
@@ -704,8 +707,9 @@ public static class SignInApi
 
     /// <summary>
     /// An ask taken in hand by the instance's one gate (<see cref="Asks.AtOnce"/>, of both kinds
-    /// together) before its body is read, and given back when it is answered; or, with the gate
-    /// full, turned away unread with the one answer that says the service is busy.
+    /// together) before its body is read, and given back when it is answered (once read, at its
+    /// floor, whether or not its asker is still there); or, with the gate full, turned away unread
+    /// with the one answer that says the service is busy.
     /// </summary>
     private static async Task<IResult> InHandAsync(InHand asks, AskKind kind, ILogger logger, Func<Task<IResult>> ask)
     {
@@ -736,18 +740,31 @@ public static class SignInApi
     /// <para>
     /// Everything the work does is cut at <see cref="Asks.Budget"/> after <paramref name="read"/>,
     /// and by nothing else: the transaction is rolled back (or, cut as it commits, may have
-    /// committed), or the send is given up. Nothing runs past the answer: the service has no CPU
-    /// once its request is answered.
+    /// committed), or the send is given up. A failure the work does not answer itself is logged,
+    /// and the ask is answered as every other. Nothing runs past the answer: the service has no
+    /// CPU once its request is answered.
     /// </para>
     /// <para>
     /// The work is carried to its end whether or not the asker is still there: what it writes is
     /// mailed, or neither is done, and the request's abort cuts neither (the budget bounds both).
-    /// An ask whose asker went away is logged as one, with where it was then, and is answered with
-    /// nothing; the wait for the floor stops there.
+    /// Nor does the abort end the wait for the floor: the ask keeps its place in the gate, and its
+    /// request stays open, until the floor, whatever came of it. Were either given back when the
+    /// work ends, someone who asks and goes away at once would learn, from the gate's answer to an
+    /// ask of their own made next, whether a link was being sent, and so whether the address has
+    /// an account. An ask whose asker went away is logged as one, with where it was then, and is
+    /// answered with nothing at the floor.
+    /// </para>
+    /// <para>
+    /// On Cloud Run an instance has CPU only while a request is open, and a request whose asker
+    /// went away may no longer count as open there. Should the CPU stop with no other request
+    /// open, the floor's timer cannot fire: the place stays taken past the floor, whatever the
+    /// address, until a later request brings the CPU back, and that request may still be turned
+    /// away busy; an ask whose link was being sent first finishes its send or has it cut by the
+    /// budget, whose time has then passed too. Not measured.
     /// </para>
     /// </remarks>
     /// <param name="work">The ask's work, given where it is (to move on as its link is sent) and the budget's token, which alone may cut it.</param>
-    /// <param name="cancel">The request's own cancellation: it stops the wait for the floor, never the work.</param>
+    /// <param name="cancel">The request's own cancellation: it cuts nothing, and is read only to log that the asker went away.</param>
     private static async Task<IResult> AnswerAtFloorAsync(
         AskKind kind,
         DateTimeOffset read,
@@ -788,18 +805,30 @@ public static class SignInApi
                     );
                 }
             }
+            catch (Exception failed)
+            {
+                // The send, which only an ask whose link is mailed reaches, is most of what can
+                // throw here: answered at once, such an ask would say so by its status and by when
+                // its place is given back. Its type alone is logged: what it says could hold the
+                // address.
+                logger.LogError(
+                    "An ask for {Of} failed in a way its work does not answer ({Failure}): what became of it is unknown.",
+                    kind.Of,
+                    failed.GetType().Name
+                );
+            }
         }
 
         progress.MoveTo(AskStep.Floor);
 
         // A delay counts whole milliseconds and drops any part of one, so what is left is rounded
-        // up: the answer is never given before the floor. An asker who went away ends the wait,
-        // and with it the request.
+        // up: the answer is never given before the floor. The request's cancellation is not
+        // given to the wait: an asker who went away holds the ask's place to the floor all the
+        // same.
         var left = read + Asks.Floor - clock.GetUtcNow();
-        if (left > TimeSpan.Zero && !cancel.IsCancellationRequested)
+        if (left > TimeSpan.Zero)
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)), clock, cancel)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)), clock);
         }
 
         if (progress.WentAway() is { } wentAway)
@@ -838,9 +867,8 @@ public static class SignInApi
     /// end of each step, on the ask's own way.
     /// </summary>
     /// <remarks>
-    /// Not by a callback on the request's cancellation: a token runs its callbacks newest first, so
-    /// the wait for the floor's own (registered later) ends the wait first, and the ask could go on
-    /// and drop a callback of its own before it ran.
+    /// Not by a callback on the request's cancellation, which runs on the thread that cancels,
+    /// beside the ask, and could read a step as it is moved on.
     /// </remarks>
     /// <param name="asker">The request's own cancellation: requested once its asker went away.</param>
     private sealed class AskProgress(CancellationToken asker)
@@ -874,7 +902,7 @@ public static class SignInApi
     /// ask answered at the floor (<see cref="AnswerAtFloorAsync"/>) whether or not an account has
     /// it.
     /// </summary>
-    /// <param name="cancel">The request's own cancellation: it stops the reading of the body and the wait for the floor, never the work.</param>
+    /// <param name="cancel">The request's own cancellation: it stops the reading of the body, and nothing after it.</param>
     private static async Task<IResult> AskRecoveryAsync(
         HttpContext http,
         SignInDatabase signIn,
@@ -1013,7 +1041,7 @@ public static class SignInApi
     /// floor (<see cref="AnswerAtFloorAsync"/>) whatever the address, whether it is free, another
     /// account's or the account's own, and whatever came of the ask.
     /// </summary>
-    /// <param name="cancel">The request's own cancellation: it stops the reading of the body, the pass's check and the wait for the floor, never the work.</param>
+    /// <param name="cancel">The request's own cancellation: it stops the reading of the body and the pass's check, and nothing after them.</param>
     private static async Task<IResult> AskAddressChangeAsync(
         HttpContext http,
         SignInDatabase signIn,
