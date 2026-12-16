@@ -434,14 +434,16 @@ its constants per condition.
 
 ## 7. What is open
 
-- **A compound with no wet laps is predicted with its dry K in the wet.**
-  The predictors take the compound's K down the condition chain (wet, then
-  dry) before the car's K of the condition, so where a compound has no wet
-  bucket the dry heating is used, about twice the car's wet K on the
-  Inferno 86. The standing holdout on the record shows it on one fold
-  (section 8.2: two sessions 201 mbar too high); the car's wet K times the
-  compound's multiplier, taken first, brings them to 24 and 53 mbar. Not
-  built: it changes what the calculators answer.
+- **Closed on 2026-12-12: a compound with no wet laps was predicted with
+  its dry K in the wet.** The predictors took the compound's K down the
+  condition chain (wet, then dry) before the car's K of the condition, so
+  where a compound had no wet bucket the dry heating was used, about twice
+  the car's wet K on the Inferno 86. The standing holdout on the record
+  showed it on one fold (section 8.2: two sessions 201 mbar too high); the
+  car's wet K times the compound's multiplier, taken first, brings them to
+  24 and 53 mbar. The predictors and the holdout now take the compound's
+  own wet K, else the car's fitted wet K times the compound's multiplier,
+  else the compound's dry K (docs/tire_model.md §2.11).
 - **The look-ahead of the hourly reading.** The record's hourly
   precipitation is the preceding hour's sum (the archive's convention; the
   station's six 10-minute rows are summed the same way), and the run's hours
@@ -606,6 +608,7 @@ mbar).
 | Two states, archive | 16 | 130 | 5,719 | 35.9 | 35.8 |
 | **Two states, the record (built)** | 16 | 131 | 5,927 | **40.7** | **41.2** |
 | The same without two sessions of one fold | | 129 | 5,695 | 34.1 | 34.3 |
+| The record, with the K lookup of 2026-12-12 | 16 | 131 | 5,927 | 34.7 | 34.8 |
 
 **The pooled figure is worse, and the cause is the K lookup, not the
 weather.** Two sessions of one fold carry it: the Inferno 86 at Tsukuba in
@@ -614,15 +617,20 @@ too high. On the record they are the only two wet sessions on the A052 (the
 two later runs of 2025-10-25 are dry by the gauge, films 0.97 and 0.94), and
 the fold holds out both. With no wet K for the compound, the lookup takes the
 compound's dry K (about 11 K per g²) before the car's wet K (about 6.7), and
-the predicted temperature rise doubles. The shipped predictors look K up in
-the same order (`predict._lookup_compound_k` before `_lookup_k`), and did
-before this commit: a compound with no wet laps is predicted with its dry K
-in the wet (the Inferno 86 on the A050 today). Section 7 has it as open.
+the predicted temperature rise doubles. The shipped predictors looked K up
+in the same order (`predict._lookup_compound_k` before `_lookup_k`): a
+compound with no wet laps was predicted with its dry K in the wet (the
+Inferno 86 on the A050, and the FJ on its DRY compound).
 
-Measured in a scratch run and not built here: with the car's wet K times the
-compound's multiplier taken before the compound's dry K, the same folds
-score 34.7 (calculator) and 34.8 (served); only those two sessions move
-(194.8 → 23.9 and 202.8 → 53.2 mbar).
+Built on 2026-12-12: the car's wet K times the compound's multiplier is
+taken before the compound's dry K, in the predictors and in the holdout
+(section 7). On the built lookup the same folds score **34.7 (calculator)
+and 34.8 (served)**, and only those two sessions move (194.8 → 23.9 and
+202.8 → 53.2 mbar); a scratch run before it was built gave the same rows.
+Against the two-state rule on the archive alone, on the 128 sessions both
+hold out, that is 35.59 → 33.85: −1.85 ± 0.74 by session, −2.29 ± 1.13 by
+date (FJ −0.85 ± 0.40 on 76 sessions, Inferno 86 −3.30 ± 1.72 on 52; wet
+on both 39.6 → 30.3 on 19). Gate F is unchanged, row for row.
 
 On the sessions held out both here and on the archive alone (128), the
 calculator is 35.59 on the archive and 35.07 on the record: −0.51 ± 1.41

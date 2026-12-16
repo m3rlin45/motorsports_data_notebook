@@ -466,15 +466,26 @@ def _fold_constants(
     model: dict[str, Any],
 ) -> Callable[[str, str, str, str | None], tuple[float | None, float | None]]:
     """``(car, corner, condition, compound) -> (K, tau)`` as the holdout
-    picks them from a model: the condition's own, else the dry one; the
-    compound's K where the model has it (None where it has neither)."""
+    picks them from a model: the condition's own, else the dry one (None
+    where it has neither). With a compound, K is the compound's own of the
+    condition, else off the dry the car's fitted K of the condition times
+    the compound's multiplier, else the compound's dry K, else the car's,
+    the predictors' order (``predict._lookup_compound_k``)."""
     k_lookup = {
         (d["key"]["car"], d["key"]["corner"], d["key"]["condition"]): d["value_kelvin_per_g2"]
         for d in model["K_buckets"]
     }
+    k_fitted = {
+        (d["key"]["car"], d["key"]["corner"], d["key"]["condition"]): d["value_kelvin_per_g2"]
+        for d in model["K_buckets"]
+        if not d.get("from_prior", False)
+    }
     k_compound_lookup = {
         (d["car"], d["compound"], d["corner"], d["condition"]): d["value_kelvin_per_g2"]
         for d in model.get("K_by_car_compound_corner_cond", [])
+    }
+    multiplier = {
+        (d["car"], d["compound"]): d["multiplier"] for d in model.get("K_compound_multipliers", [])
     }
     tau_lookup = {
         (d["car"], d["corner"], d["condition"]): d["value_seconds"]
@@ -486,11 +497,14 @@ def _fold_constants(
     ) -> tuple[float | None, float | None]:
         K = k_lookup.get((car, corner, cond)) or k_lookup.get((car, corner, "dry"))
         if compound is not None:
-            K = (
-                k_compound_lookup.get((car, compound, corner, cond))
-                or k_compound_lookup.get((car, compound, corner, "dry"))
-                or K
-            )
+            own = k_compound_lookup.get((car, compound, corner, cond))
+            base = k_fitted.get((car, corner, cond))
+            if own:
+                K = own
+            elif cond != "dry" and base:
+                K = base * multiplier.get((car, compound), 1.0)
+            else:
+                K = k_compound_lookup.get((car, compound, corner, "dry")) or K
         tau = tau_lookup.get((car, corner, cond)) or tau_lookup.get((car, corner, "dry"))
         return K, tau
 

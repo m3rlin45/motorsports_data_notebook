@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from motorsports_data_notebook.tire_model.predict import (
+    CAR_K_X_MULTIPLIER,
     CORNERS,
     _answering_rows,
     predict_cold_pressure,
@@ -206,6 +207,33 @@ CASES: list[tuple[str, dict]] = [
             "compound": "WET",
         },
     ),
+    # A compound with no wet K in the wet takes the car's wet K times the
+    # compound's multiplier, not the compound's dry K: the Inferno 86 on the
+    # A050, and a raw FJ car on the DRY compound (constants of the pooled FJ).
+    (
+        "tsukuba_Inferno_wet_A050_car_k_x_multiplier",
+        {
+            "track": "tsukuba_2000",
+            "car": "Inferno 86",
+            "lap_within_stint": 10,
+            "track_condition": "wet",
+            "ambient_temp_c": 15.0,
+            "target_hot_pressure_bar": 1.7,
+            "compound": "A050",
+        },
+    ),
+    (
+        "tsukuba_KKSII_wet_compound_DRY_car_k_x_multiplier",
+        {
+            "track": "tsukuba_2000",
+            "car": "KK-SII",
+            "lap_within_stint": 10,
+            "track_condition": "wet",
+            "ambient_temp_c": 15.0,
+            "target_hot_pressure_bar": 1.7,
+            "compound": "DRY",
+        },
+    ),
     # Car aliasing: KK-F and KK-SII are pooled as "FJ" at fit time; both raw
     # names and the pooled label must resolve to the same FJ buckets.
     (
@@ -347,7 +375,8 @@ TARGETS: dict[str, Callable[[dict], float]] = {
 
 #: What a case is there to pin, checked at regeneration so that a case
 #: whose label no longer says what the artifact gives fails loudly
-#: (``uses_simulation``, ``pace_status``, the out-lap's provenance).
+#: (``uses_simulation``, ``pace_status``, the out-lap's provenance, the step
+#: of the compound K lookup: the last element of every corner's K source).
 #: Every case is also held to the artifact's ``entry_coverage`` (``_check``).
 EXPECT: dict[str, dict] = {
     "tsukuba_FJ_pooled_dry_lap5": {"uses_simulation": False, "pace_status": None},
@@ -364,6 +393,11 @@ EXPECT: dict[str, dict] = {
     "tsukuba_KKSII_wet_sim_lap10": {"uses_simulation": True, "heat_step": "exact"},
     "fuji_KKFV2_wet_lap10": {"uses_simulation": True, "heat_step": "exact"},
     "suzuka_KKF_wet_falls_back_to_dry": {"uses_simulation": False, "heat_step": "fallback(dry)"},
+    # the compound K: the car's wet K times the multiplier on every corner
+    "tsukuba_Inferno_wet_A050_car_k_x_multiplier": {"k_step": CAR_K_X_MULTIPLIER},
+    "tsukuba_KKSII_wet_compound_DRY_car_k_x_multiplier": {"k_step": CAR_K_X_MULTIPLIER},
+    # the compound's own wet K
+    "tsukuba_KKSII_wet_compound_WET": {"k_step": "wet"},
 }
 
 
@@ -418,6 +452,10 @@ def _check(case: dict, coverage: dict[tuple[str, str, str], dict], model: dict) 
         "pace_status": case["pace_status"],
         "outlap": case["provenance"]["outlap"],
         "heat_step": heat_step,
+        # the corners' steps, comma-joined where they differ
+        "k_step": ",".join(
+            sorted({(cc["K_source_bucket"] or ["prior"])[-1] for cc in case["corners"].values()})
+        ),
     }
     for key, want in EXPECT.get(label, {}).items():
         if got[key] != want:

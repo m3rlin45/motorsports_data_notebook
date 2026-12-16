@@ -13,6 +13,7 @@ import {
   TireModel, predictCorner, conditionChain,
   gayLussacColdPressureBar, tRoadProxyC, tEffectiveC, warmupCurveC,
   adjustedHotTempC, cornerColdPressureBar, roundTo, predictCornerTrajectory,
+  CAR_K_X_MULTIPLIER,
 } from '../js/model.js';
 
 const readJson = (relPath) =>
@@ -897,6 +898,57 @@ test('compound K overrides pooled K per axle', () => {
   // Unknown compound falls back to pooled.
   const unknown = predictCorner(model, { ...args, compound: 'SLICKS9000' });
   assert.equal(unknown.kKelvinPerG2, pooled.kKelvinPerG2);
+});
+
+test('compound K in the wet: the compound\'s own, else the car\'s wet K times the multiplier, else its dry K', () => {
+  const model = new TireModel(modelDto);
+  const carWet = model.lookupK('Inferno 86', 'fl', 'wet');
+  const m = model.compoundMultiplier('Inferno 86', 'A050');
+  assert.notEqual(m, 1);
+  // A050 has no wet K: the car's wet K times its multiplier, not its dry K.
+  const a050 = model.lookupCompoundK('Inferno 86', 'A050', 'fl', 'wet');
+  assert.equal(a050.valueKelvinPerG2, carWet.valueKelvinPerG2 * m);
+  assert.equal(a050.sourceBucket, `(Inferno 86, A050, fl, wet, ${CAR_K_X_MULTIPLIER})`);
+  assert.equal(a050.stderrKelvinPerG2, carWet.stderrKelvinPerG2);
+  assert.equal(a050.nSamples, carWet.nSamples);
+  assert.equal(a050.fromPrior, false);
+  // The compound's own wet K still wins; the dry is unchanged.
+  assert.equal(model.lookupCompoundK('Inferno 86', 'A052', 'fl', 'wet').sourceBucket,
+    '(Inferno 86, A052, fl, wet)');
+  assert.equal(model.lookupCompoundK('Inferno 86', 'A050', 'fl', 'dry').sourceBucket,
+    '(Inferno 86, A050, fl, dry)');
+  // A raw FJ car reads the pooled FJ's constants.
+  assert.deepEqual(model.lookupCompoundK('KK-SII', 'DRY', 'rl', 'wet'),
+    model.lookupCompoundK('FJ', 'DRY', 'rl', 'wet'));
+  assert.equal(model.lookupCompoundK('KK-SII', 'DRY', 'rl', 'wet').sourceBucket,
+    `(FJ, DRY, rl, wet, ${CAR_K_X_MULTIPLIER})`);
+
+  // No multiplier in the artifact: 1.
+  const bare = new TireModel({ ...modelDto, K_compound_multipliers: undefined });
+  assert.equal(bare.lookupCompoundK('Inferno 86', 'A050', 'fl', 'wet').valueKelvinPerG2,
+    carWet.valueKelvinPerG2);
+  // The car's wet K from a prior, or none: the compound's dry K.
+  const a050Dry = model.lookupCompoundK('Inferno 86', 'A050', 'fl', 'dry');
+  const prior = new TireModel({
+    ...modelDto,
+    K_buckets: modelDto.K_buckets.map((b) => (
+      b.key.condition === 'wet' ? { ...b, from_prior: true } : b)),
+  });
+  assert.deepEqual(prior.lookupCompoundK('Inferno 86', 'A050', 'fl', 'wet'), a050Dry);
+  const noWet = new TireModel({
+    ...modelDto, K_buckets: modelDto.K_buckets.filter((b) => b.key.condition !== 'wet'),
+  });
+  assert.deepEqual(noWet.lookupCompoundK('Inferno 86', 'A050', 'fl', 'wet'), a050Dry);
+
+  // The prediction carries it on every corner.
+  const args = {
+    track: 'tsukuba_2000', car: 'Inferno 86', condition: 'wet',
+    lapWithinStint: 10, ambientTempC: 15, targetHotPressureBar: 1.7, compound: 'A050',
+  };
+  for (const corner of ['fl', 'fr', 'rl', 'rr']) {
+    const p = predictCorner(model, { ...args, corner });
+    assert.ok(p.kSourceBucket.endsWith(`, wet, ${CAR_K_X_MULTIPLIER})`));
+  }
 });
 
 test('corner defaults: per-car steady-state medians with condition fallback', () => {

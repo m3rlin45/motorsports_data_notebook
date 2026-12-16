@@ -333,15 +333,41 @@ def _lookup_g2(
     return float(sum(vals) / len(vals)), n, tag
 
 
+#: The last element of a compound K's source tuple where the K is the car's
+#: fitted K of the condition times the compound's multiplier
+#: (:func:`_lookup_compound_k`, step 2).
+CAR_K_X_MULTIPLIER = "car_k_x_multiplier"
+
+
+def _compound_multiplier(model: dict[str, Any], car: str, compound: str) -> float:
+    """The compound's fitted ratio to the car's base K
+    (``K_compound_multipliers``); 1.0 where the model has none."""
+    for r in model.get("K_compound_multipliers", []):
+        if r["car"] == car and r["compound"] == compound:
+            return float(r["multiplier"])
+    return 1.0
+
+
 def _lookup_compound_k(
     model: dict[str, Any], car: str, compound: str, corner: str, condition: str
 ) -> tuple[float, float, int, tuple[str, ...]] | None:
-    """Compound-specific K via the condition chain, or None if unavailable.
+    """Compound-specific K, or None if unavailable (the caller keeps the
+    car's K).
+
+    Order:
+      1. (car, compound, corner, condition), the compound's own K
+      2. off the dry only: the car's fitted K bucket (car, corner, condition),
+         not a prior, times the compound's multiplier (:func:`_compound_multiplier`),
+         the decomposed form K_base × m; source
+         ``(car, compound, corner, condition, "car_k_x_multiplier")``, the
+         bucket's stderr and n_samples
+      3. the compound's K down the rest of the condition chain (the dry)
 
     Returns (value, stderr, n_laps, source_bucket_tuple).
     """
     table = model.get("K_by_car_compound_corner_cond", [])
-    for cond in _condition_chain(condition):
+    chain = _condition_chain(condition)
+    for cond in chain:
         for r in table:
             if (
                 r["car"] == car
@@ -355,6 +381,22 @@ def _lookup_compound_k(
                     int(r.get("n_laps", 0)),
                     (car, compound, corner, cond),
                 )
+        if cond == chain[0] and cond != "dry":
+            for b in model["K_buckets"]:
+                k = b["key"]
+                if (
+                    k["car"] == car
+                    and k["corner"] == corner
+                    and k["condition"] == cond
+                    and not b.get("from_prior", False)
+                ):
+                    return (
+                        float(b["value_kelvin_per_g2"])
+                        * _compound_multiplier(model, car, compound),
+                        float(b["stderr_kelvin_per_g2"]),
+                        int(b["n_samples"]),
+                        (car, compound, corner, cond, CAR_K_X_MULTIPLIER),
+                    )
     return None
 
 
