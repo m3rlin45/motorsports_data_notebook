@@ -9,7 +9,8 @@ namespace InfernoCloud.Server;
 /// (<see cref="WebApi"/>): signing in by the sign-in host, reading the session, signing out. Told
 /// neither, as production is until its switch is on (#433, ruling 57), it starts and answers with
 /// no database and every <c>/api/…</c> is a 404. In a run at a desk it also serves the main site's
-/// pages (<c>LocalPages</c>, a Debug build's only).
+/// pages (<c>LocalPages</c>, a Debug build's only). TEMPORARY (worker probe): in staging alone, one
+/// more route (<see cref="WorkerProbe"/>).
 /// </summary>
 public sealed class WebServer
 {
@@ -41,6 +42,12 @@ public sealed class WebServer
         if (deployment is not null && app.Services.GetService<MainDatabase>() is { } database)
         {
             app.MapWebApi(deployment, database);
+        }
+
+        // TEMPORARY (worker probe): staging alone, until it has been read.
+        if (deployment == Deployment.Staging)
+        {
+            app.MapWorkerProbe();
         }
 
         app.Run();

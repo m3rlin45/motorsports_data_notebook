@@ -346,12 +346,14 @@ public sealed class WebApiTests(TestCluster cluster)
         foreach (var (deployment, given) in new (Deployment?, MainDatabase?)[] { (null, null), (Deployment.Staging, null), (null, database) })
         {
             var (routes, status) = await Told(deployment, given);
-            Assert.Equal(["/health", "/version"], routes);
+            // TEMPORARY (worker probe): staging has its one route, database or none.
+            Assert.Equal(deployment == Deployment.Staging ? ["/health", "/version", WorkerProbe.Pattern] : ["/health", "/version"], routes);
             Assert.Equal(HttpStatusCode.NotFound, status);
         }
 
         var (all, create) = await Told(Deployment.Staging, database);
-        Assert.Equal([WebApi.CreatePath, WebApi.EndPath, WebApi.ReadPath, WebApi.SignInHostPath, "/health", "/version"], all);
+        // TEMPORARY (worker probe): and with the database too.
+        Assert.Equal([WebApi.CreatePath, WebApi.EndPath, WebApi.ReadPath, WebApi.SignInHostPath, "/health", "/version", WorkerProbe.Pattern], all);
         Assert.Equal(HttpStatusCode.BadRequest, create);
     }
 
@@ -502,7 +504,8 @@ public sealed class WebApiTests(TestCluster cluster)
         var routes = web.Routes.ToList();
         static bool Page(RouteEndpoint route) => route.Metadata.GetMetadata<ApiRoutes.PageChecked>() is not null;
         static bool Server(RouteEndpoint route) => route.Metadata.GetMetadata<ApiRoutes.ServerChecked>() is not null;
-        Assert.Equal(["/health", "/version"], routes.Where(route => !Page(route)).Select(route => route.RoutePattern.RawText).Order(StringComparer.Ordinal));
+        // TEMPORARY (worker probe): its one route, in staging, is the one other without the mark.
+        Assert.Equal(["/health", "/version", WorkerProbe.Pattern], routes.Where(route => !Page(route)).Select(route => route.RoutePattern.RawText).Order(StringComparer.Ordinal));
         Assert.DoesNotContain(routes, Server);
         Assert.Equal(Paths.Order(StringComparer.Ordinal), routes.Where(Page).Select(route => route.RoutePattern.RawText!).Order(StringComparer.Ordinal));
 

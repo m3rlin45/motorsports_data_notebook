@@ -762,8 +762,27 @@ whatever its mark.
     `Service-Worker-Allowed` itself, Hosting's replaces it or comes first (with the server's first,
     Chromium and WebKit take a scope over the whole site; with the server's alone, all three do),
     and (b) Hosting gives its rules to every `2xx` a script may come with, `201` to `206` as
-    well as `200` (all three browsers take a worker's script with `203` or `206`). Neither can be
-    read yet: no service of ours sends that header or another `2xx`.
+    well as `200` (all three browsers take a worker's script with `203` or `206`). No answer of
+    ours could show either, since no service sends that header or another `2xx`.
+  - **TEMPORARY (worker probe)**: the web server has, in staging alone, one more route,
+    `GET /worker-probe/{status}` (`Server/WorkerProbe.cs`), for one reading of (a) and (b). It
+    answers the status its path names, of `200`, `201`, `203` and `206` (any other is a `404`),
+    with a fixed text and a `Service-Worker-Allowed: /web-server-says/` of its own, which allows
+    nothing of ours; it reads nothing, and touches no database and no cookie. It is the one route
+    of the web server besides the pipeline's two without the pages' mark, which the route tests
+    name, for staging alone. Read through Hosting:
+
+    ```sh
+    for status in 200 201 203 206; do
+      echo "== $status"
+      curl -sS -o /dev/null -D - "https://staging.inferno.racing/worker-probe/$status" | grep -iE '^(HTTP/|service-worker-allowed|content-security-policy)'
+    done
+    ```
+
+    `/no-service-worker/` alone: Hosting's replaces the service's; both, ours first or second: it
+    precedes or follows; `/web-server-says/` alone: the service's wins. A status whose answer
+    carries neither our policy nor our value is one Hosting does not decorate. The route goes once
+    it has been read.
   - **Open whatever is done**: while it is held, a web server answers every path that is not a
     file, and can run its own script there for anyone who opens it, with the site's storage and the
     session's requests; and a worker registered before the rule was given stays.
