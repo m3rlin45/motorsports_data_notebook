@@ -30,6 +30,9 @@ namespace InfernoCloud.Data;
 /// (<c>for update</c>) at the same point, since it changes the address, which has a unique key, and
 /// so would raise a lesser hold: the one lock is taken once, at the start, and keeps off a row
 /// written that points at the account as well, until the confirmation ends;</item>
+/// <item>a deletion of the account (<see cref="DeleteAccountAsync"/>) holds it as a recovery does,
+/// then its passkeys, so that a sign-in under way, which holds its passkey and then shares the
+/// account's key for its pass, ends first; it takes the account whole only as it deletes it;</item>
 /// <item>a step that turns a pass or a code into the next thing (<see cref="PickTeamAsync"/>,
 /// <see cref="MakeCodeAsync"/>, <see cref="RedeemCodeAsync"/>) shares it (<c>for share</c>) as
 /// soon as a plain read has named the account, and reads its pass or uses its code only after;

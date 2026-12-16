@@ -75,3 +75,17 @@ h2 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
 .people li button.second, .people .actions button { background: #fff; color: #111; border: 1px solid #999; }
 .people li button.second:disabled, .people .actions button:disabled { color: #999; }
 .done { color: #0b5d1e; font-weight: 600; }
+.leaving { margin: 1rem 0 0; text-align: left; }
+.leaving label { display: block; margin: 1rem 0 0; color: #555; }
+.leaving input {
+  display: block;
+  width: 100%;
+  margin: 0.25rem 0 0;
+  padding: 0.75rem;
+  border: 1px solid #888;
+  border-radius: 0.5rem;
+  font: inherit;
+  box-sizing: border-box;
+}
+.leaving .begin { background: #fff; color: #111; border: 1px solid #999; }
+.leaving .begin:disabled { color: #999; }

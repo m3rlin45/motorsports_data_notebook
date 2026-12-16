@@ -64,6 +64,8 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
   const sent = [];
   const replaced = [];
   const asked = [];
+  const timers = new Map(); // the timers set and not cleared, by id
+  let timerId = 0;
   const context = {
     atob,
     btoa,
@@ -74,9 +76,14 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
         return now();
       }
     },
-    // Timers are not run: a ceremony's renewal is minutes away and not what is tested here.
-    setTimeout: () => 0,
-    clearTimeout: () => {},
+    // Timers run only when a test fires them (a ceremony's renewal is minutes away).
+    setTimeout: (run) => {
+      timers.set(++timerId, run);
+      return timerId;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
     document: {
       getElementById(id) {
         const element = found.get(id);
@@ -120,6 +127,14 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
     shown: (id) => !found.get(id).hidden,
     text: (id) => textOf(found.get(id)),
     paths: () => sent.map((request) => request.path),
+    // Runs every timer set and not cleared, as though their time had come.
+    fireTimers: () => {
+      const due = [...timers.values()];
+      timers.clear();
+      for (const run of due) {
+        run();
+      }
+    },
   };
 }
 
@@ -364,4 +379,171 @@ test("a page opened without a token asks for the mail's link and sends nothing",
     assert.match(page.text("problem"), /opens from the link in a mail/, hash);
     assert.equal(page.shown("ask-again"), true, hash);
   }
+});
+
+
+// --- Deleting the account ----------------------------------------------------------------------
+
+// The account page signed in, its deletion's question opened and the word typed.
+async function leaving(answers, typed = "delete") {
+  const page = await signedIn(answers);
+  page.found.get("leave").fire("click");
+  await settle();
+  page.found.get("leave-word").value = typed;
+  page.found.get("leave-word").fire("input");
+  return page;
+}
+
+const freshPass = "F".repeat(42) + "w";
+
+test("the deletion is asked in the page, its red button shows only for the word, and nothing is sent until the passkey is asked again", async () => {
+  const page = await signedIn({});
+  assert.equal(page.shown("leave-question"), false);
+  const before = page.sent.length;
+
+  page.found.get("leave").fire("click");
+  await settle();
+  assert.equal(page.shown("leave"), false);
+  assert.equal(page.shown("leave-question"), true);
+  // The question says what goes and what stays, in the page's own HTML.
+  const question = read("account.html").split('id="leave-question"')[1].split("</div>")[0].replace(/\s+/g, " ");
+  assert.match(question, /This cannot be undone\. What goes, at once: this account, its email address, its passkeys/);
+  assert.match(question, /What stays is each team's: your name in its records/);
+  assert.match(question, /hand the team over to another member first/);
+  assert.match(question, /each team's log keeps the old and the new one for up to 180 days after the change/);
+  assert.equal(page.shown("leave-do"), false);
+  // A ceremony is opened for the passkey asked again, and nothing else is sent.
+  assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
+
+  for (const typed of ["", "delet", "Delete", "DELETE", "delete it"]) {
+    page.found.get("leave-word").value = typed;
+    page.found.get("leave-word").fire("input");
+    assert.equal(page.shown("leave-do"), false, typed);
+  }
+  page.found.get("leave-word").value = " delete ";
+  page.found.get("leave-word").fire("input");
+  assert.equal(page.shown("leave-do"), true);
+
+  page.found.get("leave-keep").fire("click");
+  assert.equal(page.shown("leave-question"), false);
+  assert.equal(page.shown("leave"), true);
+  assert.equal(page.found.get("leave-word").value, "");
+  assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
+});
+
+test("the red button asks for the passkey, checks the fresh pass is this account's, and deletes with it and the word", async () => {
+  let finished = 0;
+  const page = await leaving({
+    "/api/sign-in/finish": () => answer(200, { pass: finished++ === 0 ? pass : freshPass, teams: [] }),
+    "/api/account/delete": answer(200, { deleted: true, ownsTeam: false }),
+  });
+  const before = page.sent.length;
+
+  page.found.get("leave-do").fire("click");
+  await settle();
+
+  assert.equal(page.asked.length, 2);
+  assert.deepEqual(page.paths().slice(before), ["/api/sign-in/finish", "/api/account/read", "/api/account/delete"]);
+  assert.deepEqual(page.sent.at(-2).body, { pass: freshPass });
+  assert.deepEqual(page.sent.at(-1).body, { pass: freshPass, address: "ada@example.com", confirmation: "delete" });
+  assert.equal(page.sent.at(-1).init.headers["X-Inferno"], "1");
+  assert.equal(page.shown("account"), false);
+  assert.equal(page.shown("deleted"), true);
+  assert.equal(page.shown("problem"), false);
+  assert.equal(page.shown("ready"), false);
+});
+
+test("a passkey of another account deletes nothing", async () => {
+  let reads = 0;
+  const page = await leaving({
+    "/api/account/read": () => answer(200, reads++ === 0 ? account : { address: "grace@example.com", events: [] }),
+    "/api/account/delete": answer(200, { deleted: true, ownsTeam: false }),
+  });
+
+  page.found.get("leave-do").fire("click");
+  await settle();
+
+  // Whatever is posted carries the address the page showed, never the one the fresh pass read,
+  // so that the service would refuse it too; and nothing is posted.
+  const posted = page.sent.filter((request) => request.path === "/api/account/delete");
+  assert.deepEqual(
+    posted.map((request) => request.body.address),
+    posted.map(() => "ada@example.com"),
+  );
+  assert.deepEqual(posted, []);
+  assert.match(page.text("problem"), /Nothing was deleted: that passkey is another account's, or this account's address has changed/);
+  assert.equal(page.shown("account"), true);
+  assert.equal(page.text("address"), "ada@example.com");
+  assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+});
+
+test("an account that owns a team is told to hand it over, and the page goes on", async () => {
+  const page = await leaving({ "/api/account/delete": answer(200, { deleted: false, ownsTeam: true }) });
+
+  page.found.get("leave-do").fire("click");
+  await settle();
+
+  assert.match(page.text("problem"), /owns a team, so it was not deleted and nothing changed\. Hand the team over/);
+  assert.equal(page.shown("account"), true);
+  assert.equal(page.shown("deleted"), false);
+  assert.equal(page.shown("leave-question"), false);
+  assert.equal(page.shown("leave"), true);
+});
+
+test("a refused deletion ends the sitting, and one the service could not make can be pressed again", async () => {
+  const refused = await leaving({ "/api/account/delete": answer(400) });
+  refused.found.get("leave-do").fire("click");
+  await settle();
+  assert.match(refused.text("problem"), /Your account was not deleted/);
+  assert.equal(refused.shown("account"), false);
+  assert.equal(refused.shown("ready"), true);
+  assert.equal(refused.shown("deleted"), false);
+
+  const failed = await leaving({ "/api/account/delete": answer(503, { error: "unavailable" }) });
+  failed.found.get("leave-do").fire("click");
+  await settle();
+  assert.match(failed.text("problem"), /Something went wrong on our side/);
+  assert.equal(failed.shown("account"), true);
+  assert.equal(failed.shown("leave-question"), true);
+  assert.equal(failed.found.get("leave-keep").disabled, false);
+  assert.equal(failed.paths().at(-1), "/api/sign-in/begin");
+});
+
+test("a passkey that does not sign in deletes nothing", async () => {
+  let finished = 0;
+  const page = await leaving({
+    "/api/sign-in/finish": () => (finished++ === 0 ? answer(200, { pass, teams: [] }) : answer(400)),
+  });
+
+  page.found.get("leave-do").fire("click");
+  await settle();
+
+  assert.match(page.text("problem"), /could not sign you in/);
+  assert.equal(page.paths().includes("/api/account/delete"), false);
+  assert.equal(page.shown("account"), true);
+});
+
+test("the question's ceremony is renewed while it is open and no more once it is left", async () => {
+  const page = await signedIn({});
+  page.found.get("leave").fire("click");
+  await settle();
+  let before = page.sent.length;
+  page.fireTimers();
+  await settle();
+  assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
+
+  page.found.get("leave-keep").fire("click");
+  await settle();
+  before = page.sent.length;
+  for (let i = 0; i < 3; i++) {
+    page.fireTimers();
+    await settle();
+  }
+  assert.deepEqual(page.paths().slice(before), []);
+  assert.equal(page.shown("problem"), false);
+
+  // Opened again, it asks for a ceremony again.
+  page.found.get("leave").fire("click");
+  await settle();
+  assert.equal(page.paths().at(-1), "/api/sign-in/begin");
 });

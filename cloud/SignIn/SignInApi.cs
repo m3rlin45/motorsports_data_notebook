@@ -88,6 +88,9 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string InviteMemberRoute = "/members/invite";
 
+    /// <summary>An account deleted by its own fresh pass (#434 B8, slice 6).</summary>
+    private const string DeleteAccountRoute = "/account/delete";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -142,6 +145,12 @@ public static class SignInApi
     /// <inheritdoc cref="OpenPath"/>
     public const string InviteMemberPath = ApiRoutes.PagesPrefix + InviteMemberRoute;
 
+    /// <summary>The path of <see cref="DeleteAccountRoute"/>, as a request names it.</summary>
+    public const string DeleteAccountPath = ApiRoutes.PagesPrefix + DeleteAccountRoute;
+
+    /// <summary>The word the account's page asks to be typed before an account is deleted, and the route asks for again.</summary>
+    public const string AccountDeletionWord = "delete";
+
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
 
@@ -151,8 +160,8 @@ public static class SignInApi
     /// </summary>
     public const string SignedInPath = "/signed-in";
 
-    /// <summary>How long a pass lasts (#434 B2): one key touch per sitting.</summary>
-    public static readonly TimeSpan PassLifetime = TimeSpan.FromMinutes(5);
+    /// <summary>How long a pass lasts (#434 B2): one key touch per sitting (<see cref="PassTimes.Lifetime"/>).</summary>
+    public static readonly TimeSpan PassLifetime = PassTimes.Lifetime;
 
     /// <summary>How long the web app's one-time code can be redeemed (#434 B2).</summary>
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromSeconds(60);
@@ -975,6 +984,67 @@ public static class SignInApi
             }
         );
 
+        // The account deleted by its own act (#434 B8; #443 K8; slice 6), given a pass its passkey made
+        // within the last two minutes and the word typed on the page: all of it or, where the
+        // account owns a team, nothing, which the answer says.
+        api.MapPost(
+            DeleteAccountRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.DeleteAccountRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "account delete", NotTheRoutes);
+                }
+
+                if (request.Confirmation != AccountDeletionWord)
+                {
+                    return RefusedFor(logger, "account delete", "the word typed is not the one the page asks for");
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "account delete", "the pass is not 32 bytes in base64url");
+                }
+
+                if (MailAddresses.AsKept(request.Address) is not { } address)
+                {
+                    return RefusedFor(logger, "account delete", "the address the page showed is not an address");
+                }
+
+                try
+                {
+                    var deleted = await signIn.DeleteAccountAsync(pass, address, cancel);
+                    if (deleted is SignInStep<AccountDeletion>.Done { Made: var made })
+                    {
+                        if (made.Deleted)
+                        {
+                            logger.LogInformation(
+                                "Account {Account} was deleted: {Memberships} memberships removed, {Invitations} invitations revoked.",
+                                made.Account,
+                                made.Memberships,
+                                made.Invitations
+                            );
+                        }
+                        else
+                        {
+                            logger.LogInformation("Account {Account} was not deleted: it owns a team.", made.Account);
+                        }
+                    }
+
+                    return Answered(
+                        deleted,
+                        "account delete",
+                        logger,
+                        made => Results.Json(new AccountDeletedAnswer(made.Deleted, made.OwnsTeam), SignInJson.Strict.AccountDeletedAnswer)
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
         // The web app's server redeems the code with the PKCE verifier: a sign-in, and its token once.
         server.MapPost(
             ApiRoutes.TokenRoute,
@@ -1731,6 +1801,12 @@ internal sealed record InviteMemberRequest(string Pass, string Role, string Addr
 /// <summary>The invitation was made and mailed.</summary>
 internal sealed record InvitedAnswer(bool Invited);
 
+/// <summary>What the account's page sends to delete the account: a pass its passkey made just before, the address the page showed, and the word typed.</summary>
+internal sealed record DeleteAccountRequest(string Pass, string Address, string Confirmation);
+
+/// <summary>What came of it: deleted, or not, because the account owns a team (nothing was changed).</summary>
+internal sealed record AccountDeletedAnswer(bool Deleted, bool OwnsTeam);
+
 /// <summary>An engineer's members page: the reader's role, and the pending invitations they made (#433, ruling 93).</summary>
 internal sealed record OwnInvitationsAnswer(string Role, InvitationAnswer[] Invitations);
 
@@ -1834,6 +1910,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(RoleChangedAnswer))]
 [JsonSerializable(typeof(InviteMemberRequest))]
 [JsonSerializable(typeof(InvitedAnswer))]
+[JsonSerializable(typeof(DeleteAccountRequest))]
+[JsonSerializable(typeof(AccountDeletedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>

@@ -1,7 +1,8 @@
 // The account's page (#434, "The email address, and recovery"): the person signs in with a
 // passkey, and the account's pass shows the account's address and what has happened to it, newest
-// first; a new address can be asked for, whose link is mailed to it. No team is picked or named.
-// Loaded after common.js.
+// first; a new address can be asked for, whose link is mailed to it; and the account can be
+// deleted (#434 B8), asked twice in the page with a word typed, under the passkey asked for again.
+// No team is picked or named. Loaded after common.js.
 //
 // The pass is kept in this page alone, for as long as the service takes it (five minutes; no
 // storage). When the service no longer takes it, the page says the sitting ended and the person
@@ -20,6 +21,11 @@ const messages = {
   notAnAddress: "That is not an email address a link can be mailed to. Check it and try again.",
   busy: "Too many people are asking for a link right now. Try again in a moment.",
   unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+  ownsTeam:
+    "This account owns a team, so it was not deleted and nothing changed. Hand the team over to another member first.",
+  otherAccount:
+    "Nothing was deleted: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
+  notDeleted: "Your account was not deleted. Sign in again to go on.",
 };
 
 // What each kind of event is called on the page; a kind not named here is shown as it is.
@@ -217,6 +223,140 @@ input.addEventListener("keydown", (event) => {
     ask();
   }
 });
+
+// --- Deleting the account --------------------------------------------------------------------
+//
+// The outlined button opens the question in the page; the red one appears once the word is
+// typed, and its press asks for the passkey again: the service deletes only with a pass made in
+// the last two minutes. That pass must be this account's, which the page checks by reading the
+// account with it before it sends the deletion.
+
+const word = "delete";
+const leaveButton = document.getElementById("leave");
+const keepButton = document.getElementById("leave-keep");
+const wordInput = document.getElementById("leave-word");
+const doButton = document.getElementById("leave-do");
+
+// The question's ceremony is kept only while the question is open: closed, the keeper's next
+// renewal opens none and sets no timer, so the page stops asking the service for one.
+let questionOpen = false;
+
+const leaver = keepCeremony({
+  button: doButton,
+  open: () => (questionOpen ? open() : Promise.resolve(null)),
+  ready() {},
+  refused() {
+    if (questionOpen) {
+      problem(messages.unavailable);
+    }
+  },
+  failed() {
+    if (questionOpen) {
+      problem(messages.unavailable);
+    }
+  },
+  ask(options) {
+    return navigator.credentials.get({ publicKey: requestOptions(options) });
+  },
+  answer: leave,
+  messages,
+});
+
+function closeQuestion() {
+  questionOpen = false;
+  leaver.renew();
+  wordInput.value = "";
+  show("leave-question", false);
+  show("leave-do", false);
+  show("leaving", true);
+  show("leave", true);
+  leaveButton.focus?.();
+}
+
+// The address the page showed when the question was asked: what the person read, compared with
+// the account the fresh passkey names, and sent, so that the service compares it again.
+let shownAddress = null;
+
+leaveButton.addEventListener("click", () => {
+  shownAddress = document.getElementById("address").textContent;
+  problem(null);
+  wordInput.value = "";
+  show("leave", false);
+  show("leave-do", false);
+  show("leave-question", true);
+  keepButton.disabled = false;
+  keepButton.focus?.();
+  questionOpen = true;
+  leaver.renew();
+});
+
+keepButton.addEventListener("click", closeQuestion);
+
+wordInput.addEventListener("input", () => {
+  show("leave-do", wordInput.value.trim() === word);
+});
+
+async function posted(path, body) {
+  try {
+    return await post(path, body);
+  } catch {
+    return null;
+  }
+}
+
+// The passkey's answer: a fresh pass, the account read with it to know it is this one, then the
+// deletion with the word typed.
+async function leave(used, credential) {
+  const typed = wordInput.value.trim();
+  const shown = shownAddress;
+  keepButton.disabled = true;
+  show("deleting", true);
+  const done = (message, renew) => {
+    show("deleting", false);
+    keepButton.disabled = false;
+    problem(message);
+    if (renew) {
+      leaver.renew();
+    }
+  };
+
+  const signed = await posted("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
+  if (signed === null || signed.status !== 200) {
+    return done(signed?.status === 400 ? messages.notSignedIn : messages.unavailable, true);
+  }
+  const fresh = signed.body.pass;
+  const own = await posted("/api/account/read", { pass: fresh });
+  if (own === null || own.status !== 200) {
+    return done(messages.unavailable, true);
+  }
+  if (own.body.address !== shown) {
+    return done(messages.otherAccount, true);
+  }
+  held = { pass: fresh, at: Date.now() };
+
+  const deleted = await posted("/api/account/delete", { pass: fresh, address: shown, confirmation: typed });
+  if (deleted !== null && deleted.status === 200 && deleted.body.deleted === true) {
+    held = null;
+    show("deleting", false);
+    show("account", false);
+    problem(null);
+    show("deleted", true);
+    return;
+  }
+  if (deleted !== null && deleted.status === 200 && deleted.body.ownsTeam === true) {
+    done(messages.ownsTeam, false);
+    closeQuestion();
+    return;
+  }
+  if (deleted !== null && deleted.status === 400) {
+    done(null, false);
+    closeQuestion();
+    ended();
+    problem(messages.notDeleted);
+    return;
+  }
+  done(messages.unavailable, true);
+}
 
 function start() {
   show("retry", false);

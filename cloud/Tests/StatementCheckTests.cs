@@ -301,6 +301,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
         Assert.False(Assert.Single(statements, found => found.Text == WaysRound.FieldText).IsMembershipWrite);
         Assert.Equal(
             [
+                $"{nameof(SignInAcrossTeamsSql)}.{nameof(SignInAcrossTeamsSql.DeleteMembershipsOfAccount)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.ChangeRole)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.MakeMembership)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.RemoveMembership)}",
