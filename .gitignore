@@ -55,8 +55,9 @@ workspace/
 # Data files
 *.csv
 *.parquet
-# ...except the committed tire dataset
+# ...except the committed tire dataset and the surveyed track tables (#251)
 !data/tire_dataset/**/*.parquet
+!data/lapsim/survey/*.csv
 
 # JupyterLite build output
 dist/
