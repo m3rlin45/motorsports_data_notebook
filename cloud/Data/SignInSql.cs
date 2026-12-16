@@ -56,8 +56,11 @@ internal static class SignInSql
 
     /// <summary>
     /// The invitation a link names, if it can be accepted now, with what its page shows: pending
-    /// and unexpired, with its address, naming a person the team has not removed (an invitation
-    /// that names none is not accepted), of a team that is active, its address no account's.
+    /// and unexpired, not revoked, with its address, naming a person the team has not removed (an
+    /// invitation that names none is not accepted), of a team that is active, its address no
+    /// account's. One that is scoped or carries a guardian's consent is not accepted either, as
+    /// <see cref="CloseInvitation"/> refuses it: this release cannot honour either (#434, slice 6
+    /// lifts it when it does).
     /// </summary>
     internal static readonly Statement<InvitationAt, AcceptableInvitation> InvitationToAccept = Statement<
         InvitationAt,
@@ -69,7 +72,8 @@ internal static class SignInSql
         join team.person p on p.team_id = @team and p.id = i.person_id and p.removed_at is null
         join operator.team o on o.id = @team and o.status = 'active'
         where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
-            and i.email is not null
+            and i.revoked_at is null and i.email is not null
+            and not i.scoped and i.guardian_consent_at is null
             and not exists (select from account.user_account u where u.email = i.email)
         """
     );
@@ -101,8 +105,11 @@ internal static class SignInSql
 
     /// <summary>
     /// The invitation accepted and its address cleared: the one update that finds it still
-    /// pending and unexpired, with its address and its person. It answers the address it held, the
-    /// role and the person (PostgreSQL 18's <c>old</c>: the row before the update).
+    /// pending, unexpired and not revoked, with its address and its person. It answers the address
+    /// it held, the role and the person (PostgreSQL 18's <c>old</c>: the row before the update).
+    /// One that is scoped or carries a guardian's consent is refused: this release would make of it
+    /// a member who is not scoped, or an account with no birth date for someone under 16 (#434,
+    /// slice 6 lifts it when it honours both).
     /// </summary>
     internal static readonly Statement<InvitationOf, ClosedInvitation> CloseInvitation = Statement<
         InvitationOf,
@@ -111,7 +118,8 @@ internal static class SignInSql
         """
         update team.invitation set accepted_at = now(), email = null
         where team_id = @team and id = @Invitation and accepted_at is null and expires_at > now()
-            and email is not null and person_id is not null
+            and revoked_at is null and email is not null and person_id is not null
+            and not scoped and guardian_consent_at is null
         returning old.email, role, person_id
         """
     );

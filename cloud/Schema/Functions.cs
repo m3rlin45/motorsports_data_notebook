@@ -337,8 +337,12 @@ public sealed record Function(
             """
         ),
         // Every write to a membership leaves an audit entry in the same transaction (#434 B9).
-        // Who acted is what the writer says of itself for the transaction; without that, the
-        // database role that wrote.
+        // Who acted is what the sign-in service says of itself for the transaction (the settings
+        // audit.actor_kind and audit.actor_id); without that, the database role that wrote. For any
+        // other role the entry names that role and no actor id, whatever the role has set: any
+        // login can set a setting, and a membership is the sign-in service's to write. The detail
+        // says a guardian's consent, when and by whom, so that giving one and losing one are both
+        // in the log.
         new(
             Roles.TeamSchema,
             "membership_audit",
@@ -346,11 +350,12 @@ public sealed record Function(
             "trigger",
             "volatile",
             Definer: false,
-            """
+            $"""
 
             declare
                 m record;
                 what text;
+                by_signin boolean := current_user = '{Roles.SignIn}';
             begin
                 if tg_op = 'DELETE' then
                     -- A purge deletes the team's anchor row and everything under it: there is
@@ -370,8 +375,11 @@ public sealed record Function(
                 insert into team.audit_outbox (team_id, actor_id, actor_kind, action, target_id, target_kind, detail)
                 values (
                     m.team_id,
-                    nullif(current_setting('audit.actor_id', true), '')::uuid,
-                    coalesce(nullif(current_setting('audit.actor_kind', true), ''), 'database role ' || current_user),
+                    case when by_signin then nullif(current_setting('audit.actor_id', true), '')::uuid end,
+                    coalesce(
+                        case when by_signin then nullif(current_setting('audit.actor_kind', true), '') end,
+                        'database role ' || current_user
+                    ),
                     what,
                     m.id,
                     'membership',
@@ -382,7 +390,9 @@ public sealed record Function(
                         case when m.scoped then 'scoped' end,
                         'until ' || m.ends_at,
                         'support: ' || m.support_reason,
-                        case when m.by_operator then 'by the operator' end
+                        case when m.by_operator then 'by the operator' end,
+                        'guardian''s consent ' || m.guardian_consent_at,
+                        'confirmed by ' || m.guardian_consent_by
                     )
                 );
                 return null;

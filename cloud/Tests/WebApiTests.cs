@@ -232,8 +232,8 @@ public sealed class WebApiTests(TestCluster cluster)
         await hand.RunAsync("insert into team.person (team_id, id, name) values (@team, @person, 'Bea Driver')", Cancel, ("team", owner.Team), ("person", person));
         await hand.RunAsync(
             """
-            insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
-            values (@team, @id, 'bea@example.com', 'driver', @person, @hash, now() + interval '7 days')
+            insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+            values (@team, @id, 'bea@example.com', 'driver', @person, (select o.person_id from team.invitation o where o.team_id = @team and o.role = 'owner'), @hash, now() + interval '7 days')
             """,
             Cancel,
             ("team", owner.Team),

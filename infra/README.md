@@ -141,19 +141,23 @@ log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time
 - `migrate` is one transaction (#443 K10.5), run whole at every deploy: the policy script; each
   numbered file of `cloud/Schema/migrations/` that the database has not seen; the policy script
   again, which gives a new table everything; then the catalog test (`cloud/Schema/Catalog.cs`).
-  All of a release or none.
+  All of a release or none. A file that alters tables can meet a transaction in flight, an
+  acceptance or a make-team for instance, in a deadlock: the database ends one of the two whole,
+  so the person tries again or the deploy is run again.
 
 **Two scripts and a test.** A script is a list of rules, each a query that answers the statements
 that would make it hold, so a run changes only what differs and lists each change. The roles
 script is the `guard` step's. The policy script (`cloud/Schema/Policies.cs`) is every grant,
 policy, function and trigger, each written as the role that owns the thing: a migration file holds
 tables and nothing else, and a table a file makes is given all of it by the script's second pass,
-with no line written for it. The scripts give and put back; they take away one kind of thing, a
+with no line written for it. The scripts give and put back; they take away two kinds of thing: a
 function of ours that is no longer on the list (a release that changes a function's arguments
-leaves the old one behind). The catalog test reads the database as the release leaves it and holds
-it to exact lists: a role that is not ours or the instance's, a superuser beside the instance's
-own, a login holding a role it is not listed with, a schema or a grant on one, a right on the
-database beside connecting for each login, a table that is neither in `team` nor on the table
+leaves the old one behind), and a right on a whole table that an earlier release gave and the
+policy script names as withdrawn (`Policies.Withdrawn`), which it takes back before it gives the
+columns that are still given. The catalog test reads the database as the release leaves it and
+holds it to exact lists: a role that is not ours or the instance's, a superuser beside the
+instance's own, a login holding a role it is not listed with, a schema or a grant on one, a right
+on the database beside connecting for each login, a table that is neither in `team` nor on the table
 list, a table that is not its schema's owner's, a view, a function or a right to run one, a
 default right, a right on any table or column, a policy, a trigger, a trigger that is switched off
 (PostgreSQL's own, which do a key's cascade, included), a rewrite rule; and of every team table
@@ -167,15 +171,15 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 
 | Table | Holds |
 |---|---|
-| `account.user_account` | a user: one account per address, kept lower-case |
+| `account.user_account` | a user: one account per address, kept lower-case. Its birth date, from which 13, 16 and 18 are worked out, and its country of residence, two upper-case letters of ISO 3166-1 (`0006`): asked when an invitation is accepted. A birth date is 1900-01-01 or later. An account made before the column has none until it is given one |
 | `account.sign_in` | one user signed in to one team, found by the SHA-256 of its token; the token itself is never in the database |
 | `account.sign_in_use` | a sign-in's last use, in a row of its own with no key to the sign-in, so that a request held open does not keep the sign-in from being ended |
 | `operator.team` | the registry of teams, with the status the guard reads: it admits a request only to an `active` one |
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
 | `team.person` | the team's record of someone, with the name the team wrote |
-| `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check |
-| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below) |
-| `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`) |
+| `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it |
+| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log |
+| `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent, which is carried to the membership: until slice 6 honours them, an invitation that is scoped or carries a consent is not accepted. An owner's is never scoped and carries no consent. Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
 | `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one |
 | `account.page_pass` | the sign-in host's pass, by its hash: for an account, and for a team if it names one. A row is never changed: picking a team makes a second pass, which ends when the first does |
@@ -186,12 +190,21 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 
 A released file is never edited, so what it freezes is the keys and the checks. A value whose
 list may still grow (a status, a kind) has no check, and the guard admits one value of it. Held
-back until something uses them: a team's plan and limits, deletion marks, a minor's fields; and
-of slice 4's tables (`0003`) a passkey's label and its attestation data (which cannot be had
-later for a passkey enrolled before it is kept; attestation is deferred by ruling), a ceremony's
-user, a code's return address, an invitation's inviter and its `scoped` flag, country and age.
-Owed: nothing removes a used or expired ceremony, pass or code yet; that comes with the job
-runner (slice 7).
+back until something uses them: a team's plan and limits, deletion marks, a person's `minor`
+flag; and of slice 4's tables (`0003`) a passkey's label and its attestation data (which cannot
+be had later for a passkey enrolled before it is kept; attestation is deferred by ruling), a
+ceremony's user, a code's return address. A birth date's floor is a constant; no check holds it to
+the past: that depends on the clock and its time zone, and the sign-in service's own 13 years is
+the stricter rule. Owed: nothing removes a used or expired ceremony, pass or code yet, nor clears
+the address of an invitation revoked or expired; that comes with the job runner (slice 7).
+
+Who invited and who confirmed a guardian's consent are plain ids with no key, as the audit log's
+actor and target are: with a key, the web server's deletion of the person would rewrite the row,
+erasing who confirmed a consent and writing the membership's audit entry in the web server's
+transaction. The sign-in service alone writes either. What that costs: the database does not hold
+either id to a person of the team, so the sign-in service takes it from the acting account's own
+membership in that team, read in the same transaction and never from a request; and a deleted
+person's id stays on the row, naming nothing, which a check for dangling ids must not report.
 
 **The guard** (#443 K10.3; `cloud/Schema/Functions.cs`). The web server names no team. A request
 is a transaction that takes `team_role` and calls `guard.enter` with the hash of the user's
@@ -218,7 +231,7 @@ makes can be run by nobody until the script says who.
 | Role | May |
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins; read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, and closes one by its two columns); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes two things there, in a recovery only: the account's passkeys and its passes; every other row goes with its account. It cannot enter a team |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing four columns only (the address, when it was verified, the birth date, the country); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes two things there, in a recovery only: the account's passkeys and its passes; every other row goes with its account. It cannot enter a team |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -236,7 +249,9 @@ statement check's list that is there by this ruling. It is named at the start, o
 transaction learns the actor from what it reads (an invitation accepted: the account is the
 passkey's), as soon as it knows it, and once. A transaction that named none gets the role that
 wrote (`database role signin_role`, `database role migrator`), so that a change made outside the
-services never looks like a person's. A step cannot write a membership without naming the actor:
+services never looks like a person's. The trigger takes the two settings only where the role
+writing is the sign-in service's: a write by any other role gets that role and no actor id,
+whatever the transaction set, since any login can set a setting. A step cannot write a membership without naming the actor:
 a membership's statement is a `MembershipWrite`, which the data layer refuses to send in a
 transaction that has named none, and the statement check refuses a plain statement whose plan
 writes `team.membership` (and a `MembershipWrite` that writes none).

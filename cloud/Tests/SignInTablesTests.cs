@@ -87,7 +87,7 @@ public sealed class SignInTablesTests(TestCluster cluster)
         "invitation_email_lower"
     )]
     [InlineData("update team.invitation set email = 'owner@alpha.example'", PostgresErrorCodes.CheckViolation, "invitation_accepted_clears_email")]
-    [InlineData("update team.invitation set role = 'boss'", PostgresErrorCodes.CheckViolation, "invitation_role")]
+    [InlineData("update team.invitation set role = 'boss', invited_by = person_id", PostgresErrorCodes.CheckViolation, "invitation_role")]
     [InlineData("update team.invitation set token_hash = sha224('x')", PostgresErrorCodes.CheckViolation, "invitation_token_hash_length")]
     [InlineData(
         "insert into team.invitation (team_id, role, token_hash, expires_at) select team_id, role, token_hash, expires_at from team.invitation",
@@ -217,8 +217,8 @@ public sealed class SignInTablesTests(TestCluster cluster)
             await connection.RunAsync("insert into team.person (team_id, id, name) values (@team, @person, 'A driver')", Cancel, ("team", team.Team), ("person", person));
             await connection.RunAsync(
                 """
-                insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
-                values (@team, @id, 'driver@example.com', 'driver', @person, @hash, now() + interval '7 days')
+                insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+                values (@team, @id, 'driver@example.com', 'driver', @person, (select o.person_id from team.invitation o where o.team_id = @team and o.role = 'owner'), @hash, now() + interval '7 days')
                 """,
                 Cancel,
                 ("team", team.Team),
