@@ -35,8 +35,9 @@ internal sealed class EnrolmentSamples : SampleFile
                 new FirstPasskey(Guid.CreateVersion7(), world.First, World.MadeUp(), World.MadeUp(), 0, true, ["internal"]),
                 1
             ),
-            // A's joiner, as the person A's invitation names; B's twin of that person is in B.
-            Writes(SignInSql.MakeMembership, new NewMembership(a.Team, Guid.CreateVersion7(), world.InvitedPerson, a.Joiner, "driver"), 1),
+            // A's joiner, as the person A's invitation names; B's twin of that person is in B. The
+            // joiner's account acts, as in an acceptance.
+            Writes(SignInSql.MakeMembership, new NewMembership(a.Team, Guid.CreateVersion7(), world.InvitedPerson, a.Joiner, "driver"), Actor.User(a.Joiner), 1),
             Writes(SignInSql.RecordEnrolment, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
         ];
     }

@@ -51,11 +51,14 @@ public sealed class AddressChangeTests(TestCluster cluster)
 
     private Task<string> AddressOf(Guid user) => Look<string>("select email from account.user_account where id = @user", ("user", user));
 
-    /// <summary>The changes there are and the account's address: what a refusal must leave as it found.</summary>
+    /// <summary>
+    /// The changes there are, the account's address, and the teams' audit rows of its changes: what
+    /// a refusal must leave as it found.
+    /// </summary>
     private Task<string> State(Guid user) =>
         Look<string>(
             """
-            select format('changes %s (%s pending, %s used, %s ended, %s without an address), address %s, recoveries open %s, events %s',
+            select format('changes %s (%s pending, %s used, %s ended, %s without an address), address %s, recoveries open %s, events %s, teams told %s',
                 (select count(*) from account.address_change),
                 (select count(*) from account.address_change where used_at is null and ended_at is null),
                 (select count(*) from account.address_change where used_at is not null),
@@ -63,7 +66,8 @@ public sealed class AddressChangeTests(TestCluster cluster)
                 (select count(*) from account.address_change where new_email is null),
                 (select email from account.user_account where id = @user),
                 (select count(*) from account.recovery where used_at is null and ended_at is null),
-                (select count(*) from account.user_security_event where kind = 'address changed'))
+                (select count(*) from account.user_security_event where kind = 'address changed'),
+                (select count(*) from team.audit_outbox where action = 'address changed' and actor_id = @user))
             """,
             ("user", user)
         );
@@ -81,7 +85,7 @@ public sealed class AddressChangeTests(TestCluster cluster)
         var second = await MadeAsync(pass, "other@example.com");
 
         Assert.Equal(
-            "changes 2 (1 pending, 0 used, 1 ended, 0 without an address), address owner@alpha.example, recoveries open 0, events 0",
+            "changes 2 (1 pending, 0 used, 1 ended, 0 without an address), address owner@alpha.example, recoveries open 0, events 0, teams told 0",
             await State(team.User)
         );
         var confirming = await PassAsync(team);
@@ -133,7 +137,7 @@ public sealed class AddressChangeTests(TestCluster cluster)
         var unavailable = Assert.IsType<AddressAsking.Unavailable>(asking);
         Assert.Equal(team.User, unavailable.Account);
         Assert.Equal(
-            "changes 2 (0 pending, 0 used, 2 ended, 1 without an address), address owner@alpha.example, recoveries open 0, events 0",
+            "changes 2 (0 pending, 0 used, 2 ended, 1 without an address), address owner@alpha.example, recoveries open 0, events 0, teams told 0",
             await State(team.User)
         );
         Assert.Equal(0L, await Look<long>("select count(*) from account.address_change where new_email = @taken", ("taken", taken)));
@@ -266,7 +270,7 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal(done, Assert.Single(told));
         Assert.Equal((team.User, World.OwnerAddress("alpha")), (done.Account, done.OldAddress));
         Assert.Equal(
-            "changes 2 (0 pending, 1 used, 1 ended, 0 without an address), address new@example.com, recoveries open 0, events 1",
+            "changes 2 (0 pending, 1 used, 1 ended, 0 without an address), address new@example.com, recoveries open 0, events 1, teams told 1",
             await State(team.User)
         );
         Assert.True(await Look<bool>("select email_verified_at > now() - interval '1 minute' from account.user_account where id = @user", ("user", team.User)));
@@ -281,6 +285,39 @@ public sealed class AddressChangeTests(TestCluster cluster)
         Assert.Equal((NewAddress, "passkey used", "address changed"), (page.Address, page.Events[0].Kind, page.Events[1].Kind));
         Assert.IsType<RecoveryAsking.NoAccount>((await World.AskRecoveryAsync(cluster, World.OwnerAddress("alpha"), Cancel)).Asking);
         Assert.IsType<RecoveryAsking.Made>((await World.AskRecoveryAsync(cluster, NewAddress, Cancel)).Asking);
+    }
+
+    /// <summary>
+    /// A confirmation writes one audit row in each team the account is a live member of, in its
+    /// transaction (#433, ruling 100): the account as who acted, its membership there, and the
+    /// address it had and the address it has. A team whose membership has ended is not told.
+    /// </summary>
+    [Fact]
+    public async Task AConfirmationTellsEachTeamTheAccountIsALiveMemberOfTheOldAddressAndTheNew()
+    {
+        var alpha = await OneTeam();
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var charlie = await World.MakeTeamAsync(cluster, "charlie", Cancel);
+        var inBravo = await World.JoinAsync(cluster, bravo.Team, alpha.User, "Alpha's owner", "driver", Cancel);
+        var inCharlie = await World.JoinAsync(cluster, charlie.Team, alpha.User, "Alpha's owner", "viewer", Cancel);
+        await Hand("update team.membership set ends_at = now() - interval '1 second' where id = @id", ("id", inCharlie));
+        var link = await MadeAsync(await PassAsync(alpha));
+
+        Assert.IsType<SignInStep<AddressChanged>.Done>(await ConfirmAsync(await PassAsync(alpha), link));
+
+        Assert.Equal(
+            $"""
+            {alpha.Team} user {alpha.User} address changed membership {alpha.Membership}: from owner@alpha.example to {NewAddress}
+            {bravo.Team} user {alpha.User} address changed membership {inBravo}: from owner@alpha.example to {NewAddress}
+            """.ReplaceLineEndings("\n"),
+            await Look<string>(
+                """
+                select string_agg(format('%s %s %s %s %s %s: %s', team_id, actor_kind, actor_id, action, target_kind, target_id, detail), e'\n' order by team_id = @alpha desc)
+                from team.audit_outbox where action = 'address changed'
+                """,
+                ("alpha", alpha.Team)
+            )
+        );
     }
 
     private async Task<AccountPage> ReadAsync(byte[] pass, int most = SignIn.SignInApi.EventsShown)
@@ -480,7 +517,7 @@ public sealed class AddressChangeTests(TestCluster cluster)
 
         Assert.Equal("the address was taken since it was asked for: an account has it, or a team invited it", refused.Why);
         Assert.Equal(
-            "changes 1 (0 pending, 0 used, 1 ended, 0 without an address), address owner@alpha.example, recoveries open 0, events 0",
+            "changes 1 (0 pending, 0 used, 1 ended, 0 without an address), address owner@alpha.example, recoveries open 0, events 0, teams told 0",
             await State(team.User)
         );
     }

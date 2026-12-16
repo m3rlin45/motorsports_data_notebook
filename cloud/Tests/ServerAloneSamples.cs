@@ -57,6 +57,32 @@ internal sealed class Sample<TArguments, TRow>(Statement<TArguments, TRow> state
 }
 
 /// <summary>
+/// A membership's statement's sample (<see cref="MembershipWrite{TArguments}"/>): sent by the
+/// sign-in service in a transaction that names <paramref name="actor"/> first, as only such a
+/// transaction sends it; its one run writes <paramref name="rows"/> rows.
+/// </summary>
+internal sealed class MembershipSample<TArguments>(MembershipWrite<TArguments> write, TArguments arguments, Actor actor, int rows) : Sample
+    where TArguments : notnull
+{
+    public override object Statement => write;
+
+    public override int Runs => 1;
+
+    public override Answered Expected(int run) => Answered.OfWritten(rows);
+
+    public override async Task<Answered> SendAsync(Senders senders, Sender sender, int run) =>
+        sender == Sender.SignIn
+            ? Answered.OfWritten(
+                await senders.AsSignInAsync(async transaction =>
+                {
+                    await transaction.ActAsAsync(actor);
+                    return await transaction.RunAsync(write, arguments);
+                })
+            )
+            : throw new InvalidOperationException("a membership is written by the sign-in service alone");
+}
+
+/// <summary>
 /// A file of samples (#443 K10.4, the server alone): the samples of one part of the build, in a
 /// file of its own under <c>ServerAloneSamples/</c>, so that the steps built side by side each add
 /// a file and none edits another's. Every file is gathered by <see cref="ServerAloneSamples.Of"/>,
@@ -72,6 +98,10 @@ internal abstract class SampleFile
     /// <summary>A statement's sample whose one run answers <paramref name="rows"/>.</summary>
     internal static Sample<TArguments, TRow> Reads<TArguments, TRow>(Statement<TArguments, TRow> statement, TArguments arguments, params TRow[] rows)
         where TArguments : notnull => new(statement, [(arguments, Answered.OfRows(rows))]);
+
+    /// <summary>A membership's statement's sample, sent with <paramref name="actor"/> named, whose one run writes <paramref name="rows"/> rows.</summary>
+    internal static MembershipSample<TArguments> Writes<TArguments>(MembershipWrite<TArguments> write, TArguments arguments, Actor actor, int rows)
+        where TArguments : notnull => new(write, arguments, actor, rows);
 
     /// <summary>A statement's sample whose one run writes <paramref name="rows"/> rows.</summary>
     internal static Sample<TArguments, None> Writes<TArguments>(Statement<TArguments, None> statement, TArguments arguments, int rows)

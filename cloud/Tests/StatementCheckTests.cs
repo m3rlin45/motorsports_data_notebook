@@ -62,11 +62,14 @@ public sealed class StatementCheckTests(TestCluster cluster)
             .SelectMany(assembly => assembly.GetTypes())
             .Where(type => !type.ContainsGenericParameters)
             .SelectMany(type => type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            .Where(field => field.FieldType.IsGenericType && field.FieldType.GetGenericTypeDefinition() == typeof(Statement<,>))
+            .Where(field =>
+                field.FieldType.IsGenericType && field.FieldType.GetGenericTypeDefinition() is var kind && (kind == typeof(Statement<,>) || kind == typeof(MembershipWrite<>))
+            )
             .Select(field => ($"{field.DeclaringType!.Name}.{field.Name}", field.GetValue(null)!.ToString()!))
             .ToList();
 
         Assert.Contains(("SignInSql.InviteOwner", SignInSql.InviteOwner.ToString()), declared);
+        Assert.Contains(("SignInSql.MakeMembership", SignInSql.MakeMembership.ToString()), declared);
         Assert.All(declared, field => Assert.Contains(field, scanned));
 
         var across = Path.Combine("Data", StatementScan.AcrossTeamsFile);
@@ -100,9 +103,10 @@ public sealed class StatementCheckTests(TestCluster cluster)
 
     /// <summary>
     /// Raw text leaves the data layer only by its named doors: the way in's two texts, sent by
-    /// <see cref="TeamDatabase"/> alone, the roles a transaction takes, and the two literals the
-    /// data layer hands the driver itself. The list is held exactly, so that a new door, or a new
-    /// text through one, is a line here, seen in review.
+    /// <see cref="TeamDatabase"/> alone, the roles a transaction takes, and the three literals the
+    /// data layer hands the driver itself (its answer to <c>/health</c>, a transaction's first line,
+    /// and the actor a transaction names, #433 ruling 90). The list is held exactly, so that a new
+    /// door, or a new text through one, is a line here, seen in review.
     /// </summary>
     [Fact]
     public void RawTextLeavesTheDataLayerOnlyByItsNamedDoors()
@@ -114,6 +118,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
             [
                 "driver | MainDatabase | select 1",
                 "driver | MainDatabase | set transaction read write; set local role {role}",
+                "driver | Transaction | select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
                 "role | SignInDatabase | signin_role",
                 "role | TeamDatabase | team_role",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
@@ -254,6 +259,49 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 ),
             ],
             crosses: true
+        );
+    }
+
+    /// <summary>
+    /// A statement that writes a membership is a <see cref="MembershipWrite{TArguments}"/>, which
+    /// only a transaction that has named who acts sends (#433, ruling 90), and only such a statement
+    /// is one: a plain statement that inserts, updates or deletes a membership, from a common table
+    /// expression too, is refused, and so is a membership's statement that writes none. The scan
+    /// tells a statement made one from the expression that makes it, and the build has one.
+    /// </summary>
+    [Fact]
+    public async Task AStatementThatWritesAMembershipIsAMembershipWriteAndNoOtherIs()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        const string insert = "insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @Id, @Other, @TeamId, @Name)";
+        const string update = "update team.membership set role = @Name where team_id = @team and id = @Id";
+        (string Text, bool Membership, StatementRule[] Rules)[] planted =
+        [
+            (insert, false, [StatementRule.MembershipWrite]),
+            (update, false, [StatementRule.MembershipWrite]),
+            ("delete from team.membership where team_id = @team and id = @Id", false, [StatementRule.MembershipWrite]),
+            ("with d as (delete from team.membership where team_id = @team and id = @Id returning id) select count(*) from d", false, [StatementRule.MembershipWrite]),
+            (insert + " on conflict (team_id, id) do update set role = excluded.role", false, [StatementRule.MembershipWrite]),
+            (insert, true, []),
+            (update, true, []),
+            ("update team.person set name = @Name where team_id = @team and id = @Id", true, [StatementRule.MembershipWrite]),
+            ("select role from team.membership where team_id = @team and id = @Id", true, [StatementRule.MembershipWrite]),
+        ];
+
+        await AssertRules(
+            planted.Select(
+                (each, index) =>
+                    (new FoundStatement($"planted {index}", Here, each.Text, typeof(Planted), null, IsMembershipWrite: each.Membership), each.Rules)
+            )
+        );
+
+        var (statements, _) = StatementScan.Scan(typeof(WaysRound).Assembly);
+        var made = Assert.Single(statements, found => found.Text == WaysRound.MembershipText);
+        Assert.Equal(($"{nameof(WaysRound)}.{nameof(WaysRound.Membership)}", true), (made.Name, made.IsMembershipWrite));
+        Assert.False(Assert.Single(statements, found => found.Text == WaysRound.FieldText).IsMembershipWrite);
+        Assert.Equal(
+            [$"{nameof(SignInSql)}.{nameof(SignInSql.MakeMembership)}"],
+            StatementScan.OfTheBuild().Statements.Where(found => found.IsMembershipWrite).Select(found => found.Name)
         );
     }
 
@@ -686,8 +734,11 @@ internal static class WaysRound
     public const string InLambda = "select 1 as in_lambda";
     public const string InAsync = "select 1 as in_async";
     public const string InLocalFunction = "select 1 as in_local_function";
+    public const string MembershipText = "delete from team.membership where team_id = @team and id = @Id";
 
     public static readonly Statement<None, None> Field = Statement<None, None>.Of(FieldText);
+
+    public static readonly MembershipWrite<Planted> Membership = new(Statement<Planted, None>.Of(MembershipText));
 
     public static Statement<Planted, None> Method() => Statement<Planted, None>.Of(InMethod);
 
@@ -759,7 +810,7 @@ internal static class PlantedRoles
     public static Task<int> NotALiteral(MainDatabase database, [ConstantExpected] string role) =>
         database.InTransactionAsync(role, _ => Task.FromResult(1), CancellationToken.None);
 
-    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Task<int>> Delegate(MainDatabase database) => database.InTransactionAsync;
+    public static Func<string, Func<Transaction, Task<int>>, CancellationToken, Actor?, Task<int>> Delegate(MainDatabase database) => database.InTransactionAsync;
 }
 
 /// <summary>Text handed to the driver itself.</summary>

@@ -61,6 +61,12 @@ internal enum StatementRule
 
     /// <summary>A statement of the file of those that cross teams which does not need to.</summary>
     NeedlessCrossing,
+
+    /// <summary>
+    /// A statement that writes <c>team.membership</c> and is not a <see cref="MembershipWrite{TArguments}"/>,
+    /// which only a transaction that has named who acts sends; or one made a membership's that writes none.
+    /// </summary>
+    MembershipWrite,
 }
 
 /// <summary>One thing the statement check refuses in one statement.</summary>
@@ -108,6 +114,12 @@ internal sealed record Finding(FoundStatement Statement, StatementRule Rule, str
 /// <para><b>The file that crosses teams.</b> A statement written in
 /// <see cref="StatementScan.AcrossTeamsFile"/> is spared the reading rule (a node that reads a team
 /// table unbound) and nothing else, and is refused if no node of it needs sparing.</para>
+/// <para><b>A membership's statement.</b> A statement with a node that writes <c>team.membership</c>,
+/// wherever in the tree, must be made a <see cref="MembershipWrite{TArguments}"/> as it is made
+/// (<see cref="FoundStatement.IsMembershipWrite"/>), which only a transaction that has named who
+/// acts sends (#433, ruling 90); and one made so must write a membership. A membership written by a
+/// cascade is in no plan: the one cascade to it is a team's purge, for which the trigger writes no
+/// row.</para>
 /// <para>What it does not see: the functions behind a cast through text (an I/O conversion) and the
 /// other expressions that call a routine with no right checked (XML and SQL/JSON constructors,
 /// <c>TABLESAMPLE</c> methods, which read no table), triggers (the policy script's), and reflection
@@ -132,6 +144,9 @@ internal static class StatementCheck
 
     /// <summary>The argument a statement binds its team with.</summary>
     private const string TeamArgument = "Team";
+
+    /// <summary>The team table whose every write leaves an audit row naming who acted (<see cref="StatementRule.MembershipWrite"/>).</summary>
+    private const string MembershipTable = "membership";
 
     /// <summary>
     /// How the driver sends an argument of each type the data layer's records hold, as Dapper hands it
@@ -445,6 +460,18 @@ internal static class StatementCheck
                 )
             );
         }
+        if (reading.MembershipWrites.Count > 0 && !statement.IsMembershipWrite)
+        {
+            Find(
+                StatementRule.MembershipWrite,
+                $"{reading.MembershipWrites[0]}: it writes a membership, whose audit row names who acted, and is a plain statement: make it a MembershipWrite, which only a transaction that has named its actor sends"
+            );
+        }
+        else if (reading.MembershipWrites.Count == 0 && statement.IsMembershipWrite)
+        {
+            Find(StatementRule.MembershipWrite, "it is made a MembershipWrite and writes no membership: it is a plain statement");
+        }
+
         if (statement.CrossesTeams)
         {
             if (reading.Unbound.Count == 0)
@@ -661,6 +688,9 @@ internal static class StatementCheck
         /// <summary>What is refused of every statement.</summary>
         public List<(StatementRule Rule, string What)> Refusals { get; } = [];
 
+        /// <summary>The nodes that write <c>team.membership</c>, whose trigger writes an audit row naming who acted.</summary>
+        public List<string> MembershipWrites { get; } = [];
+
         public void Node(JsonElement node, string within)
         {
             var kind = node.GetProperty("Node Type").GetString();
@@ -683,6 +713,11 @@ internal static class StatementCheck
                 else if (operation == "Insert" && inTeam)
                 {
                     Insert(node, relation!, label);
+                }
+
+                if (inTeam && relation == MembershipTable)
+                {
+                    MembershipWrites.Add(label);
                 }
 
                 if (inTeam && node.TryGetProperty("Conflict Resolution", out _))

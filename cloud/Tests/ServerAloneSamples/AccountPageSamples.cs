@@ -26,6 +26,11 @@ internal sealed class AccountPageSamples : SampleFile
             Reads(SignInSql.UseAddressChange, new AddressChangeOf(a.AddressChange, a.Owner), new RowId(a.AddressChange)),
             Writes(SignInSql.EndAddressChange, new RowId(a.AddressChange), 1),
             Writes(SignInSql.RecordAddressChange, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
+            Writes(
+                SignInSql.AuditAddressChange,
+                new AddressAudit(a.Team, Guid.CreateVersion7(), a.Owner, world.OwnerMembership, "from owner@alpha.example to changed@alpha.example"),
+                1
+            ),
         ];
     }
 }

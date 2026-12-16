@@ -373,7 +373,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(
             $"""
             operator | - | team made | team {link.Team}
-            database role signin_role | - | membership made | membership {membership}
+            user | {account} | membership made | membership {membership}
             """,
             await Look<string>(
                 """
