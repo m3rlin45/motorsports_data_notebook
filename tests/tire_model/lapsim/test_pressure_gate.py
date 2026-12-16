@@ -106,6 +106,22 @@ class TestFolds:
         pg.fold_model(tmp_path, ["a", "b"], None)
         assert len(fits) == 4
 
+    def test_the_fit_signature_follows_the_amedas_cache(self, tmp_path):
+        import os
+
+        station = tmp_path / "weather_amedas_10min" / "50136"
+        before = pg._fit_signature(tmp_path)
+        assert pg._fit_signature(tmp_path) == before
+        station.mkdir(parents=True)
+        f = station / "2026.parquet"
+        f.write_bytes(b"one")
+        added = pg._fit_signature(tmp_path)
+        assert added != before
+        f.write_bytes(b"other")  # a refetched day
+        os.utime(f, ns=(1, 1))
+        assert pg._fit_signature(tmp_path) not in (before, added)
+        assert "../tire_etl/amedas.py" in pg._FIT_SOURCES
+
 
 class TestFedLaps:
     def _index(self):

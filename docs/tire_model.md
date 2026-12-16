@@ -28,7 +28,9 @@ model. The constraints we adopted:
   `condition` as a model dimension, classified from Open-Meteo's weather
   (75% of sessions have weather coverage vs only ~25% with notes-derived
   condition). Since 2026-12-12 it has two values, `dry` and `wet`, from a
-  surface water balance. See §2.9 and docs/track_moisture.md.
+  surface water balance over the circuit's hourly weather record (the
+  nearest AMeDAS station where it measures, Open-Meteo elsewhere). See §2.9
+  and docs/track_moisture.md.
 
 ## 2.0 The schema-v5 model in one page (2026-10-09)
 
@@ -64,6 +66,21 @@ whatever its direction: there are no fitted brake or drive efficiencies
 **Energy out.** ``T_eff = 0.8·T_air + 0.2·T_road``: the tyre loses heat to
 the air over most of its surface and to the asphalt at the patch. Cooling
 is per axle because the rears sit in the car's wake.
+
+**Where a session's ``T_air`` comes from** (#448; `warmup_table._attach_weather`,
+the same value in the fit, the folds and the scoring). Where the track has
+an AMeDAS station (`tire_etl/amedas.py`) it is the station's thermometer
+read at the session's middle (the start plus half the session's summed
+`on_track_s`), linearly between the two 10-minute readings around it, and
+carried from the station's altitude to the circuit's at 6.5 K/km. That
+needs a reading at or before the middle and one at or after it, each
+within 30 minutes; otherwise, and at a track with no station, ``T_air`` is
+the circuit's hourly weather record's value of the hour the session starts
+in (§2.9: the station's reading of that hour where the cache has it, the
+Open-Meteo archive's elsewhere), and where that is missing the track's
+median of those values. The laps carry `t_air_source` (`amedas` /
+`archive` / `median` / `none`; `archive` is that hourly record). The cloud
+cover, the rain and the condition label come from the same hourly record.
 
 **No track constants.** The circuit enters only through data: the typical
 per-corner intensity ``q_typ_by_corner`` per (track, car, condition) and
@@ -1871,7 +1888,35 @@ rear bias collapsing from ≈−5 °C to −0.7/−1.5 °C.
 
 What each weather source is worth to this model (Open-Meteo, ERA5, JMA MSM,
 satellite irradiance, the AMeDAS gauges and thermometers) was measured on
-2026-12-11 and is in [`docs/weather_sources.md`](weather_sources.md).
+2026-12-11 and is in [`docs/weather_sources.md`](weather_sources.md). The air
+temperature is AMeDAS's where it covers the session (§2.0).
+
+**The circuit's weather record (#448, the owner's decision of 2026-12-11).**
+Everything below reads the weather of a circuit as one hourly record per
+track in the archive's shape (`tire_model/weather_record.py`;
+`warmup_table._load_weather` returns it, `lapsim/car.air_state` reads it,
+nothing else in the model reads `weather_hourly/`). Where the track's
+AMeDAS station has the hour in its cache, each quantity it measures is the
+station's, each on its own:
+
+- `precipitation` at hour stamp `ts`: the sum of the six 10-minute gauge
+  rows stamped in `(ts − 1 h, ts]` (the archive's preceding-hour
+  convention), only when all six are there and none is null;
+- `temperature_2m`: the row stamped `ts`, carried from the station's
+  altitude to the circuit's at 6.5 K/km;
+- `relative_humidity_2m`: the row stamped `ts`, as measured (Hitachi-Omiya
+  has no hygrometer before 2026);
+- `wind_speed_10m`: the 10-minute mean ending at `ts`, m/s × 3.6 into the
+  archive's km/h (the ETL asks Open-Meteo for its default unit).
+
+Every other hour and every quantity the station does not give for the hour
+is the archive's; cloud cover, surface pressure and wind direction always
+are. A station hour the archive does not hold is not added (its cloud cover
+and pressure would be missing); the archive holds the same lead-in as the
+station cache, every track day and the two JST days before it, so no
+station hour before a session is lost. A track without a station (minami,
+marutai) reads the archive unchanged. The water balance itself, its
+constants and its hourly step are as below.
 
 v0.3 added a `condition` dimension derived from weather data, not run-notes.
 Since 2026-10 the category is the **expected wetness of the track surface**,
@@ -1887,10 +1932,10 @@ docs/track_moisture.md):
   38 °C clear afternoon and ran 46 laps with the fronts at 90 °C; the rule
   said damp). It also called a trace of grid-cell drizzle "damp" regardless
   of whether the asphalt could possibly be wet.
-- Instead we integrate a surface water balance over the hourly series:
-  `d(t+1h) = clamp(d(t) + P − E, 0, 1 mm)`, with
+- Instead we integrate a surface water balance over the circuit's hourly
+  record: `d(t+1h) = clamp(d(t) + P − E, 0, 1 mm)`, with
   `E = 0.109 mm/h/kPa · VPD · (1 + 0.54 · u₂)`: Penman's (1948) open-water
-  wind function, the archive's 10 m wind brought to 2 m by FAO-56 eq. 47
+  wind function, the record's 10 m wind brought to 2 m by FAO-56 eq. 47
   (× 0.748), and the deficit between saturation at the surface and the air's
   vapour pressure, the surface at `T_air + 10·(1 − cloud/100)` (the same
   proxy as T_road) while the sun is above the horizon at the middle of the
@@ -1899,8 +1944,9 @@ docs/track_moisture.md):
   and that a dry track has forgotten earlier rain.
 - The balance starts from a dry track at the first hour of the record and
   again after any hole in it (a row more than an hour after the one before).
-  The archive cache holds every track day and the two JST days before it
-  (`tire_etl/weather.py`, UTC days D − 3 … D), so every session has 48 hours
+  Both caches hold every track day and the two JST days before it
+  (`tire_etl/weather.py`, `tire_etl/amedas.py`; UTC days D − 3 … D for the
+  archive), so every session has 48 hours
   or more of unbroken record before it (`wetness.LEAD_IN_HOURS`);
   `_attach_weather` logs any session with less, which is still labelled from
   a dry start. Until 2026-12-12 the film was carried across holes of weeks,
@@ -1908,7 +1954,7 @@ docs/track_moisture.md):
 - A session is **wet when the maximum film over the hours that overlap the
   run is at least 0.98 mm** (`wetness.WET_FILM_MM`: the texture full,
   which it is while rain falls and in the hours just after), **else dry**;
-  `unknown` when the weather series does not cover the session (excluded
+  `unknown` when the weather record does not cover the session (excluded
   from training). The per-session depths are kept on the laps frame as
   `track_wetness_start_mm` / `track_wetness_run_max_mm`.
 - Why two states: by the cars' own telemetry a session runs at dry grip or
@@ -1920,13 +1966,23 @@ docs/track_moisture.md):
   run notes' "damp" is the driver's word, not a model condition: no rule on
   pace or on notes relabels a session (the owner's word goes in
   `condition_overrides.yaml`, below).
-- On the committed archive the fit's 168 sessions are labelled dry 143 /
-  wet 25 (dry 126 / damp 14 / wet 28 before); on the fixed-fold harness the
-  pressure holdout is 35.91 mbar against 36.09 for the old labels
-  (−0.18 ± 0.75 by session).
-  Through the built code the labels are the same, and the standing holdout
-  is 35.9 mbar against 36.2 before (−0.09 ± 0.58 by session on the 129
-  sessions both runs hold out; docs/track_moisture.md §8).
+- On the committed dataset the fit's 168 sessions are labelled dry 146 /
+  wet 22 on the circuit's record (dry 143 / wet 25 with the same rule on
+  the archive alone; dry 126 / damp 14 / wet 28 under the three-state rule
+  on the archive). On the fixed-fold harness the pressure holdout is
+  33.76 mbar against 36.09 for the three-state archive labels
+  (−2.33 ± 0.71 by session); the two-state rule on the archive alone
+  scores 35.91 (−0.18 ± 0.75), and the station's inputs under the old rule
+  are worse (+1.19 ± 0.98): the two changes pay only together
+  (docs/weather_sources.md, "The two changes apart and together").
+  On the standing holdout the two-state rule on the archive alone scored
+  35.9 mbar against 36.2 before (−0.09 ± 0.58 by session on the 129
+  sessions both runs hold out).
+  On the built model it is 40.7, of which two sessions of one fold are
+  201 mbar too high because the K lookup takes a compound's dry K before
+  the car's wet K; without them 34.1, and −1.71 ± 0.74 by session against
+  the archive alone on the sessions both hold out
+  (docs/track_moisture.md §8.2).
 
 The condition's definition for the *user*: wet means raining, or the rain
 stopped within about the last two or three daylight hours (spray, standing
@@ -1971,7 +2027,9 @@ folds and their scoring, every caller passing
 the fold cache lists it in `pressure_gate._FIT_SIDECARS`). The film depths
 stay as computed. Its one entry, Fuji 2026-11-25 dry, relabelled exactly the
 five sessions (damp → dry) and nothing else (under the two-state label of
-2026-12-12 their film is 0.74–0.88 mm and they are dry without it); none of them is in the dataset
+2026-12-12 their film on the archive is 0.74–0.88 mm and they are dry
+without it; on the circuit's record, with the Gotemba gauge's rain, it is
+0 mm); none of them is in the dataset
 before the 2026-11-25 refresh, so the standing holdout on the committed data
 is unchanged by construction.
 
@@ -3557,9 +3615,11 @@ but allow for power changes, to cover the KK-F-V2 and swap for the 86").
   band, happens to make up for; not tested. Its gears still give the
   gear sets, the shift point and the drag.
 - **The air is the day's.** `car.air_state` gives each session the density
-  of its moist air and the SAE J1349 factor from the hourly weather
-  (humidity out of the pressure, dry pressure and the square root of
-  temperature). A sample's power is brought to standard air (99 kPa dry,
+  of its moist air and the SAE J1349 factor from the circuit's hourly
+  weather record at the hour nearest the start (§2.9: the AMeDAS
+  temperature and humidity where the station has the hour, the archive's
+  surface pressure always; humidity out of the pressure, dry pressure and
+  the square root of temperature). A sample's power is brought to standard air (99 kPa dry,
   25 °C, 1.157 kg/m³) before anything is pooled, drag is scaled with
   density, and the solver is handed the session's air back.
 - `car_gate.Drive` turns a lap's keys into the car the solver drives: the
@@ -5919,7 +5979,10 @@ byte for byte), for when there are more wet days.
 damp. The null reaches 15 of 52 same-day cells and 7 of 8 other-day
 cells; the braking term is nearer on 9 of 13 car-days (10 needed) and
 the wet line on 5 of 8 (7 needed). Neither meets the entry rule, and
-the wet stays as above.
+the wet stays as above. On the circuit's weather record (the AMeDAS
+gauge; 34 wet sessions) the null reaches 11 of 48 same-day cells and 15
+of 20 other-day cells, the braking term 7 of 10 car-days (9 needed) and
+the wet line 6 of 8 (7 needed): the same answer.
 
 *The pace table's wet entry is the dry table, with the wet laps in its
 support.* Read as built, the table flagged every one of the wet laps as

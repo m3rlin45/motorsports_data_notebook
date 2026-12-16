@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -412,3 +413,48 @@ def test_requests_are_paused_and_plain(tmp_path: Path, monkeypatch: pytest.Monke
     assert len(slept) == 2 and all(0.5 < s <= 1.0 for s in slept)  # between requests
     ua = route.calls[0].request.headers["User-Agent"]
     assert ua.startswith("Mozilla/5.0") and "@" not in ua
+
+
+class TestInterpolateBracketed:
+    T = np.array([0.0, 600.0, 1200.0, 1800.0])
+    V = np.array([10.0, 11.0, np.nan, 13.0])
+
+    def test_between_and_on_stamps(self) -> None:
+        got = amedas.interpolate_bracketed(self.T, self.V, np.array([0.0, 300.0, 600.0]))
+        assert got.tolist() == pytest.approx([10.0, 10.5, 11.0])
+
+    def test_nulls_are_skipped_and_the_bracket_is_per_side(self) -> None:
+        # 1500 s: the readings either side are 600 s (11) and 1800 s (13), 900 / 300 s away.
+        got = amedas.interpolate_bracketed(self.T, self.V, np.array([1500.0]))
+        assert got[0] == pytest.approx(11.0 + 2.0 * 900.0 / 1200.0)
+        tight = amedas.interpolate_bracketed(self.T, self.V, np.array([1500.0]), max_gap_s=600.0)
+        assert np.isnan(tight[0])  # the reading before is 900 s away
+
+    def test_outside_or_unbracketed_is_nan(self) -> None:
+        got = amedas.interpolate_bracketed(
+            self.T, self.V, np.array([-1.0, 1801.0, np.nan]), max_gap_s=1800.0
+        )
+        assert np.isnan(got).all()
+        exact = amedas.interpolate_bracketed(
+            np.array([0.0, 3600.0]), np.array([1.0, 3.0]), np.array([1800.0]), max_gap_s=1800.0
+        )
+        assert exact[0] == pytest.approx(2.0)  # 30 min each side is still covered
+        assert np.isnan(amedas.interpolate_bracketed(np.array([]), np.array([]), np.array([5.0])))[
+            0
+        ]
+
+    def test_circuit_air_temperature(self, tmp_path: Path) -> None:
+        amedas.store_days(
+            tmp_path,
+            "50136",
+            [amedas.parse_day_page(A1.read_text(encoding="utf-8"), date(2025, 10, 26))],
+        )
+        obs = amedas.load_track_observations(tmp_path, "fuji")
+        assert obs is not None
+        stamp = amedas.utc_timestamps(obs.table)[0].as_py().timestamp()  # 13.3 °C
+        got = amedas.circuit_air_temperature(obs, np.array([stamp, stamp + 3600.0 * 5]))
+        assert got[0] == pytest.approx(13.3 - 6.5 * (570.0 - 472.0) / 1000.0, abs=1e-5)
+        assert np.isnan(got[1])  # the trimmed page has no readings around 20:10 UTC
+        empty = amedas.load_track_observations(tmp_path, "suzuka")
+        assert empty is not None
+        assert np.isnan(amedas.circuit_air_temperature(empty, np.array([stamp]))).all()

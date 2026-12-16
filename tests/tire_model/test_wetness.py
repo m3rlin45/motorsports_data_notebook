@@ -393,13 +393,13 @@ def test_fit_label_takes_the_override() -> None:
     from motorsports_data_notebook.tire_model.warmup_table import _attach_weather
 
     laps, weather = _one_session_laps(), _weather_for()
-    assert set(_attach_weather(laps.copy(), weather, None)["condition"]) == {"wet"}
-    out = _attach_weather(laps.copy(), weather, {("fuji", "2026-02-25"): "dry"})
+    assert set(_attach_weather(laps.copy(), weather, None, {})["condition"]) == {"wet"}
+    out = _attach_weather(laps.copy(), weather, {("fuji", "2026-02-25"): "dry"}, {})
     assert set(out["condition"]) == {"dry"}
     # The film depths stay as computed.
     assert (out["track_wetness_run_max_mm"] >= wx.WET_FILM_MM).all()
     # Another track's override leaves it alone.
-    other = _attach_weather(laps.copy(), weather, {("suzuka", "2026-02-25"): "dry"})
+    other = _attach_weather(laps.copy(), weather, {("suzuka", "2026-02-25"): "dry"}, {})
     assert set(other["condition"]) == {"wet"}
 
 
@@ -476,12 +476,131 @@ class TestHistory:
 
         laps = _one_session_laps()  # 03:30 UTC; the weather starts at 00:00 UTC
         with caplog.at_level("WARNING"):
-            out = _attach_weather(laps.copy(), _weather_for(), None)
+            out = _attach_weather(laps.copy(), _weather_for(), None, {})
         assert set(out["condition"]) == {"wet"}  # still labelled, from a dry start
         assert "less than 48 h of hourly weather" in caplog.text and "s1" in caplog.text
         caplog.clear()
         long = _hours("2026-02-22T00:00", 4 * 24, temperature_2m=[8.0] * 96)
         long["track_canonical"] = "fuji"
         with caplog.at_level("WARNING"):
-            _attach_weather(laps.copy(), long, None)
+            _attach_weather(laps.copy(), long, None, {})
         assert "less than 48 h" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Air temperature: AMeDAS where it covers the session, else the archive (#448)
+# ---------------------------------------------------------------------------
+
+
+def _station_series(track: str, readings: dict[str, float | None]):
+    """An AMeDAS series for ``track``'s station: ``{"HH:MM" (UTC, 2026-02-25): °C}``."""
+    import pyarrow as pa
+
+    from motorsports_data_notebook.tire_etl import amedas
+
+    ts = [f"2026-02-25T{hm}" for hm in sorted(readings)]
+    n = len(ts)
+    cols = {"ts_utc": pa.array(ts, pa.string())}
+    for name in amedas.SCHEMA.names[1:]:
+        cols[name] = pa.nulls(n, pa.float32())
+    cols["temperature_c"] = pa.array([readings[h] for h in sorted(readings)], pa.float32())
+    ts_info = amedas.station_for_track(track)
+    assert ts_info is not None
+    return amedas.TrackObservations(
+        track, ts_info.station, ts_info.circuit_altitude_m, pa.table(cols, schema=amedas.SCHEMA)
+    )
+
+
+def _session_at_fuji() -> pd.DataFrame:
+    """One Fuji session from 03:30 UTC with 45 min on track: its middle is 03:52:30."""
+    laps = _one_session_laps()
+    laps["on_track_s"] = [1200.0, 1500.0]
+    return laps
+
+
+class TestAirTemperature:
+    def _attach(self, laps, amedas_obs, weather=None):
+        from motorsports_data_notebook.tire_model.warmup_table import _attach_weather
+
+        return _attach_weather(
+            laps.copy(), _weather_for() if weather is None else weather, None, amedas_obs
+        )
+
+    def test_amedas_at_the_middle_with_the_lapse_rate(self) -> None:
+        from motorsports_data_notebook.tire_etl import amedas
+
+        obs = _station_series("fuji", {"03:40": 9.0, "03:50": 10.0, "04:00": 11.0})
+        out = self._attach(_session_at_fuji(), {"fuji": obs})
+        # 10.25 °C at Gotemba (472 m) is 0.637 K warmer than at the circuit (570 m).
+        expected = 10.25 - 6.5 * (570.0 - 472.0) / 1000.0
+        assert obs.station_altitude_m == 472.0 and obs.circuit_altitude_m == 570.0
+        assert out["t_air_c"].to_numpy() == pytest.approx([expected] * 2, abs=1e-5)
+        assert set(out["t_air_source"]) == {"amedas"}
+        assert expected == pytest.approx(amedas.temperature_at_altitude(10.25, 472.0, 570.0))
+        # Nothing else of the weather moves.
+        base = self._attach(_session_at_fuji(), {})
+        cols = ["cloud_cover", "precipitation", "track_wetness_run_max_mm", "condition"]
+        pd.testing.assert_frame_equal(out[cols], base[cols])
+
+    def test_without_amedas_it_is_the_archive_start_hour(self, tmp_path) -> None:
+        from motorsports_data_notebook.tire_model.warmup_table import _load_amedas
+
+        assert _load_amedas(tmp_path) == {}  # no weather_amedas_10min/ directory
+        out = self._attach(_session_at_fuji(), _load_amedas(tmp_path))
+        assert out["t_air_c"].tolist() == [8.0, 8.0]
+        assert set(out["t_air_source"]) == {"archive"}
+
+    def test_a_track_without_a_station_keeps_the_archive(self) -> None:
+        laps = _session_at_fuji()
+        laps["track_canonical"] = "minami"
+        obs = _station_series("fuji", {"03:50": 10.0, "04:00": 11.0})
+        out = self._attach(laps, {"fuji": obs}, weather=_weather_for("minami"))
+        assert out["t_air_c"].tolist() == [8.0, 8.0]
+        assert set(out["t_air_source"]) == {"archive"}
+
+    @pytest.mark.parametrize(
+        "readings",
+        [
+            {"03:20": 9.0, "04:30": 11.0},  # 32.5 min before the middle: too far
+            {"03:30": 9.0, "04:30": 11.0},  # 37.5 min after: too far
+            {"03:40": 9.0, "03:50": 10.0},  # nothing after the middle
+            {"03:20": 9.0, "03:50": None, "04:00": None, "04:30": 11.0},  # a null stretch
+        ],
+    )
+    def test_a_gap_falls_back_to_the_archive(self, readings) -> None:
+        out = self._attach(_session_at_fuji(), {"fuji": _station_series("fuji", readings)})
+        assert out["t_air_c"].tolist() == [8.0, 8.0]
+        assert set(out["t_air_source"]) == {"archive"}
+
+    def test_thirty_minutes_each_side_still_covers(self) -> None:
+        obs = _station_series("fuji", {"03:22": 9.0, "04:22": 11.0})  # 30.5 / 29.5 min
+        assert set(self._attach(_session_at_fuji(), {"fuji": obs})["t_air_source"]) == {"archive"}
+        obs = _station_series("fuji", {"03:23": 9.0, "04:22": 11.0})  # 29.5 / 29.5 min
+        assert set(self._attach(_session_at_fuji(), {"fuji": obs})["t_air_source"]) == {"amedas"}
+
+    def test_median_and_none_sources(self) -> None:
+        laps = _session_at_fuji()
+        late = laps.assign(
+            session_id="s2", session_start_utc=pd.Timestamp("2026-02-25T09:00:00Z")
+        )  # outside the archive's six hours: the track median
+        out = self._attach(pd.concat([laps, late], ignore_index=True), {})
+        got = out.drop_duplicates("session_id").set_index("session_id")
+        assert got.loc["s1", "t_air_source"] == "archive"
+        assert got.loc["s2", "t_air_source"] == "median" and got.loc["s2", "t_air_c"] == 8.0
+        # A session with no archive at all and no station has nothing.
+        empty = self._attach(_session_at_fuji(), {}, weather=_weather_for().iloc[0:0])
+        assert set(empty["t_air_source"]) == {"none"} and empty["t_air_c"].isna().all()
+
+    def test_amedas_is_a_required_argument(self) -> None:
+        from motorsports_data_notebook.tire_model.warmup_table import _attach_weather
+
+        with pytest.raises(TypeError):
+            _attach_weather(_session_at_fuji(), _weather_for(), None)  # type: ignore[call-arg]
+
+    def test_load_amedas_reads_the_cache(self, tmp_path) -> None:
+        from motorsports_data_notebook.tire_etl import amedas
+        from motorsports_data_notebook.tire_model.warmup_table import _load_amedas
+
+        amedas.store_days(tmp_path, "50136", [_station_series("fuji", {"03:50": 10.0}).table])
+        got = _load_amedas(tmp_path)
+        assert list(got) == ["fuji"] and len(got["fuji"].table) == 1

@@ -1,14 +1,17 @@
 # Track condition overrides — human-curated, the owner's word on a day's
-# track over the weather archive's label.
+# track over the label computed from the weather.
 #
 # A session's condition (dry or wet; there is no third state since
-# 2026-12-12) is computed at training time from the Open-Meteo archive by a
-# surface water balance (tire_model/wetness.py): the film of water the hourly
-# rain leaves on the asphalt during the run, wet from 0.98 mm (the surface
-# texture full: raining, or just stopped), dry below. The archive is a
-# reanalysis grid, not a gauge at the circuit, and it puts rain where there
-# was none now and then (#395); docs/track_moisture.md has how the label
-# does against the run notes.
+# 2026-12-12) is computed at training time by a surface water balance
+# (tire_model/wetness.py) over the circuit's hourly weather record
+# (tire_model/weather_record.py: the nearest AMeDAS station's gauge,
+# thermometer, hygrometer and anemometer where it measures the hour, the
+# Open-Meteo archive elsewhere): the film of water the hourly rain leaves on
+# the asphalt during the run, wet from 0.98 mm (the surface texture full:
+# raining, or just stopped), dry below. The weather is a station some
+# kilometres away or a reanalysis grid, not a gauge at the circuit, and now
+# and then it puts rain where there was none (#395);
+# docs/track_moisture.md has how the label does against the run notes.
 #
 # An entry here puts the owner's word over the computed label for every
 # session at that track on that day (tire_model/wetness.py
@@ -21,7 +24,7 @@
 #   track:     the canonical track, as sessions.track_canonical spells it
 #   date:      the track day, YYYY-MM-DD (sessions.date)
 #   condition: dry or wet
-#   evidence:  who says so, and what the archive said
+#   evidence:  who says so, and what the weather said
 
 days:
   - track: fuji
@@ -37,5 +40,7 @@ days:
       113.2–116.9 s in the morning's dry ones). The archive refetched on
       2026-11-27 reads the same. There are no run notes for the day and none
       of its ten files carries a comment. Under the drying model of 2026-12-12
-      the film is 0.74–0.88 mm, under the wet threshold of 0.98 mm, so the
-      label is dry without this entry too.
+      the archive's film is 0.74–0.88 mm, under the wet threshold of 0.98 mm,
+      so the label is dry without this entry too. On the station's record
+      (the AMeDAS gauge at Gotemba) the film is 0 mm in every session of the
+      day.
