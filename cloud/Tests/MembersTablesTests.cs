@@ -375,6 +375,7 @@ public sealed class MembersTablesTests(TestCluster cluster)
             key,
             DateTimeOffset.UtcNow.AddMinutes(5),
             (registrant, _) => Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D"))),
+            World.NoSignIn,
             Cancel
         );
 
@@ -383,6 +384,7 @@ public sealed class MembersTablesTests(TestCluster cluster)
             key,
             ceremony,
             (state, _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16))),
+            World.NoAssertion,
             new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
             Cancel
         );
@@ -390,14 +392,13 @@ public sealed class MembersTablesTests(TestCluster cluster)
     /// <summary>
     /// An invitation revoked, scoped or carrying a guardian's consent is not one this release
     /// accepts: its link does not open, and one opened before it was changed is refused at the
-    /// acceptance, the ceremony used and nothing else written. A revoked invitation is not
-    /// pending, so it does not hold its address from make-team; a scoped one is pending and does.
+    /// acceptance, the ceremony used and nothing else written.
     /// </summary>
     [Theory]
-    [InlineData("revoked_at = now()", false)]
-    [InlineData("scoped = true", true)]
-    [InlineData("guardian_consent_at = now()", true)]
-    public async Task AnInvitationThisReleaseCannotHonourIsNotAccepted(string change, bool pending)
+    [InlineData("revoked_at = now()")]
+    [InlineData("scoped = true")]
+    [InlineData("guardian_consent_at = now()")]
+    public async Task AnInvitationThisReleaseCannotHonourIsNotAccepted(string change)
     {
         var a = await OneTeam();
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -438,21 +439,6 @@ public sealed class MembersTablesTests(TestCluster cluster)
                 await connection.RunAsync(SignInSql.CloseInvitation.Text, Cancel, ("team", a.Team), ("Invitation", invitation))
             )
         );
-
-        // make-team, asked to invite the address as a new team's owner.
-        var making = await signIn.MakeTeamAsync(
-            new NewTeam("bravo", "Owner of bravo", "driver@alpha.example", World.MadeUp(), DateTimeOffset.UtcNow.AddDays(7)),
-            World.Unmailed,
-            Cancel
-        );
-        if (pending)
-        {
-            Assert.IsType<TeamMaking.AddressIsInvited>(making);
-        }
-        else
-        {
-            Assert.IsType<TeamMaking.Made>(making);
-        }
     }
 
     /// <summary>

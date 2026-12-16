@@ -718,9 +718,32 @@ public sealed class EnrolmentTests(TestCluster cluster)
         { "its person deleted", "delete from team.person" },
         { "its person removed", "update team.person set removed_at = now()" },
         { "its address cleared", "update team.invitation set email = null" },
-        { "its address an account's", $"insert into account.user_account (email) values ('{Address}')" },
         { "its team suspended", "update operator.team set status = 'suspended'" },
     };
+
+    /// <summary>
+    /// An account that takes the invitation's address between its opening for a new account and
+    /// the answer (a change of address cannot, while the invitation is pending; made by hand here):
+    /// the registration is refused, the ceremony used, no second account. Opened again, the
+    /// invitation asks for that account's passkey.
+    /// </summary>
+    [Fact]
+    public async Task ARegistrationIsRefusedWhereAnAccountHasTakenTheAddressSince()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var link = await TeamAsync();
+        await using var site = new SignInSite(cluster);
+        var opened = await site.OpenAsync(link);
+        Assert.False(opened.Json.GetProperty("hasAccount").GetBoolean());
+        await Hand($"insert into account.user_account (email) values ('{Address}')");
+
+        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin));
+
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
+        Assert.Equal("accounts 1, passkeys 0, memberships 0, passes 0", await Enrolled());
+        Assert.True(await Spent(opened.Ceremony));
+        Assert.True((await site.OpenAsync(link)).Json.GetProperty("hasAccount").GetBoolean());
+    }
 
     [Theory]
     [MemberData(nameof(Unacceptable))]
@@ -735,7 +758,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(0L, await Look<long>("select count(*) from account.webauthn_ceremony"));
-        Assert.Equal(what == "its address an account's" ? 1L : 0L, await Look<long>("select count(*) from account.user_account"));
+        Assert.True(await Look<long>("select count(*) from account.user_account") == 0, what);
     }
 
     [Theory]
@@ -753,7 +776,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(0L, await Look<long>("select count(*) from account.credential"));
         Assert.Equal(0L, await Look<long>("select count(*) from team.membership"));
-        Assert.Equal(what == "its address an account's" ? 1L : 0L, await Look<long>("select count(*) from account.user_account"));
+        Assert.True(await Look<long>("select count(*) from account.user_account") == 0, what);
         Assert.True(await Spent(opened.Ceremony));
     }
 

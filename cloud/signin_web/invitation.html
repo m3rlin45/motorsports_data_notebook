@@ -14,7 +14,7 @@
     <main>
       <h1>Inferno Racing</h1>
       <p id="opening">Opening your invitation…</p>
-      <noscript><p class="problem">This page needs JavaScript to save a passkey.</p></noscript>
+      <noscript><p class="problem">This page needs JavaScript to use a passkey.</p></noscript>
 
       <section id="invited" class="invited" hidden>
         <p>You are invited to join <strong id="team"></strong> as <strong id="role"></strong>.</p>
@@ -24,9 +24,13 @@
           <dt>Email</dt>
           <dd id="address"></dd>
         </dl>
-        <p>
+        <p id="to-enrol">
           To accept, save a passkey for this address. Your phone or computer will ask for your
           fingerprint, your face or its screen lock. No password is made.
+        </p>
+        <p id="to-sign-in" hidden>
+          This address already has an account. To accept, use its passkey: your phone or computer
+          will ask for your fingerprint, your face or its screen lock.
         </p>
         <button id="save" type="button">Save a passkey</button>
       </section>
@@ -37,6 +41,12 @@
         <p>Your passkey is saved and you are a member of the team.</p>
         <p>Sign in with it from the app.</p>
         <a id="app" class="action" href="/">Go to the app</a>
+      </section>
+
+      <section id="joined" hidden>
+        <p>You are a member of the team.</p>
+        <p>Sign in from the app to open it.</p>
+        <a id="app-joined" class="action" href="/">Go to the app</a>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>

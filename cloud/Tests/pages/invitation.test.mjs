@@ -52,7 +52,7 @@ function untouchable(name) {
 
 // The page loaded: its elements, the requests it sent, the addresses it went to, and what the
 // address bar was left with.
-function load({ hash = "", answers = {}, create = async () => credential } = {}) {
+function load({ hash = "", answers = {}, create = async () => credential, get = async () => assertion, signalled = [] } = {}) {
   const found = elements(read("invitation.html"));
   const sent = [];
   const replaced = [];
@@ -85,8 +85,19 @@ function load({ hash = "", answers = {}, create = async () => credential } = {})
       assign: (address) => went.push(address),
     },
     history: { replaceState: (state, title, address) => replaced.push(address) },
-    navigator: { credentials: { create: () => create() } },
-    PublicKeyCredential: { parseCreationOptionsFromJSON: (json) => ({ parsed: json }) },
+    navigator: {
+      credentials: {
+        create: (asked) => create(asked),
+        get: (asked) => get(asked),
+      },
+    },
+    PublicKeyCredential: {
+      parseCreationOptionsFromJSON: (json) => ({ parsed: json }),
+      parseRequestOptionsFromJSON: (json) => ({ parsedRequest: json }),
+      signalUnknownCredential: async (signal) => {
+        signalled.push(signal);
+      },
+    },
     sessionStorage: untouchable("sessionStorage"),
     localStorage: untouchable("localStorage"),
     indexedDB: untouchable("indexedDB"),
@@ -137,6 +148,9 @@ const opened = { ceremony: "c-1", options, teamName: "Alpha Racing", role: "owne
 
 // A credential as the browser's dialog hands one back.
 const credential = { id: "cred", toJSON: () => ({ id: "cred", rawId: "cred", type: "public-key", response: { clientDataJSON: "x", attestationObject: "y" }, clientExtensionResults: {} }) };
+
+// An assertion as the browser's dialog hands one back: the account's own passkey.
+const assertion = { id: "own", toJSON: () => ({ id: "own", rawId: "own", type: "public-key", response: { clientDataJSON: "x", authenticatorData: "y", signature: "z", userHandle: "u" }, clientExtensionResults: {} }) };
 
 // The service, every step taken.
 function service(more = {}) {
@@ -283,4 +297,93 @@ test("a fragment with no invitation asks for the link and sends nothing", async 
     assert.equal(page.sent.length, 0, hash);
     assert.match(page.text("problem"), /opens from the link in your invitation/, hash);
   }
+});
+
+// Where an account has the invitation's address (#433, ruling 97): the same page asks for that
+// account's passkey instead of saving one, and is told nothing else of the account.
+const assertionOptions = { rpId: "auth.staging.inferno.racing", challenge: "AAAA", userVerification: "required" };
+const withAccount = (more = {}) => {
+  let ceremonies = 0;
+  return service({
+    "/api/invitation/open": () => answer(200, { ...opened, options: assertionOptions, hasAccount: true, ceremony: `c-${++ceremonies}` }),
+    ...more,
+  });
+};
+
+test("an address that has an account: its passkey is asked for, and the person is signed in to the team as after enrolling", async () => {
+  const asked = [];
+  const page = load({ hash: fromTheApp(), answers: withAccount(), create: async () => assert.fail("a passkey was saved"), get: async (options) => (asked.push(options), assertion) });
+  await settle();
+
+  assert.equal(page.shown("invited"), true);
+  assert.equal(page.shown("to-sign-in"), true);
+  assert.equal(page.shown("to-enrol"), false);
+  assert.equal(page.text("save"), "Use your passkey");
+
+  page.press();
+  await settle();
+
+  // Made in the page's own context: compared by what they hold.
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [{ publicKey: { parsedRequest: assertionOptions } }]);
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/sign-in/team", "/api/sign-in/code"]);
+  assert.deepEqual(page.sent[1].body, { team, token, ceremony: "c-1", credential: assertion.toJSON() });
+  assert.deepEqual(page.went, [`${returnTo}#code=${code}&state=${state}`]);
+  assert.deepEqual(holding(page, token), ["/api/invitation/open", "/api/invitation/accept"]);
+  assert.equal(page.shown("joined"), false);
+  assert.equal(page.shown("saved"), false);
+});
+
+test("an address that has an account, from a link mailed before: the team joined, and the person told to sign in from the app", async () => {
+  const page = load({ hash: `#${invitation}`, answers: withAccount() });
+  await settle();
+  page.press();
+  await settle();
+
+  assert.equal(page.shown("joined"), true);
+  assert.equal(page.shown("saved"), false);
+  assert.equal(page.found.get("app-joined").href, "https://staging.inferno.racing");
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/web-app"]);
+});
+
+test("an account's passkey the service refuses is not reported to the browser as unknown: the account keeps it", async () => {
+  const signalled = [];
+  const page = load({ hash: fromTheApp(), answers: withAccount({ "/api/invitation/accept": answer(400) }), signalled });
+  await settle();
+  page.press();
+  await settle();
+
+  assert.match(page.text("problem"), /could not accept the invitation/);
+  assert.match(page.text("problem"), /If your address has changed since you were invited, ask for a new invitation to it\./);
+  assert.deepEqual(signalled, []);
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/invitation/open"]);
+  assert.deepEqual(page.went, []);
+});
+
+test("a passkey saved for an answer the service refused is reported as unknown, so that the browser does not offer it", async () => {
+  const signalled = [];
+  const page = load({ hash: fromTheApp(), answers: service({ "/api/invitation/accept": answer(400) }), signalled });
+  await settle();
+  page.press();
+  await settle();
+
+  assert.deepEqual(JSON.parse(JSON.stringify(signalled)), [{ rpId: "auth.staging.inferno.racing", credentialId: "cred" }]);
+});
+
+test("the address taken by an account between two openings: the next ceremony asks for that account's passkey", async () => {
+  let opens = 0;
+  const page = load({
+    hash: fromTheApp(),
+    answers: service({
+      "/api/invitation/open": () => (++opens === 1 ? answer(200, { ...opened, ceremony: "c-1" }) : answer(200, { ...opened, options: assertionOptions, hasAccount: true, ceremony: "c-2" })),
+      "/api/invitation/accept": answer(400),
+    }),
+  });
+  await settle();
+  assert.equal(page.text("save"), "Save a passkey");
+  page.press();
+  await settle();
+
+  assert.equal(page.shown("to-sign-in"), true);
+  assert.equal(page.shown("to-enrol"), false);
+  assert.equal(page.text("save"), "Use your passkey");
 });

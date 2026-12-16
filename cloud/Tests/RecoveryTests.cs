@@ -488,6 +488,7 @@ public sealed class RecoveryTests(TestCluster cluster)
                 key,
                 DateTimeOffset.UtcNow.AddMinutes(5),
                 (registrant, _) => Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D"))),
+                World.NoSignIn,
                 Cancel
             )
         ).Ceremony;
@@ -505,6 +506,7 @@ public sealed class RecoveryTests(TestCluster cluster)
                 key,
                 recovery,
                 (state, _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16))),
+                World.NoAssertion,
                 new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
                 Cancel
             )
@@ -712,9 +714,9 @@ public sealed class RecoveryTests(TestCluster cluster)
                 await signIn.MakeTeamAsync(new NewTeam("bravo", "Owner of bravo", World.OwnerAddress("bravo"), bravoInvited, DateTimeOffset.UtcNow.AddDays(7)), World.Unmailed, Cancel)
             );
             (alphaKey, bravoKey) = (new InvitationKey(alpha.Team, alphaInvited), new InvitationKey(bravo.Team, bravoInvited));
-            usedRegistration = Assert.IsType<InvitationOpening.Opened>(await signIn.OpenInvitationAsync(alphaKey, DateTimeOffset.UtcNow.AddMinutes(5), Begin, Cancel)).Ceremony;
-            account = Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel)).Account;
-            unusedRegistration = Assert.IsType<InvitationOpening.Opened>(await signIn.OpenInvitationAsync(bravoKey, DateTimeOffset.UtcNow.AddMinutes(5), Begin, Cancel)).Ceremony;
+            usedRegistration = Assert.IsType<InvitationOpening.Opened>(await signIn.OpenInvitationAsync(alphaKey, DateTimeOffset.UtcNow.AddMinutes(5), Begin, World.NoSignIn, Cancel)).Ceremony;
+            account = Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, World.NoAssertion, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel)).Account;
+            unusedRegistration = Assert.IsType<InvitationOpening.Opened>(await signIn.OpenInvitationAsync(bravoKey, DateTimeOffset.UtcNow.AddMinutes(5), Begin, World.NoSignIn, Cancel)).Ceremony;
             usedAssertion = (await signIn.OpenSignInAsync(DateTimeOffset.UtcNow.AddMinutes(5), _ => Task.FromResult(new SignInCeremony("{}", "{}")), Cancel)).Ceremony;
             Assert.IsType<SignInStep<SignedIn>.Done>(
                 await signIn.FinishSignInAsync(
@@ -740,8 +742,8 @@ public sealed class RecoveryTests(TestCluster cluster)
         {
             var signIn = new SignInDatabase(database);
             Task<VerifiedPasskey?> Verify(string state, IPasskeyLookups _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16)));
-            Assert.IsType<InvitationAcceptance.Refused>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel));
-            Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(bravoKey, unusedRegistration, Verify, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel));
+            Assert.IsType<InvitationAcceptance.Refused>(await signIn.AcceptInvitationAsync(alphaKey, usedRegistration, Verify, World.NoAssertion, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel));
+            Assert.IsType<InvitationAcceptance.Accepted>(await signIn.AcceptInvitationAsync(bravoKey, unusedRegistration, Verify, World.NoAssertion, new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)), Cancel));
             foreach (var (ceremony, step) in new[] { (usedAssertion, "Refused"), (unusedAssertion, "Done") })
             {
                 var finished = await signIn.FinishSignInAsync(

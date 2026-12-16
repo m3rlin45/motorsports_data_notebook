@@ -25,6 +25,7 @@ const messages = {
 // What each kind of event is called on the page; a kind not named here is shown as it is.
 const kinds = {
   enrolled: "Joined by an invitation",
+  joined: "Joined a team by an invitation",
   "passkey used": "Signed in with a passkey",
   "signed in": "Signed in to the app",
   "signed out": "Signed out of the app",

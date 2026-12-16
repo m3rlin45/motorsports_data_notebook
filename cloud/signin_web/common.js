@@ -204,7 +204,7 @@ function credentialJson(credential) {
 //   ready()     shows the page with a ceremony ready
 //   refused()   shows the page with the ceremony refused
 //   failed()    shows the page with the service not answering
-//   ask(options)    calls the browser's dialog and returns its promise
+//   ask(options, ceremony)  calls the browser's dialog for the ceremony and returns its promise
 //   answer(used, credential)  sends the dialog's credential for the ceremony used; the
 //               ceremony is answered once, whatever comes of it, and the page renews one if it
 //               needs another
@@ -276,7 +276,7 @@ function keepCeremony(page) {
     problem(null);
     let asking;
     try {
-      asking = page.ask(used.options);
+      asking = page.ask(used.options, used);
     } catch (error) {
       asking = Promise.reject(error);
     }

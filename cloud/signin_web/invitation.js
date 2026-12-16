@@ -1,14 +1,17 @@
-// The invitation page (#434 B2; #433 rulings 88 and 101): the fragment opens a registration
-// ceremony, the browser saves a passkey, and its answer enrols the person. Loaded after common.js.
+// The invitation page (#434 B2; #433 rulings 88, 97 and 101): the fragment opens a ceremony for the
+// invitation, and its answer accepts it. Where no account has the invitation's address, the
+// browser saves a passkey and the person is enrolled; where one has (the service says so, and
+// nothing else of the account), the person uses that account's passkey and it joins the team.
+// Loaded after common.js.
 //
 // The web app's page /invited, which the mailed link opens, sends the browser here with the
 // invitation, its own PKCE challenge and its state in the fragment
 // ("invitation=<team>.<token>&challenge=…&state=…"). Enrolled, the person is then signed in as
 // sign-in.js does it: accept's answer holds the account's pass, and the team's pass, the code and
 // the way back to the web app's /signed-in follow (backToApp). A link mailed before, opened here
-// directly ("<team>.<token>"), and one that came without a usable challenge, enrol only, as does
-// an enrolment whose later steps fail: the page then says the passkey is saved and links to the app,
-// where the person signs in. Nothing undoes the enrolment.
+// directly ("<team>.<token>"), and one that came without a usable challenge, accept only, as does
+// an acceptance whose later steps fail: the page then says the passkey is saved, or the team
+// joined, and links to the app, where the person signs in. Nothing undoes the acceptance.
 //
 // The fragment is never sent to a server by the browser; it is read here, taken out of the
 // address bar at once, kept in this page alone (no storage: a reload asks for the link again),
@@ -29,6 +32,26 @@ const messages = {
   pressAgain: "Press the button again to save your passkey.",
   unavailable: "Something went wrong on our side. Wait a minute, then try again.",
 };
+
+// Where an account has the invitation's address: the same steps, with that account's passkey.
+const withAccount = {
+  cancelled:
+    "The invitation was not accepted: the passkey was cancelled, or took too long. Press the button to try again.",
+  notJoined:
+    "That passkey could not accept the invitation. Use the passkey of your account at this address, then try again. If your address has changed since you were invited, ask for a new invitation to it.",
+  pressAgain: "Press the button again to use your passkey.",
+};
+
+// What the page says while a ceremony of one kind or the other is held: keepCeremony reads the
+// messages as it needs them.
+const forNewAccount = { cancelled: messages.cancelled, pressAgain: messages.pressAgain };
+
+function mode(hasAccount) {
+  Object.assign(messages, hasAccount ? withAccount : forNewAccount);
+  show("to-enrol", !hasAccount);
+  show("to-sign-in", hasAccount);
+  document.getElementById("save").textContent = hasAccount ? "Use your passkey" : "Save a passkey";
+}
 
 const link = readLink();
 
@@ -67,7 +90,8 @@ async function open() {
   document.getElementById("role").textContent = roles[shown.role] ?? shown.role;
   document.getElementById("person").textContent = shown.personName;
   document.getElementById("address").textContent = shown.address;
-  return { id: shown.ceremony, options: shown.options };
+  mode(shown.hasAccount === true);
+  return { id: shown.ceremony, options: shown.options, hasAccount: shown.hasAccount === true };
 }
 
 // A passkey the browser saved for an answer that was refused is not an account's: the browser is
@@ -95,15 +119,17 @@ const keeper = keepCeremony({
     problem(messages.unavailable);
     show("retry", true);
   },
-  ask(options) {
-    return navigator.credentials.create({ publicKey: creationOptions(options) });
+  ask(options, ceremony) {
+    return ceremony.hasAccount
+      ? navigator.credentials.get({ publicKey: requestOptions(options) })
+      : navigator.credentials.create({ publicKey: creationOptions(options) });
   },
   answer: accept,
   messages,
 });
 
-// The answer to the ceremony: the person is enrolled, or a fresh ceremony tells whether the
-// invitation is gone or the answer was not taken.
+// The answer to the ceremony: the invitation is accepted, or a fresh ceremony tells whether it is
+// gone or the answer was not taken.
 async function accept(used, credential) {
   let answered;
   try {
@@ -126,25 +152,31 @@ async function accept(used, credential) {
       }
       show("going", false);
     }
-    return saved();
+    return saved(used.hasAccount);
   }
   if (answered.status !== 400) {
     problem(messages.unavailable);
     return keeper.renew();
   }
-  forget(credential, used.options);
-  problem(messages.notSaved);
+  if (used.hasAccount) {
+    // The account's own passkey, which the browser must keep offering: it is not reported.
+    problem(withAccount.notJoined);
+  } else {
+    forget(credential, used.options);
+    problem(messages.notSaved);
+  }
   return keeper.renew();
 }
 
-// Enrolled, and not signed in: the person signs in from the app.
-async function saved() {
-  show("saved", true);
+// Accepted, and not signed in: the person signs in from the app.
+async function saved(hasAccount) {
+  const shown = hasAccount ? "joined" : "saved";
+  show(shown, true);
   // Sign-in starts at the web app: the link goes there where the service says where it is,
   // and to this host's own sign-in page, which links to it, where it does not.
   const app = await webApp();
   if (app !== null) {
-    document.getElementById("app").href = app;
+    document.getElementById(shown === "joined" ? "app-joined" : "app").href = app;
   }
 }
 
