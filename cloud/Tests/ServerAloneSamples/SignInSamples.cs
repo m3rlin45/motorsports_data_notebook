@@ -20,7 +20,7 @@ internal sealed class SignInSamples : SampleFile
             Reads(SignInSql.MovePasskeyCount, new PasskeyUse(a.Owner, a.CredentialId, 6), new PasskeyRow(a.Credential)),
             Writes(SignInSql.RecordPasskeyUse, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
             Writes(SignInSql.MakePass, new NewPass(Guid.CreateVersion7(), a.Owner, a.Team, World.MadeUp(), world.Later), 1),
-            Reads(SignInSql.PassOf, new PassAt(a.TeamPassHash), new PassRow(a.Owner, a.Team, true, world.Later)),
+            Reads(SignInSql.PassOf, new PassAt(a.TeamPassHash), new PassRow(a.Owner, a.Team, true, world.When, world.Later)),
             // B's owner is a member of B by a membership with A's owner's id: asked of A, it is no
             // member, which a statement whose membership lost its team would answer yes to. The
             // second account's person is removed in A and not in B: asked of A, it is no live
