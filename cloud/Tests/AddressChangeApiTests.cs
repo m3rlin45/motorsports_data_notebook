@@ -8,6 +8,8 @@ using System.Text.RegularExpressions;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 using InfernoCloud.SignIn;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace InfernoCloud.Tests;
 
@@ -41,6 +43,22 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
     private static string AskBody(string pass, string address) => new JsonObject { ["pass"] = pass, ["address"] = address }.ToJsonString();
 
     private static string ConfirmBody(string pass, string token) => new JsonObject { ["pass"] = pass, ["token"] = token }.ToJsonString();
+
+    private static string RecoveryBody(string address) => new JsonObject { ["address"] = address }.ToJsonString();
+
+    /// <summary>An account's pass, unexpired, planted in the database: the token the page would hold.</summary>
+    private async Task<string> PlantedPassAsync(Guid user)
+    {
+        var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync(
+            "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @hash, now() + interval '5 minutes')",
+            Cancel,
+            ("user", user),
+            ("hash", SHA256.HashData(Base64Url.DecodeFromChars(pass)))
+        );
+        return pass;
+    }
 
     /// <summary>An owner enrolled through the invitation's routes: the team, the account, and the authenticator holding the passkey.</summary>
     private async Task<(Guid Team, Guid Account, SoftAuthenticator Key)> EnrolAsync(SignInSite site, string name = "Alpha Racing", string address = Address)
@@ -446,16 +464,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
-        var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        await using (var hand = cluster.AsSuperuser())
-        {
-            await hand.RunAsync(
-                "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @hash, now() + interval '5 minutes')",
-                Cancel,
-                ("user", alpha.User),
-                ("hash", SHA256.HashData(Base64Url.DecodeFromChars(pass)))
-            );
-        }
+        var pass = await PlantedPassAsync(alpha.User);
 
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         await using var site = new SignInSite(cluster, clock: clock);
@@ -498,41 +507,341 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
 
     /// <summary>
     /// An ask for a change whose asker goes away while its answer waits for the floor is carried
-    /// to its end as a recovery's is (<see cref="RecoveryApiTests"/>), and the log says which kind
-    /// of ask it was.
+    /// to its end, and let go at its floor, as a recovery's is (<see cref="RecoveryApiTests"/>),
+    /// and the log says which kind of ask it was.
     /// </summary>
     [Fact]
     public async Task AnAskWhoseAskerWentAwayIsCarriedToItsEnd()
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
-        var pass = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        await using (var hand = cluster.AsSuperuser())
-        {
-            await hand.RunAsync(
-                "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @hash, now() + interval '5 minutes')",
-                Cancel,
-                ("user", alpha.User),
-                ("hash", SHA256.HashData(Base64Url.DecodeFromChars(pass)))
-            );
-        }
+        var pass = await PlantedPassAsync(alpha.User);
 
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
         var mail = new RecordingMail();
-        await using var site = new SignInSite(cluster, mail: mail, clock: clock);
+        var aborted = new AbortedRequest();
+        await using var site = new SignInSite(cluster, mail: mail, clock: clock, more: services => services.AddSingleton<IStartupFilter>(aborted));
         using var away = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
 
         var asking = AnswerOfAsync(site, SignInApi.AskAddressPath, AskBody(pass, NewAddress), away.Token);
         await Until(() => clock.Waits(floor), "the ask never came to wait for the floor");
         await away.CancelAsync();
+        await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
 
+        clock.Advance(SignIn.Asks.Floor);
+        await aborted.Ended.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asking.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
         var line = "Warning: The asker of a change of address went away after its work, before its answer was due: the ask was carried to its end, as the line before it says.";
         await Until(() => site.Log.Lines.Contains(line), () => $"never logged: {line}{Logged(site)}");
 
         Assert.StartsWith("Information: Change of address ", site.Log.Lines[^2], StringComparison.Ordinal);
         Assert.Equal((1L, 1), (await Look<long>("select count(*) from account.address_change"), mail.Sent.Count));
+    }
+
+    /// <summary>
+    /// An ask whose asker goes away keeps its place in the gate, and its request, until its floor,
+    /// and gives both back then, whatever its address: of either kind, for an address its ask
+    /// mails a link to (a recovery's for an account's address, a change's to a free one; the asker
+    /// gone while the link is sent) and for one it mails nothing (a recovery's for an address no
+    /// account has, a change's to another account's; the asker gone while the answer waits). The
+    /// rest of the gate is taken by asks read a second later: a body that is not even JSON is
+    /// turned away busy a tick before the target's floor, and taken (and refused) at it. So
+    /// neither the gate nor the end of the request says whether a link was being sent.
+    /// </summary>
+    [Theory]
+    [InlineData("recovery", true)]
+    [InlineData("recovery", false)]
+    [InlineData("change", true)]
+    [InlineData("change", false)]
+    public async Task AnAskWhoseAskerWentAwayKeepsItsPlaceUntilItsFloor(string kind, bool mailed)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var pass = await PlantedPassAsync(alpha.User);
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mail = new RecordingMail
+        {
+            Sending = async () =>
+            {
+                sending.TrySetResult();
+                await go.Task;
+            },
+        };
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var aborted = new AbortedRequest();
+        await using var site = new SignInSite(cluster, mail: mail, clock: clock, more: services => services.AddSingleton<IStartupFilter>(aborted));
+        var (path, body) =
+            kind == "recovery"
+                ? (SignInApi.AskRecoveryPath, RecoveryBody(mailed ? World.OwnerAddress("alpha") : "nobody@example.com"))
+                : (SignInApi.AskAddressPath, AskBody(pass, mailed ? NewAddress : World.OwnerAddress("bravo")));
+
+        // The ask, under way: its link being sent, or its answer waiting for the floor.
+        var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
+        using var away = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var asking = AnswerOfAsync(site, path, body, away.Token);
+        if (mailed)
+        {
+            await sending.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        }
+        else
+        {
+            await Until(() => clock.Waits(floor), "the ask never came to wait for its floor");
+        }
+
+        // The rest of the gate, read a second later: their floor is a second after the ask's.
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var later = clock.GetUtcNow() + SignIn.Asks.Floor;
+        var rest = Enumerable
+            .Range(0, SignIn.Asks.AtOnce - 1)
+            .Select(i => AnswerOfAsync(site, SignInApi.AskRecoveryPath, RecoveryBody($"nobody{i}@example.com"), Cancel))
+            .ToList();
+        await Until(() => clock.Waiting(later) == SignIn.Asks.AtOnce - 1, "the rest never came to wait for their floor");
+
+        // The asker goes away; a link being sent is let go after the service has seen it.
+        await away.CancelAsync();
+        await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        go.TrySetResult();
+        await Until(() => clock.Waits(floor) || aborted.Ended.Task.IsCompleted, "the ask neither came to wait for its floor nor was let go");
+        Assert.False(aborted.Ended.Task.IsCompleted, "the ask was let go before its floor");
+
+        // A tick before the floor its place is still taken; at the floor it is given back.
+        clock.Advance(floor - clock.GetUtcNow() - TimeSpan.FromTicks(1));
+        var busy = await AnswerOfAsync(site, SignInApi.AskRecoveryPath, "", Cancel);
+        Assert.StartsWith("503\n", busy, StringComparison.Ordinal);
+        Assert.EndsWith("\n\n{\"error\":\"busy\"}", busy, StringComparison.Ordinal);
+        Assert.False(aborted.Ended.Task.IsCompleted, "the ask was let go before its floor");
+
+        clock.Advance(TimeSpan.FromTicks(1));
+        await aborted.Ended.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asking.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
+        var taken = await AnswerOfAsync(site, SignInApi.AskRecoveryPath, "", Cancel);
+        Assert.StartsWith("400\n", taken, StringComparison.Ordinal);
+        Assert.EndsWith($"\n\n{Answer.RefusedBody}", taken, StringComparison.Ordinal);
+
+        var of = kind == "recovery" ? "a recovery" : "a change of address";
+        var when = mailed ? "while its link was being sent" : "after its work, before its answer was due";
+        Assert.Contains($"Warning: The asker of {of} went away {when}: the ask was carried to its end, as the line before it says.", site.Log.Lines);
+        Assert.Equal(mailed ? 1 : 0, mail.Sent.Count);
+
+        clock.Advance(SignIn.Asks.Floor);
+        foreach (var each in rest)
+        {
+            Assert.StartsWith("200\n", await each.WaitAsync(TimeSpan.FromSeconds(30), Cancel), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Confirming takes the passkey again: the pass the change was asked with, still unexpired, is
+    /// refused at the link with the answer every refusal gives, word for word, and nothing is
+    /// changed or mailed; the page's own way, a sign-in at the link, then confirms it.
+    /// </summary>
+    [Fact]
+    public async Task ThePassTheChangeWasAskedWithDoesNotConfirmIt()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var mail = (RecordingMail)site.Mail;
+        var (_, account, key) = await EnrolAsync(site);
+        var pass = await PassAsync(site, key, 1);
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.AskAddressPath, AskBody(pass, NewAddress))).Status);
+        var token = LinkInText().Match(Assert.Single(mail.Sent).Text).Groups[1].Value;
+
+        var mark = site.Log.Lines.Count;
+        var refused = await AnswerOfAsync(site, SignInApi.ConfirmAddressPath, ConfirmBody(pass, token), Cancel);
+
+        Assert.Equal(
+            ["Warning: A sign-in step was refused at address confirm: the pass was not made after the change was asked for: confirming takes the passkey again."],
+            site.Log.Since(mark)
+        );
+        Assert.StartsWith("400\n", refused, StringComparison.Ordinal);
+        Assert.Equal(await AnswerOfAsync(site, SignInApi.ConfirmAddressPath, ConfirmBody(pass, Secret.New().Text), Cancel), refused);
+        Assert.Single(mail.Sent);
+        Assert.Equal(
+            $"{Address}, the change pending",
+            await Look<string>(
+                """
+                select format('%s, the change %s', (select email from account.user_account where id = @user),
+                    (select case when used_at is null and ended_at is null then 'pending' else 'not pending' end from account.address_change))
+                """,
+                ("user", account)
+            )
+        );
+
+        var confirmed = await site.PostAsync(SignInApi.ConfirmAddressPath, ConfirmBody(await PassAsync(site, key, 2), token));
+        Assert.Equal((HttpStatusCode.OK, """{"changed":true}"""), (confirmed.Status, confirmed.Body));
+        Assert.Equal(NewAddress, await Look<string>("select email from account.user_account where id = @user", ("user", account)));
+    }
+
+    /// <summary>
+    /// A sender that holds its send until let go, and gives it up when its own token is cancelled,
+    /// as a send over the network does; once let go, it does what it is told at the end, then
+    /// fails as told or keeps the message.
+    /// </summary>
+    private sealed class HeldMail : IMailSender
+    {
+        public List<OutgoingMail> Sent { get; } = [];
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Go { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Func<Task>? AtTheEnd { get; init; }
+
+        public Exception? Fails { get; init; }
+
+        public async Task<string?> SendAsync(OutgoingMail mail, CancellationToken cancel)
+        {
+            Entered.TrySetResult();
+            await Go.Task.WaitAsync(cancel);
+            if (AtTheEnd is not null)
+            {
+                await AtTheEnd();
+            }
+
+            if (Fails is not null)
+            {
+                throw Fails;
+            }
+
+            Sent.Add(mail);
+            return RecordingMail.Id;
+        }
+    }
+
+    /// <summary>
+    /// A confirmation whose asker goes away. Before the notice is begun (the confirmation waiting
+    /// for the account's row, which the test holds) the transaction is rolled back and nothing is
+    /// sent. Once it is begun the asker cuts nothing: gone while the notice is being sent (by a
+    /// sender that gives up when its own token is cancelled) or after it was sent and before the
+    /// commit, the change is made and the notice was mailed once, with no error in the log; and a
+    /// notice that fails, or that is given up at its budget, still rolls the change back, as the
+    /// log says.
+    /// </summary>
+    [Theory]
+    [InlineData("before the notice")]
+    [InlineData("during the send")]
+    [InlineData("after the send")]
+    [InlineData("during a send that fails")]
+    [InlineData("during a send that never answers")]
+    public async Task AnAskerWhoGoesAwayOnceTheNoticeIsBegunCutsNothing(string when)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        string token;
+        SoftAuthenticator key;
+        Guid account;
+        await using (var site = new SignInSite(cluster))
+        {
+            (_, account, key) = await EnrolAsync(site);
+            Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.AskAddressPath, AskBody(await PassAsync(site, key, 1), NewAddress))).Status);
+            token = LinkInText().Match(Assert.Single(((RecordingMail)site.Mail).Sent).Text).Groups[1].Value;
+        }
+
+        using var away = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var aborted = new AbortedRequest();
+
+        // The asker goes away as the send ends, and the service has seen it before the send returns.
+        async Task GoAwayAsync()
+        {
+            await away.CancelAsync();
+            await aborted.Seen.Task;
+        }
+
+        var held = new HeldMail
+        {
+            AtTheEnd = when == "after the send" ? GoAwayAsync : null,
+            Fails = when == "during a send that fails" ? new MailFailed(MailStep.Send, 503, null, "the mail service answered 503") : null,
+        };
+        var silent = new SilentMail();
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        await using var confirmingSite = new SignInSite(
+            cluster,
+            mail: when == "during a send that never answers" ? silent : held,
+            clock: clock,
+            more: services => services.AddSingleton<IStartupFilter>(aborted)
+        );
+        var pass = await PassAsync(confirmingSite, key, 2);
+        var holding = when == "before the notice"
+            ? await RecoveryLockTests.Held.BeginAsync(cluster, "select from account.user_account where id = @user for update", ("user", account))
+            : null;
+        try
+        {
+            var confirming = AnswerOfAsync(confirmingSite, SignInApi.ConfirmAddressPath, ConfirmBody(pass, token), away.Token);
+            switch (when)
+            {
+                case "before the notice":
+                    await RecoveryLockTests.WaitingAsync(cluster, 1);
+                    await away.CancelAsync();
+                    await aborted.Ended.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+                    break;
+                case "after the send":
+                    held.Go.TrySetResult();
+                    break;
+                case "during a send that never answers":
+                    await silent.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+                    await away.CancelAsync();
+                    await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+                    clock.Advance(SignIn.AddressChange.NoticeBudget);
+                    break;
+                default:
+                    await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+                    await away.CancelAsync();
+                    await aborted.Seen.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+                    held.Go.TrySetResult();
+                    break;
+            }
+
+            await aborted.Ended.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => confirming.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
+        }
+        finally
+        {
+            if (holding is not null)
+            {
+                await holding.DisposeAsync();
+            }
+        }
+
+        var made = when is "during the send" or "after the send";
+        Assert.Equal(
+            made ? $"{NewAddress}, the change made, address changed" : $"{Address}, the change pending, no event",
+            await Look<string>(
+                """
+                select format('%s, the change %s, %s', (select email from account.user_account where id = @user),
+                    (select case when used_at is not null then 'made' when ended_at is not null then 'ended' else 'pending' end from account.address_change),
+                    (select coalesce(max(kind), 'no event') from account.user_security_event where kind = 'address changed'))
+                """,
+                ("user", account)
+            )
+        );
+        Assert.Equal(made ? new[] { (Address, AddressChangeMail.NoticeSubject) } : [], held.Sent.Select(each => (each.Recipient, each.Subject)));
+        var lines = confirmingSite.Log.Lines;
+        switch (when)
+        {
+            case "during the send":
+            case "after the send":
+                Assert.Contains(lines, line => line.StartsWith("Information: Change of address ", StringComparison.Ordinal) && line.EndsWith(" was made.", StringComparison.Ordinal));
+                Assert.DoesNotContain(lines, line => line.StartsWith("Error: ", StringComparison.Ordinal));
+                break;
+            case "during a send that fails":
+                Assert.Contains(
+                    lines,
+                    line =>
+                        line.StartsWith(
+                            "Error: The notice of a change of address could not be said to be sent, so the change was rolled back: mail: the message cannot be said to be sent",
+                            StringComparison.Ordinal
+                        )
+                );
+                break;
+            case "during a send that never answers":
+                Assert.Contains(
+                    "Error: The notice of a change of address was given up at 5000 ms, the most its send may take, so the change was rolled back, and the message given up may still arrive.",
+                    lines
+                );
+                break;
+        }
     }
 
     /// <summary>

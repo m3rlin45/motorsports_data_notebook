@@ -830,7 +830,7 @@ public sealed class SignInDatabase(MainDatabase database)
             Role,
             async transaction =>
             {
-                if (await HoldAccountOfPassAsync(transaction, change.Pass, SignInSql.HoldAccount) is not { } user)
+                if (await HoldAccountOfPassAsync(transaction, change.Pass, SignInSql.HoldAccount) is not { UserId: var user })
                 {
                     return new AddressAsking.PassEnded();
                 }
@@ -873,6 +873,10 @@ public sealed class SignInDatabase(MainDatabase database)
     /// account, and the pass read again: it must be the account's own (no team) and unexpired;</item>
     /// <item>the change the link names, which must be the same account's, neither made nor ended,
     /// and unexpired;</item>
+    /// <item>the pass, which must have been made later than the change was asked for (both times
+    /// the database's own): confirming takes the passkey again, and neither the pass the ask was
+    /// made with nor any made before it confirms; a refusal for it leaves the change as it was,
+    /// to be confirmed with a pass made after;</item>
     /// <item>its address, which must still be free (no pending invitation to it, no account with
     /// it): where it is not, the change is ended and the refusal commits;</item>
     /// <item>the change, made by the one update that finds it still usable;</item>
@@ -887,16 +891,35 @@ public sealed class SignInDatabase(MainDatabase database)
     /// </list>
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Whatever <paramref name="beforeCommit"/> throws rolls everything back and is thrown on, so
     /// that no address is changed whose old address was not told. The one failure it cannot undo
     /// is the commit's own, after it ran: the old address was told of a change that was not made.
+    /// </para>
+    /// <para>
+    /// The transaction follows <paramref name="cancel"/> until <paramref name="beforeCommit"/> is
+    /// begun, and not after: from then the caller's going away cuts neither what
+    /// <paramref name="beforeCommit"/> does (its own bound is the caller's to give it) nor the
+    /// commit, which is bounded by the driver's wait for a statement's answer (its command
+    /// timeout, 30 seconds), as every statement is. A caller gone before it is begun rolls the
+    /// whole back, and <paramref name="beforeCommit"/> is never run.
+    /// </para>
+    /// <para>
     /// The account's row is held whole from the start to the end, so that the address's update
     /// (the address has a unique key) raises no lock: every step of the account waits, and so does
     /// any row written that points at the account (a sign-in's pass or event), until the notice is
     /// sent and the change committed or rolled back.
+    /// </para>
+    /// <para>
+    /// Where the address was taken at that instant, the change is ended by a second transaction
+    /// that does not follow <paramref name="cancel"/>, so that a caller gone by then does not
+    /// leave the change open: it is cut at <see cref="EndingTakes"/> instead, and the cut is
+    /// thrown as a <see cref="DatabaseException"/>.
+    /// </para>
     /// </remarks>
     /// <param name="pass">The SHA-256 of the account's pass.</param>
     /// <param name="link">The SHA-256 of the link's token.</param>
+    /// <param name="cancel">The caller's cancellation, which cuts the transaction only until <paramref name="beforeCommit"/> is begun.</param>
     /// <returns>What was done, or a refusal with its reason for the log.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public async Task<SignInStep<AddressChanged>> ConfirmAddressAsync(
@@ -907,13 +930,17 @@ public sealed class SignInDatabase(MainDatabase database)
     )
     {
         Guid? changing = null;
+
+        // The transaction's own cancellation, which follows the caller's until it is let go.
+        using var asker = new CancellationTokenSource();
+        using var following = cancel.Register(asker.Cancel);
         try
         {
             return await database.InTransactionAsync(
                 Role,
                 async transaction =>
                 {
-                    if (await HoldAccountOfPassAsync(transaction, pass, SignInSql.HoldAccountWhole) is not { } user)
+                    if (await HoldAccountOfPassAsync(transaction, pass, SignInSql.HoldAccountWhole) is not { UserId: var user } held)
                     {
                         return Refuse<AddressChanged>("the pass is not an account's pass that is unexpired");
                     }
@@ -926,6 +953,11 @@ public sealed class SignInDatabase(MainDatabase database)
                     if (found.UserId != user)
                     {
                         return Refuse<AddressChanged>("the link names another account's change of address");
+                    }
+
+                    if (held.CreatedAt <= found.CreatedAt)
+                    {
+                        return Refuse<AddressChanged>("the pass was not made after the change was asked for: confirming takes the passkey again");
                     }
 
                     if (await AddressIsHadAsync(transaction, found.NewEmail))
@@ -950,26 +982,47 @@ public sealed class SignInDatabase(MainDatabase database)
                         new SecurityEvent(Guid.CreateVersion7(), user, $"by change {found.Id}")
                     );
                     var made = new AddressChanged(user, found.Id, old.Email);
+
+                    // Let go once and looked at once: either the caller had gone before the
+                    // notice, or nothing of the caller's reaches the transaction again.
+                    following.Dispose();
+                    asker.Token.ThrowIfCancellationRequested();
                     await beforeCommit(made);
                     return new SignInStep<AddressChanged>.Done(made);
                 },
-                cancel
+                asker.Token
             );
         }
         catch (DatabaseException taken) when (taken.IsUniqueViolationOf(AccountAddressKey) && changing is { } change)
         {
-            await database.InTransactionAsync(
-                Role,
-                async transaction =>
-                {
-                    await transaction.RunAsync(SignInSql.EndAddressChange, new RowId(change));
-                    return change;
-                },
-                cancel
-            );
+            using var ending = new CancellationTokenSource(EndingTakes);
+            try
+            {
+                await database.InTransactionAsync(
+                    Role,
+                    async transaction =>
+                    {
+                        await transaction.RunAsync(SignInSql.EndAddressChange, new RowId(change));
+                        return change;
+                    },
+                    ending.Token
+                );
+            }
+            catch (OperationCanceledException) when (ending.IsCancellationRequested)
+            {
+                throw new DatabaseException($"the database did not end the change within {EndingTakes.TotalSeconds} seconds");
+            }
+
             return Refuse<AddressChanged>("another account took the address while the change was confirmed");
         }
     }
+
+    /// <summary>
+    /// The longest the transaction that ends a change whose address was taken as it was confirmed
+    /// may take: it does not follow the caller, who may have gone, and is cut at this instead, as
+    /// a database that failed (the change is left as it was).
+    /// </summary>
+    internal static readonly TimeSpan EndingTakes = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Whether an address cannot be given to an account: a team has a pending invitation to it
@@ -984,12 +1037,12 @@ public sealed class SignInDatabase(MainDatabase database)
     }
 
     /// <summary>
-    /// The account a pass is of, its row held by <paramref name="hold"/> once a plain read has
-    /// named it and the pass read again after: the account where the pass is then still the
-    /// account's own (no team) and unexpired, else null.
+    /// The pass, its account's row held by <paramref name="hold"/> once a plain read has named it
+    /// and the pass read again after: the pass as then read, where it is still the account's own
+    /// (no team) and unexpired, else null.
     /// </summary>
     /// <param name="hold"><see cref="SignInSql.HoldAccount"/> or <see cref="SignInSql.HoldAccountWhole"/>.</param>
-    private static async Task<Guid?> HoldAccountOfPassAsync(Transaction transaction, byte[] pass, Statement<AccountId, AccountRow> hold)
+    private static async Task<PassRow?> HoldAccountOfPassAsync(Transaction transaction, byte[] pass, Statement<AccountId, AccountRow> hold)
     {
         var at = new PassAt(pass);
         if (
@@ -1001,7 +1054,7 @@ public sealed class SignInDatabase(MainDatabase database)
             return null;
         }
 
-        return held.UserId;
+        return held;
     }
 
     private static SignInStep<T> Refuse<T>(string why) => new SignInStep<T>.Refused(why);

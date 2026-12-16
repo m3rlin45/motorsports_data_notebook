@@ -465,7 +465,7 @@ it is in, which is a stated limit.
 | | |
 |---|---|
 | The pages | `/recover` asks for the address; `/recovery#<token>` is where the mailed link opens: it takes the token out of the address bar, shows the account's address and saves one new passkey. The sign-in page links to `/recover` |
-| `POST /api/recovery/ask` | given an address. One that is not an address is refused at once. Every other that is taken gets the same `200 {}` three seconds after it was read (the floor), whatever happened: no account has it, a link was mailed, the address is at its cap, the environment is at its count, the send failed, the database failed. Work still running at 2.5 seconds is cut; an asker who goes away cuts nothing, and the ask is carried to its end. Nothing is written for an address no account has, and nothing is ever mailed to one. An instance takes 8 asks at once: one more is answered at once, before its body is read, with `503 {"error":"busy"}` |
+| `POST /api/recovery/ask` | given an address. One that is not an address is refused at once. Every other that is taken gets the same `200 {}` three seconds after it was read (the floor), whatever happened: no account has it, a link was mailed, the address is at its cap, the environment is at its count, the send failed, the database failed. Work still running at 2.5 seconds is cut; an asker who goes away cuts nothing: the ask is carried to its end, and keeps its place among the instance's 8 and its request until the floor, as every ask does, so that the next ask's answer does not say whether a link was being sent. Nothing is written for an address no account has, and nothing is ever mailed to one. An instance takes 8 asks at once: one more is answered at once, before its body is read, with `503 {"error":"busy"}` |
 | `POST /api/recovery/open` | given the link's token, while the link is unused, not ended and not past its 30 minutes: a registration ceremony bound to that recovery (five minutes, single use), with the passkey options and the account's address |
 | `POST /api/recovery/finish` | given the browser's answer: in one transaction the ceremony is spent, the recovery used, the account's other recoveries ended, every earlier passkey deleted and the new one saved, the account's passes deleted, its unused codes spent and every sign-in ended, the account's security event written, and each team the account is a live member of given one audit entry (`account recovered`, `by email`, with nothing of the account's other teams). It does not sign in |
 
@@ -493,9 +493,10 @@ it is in, which is a stated limit.
   sign-in starts is still owed before production's switch.
 - **The floor is to be tuned** from the service's own log, which says how long each send took
   (in milliseconds, with no address); a revision's first send also reads the mail key. Not yet
-  measured on Cloud Run: whether an ask whose asker went away still gets the CPU to finish its
-  send (the service has CPU only while a request is open; if not, that send ends at the next
-  request or is cut by the budget).
+  measured on Cloud Run: whether an ask whose asker went away still has the CPU until its floor
+  (the service has CPU only while a request is open). If not, its place stays taken past the
+  floor, whatever its address, until a later request brings the CPU back, and that request may
+  be turned away busy; a send still in flight then ends or is cut by the budget.
 - **The service does not start** where it was told its environment and its database and no mail
   key: turning production's switch on needs production's key stored first.
 - The mail is plain text with no name in it: what it is, the link, 30 minutes, that opening it
@@ -514,12 +515,13 @@ address can be asked for.
 |---|---|
 | `POST /api/account/read` | given the pass: the address and the events |
 | `POST /api/account/address/ask` | given the pass and an address. Refused at once: what is not an address, and a pass that is not a live account's pass (which tells the asker of their own pass alone). Every other ask gets the same `200 {}` at the floor, by the machinery of a recovery's ask (`cloud/SignIn/Asks.cs`: the floor, the budget, the count of asks in hand, which the two kinds share): the address free, another account's, the asker's own, one with a pending invitation, a cap met, the send or the database failed. Every ask within the caps writes a row and ends the account's earlier ones; only a free address's row holds the address, and only it is mailed a link |
-| `/address#<token>` | where the mailed link opens. Opening it sends nothing and changes nothing. One press: the sign-in ceremony again, then the confirmation |
-| `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written; and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. An address taken by another transaction at that instant fails on the unique key; a second short transaction then ends the change and the answer is the usual refusal |
+| `/address#<token>` | where the mailed link opens. Opening it sends nothing and changes nothing. One press: the sign-in ceremony again, for a new pass, then the confirmation |
+| `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, **the pass made after the change was asked for** (by the database's own times; the pass the ask was made with, or any older one, gets the usual refusal and leaves the change to be confirmed), and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written; and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. Once the notice is begun, an asker who goes away cuts neither its send nor the commit, so that an old address told of a change has it made; before, the asker's going away rolls the whole back. An address taken by another transaction at that instant fails on the unique key; a second short transaction, which the asker's going away does not cut, then ends the change and the answer is the usual refusal (cut at 5 seconds, it answers 503 and leaves the change pending) |
 
-- **Confirming needs the passkey, not the link alone**: a mistyped new address mails the link to
-  a stranger, and whoever holds an account's address can recover the account. This is stricter
-  than the plan's wording and is to be confirmed by the owner.
+- **Confirming needs the passkey again, not the link alone**: a mistyped new address mails the
+  link to a stranger, and whoever holds an account's address can recover the account. The pass
+  of the ask does not confirm it, so one five-minute pass and a mailbox of one's own cannot move
+  the address. This is stricter than the plan's wording and is to be confirmed by the owner.
 - **Recovery, both ways**: a completed recovery ends the account's pending changes (a link made
   before it must not move the address after it), and a confirmation ends the open recoveries.
   Tested in both orders with real concurrency, as are an ask against a confirmation, two
