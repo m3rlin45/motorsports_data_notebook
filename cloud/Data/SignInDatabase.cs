@@ -184,12 +184,15 @@ public sealed class SignInDatabase(MainDatabase database)
     /// passkey names, is named as who acts, the invitation is closed and its address cleared, by
     /// the one update that finds it pending, and the account (its address the invitation's,
     /// verified now), its first passkey, the membership (its audit row is the trigger's, naming the
-    /// account) and the account's security event are written.
+    /// account) and the account's security event are written; last, the account's pass (no team),
+    /// as <see cref="FinishSignInAsync"/> makes one, so that the page can go on to the team and the
+    /// web app's code by the same steps as a sign-in (#433 rulings 88, 101), and the team's pass is
+    /// made only where <see cref="PickTeamAsync"/> finds the membership live.
     /// </summary>
     /// <remarks>
     /// A refusal commits what was written before it, which is the ceremony used and nothing else:
-    /// an answer that fails uses its ceremony too. Anything the database refuses rolls the whole
-    /// back, the ceremony's use included.
+    /// an answer that fails uses its ceremony too, and makes no pass. Anything the database
+    /// refuses rolls the whole back, the ceremony's use included.
     /// </remarks>
     /// <param name="invitation">The invitation, as its link names it.</param>
     /// <param name="ceremony">The ceremony the answer is to.</param>
@@ -197,12 +200,14 @@ public sealed class SignInDatabase(MainDatabase database)
     /// The passkey library: given the ceremony's state and what it may ask of the database, the
     /// passkey and the account it is for, or null when it refuses the answer.
     /// </param>
+    /// <param name="pass">The account's pass to make: the SHA-256 of its token, and when it ends.</param>
     /// <returns>What was made, or a refusal that says nothing of why.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<InvitationAcceptance> AcceptInvitationAsync(
         InvitationKey invitation,
         Guid ceremony,
         Func<string, IPasskeyLookups, Task<VerifiedPasskey?>> verify,
+        PassToMake pass,
         CancellationToken cancel
     ) =>
         database.InTransactionAsync<InvitationAcceptance>(
@@ -263,6 +268,10 @@ public sealed class SignInDatabase(MainDatabase database)
                         passkey.Account,
                         $"by invitation {found.Id} of team {invitation.Team}, passkey {credential}"
                     )
+                );
+                await transaction.RunAsync(
+                    SignInSql.MakePass,
+                    new NewPass(Guid.CreateVersion7(), passkey.Account, null, pass.Hash, pass.ExpiresAt.UtcDateTime)
                 );
                 return new InvitationAcceptance.Accepted(passkey.Account, invitation.Team, membership, credential);
             },

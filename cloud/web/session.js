@@ -3,7 +3,8 @@
 //
 // Kept, both in the storage of this site's own origin, which no other host can write:
 //   sessionStorage["inferno.sign-in"]       the PKCE verifier and the state, from the press of
-//                                           "Sign in" until /signed-in has read them
+//                                           "Sign in" (or the opening of an invitation's link,
+//                                           /invited) until /signed-in has read them
 //   localStorage["inferno.session.mark"]    the mark the server made from the session's token
 // The token itself is in the __session cookie, which the server writes and no script can read.
 // Every text from the server is put in as text.
@@ -113,6 +114,60 @@ function watchMark(current) {
       check();
     }
   });
+}
+
+// An origin of http or https, or null: nothing else is navigated to.
+function originOf(text) {
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+// Why this browser cannot start a sign-in here, by the name of the page's message for it, or
+// null. crypto.subtle exists only in a secure context (https, or localhost); a browser can refuse
+// a site its storage.
+function cannotSignIn() {
+  if (!window.crypto?.subtle) {
+    return "noCrypto";
+  }
+  try {
+    void sessionStorage.length;
+    void localStorage.length;
+  } catch {
+    return "noStorage";
+  }
+  return null;
+}
+
+function toBase64Url(buffer) {
+  let binary = "";
+  for (const byte of new Uint8Array(buffer)) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomBase64Url(length) {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(length)));
+}
+
+// A sign-in started in this tab: a verifier of 32 random bytes and a state of 16, kept for
+// /signed-in; answers the challenge, the SHA-256 of the verifier's characters, and the state, for
+// the sign-in host. The verifier goes nowhere but this tab's storage and, from /signed-in, the
+// body of one request to this site's server. Null where the browser refuses the storage.
+async function startSignIn() {
+  const verifier = randomBase64Url(32);
+  const state = randomBase64Url(16);
+  const challenge = toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  try {
+    sessionStorage.setItem(signInKey, JSON.stringify({ verifier, state }));
+  } catch {
+    return null;
+  }
+  return { challenge, state };
 }
 
 function show(id, visible) {

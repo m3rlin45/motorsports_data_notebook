@@ -242,7 +242,7 @@ cloud-format:
 # The pages' scripts, the sign-in host's and the web app's, outside a browser (node --test;
 # build-cloud.yml runs the same).
 cloud-pages-test:
-    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/app.test.mjs
+    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/invitation.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/app.test.mjs
 
 # The reference check on the programs as published (cloud/Check; #443 K10.4): only the data layer
 # refers to the database's driver. The image's own build runs the same check (cloud/Dockerfile).
@@ -292,7 +292,8 @@ cloud-run-signin:
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj
 
 # Make a team in the database of a desk's cloud-run-signin (running in another terminal); the desk
-# prints the owner's invitation, whose link opens in a browser on this machine.
+# prints the owner's invitation, whose link opens cloud-run's page (running in a third) in a browser
+# on this machine.
 cloud-local-make-team TEAM OWNER ADDRESS:
     #!/usr/bin/env bash
     set -euo pipefail

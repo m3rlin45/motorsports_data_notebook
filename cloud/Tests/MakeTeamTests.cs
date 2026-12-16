@@ -66,10 +66,10 @@ public sealed class MakeTeamTests(TestCluster cluster)
         }
     }
 
-    /// <summary>The invitation's link in a message the command mailed, read from its text: the one line on the sign-in host.</summary>
+    /// <summary>The invitation's link in a message the command mailed, read from its text: the one line on the web app.</summary>
     private static (string Link, InvitationLink Read) LinkIn(OutgoingMail mail, Deployment here)
     {
-        var link = Assert.Single(mail.Text.Split('\n'), line => line.StartsWith($"{here.SignInOrigin}{InvitationLink.Path}#", StringComparison.Ordinal));
+        var link = Assert.Single(mail.Text.Split('\n'), line => line.StartsWith($"{here.WebOrigin}{InvitationLink.Path}#", StringComparison.Ordinal));
         return (link, Assert.IsType<InvitationLink>(InvitationLink.FromFragment(link[(link.IndexOf('#', StringComparison.Ordinal) + 1)..])));
     }
 
@@ -211,7 +211,7 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.Equal($"{MakeTeamCommand.Mailed}.", said.TrimEnd('\n').Split('\n')[^1]);
         var message = printed.ToString().ReplaceLineEndings("\n");
         Assert.StartsWith($"{DeskMail.Printed}\n", message);
-        var link = Assert.Single(message.Split('\n'), line => line.StartsWith("http://localhost:8081/invitation#", StringComparison.Ordinal));
+        var link = Assert.Single(message.Split('\n'), line => line.StartsWith("http://localhost:8080/invited#", StringComparison.Ordinal));
         var read = Assert.IsType<InvitationLink>(InvitationLink.FromFragment(link[(link.IndexOf('#', StringComparison.Ordinal) + 1)..]));
         Assert.Equal(Convert.ToHexString(Assert.Single(tokens)), Convert.ToHexString(read.Token));
         Assert.Equal("registry 1, anchors 1, people 1, invitations 1, audit rows 1", await Rows());
@@ -654,7 +654,7 @@ public sealed class MakeTeamTests(TestCluster cluster)
     {
         var link = new InvitationLink(Guid.CreateVersion7(), InvitationLink.NewToken());
 
-        Assert.Matches("^https://auth\\.example\\.test/invitation#[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.[A-Za-z0-9_-]{43}$", link.At("https://auth.example.test"));
+        Assert.Matches("^https://app\\.example\\.test/invited#[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.[A-Za-z0-9_-]{43}$", link.At("https://app.example.test"));
         var read = Assert.IsType<InvitationLink>(InvitationLink.FromFragment(link.Fragment));
         Assert.Equal((link.Team, Convert.ToHexString(link.Token)), (read.Team, Convert.ToHexString(read.Token)));
         Assert.Equal(SHA256.HashData(link.Token), link.Hash);

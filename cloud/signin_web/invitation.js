@@ -1,10 +1,19 @@
-// The invitation page (#434 B2): the link's fragment opens a registration ceremony, the browser
-// saves a passkey, and its answer enrols the person. Enrolling does not sign in. Loaded after
-// common.js.
+// The invitation page (#434 B2; #433 rulings 88 and 101): the fragment opens a registration
+// ceremony, the browser saves a passkey, and its answer enrols the person. Loaded after common.js.
+//
+// The web app's page /invited, which the mailed link opens, sends the browser here with the
+// invitation, its own PKCE challenge and its state in the fragment
+// ("invitation=<team>.<token>&challenge=…&state=…"). Enrolled, the person is then signed in as
+// sign-in.js does it: accept's answer holds the account's pass, and the team's pass, the code and
+// the way back to the web app's /signed-in follow (backToApp). A link mailed before, opened here
+// directly ("<team>.<token>"), and one that came without a usable challenge, enrol only, as does
+// an enrolment whose later steps fail: the page then says the passkey is saved and links to the app,
+// where the person signs in. Nothing undoes the enrolment.
 //
 // The fragment is never sent to a server by the browser; it is read here, taken out of the
 // address bar at once, kept in this page alone (no storage: a reload asks for the link again),
-// and sent only in the body of the two requests below.
+// and sent only in the body of the two requests below; the pass is kept in this page's memory
+// alone and sent only to the two steps after.
 "use strict";
 
 const messages = {
@@ -23,21 +32,30 @@ const messages = {
 
 const link = readLink();
 
+// The team and the token, and the app's request (appRequest) where the web app sent one; null
+// where the fragment holds no invitation. A fragment with parameters is the web app's; one
+// without is a link mailed before, the invitation alone.
 function readLink() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
     window.history.replaceState(null, "", window.location.pathname);
   }
-  const dot = fragment.indexOf(".");
-  if (dot <= 0 || dot === fragment.length - 1) {
+  const given = fragment.includes("=") ? new URLSearchParams(fragment) : null;
+  const invitation = given === null ? fragment : (given.get("invitation") ?? "");
+  const dot = invitation.indexOf(".");
+  if (dot <= 0 || dot === invitation.length - 1) {
     return null;
   }
-  return { team: fragment.slice(0, dot), token: fragment.slice(dot + 1) };
+  return {
+    team: invitation.slice(0, dot),
+    token: invitation.slice(dot + 1),
+    request: given === null ? null : appRequest(given),
+  };
 }
 
 // A ceremony for the invitation, and what the page shows of it; null when it is refused.
 async function open() {
-  const answer = await post("/api/invitation/open", link);
+  const answer = await post("/api/invitation/open", { team: link.team, token: link.token });
   if (answer.status === 400) {
     return null;
   }
@@ -101,14 +119,14 @@ async function accept(used, credential) {
   }
   if (answered.status === 200) {
     show("invited", false);
-    show("saved", true);
-    // Sign-in starts at the web app: the link goes there where the service says where it is,
-    // and to this host's own sign-in page, which links to it, where it does not.
-    const app = await webApp();
-    if (app !== null) {
-      document.getElementById("app").href = app;
+    if (link.request !== null) {
+      show("going", true);
+      if ((await backToApp(answered.body.pass, answered.body.team, link.request)) === 200) {
+        return undefined;
+      }
+      show("going", false);
     }
-    return undefined;
+    return saved();
   }
   if (answered.status !== 400) {
     problem(messages.unavailable);
@@ -117,6 +135,17 @@ async function accept(used, credential) {
   forget(credential, used.options);
   problem(messages.notSaved);
   return keeper.renew();
+}
+
+// Enrolled, and not signed in: the person signs in from the app.
+async function saved() {
+  show("saved", true);
+  // Sign-in starts at the web app: the link goes there where the service says where it is,
+  // and to this host's own sign-in page, which links to it, where it does not.
+  const app = await webApp();
+  if (app !== null) {
+    document.getElementById("app").href = app;
+  }
 }
 
 function start() {

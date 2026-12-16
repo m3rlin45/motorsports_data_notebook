@@ -267,16 +267,17 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await hand.RunAsync(sql, Cancel, parameters);
     }
 
-    /// <summary>How many accounts, passkeys and memberships there are: none, after a refusal.</summary>
+    /// <summary>How many accounts, passkeys, memberships and passes there are: none, after a refusal.</summary>
     private Task<string> Enrolled() =>
         Look<string>(
             """
-            select format('accounts %s, passkeys %s, memberships %s',
-                (select count(*) from account.user_account), (select count(*) from account.credential), (select count(*) from team.membership))
+            select format('accounts %s, passkeys %s, memberships %s, passes %s',
+                (select count(*) from account.user_account), (select count(*) from account.credential), (select count(*) from team.membership),
+                (select count(*) from account.page_pass))
             """
         );
 
-    private const string NoneEnrolled = "accounts 0, passkeys 0, memberships 0";
+    private const string NoneEnrolled = "accounts 0, passkeys 0, memberships 0, passes 0";
 
     private Task<bool> Spent(Guid ceremony) =>
         Look<bool>("select used_at is not null from account.webauthn_ceremony where id = @id", ("id", ceremony));
@@ -324,7 +325,12 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(43, options.GetProperty("challenge").GetString()!.Length);
 
         var accepted = await site.AcceptAsync(link, opened.Ceremony, authenticator.Register(options, SignInSite.Origin));
-        Assert.Equal((HttpStatusCode.OK, """{"enrolled":true}"""), (accepted.Status, accepted.Body));
+        Assert.Equal(HttpStatusCode.OK, accepted.Status);
+        Assert.Equal(["pass", "team"], accepted.Json.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(link.Team, accepted.Json.GetProperty("team").GetGuid());
+        var pass = accepted.Json.GetProperty("pass").GetString()!;
+        Assert.Equal(32, Base64Url.DecodeFromChars(pass).Length);
+        Assert.Equal((true, false, "application/json"), (accepted.NoStore, accepted.SetsCookie, accepted.MediaType));
 
         // Exactly what it leaves.
         Assert.Equal(
@@ -387,6 +393,19 @@ public sealed class EnrolmentTests(TestCluster cluster)
             $"{account} enrolled: by invitation {invitation} of team {link.Team}, passkey {passkey}",
             await Look<string>("select format('%s %s: %s', user_id, kind, detail) from account.user_security_event")
         );
+        // The account's pass, as finish makes one: the account's, no team, five minutes, kept as
+        // the SHA-256 of what the answer holds.
+        Assert.Equal(
+            $"{account} no team, 5 minutes, the answer's hash",
+            await Look<string>(
+                """
+                select format('%s %s, %s minutes, %s', user_id, coalesce('team ' || team_id, 'no team'),
+                    round(extract(epoch from expires_at - created_at) / 60), case when pass_hash = @hash then 'the answer''s hash' end)
+                from account.page_pass
+                """,
+                ("hash", SHA256.HashData(Base64Url.DecodeFromChars(pass)))
+            )
+        );
         Assert.Equal(
             $"registration, used, team {link.Team}, invitation {invitation}",
             await Look<string>(
@@ -416,7 +435,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var bare = new SoftAuthenticator().Register(opened.Options, SignInSite.Origin, browser: false);
 
         Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, bare)).Status);
-        Assert.Equal("accounts 1, passkeys 1, memberships 1", await Enrolled());
+        Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
     /// <summary>
@@ -499,7 +518,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.True(await Spent(again.Ceremony));
-        Assert.Equal("accounts 1, passkeys 1, memberships 1", await Enrolled());
+        Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
     public static readonly TheoryData<string, string> WrongOrigins = new()
@@ -643,7 +662,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var again = await site.AcceptAsync(link, opened.Ceremony, credential);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (again.Status, again.Body));
-        Assert.Equal("accounts 1, passkeys 1, memberships 1", await Enrolled());
+        Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
     /// <summary>The same good answer twice at once: one has the ceremony, and there is one account.</summary>
@@ -659,10 +678,11 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var answers = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => site.AcceptAsync(link, opened.Ceremony, credential)));
 
         Assert.Equal(
-            [(HttpStatusCode.OK, """{"enrolled":true}"""), (HttpStatusCode.BadRequest, Answer.RefusedBody)],
-            answers.Select(answer => (answer.Status, answer.Body)).OrderBy(answer => answer.Status)
+            [(HttpStatusCode.OK, true), (HttpStatusCode.BadRequest, false)],
+            answers.Select(answer => (answer.Status, answer.Body.StartsWith("""{"pass":""", StringComparison.Ordinal))).OrderBy(answer => answer.Status)
         );
-        Assert.Equal("accounts 1, passkeys 1, memberships 1", await Enrolled());
+        Assert.Equal(Answer.RefusedBody, Assert.Single(answers, answer => answer.Status == HttpStatusCode.BadRequest).Body);
+        Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
     /// <summary>Two ceremonies of one invitation, both answered: the invitation is accepted once.</summary>
@@ -682,7 +702,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var answer = await site.AcceptAsync(link, second.Ceremony, new SoftAuthenticator().Register(second.Options, SignInSite.Origin));
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
-        Assert.Equal("accounts 1, passkeys 1, memberships 1", await Enrolled());
+        Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
     /// <summary>

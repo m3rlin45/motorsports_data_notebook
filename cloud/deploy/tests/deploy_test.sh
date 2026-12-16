@@ -375,6 +375,7 @@ expect "  each target meaning staging's site" called 'firebaserc {"targets":{"in
 expect "  and finds the main site's page" said "https://inferno-racing-staging.web.app/ shows the page (<title>Inferno Racing</title>)"
 expect "  and the app's page, at its address without .html" said "https://inferno-racing-staging.web.app/app shows the page (<title>App: Inferno Racing</title>)"
 expect "  and the page a sign-in returns to" said "https://inferno-racing-staging.web.app/signed-in shows the page (<title>Signing in: Inferno Racing</title>)"
+expect "  and the page an invitation's link opens" said "https://inferno-racing-staging.web.app/invited shows the page (<title>Opening your invitation: Inferno Racing</title>)"
 expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Sign in: Inferno Racing</title>)"
 expect "  and its invitation page, at its address without .html" said "https://inferno-racing-staging-auth.web.app/invitation shows the page (<title>Your invitation: Inferno Racing</title>)"
 expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
@@ -386,6 +387,7 @@ expect "  the one target meaning production's site" called 'firebaserc {"targets
 expect_not "  and asks nothing of a sign-in host" called "auth"
 expect "  and finds the app's page, which production serves with no API behind it" said "https://inferno-racing-prod.web.app/app shows the page (<title>App: Inferno Racing</title>)"
 expect "  and the page a sign-in returns to" said "https://inferno-racing-prod.web.app/signed-in shows the page (<title>Signing in: Inferno Racing</title>)"
+expect "  and the page an invitation's link opens" said "https://inferno-racing-prod.web.app/invited shows the page (<title>Opening your invitation: Inferno Racing</title>)"
 
 fresh staging
 export DISABLED="inferno-racing-staging-auth"

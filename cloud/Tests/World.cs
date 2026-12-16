@@ -81,8 +81,9 @@ internal static class World
         // Enrolling, by the data layer's own methods, which the sign-in service's routes call: a
         // registration ceremony bound to the invitation, used once; the account, its address
         // verified by the invitation; its first passkey; the membership the invitation names; the
-        // invitation accepted and its address cleared; a security event. The passkey library is
-        // stood in for: the state is the account's id, and the answer is taken as it is.
+        // invitation accepted and its address cleared; a security event; the account's pass. The
+        // passkey library is stood in for: the state is the account's id, and the answer is taken
+        // as it is.
         var credential = RandomNumberGenerator.GetBytes(16);
         InvitationAcceptance.Accepted enrolled;
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))
@@ -105,6 +106,7 @@ internal static class World
                         Task.FromResult<VerifiedPasskey?>(
                             new VerifiedPasskey(Guid.Parse(state), credential, RandomNumberGenerator.GetBytes(77), 0, true, ["internal", "hybrid"])
                         ),
+                    new PassToMake(MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
                     cancel
                 )
             );

@@ -34,8 +34,11 @@ public sealed class SignInTests(TestCluster cluster)
 
     private const string LibraryRefused = "Warning: A sign-in was refused by the passkey library: ";
 
-    /// <summary>A person enrolled through the invitation's routes: the team, the account, and the authenticator holding the passkey.</summary>
-    public sealed record Enrolled(Guid Team, Guid Account, SoftAuthenticator Key);
+    /// <summary>
+    /// A person enrolled through the invitation's routes: the team, the account, the authenticator
+    /// holding the passkey, and the account's pass the enrolment answered.
+    /// </summary>
+    public sealed record Enrolled(Guid Team, Guid Account, SoftAuthenticator Key, string EnrolmentPass);
 
     private async Task<Enrolled> EnrolAsync(SignInSite site, string team = "Alpha Racing", string address = "ada@example.com", bool rs256 = false)
     {
@@ -55,8 +58,9 @@ public sealed class SignInTests(TestCluster cluster)
         var link = new InvitationLink(made.Team, token);
         var key = new SoftAuthenticator(rs256);
         var opened = await site.OpenAsync(link);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
-        return new Enrolled(made.Team, SoftAuthenticator.UserHandleOf(opened.Options), key);
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin));
+        Assert.Equal(HttpStatusCode.OK, accepted.Status);
+        return new Enrolled(made.Team, SoftAuthenticator.UserHandleOf(opened.Options), key, accepted.Json.GetProperty("pass").GetString()!);
     }
 
     /// <summary>A PKCE verifier as the web app makes one, and its S256 challenge.</summary>
@@ -135,8 +139,9 @@ public sealed class SignInTests(TestCluster cluster)
         var link = new InvitationLink(owner.Team, token);
         var key = new SoftAuthenticator();
         var opened = await site.OpenAsync(link);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
-        return new Enrolled(owner.Team, SoftAuthenticator.UserHandleOf(opened.Options), key);
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin));
+        Assert.Equal(HttpStatusCode.OK, accepted.Status);
+        return new Enrolled(owner.Team, SoftAuthenticator.UserHandleOf(opened.Options), key, accepted.Json.GetProperty("pass").GetString()!);
     }
 
     /// <summary>A member's membership of the team ended (an owner's has no end: the database holds it to none).</summary>
@@ -236,19 +241,22 @@ public sealed class SignInTests(TestCluster cluster)
             )
         );
         Assert.Equal("count 1, used", await Look<string>("select format('count %s, %s', sign_count, case when last_used_at is not null then 'used' end) from account.credential"));
+        // The enrolment's pass, the finish's, and the team's, which ends when the finish's does.
         Assert.Equal(
             $"""
             {who.Account} no team, 5 minutes
-            {who.Account} team {who.Team}, ends with the first
+            {who.Account} no team, 5 minutes
+            {who.Account} team {who.Team}, ends with the finish's
             """,
             await Look<string>(
                 """
                 select string_agg(format('%s %s, %s', p.user_id, coalesce('team ' || p.team_id, 'no team'),
                     case when p.team_id is null then (round(extract(epoch from p.expires_at - p.created_at) / 60))::text || ' minutes'
-                         when p.expires_at = (select f.expires_at from account.page_pass f where f.team_id is null) then 'ends with the first' end), e'\n'
+                         when p.expires_at = (select f.expires_at from account.page_pass f where f.pass_hash = @pass) then 'ends with the finish''s' end), e'\n'
                     order by p.team_id nulls first)
                 from account.page_pass p
-                """
+                """,
+                ("pass", SHA256.HashData(Base64Url.DecodeFromChars(pass)))
             )
         );
         Assert.Equal(
@@ -303,6 +311,95 @@ public sealed class SignInTests(TestCluster cluster)
         );
 
         Assert.All(answers, answer => Assert.Equal((true, false, "application/json"), (answer.NoStore, answer.SetsCookie, answer.MediaType)));
+    }
+
+    /// <summary>
+    /// Enrolling by invitation signs in (#433 rulings 88, 101): the pass the enrolment answered is
+    /// the new account's, for no team, and goes on by the sign-in's own routes, the team's (which
+    /// finds the membership the enrolment made live) and the code's, to a session the guard admits
+    /// to the invitation's team. No passkey is asked for a second time, and the enrolment and the
+    /// sign-in are the account's two events.
+    /// </summary>
+    [Fact]
+    public async Task AnEnrolmentsPassGoesOnToASessionOfTheInvitationsTeam()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var who = await EnrolAsync(site);
+
+        var picked = await site.TeamAsync(who.EnrolmentPass, who.Team);
+        Assert.Equal(HttpStatusCode.OK, picked.Status);
+        var (verifier, challenge) = NewPkce();
+        var coded = await site.CodeAsync(picked.Json.GetProperty("pass").GetString()!, challenge);
+        Assert.Equal((HttpStatusCode.OK, ReturnTo), (coded.Status, coded.Json.GetProperty("returnTo").GetString()));
+        var redeemed = await site.TokenAsync(coded.Json.GetProperty("code").GetString()!, verifier);
+        Assert.Equal(HttpStatusCode.OK, redeemed.Status);
+
+        Assert.Equal(who.Team, await EnteredAsync(redeemed.Json.GetProperty("token").GetString()!));
+        Assert.Equal(
+            $"{who.Account} no team, 5 minutes; {who.Account} team {who.Team}, ends with the first",
+            await Look<string>(
+                """
+                select string_agg(format('%s %s, %s', p.user_id, coalesce('team ' || p.team_id, 'no team'),
+                    case when p.team_id is null then (round(extract(epoch from p.expires_at - p.created_at) / 60))::text || ' minutes'
+                         when p.expires_at = (select f.expires_at from account.page_pass f where f.team_id is null) then 'ends with the first' end), '; '
+                    order by p.team_id nulls first)
+                from account.page_pass p
+                """
+            )
+        );
+        var signIn = await Look<Guid>("select id from account.sign_in");
+        Assert.Equal(
+            $"enrolled; signed in: sign-in {signIn} to team {who.Team}",
+            await Look<string>(
+                "select string_agg(case when kind = 'enrolled' then kind else kind || ': ' || detail end, '; ' order by at, id) from account.user_security_event"
+            )
+        );
+        Assert.Equal("count 0, never used", await Look<string>("select format('count %s, %s', sign_count, coalesce(last_used_at::text, 'never used')) from account.credential"));
+    }
+
+    /// <summary>
+    /// The enrolment's pass is an account's pass like any other: it names no team, so the code's
+    /// route refuses it until the team's route has found the membership; that route refuses it for
+    /// a team the account is not a member of, or whose membership has ended, and once its five
+    /// minutes are over. Nothing is made by a refusal.
+    /// </summary>
+    [Theory]
+    [InlineData("for the code, without the team", "code", "the pass is the account's, where a team's is needed")]
+    [InlineData("for a team the account is not a member of", "team", "the account has no live membership of the team")]
+    [InlineData("for the invitation's team, once the membership has ended", "team", "the account has no live membership of the team")]
+    [InlineData("after its five minutes", "team", "the pass has expired")]
+    public async Task AnEnrolmentsPassIsRefusedForItsReason(string what, string step, string reason)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var owner = await EnrolAsync(site);
+        var who = await EnrolDriverAsync(site, owner);
+        var team = who.Team;
+        switch (what)
+        {
+            case "for a team the account is not a member of":
+                team = (await EnrolAsync(site, team: "Bravo Racing", address: "bea@example.com")).Team;
+                break;
+            case "for the invitation's team, once the membership has ended":
+                await EndMembershipAsync(who);
+                break;
+            case "after its five minutes":
+                await Hand(
+                    "update account.page_pass set expires_at = now() - interval '1 second' where pass_hash = @hash",
+                    ("hash", SHA256.HashData(Base64Url.DecodeFromChars(who.EnrolmentPass)))
+                );
+                break;
+        }
+
+        var before = await Made();
+        var mark = site.Log.Lines.Count;
+
+        var answer = step == "code" ? await site.CodeAsync(who.EnrolmentPass, NewPkce().Challenge) : await site.TeamAsync(who.EnrolmentPass, team);
+
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
+        Assert.Equal([$"{RefusedAt}{step}: {reason}."], site.Log.Since(mark));
+        Assert.Equal(before, await Made());
     }
 
     /// <summary>The web app's origin, for a page that must link to it and cannot know it from its own address.</summary>

@@ -260,7 +260,8 @@ infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
   team (a second team for one account comes with slice 6). Two runs at once for one address can
   both invite it; the second acceptance is then refused by the account's unique address.
 - **The command mails the owner's invitation, before its transaction commits** ("Mail" below).
-  The link is `<sign-in host>/invitation#<team id>.<token>` and is in the message alone: no
+  The link is `<web app>/invited#<team id>.<token>`, built from the compiled table's web origin
+  ("Enrolling by invitation" below), and is in the message alone: no
   line of the command, the job or the script holds it or its token (until 2026-12-12, while
   mail was being proved, staging's job wrote it to its log). The token is after `#`, so it
   reaches no server's log. A send that fails rolls the team back and nothing is made. A commit
@@ -353,16 +354,61 @@ SPF is checked on the bounce address, which has its own record, so that did not 
 Google. Should a carrier ask for an SPF record at the visible sender's own name, the CNAME
 would have to be replaced by address records; the apex has no such limit.
 
-**Enrolling by invitation** (#434 B2, B7; slice 4). The link `make-team` mails opens the
-sign-in host's page `/invitation`, a static page Hosting serves (`cloud/signin_web/`); the page
-calls the sign-in service's JSON API on the same host, and the person saves a passkey. Enrolling
-does not sign in.
+**Enrolling by invitation** (#434 B2, B7; #433 rulings 88 and 101). Enrolling signs the person in
+to the web app, in three steps:
+
+1. The link `make-team` mails opens the web app's static page `/invited` (`cloud/web/`), with the
+   team and the token after the `#`. The page takes the fragment out of the address bar at once,
+   starts a sign-in in the tab as "Sign in" does (a PKCE verifier and a state in the web app's
+   `sessionStorage`; "The web app's session" below), and replaces itself with the sign-in host's
+   `/invitation`, with the invitation, the challenge and the state in that address's fragment.
+   The page asks no server anything: the sign-in host it goes to is its own table's, each
+   environment's web app and sign-in host as `Service/Deployment.cs` names them (a test holds the
+   two equal, the desk's pair included), and on an origin the table does not hold it says so and
+   sends the invitation nowhere. The token is never kept, logged or sent to the web app's server.
+2. The sign-in host's page `/invitation` (`cloud/signin_web/`) enrols the person: the passkey is
+   saved and the account made. `accept` answers the new account's pass, made in its own
+   transaction as `finish` makes one; the page keeps it in its memory alone and goes on by the
+   sign-in's own routes, `team` (which checks that the membership is live) and `code`, back to the
+   web app's `/signed-in` (below, "Signing in").
+3. `/signed-in` finishes it as any sign-in: the web app takes only a code whose state and verifier
+   it made itself in that browser.
 
 | | |
 |---|---|
-| The page | reads the team and the token from the link's fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again). Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else, and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
+| The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s four headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
+| The sign-in host's `/invitation` | reads the team and the token from the fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again); the same for the web app's challenge and state, carried on only where the challenge is 32 bytes in base64url and the state is not empty. A fragment of the invitation alone (`<team id>.<token>`, a link that names this page directly) enrols as well. Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else, and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
 | `POST /api/invitation/open` | given the team and the token: a registration ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address) |
-| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`) and the account's security event `enrolled` are written |
+| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; answers the pass and the team. A refusal makes no pass |
+
+- **What the person sees where it does not sign in.** Enrolling stands whatever comes after it:
+  - the sign-in host's `team` or `code` refused or not answered after `accept`: the page says the
+    passkey is saved, to sign in with it from the app, and links to the web app's origin;
+  - a link that reaches the sign-in host without a challenge (one that names the sign-in host's page
+    directly, or one the web app sent on without one) or with one that cannot be: the same, after
+    enrolling;
+  - `/invited` where the browser cannot start a sign-in (no `crypto.subtle`, the site's storage
+    refused, a digest that fails): it sends the browser on with the invitation alone, and the
+    person enrols and then signs in;
+  - `/invited` on an origin its table does not hold (Hosting's own addresses of the site, `www`,
+    another port or scheme): it says an invitation cannot be accepted at that address and sends
+    nothing anywhere. The web server plays no part, so `/invited` sends a person on to enrol
+    where the server has no API (production until its switch) as anywhere else.
+- **A browser signed in to the web app already**, as someone else or in another team: `/signed-in`
+  sets the new session's cookie and mark in place of the old, and every open tab reloads into the
+  new team. The earlier sign-in is not ended at the sign-in service: nothing in the browser holds
+  its token any more, and it stays live until it lapses. This is what a second "Sign in" finishing
+  in the browser does, so it is no worse than pressing "Sign in" again.
+- **Stated cost** (#433 ruling 101): whoever could change the web app's pages could take an
+  invitation's token before it is used. Nothing else names where the token goes: the table is
+  part of the pages, and `/invited` reads no server's answer.
+- **Stated cost: a worker left by a web server that was taken over.** A web server that was
+  taken over can leave a service worker for the whole site in a browser that visited it
+  meanwhile. The worker reads what the site's pages are given, an invitation's token in
+  `/invited`'s fragment included, and outlasts the server's recovery until the site's data is
+  cleared in that browser. A policy of `worker-src 'none'` on every answer of the site would stop
+  it, and is owed.
+- **Recovery is unchanged**: it enrols a passkey and does not sign in.
 
 - **Every route of the API is a write and is checked before its body is read**: exactly one
   `Origin`, equal to the sign-in host's origin from the service's compiled table, and the header
@@ -390,9 +436,10 @@ does not sign in.
   container's own fails in a test.
 - **Owed, with the job runner (slice 7), before production's switch**: nothing removes used or
   expired ceremonies, so an address stays in those rows after the invitation's own is cleared.
-- **At a desk** (`just cloud-run-signin`, then `just cloud-local-make-team TEAM OWNER ADDRESS`):
-  the service on `http://localhost:8081` with the throwaway PostgreSQL of the tests, serving the
-  pages itself with the headers `firebase.json` gives them. The environment `local`, its
+- **At a desk** (`just cloud-run-signin` and `just cloud-run`, then `just cloud-local-make-team
+  TEAM OWNER ADDRESS`): the service on `http://localhost:8081` with the throwaway PostgreSQL of the
+  tests and the web server on `http://localhost:8080`, each serving its site's pages itself with the
+  headers `firebase.json` gives them; the printed link opens the web server's `/invited`. The environment `local`, its
   database by host and port with no password, and the page serving are compiled into a Debug
   build only: the published programs stop at start on `INFERNO_ENVIRONMENT=local` like any name
   they do not know, and the reference check refuses a published assembly that holds a desk-only
@@ -410,7 +457,7 @@ and links to the app.
 | `POST /api/web-app` | the pages | the web app's origin, from the service's compiled table (a static page must not derive it from its own address) |
 | `POST /api/sign-in/begin` | the page | an assertion ceremony (five minutes, single use): any discoverable passkey, user verification required, nothing about any account |
 | `POST /api/sign-in/finish` | the page | in one transaction: the ceremony used, the answer verified against the stored passkey, the passkey's counter and last use moved, the account's event `passkey used`, a pass (five minutes, no team); answers the pass and the account's teams with a live membership |
-| `POST /api/sign-in/team` | the page | given the pass and a team the account has a live membership of: a second pass, for that team, that ends when the first does |
+| `POST /api/sign-in/team` | the page | given the account's pass (`finish`'s, or `accept`'s on the invitation's page) and a team the account has a live membership of: a second pass, for that team, that ends when the first does |
 | `POST /api/sign-in/code` | the page | given a team pass and the PKCE challenge (exactly 32 bytes): a code good for 60 seconds, and the address to return to, which is the web app's origin and `/signed-in` from the compiled table, never the request's. The page adds the code and the app's state to that address's fragment; the service never sees the state |
 | `POST /server/token` | the web app's server | given the code and the verifier: the code is used by its one update, then the verifier's SHA-256 is compared with the stored challenge in constant time, the membership is checked again, and the sign-in is made (`browser`, 90 days at most) with the event `signed in`; answers the token, once |
 | `POST /server/revoke` | the web app's server | ends the sign-in a token names; the same answer whether or not it names one |
@@ -562,7 +609,9 @@ address can be asked for.
   6 and 8). Not yet run on staging by a person.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
-two pages beside its public page: `/app`, and `/signed-in`, where a sign-in returns. The token of
+three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
+which an invitation's link opens and which starts a sign-in as "Sign in" does ("Enrolling by
+invitation" above). The token of
 a sign-in lives in the `__session` cookie, which only the server reads; the page holds a mark made
 from the token and sends it with every request, and the server answers only when the two agree.
 So a cookie planted in a browser from elsewhere signs nobody in to anything: the page did not
@@ -571,7 +620,7 @@ whatever its mark.
 
 | Route | What it does |
 |---|---|
-| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table. Reads no cookie |
+| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table, for "Sign in" (`/invited` holds its own table). Reads no cookie |
 | `POST /api/session/create` | given the code and the verifier: asks the sign-in service for the token, sets the cookie (`__session`, `Path=/`, 90 days, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`) and answers the mark. **Never reads a cookie**; `400` when the sign-in service refuses, `503` when it cannot be reached |
 | `POST /api/session/read` | the team (id and name), the person (id and name) and the role, in one request entered through the guard |
 | `POST /api/session/end` | ends the sign-in at the sign-in service and clears the cookie; `503` with nothing cleared when the sign-in service cannot be reached. The guard is not asked |
@@ -585,7 +634,8 @@ whatever its mark.
 - **The mark** is base64url of `SHA-256("inferno-session-mark-v1\n" || the token's 32 bytes)`;
   only `create`'s answer carries it, and it is not the hash the database keeps (the SHA-256 of the
   32 bytes alone). The page keeps it in `localStorage`; the PKCE verifier and the state are in
-  `sessionStorage` from the press of "Sign in" until `/signed-in` has read them.
+  `sessionStorage` from the press of "Sign in", or the opening of `/invited`, until `/signed-in`
+  has read them.
 - **A tab sends the mark it loaded with** (`web/session.js`). Every tab of the site shares the
   cookie and the kept mark, and another tab can sign out and in as a second team at any moment.
   `/app` sends the mark it loaded with, never the one kept at that moment, and reloads when the
@@ -593,7 +643,8 @@ whatever its mark.
   event; a tab that was asleep (frozen, or in the back-forward cache) is told nothing, so the
   page looks again whenever it is shown and before every request, which it then does not send.
   At a 401 it drops the kept mark only if that is still its own, and otherwise reloads.
-  `/signed-in` does not reload: it shows no session, and a reload would lose the sign-in in hand.
+  `/signed-in` and `/invited` do not reload: they show no session, and a reload would lose the
+  sign-in, or the invitation, in hand.
 - **Signed out is one answer, `401`**: no cookie, more than one, a value that is not a token, no
   mark, more than one, a mark that is not the cookie's (compared in constant time), a token the
   guard admits to nothing. Nothing is revoked by a 401. **The cookie is cleared where its
@@ -611,9 +662,11 @@ whatever its mark.
   table's; in staging through Hosting): `/server/token` and `/server/revoke`, with no `Origin`,
   no cookie, no redirect followed, 10 seconds at most, the answer read strictly. A token, a code,
   a verifier and a mark never reach a log.
-- **The main site's header rules are on `/app`, `/signed-in` and the scripts and styles only**
+- **The main site's header rules are on `/app`, `/signed-in`, `/invited` and the scripts and styles only**
   (`firebase.json`): the public page `/` has an inline style and is served as before, with
-  `logo.png`. A rule on `**` would also land on the service's answers and on `/`.
+  `logo.png`. A rule on `**` would also land on the service's answers and on `/`. What having
+  none on the service's answers costs is stated under "Enrolling by invitation" (a worker left by
+  a web server that was taken over).
 - **Pages**: no inline script or style, every text from the server put in as text, the fragment
   taken out of the address bar before any request, and `/signed-in` makes no request without a
   kept verifier and a state that matches.
