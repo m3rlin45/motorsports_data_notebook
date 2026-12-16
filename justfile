@@ -236,6 +236,17 @@ cloud-test:
     export INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
     (cd cloud && dotnet test InfernoCloud.slnx)
 
+# The committed snapshot of the schema and of the statements (cloud/Snapshot; #443 K10.4, K10.5), written
+# afresh: the schema of a database migrated from empty on a throwaway PostgreSQL (as cloud-test starts
+# one), and every statement of the build as that database describes it. SnapshotTests fails while either
+# file differs from what this writes; commit them with the change that moved them.
+cloud-snapshot:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'cloud/Tests/postgres.sh stop' EXIT
+    export INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
+    (cd cloud && INFERNO_WRITE_SNAPSHOT=1 dotnet run --project Tests -- -class InfernoCloud.Tests.SnapshotTests)
+
 cloud-format:
     cd cloud && dotnet format InfernoCloud.slnx
 
