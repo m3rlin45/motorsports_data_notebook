@@ -21,7 +21,10 @@ namespace InfernoCloud.Service;
 /// The folder is named by <see cref="Variable"/>; the headers and the clean addresses are read
 /// from the entry of the <c>firebase.json</c> beside it whose <c>public</c> is the folder's name,
 /// so that the desk's pages are given what Hosting gives them. A rule's headers are given to every
-/// path its source matches, as Hosting matches it on the address asked for. Three forms of source
+/// path its source matches, as Hosting matches it on the address asked for, a later rule's in place
+/// of an earlier one's: on a file, and on what the service answers with 200, as Hosting was seen to
+/// give them on staging, beside any header the service gave itself; an answer of any other status
+/// is given none, as Hosting gives an error none. Three forms of source
 /// are read, those the two sites use: <c>**</c> (every path), a path of its own (<c>/app</c>), and
 /// files by their extension (<c>**/*.@(js|css)</c>). Any other form stops the service at start,
 /// rather than be left out.
@@ -50,7 +53,7 @@ public static class LocalPages
                 var path = context.Request.Path.Value ?? "/";
                 if (!HttpMethods.IsGet(context.Request.Method) || path.StartsWith("/api/", StringComparison.Ordinal))
                 {
-                    await next(context);
+                    await ServiceAnswersAsync(context, next, rules, path);
                     return;
                 }
 
@@ -69,25 +72,58 @@ public static class LocalPages
                 var file = files.GetFileInfo(name);
                 if (!file.Exists || file.IsDirectory || !types.TryGetContentType(name, out var type))
                 {
-                    await next(context);
+                    await ServiceAnswersAsync(context, next, rules, path);
                     return;
                 }
 
                 // A page Hosting serves never reaches the service, so the service's own mark on its
                 // answers (MapPipelineRoutes) is not a page's: a page has what the rules give it.
                 context.Response.Headers.Remove(HeaderNames.CacheControl);
-                foreach (var rule in rules.Where(rule => rule.Matches(path)))
+                foreach (var (key, value) in HeadersFor(rules, path))
                 {
-                    foreach (var (key, value) in rule.Headers)
-                    {
-                        context.Response.Headers[key] = value;
-                    }
+                    context.Response.Headers[key] = value;
                 }
 
                 context.Response.ContentType = type;
                 await context.Response.SendFileAsync(file, context.RequestAborted);
             }
         );
+    }
+
+    /// <summary>
+    /// What the service answers, given the rules' headers where its status is 200 and it gave no
+    /// header of that name itself.
+    /// </summary>
+    private static Task ServiceAnswersAsync(HttpContext context, RequestDelegate next, List<Rule> rules, string path)
+    {
+        context.Response.OnStarting(() =>
+        {
+            if (context.Response.StatusCode == StatusCodes.Status200OK)
+            {
+                foreach (var (key, value) in HeadersFor(rules, path))
+                {
+                    context.Response.Headers.TryAdd(key, value);
+                }
+            }
+
+            return Task.CompletedTask;
+        });
+        return next(context);
+    }
+
+    /// <summary>The headers of the rules whose source matches the path, a later rule's in place of an earlier one's.</summary>
+    private static Dictionary<string, string> HeadersFor(List<Rule> rules, string path)
+    {
+        var given = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in rules.Where(rule => rule.Matches(path)))
+        {
+            foreach (var (key, value) in rule.Headers)
+            {
+                given[key] = value;
+            }
+        }
+
+        return given;
     }
 
     /// <summary>A header rule of Hosting's: the paths its source matches, and its headers.</summary>

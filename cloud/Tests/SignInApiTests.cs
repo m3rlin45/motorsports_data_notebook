@@ -622,22 +622,36 @@ public sealed class SignInPagesTests
         Assert.DoesNotMatch(@"\b(?:post|fetch)\(|/api/", script);
     }
 
-    /// <summary>The four headers Hosting gives a page of either site: its policy, and that no browser keeps it.</summary>
+    /// <summary>
+    /// The most a service worker's scope may cover, which every rule of both sites gives: a path of
+    /// the site's own that no page of ours is under. A browser refuses a worker whose script comes
+    /// with it and whose scope, given or left to the script's folder, is not under it. A path, never
+    /// another origin's address: Chromium and WebKit refuse a value of another origin, but Firefox
+    /// takes the path of the value whatever its origin, so an address would allow every scope there.
+    /// (firebase.json can hold no comment, so this is said here, beside the test that holds it.)
+    /// </summary>
+    private const string NoWorker = "/no-service-worker/";
+
+    /// <summary>
+    /// The five headers Hosting gives a page of either site: its policy, that no browser keeps it,
+    /// and that no service worker's scope covers it.
+    /// </summary>
     private static readonly (string?, string?)[] PageHeaders =
     [
         ("Content-Security-Policy", Policy),
         ("Referrer-Policy", "no-referrer"),
         ("X-Content-Type-Options", "nosniff"),
         ("Cache-Control", "no-store"),
+        ("Service-Worker-Allowed", NoWorker),
     ];
 
     private static List<(string?, string?)> HeadersOf(JsonElement rule) =>
         [.. rule.GetProperty("headers").EnumerateArray().Select(header => (header.GetProperty("key").GetString(), header.GetProperty("value").GetString()))];
 
     /// <summary>
-    /// The sign-in site's headers, for every path: its policy, and that a browser keeps no page,
-    /// script or stylesheet (Hosting's default lets it keep a file for an hour, so a page could run
-    /// a script older than itself).
+    /// The sign-in site's headers, for every path: its policy, that a browser keeps no page, script
+    /// or stylesheet (Hosting's default lets it keep a file for an hour, so a page could run a script
+    /// older than itself), and the most a service worker's scope may cover.
     /// </summary>
     [Fact]
     public void HostingGivesTheSignInSiteItsHeadersOnEveryPath()
@@ -654,25 +668,22 @@ public sealed class SignInPagesTests
 
     /// <summary>
     /// The main site's (stage 4's contract): clean addresses; first, a rule for every path that
-    /// gives a content policy of <c>worker-src 'none'</c> and nothing else; then the four headers on
-    /// the web app's three pages (the app, the page a sign-in returns to, and the page an
-    /// invitation's link opens) and on every script and stylesheet, by four rules and no other:
-    /// each page's policy keeps <c>frame-ancestors 'none'</c>, and none is kept by a browser. Every
-    /// page of the site but the public one has a rule.
+    /// gives a content policy of <c>worker-src 'none'</c> and the most a service worker's scope may
+    /// cover, and nothing else; then the five headers on the web app's three pages (the app, the
+    /// page a sign-in returns to, and the page an invitation's link opens) and on every script and
+    /// stylesheet, by four rules and no other: each page's policy keeps <c>frame-ancestors
+    /// 'none'</c>, and none is kept by a browser. Every page of the site but the public one has a
+    /// rule.
     /// </summary>
     /// <remarks>
     /// Every path of the site that is not one of its files goes to the web server, so the first rule
-    /// lands on the server's answers too, which is where a web server that was taken over would
-    /// answer a page that registers a service worker over the whole site. Hosting does not say what
-    /// it sends where two rules give one header, nor where a rule and the service both give it. The
-    /// pages' own policy names <c>worker-src 'none'</c> as well, so no page can register a worker
-    /// whichever rule it is given. But the pages keep their whole policy (<c>frame-ancestors
-    /// 'none'</c> and the rest) only if a later rule overrides an earlier one, or both are sent: the
-    /// rule for every path comes first for that. If the first matching rule wins instead, the
-    /// pages and scripts get <c>worker-src 'none'</c> alone. Which it is is read on staging after a
-    /// deploy (infra/README.md, "No service worker"). Nothing else is given
-    /// to the public page, its logo or the web server's answers, which say
-    /// <c>private, no-store</c> themselves.
+    /// lands on the server's answers too. Hosting gives a rule's headers to a file and to a service's
+    /// answer with 200 and gives an error none (staging, infra/README.md "No service worker"), so a
+    /// web server that was taken over could answer an error with a page that registers a worker,
+    /// and no policy of ours reaches that page. The worker's script must come with a 2xx, and
+    /// <c>Service-Worker-Allowed</c> on it bounds the scope: that is what refuses it. Where two of
+    /// our rules match, Hosting was seen to give the later one's header, so the pages' own rules come
+    /// after the first and keep their whole policy.
     /// </remarks>
     [Fact]
     public void HostingGivesTheMainSitesPagesTheirHeadersAndNothingElse()
@@ -682,7 +693,7 @@ public sealed class SignInPagesTests
         var rules = site.TryGetProperty("headers", out var given) ? given.EnumerateArray().ToList() : [];
         Assert.NotEmpty(rules);
         Assert.Equal("**", rules[0].GetProperty("source").GetString());
-        Assert.Equal([("Content-Security-Policy", "worker-src 'none'")], HeadersOf(rules[0]));
+        Assert.Equal([("Content-Security-Policy", "worker-src 'none'"), ("Service-Worker-Allowed", NoWorker)], HeadersOf(rules[0]));
         Assert.Equal(
             ["**/*.@(js|css)", "/app", "/invited", "/signed-in"],
             rules.Skip(1).Select(rule => rule.GetProperty("source").GetString()).Order(StringComparer.Ordinal)
@@ -697,6 +708,31 @@ public sealed class SignInPagesTests
                 .Where(page => page != "/index")
                 .Order(StringComparer.Ordinal)
         );
+    }
+
+    /// <summary>
+    /// The most a worker's scope may cover is a path of the site's own, on every rule of both sites,
+    /// and no file of either site is under it. A path and not an address: Firefox takes the path of
+    /// the value whatever its origin, so another origin's address would allow every scope there.
+    /// </summary>
+    [Fact]
+    public void EveryRuleOfBothSitesBoundsAWorkersScopeToAPathNoPageIsUnder()
+    {
+        Assert.Matches("^/[a-z-]+/$", NoWorker);
+        foreach (var target in new[] { "server", "signin" })
+        {
+            var site = Site(target);
+            Assert.All(
+                site.GetProperty("headers").EnumerateArray(),
+                rule => Assert.Equal(NoWorker, Assert.Single(HeadersOf(rule), header => header.Item1 == "Service-Worker-Allowed").Item2)
+            );
+            var folder = Path.Combine(Cloud, site.GetProperty("public").GetString()!);
+            Assert.False(Directory.Exists(Path.Combine(folder, NoWorker.Trim('/'))));
+            Assert.DoesNotContain(
+                Directory.GetFiles(folder, "*", SearchOption.AllDirectories),
+                found => ("/" + Path.GetRelativePath(folder, found).Replace('\\', '/')).StartsWith(NoWorker, StringComparison.Ordinal)
+            );
+        }
     }
 
     /// <summary>
@@ -828,12 +864,13 @@ public sealed class SignInPagesTests
         Assert.Equal(type, response.Content.Headers.ContentType?.MediaType);
         Assert.Equal(await File.ReadAllTextAsync(Path.Combine(Pages, file), Cancel), await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(
-            (Policy, "no-referrer", "nosniff", "no-store"),
+            (Policy, "no-referrer", "nosniff", "no-store", NoWorker),
             (
                 string.Join(",", response.Headers.GetValues("Content-Security-Policy")),
                 string.Join(",", response.Headers.GetValues("Referrer-Policy")),
                 string.Join(",", response.Headers.GetValues("X-Content-Type-Options")),
-                string.Join(",", response.Headers.GetValues("Cache-Control"))
+                string.Join(",", response.Headers.GetValues("Cache-Control")),
+                string.Join(",", response.Headers.GetValues("Service-Worker-Allowed"))
             )
         );
     }
@@ -888,6 +925,29 @@ public sealed class SignInPagesTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/../firebase.json", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/%2e%2e/firebase.json", Cancel)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health", Cancel)).StatusCode);
+    }
+
+    /// <summary>
+    /// At a desk the service's answers are given the rules' headers as Hosting gives them: an answer
+    /// with 200 has them, beside what the service gave itself; an error has none.
+    /// </summary>
+    [Fact]
+    public async Task InALocalRunTheServicesAnswersAreGivenTheRulesHeadersOnlyWith200()
+    {
+        await using var factory = Desk(Deployment.Local);
+        using var client = factory.CreateClient();
+
+        using var health = await client.GetAsync("/health", Cancel);
+        using var nothing = await client.GetAsync("/nothing", Cancel);
+
+        Assert.Equal(
+            (HttpStatusCode.OK, Policy, NoWorker),
+            (health.StatusCode, string.Join(",", health.Headers.GetValues("Content-Security-Policy")), string.Join(",", health.Headers.GetValues("Service-Worker-Allowed")))
+        );
+        Assert.Equal(
+            (HttpStatusCode.NotFound, false, false),
+            (nothing.StatusCode, nothing.Headers.Contains("Content-Security-Policy"), nothing.Headers.Contains("Service-Worker-Allowed"))
+        );
     }
 
     /// <summary>Anywhere but a desk, the service serves no page, even when told where they are.</summary>
