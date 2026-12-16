@@ -100,9 +100,11 @@
         <label id="targetLapLabel" for="targetLapInput"></label>
         <input id="targetLapInput" type="text" inputmode="decimal" autocomplete="off" placeholder="1:05.2" />
       </div>
-      <!-- A saved pooled car (FJ) reads the pooled entry; a simulated pace
+      <!-- What the condition label means (wet: raining or just stopped); a
+           saved pooled car (FJ) reads the pooled entry; a simulated pace
            curve flags a lap time outside the car's logged pace, or faster
            than its limit (answered either way) -->
+      <p id="conditionHint" class="pred-note"></p>
       <p id="carHint" class="pred-note" hidden></p>
       <p id="paceFlag" class="pred-note pred-flag" role="status" hidden></p>
     </section>

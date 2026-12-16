@@ -250,9 +250,24 @@ public sealed class TireModel
         .Select(r => r.TrackCanonical)
         .Distinct().OrderBy(s => s).ToList();
 
-    public IReadOnlyList<string> AvailableConditions => Dto.Conditions.Values;
+    /// <summary>The track states a prediction is asked for (predict.py's
+    /// <c>TRACK_CONDITIONS</c>): dry or wet. "damp", the third state of
+    /// models before 2026-12-12, is not one of them.</summary>
+    public static readonly IReadOnlyList<string> TrackConditions = new[] { "dry", "wet" };
 
-    public string DefaultCondition => Dto.Conditions.Default;
+    /// <summary>True for "dry" or "wet", in any case.</summary>
+    public static bool IsTrackCondition(string? condition) =>
+        condition is not null && TrackConditions.Contains(condition.ToLowerInvariant());
+
+    /// <summary>The artifact's conditions that are track states: an older
+    /// artifact's "damp" is left out: no prediction is asked for it.</summary>
+    public IReadOnlyList<string> AvailableConditions =>
+        Dto.Conditions.Values.Where(TrackConditions.Contains).ToList();
+
+    /// <summary>The artifact's default condition, or "dry" when it is not a
+    /// track state.</summary>
+    public string DefaultCondition =>
+        TrackConditions.Contains(Dto.Conditions.Default) ? Dto.Conditions.Default : "dry";
 
     public double WRoad => Dto.EnergyBalance.WRoad;
 
@@ -270,8 +285,7 @@ public sealed class TireModel
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
         {
             ["dry"] = new[] { "dry" },
-            ["damp"] = new[] { "damp", "dry" },
-            ["wet"] = new[] { "wet", "damp", "dry" },
+            ["wet"] = new[] { "wet", "dry" }, // no wet data: the dry entry
         };
 
     internal static IReadOnlyList<string> ConditionChain(string condition) =>
@@ -358,13 +372,34 @@ public sealed class TireModel
             .Distinct().OrderBy(s => s).ToList();
     }
 
-    /// <summary>Compound-specific K via the condition chain, or null when
-    /// the artifact has no fitted bucket (caller falls back to pooled K).</summary>
+    /// <summary>The last element of a compound K's source where the K is
+    /// the car's fitted K of the condition times the compound's multiplier
+    /// (<see cref="LookupCompoundK"/>). Mirrors predict.py.</summary>
+    public const string CarKXMultiplier = "car_k_x_multiplier";
+
+    /// <summary>A compound's fitted ratio to the car's base K
+    /// (<c>K_compound_multipliers</c>); 1 where the artifact has none.</summary>
+    public double CompoundMultiplier(string car, string compound)
+    {
+        car = ResolveCar(car);
+        var hit = (Dto.KCompoundMultipliers ?? Array.Empty<KCompoundMultiplierDto>())
+            .FirstOrDefault(r => r.Car == car && r.Compound == compound);
+        return hit?.Multiplier ?? 1.0;
+    }
+
+    /// <summary>Compound-specific K, or null when the artifact has none
+    /// (caller keeps the car's K). Order (predict.py
+    /// <c>_lookup_compound_k</c>): the compound's own K of the condition;
+    /// off the dry, the car's fitted K bucket of the condition (not a prior)
+    /// times the compound's multiplier, the decomposed form K_base × m
+    /// (source ending in <see cref="CarKXMultiplier"/>); then the compound's
+    /// K down the rest of the condition chain (the dry).</summary>
     public KLookup? LookupCompoundK(string car, string compound, string corner, string condition)
     {
         car = ResolveCar(car);
         var rows = Dto.KByCarCompoundCornerCond ?? Array.Empty<KCompoundEntryDto>();
-        foreach (var cond in ConditionChain(condition))
+        var chain = ConditionChain(condition);
+        foreach (var cond in chain)
         {
             var hit = rows.FirstOrDefault(
                 r => r.Car == car && r.Compound == compound
@@ -373,6 +408,19 @@ public sealed class TireModel
             {
                 return new KLookup(hit.ValueKelvinPerG2, hit.StderrKelvinPerG2, hit.NLaps,
                     SourceBucket: $"({car}, {compound}, {corner}, {cond})", FromPrior: false);
+            }
+            if (cond == chain[0] && cond != "dry")
+            {
+                var b = Dto.KBuckets.FirstOrDefault(
+                    r => r.Key.Car == car && r.Key.Corner == corner
+                         && r.Key.Condition == cond && !r.FromPrior);
+                if (b is not null)
+                {
+                    return new KLookup(b.ValueKelvinPerG2 * CompoundMultiplier(car, compound),
+                        b.StderrKelvinPerG2, b.NSamples,
+                        SourceBucket: $"({car}, {compound}, {corner}, {cond}, {CarKXMultiplier})",
+                        FromPrior: false);
+                }
             }
         }
         return null;

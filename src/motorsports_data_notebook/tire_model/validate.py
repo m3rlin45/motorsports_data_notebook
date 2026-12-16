@@ -233,12 +233,20 @@ def _collect_holdout_frame(
 
 
 def _session_conditions(root: Path) -> dict[str, str]:
-    """Per-session track condition (dry/damp/wet/unknown) from the same
+    """Per-session track condition (dry/wet/unknown) from the same
     weather classification the fit uses (see ``warmup_table._attach_weather``)."""
-    from .warmup_table import _attach_weather, _load_filtered_laps, _load_weather
+    from .warmup_table import (
+        _attach_weather,
+        _load_amedas,
+        _load_filtered_laps,
+        _load_weather,
+    )
 
     laps = _attach_weather(
-        _load_filtered_laps(root), _load_weather(root), load_condition_overrides(root)
+        _load_filtered_laps(root),
+        _load_weather(root),
+        load_condition_overrides(root),
+        _load_amedas(root),
     )
     first = laps.drop_duplicates("session_id")
     return dict(zip(first["session_id"], first["condition"]))
@@ -258,7 +266,7 @@ def _pick_holdout_sessions(
 
     Buckets are ``(track, car, condition)`` when ``session_condition`` is
     given (the production path), else ``(track, car)``. Dry buckets need
-    ``min_bucket_size`` sessions to be eligible; damp/wet buckets are far
+    ``min_bucket_size`` sessions to be eligible; wet buckets are far
     smaller, so they use ``rain_min_bucket_size`` — without that, no rain
     session would ever be held out and the rain numbers would be whatever
     happened to fall into the dry slices. Sessions with ``unknown``
@@ -340,6 +348,7 @@ def _inferred_compound_labels(root: Path) -> dict[str, str]:
         _compute_stint_clock,
         _laps_for_fit,
         _load_filtered_laps,
+        _load_amedas,
         _load_weather,
         load_sensor_blacklist,
     )
@@ -352,7 +361,10 @@ def _inferred_compound_labels(root: Path) -> dict[str, str]:
         for d in model["tau_sec_by_car_corner_cond"]
     }
     laps = _attach_weather(
-        _load_filtered_laps(root), _load_weather(root), load_condition_overrides(root)
+        _load_filtered_laps(root),
+        _load_weather(root),
+        load_condition_overrides(root),
+        _load_amedas(root),
     )
     laps = _compute_stint_clock(laps)
     laps, _ = _apply_blacklist(laps, load_sensor_blacklist(root), warn_on_unknown=False)
@@ -454,15 +466,26 @@ def _fold_constants(
     model: dict[str, Any],
 ) -> Callable[[str, str, str, str | None], tuple[float | None, float | None]]:
     """``(car, corner, condition, compound) -> (K, tau)`` as the holdout
-    picks them from a model: the condition's own, else the dry one; the
-    compound's K where the model has it (None where it has neither)."""
+    picks them from a model: the condition's own, else the dry one (None
+    where it has neither). With a compound, K is the compound's own of the
+    condition, else off the dry the car's fitted K of the condition times
+    the compound's multiplier, else the compound's dry K, else the car's,
+    the predictors' order (``predict._lookup_compound_k``)."""
     k_lookup = {
         (d["key"]["car"], d["key"]["corner"], d["key"]["condition"]): d["value_kelvin_per_g2"]
         for d in model["K_buckets"]
     }
+    k_fitted = {
+        (d["key"]["car"], d["key"]["corner"], d["key"]["condition"]): d["value_kelvin_per_g2"]
+        for d in model["K_buckets"]
+        if not d.get("from_prior", False)
+    }
     k_compound_lookup = {
         (d["car"], d["compound"], d["corner"], d["condition"]): d["value_kelvin_per_g2"]
         for d in model.get("K_by_car_compound_corner_cond", [])
+    }
+    multiplier = {
+        (d["car"], d["compound"]): d["multiplier"] for d in model.get("K_compound_multipliers", [])
     }
     tau_lookup = {
         (d["car"], d["corner"], d["condition"]): d["value_seconds"]
@@ -474,11 +497,14 @@ def _fold_constants(
     ) -> tuple[float | None, float | None]:
         K = k_lookup.get((car, corner, cond)) or k_lookup.get((car, corner, "dry"))
         if compound is not None:
-            K = (
-                k_compound_lookup.get((car, compound, corner, cond))
-                or k_compound_lookup.get((car, compound, corner, "dry"))
-                or K
-            )
+            own = k_compound_lookup.get((car, compound, corner, cond))
+            base = k_fitted.get((car, corner, cond))
+            if own:
+                K = own
+            elif cond != "dry" and base:
+                K = base * multiplier.get((car, compound), 1.0)
+            else:
+                K = k_compound_lookup.get((car, compound, corner, "dry")) or K
         tau = tau_lookup.get((car, corner, cond)) or tau_lookup.get((car, corner, "dry"))
         return K, tau
 
@@ -561,6 +587,7 @@ def _prepare_fold_laps(
         _compute_stint_anchor,
         _compute_stint_clock,
         _load_filtered_laps,
+        _load_amedas,
         _load_weather,
         load_sensor_blacklist,
     )
@@ -570,7 +597,9 @@ def _prepare_fold_laps(
     if all_laps.empty:
         return None
     weather = _load_weather(root)
-    all_laps = _attach_weather(all_laps, weather, load_condition_overrides(root))
+    all_laps = _attach_weather(
+        all_laps, weather, load_condition_overrides(root), _load_amedas(root)
+    )
     all_laps = _compute_stint_clock(all_laps)
     # Apply the same blacklist used at training — don't grade predictions
     # against channels we already know are broken. Held-out laps are a
@@ -1029,6 +1058,7 @@ def run_pace_check(dataset_root: Path | None = None) -> int:
         _flying_laps,
         _laps_for_fit,
         _load_filtered_laps,
+        _load_amedas,
         _load_weather,
         attach_lap_heat,
         load_sensor_blacklist,
@@ -1065,7 +1095,10 @@ def run_pace_check(dataset_root: Path | None = None) -> int:
         )
 
     laps = _attach_weather(
-        _load_filtered_laps(root), _load_weather(root), load_condition_overrides(root)
+        _load_filtered_laps(root),
+        _load_weather(root),
+        load_condition_overrides(root),
+        _load_amedas(root),
     )
     laps = _compute_stint_clock(laps)
     laps, _ = _apply_blacklist(laps, load_sensor_blacklist(root), warn_on_unknown=False)

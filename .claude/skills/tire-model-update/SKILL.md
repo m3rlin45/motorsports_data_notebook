@@ -230,7 +230,7 @@ accelerometer fallback is worth a line; lateral slopes of 0.92–0.97 on an
 ## 3. Notes and weather
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-notes 2>&1 | tail -5 && just tire-weather 2>&1 | tail -3
+cd /home/m3rlin45/code/motorsports_data_notebook && just tire-notes 2>&1 | tail -5 && just tire-weather 2>&1 | tail -3 && just tire-amedas 2>&1 | tail -3
 ```
 
 `tire-notes` makes one `claude -p` (Sonnet) call per track day that has run
@@ -241,9 +241,19 @@ block matched, cold pressures, tire compound, condition). Cached per day in
 changed re-parse. It prints `days= cached= parsed= errors= rows=`; a non-zero
 `errors` is a day the model answered badly — re-run with `--force`, and if it
 persists read the day's `session_notes/<date>.json` `input`. `tire-weather` fetches
-Open-Meteo history only for uncached (track, date) pairs — network required; if it
-fails, retry once, otherwise report and continue (the model falls back to track
-medians for missing weather).
+Open-Meteo history for each new track day and the two days before it (UTC days
+D − 3 … D), one request per run of missing days — network required; it prints
+`weather: tracks= dates= days= cached= requests= failed= added= filled= differing=`.
+If `failed` is above zero, retry once, otherwise report and continue (the model
+falls back to track medians for missing weather, and the build logs sessions with
+less than 48 h of weather history). `differing` above zero means the archive has
+revised hours already cached; they are kept as cached; report it. The notes'
+`track_condition` is the driver's word ("damp" included) and is not the model's
+condition, which is dry or wet from the weather (`docs/track_moisture.md`).
+`tire-amedas` fetches JMA's 10-minute pages (one request a second) for each new
+track day and the two days before it, at the circuit's station; it prints
+`fetched= incomplete= failed=`. A failed or incomplete day is a warning and is
+fetched again on the next run; report it and continue.
 
 ## 4. Sensor audit
 
@@ -261,7 +271,7 @@ otherwise leave the file alone (it has needed no entry so far) and list any
 ## 5. Retrain and validate
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-build-warmup-table 2>&1 | grep -v "^DEBUG" | tail -25
+cd /home/m3rlin45/code/motorsports_data_notebook && LOG="${TMPDIR:-/tmp}/tire-build.log" && just tire-build-warmup-table 2>&1 | grep -v "^DEBUG" > "$LOG"; tail -25 "$LOG"; grep "t_air_c by source" "$LOG" | tail -1
 cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-holdout --n-folds 5 2>&1 | tail -40
 cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-holdout --n-folds 5 --inputs oracle 2>&1 | tail -40
 cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-validate 2>&1 | tail -20
@@ -273,6 +283,18 @@ cd /home/m3rlin45/code/motorsports_data_notebook && just tire-pace-check 2>&1 | 
 fastest clean laps. Expect |bias_log| ≤ 0.01 and slope ≈ 1 on every corner;
 a corner drifting past ±0.02 means the force shares changed how a faster
 lap loads it — report it with the holdout numbers.
+
+`t_air_c by source (sessions): amedas N, archive M, ...` is where each
+session's air temperature came from. A session at a track with an AMeDAS
+station whose day is not in `weather_amedas_10min/` falls back to the
+Open-Meteo hour without any other message, and so does everything else the
+model reads of that day's weather (the rain, humidity and wind of the water
+balance and so the condition label, and the lap simulation's air): if
+`archive` (or `median`)
+is above zero, check that step 3's `tire-amedas` fetched the new days
+(it never fetches today's JST date, so a day driven today falls back
+until it is fetched the next day), run it again, and retrain. minami and
+marutai have no station and always count as `archive`. Report the line.
 
 **Out-laps and the cleaned table (dataset schema 4; native rates since
 schema 7).** The committed laps table is raw: no TPMS masking and no
@@ -308,7 +330,8 @@ look for one session carrying a large bias — a bad stint anchor (stale TPMS
 wake-up reading, mid-track file start) looks like +30 to +50 °C on every
 lap of one stint, and the fix belongs in the extractor, not the model.
 
-**Rain buckets.** Damp and wet τ/K are fitted per condition with
+**Rain buckets.** Wet τ/K are fitted per condition (dry, wet: no third
+state since 2026-12-12) with
 τ_rain ≤ τ_dry bounded inside the fit, and only when a (car, track) rain
 bucket has ≥ 3 sessions; thinner buckets fall back to dry at prediction.
 The holdout prints a per-condition table — quote the wet row alongside dry,

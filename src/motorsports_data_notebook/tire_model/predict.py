@@ -107,13 +107,15 @@ def _load_model(dataset_root: Path | None) -> dict[str, Any]:
 
 DEFAULT_CONDITION = "dry"
 
+#: The track states a prediction is asked for (the label of
+#: :mod:`.wetness`: wet or dry, no third state).
+TRACK_CONDITIONS = ("dry", "wet")
+
 # Per-condition fallback order: when the requested condition has no fit,
-# walk this list. Each list begins with the requested condition and walks
-# through physically-closest neighbors before giving up.
+# walk this list. Each list begins with the requested condition.
 _CONDITION_FALLBACK = {
     "dry": ("dry",),
-    "damp": ("damp", "dry"),  # if no damp data, fall back to dry
-    "wet": ("wet", "damp", "dry"),  # prefer damp over dry when wet data missing
+    "wet": ("wet", "dry"),  # no wet data: the dry entry
 }
 
 
@@ -313,11 +315,11 @@ def _lookup_g2(
     """Return (g2_typ, n_laps_used, source) — the corner's ``q_typ_by_corner``
     value on a schema-v5 artifact when ``corner`` is given.
 
-    Fallback walks the condition chain ((wet) → damp → dry, (damp) → dry,
-    (dry) → dry), then (track, car) pooled across conditions, then (track),
-    then global (:func:`_answering_rows`). A raw car (``car_aliases``) reads
-    its own entry before the pooled car's at each of the first two steps
-    (:func:`_entry_row`); the track and global steps average the pooled rows.
+    Fallback walks the condition chain (wet → dry), then (track, car) pooled
+    across conditions, then (track), then global (:func:`_answering_rows`). A
+    raw car (``car_aliases``) reads its own entry before the pooled car's at
+    each of the first two steps (:func:`_entry_row`); the track and global
+    steps average the pooled rows.
     """
     rows, tag = _answering_rows(
         model, "g2_typ_by_track_car_cond", track, car, condition, global_step=True
@@ -331,15 +333,41 @@ def _lookup_g2(
     return float(sum(vals) / len(vals)), n, tag
 
 
+#: The last element of a compound K's source tuple where the K is the car's
+#: fitted K of the condition times the compound's multiplier
+#: (:func:`_lookup_compound_k`, step 2).
+CAR_K_X_MULTIPLIER = "car_k_x_multiplier"
+
+
+def _compound_multiplier(model: dict[str, Any], car: str, compound: str) -> float:
+    """The compound's fitted ratio to the car's base K
+    (``K_compound_multipliers``); 1.0 where the model has none."""
+    for r in model.get("K_compound_multipliers", []):
+        if r["car"] == car and r["compound"] == compound:
+            return float(r["multiplier"])
+    return 1.0
+
+
 def _lookup_compound_k(
     model: dict[str, Any], car: str, compound: str, corner: str, condition: str
 ) -> tuple[float, float, int, tuple[str, ...]] | None:
-    """Compound-specific K via the condition chain, or None if unavailable.
+    """Compound-specific K, or None if unavailable (the caller keeps the
+    car's K).
+
+    Order:
+      1. (car, compound, corner, condition), the compound's own K
+      2. off the dry only: the car's fitted K bucket (car, corner, condition),
+         not a prior, times the compound's multiplier (:func:`_compound_multiplier`),
+         the decomposed form K_base × m; source
+         ``(car, compound, corner, condition, "car_k_x_multiplier")``, the
+         bucket's stderr and n_samples
+      3. the compound's K down the rest of the condition chain (the dry)
 
     Returns (value, stderr, n_laps, source_bucket_tuple).
     """
     table = model.get("K_by_car_compound_corner_cond", [])
-    for cond in _condition_chain(condition):
+    chain = _condition_chain(condition)
+    for cond in chain:
         for r in table:
             if (
                 r["car"] == car
@@ -353,6 +381,22 @@ def _lookup_compound_k(
                     int(r.get("n_laps", 0)),
                     (car, compound, corner, cond),
                 )
+        if cond == chain[0] and cond != "dry":
+            for b in model["K_buckets"]:
+                k = b["key"]
+                if (
+                    k["car"] == car
+                    and k["corner"] == corner
+                    and k["condition"] == cond
+                    and not b.get("from_prior", False)
+                ):
+                    return (
+                        float(b["value_kelvin_per_g2"])
+                        * _compound_multiplier(model, car, compound),
+                        float(b["stderr_kelvin_per_g2"]),
+                        int(b["n_samples"]),
+                        (car, compound, corner, cond, CAR_K_X_MULTIPLIER),
+                    )
     return None
 
 
@@ -566,10 +610,13 @@ def predict_cold_pressure(
         reach their hot temperature sooner and end hotter; enter the TPMS
         reading from the pit lane to capture that.
     track_condition
-        One of ``"dry"`` (default), ``"damp"`` (light drizzle, 0.1–1 mm/hr),
-        or ``"wet"`` (≥ 1 mm/hr). Picks the condition-specific K, τ_sec,
+        ``"dry"`` (default) or ``"wet"``: the track state the model is
+        trained on (:mod:`.wetness`; wet is a film of water on the track,
+        raining or just stopped). Picks the condition-specific K, τ_sec,
         ⟨g²⟩, and lap_time_typ. Falls back to ``"dry"`` per-bucket when
-        the requested condition has no data.
+        the requested condition has no data. Anything else (``"damp"``,
+        the third state of models before 2026-12-12, included) raises
+        ``ValueError``.
     """
     model = _model if _model is not None else _load_model(dataset_root)
 
@@ -580,8 +627,8 @@ def predict_cold_pressure(
     car = fitted_car(model, car)
 
     cond = str(track_condition or "dry").lower()
-    if cond not in {"dry", "damp", "wet"}:
-        raise ValueError(f"track_condition must be one of dry/damp/wet; got {track_condition!r}")
+    if cond not in TRACK_CONDITIONS:
+        raise ValueError(f"track_condition must be dry or wet; got {track_condition!r}")
 
     # Lookups (all condition-aware where applicable)
     lap_time_typ_s, lt_n, _lt_source = _lookup_lap_time(model, track, entry_car, cond)

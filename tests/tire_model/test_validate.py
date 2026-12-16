@@ -161,26 +161,26 @@ def test_picker_fold_index_returns_disjoint_slices() -> None:
 
 def test_picker_stratifies_by_condition_with_a_smaller_rain_threshold() -> None:
     """With session conditions, buckets are (track, car, condition): the 12
-    dry sessions need min_bucket_size, the 4 damp sessions only need the
+    dry sessions need min_bucket_size, the 4 wet sessions only need the
     rain threshold, and unknown-condition sessions are never held out."""
     dry = [f"dry_{i:02d}" for i in range(12)]
-    damp = [f"damp_{i:02d}" for i in range(4)]
+    wet = [f"wet_{i:02d}" for i in range(4)]
     unk = ["unk_00", "unk_01", "unk_02"]
-    sids = dry + damp + unk
+    sids = dry + wet + unk
     sessions = _make_sessions(
         [{"session_id": sid, "track_canonical": "tsukuba_2000", "car": "CarA"} for sid in sids]
     )
     laps = _make_laps_with_usable_per_session({sid: 8 for sid in sids})
-    cond = {**{s: "dry" for s in dry}, **{s: "damp" for s in damp}, **{s: "unknown" for s in unk}}
+    cond = {**{s: "dry" for s in dry}, **{s: "wet" for s in wet}, **{s: "unknown" for s in unk}}
     out = _pick_holdout_sessions(
         sessions, laps, n_per_bucket=2, min_bucket_size=10, session_condition=cond
     )
-    assert out == sorted(damp)[:2] + sorted(dry)[:2]
-    # fold 1 takes the next slice of each bucket; fold 2 exhausts the damp bucket
+    assert out == sorted(dry)[:2] + sorted(wet)[:2]
+    # fold 1 takes the next slice of each bucket; fold 2 exhausts the wet bucket
     out1 = _pick_holdout_sessions(
         sessions, laps, n_per_bucket=2, min_bucket_size=10, fold=1, session_condition=cond
     )
-    assert out1 == sorted(damp)[2:4] + sorted(dry)[2:4]
+    assert out1 == sorted(dry)[2:4] + sorted(wet)[2:4]
     out2 = _pick_holdout_sessions(
         sessions, laps, n_per_bucket=2, min_bucket_size=10, fold=2, session_condition=cond
     )
@@ -350,6 +350,58 @@ def test_fold_constants_take_the_compound_k_and_fall_back_to_dry() -> None:
     # a condition without constants reads the dry ones
     assert pick("c", "fl", "wet", None) == (5.0, 300.0)
     assert pick("other", "fl", "dry", None) == (None, None)
+
+
+def _wet_harness_model() -> dict:
+    """The harness model with a wet K for the car on every corner, a wet K
+    for the compound on the rear left, and a multiplier for the compound."""
+    model = _harness_model()
+    model["K_buckets"] += [
+        {
+            "key": {"car": "c", "corner": k, "condition": "wet"},
+            "value_kelvin_per_g2": 3.0,
+            "from_prior": False,
+        }
+        for k in ("fl", "fr", "rl", "rr")
+    ]
+    model["K_by_car_compound_corner_cond"].append(
+        {
+            "car": "c",
+            "compound": "soft",
+            "corner": "rl",
+            "condition": "wet",
+            "value_kelvin_per_g2": 2.5,
+        }
+    )
+    model["K_compound_multipliers"] = [{"car": "c", "compound": "soft", "multiplier": 1.2}]
+    return model
+
+
+def test_fold_constants_take_the_cars_wet_k_times_the_multiplier_before_the_compounds_dry_k() -> (
+    None
+):
+    pick = _fold_constants(_wet_harness_model())
+    K, _ = pick("c", "fl", "wet", "soft")
+    assert K == 3.0 * 1.2
+    # the compound's own wet K still wins
+    assert pick("c", "rl", "wet", "soft")[0] == 2.5
+    # the dry is unchanged
+    assert pick("c", "fl", "dry", "soft")[0] == 7.0
+    # no compound: the car's wet K
+    assert pick("c", "fl", "wet", None)[0] == 3.0
+    # a compound without a multiplier: 1.0
+    assert pick("c", "fl", "wet", "hard")[0] == 3.0
+
+
+def test_fold_constants_fall_to_the_compounds_dry_k_without_a_fitted_car_wet_k() -> None:
+    # no car wet K at all
+    assert _fold_constants(_harness_model())("c", "fl", "wet", "soft")[0] == 7.0
+    # the car's wet K from a prior is not taken
+    model = _wet_harness_model()
+    for b in model["K_buckets"]:
+        if b["key"]["condition"] == "wet":
+            b["from_prior"] = True
+    assert _fold_constants(model)("c", "fl", "wet", "soft")[0] == 7.0
 
 
 def test_score_fold_laps_scores_one_preparation_under_several_entry_tables() -> None:

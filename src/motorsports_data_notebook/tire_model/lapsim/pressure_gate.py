@@ -53,6 +53,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ...tire_etl.paths import amedas_dir
 from ..heat_input import ShareParams
 from . import car as cm
 from . import car_gate as cg
@@ -83,7 +84,7 @@ LAP_TIME_PLANT = 0.01
 #: The curve nodes two cars' simulated entries share before they are
 #: pooled: multiples of the reference lap time.
 POOL_GRID = np.exp(np.linspace(np.log(0.9), np.log(1.6), 14))
-WET = ("wet", "damp")
+WET = ("wet",)
 FORMS = ("heat", "chain")
 FORM_NAMES = {"heat": "heat, at a given lap time", "chain": "the whole chain, nothing given"}
 #: The simulated arms and how each one's table is built (:func:`~.pace.build_table`).
@@ -98,7 +99,9 @@ SIM_ARMS: dict[str, dict] = {
 _FIT_SOURCES = (
     "../tire_etl/kinematics.py",
     "../tire_etl/dataset.py",
+    "../tire_etl/amedas.py",
     "warmup_table.py",
+    "weather_record.py",
     "statespace.py",
     "heat_input.py",
     "energy_balance.py",
@@ -197,7 +200,7 @@ def cell_table(prod: Production) -> pd.DataFrame:
                 "trained": int(len(grp)),
                 "dry_sessions": int(len(dry)),
                 "dry_days": int(dry["date"].nunique()),
-                "wet_damp_sessions": int(grp["condition"].isin(["wet", "damp"]).sum()),
+                "wet_sessions": int(grp["condition"].isin(WET).sum()),
             }
         )
     return pd.DataFrame(rows)
@@ -254,6 +257,12 @@ def _fit_signature(root: Path) -> str:
     for f in sorted(weather.glob("*/*.parquet")) if weather.exists() else []:
         st = f.stat()
         h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
+    # The air temperature where AMeDAS covers a session and the station's hours
+    # of the weather record (warmup_table._attach_weather, weather_record).
+    stations = amedas_dir(Path(root))
+    for f in sorted(stations.glob("*/*.parquet")) if stations.exists() else []:
+        st = f.stat()
+        h.update(f"amedas/{f.parent.name}/{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
     return h.hexdigest()
 
 
@@ -1261,7 +1270,7 @@ def pooled_sim_arms(
 
 
 def wet_arms(held: Held, day: dict, cell: SimCell | None) -> list[dict]:
-    """The arms of a wet or damp day, at the day's lap time (``heat``;
+    """The arms of a wet day, at the day's lap time (``heat``;
     the lap time of a wet entry is typed in, #261): the day's own;
     ``other_day``, which in the wet is another session **of the same day**
     (D2's form: wet days do not repeat), same raw car, powertrain, kind of
@@ -1349,7 +1358,7 @@ def score_cell(
 
     ``cells`` is the simulation's side per raw car (None: no simulated
     arm); ``seen`` as in :func:`day_arms`; ``wet`` scores the days with
-    :func:`wet_arms` (the held days are then wet or damp ones);
+    :func:`wet_arms` (the held days are then wet ones);
     ``weights`` (:func:`pool_weights`) adds the pooled simulated entry;
     with ``sessions`` only those days are scored (the others are there to
     be paired with)."""
@@ -1752,8 +1761,8 @@ def check_pressure(
         all_rows.append(rows)
         all_tpms.append(tpms)
         day_rows.append(held.days.assign(pooled=pooled, track=track))
-        # the wet and damp days of the cell: the same fold, and the fold with
-        # the car's wet and damp sessions elsewhere left out too
+        # the wet days of the cell: the same fold, and the fold with the
+        # car's wet sessions elsewhere left out too
         wet = held_of(prod, model, prep, pooled, track, len(ids), conditions=WET)
         if len(wet.days):
             wet_cells = _sim_cells(
@@ -2183,8 +2192,8 @@ def report_nfold(rep: GateReport, seen: pd.DataFrame | None, seen_t: pd.DataFram
 
 
 def report_wet(rep: GateReport, wet_rows: list[pd.DataFrame], wet_days: list[pd.DataFrame]) -> None:
-    """Reported beside: the wet and damp cells, against a logged run of
-    the same wet day."""
+    """Reported beside: the wet cells, against a logged run of the same
+    wet day."""
     frames = [r for r in wet_rows if len(r)]
     if not frames:
         return
@@ -2219,16 +2228,16 @@ def report_wet(rep: GateReport, wet_rows: list[pd.DataFrame], wet_days: list[pd.
     )
     rep.items.append(
         GateItem(
-            "The wet and damp cells, against a logged run of the same wet day",
+            "The wet cells, against a logged run of the same wet day",
             None,
             "; ".join(lines),
             "reported beside (#208): nothing rests on one",
-            "A wet or damp day's own recommendation (its own heat at its own lap time, the "
+            "A wet day's own recommendation (its own heat at its own lap time, the "
             "fold's wet constants where it has them) against the simulation's: the dry table "
             "read at the wet lap time, which is typed in, with no wet term (gate D2). The "
             "yardstick in the wet is another session of the *same* day (wet days do not "
             "repeat), same raw car, powertrain, kind of source and condition. `track new`: the "
-            "cell's fold; `track and condition new`: the car's wet and damp sessions at every "
+            "cell's fold; `track and condition new`: the car's wet sessions at every "
             "other track left out of the fit as well. `size`, `signed`, `beside`: on the stints "
             "with such a run (mbar); `sim_every_day`, `fallback`, `heat_up`: the simulation, "
             "the fold model as it stands and the day's own heat × "
@@ -2240,7 +2249,7 @@ def report_wet(rep: GateReport, wet_rows: list[pd.DataFrame], wet_days: list[pd.
                 ],
                 floats="{:.3g}",
             )
-            + "\n\n**The wet and damp days.**\n\n"
+            + "\n\n**The wet days.**\n\n"
             + md_table(counts),
         )
     )
@@ -3000,7 +3009,7 @@ def holdout_rows(
     time typed in, the entry's own lap being that of the fed use;
     ``direct`` drives the lap of the typed lap time in the session's air
     (:meth:`SimCell.direct_entry`), ``direct_setup`` with the day's logged
-    shift point and gears as well. A wet or damp session is the same car
+    shift point and gears as well. A wet session is the same car
     at a lower use on the dry track (gate D2: no wet term). ``sessions``
     says per held-out session which arms have an entry and, where one has
     none, why.

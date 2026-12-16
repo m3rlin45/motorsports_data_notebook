@@ -73,7 +73,15 @@ def _cmd_enrich_weather(args: argparse.Namespace) -> int:
     from .weather import run_enrich_weather
 
     counts = run_enrich_weather(dataset_root=args.dataset_root)
-    print(f"weather: tracks={counts['tracks']} dates={counts['dates']}")
+    print("weather: " + " ".join(f"{k}={v}" for k, v in counts.items()))
+    return 0
+
+
+def _cmd_enrich_amedas(args: argparse.Namespace) -> int:
+    from .amedas import run_enrich_amedas
+
+    counts = run_enrich_amedas(dataset_root=args.dataset_root)
+    print("amedas: " + " ".join(f"{k}={v}" for k, v in counts.items()))
     return 0
 
 
@@ -288,6 +296,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("enrich-weather", help="Fetch Open-Meteo historical weather")
     _common_args(p)
     p.set_defaults(func=_cmd_enrich_weather)
+
+    p = sub.add_parser(
+        "enrich-amedas",
+        help="Fetch JMA AMeDAS 10-minute observations at each circuit's nearest station",
+    )
+    _common_args(p)
+    p.set_defaults(func=_cmd_enrich_amedas)
 
     p = sub.add_parser(
         "audit-tracks",

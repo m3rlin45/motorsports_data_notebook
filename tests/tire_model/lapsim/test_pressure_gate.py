@@ -75,7 +75,7 @@ class TestFolds:
         got = pg.cell_table(prod).set_index("raw_car")
         assert got.loc["KK-F", "left_out"] == 5 and got.loc["KK-SII", "left_out"] == 5
         assert got.loc["KK-F", "trained"] == 3 and got.loc["KK-F", "dry_sessions"] == 2
-        assert got.loc["KK-F", "dry_days"] == 1 and got.loc["KK-F", "wet_damp_sessions"] == 1
+        assert got.loc["KK-F", "dry_days"] == 1 and got.loc["KK-F", "wet_sessions"] == 1
         assert got.loc["KK-SII", "trained"] == 1  # "e" does not reach a fit
 
     def test_a_fold_is_fitted_once(self, tmp_path, monkeypatch):
@@ -105,6 +105,22 @@ class TestFolds:
         # without a cache directory nothing is kept
         pg.fold_model(tmp_path, ["a", "b"], None)
         assert len(fits) == 4
+
+    def test_the_fit_signature_follows_the_amedas_cache(self, tmp_path):
+        import os
+
+        station = tmp_path / "weather_amedas_10min" / "50136"
+        before = pg._fit_signature(tmp_path)
+        assert pg._fit_signature(tmp_path) == before
+        station.mkdir(parents=True)
+        f = station / "2026.parquet"
+        f.write_bytes(b"one")
+        added = pg._fit_signature(tmp_path)
+        assert added != before
+        f.write_bytes(b"other")  # a refetched day
+        os.utime(f, ns=(1, 1))
+        assert pg._fit_signature(tmp_path) not in (before, added)
+        assert "../tire_etl/amedas.py" in pg._FIT_SOURCES
 
 
 class TestFedLaps:

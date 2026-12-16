@@ -73,7 +73,7 @@ from ...tire_etl.kinematics import (
     position_kinematics,
 )
 from ...tire_etl.layouts import VENUES, Gate, GpsTrace, Layout, Venue, gate_crossings
-from ...tire_etl.paths import laps_dir, sessions_dir, timeseries_dir
+from ...tire_etl.paths import amedas_dir, laps_dir, sessions_dir, timeseries_dir, weather_dir
 from ..wetness import CONDITION_OVERRIDES_FILE
 from . import _kernel
 
@@ -126,6 +126,11 @@ LAG_SCATTER_MAX_DEG = 0.5
 WET_MAX_PACE = 1.3
 EXCLUDED_LAYOUTS = ("minami",)
 INDEX_VERSION = 7
+#: The code a session's condition label is made by beside the dataset's files
+#: (:func:`session_conditions`), relative to ``tire_model/``: the weather
+#: record's merge, the stations' loader, the water balance and the sun it
+#: reads (#448).
+_CONDITION_SOURCES = ("weather_record.py", "../tire_etl/amedas.py", "wetness.py", "solar.py")
 
 LAYOUTS: dict[str, tuple[Venue, Layout]] = {
     lay.layout_id: (venue, lay) for venue in VENUES.values() for lay in venue.layouts
@@ -916,26 +921,25 @@ def load_laps(root: Path, columns: list[str] | None = None) -> pd.DataFrame:
 
 
 def session_conditions(root: Path, sessions: pd.DataFrame, laps: pd.DataFrame) -> pd.Series:
-    """``session_id -> dry / damp / wet / unknown`` from the production
-    wetness model (the surface water balance over the hourly weather), with
-    the owner's word over it where ``condition_overrides.yaml`` lists the day
-    (:func:`..wetness.apply_condition_overrides`, #395)."""
+    """``session_id -> dry / wet / unknown`` from the production wetness
+    model (the surface water balance over the circuit's hourly weather
+    record, :func:`..warmup_table._load_weather`: AMeDAS where the station
+    measures the hour, the archive elsewhere), with the owner's word over it
+    where ``condition_overrides.yaml`` lists the day
+    (:func:`..wetness.apply_condition_overrides`, #395): the label
+    :func:`..warmup_table._attach_weather` gives the same session."""
     from ..warmup_table import _load_weather
     from ..wetness import (
         apply_condition_overrides,
         classify_wetness,
         load_condition_overrides,
         session_wetness,
-        surface_water_series,
+        surface_water_by_track,
     )
 
     weather = _load_weather(root)
     out: dict[str, str] = {}
-    depth = (
-        {str(tr): surface_water_series(grp) for tr, grp in weather.groupby("track_canonical")}
-        if not weather.empty
-        else {}
-    )
+    depth = surface_water_by_track(weather)
     duration = (
         laps.groupby("session_id")["on_track_s"].sum() if len(laps) else pd.Series(dtype=float)
     )
@@ -1137,6 +1141,17 @@ def _index_signature(root: Path) -> str:
     overrides = Path(root) / CONDITION_OVERRIDES_FILE
     if overrides.exists():
         h.update(overrides.read_bytes())
+    # The label is the water balance over the circuit's weather record
+    # (#448): the archive's and the AMeDAS cache's files, and the code that
+    # merges them and runs the balance.
+    for where in (weather_dir(Path(root)), amedas_dir(Path(root))):
+        for f in sorted(where.glob("*/*.parquet")):
+            st = f.stat()
+            tag = f"{where.name}/{f.parent.name}/{f.name}"
+            h.update(f"{tag}:{st.st_mtime_ns}:{st.st_size};".encode())
+    src = Path(__file__).resolve().parent.parent
+    for name in _CONDITION_SOURCES:
+        h.update((src / name).read_bytes())
     return h.hexdigest()
 
 

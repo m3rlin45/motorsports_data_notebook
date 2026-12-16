@@ -140,8 +140,12 @@ deltas show up in PR diffs.
   header says how to recognise a mislabelled recording (its channel set is the
   other car's).
 - `condition_overrides.yaml` — human-curated, the owner's word on a track
-  day's condition (dry / damp / wet) over the label the weather archive's
-  surface water balance gives (`tire_model/wetness.py`; #395). One entry per
+  day's condition (dry or wet: the model has two track states since
+  2026-12-12) over the label the surface water balance over the circuit's
+  hourly weather record gives (`tire_model/wetness.py` over
+  `tire_model/weather_record.py`: AMeDAS where the station has the hour, the
+  archive elsewhere; wet when the run's film reaches 0.98 mm, else dry; why in
+  `docs/track_moisture.md`; #395, #448). One entry per
   track day (`track` as `sessions.track_canonical`, `date`, `condition`,
   `evidence`); it is read at training time, by the fit, the holdout and the lap
   simulation alike, never by the extractor, so editing it needs a retrain and
@@ -161,7 +165,54 @@ deltas show up in PR diffs.
   bar; the calculators prefill each corner's target from it, copied into
   `tire_model.json` (`target_hot_pressure_by_car_compound`) by the model build.
 - `weather_hourly/{track}/{YYYY}.parquet` — Open-Meteo Historical Weather Archive
-  cache (temp, humidity, wind, precip, cloud cover) keyed by track+year.
+  cache (temp, humidity, wind in km/h, precip, cloud cover, surface pressure)
+  keyed by track+year (`tire_etl/weather.py`, `just tire-weather`). One row
+  per UTC hour, `ts_utc` the hour's stamp (precipitation is the preceding
+  hour's sum); `{YYYY}` is the UTC day's year. It holds, whole (24 rows, no
+  null), the UTC days D − 3 … D of every track day D: the JST track day and
+  the two JST days before it, the history the water balance needs, as in
+  `weather_amedas_10min/`. Between track days it has holes (weeks, months);
+  the balance restarts from a dry track after each (`tire_model/wetness.py`).
+  Complete days are never fetched again; a cached hour is never changed
+  except to fill a null. The model never reads it bare: it reads the circuit's
+  hourly record built from it and `weather_amedas_10min/`
+  (`tire_model/weather_record.load_weather_record`).
+- `weather_amedas_10min/{amedas_no}/{YYYY}.parquet` — JMA AMeDAS 10-minute
+  observations at the station nearest each circuit (`tire_etl/amedas.py`,
+  `just tire-amedas`), for every track day and the two days before it. Keyed
+  by station, not track: tsukuba_2000 → 下妻 Shimotsuma 40281 (20 m),
+  sodegaura → 牛久 Ushiku 45291 (30 m), fuji → 御殿場 Gotemba 50136 (472 m),
+  suzuka → 亀山 Kameyama 53091 (70 m), motegi → 常陸大宮 Hitachi-Omiya 40091
+  (95 m); minami and marutai have no station. The registry in `amedas.py`
+  also holds each circuit's approximate altitude above sea level.
+  `{YYYY}` is the year of the JST day, so a day's 144 rows are in one file.
+  One row per 10-minute interval: `ts_utc` (`%Y-%m-%dT%H:%M`, UTC, the END of
+  the interval; the page's 00:10 JST is 15:10 UTC the day before, its 24:00
+  is 15:00 UTC), then float32 `temperature_c`, `relative_humidity_pct`,
+  `precipitation_mm` (sum over the interval), `wind_speed_ms` (10-minute
+  mean), `wind_direction_deg` (16 points, the direction it blows from; 360
+  is north, 0 is calm), `gust_speed_ms`, `gust_direction_deg`,
+  `sunshine_min`, and `pressure_station_hpa` / `pressure_sea_hpa` (staffed
+  stations only; null at these five). The values are as published on the
+  10-minute pages (`etrn/view/10min_a1.php`, `10min_s1.php`): no
+  interpolation, resampling or altitude correction (the consumer's, at
+  training time; `amedas.temperature_at_altitude` is the lapse-rate step).
+  JMA's quality marks: a value marked `)` (quasi-normal) or `]` (insufficient
+  data) is kept, `×`, `///` (missing) and `#` (doubtful) are null, `--` in a
+  precipitation cell is 0.0; sunshine is null at night. Hitachi-Omiya's
+  humidity is missing on every 2025 day cached; Gotemba's sunshine is missing
+  on 2025-10-12. A day with 144 rows is never fetched again; today's JST
+  date is never fetched.
+  Consumers read it with `amedas.load_track_observations(root, track)`.
+  What reads it: the pressure model's `t_air_c` where it covers a session
+  (`tire_model/warmup_table._attach_weather`; `docs/tire_model.md` §2.0), and
+  the circuit's hourly weather record (`tire_model/weather_record.py`, §2.9),
+  which puts the station's hourly rain (six rows), temperature (at the
+  circuit's altitude), humidity and wind in place of the archive's wherever
+  the cache has the hour. The record feeds the water balance and the
+  condition label (the fit and `lapsim/geometry.session_conditions`) and
+  the lap simulation's air (`lapsim/car.air_state`).
+  出典：気象庁ホームページ (https://www.data.jma.go.jp/stats/etrn/).
 
 ## Updating (delta workflow)
 
@@ -170,7 +221,7 @@ the full refresh — extract, track audit, notes, weather, retrain, validate, pa
 fixture, commit. The core is:
 
 ```bash
-just tire-refresh              # runs extract + notes + weather
+just tire-refresh              # runs extract + notes + weather + AMeDAS
 just tire-track-audit          # sessions whose track/laps were reconciled from GPS
 just tire-build-warmup-table   # retrain
 uv run scripts/regen_tire_predict_fixture.py

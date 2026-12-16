@@ -66,21 +66,26 @@ tire-track-audit *ARGS:
 tire-manifest-diff *ARGS:
     uv run python -m motorsports_data_notebook.tire_etl.cli manifest-diff {{ARGS}}
 
-# Fetch historical weather for sessions
 # Per-session IMU-vs-GPS verdicts (accel_source / gyro_source) with the
 # regression numbers and the A2 gate; --recheck recomputes with current thresholds
 tire-kinematics-audit *ARGS:
     uv run python -m motorsports_data_notebook.tire_etl.cli kinematics-audit {{ARGS}}
 
+# Fetch historical weather for sessions (Open-Meteo hourly archive)
 tire-weather *ARGS:
     uv run python -m motorsports_data_notebook.tire_etl.cli enrich-weather {{ARGS}}
+
+# Fetch JMA AMeDAS 10-minute observations at each circuit's nearest station,
+# for every track day and the two days before; complete days are never refetched
+tire-amedas *ARGS:
+    uv run python -m motorsports_data_notebook.tire_etl.cli enrich-amedas {{ARGS}}
 
 # Ad-hoc SQL query over the dataset via DuckDB
 tire-query SQL:
     uv run python -m motorsports_data_notebook.tire_etl.cli query "{{SQL}}"
 
-# Run all three phases in order (full refresh)
-tire-refresh: tire-etl tire-notes tire-weather
+# Run all phases in order (full refresh)
+tire-refresh: tire-etl tire-notes tire-weather tire-amedas
 
 # Write the cleaned laps table (training-side masking + tire_usable) to a
 # parquet file for ad-hoc queries; prints the path (`--out PATH` to choose it)

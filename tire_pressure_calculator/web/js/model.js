@@ -41,6 +41,11 @@ export const PACE_OK = 'ok';
 export const PACE_OUTSIDE_SUPPORT = 'outside_support';
 export const PACE_NO_SOLUTION = 'no_solution';
 
+// The last element of a compound K's source where the K is the car's fitted
+// K of the condition times the compound's multiplier (lookupCompoundK).
+// Mirrors predict.py.
+export const CAR_K_X_MULTIPLIER = 'car_k_x_multiplier';
+
 // The steps of answeringRows that answer with an average of rows.
 const AVERAGED_STEPS = ['track_car_pooled', 'track_pooled', 'global'];
 
@@ -138,12 +143,21 @@ export function cornerColdPressureBar(targetHotPressureBar, effectiveHotTempC, c
   return roundTo(gayLussacColdPressureBar(targetHotPressureBar, effectiveHotTempC, currentTempC), 3);
 }
 
+// The track states a prediction is asked for (predict.py's
+// TRACK_CONDITIONS): dry or wet. 'damp', the third state of models before
+// 2026-12-12, is not one of them.
+export const TRACK_CONDITIONS = Object.freeze(['dry', 'wet']);
+
+// True for 'dry' or 'wet', in any case.
+export function isTrackCondition(condition) {
+  return typeof condition === 'string' && TRACK_CONDITIONS.includes(condition.toLowerCase());
+}
+
 // ---- Condition fallback chain (mirrors predict.py:_CONDITION_FALLBACK) ----
 
 const CONDITION_CHAIN = {
   dry: ['dry'],
-  damp: ['damp', 'dry'],
-  wet: ['wet', 'damp', 'dry'],
+  wet: ['wet', 'dry'], // no wet data: the dry entry
 };
 
 export function conditionChain(condition) {
@@ -317,8 +331,14 @@ export class TireModel {
     return [...new Set(observed)].sort();
   }
 
-  get availableConditions() { return this.dto.conditions.values; }
-  get defaultCondition() { return this.dto.conditions.default; }
+  // The artifact's conditions that are track states: an older artifact's
+  // 'damp' is left out, no prediction is asked for it. Its default, or 'dry'
+  // when that is not a track state.
+  get availableConditions() { return this.dto.conditions.values.filter((c) => TRACK_CONDITIONS.includes(c)); }
+  get defaultCondition() {
+    const d = this.dto.conditions.default;
+    return TRACK_CONDITIONS.includes(d) ? d : 'dry';
+  }
   get wRoad() { return this.dto.energy_balance.w_road; }
   get sunFactorDefault() { return this.dto.energy_balance.t_road_proxy.sun_factor_default; }
   get deltaSunMaxC() { return this.dto.energy_balance.t_road_proxy.delta_sun_max_c; }
@@ -420,12 +440,26 @@ export class TireModel {
     return [...new Set(rows.filter((r) => r.car === car).map((r) => r.compound))].sort();
   }
 
-  // Compound-specific K via the condition chain, or null when the artifact
-  // has no fitted bucket (caller falls back to the pooled K).
+  // A compound's fitted ratio to the car's base K (K_compound_multipliers);
+  // 1 where the artifact has none.
+  compoundMultiplier(car, compound) {
+    car = this.resolveCar(car);
+    const hit = (this.dto.K_compound_multipliers ?? []).find(
+      (r) => r.car === car && r.compound === compound);
+    return hit ? hit.multiplier : 1;
+  }
+
+  // Compound-specific K, or null when the artifact has none (caller keeps
+  // the car's K). Order (predict.py:_lookup_compound_k): the compound's own
+  // K of the condition; off the dry, the car's fitted K bucket of the
+  // condition (not a prior) times the compound's multiplier, the decomposed
+  // form K_base × m (source ends in CAR_K_X_MULTIPLIER); then the
+  // compound's K down the rest of the condition chain (the dry).
   lookupCompoundK(car, compound, corner, condition) {
     car = this.resolveCar(car);
     const rows = this.dto.K_by_car_compound_corner_cond ?? [];
-    for (const cond of conditionChain(condition)) {
+    const chain = conditionChain(condition);
+    for (const cond of chain) {
       const hit = rows.find(
         (r) => r.car === car && r.compound === compound
           && r.corner === corner && r.condition === cond);
@@ -437,6 +471,20 @@ export class TireModel {
           sourceBucket: `(${car}, ${compound}, ${corner}, ${cond})`,
           fromPrior: false,
         };
+      }
+      if (cond === chain[0] && cond !== 'dry') {
+        const base = this.dto.K_buckets.find(
+          (r) => r.key.car === car && r.key.corner === corner
+            && r.key.condition === cond && !r.from_prior);
+        if (base) {
+          return {
+            valueKelvinPerG2: base.value_kelvin_per_g2 * this.compoundMultiplier(car, compound),
+            stderrKelvinPerG2: base.stderr_kelvin_per_g2,
+            nSamples: base.n_samples,
+            sourceBucket: `(${car}, ${compound}, ${corner}, ${cond}, ${CAR_K_X_MULTIPLIER})`,
+            fromPrior: false,
+          };
+        }
       }
     }
     return null;
@@ -589,8 +637,8 @@ export function predictCorner(model, {
   compound = null, includeOutlap = true, outlapTimeS = null,
 }) {
   const cond = condition.toLowerCase();
-  if (cond !== 'dry' && cond !== 'damp' && cond !== 'wet') {
-    throw new RangeError(`track_condition must be dry/damp/wet; got '${condition}'`);
+  if (!isTrackCondition(cond)) {
+    throw new RangeError(`track_condition must be dry or wet; got '${condition}'`);
   }
 
   // The constants are the car the model was fitted as; the entries (heat,
