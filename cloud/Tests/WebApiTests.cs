@@ -311,6 +311,7 @@ public sealed class WebApiTests(TestCluster cluster)
     [Fact]
     public async Task TheRoutesExistOnlyWithBothTheEnvironmentAndTheDatabase()
     {
+        await World.DeployAsync(cluster, Cancel);
         await using var database = cluster.Service(TestCluster.Logins.Server);
 
         async Task<(string?[] Routes, HttpStatusCode Create)> Told(Deployment? deployment, MainDatabase? given)
@@ -757,6 +758,7 @@ public sealed class WebApiTests(TestCluster cluster)
     [Fact]
     public async Task ASignInServiceThatTimesOutIsUnavailableAndSetsNothing()
     {
+        await World.DeployAsync(cluster, Cancel);
         using var client = new SignInClient(new NeverAnswers(), Deployment.Staging, TimeSpan.FromMilliseconds(200));
         await using var web = new WebSite(cluster, client);
         var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
