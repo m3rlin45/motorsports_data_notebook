@@ -285,6 +285,52 @@ public sealed class MailTests
 #endif
     }
 
+    /// <summary>
+    /// A name that a mail program could make an address or a link of is refused, by make-team's
+    /// rule and the members page's alike: an @, "://", and a full stop (or one browsers take for
+    /// it) between a letter or a digit and two letters, read with format characters left out and
+    /// letters by code point (a zero width space or a soft hyphen after the stop, mathematical
+    /// letters after it). Names people have pass, Japanese ones, initials and a joiner among them;
+    /// so does a bare IP address, a stated cost.
+    /// </summary>
+    [Theory]
+    [InlineData("see www.example.com/x", false)]
+    [InlineData("example.com", false)]
+    [InlineData("Dee example.co", false)]
+    [InlineData("2.uk", false)]
+    [InlineData("例え\u3002テスト", false)]
+    [InlineData("ｗｗｗ\uFF0Eｅｘａｍｐｌｅ", false)]
+    [InlineData("a\uFF61bc", false)]
+    [InlineData("example.\u200Bcom", false)]
+    [InlineData("example.\u00ADcom", false)]
+    [InlineData("example\u2060.com", false)]
+    [InlineData("example.\uD835\uDC1C\uD835\uDC28\uD835\uDC26", false)]
+    [InlineData("Ana\u200CLee", true)]
+    [InlineData("क्\u200Dष", true)]
+    [InlineData("dee@example", false)]
+    [InlineData("Ada @ Racing", false)]
+    [InlineData("https://x", false)]
+    [InlineData("x://y", false)]
+    [InlineData("J.R. Smith", true)]
+    [InlineData("J. R. Smith", true)]
+    [InlineData("J.R.", true)]
+    [InlineData("Team 2.0", true)]
+    [InlineData("Racing: Blue", true)]
+    [InlineData("Team A/B", true)]
+    [InlineData("St. John", true)]
+    [InlineData("山田 太郎", true)]
+    [InlineData("やまだ・たろう", true)]
+    [InlineData("Inferno レーシング", true)]
+    [InlineData("10.0.0.1", true)]
+    [InlineData(".com", true)]
+    public void ANameThatCouldBeReadAsAnAddressOrALinkIsRefused(string name, bool passes)
+    {
+        Assert.Equal(passes, MailText.LinkRefusal(name) is null);
+        Assert.Equal(passes, MakeTeamCommand.NameRefusal(name) is null);
+        // What only the old rule refuses stays in MailText.Refusal, the composers' last guard.
+        Assert.Null(MailText.Refusal(name));
+    }
+
     /// <summary>Our own header values are held too: a sender or a subject that is not one line of printable ASCII is refused.</summary>
     [Theory]
     [InlineData("Inferno \"Racing\"", "Subject")]

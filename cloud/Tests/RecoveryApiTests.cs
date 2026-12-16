@@ -269,14 +269,14 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
                 World.OwnerAddress("alpha"),
                 new RecordingMail(),
                 true,
-                "Error: A recovery was asked when this environment has mailed 40 recoveries in the UTC day, the most it mails"
+                $"Error: A recovery was asked when this environment has mailed {SignIn.MailDay.Staging.RecoveriesAtMost} recoveries in the UTC day, the most it mails"
             ),
             (
                 "the environment at its count for an address's later links",
                 World.OwnerAddress("alpha"),
                 new RecordingMail(),
                 true,
-                "Error: A recovery was asked for an account mailed one within 24 hours when this environment has mailed 20 recoveries in the UTC day"
+                $"Error: A recovery was asked for an account mailed one within 24 hours when this environment has mailed {SignIn.MailDay.Staging.Recoveries} recoveries in the UTC day"
             ),
             (
                 "a send that fails",
@@ -321,10 +321,10 @@ public sealed partial class RecoveryApiTests(TestCluster cluster)
                     await Plant(bravo.User, SignIn.Recovery.PerAddress);
                     break;
                 case "the environment at its most, for an address's first link":
-                    await Plant(bravo.User, SignIn.Recovery.PerDayAtMost);
+                    await Plant(bravo.User, SignIn.MailDay.Staging.RecoveriesAtMost);
                     break;
                 case "the environment at its count for an address's later links":
-                    await Plant(bravo.User, SignIn.Recovery.PerDay - 1);
+                    await Plant(bravo.User, SignIn.MailDay.Staging.Recoveries - 1);
                     await Plant(alpha.User, 1);
                     break;
             }

@@ -25,6 +25,26 @@ internal static class SignInAcrossTeamsSql
     );
 
     /// <summary>
+    /// How many invitations of every team were made from a time on, make-team's among them: the
+    /// environment's day of invitations (#433, ruling 98). It crosses teams because the day is the
+    /// mail plan's, which every team's invitations share: it counts rows and reads nothing of them.
+    /// </summary>
+    internal static readonly Statement<Since, Counted> Invitations = Statement<Since, Counted>.Of(
+        "select count(*) as count from team.invitation where created_at >= @From"
+    );
+
+    /// <summary>
+    /// How many invitations of every team to an address were made from a time on, whatever came of
+    /// each since but an acceptance, which clears the address: the address's count (#433, ruling
+    /// 98). It crosses teams because the count is the address's, whichever team invites it, so that
+    /// no number of teams mails one address more: it counts rows and reads nothing of them, and the
+    /// answer to a count that is reached says nothing of which team made them.
+    /// </summary>
+    internal static readonly Statement<AddressSince, Counted> InvitationsToAddress = Statement<AddressSince, Counted>.Of(
+        "select count(*) as count from team.invitation where email = @Email and created_at >= @From"
+    );
+
+    /// <summary>
     /// The teams an account has a live membership of (not ended, its person not removed, the team
     /// active), with their names and the account's role, by name. It crosses teams because a
     /// sign-in names no team until the user picks one of these (#434 B2): it reads the account's
@@ -65,6 +85,9 @@ internal static class SignInAcrossTeamsSql
         """
     );
 }
+
+/// <summary>An address's rows from a time on.</summary>
+internal sealed record AddressSince(string Email, DateTimeOffset From);
 
 /// <summary>A team an account is a member of, with its name and the account's role there.</summary>
 public sealed record TeamOfAccount(Guid Id, string Name, string Role);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using InfernoCloud.Service;
 
 namespace InfernoCloud.SignIn;
@@ -225,6 +226,49 @@ public static class MailText
             if (c is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069'))
             {
                 return "holds a character that turns the direction of the text";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why <paramref name="name"/> could be read by a mail program as an address or a link, or
+    /// null when it could not; never the value. Refused: an @; "://"; and a full stop (the ASCII
+    /// one, or one that browsers take for it: U+3002, U+FF0E and U+FF61) that follows a letter or a
+    /// digit and is followed by two or more letters, as a host name has. A mail program makes a
+    /// link of a host name or a scheme, and so a name would carry a stranger's link in our mail.
+    /// The name is read with every format character (Unicode category Cf: a soft hyphen, a zero
+    /// width space or joiner, U+2060, U+FEFF) left out, as a browser reads a host name, and its
+    /// letters and digits by code point, so that mathematical letters count as letters. A name that
+    /// holds such a character and looks like no link passes: some scripts need the joiners.
+    /// "J.R. Smith", "Team 2.0", "Racing: Blue" and "Team A/B" pass; so does a bare IP address,
+    /// which some mail programs make a link of.
+    /// </summary>
+    public static string? LinkRefusal(string name)
+    {
+        var runes = name.EnumerateRunes().Where(each => Rune.GetUnicodeCategory(each) != UnicodeCategory.Format).ToArray();
+        var plain = string.Concat(runes.Select(each => each.ToString()));
+        if (plain.Contains('@', StringComparison.Ordinal))
+        {
+            return "holds an @, as an address has";
+        }
+
+        if (plain.Contains("://", StringComparison.Ordinal))
+        {
+            return "holds ://, as a link has";
+        }
+
+        for (var i = 1; i + 2 < runes.Length; i++)
+        {
+            if (
+                runes[i].Value is 0x2E or 0x3002 or 0xFF0E or 0xFF61
+                && Rune.IsLetterOrDigit(runes[i - 1])
+                && Rune.IsLetter(runes[i + 1])
+                && Rune.IsLetter(runes[i + 2])
+            )
+            {
+                return "holds a full stop between a letter or a digit and two letters, as a web address has";
             }
         }
 

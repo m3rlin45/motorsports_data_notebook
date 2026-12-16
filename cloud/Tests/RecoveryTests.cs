@@ -132,7 +132,7 @@ public sealed class RecoveryTests(TestCluster cluster)
         await World.MakeTeamAsync(cluster, "delta", Cancel);
 
         // The lower count made today by asks again, charlie's one of them.
-        await World.PlantRecoveriesAsync(cluster, bravo.User, SignIn.Recovery.PerDay - 1, Cancel);
+        await World.PlantRecoveriesAsync(cluster, bravo.User, SignIn.MailDay.Production.Recoveries - 1, Cancel);
         await World.PlantRecoveriesAsync(cluster, charlie.User, 1, Cancel);
 
         // An address with none in its window still has its link; one with a link has no other.
@@ -142,8 +142,8 @@ public sealed class RecoveryTests(TestCluster cluster)
         Assert.Equal(state, await State());
 
         // At the higher count, an address's first is refused too.
-        await World.PlantRecoveriesAsync(cluster, bravo.User, SignIn.Recovery.PerDayAtMost - SignIn.Recovery.PerDay - 1, Cancel);
-        Assert.Equal(SignIn.Recovery.PerDayAtMost, await Look<long>("select count(*) from account.recovery"));
+        await World.PlantRecoveriesAsync(cluster, bravo.User, SignIn.MailDay.Production.RecoveriesAtMost - SignIn.MailDay.Production.Recoveries - 1, Cancel);
+        Assert.Equal(SignIn.MailDay.Production.RecoveriesAtMost, await Look<long>("select count(*) from account.recovery"));
         state = await State();
         Assert.Equal(new RecoveryAsking.EnvironmentAtItsCap(First: true), (await World.AskRecoveryAsync(cluster, World.OwnerAddress("delta"), Cancel)).Asking);
         Assert.Equal(state, await State());

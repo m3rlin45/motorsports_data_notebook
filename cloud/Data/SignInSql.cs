@@ -882,6 +882,119 @@ internal static class SignInSql
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'role changed', @Detail)"
     );
 
+    // --- Inviting a member by mail (#434 B1, B4, B9; #433, rulings 93, 98, 101, 102; slice 6) ---
+
+    /// <summary>
+    /// How many invitations the team made from a time on, whatever came of each since (accepted,
+    /// revoked or expired): the team's day of invitations (#433, ruling 98).
+    /// </summary>
+    internal static readonly Statement<TeamSince, Counted> InvitationsOfTeam = Statement<TeamSince, Counted>.Of(
+        "select count(*) as count from team.invitation where team_id = @team and created_at >= @From"
+    );
+
+    /// <summary>
+    /// The team's pending invitations to an address (not accepted, not revoked, unexpired), with
+    /// their roles, who made them and the person each names: what a new invitation to the address
+    /// replaces, where the member who invites may revoke each (<see cref="SignInDatabase.MayRevoke"/>).
+    /// </summary>
+    internal static readonly Statement<AddressInTeam, PendingToAddressRow> PendingInvitationsToAddress = Statement<
+        AddressInTeam,
+        PendingToAddressRow
+    >.Of(
+        """
+        select id, role, invited_by, person_id from team.invitation
+        where team_id = @team and email = @Email and accepted_at is null and revoked_at is null and expires_at > now()
+        order by id
+        """
+    );
+
+    /// <summary>
+    /// Whether the account that has the address has a membership of the team, live or not: such an
+    /// address is not invited (an ended membership's row would refuse the acceptance's, by the key
+    /// on a team and an account, until it is swept).
+    /// </summary>
+    internal static readonly Statement<AddressInTeam, Taken> MembershipOfAddress = Statement<AddressInTeam, Taken>.Of(
+        """
+        select exists (
+            select from team.membership m
+            join account.user_account u on u.id = m.user_id
+            where m.team_id = @team and u.email = @Email
+        ) as is_taken
+        """
+    );
+
+    /// <summary>
+    /// A person of the team who may be invited, by id, with their name: not removed, with no
+    /// membership (an ended one's row would refuse the acceptance's, by the key on a team and a
+    /// person) and no pending invitation that names them.
+    /// </summary>
+    internal static readonly Statement<PersonOf, PersonNameRow> InvitablePerson = Statement<PersonOf, PersonNameRow>.Of(
+        """
+        select p.name from team.person p
+        where p.team_id = @team and p.id = @Person and p.removed_at is null
+            and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
+            and not exists (
+                select from team.invitation i
+                where i.team_id = @team and i.person_id = p.id and i.accepted_at is null and i.revoked_at is null
+                    and i.expires_at > now()
+            )
+        """
+    );
+
+    /// <summary>
+    /// The team's people who may be invited (<see cref="InvitablePerson"/>), by name: what the
+    /// members page offers its owner and admins to invite again.
+    /// </summary>
+    internal static readonly Statement<TeamAt, InvitablePersonRow> InvitablePeople = Statement<TeamAt, InvitablePersonRow>.Of(
+        """
+        select p.id, p.name from team.person p
+        where p.team_id = @team and p.removed_at is null
+            and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
+            and not exists (
+                select from team.invitation i
+                where i.team_id = @team and i.person_id = p.id and i.accepted_at is null and i.revoked_at is null
+                    and i.expires_at > now()
+            )
+        order by p.name, p.id
+        """
+    );
+
+    /// <summary>
+    /// A member's invitation, naming the person and the member who invited (their person, read
+    /// under the step's locks and never from a request), of any role but the owner's, which the
+    /// statement does not write: a new owner comes by the hand-over alone.
+    /// </summary>
+    internal static readonly Statement<MemberInvitation, None> InviteMember = Statement<MemberInvitation, None>.Of(
+        """
+        insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+        select @team, @Id, @Email, @Role, @Person, @InvitedBy, @TokenHash, @ExpiresAt
+        where @Role <> 'owner'
+        """
+    );
+
+    /// <summary>
+    /// The team's audit row for an invitation made, naming the member who made it by their person
+    /// in the team and the invitation by its id; an invitation has no trigger, so the step writes
+    /// it, in the transaction that makes it. Its detail is the role and the person it names, and
+    /// never its address.
+    /// </summary>
+    internal static readonly Statement<InvitationAudit, None> AuditInvitation = Statement<InvitationAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+        values (@team, @Id, @Person, '{Actor.PersonKind}', 'invitation made', @Invitation, 'invitation', @Detail)
+        """
+    );
+
+    /// <summary>The team's name and a person's of the team: what a member's invitation is mailed with.</summary>
+    internal static readonly Statement<PersonOf, NamesRow> NamesOf = Statement<PersonOf, NamesRow>.Of(
+        """
+        select o.name as team_name, p.name as person_name
+        from team.person p
+        join operator.team o on o.id = @team
+        where p.team_id = @team and p.id = @Person
+        """
+    );
+
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
 
     /// <summary>Whether an account has the id.</summary>
@@ -1180,3 +1293,39 @@ internal sealed record InvitationsMadeBy(Guid Team, Guid Person, string[] Kept);
 
 /// <summary>A member's role changed: the membership, its account as read under the step's locks, the new role, and the role of who acts.</summary>
 internal sealed record RoleChange(Guid Team, Guid Id, Guid User, string Role, string ActorRole);
+
+/// <summary>A team's rows from a time on.</summary>
+internal sealed record TeamSince(Guid Team, DateTimeOffset From);
+
+/// <summary>An address, in one team.</summary>
+internal sealed record AddressInTeam(Guid Team, string Email);
+
+/// <summary>A pending invitation to an address: its id, its role, who made it (null where none did, as for an owner's) and the person it names (null where that person is gone).</summary>
+internal sealed record PendingToAddressRow(Guid Id, string Role, Guid? InvitedBy, Guid? PersonId);
+
+/// <summary>A person of a team, by id.</summary>
+internal sealed record PersonOf(Guid Team, Guid Person);
+
+/// <summary>A person's name.</summary>
+internal sealed record PersonNameRow(string Name);
+
+/// <summary>A person of the team who may be invited: their id and name.</summary>
+internal sealed record InvitablePersonRow(Guid Id, string Name);
+
+/// <summary>A member's invitation: the address, the role, the person it names, the person who invited, the token's hash and the end.</summary>
+internal sealed record MemberInvitation(
+    Guid Team,
+    Guid Id,
+    string Email,
+    string Role,
+    Guid Person,
+    Guid InvitedBy,
+    byte[] TokenHash,
+    DateTimeOffset ExpiresAt
+);
+
+/// <summary>A team's audit row for an invitation made: who made it (their person), the invitation, and its detail.</summary>
+internal sealed record InvitationAudit(Guid Team, Guid Id, Guid Person, Guid Invitation, string Detail);
+
+/// <summary>A team's name and a person's of it.</summary>
+internal sealed record NamesRow(string TeamName, string PersonName);

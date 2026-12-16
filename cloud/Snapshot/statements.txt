@@ -3,6 +3,27 @@
 # database describes; its text, each line after "| ". Written by `just cloud-snapshot` and held by
 # SnapshotTests; never edited by hand.
 
+SignInAcrossTeamsSql.Invitations
+  file Data/SignInAcrossTeamsSql.cs
+  arguments Since
+    @From timestamptz
+    @team uuid
+  row Counted
+    count bigint
+  text
+    | select count(*) as count from team.invitation where created_at >= @From
+
+SignInAcrossTeamsSql.InvitationsToAddress
+  file Data/SignInAcrossTeamsSql.cs
+  arguments AddressSince
+    @Email text
+    @From timestamptz
+    @team uuid
+  row Counted
+    count bigint
+  text
+    | select count(*) as count from team.invitation where email = @Email and created_at >= @From
+
 SignInAcrossTeamsSql.LiveMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
   arguments AccountId
@@ -190,6 +211,19 @@ SignInSql.AuditAddressChange
   text
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @User, 'user', 'address changed', @Membership, 'membership', @Detail)
+
+SignInSql.AuditInvitation
+  file Data/SignInSql.cs
+  arguments InvitationAudit
+    @Detail text
+    @Id uuid
+    @Invitation uuid
+    @Person uuid
+    @Team uuid
+  row None
+  text
+    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+    | values (@team, @Id, @Person, 'person', 'invitation made', @Invitation, 'invitation', @Detail)
 
 SignInSql.AuditOperator
   file Data/SignInSql.cs
@@ -463,6 +497,41 @@ SignInSql.HoldTeam
   text
     | select id from team.membership where team_id = @team and role = 'owner' for no key update
 
+SignInSql.InvitablePeople
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row InvitablePersonRow
+    id uuid
+    name text
+  text
+    | select p.id, p.name from team.person p
+    | where p.team_id = @team and p.removed_at is null
+    |     and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
+    |     and not exists (
+    |         select from team.invitation i
+    |         where i.team_id = @team and i.person_id = p.id and i.accepted_at is null and i.revoked_at is null
+    |             and i.expires_at > now()
+    |     )
+    | order by p.name, p.id
+
+SignInSql.InvitablePerson
+  file Data/SignInSql.cs
+  arguments PersonOf
+    @Person uuid
+    @Team uuid
+  row PersonNameRow
+    name text
+  text
+    | select p.name from team.person p
+    | where p.team_id = @team and p.id = @Person and p.removed_at is null
+    |     and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
+    |     and not exists (
+    |         select from team.invitation i
+    |         where i.team_id = @team and i.person_id = p.id and i.accepted_at is null and i.revoked_at is null
+    |             and i.expires_at > now()
+    |     )
+
 SignInSql.InvitationToAccept
   file Data/SignInSql.cs
   arguments InvitationAt
@@ -496,6 +565,33 @@ SignInSql.InvitationToRevoke
     | select role, invited_by from team.invitation
     | where team_id = @team and id = @Invitation and accepted_at is null and revoked_at is null
     |     and expires_at > now() and email is not null
+
+SignInSql.InvitationsOfTeam
+  file Data/SignInSql.cs
+  arguments TeamSince
+    @From timestamptz
+    @Team uuid
+  row Counted
+    count bigint
+  text
+    | select count(*) as count from team.invitation where team_id = @team and created_at >= @From
+
+SignInSql.InviteMember
+  file Data/SignInSql.cs
+  arguments MemberInvitation
+    @Email text
+    @ExpiresAt timestamptz
+    @Id uuid
+    @InvitedBy uuid
+    @Person uuid
+    @Role text
+    @Team uuid
+    @TokenHash bytea
+  row None
+  text
+    | insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+    | select @team, @Id, @Email, @Role, @Person, @InvitedBy, @TokenHash, @ExpiresAt
+    | where @Role <> 'owner'
 
 SignInSql.InviteOwner
   file Data/SignInSql.cs
@@ -726,6 +822,20 @@ SignInSql.MembershipOfAccountOrPerson
   text
     | select exists (select from team.membership where team_id = @team and (user_id = @User or person_id = @Person)) as is_taken
 
+SignInSql.MembershipOfAddress
+  file Data/SignInSql.cs
+  arguments AddressInTeam
+    @Email text
+    @Team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (
+    |     select from team.membership m
+    |     join account.user_account u on u.id = m.user_id
+    |     where m.team_id = @team and u.email = @Email
+    | ) as is_taken
+
 SignInSql.MovePasskeyCount
   file Data/SignInSql.cs
   arguments PasskeyUse
@@ -740,6 +850,20 @@ SignInSql.MovePasskeyCount
     | where user_id = @User and credential_id = @CredentialId
     |     and (sign_count < @SignCount or (sign_count = 0 and @SignCount = 0))
     | returning id
+
+SignInSql.NamesOf
+  file Data/SignInSql.cs
+  arguments PersonOf
+    @Person uuid
+    @Team uuid
+  row NamesRow
+    team_name text
+    person_name text
+  text
+    | select o.name as team_name, p.name as person_name
+    | from team.person p
+    | join operator.team o on o.id = @team
+    | where p.team_id = @team and p.id = @Person
 
 SignInSql.PassOf
   file Data/SignInSql.cs
@@ -814,6 +938,21 @@ SignInSql.PendingInvitationsBy
     | where i.team_id = @team and i.invited_by = @Person and i.accepted_at is null and i.revoked_at is null
     |     and i.expires_at > now() and i.email is not null
     | order by i.created_at, i.id
+
+SignInSql.PendingInvitationsToAddress
+  file Data/SignInSql.cs
+  arguments AddressInTeam
+    @Email text
+    @Team uuid
+  row PendingToAddressRow
+    id uuid
+    role text
+    invited_by uuid
+    person_id uuid
+  text
+    | select id, role, invited_by, person_id from team.invitation
+    | where team_id = @team and email = @Email and accepted_at is null and revoked_at is null and expires_at > now()
+    | order by id
 
 SignInSql.RecordAddressChange
   file Data/SignInSql.cs

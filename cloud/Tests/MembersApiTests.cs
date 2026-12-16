@@ -172,6 +172,10 @@ public sealed class MembersApiTests(TestCluster cluster)
         ];
         await InvitationAsync(alpha.Team, "driver", null, engineerPerson, "accepted");
         var bravos = await InvitationAsync(bravo.Team, "viewer", null, bravo.Person);
+
+        // A person of each team with no membership and no invitation: who may be invited again.
+        await PersonAsync(alpha.Team, "Fay Former");
+        await PersonAsync(bravo.Team, "Bo Bravo");
         return new Crew(
             alpha,
             bravo,
@@ -203,8 +207,9 @@ public sealed class MembersApiTests(TestCluster cluster)
     /// person is removed or whose membership ended; one whose account is gone, with no address. And
     /// every pending invitation, oldest first,
     /// with its person and who invited, where there is one; none revoked, expired or accepted,
-    /// and none of the other team's. Nothing of a birth date, a country or a guardian's consent.
-    /// An admin is shown the same.
+    /// and none of the other team's. And the people who may be invited again: none removed, none
+    /// with a membership, ended or not, none invited, none of the other team's. Nothing of a birth
+    /// date, a country or a guardian's consent. An admin is shown the same.
     /// </summary>
     [Fact]
     public async Task TheOwnerAndAnAdminAreShownEveryLiveMemberAndEveryPendingInvitation()
@@ -218,7 +223,7 @@ public sealed class MembersApiTests(TestCluster cluster)
 
         Assert.Equal((HttpStatusCode.OK, true, "application/json"), (read.Status, read.NoStore, read.MediaType));
         var page = read.Json;
-        Assert.Equal(["role", "members", "invitations"], page.EnumerateObject().Select(member => member.Name));
+        Assert.Equal(["role", "members", "invitations", "people"], page.EnumerateObject().Select(member => member.Name));
         Assert.Equal("owner", page.GetProperty("role").GetString());
         var members = page.GetProperty("members").EnumerateArray().ToList();
         Assert.All(
@@ -293,7 +298,11 @@ public sealed class MembersApiTests(TestCluster cluster)
         );
         Assert.All(invitations, invitation => Assert.True(At(invitation.GetProperty("expiresAt")) > DateTimeOffset.UtcNow.AddDays(6)));
 
-        foreach (var hidden in crew.NotPending.Append(crew.Bravos).Concat(["Rob Removed", "Ed Ended", "2001-02-03", "\"JP\"", "2026-11-30", "birth", "country", "guardian", "consent"]))
+        var people = page.GetProperty("people").EnumerateArray().ToList();
+        Assert.All(people, person => Assert.Equal(["person", "name"], person.EnumerateObject().Select(each => each.Name)));
+        Assert.Equal(["Fay Former"], people.Select(person => person.GetProperty("name").GetString()));
+
+        foreach (var hidden in crew.NotPending.Append(crew.Bravos).Concat(["Bo Bravo", "Rob Removed", "Ed Ended", "2001-02-03", "\"JP\"", "2026-11-30", "birth", "country", "guardian", "consent"]))
         {
             Assert.DoesNotContain(hidden, read.Body, StringComparison.OrdinalIgnoreCase);
         }
@@ -303,6 +312,7 @@ public sealed class MembersApiTests(TestCluster cluster)
         Assert.Equal("admin", byTheAdmin.Json.GetProperty("role").GetString());
         Assert.Equal(page.GetProperty("members").GetRawText(), byTheAdmin.Json.GetProperty("members").GetRawText());
         Assert.Equal(page.GetProperty("invitations").GetRawText(), byTheAdmin.Json.GetProperty("invitations").GetRawText());
+        Assert.Equal(page.GetProperty("people").GetRawText(), byTheAdmin.Json.GetProperty("people").GetRawText());
     }
 
     /// <summary>
@@ -325,7 +335,7 @@ public sealed class MembersApiTests(TestCluster cluster)
             (crew.ByTheEngineer, "viewer", (string?)null, "Eve Engineer"),
             (only.GetProperty("address").GetString(), only.GetProperty("role").GetString(), Text(only.GetProperty("person")), only.GetProperty("invitedBy").GetString())
         );
-        foreach (var hidden in crew.NotPending.Concat([crew.ByTheAdmin, crew.ByNobody, crew.Bravos, World.OwnerAddress("alpha"), "member@", "Ada Admin", "Dan Driver"]))
+        foreach (var hidden in crew.NotPending.Concat([crew.ByTheAdmin, crew.ByNobody, crew.Bravos, World.OwnerAddress("alpha"), "member@", "Ada Admin", "Dan Driver", "Fay Former"]))
         {
             Assert.DoesNotContain(hidden, read.Body, StringComparison.Ordinal);
         }

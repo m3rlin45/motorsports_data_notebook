@@ -348,7 +348,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
                 "the environment at its count",
                 NewAddress,
                 new RecordingMail(),
-                $"Error: A change of address was asked for when this environment's accounts have asked for {SignIn.AddressChange.PerDay} in the UTC day"
+                $"Error: A change of address was asked for when this environment's accounts have asked for {SignIn.MailDay.Staging.AddressChanges} in the UTC day"
             ),
             (
                 "a send that fails",
@@ -389,7 +389,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
                     await World.PlantAddressChangesAsync(cluster, alpha.User, SignIn.AddressChange.PerAccount, Cancel);
                     break;
                 case "the environment at its count":
-                    await World.PlantAddressChangesAsync(cluster, bravo.User, SignIn.AddressChange.PerDay, Cancel);
+                    await World.PlantAddressChangesAsync(cluster, bravo.User, SignIn.MailDay.Staging.AddressChanges, Cancel);
                     break;
             }
 

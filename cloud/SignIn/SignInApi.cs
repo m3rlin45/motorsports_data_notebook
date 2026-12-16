@@ -85,6 +85,9 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string ChangeRoleRoute = "/members/role";
 
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string InviteMemberRoute = "/members/invite";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -135,6 +138,9 @@ public static class SignInApi
 
     /// <inheritdoc cref="OpenPath"/>
     public const string ChangeRolePath = ApiRoutes.PagesPrefix + ChangeRoleRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string InviteMemberPath = ApiRoutes.PagesPrefix + InviteMemberRoute;
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -810,6 +816,165 @@ public static class SignInApi
             }
         );
 
+        // A member invited by mail from the members page (#434 B1, B4, B9; #433, rulings 93, 98, 101
+        // and 102; slice 6), given the team's pass: by the owner, an admin or an engineer, as their
+        // role, read again under the step's locks, lets them. The invitation is mailed before it
+        // commits: a send that fails, or does not end within its budget, leaves nothing. Neither
+        // the address nor the link nor its token goes in the log or the answer.
+        api.MapPost(
+            InviteMemberRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.InviteMemberRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "member invite", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "member invite", "the pass is not 32 bytes in base64url");
+                }
+
+                if (!SignInDatabase.RolesToGive.Contains(request.Role))
+                {
+                    return RefusedFor(logger, "member invite", "the role is not one a member is invited to be");
+                }
+
+                if ((request.Name is null) == (request.Person is null))
+                {
+                    return RefusedFor(logger, "member invite", "the request names neither a new person nor one of the team's, or both");
+                }
+
+                if (request.Name is { } named && MakeTeamCommand.NameRefusal(named) is { } nameRefused)
+                {
+                    return RefusedFor(logger, "member invite", $"the new person's name {nameRefused}");
+                }
+
+                if (request.Name is { Length: > Invitations.NameLength })
+                {
+                    return RefusedFor(logger, "member invite", $"the new person's name is longer than {Invitations.NameLength} characters");
+                }
+
+                if (MailAddresses.AsKept(request.Address) is not { } address)
+                {
+                    return RefusedFor(logger, "member invite", "the address is not a plain one");
+                }
+
+                var token = InvitationLink.NewToken();
+                var now = clock.GetUtcNow();
+                // Set where the mail's own budget gave its send up.
+                var sendCut = false;
+                try
+                {
+                    var inviting = await signIn.InviteMemberAsync(
+                        new MemberToInvite(
+                            pass,
+                            request.Role,
+                            address,
+                            request.Name,
+                            request.Person,
+                            InvitationLink.HashOf(token),
+                            now + MakeTeamCommand.InvitationLifetime,
+                            Asks.DayOf(now),
+                            now - Invitations.Window,
+                            MailDay.Of(deployment).Invitations,
+                            Invitations.PerTeam,
+                            Invitations.PerAddress
+                        ),
+                        async made =>
+                        {
+                            // Before the commit: a message that cannot be sent, or not within its
+                            // budget, leaves nothing. From here the asker's going away cuts nothing:
+                            // the budget alone bounds the send, so that a message sent has its
+                            // invitation made.
+                            var message = MemberInvitationMail.Compose(
+                                deployment,
+                                address,
+                                made.TeamName,
+                                made.PersonName,
+                                made.InviterName,
+                                made.Role,
+                                new InvitationLink(made.Team, token)
+                            );
+                            if (MemberInvitationMail.LeftOut(made.TeamName, made.PersonName, made.InviterName) is { Count: > 0 } leftOut)
+                            {
+                                logger.LogWarning(
+                                    "Invitation {Invitation} of team {Team} is mailed without {LeftOut}, stored before such a name was refused: it could be read as an address or a link.",
+                                    made.Invitation,
+                                    made.Team,
+                                    string.Join(" and ", leftOut)
+                                );
+                            }
+
+                            var sent = clock.GetTimestamp();
+                            using var budget = new CancellationTokenSource(Invitations.SendBudget, clock);
+                            string? id;
+                            try
+                            {
+                                id = await mail.SendAsync(message, budget.Token);
+                            }
+                            catch (OperationCanceledException) when (budget.IsCancellationRequested)
+                            {
+                                sendCut = true;
+                                throw;
+                            }
+
+                            logger.LogInformation(
+                                "Invitation {Invitation} of team {Team} was mailed in {Milliseconds} ms (the mail service's id of the message: {Id}).",
+                                made.Invitation,
+                                made.Team,
+                                (long)clock.GetElapsedTime(sent).TotalMilliseconds,
+                                id ?? "none"
+                            );
+                        },
+                        cancel
+                    );
+                    switch (inviting)
+                    {
+                        case SignInStep<Inviting>.Done { Made: Inviting.Made made }:
+                            logger.LogInformation(
+                                "Invitation {Invitation} of team {Team} was made, as {Role}, for {Whom} person {Person}; {Revoked} earlier invitations to its address were revoked.",
+                                made.Invitation,
+                                made.Team,
+                                made.Role,
+                                made.NewPerson ? "a new" : "the team's",
+                                made.Person,
+                                made.Revoked
+                            );
+                            return Results.Json(new InvitedAnswer(true), SignInJson.Strict.InvitedAnswer);
+                        case SignInStep<Inviting>.Done { Made: Inviting.NotNow notNow }:
+                            logger.LogWarning("An invitation was not made now: {Why}.", notNow.Why);
+                            return Results.Json(Refusal.NotNow, ApiJson.Strict.Refusal, statusCode: 429);
+                        case SignInStep<Inviting>.Refused refused:
+                            return RefusedFor(logger, "member invite", refused.Why);
+                        default:
+                            throw new InvalidOperationException($"An invitation ended as {inviting}, which the route does not answer.");
+                    }
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+                catch (MailFailed failed)
+                {
+                    logger.LogError(
+                        "An invitation's mail could not be said to be sent, so the invitation was rolled back{Arrive}: {Failure}",
+                        failed.MayHaveBeenSent ? ", and if the message arrives its link opens nothing" : "",
+                        failed.Message
+                    );
+                    return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
+                }
+                catch (OperationCanceledException) when (sendCut)
+                {
+                    logger.LogError(
+                        "An invitation's mail was given up at {Milliseconds} ms, the most its send may take, so the invitation was rolled back, and the message given up may still arrive, its link opening nothing.",
+                        (long)Invitations.SendBudget.TotalMilliseconds
+                    );
+                    return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
+                }
+            }
+        );
+
         // The web app's server redeems the code with the PKCE verifier: a sign-in, and its token once.
         server.MapPost(
             ApiRoutes.TokenRoute,
@@ -1163,8 +1328,8 @@ public static class SignInApi
                     read - Recovery.Window,
                     Recovery.PerAddress,
                     Asks.DayOf(read),
-                    Recovery.PerDay,
-                    Recovery.PerDayAtMost
+                    MailDay.Of(deployment).Recoveries,
+                    MailDay.Of(deployment).RecoveriesAtMost
                 ),
                 budget
             );
@@ -1183,7 +1348,7 @@ public static class SignInApi
                 case RecoveryAsking.EnvironmentAtItsCap { First: true }:
                     logger.LogError(
                         "A recovery was asked when this environment has mailed {Count} recoveries in the UTC day, the most it mails: nothing is mailed until the next day.",
-                        Recovery.PerDayAtMost
+                        MailDay.Of(deployment).RecoveriesAtMost
                     );
                     return;
                 case RecoveryAsking.EnvironmentAtItsCap { First: false }:
@@ -1191,7 +1356,7 @@ public static class SignInApi
                         "A recovery was asked for an account mailed one within {Hours} hours when this environment has mailed {Count} recoveries in the UTC day, "
                             + "the most past which it mails an address's first of its {Hours} hours only: nothing is mailed.",
                         Recovery.Window.TotalHours,
-                        Recovery.PerDay,
+                        MailDay.Of(deployment).Recoveries,
                         Recovery.Window.TotalHours
                     );
                     return;
@@ -1317,7 +1482,7 @@ public static class SignInApi
                     read - AddressChange.Window,
                     AddressChange.PerAccount,
                     Asks.DayOf(read),
-                    AddressChange.PerDay
+                    MailDay.Of(deployment).AddressChanges
                 ),
                 budget
             );
@@ -1336,7 +1501,7 @@ public static class SignInApi
                 case AddressAsking.EnvironmentAtItsCap:
                     logger.LogError(
                         "A change of address was asked for when this environment's accounts have asked for {Count} in the UTC day, the most it takes: nothing is written or mailed until the next day.",
-                        AddressChange.PerDay
+                        MailDay.Of(deployment).AddressChanges
                     );
                     return;
                 case AddressAsking.Unavailable unavailable:
@@ -1422,7 +1587,12 @@ public static class SignInApi
         page switch
         {
             MembersPage.Whole whole => Results.Json(
-                new MembersAnswer(whole.Role, [.. whole.Members.Select(MemberAnswer.Of)], [.. whole.Invitations.Select(InvitationAnswer.Of)]),
+                new MembersAnswer(
+                    whole.Role,
+                    [.. whole.Members.Select(MemberAnswer.Of)],
+                    [.. whole.Invitations.Select(InvitationAnswer.Of)],
+                    [.. whole.People.Select(each => new PersonAnswer(each.Person, each.Name))]
+                ),
                 SignInJson.Strict.MembersAnswer
             ),
             MembersPage.OwnInvitations own => Results.Json(
@@ -1544,8 +1714,22 @@ internal sealed record ChangeRoleRequest(string Pass, Guid Membership, string Ro
 /// <summary>A member's role was changed.</summary>
 internal sealed record RoleChangedAnswer(bool Changed);
 
-/// <summary>An owner's or an admin's members page: the reader's role, every live member, and every pending invitation.</summary>
-internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations);
+/// <summary>An owner's or an admin's members page: the reader's role, every live member, every pending invitation, and the people who may be invited again.</summary>
+internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations, PersonAnswer[] People);
+
+/// <summary>A person of the team who may be invited again: not removed, with no membership and no pending invitation.</summary>
+internal sealed record PersonAnswer(Guid Person, string Name);
+
+/// <summary>
+/// A member to invite: the team's pass, the role, the address, and either a new person's name or
+/// one of the team's people who may be invited (the other null). Nothing else: an invitation that
+/// is scoped or carries a guardian's consent is not asked for here (#434, slice 6 brings them with
+/// what an acceptance asks).
+/// </summary>
+internal sealed record InviteMemberRequest(string Pass, string Role, string Address, string? Name, Guid? Person);
+
+/// <summary>The invitation was made and mailed.</summary>
+internal sealed record InvitedAnswer(bool Invited);
 
 /// <summary>An engineer's members page: the reader's role, and the pending invitations they made (#433, ruling 93).</summary>
 internal sealed record OwnInvitationsAnswer(string Role, InvitationAnswer[] Invitations);
@@ -1648,6 +1832,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(MemberRemovedAnswer))]
 [JsonSerializable(typeof(ChangeRoleRequest))]
 [JsonSerializable(typeof(RoleChangedAnswer))]
+[JsonSerializable(typeof(InviteMemberRequest))]
+[JsonSerializable(typeof(InvitedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>

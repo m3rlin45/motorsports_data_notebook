@@ -82,6 +82,8 @@ public sealed record Refusal(string Error)
     /// <summary>The service has as many requests of the kind in hand as it takes at once (503).</summary>
     public static Refusal Busy { get; } = new("busy");
 
+    /// <summary>What was asked cannot be done now, and nothing was written; the answer says nothing of why (429).</summary>
+    public static Refusal NotNow { get; } = new("not-now");
     /// <summary>The web app's session is not there or not good (401).</summary>
     public static Refusal SignedOut { get; } = new("signed-out");
 }

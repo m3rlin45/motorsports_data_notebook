@@ -290,6 +290,13 @@ infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
 - An address that has an account, or that another team has invited, is invited all the same
   (#433, ruling 97): an account accepts with its own passkey ("Accepting with an account" below).
   Two runs at once for one address both invite it, and each invitation is accepted on its own.
+  The owner's invitation counts towards the environment's day of invitations and the address's
+  three in 24 hours as a member's does ("The members page" below): at either, nothing is made.
+  A member's invitation from the members page can likewise be made while a member's change of
+  address to that address is confirmed: neither step locks the other, and no lock or test is
+  kept for it. The invitation is then dead while that member has the address, since their
+  account has a membership of the team, and does no harm: if it is ever accepted later, it makes
+  the person it names, whom the inviter meant.
 - **The command mails the owner's invitation, before its transaction commits** ("Mail" below).
   The link is `<web app>/invited#<team id>.<token>`, built from the compiled table's web origin
   ("Enrolling by invitation" below), and is in the message alone: no
@@ -314,6 +321,7 @@ and nothing of ours can read one.
 | Where the key is | Secret Manager, in the environment's project: the secret `resend-api-key`, whose container OpenTofu declares with no version (a version there would put the value in the state). Of the services' accounts only the sign-in service's may read it, by a grant on that secret alone; the project's Owner (the owner's login, and the pipeline) can read any secret of the project. The owner adds the value by hand (`infra/bootstrap/mail_key.sh`); it is never in the repository, the state, an environment variable, a job's arguments or a log |
 | What a program is told | the secret's name, `MAIL_KEY_SECRET`, with the database's settings: the sign-in service's revisions by the deploy step, its two jobs by OpenTofu, the web server never. The sender reads the latest version at its first send, keeps it in memory, and reads it again when Resend refuses the key it holds, so a new key needs no deploy |
 | Limits | Resend's free plan: 100 messages a day (a UTC day) and 3,000 a month, for staging and production together; over it a send is refused (429) and nothing is queued. Resend keeps each message's body and metadata for 30 days |
+| Each environment's day | `cloud/SignIn/MailDay.cs` (#433, rulings 84 and 98), each kind counted in the UTC day: production 40 recoveries (20 past an address's first link of its 24 hours), 5 changes of address with their 5 notices, 30 invitations; staging 10 (5), 2 with 2, 6. The two at every count send 80 + 20 = 100 a day, the plan's whole day; a month at that rate would pass the 3,000 |
 
 The steps by hand, in order (the first three were done on 2026-12-12):
 
@@ -638,10 +646,10 @@ it is in, which is a stated limit.
   what it stands on again, so that it either finishes before the recovery, which then ends what
   it made, or is refused after it. Every transaction that locks the account's row locks it
   first.
-- **Limits** (`cloud/SignIn/Recovery.cs`): 3 links for an address in any 24 hours, so that the
-  form cannot flood a mailbox; and for the environment in a UTC day 20, past which only an
-  address's first link of its 24 hours is still mailed, up to 40, so that the form cannot spend
-  the mail plan's 100 a day, which staging and production share (both at 40 are 80). At a
+- **Limits** (`cloud/SignIn/Recovery.cs`, the environment's in `MailDay.cs`): 3 links for an
+  address in any 24 hours, so that the form cannot flood a mailbox; and for the environment in a
+  UTC day 20 (5 in staging), past which only an address's first link of its 24 hours is still
+  mailed, up to 40 (10), so that the form cannot spend the mail plan's 100 a day. At a
   limit nothing is written or mailed and the answer is the same; the environment's counts can
   be passed by the few asks that run at once. Stated costs: someone who knows an address can
   spend its three links (each still goes to the mailbox alone, and the account can ask again
@@ -689,9 +697,9 @@ address can be asked for.
   before it must not move the address after it), and a confirmation ends the open recoveries.
   Tested in both orders with real concurrency, as are an ask against a confirmation, two
   accounts confirming one address, and a sign-in during a confirmation (it waits; no deadlock).
-- **Limits** (`cloud/SignIn/AddressChange.cs`): 30 minutes a link; 3 asks an account in 24
-  hours; 5 an environment in a UTC day. With recovery's, both environments at every count send
-  2 × (40 + 5 links + 5 notices) = 100 a day, the plan's whole day.
+- **Limits** (`cloud/SignIn/AddressChange.cs`, the environment's in `MailDay.cs`): 30 minutes a
+  link; 3 asks an account in 24 hours; 5 an environment in a UTC day (2 in staging), each with
+  its notice.
 - **Stated costs**: where the database is unreachable as the pass is checked the ask answers
   503 at once and not at the floor, which says nothing of the address; while a confirmation
   sends its notice, the account's own sign-ins wait for it.
@@ -703,18 +711,20 @@ address can be asked for.
   the web app's link to this page; the account's passkeys, sign-ins and deletion on it (slices
   6 and 8). Not yet run on staging by a person.
 
-**The members page** (#434 B4, B9; #433, rulings 89 and 93; slice 6). `/members` on the sign-in
-host asks for one key touch (the sign-in ceremony, as `/account`), then for a team among the
-account's teams where its role is owner, admin or engineer (straight on where there is one),
-takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes three
-things: a member's role, changed; a member, removed; and a pending invitation, revoked (below).
+**The members page** (#434 B1, B4, B9; #433, rulings 89, 93, 98, 101 and 102; slice 6). `/members`
+on the sign-in host asks for one key touch (the sign-in ceremony, as `/account`), then for a team
+among the account's teams where its role is owner, admin or engineer (straight on where there is
+one), takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes
+four things: someone, invited by mail; a member's role, changed; a member, removed; and a pending
+invitation, revoked (below).
 The web app's `/app` offers "Members" to those three roles: it asks the web server for the
 sign-in host's origin and sends the browser to `/members#team=<the team's id>`. The id is a hint
 of which team to offer first and picks nothing; no token, pass or code is in the address.
 
 | | |
 |---|---|
-| `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member and every pending invitation; an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
+| `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member, every pending invitation and the team's people who may be invited again (not removed, with no membership, live or ended, and no pending invitation); an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
+| `POST /api/members/invite` | given a team's pass, a role, an address, and a new person's name or one of the team's people (the other null): the invitation made and mailed, by the owner or an admin to be an admin, an engineer, a driver or a viewer, by an engineer to be a driver or a viewer (rulings 93 and 102); `200 {"invited":true}`. Not made now, with nothing written or mailed, `429 {"error":"not-now"}`, one answer that says nothing of why or of another team (the reason in the log, without the address): a count reached, the address an account's with a membership of the team, an earlier invitation to it the actor may not revoke, a person who may not be invited. A mail that cannot be sent, or not within 5 seconds, leaves nothing and answers `503`. Refused alike (`400`): any other reader, a role that is not one of the four or that the actor's does not invite, a name that cannot be one, an address that is not plain, a request with both a name and a person or neither, and one that asks for more (an invitation scoped, or with a guardian's consent, or naming who invited) |
 | `POST /api/members/invitation/revoke` | given a team's pass and a pending invitation's id: the members step's locks (below), the invitation read again under them, then one update that finds it pending sets its `revoked_at`, and the team's audit row is written in the same transaction (`invitation revoked`, by the acting member's person, naming the invitation and its role, and not its address). Answers `{"revoked":true}`. Refused alike, nothing written: anyone the read refuses, an invitation of another team, one accepted, revoked, expired or that does not exist, and one the actor may not revoke |
 | `POST /api/members/remove` | given a team's pass and a membership of its team: the membership removed, with every way in its account had to the team (below); `200 {"removed":true}`. Refused alike (`400`, the reason in the log): the owner's membership, the actor's own, an admin's or any by an admin but an engineer's, a driver's or a viewer's (ruling 91), any by an engineer, a driver or a viewer, a membership of another team or of none, a pass that is not a team's and unexpired, and an actor no longer a live member |
 | `POST /api/members/role` | given a team's pass, a membership of the pass's team and a role (admin, engineer, driver or viewer): the membership given that role, by the owner on any member but themself and a support membership, and by an admin on an engineer, a driver or a viewer alone (ruling 91), who may make one of them an admin and cannot take it back. A member made an admin is no longer scoped (ruling 103), and the pending invitations the member made that the new role could not make are revoked (ruling 104). Answers `{"changed":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any other reader, the owner's membership, the role the membership has, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass |
@@ -840,7 +850,87 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   lowered role, that any pending invitations they made for the roles the new one cannot invite are
   revoked, which the page says whether or not there are any, since it does not see them. An admin
   who would make someone an admin is told first that they cannot take it back.
-- Not built: inviting and handing the team over.
+- **Inviting someone by mail** (`SignInDatabase.InviteMemberAsync`; #434 B1, B4, B9), in one
+  transaction: a reader who is no owner, admin or engineer is refused on a plain read first; the
+  step's locks, holding no account but the actor's (the invitee's, if there is one, is not
+  touched); the role must be one the actor's role invites (`RolesInvitedBy`, the one rule a
+  change of role holds too), and one of the team's people is named by the owner or an admin alone
+  (an engineer's page offers none, and a request from one that names a person is refused), by the
+  role read there, so that an admin lowered while the step waits is held to the new one. Then **the counts** (ruling 98; `cloud/SignIn/Invitations.cs`): the
+  team's 10 in the UTC day, exact under the team's lock; the environment's day (`MailDay.cs`, 30
+  and 6), every team's and `make-team`'s together; and the address's 3 in 24 hours, every team's
+  invitations to it. Every invitation made counts whatever came of it but an acceptance, which
+  clears the address: a revoked one keeps its address and still counts, so an address replaced
+  three times is not invited a fourth. The two counts that cross teams read invitations of every
+  team (`SignInAcrossTeamsSql`) and take no lock: steps of several teams at once can pass them
+  together, by as many as run. Then **an earlier pending invitation of the team to the address**
+  is revoked, each with its audit row, where the actor may revoke every one (as "Who may revoke
+  an invitation" says); else the step is not done now. **The address must be no account's that
+  has a membership of the team**, live or ended (a team holds one membership an account),
+  read after those revocations, so that an acceptance of the
+  earlier invitation that commits while the revocation waits for its row is seen. **The person**
+  is one of the team's who may be invited (not removed, no pending invitation that names them,
+  and no membership row at all, live or ended: that is how "no live membership" is read, since a
+  team holds one membership a person and an acceptance makes it), named; or made by name. An
+  address invited again, its mail lost, should not leave the team two people of one name: where
+  the owner or an admin types exactly the name of the person an invitation it replaces names, and
+  that person may be invited, the invitation names them and no person is made. An engineer's
+  invitation always makes a new person: the database cannot say for certain that a person never
+  had a membership (a removal deletes the row, and the audit rows are shipped away), and an
+  engineer may not name a former member. **The invitation** names the person and, as who invited,
+  the actor's person as read under the locks (never the request's), for 7 days, by a statement
+  that never writes an owner's; then the team's audit row `invitation made`, by the actor's
+  person, with the role and the person and not the address. Where the step is not done now, all
+  it wrote is rolled back.
+- **The mail is sent before the commit**, as `make-team` sends the owner's: a send that fails, or
+  does not end in 5 seconds, rolls everything back, the revocations included, and answers 503.
+  Once the send is begun the asker's going away cuts neither it nor the commit, so that a mail
+  sent has its invitation; before, the whole is rolled back. The mail names the inviter, the team,
+  the person and the role, with the link to the web app's `/invited` (ruling 101), which enrols
+  as the owner's does or, where the address has an account, is accepted with that account's
+  passkey ("Accepting with an account" above); the account is refused only where it is a member
+  of the team already. No log line, audit row or answer holds the address, the link or its token.
+- **Names in the mail.** A member chooses the address and the names, so no name may carry a
+  stranger's address or link in our mail: `MailText.LinkRefusal` refuses an @, `://`, and a
+  full stop (or U+3002, U+FF0E or U+FF61, which browsers take for one) between a letter or a
+  digit and two letters, as a host name has, read with format characters (a soft hyphen, a zero
+  width space or joiner) left out and letters by code point, so that `example.` and a zero width
+  space before `com`, or `com` in mathematical letters, is refused as the plain one is; a joiner
+  that some scripts need passes. `make-team`'s names and a name typed on the
+  members page (80 characters at most) are held to it; "J.R. Smith", "Team 2.0", "Racing: Blue"
+  and Japanese names pass. A team's, an inviter's or a person's name stored before the rule,
+  which nothing renames, does not stop the invitation: the mail says "a team", "a member of the
+  team" or "Hello," in its place, and the log says which was left out, never its value. Every
+  name is still refused a line break, a control character or a direction mark, and none is in a
+  header: the subject is a constant and the recipient the one plain address.
+- **Its races**, tested both ways round with real concurrency, each shown to fail with what holds
+  it taken away: against an acceptance of the earlier invitation to the address (the invitation's
+  row decides: accepted first, the address is then a member's and nothing is made; revoked first,
+  the acceptance is refused); against the inviter's removal and the lowering of their role (the
+  team's lock: first, the invitation is refused; second, it is revoked with the others the member
+  may no longer have); and two invitations to one address, or naming one person (the second
+  replaces the first, or is not made).
+- **Stated costs**: an invitation made while a change of address to it is confirmed is the race
+  named under "Making a team" above. An address an engineer invites again
+  makes a new person each time, as one invited again under another name does, and the person of
+  an invitation replaced stays, offered among the team's people. A bare IP address in a name
+  passes the rule, and some mail programs make a link of it. An invitation an admin made naming
+  one of the team's people stays when the admin is lowered to engineer: it was theirs to make, the
+  owner and admins see it and may revoke it, and its role is one an engineer gives. Scoped invitations and a guardian's consent are
+  not offered on the page and are refused by the route until the acceptance honours them.
+- **The page** offers "Invite someone" below the invitations to the owner, an admin and an
+  engineer: the address, a role among those the reader's role invites, and someone new by name
+  or, for an owner or an admin, one of the team's people. "Go on" asks twice, as every step does,
+  naming the person, the address, the team and the role, that the mail goes now and that the
+  person opens its link and then uses a passkey to join; an admin who would invite an admin is
+  told first that they cannot take it back once the person joins. Before it asks, the page says
+  in plain words what is wrong with a name typed (the rules above), and what it already holds of
+  the address: an owner's or an admin's page, which holds the members, that it is a member's (and
+  then sends nothing); every page, from the pending invitations it holds (an engineer's, only
+  their own), that one the reader may not revoke keeps another from being sent, or that those
+  they may are revoked when this one is sent. Not done now, the page says the invitation cannot be
+  sent now, that the team's invitations for the day may be used up, and reads the team again.
+- Not built: handing the team over.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
