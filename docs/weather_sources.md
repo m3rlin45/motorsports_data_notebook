@@ -10,18 +10,21 @@ have to be asked again from nothing.
 **In one line:** AMeDAS 10-minute air temperature is worth about 0.7 mbar
 (2 %) on the calculator's holdout and is the only change that shows a gain
 outside the noise. A rain gauge makes the dry / damp / wet label agree with
-the run notes more often, and that does not lower the pressure error. JMA
-MSM, satellite irradiance and a better barometer are worth nothing that
-can be measured.
+the run notes more often, and under that label rule it does not lower the
+pressure error. JMA MSM, satellite irradiance and a better barometer are
+worth nothing that can be measured. With the label read as dry or wet and
+the drying constants from the literature (`docs/track_moisture.md`), the
+station's whole record is worth 2.3 mbar ("The two changes apart and
+together"), and the model reads it everywhere it reads weather.
 
 ## Where weather enters the model
 
-| Quantity | Read by | From (before this work) |
-|---|---|---|
-| Air temperature `t_air_c` | the sink `T_eff` of the fit and of every prediction (`warmup_table._attach_weather`) | Open-Meteo archive, the value of the hour the session starts in |
-| Cloud cover | the track-temperature proxy `T_air + 10 K·(1 − cloud/100)`, weight 0.2 in `T_eff` | the same hour |
-| Precipitation, T, RH, wind, cloud | the surface water balance and the condition label (`wetness.py`) | the hourly series |
-| Surface pressure, T, RH | the lap simulation's air (`lapsim/car.air_state`: density, SAE J1349) | the nearest hour |
+| Quantity | Read by | From (before this work) | From now |
+|---|---|---|---|
+| Air temperature `t_air_c` | the sink `T_eff` of the fit and of every prediction (`warmup_table._attach_weather`) | Open-Meteo archive, the value of the hour the session starts in | AMeDAS, the station's reading at the session's middle (linear between the 10-minute readings, each within 30 minutes) less 6.5 K/km to the circuit's altitude; where that is missing, the circuit's hourly record (below) at the start hour |
+| Cloud cover | the track-temperature proxy `T_air + 10 K·(1 − cloud/100)`, weight 0.2 in `T_eff` | the same hour | the archive, the same hour (no station measures cloud) |
+| Precipitation, T, RH, wind, cloud | the surface water balance and the condition label (`wetness.py`, in the fit and in `lapsim/geometry.session_conditions`) | the hourly series | the circuit's hourly record (`tire_model/weather_record.py`): the AMeDAS gauge (the six 10-minute rows of the hour), thermometer (at the circuit's altitude), hygrometer and anemometer (m/s to km/h) wherever the cache covers the hour, each on its own; the archive's cloud cover; the archive elsewhere |
+| Surface pressure, T, RH | the lap simulation's air (`lapsim/car.air_state`: density, SAE J1349) | the nearest hour | the same record's nearest hour: AMeDAS temperature and humidity where the cache has the hour, the archive's pressure always |
 
 At these five circuits Open-Meteo's archive `best_match` is ECMWF IFS
 (9 km): the two series are identical value for value.
@@ -176,7 +179,8 @@ predicted 90 mbar low (they ran as on a dry track) and some 120 mbar high
 (they ran as in the wet); the Inferno 86 has too few of them to fit a
 damp bucket; and two drying sessions that stay "wet" in the gauge arm
 lose 50 and 100 mbar when the wet bucket around them becomes purer. The
-limit is the damp class, not the rain source. On this evidence a 1 km
+limit is the damp class, not the rain source (the class the model no longer
+has: `docs/track_moisture.md` section 4). On this evidence a 1 km
 rain product (解析雨量, WxTech) is not worth buying for the pressure
 model. A calculator's user picks the condition by eye, so labels that
 agree with what a person would call the track are still worth having for
@@ -185,6 +189,74 @@ their own sake.
 Kyoto University's RISH archive holds JMA's 1 km composite radar at
 5-minute steps for these dates. It is offered to education and research
 institutions and was not downloaded.
+
+## The drying study (2026-12-11)
+
+With the hygrometer in the record, the balance at its old constants hardly
+dried (the station reads 95 to 100 % humidity on nights and mornings after
+rain) and labelled 32 of the fit's 168 sessions wet, six of them at dry
+pace. The drying study that followed, the constants the balance now takes
+from the literature, the moisture study, and the owner's decision of
+2026-12-12 to read the track as dry or wet are recorded in
+`docs/track_moisture.md` (sections 1 to 4).
+
+## The two changes apart and together
+
+The station record and the new label (the literature's drying constants
+and two states, `docs/track_moisture.md`) were measured apart and together
+in a factorial on the pressure holdout. The harness is the one of "The
+holdout" above, on master's fixed folds (15 folds, 129 sessions, 5,703
+rows), with each session's air temperature, cloud cover and condition
+replaced; the archive cells take master's air temperature and cloud cover.
+MAE in mbar; the difference is paired against the emulated master cell,
+± SE by session. The emulated master cell scores 36.09 where master scored
+36.19.
+
+| Inputs | Balance | States | MAE | Against master's cell |
+|---|---|---|---|---|
+| archive | old | 3 (master) | 36.09 | 0 |
+| archive | old | 2 | 36.24 | +0.15 ± 0.74 |
+| archive | new | 3 | 37.96 | +1.87 ± 0.97 |
+| archive | new | 2 | 35.91 | −0.18 ± 0.75 |
+| station | old | 3 | 37.29 | +1.19 ± 0.98 |
+| station | old | 2 | 36.80 | +0.71 ± 0.98 |
+| station | new | 3 | 34.51 | −1.58 ± 0.87 |
+| **station** | **new** | **2 (built)** | **33.76** | **−2.33 ± 0.71** |
+| station air temperature only, archive labels | old | 3 | 35.36 | −0.73 ± 0.34 |
+
+- **Neither change pays alone.** The new label rule on the archive's rain
+  is neutral (−0.18 ± 0.75); the station's inputs under the old rule are
+  worse (+1.19 ± 0.98); together they gain 2.33 ± 0.71. The interaction
+  (both, less the sum of each alone) is −3.35 ± 1.27. The new rule given
+  the station's inputs is worth −3.53 ± 1.27; the station's inputs given
+  the new rule, −2.15 ± 0.81.
+- **Labels.** The fit's 168 sessions are labelled dry 126 / damp 14 / wet 28
+  by master, dry 143 / wet 25 by the new rule on the archive, and dry 146 /
+  wet 22 by the new rule on the station's record (what is built).
+- **Against the 39 known sessions** (13 noted wet, 26 not wet of which 13
+  dry): master, the new rule on the archive and the new rule on the station
+  each find all 13 noted wet. Noted not-wet sessions right: 18, 21 and 25 of
+  26; dry sessions right: 6, 11 and 13 of 13.
+- **Where it comes from**, the built cell against master's: by car FJ
+  −2.00 ± 0.84, Inferno 86 −2.79 ± 1.23; by circuit Tsukuba −3.71 ± 1.11,
+  Sodegaura −1.05, Fuji −0.67 and Suzuka +1.08, the last three inside their
+  noise.
+
+These figures are the research harness's on fixed folds, not the standing
+holdout's: `tire-lapsim check-pressure-holdout` picks its folds per
+(track, car, condition) bucket, so it redraws them when labels change.
+
+On the built model the standing holdout is 40.7 mbar (calculator; 16
+folds, 131 sessions, 5,927 rows) against 35.9 for the two-state rule on the
+archive alone and 36.2 before either change. Two sessions of one fold are
+201 mbar too high, and the cause is the K lookup, not the weather: they are
+the only wet sessions on their compound on the record, the fold holds out
+both, and the lookup then takes the compound's dry K before the car's wet
+K. Without them it is 34.1. On the sessions held out both here and on the
+archive alone, without the one of the two they share, the record is
+−1.71 ± 0.74 mbar by session (−1.92 ± 1.10 by date); with it −0.51 ± 1.41.
+`docs/track_moisture.md` section 8.2 has the breakdown and what a corrected
+lookup scores (34.7).
 
 ## Pressure and humidity
 
@@ -198,7 +270,9 @@ institutions and was not downloaded.
   humidity in 2025, so Motegi is in that figure only from 2026-11.
 - The J1349 factor from AMeDAS temperature and humidity with station
   pressure differs from production's by 0.5 % (one standard deviation;
-  2.5 % at most). `air_state` was left on the archive.
+  2.5 % at most). `air_state` reads the circuit's hourly record: the
+  station's temperature and humidity where it has the hour, the archive's
+  surface pressure always (a JMA barometer station is #520).
 
 ## Other things found
 
@@ -214,12 +288,49 @@ institutions and was not downloaded.
 
 - **Build the AMeDAS 10-minute source** (temperature, humidity, rain,
   wind, sunshine), free and usable with attribution to JMA. Air
-  temperature for the model first.
+  temperature for the model first. **Built:** the cache
+  (`tire_etl/amedas.py`, `weather_amedas_10min/`), and the model's
+  `t_air_c` read from it where it covers a session (the table above;
+  `t_air_source` on the laps says which source each session got; on the
+  committed dataset it covers all 168 of the fit's sessions).
+  **Measured on a build with the station's air temperature alone**
+  (2026-12-11; the standing holdout,
+  `tire-lapsim check-pressure-holdout --arms calculator served`, the same
+  15 folds, 129 sessions and 5,703 rows before and after, paired; mbar,
+  ± SE by session / by date): the calculator 36.19 → 35.36
+  (−0.82 ± 0.35 / 0.40), the shipped `served` arm 36.12 → 35.29
+  (−0.83 ± 0.35 / 0.40). Served, by car: FJ −1.01, Inferno 86 −0.58; by
+  condition (master's three): dry −0.60 ± 0.37, wet −2.48 ± 0.87, damp
+  +0.92 ± 2.74 (4 sessions); by circuit: Fuji −1.72, Tsukuba −0.97,
+  Sodegaura −0.23, Suzuka +0.34 ± 0.97. It is a little more than the −0.68
+  of the table above, which carried the temperature to the circuit's
+  altitude at Fuji only.
+- **AMeDAS everywhere it measures** (the owner's decision of
+  2026-12-11). The model reads the weather of a circuit as one hourly
+  record (`tire_model/weather_record.py`, the table above): the station's
+  rain, temperature, humidity and wind wherever the cache covers the
+  hour, the archive's cloud cover and pressure, the archive elsewhere.
+  That decides the label question: the condition label is the water
+  balance over that record, read as dry or wet
+  (`docs/track_moisture.md`), in the fit and in the lap simulation alike,
+  with `condition_overrides.yaml` over it as before (#395). On the
+  committed dataset the fit's 168 sessions are dry 146 / wet 22 (on the
+  archive with the same rule, dry 143 / wet 25; 5 change), and the lap
+  simulation's 328 sessions dry 290 / wet 34 / unknown 4 (on the archive,
+  dry 278 / wet 46 / unknown 4; 14 change). The one override day (Fuji
+  2026-11-25) is dry on the record without its entry. A three-state build
+  on the same record was measured on 2026-12-11 and superseded; its
+  figures are in `docs/track_moisture.md` section 4.
+  The standing holdout on the built model is 40.7 mbar, 34.1 without two
+  sessions of one fold that the K lookup predicts with a compound's dry K
+  in the wet (above); the lap-simulation gates keep their verdicts
+  (`docs/track_moisture.md` section 8.2).
 - **Not taken:** the switch to JMA MSM, satellite or paid irradiance,
   paid grids, a barometer.
-- **Open:** the condition label from the gauge (better labels, no gain
-  in pressure, a change to #395's rule: the owner's call); an IR track
-  temperature sensor, which nothing here could evaluate.
+- **Open:** rain radar at the circuit (解析雨量 and the nowcast, 1 km and
+  finer) for the label, which is #518; surface pressure from a JMA
+  barometer station for the lap simulation's air, which is #520; an IR
+  track temperature sensor, which nothing here could evaluate.
 
 ## Method notes for doing it again
 
@@ -228,6 +339,11 @@ institutions and was not downloaded.
   irradiance.
 - JMA's 10-minute rows are stamped at the end of their interval, in JST,
   and the last row of a day is 24:00.
+- Keep two days of history before every track day in every hourly
+  source, and do not let a water balance run across a hole: the archive
+  cache once started some track days at 00:00 UTC (09:00 JST) of the day
+  itself and carried the film across gaps of weeks. Fetch by UTC day:
+  JST day D and the two before it lie in UTC days D − 3 … D.
 - Open-Meteo's hourly precipitation and radiation are of the preceding
   hour.
 - A grid's surface pressure is at the grid cell's elevation; reduce a

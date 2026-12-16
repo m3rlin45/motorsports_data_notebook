@@ -28,9 +28,10 @@ from datetime import date as _date
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, TypeVar
 
 import httpx
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -40,6 +41,8 @@ from .tracks import get_track
 from .weather import DAYS_BEFORE  # the same lead-in as the hourly archive's cache
 
 logger = logging.getLogger(__name__)
+
+_Temp = TypeVar("_Temp", float, np.ndarray)
 
 PAGE_URL = "https://www.data.jma.go.jp/stats/etrn/view/10min_{kind}1.php"
 SOURCE_LINE = "出典：気象庁ホームページ (https://www.data.jma.go.jp/stats/etrn/)"
@@ -57,6 +60,8 @@ _RETRY_PAUSE_FACTOR = 5.0  # a retry waits this many pauses
 JST = timezone(timedelta(hours=9), "JST")  # JMA's clock; Japan keeps no DST
 ROWS_PER_DAY = 144
 LAPSE_RATE_K_PER_KM = 6.5
+# A reading counts for an instant only within this of it (one on each side).
+AIR_BRACKET_S = 1800.0
 _STEP = timedelta(minutes=10)
 _TS_FORMAT = "%Y-%m-%dT%H:%M"  # as weather_hourly's ts_utc
 
@@ -156,6 +161,11 @@ _TRACK_STATIONS: dict[str, tuple[str, float]] = {
     "suzuka": ("53091", 45.0),
     "motegi": ("40091", 155.0),
 }
+
+
+def mapped_tracks() -> list[str]:
+    """The tracks that have a station assigned."""
+    return sorted(_TRACK_STATIONS)
 
 
 def station_for_track(track_canonical: str) -> TrackStation | None:
@@ -777,14 +787,87 @@ def utc_timestamps(table: pa.Table) -> pa.Array:
 
 
 def temperature_at_altitude(
-    temp_c: float,
+    temp_c: _Temp,
     from_altitude_m: float,
     to_altitude_m: float,
     lapse_k_per_km: float = LAPSE_RATE_K_PER_KM,
-) -> float:
+) -> _Temp:
     """Carry an air temperature from one altitude to another at a fixed lapse rate.
 
     ``temp_c − lapse · (to − from) / 1000``; works element-wise on numpy arrays.
     Not applied by the loader: the consumer decides when to use it.
     """
     return temp_c - lapse_k_per_km * (to_altitude_m - from_altitude_m) / 1000.0
+
+
+def interpolate_bracketed(
+    times_s: np.ndarray,
+    values: np.ndarray,
+    at_s: np.ndarray,
+    max_gap_s: float = AIR_BRACKET_S,
+) -> np.ndarray:
+    """Linear interpolation of an instantaneous series, only where it is bracketed.
+
+    Parameters
+    ----------
+    times_s
+        Reading times, seconds on any common clock, ascending.
+    values
+        Readings; NaN is no reading.
+    at_s
+        Instants to read the series at.
+    max_gap_s
+        An instant is read only where a reading at or before it and one at or
+        after it both lie within this of it; elsewhere the result is NaN.
+
+    Returns
+    -------
+    np.ndarray
+        float64, one value per instant: the straight line between the two
+        nearest readings (the reading itself on a stamp).
+    """
+    t_all = np.asarray(times_s, dtype=float)
+    v_all = np.asarray(values, dtype=float)
+    at = np.asarray(at_s, dtype=float)
+    out = np.full(at.shape, np.nan)
+    ok = np.isfinite(t_all) & np.isfinite(v_all)
+    t, v = t_all[ok], v_all[ok]
+    if len(t) == 0:
+        return out
+    lo = np.searchsorted(t, at, side="right") - 1  # last reading at or before
+    hi = np.searchsorted(t, at, side="left")  # first reading at or after
+    lo_c = np.clip(lo, 0, len(t) - 1)
+    hi_c = np.clip(hi, 0, len(t) - 1)
+    with np.errstate(invalid="ignore"):
+        valid = (
+            np.isfinite(at)
+            & (lo >= 0)
+            & (hi < len(t))
+            & (at - t[lo_c] <= max_gap_s)
+            & (t[hi_c] - at <= max_gap_s)
+        )
+    span = t[hi_c] - t[lo_c]
+    w = np.divide(at - t[lo_c], span, out=np.zeros_like(at), where=span > 0)
+    value = v[lo_c] + w * (v[hi_c] - v[lo_c])
+    out[valid] = value[valid]
+    return out
+
+
+def circuit_air_temperature(
+    obs: TrackObservations, at_s: np.ndarray, max_gap_s: float = AIR_BRACKET_S
+) -> np.ndarray:
+    """The station's air temperature at each instant, carried to the circuit's altitude.
+
+    :func:`interpolate_bracketed` over the station's ``temperature_c`` (a
+    10-minute row's temperature is the reading at its stamp), then
+    :func:`temperature_at_altitude` from the station's altitude to the
+    circuit's. ``at_s`` is seconds since the Unix epoch, UTC; NaN where the
+    readings do not bracket the instant.
+    """
+    tbl = obs.table
+    if len(tbl) == 0:
+        return np.full(np.shape(at_s), np.nan)
+    times = utc_timestamps(tbl).cast(pa.int64()).to_numpy(zero_copy_only=False)
+    temps = tbl.column("temperature_c").to_numpy().astype(float)
+    t_station = interpolate_bracketed(times.astype(float), temps, np.asarray(at_s), max_gap_s)
+    return temperature_at_altitude(t_station, obs.station_altitude_m, obs.circuit_altitude_m)

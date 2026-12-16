@@ -271,7 +271,7 @@ otherwise leave the file alone (it has needed no entry so far) and list any
 ## 5. Retrain and validate
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-build-warmup-table 2>&1 | grep -v "^DEBUG" | tail -25
+cd /home/m3rlin45/code/motorsports_data_notebook && LOG="${TMPDIR:-/tmp}/tire-build.log" && just tire-build-warmup-table 2>&1 | grep -v "^DEBUG" > "$LOG"; tail -25 "$LOG"; grep "t_air_c by source" "$LOG" | tail -1
 cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-holdout --n-folds 5 2>&1 | tail -40
 cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-holdout --n-folds 5 --inputs oracle 2>&1 | tail -40
 cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-validate 2>&1 | tail -20
@@ -283,6 +283,18 @@ cd /home/m3rlin45/code/motorsports_data_notebook && just tire-pace-check 2>&1 | 
 fastest clean laps. Expect |bias_log| ≤ 0.01 and slope ≈ 1 on every corner;
 a corner drifting past ±0.02 means the force shares changed how a faster
 lap loads it — report it with the holdout numbers.
+
+`t_air_c by source (sessions): amedas N, archive M, ...` is where each
+session's air temperature came from. A session at a track with an AMeDAS
+station whose day is not in `weather_amedas_10min/` falls back to the
+Open-Meteo hour without any other message, and so does everything else the
+model reads of that day's weather (the rain, humidity and wind of the water
+balance and so the condition label, and the lap simulation's air): if
+`archive` (or `median`)
+is above zero, check that step 3's `tire-amedas` fetched the new days
+(it never fetches today's JST date, so a day driven today falls back
+until it is fetched the next day), run it again, and retrain. minami and
+marutai have no station and always count as `archive`. Report the line.
 
 **Out-laps and the cleaned table (dataset schema 4; native rates since
 schema 7).** The committed laps table is raw: no TPMS masking and no

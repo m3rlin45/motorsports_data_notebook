@@ -1,8 +1,11 @@
 """Build the tire warmup model from the committed dataset.
 
-Reads ``data/tire_dataset/{laps,sessions,weather_hourly}/*.parquet``, fits the
-energy-balance parameters in two passes (see the plan / Model section), and
-writes two artifacts side-by-side:
+Reads ``data/tire_dataset/{laps,sessions}/*.parquet`` and the circuit's hourly
+weather record (:mod:`.weather_record`: the AMeDAS cache ``weather_amedas_10min/``
+where its station measures the hour, the archive ``weather_hourly/`` elsewhere;
+the air temperature at the session's middle from the same cache,
+:func:`_attach_weather`), fits the energy-balance parameters in two
+passes (see the plan / Model section), and writes two artifacts side-by-side:
 
 - ``data/tire_dataset/warmup_table.parquet`` — fast-load Python format.
 - ``data/tire_dataset/tire_model.json`` — schema-versioned JSON for the
@@ -27,6 +30,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import scipy.optimize  # type: ignore[import-untyped]
 
+from ..tire_etl import amedas as _amedas
 from ..tire_etl.paths import (
     default_dataset_root,
     laps_dir,
@@ -37,6 +41,7 @@ from . import wetness as _wetness
 from .cleaning import clean_laps
 from .energy_balance import P_ATM_BAR, T_ZERO_C_TO_K, t_effective_c, t_road_proxy_c
 from .predict import RAW_CAR_TABLES
+from .weather_record import load_weather_record
 from .wetness import load_condition_overrides
 
 logger = logging.getLogger(__name__)
@@ -216,7 +221,7 @@ def _build_warmup_table(
             len(laps),
         )
     weather = _load_weather(root)
-    laps = _attach_weather(laps, weather, load_condition_overrides(root))
+    laps = _attach_weather(laps, weather, load_condition_overrides(root), _load_amedas(root))
     laps = _compute_stint_clock(laps)
     blacklist_pairs = load_sensor_blacklist(root)
     laps, blacklist_applied = _apply_blacklist(laps, blacklist_pairs)
@@ -436,7 +441,16 @@ def _load_filtered_laps(root: Path) -> pd.DataFrame:
 
 
 def _load_weather(root: Path) -> pd.DataFrame:
-    """Load all weather parquets into a single DataFrame keyed by (track, ts_utc)."""
+    """Every track's hourly weather record, one frame keyed by
+    (``track_canonical``, ``ts_utc``).
+
+    This is the merged record of :mod:`.weather_record`, not the archive:
+    the AMeDAS station's rain gauge, thermometer (at the circuit's
+    altitude), hygrometer and anemometer wherever its cache covers the hour,
+    the Open-Meteo archive (``weather_hourly/``) for everything else, cloud
+    cover always. Nothing else in the model reads ``weather_hourly/``
+    directly; :func:`.lapsim.car.air_state` reads the same record.
+    """
     cols = [
         "track_canonical",
         "ts_utc",
@@ -446,45 +460,66 @@ def _load_weather(root: Path) -> pd.DataFrame:
         "relative_humidity_2m",
         "wind_speed_10m",
     ]
-    rows: list[pd.DataFrame] = []
     wx_root = weather_dir(root)
     if not wx_root.exists():
         logger.warning("No weather directory at %s — predictions will use T_air fallback", wx_root)
         return pd.DataFrame(columns=cols)
-    for track_dir in sorted(wx_root.iterdir()):
-        if not track_dir.is_dir():
-            continue
-        for f in sorted(track_dir.glob("*.parquet")):
-            wx = pq.read_table(f).to_pandas()
-            wx["track_canonical"] = track_dir.name
-            for c in cols:
-                if c not in wx.columns:
-                    wx[c] = np.nan
-            rows.append(wx[cols])
-    if not rows:
+    wx = load_weather_record(root, _load_amedas(root))
+    if wx.empty:
         return pd.DataFrame(columns=cols)
-    return pd.concat(rows, ignore_index=True)
+    for c in cols:
+        if c not in wx.columns:
+            wx[c] = np.nan
+    return wx[cols].reset_index(drop=True)
+
+
+def _load_amedas(root: Path) -> dict[str, _amedas.TrackObservations]:
+    """Every station-assigned track's AMeDAS series with rows in the cache
+    (``weather_amedas_10min/``); empty when there is no cache."""
+    out: dict[str, _amedas.TrackObservations] = {}
+    for track in _amedas.mapped_tracks():
+        obs = _amedas.load_track_observations(root, track)
+        if obs is not None and len(obs.table):
+            out[track] = obs
+    return out
 
 
 def _attach_weather(
     laps: pd.DataFrame,
     weather: pd.DataFrame,
     overrides: Mapping[tuple[str, str], str] | None,
+    amedas: Mapping[str, _amedas.TrackObservations],
 ) -> pd.DataFrame:
-    """Join hourly weather onto laps and derive the track condition.
+    """Join the weather onto laps and derive the track condition.
 
-    ``t_air_c`` and ``cloud_cover`` are the instantaneous values of the hour
-    containing the session start; ``precipitation`` (mm/hr, start hour,
-    preceding-hour sum) is kept for reference. ``condition`` comes from the
-    surface water balance in :mod:`.wetness` (which restarts from a dry track
-    after a hole in the hourly weather; a session with less than
-    ``wetness.LEAD_IN_HOURS`` of it before roll-out is logged): the film depth
-    on the track at roll-out and over the run (``track_wetness_start_mm``,
-    ``track_wetness_run_max_mm``), classified dry or wet by
-    :func:`wetness.classify_wetness`, and then the owner's word where
-    ``overrides`` (:func:`wetness.load_condition_overrides` of the same root)
-    lists the day (#395). Every caller passes them, so the fit, the folds and
-    the scoring read one label.
+    ``t_air_c`` is the AMeDAS air temperature where it covers the session
+    (``amedas``, :func:`_load_amedas` of the same root): the track's station
+    read at the session's middle (``session_start_utc`` plus half the
+    session's summed ``on_track_s``), linearly between the 10-minute
+    readings, and carried from the station's altitude to the circuit's at
+    6.5 K/km (:func:`tire_etl.amedas.circuit_air_temperature`). It covers the
+    session when a reading at or before the middle and one at or after it
+    each lie within 30 minutes of it. Elsewhere ``t_air_c`` is the hourly
+    archive's value of the hour containing the session start, and where that
+    is missing the track's median of those archive values. ``t_air_source``
+    says which (``amedas`` / ``archive`` / ``median`` / ``none``); ``archive``
+    means the hourly record of :func:`_load_weather`, which holds the
+    station's reading where the cache has the hour.
+
+    ``weather`` is :func:`_load_weather` of the same root: the circuit's
+    merged hourly record (:mod:`.weather_record`), not the bare archive.
+    ``cloud_cover`` is its value of the start hour (always the archive's);
+    ``precipitation`` (mm/hr, start hour, preceding-hour sum) is kept for
+    reference. ``condition`` comes from the surface water balance in
+    :mod:`.wetness` over that hourly record (which restarts from a dry track
+    after a hole in it; a session with less than ``wetness.LEAD_IN_HOURS`` of
+    record before roll-out is logged): the film depth on the track at roll-out
+    and over the run (``track_wetness_start_mm``, ``track_wetness_run_max_mm``),
+    classified dry or wet by :func:`wetness.classify_wetness`, and then the
+    owner's word where ``overrides``
+    (:func:`wetness.load_condition_overrides` of the same root) lists the day
+    (#395). Every caller passes both ``overrides`` and ``amedas``, so the
+    fit, the folds and the scoring read one label and one air temperature.
     """
     from .wetness import (
         LEAD_IN_HOURS,
@@ -502,6 +537,7 @@ def _attach_weather(
         laps["track_wetness_start_mm"] = np.nan
         laps["track_wetness_run_max_mm"] = np.nan
         laps["condition"] = "unknown"
+        laps = _attach_amedas_air(laps, amedas, from_archive=pd.Series(False, index=laps.index))
         return apply_condition_overrides(laps, overrides)
 
     laps = laps.copy()
@@ -515,9 +551,11 @@ def _attach_weather(
         how="left",
     )
     out = out.drop(columns=["_hour_key"])
+    from_archive = out["t_air_c"].notna()
     # Fill T_air with historical-median by track when weather is missing.
     median_t_air = out.groupby("track_canonical")["t_air_c"].transform("median")
     out["t_air_c"] = out["t_air_c"].fillna(median_t_air)
+    out = _attach_amedas_air(out, amedas, from_archive=from_archive)
 
     # Expected track wetness per session from the surface water balance.
     depth_by_track = surface_water_by_track(weather)
@@ -548,6 +586,50 @@ def _attach_weather(
     )
     out["condition"] = out["track_wetness_run_max_mm"].apply(classify_wetness)
     return apply_condition_overrides(out, overrides)
+
+
+def _attach_amedas_air(
+    laps: pd.DataFrame,
+    amedas: Mapping[str, _amedas.TrackObservations],
+    *,
+    from_archive: pd.Series,
+) -> pd.DataFrame:
+    """Put the AMeDAS air temperature in ``t_air_c`` where it covers the
+    session and say where every session's value came from
+    (``t_air_source``); see :func:`_attach_weather`. ``from_archive`` marks
+    the laps whose ``t_air_c`` is the archive's own value (not the median
+    fill)."""
+    laps = laps.copy()
+    source = np.where(from_archive, "archive", np.where(laps["t_air_c"].notna(), "median", "none"))
+    if len(laps) and amedas:
+        duration = laps.groupby("session_id")["on_track_s"].sum()
+        sess = laps.drop_duplicates("session_id")[
+            ["session_id", "track_canonical", "session_start_utc"]
+        ]
+        start = pd.to_datetime(sess["session_start_utc"], utc=True)
+        start_s = (start - pd.Timestamp(0, tz="UTC")).dt.total_seconds().to_numpy()
+        mid_s = start_s + duration.reindex(sess["session_id"]).to_numpy(dtype=float) / 2.0
+        track = sess["track_canonical"].astype(str).to_numpy()
+        t_mid = np.full(len(sess), np.nan)
+        for tr in np.unique(track):
+            obs = amedas.get(str(tr))
+            if obs is not None:
+                rows = track == tr
+                t_mid[rows] = _amedas.circuit_air_temperature(obs, mid_s[rows])
+        by_session = pd.Series(t_mid, index=sess["session_id"].to_numpy())
+        covered = laps["session_id"].map(by_session)
+        hit = covered.notna().to_numpy()
+        if hit.any():
+            laps["t_air_c"] = laps["t_air_c"].where(~hit, covered.astype(laps["t_air_c"].dtype))
+            source = np.where(hit, "amedas", source)
+    laps["t_air_source"] = source
+    if len(laps):
+        counts = laps.drop_duplicates("session_id")["t_air_source"].value_counts()
+        logger.info(
+            "t_air_c by source (sessions): %s",
+            ", ".join(f"{k} {int(v)}" for k, v in counts.sort_index().items()),
+        )
+    return laps
 
 
 def _is_outlap_col(df: pd.DataFrame) -> pd.Series:
@@ -1570,13 +1652,16 @@ def _assemble_model(
             "default": DEFAULT_CONDITION,
             "classification": {
                 "from_field": "track_wetness_run_max_mm",
-                "method": "surface water balance over the hourly weather (tire_model/wetness.py)",
+                "method": (
+                    "surface water balance over the circuit's hourly weather record "
+                    "(tire_model/wetness.py, tire_model/weather_record.py)"
+                ),
                 "formula": (
                     "d(t+1h) = clamp(d(t) + P - E, 0, surface_storage_mm); "
                     "E = evap_coeff * VPD(T_surface, RH) * (1 + wind_factor * wind_10m_m_s "
                     "* wind_10m_to_2m), T_surface = T_air + surface_sun_excess_c * "
                     "(1 - cloud/100) while the sun is above the horizon at mid-hour, T_air "
-                    "otherwise; P is Open-Meteo's preceding-hour precipitation; the balance "
+                    "otherwise; P is the record's preceding-hour precipitation; the balance "
                     "restarts dry after a hole in the hourly record"
                 ),
                 "params": {

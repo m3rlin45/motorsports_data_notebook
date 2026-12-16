@@ -53,6 +53,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ...tire_etl.paths import amedas_dir
 from ..heat_input import ShareParams
 from . import car as cm
 from . import car_gate as cg
@@ -98,7 +99,9 @@ SIM_ARMS: dict[str, dict] = {
 _FIT_SOURCES = (
     "../tire_etl/kinematics.py",
     "../tire_etl/dataset.py",
+    "../tire_etl/amedas.py",
     "warmup_table.py",
+    "weather_record.py",
     "statespace.py",
     "heat_input.py",
     "energy_balance.py",
@@ -254,6 +257,12 @@ def _fit_signature(root: Path) -> str:
     for f in sorted(weather.glob("*/*.parquet")) if weather.exists() else []:
         st = f.stat()
         h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
+    # The air temperature where AMeDAS covers a session and the station's hours
+    # of the weather record (warmup_table._attach_weather, weather_record).
+    stations = amedas_dir(Path(root))
+    for f in sorted(stations.glob("*/*.parquet")) if stations.exists() else []:
+        st = f.stat()
+        h.update(f"amedas/{f.parent.name}/{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
     return h.hexdigest()
 
 

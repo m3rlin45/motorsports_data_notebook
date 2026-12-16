@@ -1,4 +1,4 @@
-"""Expected track wetness from the hourly weather history.
+"""Expected track wetness from the circuit's hourly weather record.
 
 The track condition used to be read off the Open-Meteo precipitation of the
 hour containing the session start. That is wrong twice over: hourly
@@ -9,8 +9,10 @@ a 38 °C start is gone in twenty minutes; the same 0.6 mm at 10 °C under cloud
 lingers all afternoon).
 
 What the model wants is the water on the surface during the run. We
-integrate a surface water balance over the circuit's hourly weather (the
-Open-Meteo archive the ETL caches, ``tire_etl/weather.py``)::
+integrate a surface water balance over the hourly record
+(:mod:`.weather_record`: the AMeDAS gauge, thermometer, hygrometer and
+anemometer where the station has the hour, the Open-Meteo archive
+elsewhere and for the cloud cover)::
 
     d(t + 1h) = clamp(d(t) + P − E, 0, SURFACE_STORAGE_MM)
     E = k_e · VPD(T_surface, T_air, RH) · (1 + 0.54 · u₂)
@@ -26,7 +28,7 @@ comes from (none is fitted):
   Shuttleworth's form of the aerodynamic term, 6.43 (1 + 0.536 u₂)
   MJ/m²/day per kPa over 2.45 MJ/kg and 24 h.
 - :data:`WIND_FACTOR_PER_M_S` = 0.54 per m/s of the wind at 2 m (Penman),
-  with the archive's 10 m wind brought to 2 m by :data:`WIND_10M_TO_2M`
+  with the record's 10 m wind brought to 2 m by :data:`WIND_10M_TO_2M`
   (FAO-56 eq. 47, the logarithmic profile: 4.87 / ln(67.8 · 10 − 5.42)).
 - :data:`SURFACE_SUN_EXCESS_C` = 10 K: the asphalt over the air in full
   sun, attenuated by cloud (the thermal model's ``T_road`` proxy), and only
@@ -37,8 +39,8 @@ comes from (none is fitted):
   before the rest runs off.
 
 The balance starts from a dry track at the first hour of the series and
-again after any hole in it; the cache holds :data:`LEAD_IN_HOURS` of
-history before every track day.
+again after any hole in it; both weather caches hold :data:`LEAD_IN_HOURS`
+of history before every track day.
 
 From ``d(t)`` a session gets its film at roll-out and its maximum over the
 hours that overlap the run, and one of two track states:
@@ -52,9 +54,9 @@ about 0.9 mm predicts neither grip nor tyre temperature; the "damp" class
 the label had until then held both kinds of session. The evidence is in
 docs/track_moisture.md.
 
-The weather is a reanalysis grid, not a gauge at the circuit, and it is
-wrong both ways now and then (#395): it put rain on the dry Fuji afternoon
-of 2026-11-25. Where the owner knows a day's track,
+The weather is a grid or a station some kilometres away, not a gauge at
+the circuit, and it is wrong both ways now and then (#395): the archive put
+rain on the dry Fuji afternoon of 2026-11-25. Where the owner knows a day's track,
 ``condition_overrides.yaml`` in the dataset says so, and
 :func:`apply_condition_overrides` puts that over the computed label, at
 training time and for every consumer of the label. The film depths stay as
@@ -87,7 +89,7 @@ SURFACE_SUN_EXCESS_C = 10.0  # surface over air in full sun, while the sun is up
 #: while rain falls or in the hours just after (docs/track_moisture.md).
 WET_FILM_MM = 0.98
 RUN_MARGIN_S = 600.0  # hours overlapping [start, end + margin] count as "during the run"
-#: The history the weather cache holds before a track day (two JST days,
+#: The history the weather caches hold before a track day (two JST days,
 #: ``tire_etl.weather.DAYS_BEFORE``): long enough for the balance to have
 #: forgotten whatever it started from. A session with less is logged.
 LEAD_IN_HOURS = 48.0
@@ -113,7 +115,7 @@ def evaporation_mm_per_h(
 ) -> float:
     """Bulk evaporation from a wet track surface, mm per hour.
 
-    ``wind_kmh`` is the archive's 10 m wind (km/h), brought to 2 m for
+    ``wind_kmh`` is the record's 10 m wind (km/h), brought to 2 m for
     Penman's wind factor. Surface temperature is the air temperature plus a
     sun term that cloud cover attenuates (the same proxy the thermal model
     uses for T_road), only when ``sun_up``; the driving force is the deficit
@@ -147,9 +149,9 @@ def surface_water_series(
     """Water film depth (mm) at the END of each hourly step, indexed by the
     step's timestamp (UTC). ``weather`` needs ``ts_utc`` plus
     ``precipitation``, ``temperature_2m``, ``relative_humidity_2m``,
-    ``wind_speed_10m``, ``cloud_cover`` — the hourly table the ETL caches.
-    Precipitation at ``ts`` is the preceding hour's sum (Open-Meteo
-    convention), so the value at ``ts`` is the state just after that hour.
+    ``wind_speed_10m``, ``cloud_cover`` — the hourly record (:mod:`.weather_record`).
+    Precipitation at ``ts`` is the preceding hour's sum (the archive's
+    convention, which the record keeps), so the value at ``ts`` is the state just after that hour.
     ``lat_deg`` / ``lon_deg`` are the circuit's (required: the sun term is
     on only while the sun is up there, read at ``ts`` − 30 min).
 
@@ -158,7 +160,7 @@ def surface_water_series(
     state across the missing hours is not known and the balance restarts
     from zero, as it does at the first row. A session is only as good as
     the history before it; :func:`history_hours` says how much there is,
-    and the cache holds :data:`LEAD_IN_HOURS` of it before every track day.
+    and the caches hold :data:`LEAD_IN_HOURS` of it before every track day.
     """
     if weather.empty:
         return pd.Series(dtype=float)
@@ -241,7 +243,7 @@ def history_hours(depth_series: pd.Series, start_utc: pd.Timestamp) -> float:
 
 def surface_water_by_track(weather: pd.DataFrame) -> dict[str, pd.Series]:
     """:func:`surface_water_series` of each track in ``weather`` (the
-    hourly table with ``track_canonical``), at the circuit's coordinates
+    hourly record with ``track_canonical``), at the circuit's coordinates
     from :func:`..tire_etl.tracks.get_track`: the ones its weather is
     fetched for. A track with no coordinates is an error."""
     from ..tire_etl.tracks import get_track
@@ -286,7 +288,7 @@ def load_condition_overrides(dataset_root: Path) -> dict[tuple[str, str], str]:
     as ``sessions.track_canonical`` spells it), a ``date`` (the track day,
     as ``sessions.date``), a ``condition`` (one of :data:`CONDITION_LABELS`)
     and the ``evidence``. A malformed entry raises ``ValueError``: a typo
-    must not leave the archive's label standing unnoticed.
+    must not leave the computed label standing unnoticed.
     """
     path = Path(dataset_root) / CONDITION_OVERRIDES_FILE
     if not path.exists():

@@ -282,6 +282,7 @@ def _cmd_infer_compounds(args: argparse.Namespace) -> int:
         _compute_stint_clock,
         _laps_for_fit,
         _load_filtered_laps,
+        _load_amedas,
         _load_weather,
         build_warmup_table,
         load_sensor_blacklist,
@@ -297,7 +298,9 @@ def _cmd_infer_compounds(args: argparse.Namespace) -> int:
         for d in model["tau_sec_by_car_corner_cond"]
     }
     laps = _load_filtered_laps(root)
-    laps = _attach_weather(laps, _load_weather(root), load_condition_overrides(root))
+    laps = _attach_weather(
+        laps, _load_weather(root), load_condition_overrides(root), _load_amedas(root)
+    )
     laps = _compute_stint_clock(laps)
     laps, _ = _apply_blacklist(laps, load_sensor_blacklist(root), warn_on_unknown=False)
     laps = _compute_stint_anchor(laps)  # anchors carry the set pressure the EM prior uses
@@ -514,6 +517,7 @@ def _cmd_audit_sensors(args: argparse.Namespace) -> int:
         _attach_weather,
         _compute_stint_clock,
         _load_filtered_laps,
+        _load_amedas,
         _load_weather,
         detect_suspect_corners,
         load_sensor_blacklist,
@@ -522,7 +526,9 @@ def _cmd_audit_sensors(args: argparse.Namespace) -> int:
 
     root = args.dataset_root or default_dataset_root()
     laps = _load_filtered_laps(root)
-    laps = _attach_weather(laps, _load_weather(root), load_condition_overrides(root))
+    laps = _attach_weather(
+        laps, _load_weather(root), load_condition_overrides(root), _load_amedas(root)
+    )
     laps = _compute_stint_clock(laps)
     candidates = detect_suspect_corners(laps)
 

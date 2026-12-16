@@ -1,7 +1,9 @@
 # Track moisture: how the tire model reads a wet track
 
 This page records why the condition label is what it is: a water balance over
-the circuit's hourly weather, read as one of two track states, dry or wet. It
+the circuit's hourly weather record (the nearest AMeDAS station where it
+measures, the Open-Meteo archive elsewhere), read as one of two track states,
+dry or wet. It
 covers the balance's constants, the drying study of 2026-12-11, the moisture
 study of 2026-12-12 and the owner's decision of 2026-12-12 to drop the damp
 state (#395 is the condition-label issue, #448 the weather and moisture
@@ -11,14 +13,19 @@ record.
 **Two kinds of input appear below, and every figure says which it was
 measured on.**
 
-- *Archive inputs*: the Open-Meteo hourly archive the repository uses
-  (`tire_etl/weather.py`, `data/tire_dataset/weather_hourly/`; at these five
-  circuits the archive's `best_match` is ECMWF IFS, 9 km). This commit builds
-  on it and on nothing else.
+- *Archive inputs*: the Open-Meteo hourly archive (`tire_etl/weather.py`,
+  `data/tire_dataset/weather_hourly/`; at these five circuits the archive's
+  `best_match` is ECMWF IFS, 9 km) alone. The label was computed on it until
+  the model adopted the station record; the record still takes the archive's
+  cloud cover and surface pressure, and all of the archive where the station
+  has no hour.
 - *Station inputs*: the JMA AMeDAS station nearest each circuit (3 to 12 km
   away): its rain gauge (0.5 mm tips, 10-minute rows), thermometer, hygrometer
   and anemometer, with the archive's cloud cover. Most of the research ran on
-  a record built that way. **This commit does not build station inputs.**
+  a record built that way. **The model is built on station inputs**: the
+  circuit's hourly weather record (`tire_model/weather_record.py`, the cache
+  `data/tire_dataset/weather_amedas_10min/`, `docs/weather_sources.md`) is
+  what the label, the fit and the lap simulation read.
 
 **Terms.** *The 39 known sessions* are the fit's sessions whose condition is
 written down: 13 noted wet, 13 noted damp and 13 dry (2 noted dry, 2 noted
@@ -62,9 +69,16 @@ fitted.
 **The record.** The archive cache holds every track day and the two JST days
 before it: JST day D and the two before it lie in UTC days D − 3 … D. It
 fetches one request per contiguous run of missing days and never changes an
-hour it already holds. The balance starts from a dry track at the first hour
-of the series and again after any hole of more than an hour in the hourly
-record, so a film is never carried across a gap. Before this, the cache
+hour it already holds. The station cache holds the same days
+(`tire_etl/amedas.py` reads the lead-in from `tire_etl/weather.DAYS_BEFORE`).
+The record's hours are the archive's; in each, the station's rain (the sum of
+the hour's six 10-minute rows when all six are there), temperature (carried
+to the circuit's altitude at 6.5 K/km), humidity and wind replace the
+archive's where the station gives them, each on its own.
+
+The balance starts from a dry track at the first hour of the series and again
+after any hole of more than an hour in the hourly record, so a film is never
+carried across a gap. Before this, the cache
 started some track days at 00:00 UTC (09:00 JST) of the day itself and the
 balance ran across gaps of weeks; a record with holes hid the 27 mm that fell
 at Fuji on 2026-11-24 from the next day's balance. Two days are enough: on
@@ -112,7 +126,8 @@ wherever the label is made (#395). The calculators offer Dry and Wet; a saved
   and 06:00 made the track 2 to 6 K warmer than the air in the dark, and both
   sessions, noted "road surface drying; slightly damp", came out dry.
 - **Penman's wind factor is of the wind at 2 m.** The archive's wind is at
-  10 m, which overstated the wind's part of the term by about a third. The
+  10 m (the record reads the station's anemometer as the same), which
+  overstated the wind's part of the term by about a third. The
   correction is of form: on station inputs, scaling the wind by 0.75 or 1.5
   changes no exact count by more than one.
 - **Wet at 0.5 mm was one tip of the gauge** half-filling a 1 mm store. On
@@ -189,7 +204,7 @@ Not built, and why:
   the film depth itself is ever needed, because its film is believable where
   this one's is not: the built film stands near 1 mm through humid nights
   while cars lap at dry pace. That film is not to be read as a depth.
-- **A 10-minute reading of the film**: needs the station's rows (section 7).
+- **A 10-minute reading of the film**: section 7.
 
 ## 4. Why two states
 
@@ -229,8 +244,9 @@ session 0.12).
 
 ### 4.2 The film acts as a switch
 
-Run-maximum film against grip, tyre and the notes. The film is this
-commit's balance **on station inputs** (the three-state build of 2026-12-11).
+Run-maximum film against grip, tyre and the notes. The film is the balance
+as built, **on station inputs**, as the three-state build of 2026-12-11
+computed it (the same balance; only the label rule differs).
 The last column counts the 61 noted sessions.
 
 | Film, mm | Sessions (dates) | G median | Dry-like | Wet-like | k_ratio (n) | Noted wet / damp / dry |
@@ -418,19 +434,30 @@ its constants per condition.
 
 ## 7. What is open
 
-- **The look-ahead of the hourly reading.** Open-Meteo's hourly precipitation
-  is the preceding hour's sum, and the run's hours include those that end
-  after the run starts (and up to 600 s after it ends), so rain that fell
-  after a session can label it. On station inputs the footprint is 6 of 253
-  sessions with a run maximum over 0.05 mm too high and one label of the
-  fit's 168: Tsukuba 2026-05-13 14:44, which ended at 15:05 JST, ran at 0.986
-  of dry pace and is wet because of a first tip stamped 15:50. A causal
-  reading (the hourly film at the last stamp before roll-out, then the
-  station's 10-minute rows with each tip spread back up to an hour) removes
-  it and changes no other label of the 168; it **needs 10-minute station
-  rows, which this commit does not build.** Measured on station inputs: −0.22 ± 0.21 mbar on
-  the three-state build; the two-state rule without the look-ahead 33.71
-  against 33.76. Its footprint on archive inputs was not measured.
+- **A compound with no wet laps is predicted with its dry K in the wet.**
+  The predictors take the compound's K down the condition chain (wet, then
+  dry) before the car's K of the condition, so where a compound has no wet
+  bucket the dry heating is used, about twice the car's wet K on the
+  Inferno 86. The standing holdout on the record shows it on one fold
+  (section 8.2: two sessions 201 mbar too high); the car's wet K times the
+  compound's multiplier, taken first, brings them to 24 and 53 mbar. Not
+  built: it changes what the calculators answer.
+- **The look-ahead of the hourly reading.** The record's hourly
+  precipitation is the preceding hour's sum (the archive's convention; the
+  station's six 10-minute rows are summed the same way), and the run's hours
+  include those that end after the run starts (and up to 600 s after it
+  ends), so rain that fell after a session can label it. On station inputs
+  the footprint is 6 of 253 sessions with a run maximum over 0.05 mm too
+  high and one label of the fit's 168: Tsukuba 2026-05-13 14:44, which ended
+  at 15:05 JST, ran at 0.986 of dry pace and is wet because of a first tip
+  stamped 15:50. A causal reading (the hourly film at the last stamp before
+  roll-out, then the station's 10-minute rows with each tip spread back up
+  to an hour) removes it and changes no other label of the 168. The station
+  rows it needs are built, so it can be built too. Measured on station
+  inputs: −0.22 ± 0.21 mbar on the three-state build, and on the two-state
+  rule −0.05 ± 0.14 mbar (33.71 against 33.76), within the noise; it is
+  left for a change of its own. Its footprint on archive inputs was not
+  measured.
 - **Rain radar (#518).** No radar archive for the past dates can be had under
   terms a public project can use; JMA's public tiles hold five days, and two
   JMBSC discs (¥13,420) cover 10 of the 12 known dates. The wet threshold was
@@ -456,22 +483,27 @@ its constants per condition.
   had been read as a damp problem at Fuji. Wet stints drift to +18 mbar at
   flying laps 8 to 12 (11 sessions), unexplained.
 
-## 8. Measured on what this commit builds
+## 8. Measured
 
-The research's factorial crossed the label rule with the weather inputs on
-the holdout. The harness replaces each session's air temperature, cloud cover
-and condition; the archive cells take master's air temperature and cloud
-cover, and its emulated master cell scores 36.09 where master scored 36.19
-(+0.09 ± 0.17). Labels in the archive cells come from the study's own run of
-the balance over the archive cache of this commit.
+### 8.1 On archive inputs
+
+The two-state rule was first built on the archive alone, before the model
+adopted the station record. The research's factorial crossed the label rule
+with the weather inputs on the holdout. The harness replaces each session's
+air temperature, cloud cover and condition; the archive cells take master's
+air temperature and cloud cover, and its emulated master cell scores 36.09
+where master scored 36.19 (+0.09 ± 0.17). Labels in the archive cells come
+from the study's own run of the balance over the committed archive cache.
+The whole factorial is in `docs/weather_sources.md` ("The two changes apart
+and together").
 
 | Inputs | Balance | States | MAE | Against master's cell |
 |---|---|---|---|---|
 | archive | old | 3 (master) | 36.09 | 0 |
 | archive | old | 2 | 36.24 | +0.15 ± 0.74 / 0.85 |
 | archive | new | 3 | 37.96 | +1.87 ± 0.97 / 1.07 |
-| **archive** | **new** | **2 (this commit)** | **35.91** | **−0.18 ± 0.75 / 0.87** |
-| station | new | 2 | 33.76 | −2.33 ± 0.71 / 0.88 |
+| archive | new | 2 | 35.91 | −0.18 ± 0.75 / 0.87 |
+| **station** | **new** | **2 (built)** | **33.76** | **−2.33 ± 0.71 / 0.88** |
 
 On archive inputs:
 
@@ -482,20 +514,12 @@ On archive inputs:
 - On the holdout it scores **35.91 mbar against 36.09** for master's labels,
   −0.18 ± 0.75 by session: **neutral on pressure.**
 
-The gain comes with better rain, which this commit does not build. The same
-rule with station inputs scores 33.76 (−2.33 ± 0.71), measured with the
-station's rain, temperature, humidity and wind. Its labels differ from the
-archive's on 5 sessions (4 archive-wet are station-dry, 1 the reverse); the
-sessions wet under both score 39.5 mbar with archive labels and 30.7 with
-station labels. With the rain alone replaced in the three-state balance on
-station inputs, the archive's rain labels 26 of 39 exact and 30 dry-or-not
-where the station gauge gives 37 and 39.
+**Through the built code, on the archive alone**
 
-### Through the built code
-
-Everything that reads a condition was rebuilt on this commit (2026-12-12):
-the track models, the car models, the heat tables, the export, the pressure
-fit and the parity fixture.
+Everything that reads a condition was rebuilt on the commit that built the
+two-state rule on the archive (2026-12-12): the track models, the car
+models, the heat tables, the export, the pressure fit and the parity
+fixture.
 
 **Labels.** The fit's 168 sessions are dry 143 / wet 25, the same label as
 the study's on every session. The lap simulation's lap index (328 sessions)
@@ -507,11 +531,11 @@ mbar).
 
 | | Folds | Sessions | Rows | Calculator | Served |
 |---|---|---|---|---|---|
-| Before this commit | 15 | 129 | 5,703 | 36.2 | 36.1 |
-| This commit | 16 | 130 | 5,719 | 35.9 | 35.8 |
+| Before (three states) | 15 | 129 | 5,703 | 36.2 | 36.1 |
+| Two states, archive | 16 | 130 | 5,719 | 35.9 | 35.8 |
 
 The folds are drawn per (track, car, condition), so the two runs do not hold
-out the same sets together; this commit's run holds out one session more (FJ,
+out the same sets together; the two-state run holds out one session more (FJ,
 Tsukuba, dry). On the 129 sessions both hold out, the calculator scores 36.19
 before and 35.92 after: −0.09 ± 0.58 mbar by session, +0.35 ± 0.84 by date.
 **Neutral on pressure, as the study's cell said.**
@@ -529,8 +553,7 @@ Per car: the FJ 31.1 → 30.0, the Inferno 86 43.2 → 44.0.
 the pace table, the export and F pass (F: 17 of 17 folds bit for bit, 13,647
 rows). B1 fails its path-length row (96.74 % of build laps inside 0.3 %) and
 D1 its row on laps with a hole (27 laps hold a discarded window; the chain
-gives 12 of them no heat); both rows read the same to the digit before this
-commit. What moved:
+gives 12 of them no heat); both rows read the same to the digit before it. What moved:
 
 - B2: 5 layouts have wet laps where 4 had; Tsukuba's is still the only wet
   track (30 wet-basis laps on 3 days).
@@ -539,3 +562,91 @@ commit. What moved:
   term meets its entry rule, as before.
 - C2 and C3 move in the third digit; the pace table's worst cell is 0.0087
   (0.0089).
+
+### 8.2 On station inputs: what is built
+
+The gain comes with better rain. The same rule on the station record scores
+**33.76 mbar (−2.33 ± 0.71)** in the factorial, measured with the station's
+rain, temperature, humidity and wind; neither change pays without the other
+(`docs/weather_sources.md`). By car against master's cell: FJ −2.00 ± 0.84,
+Inferno 86 −2.79 ± 1.23; by circuit Tsukuba −3.71 ± 1.11, and Sodegaura
+−1.05, Fuji −0.67 and Suzuka +1.08 inside their noise. These are the
+research harness's figures on fixed folds; the standing holdout picks its
+folds per (track, car, condition) bucket and redraws them when labels change.
+
+- **Labels through the built code:** the fit's 168 sessions are **dry 146 /
+  wet 22**, the factorial's labels. They differ from the archive's on 5
+  sessions: 4 archive-wet are station-dry (Tsukuba 2025-10-25 10:09 and
+  10:59, films 0.97 and 0.94; Sodegaura 2026-02-07 09:31 and 10:30, the
+  "snow flurry" day, film 0) and 1 the reverse (Tsukuba 2025-10-26 14:37).
+  The sessions wet under both score 39.5 mbar with archive labels and 30.7
+  with station labels.
+- **Against the notes:** 13 of 13 noted-wet sessions found, 25 of 26 noted
+  not-wet right (the miss is Tsukuba 2025-12-14 12:44, section 4.6), and 13
+  of 13 dry right (archive 11, master 6).
+- **The lap simulation's** lap index (328 sessions) is dry 290 / wet 34 /
+  unknown 4. 14 sessions change from the archive's labels: 13 wet to dry
+  (Fuji 2, Motegi 4, Sodegaura 3, Suzuka 1, Tsukuba 3) and 1 dry to wet
+  (Tsukuba). The wet sessions are at Tsukuba (22), Fuji (6) and Sodegaura (6).
+- With the rain alone replaced in the three-state balance on station inputs,
+  the archive's rain labels 26 of 39 exact and 30 dry-or-not where the
+  station gauge gives 37 and 39.
+
+**Through the built code, on the circuit's record**
+
+Everything that reads a condition or the air was rebuilt again on the
+commit that adopts the record (2026-12-12).
+
+**The standing holdout** (`lapsim check-pressure-holdout`, both arms; MAE in
+mbar).
+
+| | Folds | Sessions | Rows | Calculator | Served |
+|---|---|---|---|---|---|
+| Three states, archive (before) | 15 | 129 | 5,703 | 36.2 | 36.1 |
+| Two states, archive | 16 | 130 | 5,719 | 35.9 | 35.8 |
+| **Two states, the record (built)** | 16 | 131 | 5,927 | **40.7** | **41.2** |
+| The same without two sessions of one fold | | 129 | 5,695 | 34.1 | 34.3 |
+
+**The pooled figure is worse, and the cause is the K lookup, not the
+weather.** Two sessions of one fold carry it: the Inferno 86 at Tsukuba in
+the wet on 2025-10-25 08:08 and 2025-10-26 14:37, 232 rows predicted 201 mbar
+too high. On the record they are the only two wet sessions on the A052 (the
+two later runs of 2025-10-25 are dry by the gauge, films 0.97 and 0.94), and
+the fold holds out both. With no wet K for the compound, the lookup takes the
+compound's dry K (about 11 K per g²) before the car's wet K (about 6.7), and
+the predicted temperature rise doubles. The shipped predictors look K up in
+the same order (`predict._lookup_compound_k` before `_lookup_k`), and did
+before this commit: a compound with no wet laps is predicted with its dry K
+in the wet (the Inferno 86 on the A050 today). Section 7 has it as open.
+
+Measured in a scratch run and not built here: with the car's wet K times the
+compound's multiplier taken before the compound's dry K, the same folds
+score 34.7 (calculator) and 34.8 (served); only those two sessions move
+(194.8 → 23.9 and 202.8 → 53.2 mbar).
+
+On the sessions held out both here and on the archive alone (128), the
+calculator is 35.59 on the archive and 35.07 on the record: −0.51 ± 1.41
+by session. Without the 08:08 session (the other is held out only here) it
+is 35.54 and 33.92, **−1.71 ± 0.74 by session and −1.92 ± 1.10 by date**,
+the size the factorial gave.
+
+| | Sessions | Archive | Record | By session |
+|---|---|---|---|---|
+| FJ | 76 | 30.1 | 29.0 | −0.85 ± 0.40 |
+| Inferno 86, without the 08:08 session | 51 | 43.6 | 41.2 | −3.00 ± 1.73 |
+| dry on both | 109 | 35.1 | 34.3 | −0.74 ± 0.54 |
+| wet on both, without the 08:08 session | 18 | 39.4 | 30.7 | −7.6 ± 3.8 |
+
+**The lap-simulation gates** keep their verdicts. B2, B3, C0, C1, C2, C3,
+the pace table, the export and F pass (F: 17 of 17 folds bit for bit, 13,647
+rows); B1 and D1 fail on the same rows, to the same digits, as before the
+two-state rule. What moved from the archive's labels:
+
+- B2: 3 layouts have wet laps (5 on the archive); Tsukuba's is still the
+  only wet track (30 wet-basis laps on 3 days; 0.9 m rms from the dry line,
+  0.7 on the archive).
+- C3: 60 of 80 cells (61 on the archive, 60 before; inside its noise of 2).
+- D2: the null reaches 11 of 48 same-day cells (15 of 52) and 15 of 20
+  other-day cells (7 of 8). The braking term is nearer on 7 of 10 car-days
+  (9 needed) and the wet line on 6 of 8 (7 needed): neither meets its entry
+  rule.

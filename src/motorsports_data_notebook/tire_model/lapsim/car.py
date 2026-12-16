@@ -68,9 +68,10 @@ fitted through a solver; the solver is the gate.
 
 **Air.** An engine makes less power in thin, hot or humid air and the car
 meets less drag in thin air. :func:`air_state` gives each session the
-density of its moist air and the SAE correction factor from the hourly
-weather; a sample's power is corrected to standard air before anything is
-pooled, and the solver is handed the day's air back.
+density of its moist air and the SAE correction factor from its circuit's
+hourly weather record (AMeDAS temperature and humidity where the station has
+the hour, the archive's pressure); a sample's power is corrected to standard
+air before anything is pooled, and the solver is handed the day's air back.
 """
 
 from __future__ import annotations
@@ -83,12 +84,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
 
 from ...tire_etl.kinematics import G_MS2
-from ...tire_etl.paths import weather_dir
 from ..heat_input import CAR_FACTS
 from ..warmup_table import CAR_FIT_ALIASES
+from ..weather_record import load_weather_record
 from . import geometry as geo
 from . import limits as lim
 from . import samples as smp
@@ -337,8 +337,12 @@ def _round(v: float | None, nd: int) -> float | None:
 
 
 def air_state(root: Path, sessions: pd.DataFrame) -> pd.DataFrame:
-    """Per ``session_id``: the air of the hour the session started in,
-    from the hourly weather of its track.
+    """Per ``session_id``: the air of the hour nearest the session's start
+    (within an hour), from its track's hourly weather record
+    (:func:`..weather_record.load_weather_record`: the AMeDAS station's
+    temperature, at the circuit's altitude, and humidity where its cache
+    has the hour, the archive's elsewhere; the pressure is always the
+    archive's ``surface_pressure``).
 
     ``rho`` is the density of the moist air (kg/m³), ``cf`` the SAE J1349
     factor by which a naturally aspirated engine's observed power is
@@ -347,24 +351,18 @@ def air_state(root: Path, sessions: pd.DataFrame) -> pd.DataFrame:
     pressure less the water vapour's), with ``t_c`` and ``rh`` beside
     them. A session without weather within the hour is left out.
     """
-    wx_root = weather_dir(Path(root))
+    record = load_weather_record(Path(root))
     by_track: dict[str, pd.DataFrame] = {}
     need = {"ts_utc", "temperature_2m", "surface_pressure"}
+    if len(record) and need <= set(record.columns):
+        for track, wx in record.groupby("track_canonical", sort=False):
+            wx = wx.assign(ts=pd.to_datetime(wx["ts_utc"], utc=True))
+            wx = wx.dropna(subset=["temperature_2m", "surface_pressure"])
+            by_track[str(track)] = wx.sort_values("ts")
     rows: list[dict] = []
     starts = pd.to_datetime(sessions["session_start_utc"], utc=True)
     for sid, track, start in zip(sessions["session_id"], sessions["track_canonical"], starts):
-        key = str(track)
-        if key not in by_track:
-            files = sorted((wx_root / key).glob("*.parquet")) if (wx_root / key).is_dir() else []
-            frames = [pq.read_table(f).to_pandas() for f in files]
-            wx = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-            if len(wx) and need <= set(wx.columns):
-                wx["ts"] = pd.to_datetime(wx["ts_utc"], utc=True)
-                wx = wx.dropna(subset=["temperature_2m", "surface_pressure"]).sort_values("ts")
-            else:
-                wx = pd.DataFrame()
-            by_track[key] = wx
-        wx = by_track[key]
+        wx = by_track.get(str(track), pd.DataFrame())
         if not len(wx) or pd.isna(start):
             continue
         i = int(np.argmin(np.abs((wx["ts"] - start).dt.total_seconds().to_numpy())))
