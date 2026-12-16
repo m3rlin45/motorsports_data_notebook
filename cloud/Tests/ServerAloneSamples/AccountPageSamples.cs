@@ -21,7 +21,7 @@ internal sealed class AccountPageSamples : SampleFile
             Writes(SignInSql.EndAddressChanges, new AccountId(a.Owner), 1),
             Writes(SignInSql.MakeAddressChange, new NewAddressChange(Guid.CreateVersion7(), a.Owner, "other@alpha.example", World.MadeUp(), later), 1),
             Writes(SignInSql.MakeEndedAddressChange, new NewEndedAddressChange(Guid.CreateVersion7(), a.Owner, World.MadeUp(), later), 1),
-            Reads(SignInSql.AddressChangeToUse, new AddressChangeAt(a.AddressChangeHash), new UsableAddressChange(a.AddressChange, a.Owner, "new@alpha.example")),
+            Reads(SignInSql.AddressChangeToUse, new AddressChangeAt(a.AddressChangeHash), new UsableAddressChange(a.AddressChange, a.Owner, "new@alpha.example", world.When)),
             Writes(SignInSql.ChangeAddress, new NewAddress(a.Owner, "changed@alpha.example"), 1),
             Reads(SignInSql.UseAddressChange, new AddressChangeOf(a.AddressChange, a.Owner), new RowId(a.AddressChange)),
             Writes(SignInSql.EndAddressChange, new RowId(a.AddressChange), 1),

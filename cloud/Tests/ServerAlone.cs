@@ -185,9 +185,9 @@ internal sealed record TwoTeams(
                 insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
                 values (@signIn, @owner, @team, 'browser', @signInHash, @later);
                 insert into account.sign_in_use (sign_in_id, last_seen_at) values (@signIn, now());
-                insert into account.page_pass (id, user_id, team_id, pass_hash, expires_at) values
-                    (@accountPass, @owner, null, @accountPassHash, @later),
-                    (@teamPass, @owner, @team, @teamPassHash, @later);
+                insert into account.page_pass (id, user_id, team_id, pass_hash, created_at, expires_at) values
+                    (@accountPass, @owner, null, @accountPassHash, @when, @later),
+                    (@teamPass, @owner, @team, @teamPassHash, @when, @later);
                 insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at)
                 values (@code, @owner, @team, 'web', @codeHash, @challenge, @later);
                 insert into account.recovery (id, user_id, token_hash, expires_at) values (@recovery, @owner, @recoveryHash, @later);
@@ -196,8 +196,8 @@ internal sealed record TwoTeams(
                     (@assertion, 'authentication', 'assertion of ' || @name, null, null, null, @later),
                     (@recoveryCeremony, 'recovery', 'recovery of ' || @name, null, null, @recovery, @later);
                 insert into account.user_security_event (id, user_id, kind, at, detail) values (@event, @owner, 'enrolled', @when, @name);
-                insert into account.address_change (id, user_id, new_email, token_hash, expires_at)
-                values (@addressChange, @owner, 'new@' || @name || '.example', @addressChangeHash, @later);
+                insert into account.address_change (id, user_id, new_email, token_hash, created_at, expires_at)
+                values (@addressChange, @owner, 'new@' || @name || '.example', @addressChangeHash, @when, @later);
                 """,
                 cancel,
                 ("team", side.Team),
