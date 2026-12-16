@@ -1,0 +1,623 @@
+using System.Globalization;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using InfernoCloud.Data;
+using InfernoCloud.Schema;
+using Npgsql;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>Who sends a statement, as the services send it.</summary>
+internal enum Sender
+{
+    /// <summary>The web server: its login and role, entered through the guard as <see cref="TeamDatabase"/> enters.</summary>
+    Server,
+
+    /// <summary>The sign-in service: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>.</summary>
+    SignIn,
+}
+
+/// <summary>
+/// One side of the planted world (<see cref="TwoTeams"/>): a team, its owner's account with what a
+/// way in rests on, and an account that is no member. Each side's rows in the team tables have the
+/// ids of the other side's (the keys are <c>(team_id, id)</c>, so ids can be shared) and other
+/// contents: a name, an address, a role. Rows outside the team tables have ids of their own.
+/// </summary>
+internal sealed record Side(
+    string Name,
+    Guid Team,
+    Guid Owner,
+    Guid Joiner,
+    string InvitedRole,
+    Guid SignIn,
+    byte[] SignInHash,
+    Guid Credential,
+    byte[] CredentialId,
+    byte[] PublicKey,
+    Guid AccountPass,
+    byte[] AccountPassHash,
+    Guid TeamPass,
+    byte[] TeamPassHash,
+    Guid Code,
+    byte[] CodeHash,
+    byte[] Challenge,
+    Guid Registration,
+    Guid Assertion,
+    Guid RecoveryCeremony,
+    Guid Event,
+    Guid Recovery,
+    byte[] RecoveryHash,
+    Guid AddressChange,
+    byte[] AddressChangeHash
+)
+{
+    /// <summary>The owner's address.</summary>
+    public string OwnerAddress => $"owner@{Name}.example";
+
+    /// <summary>The address the team's pending invitation is to.</summary>
+    public string InvitedAddress => $"invited@{Name}.example";
+
+    public static Side Of(string name, string invitedRole) =>
+        new(
+            name,
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            invitedRole,
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            RandomNumberGenerator.GetBytes(16),
+            RandomNumberGenerator.GetBytes(77),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            World.MadeUp()
+        );
+}
+
+/// <summary>
+/// The world the server-alone proof plants (#443 K10.4): two teams, <see cref="A"/> and
+/// <see cref="B"/>, whose rows in every team table have the same ids, and two accounts that are
+/// members of both (<see cref="First"/> and <see cref="Second"/>). A statement is sent for A, or
+/// for <see cref="First"/> where it crosses teams by design; the other side is B, or
+/// <see cref="Second"/>.
+/// </summary>
+/// <remarks>
+/// It is planted by hand, as the superuser, and not by the flows <see cref="World"/> runs: those
+/// give each team ids of its own, and a statement that lost its team would then find nothing of
+/// the other team's to show.
+/// </remarks>
+internal sealed record TwoTeams(
+    Side A,
+    Side B,
+    Guid First,
+    Guid Second,
+    Guid OwnerPerson,
+    Guid InvitedPerson,
+    Guid FirstPerson,
+    Guid SecondPerson,
+    Guid OwnerMembership,
+    Guid FirstMembership,
+    Guid SecondMembership,
+    Guid Invitation,
+    byte[] InvitationHash,
+    Guid Audit,
+    DateTime When
+)
+{
+    /// <summary>When what is planted to be open ends: an hour after <see cref="When"/>.</summary>
+    public DateTime Later => When.AddHours(1);
+
+    /// <summary>A day before <see cref="When"/>: what counts of the last day count from.</summary>
+    public DateTime DayBefore => When.AddDays(-1);
+
+    public static TwoTeams New() =>
+        new(
+            Side.Of("alpha", "driver"),
+            Side.Of("bravo", "engineer"),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            // To the second, so that what the database gives back is what was written.
+            new DateTime(DateTime.UtcNow.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, DateTimeKind.Utc)
+        );
+
+    /// <summary>
+    /// Every row of the tables of <c>account</c>, <c>operator</c> and <c>team</c> taken away, and the
+    /// world written again, in one transaction: what each run of a statement starts from.
+    /// </summary>
+    public async Task PlantAsync(NpgsqlDataSource superuser, Tables tables, CancellationToken cancel)
+    {
+        await using var connection = await superuser.OpenConnectionAsync(cancel);
+        await using var transaction = await connection.BeginTransactionAsync(cancel);
+        await connection.RunAsync($"truncate {string.Join(", ", tables.All.Select(table => table.Name))}", cancel);
+        await connection.RunAsync(
+            "insert into account.user_account (id, email) values (@first, 'first@members.example'), (@second, 'second@members.example')",
+            cancel,
+            ("first", First),
+            ("second", Second)
+        );
+        foreach (var side in new[] { A, B })
+        {
+            await connection.RunAsync(
+                """
+                insert into operator.team (id, name) values (@team, @name);
+                insert into team.team (team_id) values (@team);
+                insert into team.person (team_id, id, name) values
+                    (@team, @ownerPerson, 'Owner of ' || @name),
+                    (@team, @invitedPerson, 'Invited to ' || @name),
+                    (@team, @firstPerson, 'First member of ' || @name),
+                    (@team, @secondPerson, 'Second member of ' || @name);
+                insert into account.user_account (id, email, email_verified_at) values
+                    (@owner, 'owner@' || @name || '.example', @when),
+                    (@joiner, 'joiner@' || @name || '.example', @when);
+                insert into team.membership (team_id, id, person_id, user_id, role) values
+                    (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
+                    (@team, @firstMembership, @firstPerson, @first, 'driver'),
+                    (@team, @secondMembership, @secondPerson, @second, 'viewer');
+                insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
+                values (@team, @invitation, 'invited@' || @name || '.example', @invitedRole, @invitedPerson, @invitationHash, @later);
+                insert into team.audit_outbox (team_id, id, actor_kind, action, detail) values (@team, @audit, 'operator', 'team made', @name);
+                insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports, created_at)
+                values (@credential, @owner, 1, @credentialId, @publicKey, 5, true, '{internal}', @when);
+                insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
+                values (@signIn, @owner, @team, 'browser', @signInHash, @later);
+                insert into account.sign_in_use (sign_in_id, last_seen_at) values (@signIn, now());
+                insert into account.page_pass (id, user_id, team_id, pass_hash, expires_at) values
+                    (@accountPass, @owner, null, @accountPassHash, @later),
+                    (@teamPass, @owner, @team, @teamPassHash, @later);
+                insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at)
+                values (@code, @owner, @team, 'web', @codeHash, @challenge, @later);
+                insert into account.recovery (id, user_id, token_hash, expires_at) values (@recovery, @owner, @recoveryHash, @later);
+                insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, recovery_id, expires_at) values
+                    (@registration, 'registration', 'registration of ' || @name, @team, @invitation, null, @later),
+                    (@assertion, 'authentication', 'assertion of ' || @name, null, null, null, @later),
+                    (@recoveryCeremony, 'recovery', 'recovery of ' || @name, null, null, @recovery, @later);
+                insert into account.user_security_event (id, user_id, kind, at, detail) values (@event, @owner, 'enrolled', @when, @name);
+                insert into account.address_change (id, user_id, new_email, token_hash, expires_at)
+                values (@addressChange, @owner, 'new@' || @name || '.example', @addressChangeHash, @later);
+                """,
+                cancel,
+                ("team", side.Team),
+                ("name", side.Name),
+                ("owner", side.Owner),
+                ("joiner", side.Joiner),
+                ("first", First),
+                ("second", Second),
+                ("ownerPerson", OwnerPerson),
+                ("invitedPerson", InvitedPerson),
+                ("firstPerson", FirstPerson),
+                ("secondPerson", SecondPerson),
+                ("ownerMembership", OwnerMembership),
+                ("firstMembership", FirstMembership),
+                ("secondMembership", SecondMembership),
+                ("invitation", Invitation),
+                ("invitationHash", InvitationHash),
+                ("invitedRole", side.InvitedRole),
+                ("audit", Audit),
+                ("credential", side.Credential),
+                ("credentialId", side.CredentialId),
+                ("publicKey", side.PublicKey),
+                ("signIn", side.SignIn),
+                ("signInHash", side.SignInHash),
+                ("accountPass", side.AccountPass),
+                ("accountPassHash", side.AccountPassHash),
+                ("teamPass", side.TeamPass),
+                ("teamPassHash", side.TeamPassHash),
+                ("code", side.Code),
+                ("codeHash", side.CodeHash),
+                ("challenge", side.Challenge),
+                ("recovery", side.Recovery),
+                ("recoveryHash", side.RecoveryHash),
+                ("registration", side.Registration),
+                ("assertion", side.Assertion),
+                ("recoveryCeremony", side.RecoveryCeremony),
+                ("event", side.Event),
+                ("addressChange", side.AddressChange),
+                ("addressChangeHash", side.AddressChangeHash),
+                ("when", When),
+                ("later", Later)
+            );
+        }
+
+        // The second account's person is removed in A and not in B: a membership asked of A that
+        // found its person by id alone would find B's twin, who is not removed.
+        await connection.RunAsync(
+            "update team.person set removed_at = @when where team_id = @team and id = @person",
+            cancel,
+            ("when", When),
+            ("team", A.Team),
+            ("person", SecondPerson)
+        );
+        await transaction.CommitAsync(cancel);
+    }
+
+    /// <summary>
+    /// The other side of a statement's run: for one held to its team, team B (its rows in the team
+    /// tables, and every row elsewhere that names B or an account of B's alone); for one of the file
+    /// that crosses teams, held to its account, the second account and every row that names it.
+    /// </summary>
+    public OtherSide OtherOf(bool crossesTeams) =>
+        crossesTeams ? new OtherSide(null, [Second]) : new OtherSide(B.Team, [B.Team, B.Owner, B.Joiner]);
+}
+
+/// <summary>
+/// What of the planted world is the other side's: in a team table, a row of <paramref name="Team"/>
+/// or one that names a seed; elsewhere, a row that names a seed, or a row that names such a row,
+/// and so on (a sign-in's last use names the sign-in, a ceremony its recovery).
+/// </summary>
+/// <param name="Team">The other team; null where the other side is an account's.</param>
+/// <param name="Seeds">The ids the other side starts from.</param>
+internal sealed record OtherSide(Guid? Team, Guid[] Seeds)
+{
+    /// <summary>The rows of <paramref name="rows"/> that are the other side's.</summary>
+    public HashSet<Row> Of(IReadOnlyCollection<Row> rows)
+    {
+        var ids = Seeds.Select(seed => seed.ToString("D")).ToHashSet(StringComparer.Ordinal);
+        for (var grew = true; grew;)
+        {
+            grew = false;
+            foreach (var row in rows.Where(row => !row.InTeam && row.Names(ids)))
+            {
+                grew |= row.Values.TryGetValue("id", out var id) && id is not null && ids.Add(id);
+            }
+        }
+
+        var team = Team?.ToString("D");
+        return [.. rows.Where(row => (row.InTeam && team is not null && row.Values.GetValueOrDefault("team_id") == team) || row.Names(ids))];
+    }
+}
+
+/// <summary>A table of <c>account</c>, <c>operator</c> or <c>team</c>, with its primary key's columns.</summary>
+internal sealed record Table(string Name, bool InTeam, string[] Key);
+
+/// <summary>The tables a run is read over, from the catalog: every table of <c>account</c>, <c>operator</c> and <c>team</c>.</summary>
+internal sealed record Tables(IReadOnlyList<Table> All)
+{
+    public static async Task<Tables> ReadAsync(NpgsqlDataSource superuser, CancellationToken cancel)
+    {
+        var all = new List<Table>();
+        await using var command = superuser.CreateCommand(
+            $"""
+            select format('%I.%I', n.nspname, c.relname), n.nspname = '{Roles.TeamSchema}',
+                coalesce((
+                    select array_agg(a.attname::text order by k.ord)
+                    from pg_catalog.pg_index i
+                    cross join lateral unnest(i.indkey::int2[]) with ordinality as k (attnum, ord)
+                    join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum = k.attnum
+                    where i.indrelid = c.oid and i.indisprimary
+                ), '{"{}"}')
+            from pg_catalog.pg_class c
+            join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('{Roles.AccountSchema}', '{Roles.OperatorSchema}', '{Roles.TeamSchema}') and c.relkind in ('r', 'p')
+            order by 1
+            """
+        );
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        while (await reader.ReadAsync(cancel))
+        {
+            all.Add(new Table(reader.GetString(0), reader.GetBoolean(1), reader.GetFieldValue<string[]>(2)));
+        }
+
+        return new Tables(all);
+    }
+
+    public IEnumerable<Table> Team => All.Where(table => table.InTeam);
+
+    /// <summary>Every row of every table, as the superuser reads it.</summary>
+    public async Task<IReadOnlyList<Row>> RowsAsync(NpgsqlDataSource superuser, CancellationToken cancel)
+    {
+        var rows = new List<Row>();
+        await using var command = superuser.CreateCommand(
+            string.Join("\nunion all\n", All.Select((table, index) => $"select {index}, to_jsonb(t)::text from {table.Name} t"))
+        );
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        while (await reader.ReadAsync(cancel))
+        {
+            rows.Add(Row.Of(All[reader.GetInt32(0)], reader.GetString(1)));
+        }
+
+        return rows;
+    }
+}
+
+/// <summary>
+/// A row as the superuser read it: its table, its key, its whole text, and its values that are
+/// text in JSON (ids, names, addresses, hashes, times), each as PostgreSQL writes it.
+/// </summary>
+internal sealed record Row(string Table, bool InTeam, string Key, string Text, IReadOnlyDictionary<string, string?> Values)
+{
+    public static Row Of(Table table, string text)
+    {
+        using var json = JsonDocument.Parse(text);
+        var values = json.RootElement.EnumerateObject()
+            .ToDictionary(column => column.Name, column => column.Value.ValueKind == JsonValueKind.String ? column.Value.GetString() : null, StringComparer.Ordinal);
+        var key = table.Key.Length == 0 ? text : string.Join(", ", table.Key.Select(column => json.RootElement.GetProperty(column).GetRawText()));
+        return new Row(table.Name, table.InTeam, key, text, values);
+    }
+
+    /// <summary>Whether a value of the row is one of <paramref name="ids"/>.</summary>
+    public bool Names(IReadOnlySet<string> ids) => Values.Values.Any(value => value is not null && ids.Contains(value));
+
+    public override string ToString() => $"{Table} {Text}";
+
+    public bool Equals(Row? other) => other is not null && Table == other.Table && Text == other.Text;
+
+    public override int GetHashCode() => HashCode.Combine(Table, Text);
+}
+
+/// <summary>What a statement answered: its rows, each as text, and every value in them; or how many rows it wrote.</summary>
+internal sealed record Answered(IReadOnlyList<string> Rows, IReadOnlyList<string> Values, int? Written)
+{
+    /// <summary>The rows, in no order: a statement's order is not what the proof is about.</summary>
+    public string Shown => Written is { } written ? $"{written} row(s) written" : $"[{string.Join("; ", Rows.Order(StringComparer.Ordinal))}]";
+
+    /// <summary>
+    /// Whether it reached a row: wrote one, or answered one that holds something. A row of nothing
+    /// but false, zero or null (an <c>exists</c> that found nothing, a count of none) reaches none.
+    /// </summary>
+    public bool Reached => Written > 0 || Rows.Count > 0 && Values.Any(value => value is not ("false" or "0" or "null"));
+
+    public static Answered OfRows<TRow>(IEnumerable<TRow> rows)
+    {
+        var printed = rows.Select(row => Printed(row!)).ToList();
+        return new Answered([.. printed.Select(row => string.Join(", ", row.Select(pair => $"{pair.Name}={pair.Value}")))], [.. printed.SelectMany(row => row.Select(pair => pair.Value))], null);
+    }
+
+    public static Answered OfWritten(int written) => new([], [], written);
+
+    /// <summary>A row record's values, by its properties in order, each written as PostgreSQL writes it in JSON where it can be.</summary>
+    private static List<(string Name, string Value)> Printed(object row) =>
+        [
+            .. row.GetType()
+                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(property => property.GetIndexParameters().Length == 0 && property.Name != "EqualityContract")
+                .Select(property => (property.Name, Value(property.GetValue(row)))),
+        ];
+
+    private static string Value(object? value) =>
+        value switch
+        {
+            null => "null",
+            byte[] bytes => $"\\x{Convert.ToHexStringLower(bytes)}",
+            string[] texts => $"{{{string.Join(",", texts)}}}",
+            Guid id => id.ToString("D"),
+            bool flag => flag ? "true" : "false",
+            DateTime moment => moment.ToString("O", CultureInfo.InvariantCulture),
+            IFormattable other => other.ToString(null, CultureInfo.InvariantCulture),
+            _ => value.ToString() ?? "null",
+        };
+}
+
+/// <summary>The services' ways to the database, one pool of one connection each, as a run sends a statement.</summary>
+internal sealed class Senders(MainDatabase server, MainDatabase signIn, byte[] hash, CancellationToken cancel)
+{
+    /// <summary>A request of the web server's: its role, the guard entered with the planted sign-in's hash, as <see cref="TeamDatabase"/> does it.</summary>
+    public async Task<T> AsServerAsync<T>(Func<TeamRequest, Task<T>> work) =>
+        await new TeamDatabase(server).InRequestAsync(hash, work, cancel) switch
+        {
+            Entry<T>.Admitted admitted => admitted.Answer,
+            _ => throw new InvalidOperationException("the guard did not admit the planted sign-in"),
+        };
+
+    /// <summary>A transaction of the sign-in service's, as its own methods take one.</summary>
+    public Task<T> AsSignInAsync<T>(Func<Transaction, Task<T>> work) => signIn.InTransactionAsync(SignInDatabase.Role, work, cancel);
+}
+
+/// <summary>
+/// The server alone (#443 K10.4): with row-level security switched off, every
+/// statement the services can send is run as the role that sends it, on a world of two teams that
+/// share their ids, and must still touch its own team alone.
+/// </summary>
+/// <remarks>
+/// <para>Each run of a sample starts from the world planted again (<see cref="TwoTeams.PlantAsync"/>),
+/// is committed, and is held to:</para>
+/// <list type="bullet">
+/// <item>what the sample says it answers or writes, which is also what it answered with the policies
+/// on (the same run, before they were switched off);</item>
+/// <item>no row of the other side's in its answer: no value that only the other side's rows hold;</item>
+/// <item>nothing of the other side's changed: its rows, read by the superuser, the same before and
+/// after; and with the policies on and off, the same rows of each table added, removed and changed;</item>
+/// <item>a row reached by at least one run of the sample; an error, or no rows, is a failure.</item>
+/// </list>
+/// <para>A statement of the file that crosses teams by design is held to its account and not its
+/// team: the other side is the second account, which is a member of both teams.</para>
+/// </remarks>
+internal static class ServerAlone
+{
+    /// <summary>Who sends the statements of a file, by the file; null for a file the proof does not know.</summary>
+    public static Sender? SenderOf(FoundStatement statement) =>
+        statement.CrossesTeams ? Sender.SignIn
+        : statement.File == Path.Combine("Data", "TeamSql.cs") ? Sender.Server
+        : statement.File == Path.Combine("Data", "SignInSql.cs") ? Sender.SignIn
+        : null;
+
+    /// <summary>The name of the field of our assemblies that holds a statement, as the scan names it; null where none does.</summary>
+    public static string? NameOf(object statement) => Fields.Value.GetValueOrDefault(statement);
+
+    private static readonly Lazy<Dictionary<object, string>> Fields = new(() =>
+        StatementScan
+            .OursByTheManifests()
+            .Select(name => System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name)))
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => !type.ContainsGenericParameters)
+            .SelectMany(type => type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            .Where(field => field.FieldType.IsGenericType && field.FieldType.GetGenericTypeDefinition() == typeof(Statement<,>))
+            .ToDictionary(field => field.GetValue(null)!, field => $"{field.DeclaringType!.Name}.{field.Name}", ReferenceEqualityComparer.Instance)
+    );
+
+    /// <summary>
+    /// Row-level security switched off and not forced on every table of <c>team</c>, found from the
+    /// catalog: in the tests' throwaway database only, which the next test deploys again.
+    /// </summary>
+    /// <returns>The team tables it was switched off on.</returns>
+    public static async Task<string[]> SwitchOffAsync(NpgsqlDataSource superuser, Tables tables, CancellationToken cancel)
+    {
+        var team = tables.Team.Select(table => table.Name).ToArray();
+        foreach (var table in team)
+        {
+            await superuser.RunAsync($"alter table {table} disable row level security, no force row level security", cancel);
+        }
+
+        return team;
+    }
+
+    /// <summary>The team tables on which row-level security is on or forced, from the catalog.</summary>
+    public static Task<string[]> StillOnAsync(NpgsqlDataSource superuser, CancellationToken cancel) =>
+        superuser.ScalarAsync<string[]>(
+            $"""
+            select coalesce(array_agg(format('%I.%I', n.nspname, c.relname) order by c.relname), '{"{}"}')
+            from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = '{Roles.TeamSchema}' and c.relkind in ('r', 'p') and (c.relrowsecurity or c.relforcerowsecurity)
+            """,
+            cancel
+        );
+
+    /// <summary>A run of a sample: what it answered, and how many rows of each table it added, removed and changed.</summary>
+    public sealed record Ran(string Answer, string Changed);
+
+    /// <summary>
+    /// Every run of a sample, each from the world planted again and committed, held to the rules
+    /// above (<see cref="ServerAlone"/>).
+    /// </summary>
+    /// <param name="on">With the policies off: the same sample's runs with them on, which these must match.</param>
+    /// <param name="problems">Where what it breaks is written, each line naming the statement.</param>
+    /// <returns>The runs, to be matched by the runs with the policies off.</returns>
+    public static async Task<IReadOnlyList<Ran>> RunAsync(
+        Sample sample,
+        string name,
+        Sender sender,
+        bool crossesTeams,
+        TwoTeams world,
+        Tables tables,
+        NpgsqlDataSource superuser,
+        Senders senders,
+        IReadOnlyList<Ran>? on,
+        List<string> problems,
+        CancellationToken cancel
+    )
+    {
+        var policies = on is null ? "policies on" : "policies off";
+        void Problem(int run, string what) => problems.Add($"{name} (run {run + 1}, {policies}): {what}");
+
+        var other = world.OtherOf(crossesTeams);
+        var ran = new List<Ran>();
+        var reached = false;
+        for (var run = 0; run < sample.Runs; run++)
+        {
+            await world.PlantAsync(superuser, tables, cancel);
+            var before = await tables.RowsAsync(superuser, cancel);
+            Answered answer;
+            try
+            {
+                answer = await sample.SendAsync(senders, sender, run);
+            }
+            catch (Exception failed) when (failed is DatabaseException or InvalidOperationException)
+            {
+                Problem(run, $"it failed: {failed.Message}");
+                ran.Add(new Ran("failed", ""));
+                continue;
+            }
+
+            var after = await tables.RowsAsync(superuser, cancel);
+            var all = before.Concat(after).ToHashSet();
+            var others = other.Of(all);
+            var changed = Changed(before, after);
+            ran.Add(new Ran(answer.Shown, changed));
+            reached |= answer.Reached;
+            if (answer.Rows.Count == 0 && answer.Written is null or 0)
+            {
+                Problem(run, "it answered no rows and wrote none, which proves nothing");
+            }
+
+            if (answer.Shown != sample.Expected(run).Shown)
+            {
+                Problem(run, $"it answered {answer.Shown}, and the sample says {sample.Expected(run).Shown}");
+            }
+
+            if (on is not null && on[run].Answer != answer.Shown)
+            {
+                Problem(run, $"it answered {answer.Shown}, and with the policies on {on[run].Answer}");
+            }
+
+            if (on is not null && on[run].Changed != changed)
+            {
+                Problem(run, $"it changed {Said(changed)}, and with the policies on {Said(on[run].Changed)}");
+            }
+
+            // A value only the other side's rows hold, in what it answered: a row of the other side's.
+            var theirs = others.SelectMany(row => row.Values.Values).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            theirs.ExceptWith(all.Except(others).SelectMany(row => row.Values.Values).OfType<string>());
+            foreach (var shown in answer.Values.Where(theirs.Contains).Distinct())
+            {
+                Problem(run, $"it answered {shown}, which only the other side's rows hold");
+            }
+
+            var gone = before.Where(others.Contains).Except(after).ToList();
+            var come = after.Where(others.Contains).Except(before).ToList();
+            foreach (var row in gone)
+            {
+                Problem(run, $"the other side's row {row} is gone or changed");
+            }
+
+            foreach (var row in come)
+            {
+                Problem(run, $"the other side's row {row} was written");
+            }
+        }
+
+        if (!reached)
+        {
+            problems.Add($"{name} ({policies}): no run of its sample reached a row, so the sample proves nothing");
+        }
+
+        return ran;
+
+        static string Said(string changed) => changed.Length == 0 ? "nothing" : changed;
+    }
+
+    /// <summary>How many rows of each table were added, removed and changed, by their keys.</summary>
+    private static string Changed(IReadOnlyList<Row> before, IReadOnlyList<Row> after)
+    {
+        var was = before.ToDictionary(row => (row.Table, row.Key), row => row.Text);
+        var now = after.ToDictionary(row => (row.Table, row.Key), row => row.Text);
+        return string.Join(
+            "; ",
+            was.Keys.Union(now.Keys)
+                .GroupBy(key => key.Table)
+                .OrderBy(table => table.Key, StringComparer.Ordinal)
+                .Select(table =>
+                    (
+                        table.Key,
+                        Added: table.Count(key => !was.ContainsKey(key)),
+                        Removed: table.Count(key => !now.ContainsKey(key)),
+                        Changed: table.Count(key => was.TryGetValue(key, out var old) && now.TryGetValue(key, out var made) && old != made)
+                    )
+                )
+                .Where(counted => counted.Added + counted.Removed + counted.Changed > 0)
+                .Select(counted => $"{counted.Key}: {counted.Added} added, {counted.Removed} removed, {counted.Changed} changed")
+        );
+    }
+}

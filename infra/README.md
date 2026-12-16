@@ -664,6 +664,24 @@ no statement of the web server's ("the database alone", #443 K10.4): for every t
 by name from the catalog, a request entered for one team sees no row of another and no statement
 it sends reaches one.
 
+The other half is "the server alone" (#443 K10.4; `cloud/Tests/ServerAloneTests.cs`): every
+statement of the build, run as the role that sends it (the web server's through the guard's entry),
+with row-level security switched off and not forced on every team table, found from the catalog,
+in the tests' throwaway database only. Two teams are planted whose rows in every team table have
+the same ids and other contents, and each statement has one sample: its arguments and what it must
+answer or write. The samples are in `cloud/Tests/ServerAloneSamples/`, a file for each part of the
+build, which one test gathers. A run must answer what its sample says, as it did with the policies
+on; answer no value that only the other team's rows hold; leave the other team's rows as they were;
+and reach a row: an error, or no rows, fails. A statement of the file that crosses teams by design
+is held to its account instead: nothing of another account's. The sign-in service's policies let it
+reach every team's memberships, invitations, people and anchor rows, so there the statement's own
+binding is the only fence. Statements written unbound on purpose, kept in the tests, must be caught
+on the same world. When it fails: a statement with no sample is given one, in its part's file or a
+new one, and the rows it needs are planted in `TwoTeams` (a new team table needs rows of both teams
+under the same ids there); a statement that shows or changes the other team's rows is bound to
+`@team` (or to its account) in the statement itself, never by changing the sample to what it
+answered.
+
 | The failure issue names | It means | Do |
 |---|---|---|
 | `guard` | a role was changed between deploys and is put back; nothing else moved | open the build's link: the log names what was changed. Re-run the workflow on GitHub |
