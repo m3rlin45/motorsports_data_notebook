@@ -61,10 +61,10 @@ class TestBestRatio:
         frames = []
         for corner in range(4):
             frames.append(_passes(rng, corner, "dry", 300, 1.4))
-            frames.append(_passes(rng, corner, "wet", 16, 1.4 * 0.90, date="damp"))
+            frames.append(_passes(rng, corner, "wet", 16, 1.4 * 0.90, date="light"))
             frames.append(_passes(rng, corner, "wet", 16, 1.4 * 0.75, date="soaked"))
         days = wet.day_levels(pd.concat(frames)).set_index("date")
-        assert days.loc["damp", "ratio"] == pytest.approx(0.90, abs=0.02)
+        assert days.loc["light", "ratio"] == pytest.approx(0.90, abs=0.02)
         assert days.loc["soaked", "ratio"] == pytest.approx(0.75, abs=0.02)
         assert (days["corners"] == 4).all() and (days["passes"] == 64).all()
         # pooled, the best moments are the driest day's

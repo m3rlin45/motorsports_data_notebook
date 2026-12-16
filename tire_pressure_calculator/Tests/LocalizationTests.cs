@@ -14,7 +14,7 @@ public class LocalizationTests
         "CurrentTemp", "TargetTempCorr", "PredictedHotTemp", "TargetBar",
         "SetCold", "ResetButton",
         "Track", "Car", "Condition", "LapWithinStint", "Ambient", "CloudCover",
-        "ConditionDry", "ConditionDamp", "ConditionWet",
+        "ConditionDry", "ConditionWet", "ConditionHint",
         "TempAdjustZero", "TempAdjustFormat",
         "PredictedHotPrefix", "LastUpdatedFormat",
         "GsiAttribution", "PaceOutsideSupport", "PaceNoSolution", "PickRawCarHint",

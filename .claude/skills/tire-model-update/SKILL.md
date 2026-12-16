@@ -241,9 +241,15 @@ block matched, cold pressures, tire compound, condition). Cached per day in
 changed re-parse. It prints `days= cached= parsed= errors= rows=`; a non-zero
 `errors` is a day the model answered badly — re-run with `--force`, and if it
 persists read the day's `session_notes/<date>.json` `input`. `tire-weather` fetches
-Open-Meteo history only for uncached (track, date) pairs — network required; if it
-fails, retry once, otherwise report and continue (the model falls back to track
-medians for missing weather).
+Open-Meteo history for each new track day and the two days before it (UTC days
+D − 3 … D), one request per run of missing days — network required; it prints
+`weather: tracks= dates= days= cached= requests= failed= added= filled= differing=`.
+If `failed` is above zero, retry once, otherwise report and continue (the model
+falls back to track medians for missing weather, and the build logs sessions with
+less than 48 h of weather history). `differing` above zero means the archive has
+revised hours already cached; they are kept as cached; report it. The notes'
+`track_condition` is the driver's word ("damp" included) and is not the model's
+condition, which is dry or wet from the weather (`docs/track_moisture.md`).
 
 ## 4. Sensor audit
 
@@ -308,7 +314,8 @@ look for one session carrying a large bias — a bad stint anchor (stale TPMS
 wake-up reading, mid-track file start) looks like +30 to +50 °C on every
 lap of one stint, and the fix belongs in the extractor, not the model.
 
-**Rain buckets.** Damp and wet τ/K are fitted per condition with
+**Rain buckets.** Wet τ/K are fitted per condition (dry, wet: no third
+state since 2026-12-12) with
 τ_rain ≤ τ_dry bounded inside the fit, and only when a (car, track) rain
 bucket has ≥ 3 sessions; thinner buckets fall back to dry at prediction.
 The holdout prints a per-condition table — quote the wet row alongside dry,

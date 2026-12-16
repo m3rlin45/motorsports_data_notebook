@@ -233,7 +233,7 @@ def _collect_holdout_frame(
 
 
 def _session_conditions(root: Path) -> dict[str, str]:
-    """Per-session track condition (dry/damp/wet/unknown) from the same
+    """Per-session track condition (dry/wet/unknown) from the same
     weather classification the fit uses (see ``warmup_table._attach_weather``)."""
     from .warmup_table import _attach_weather, _load_filtered_laps, _load_weather
 
@@ -258,7 +258,7 @@ def _pick_holdout_sessions(
 
     Buckets are ``(track, car, condition)`` when ``session_condition`` is
     given (the production path), else ``(track, car)``. Dry buckets need
-    ``min_bucket_size`` sessions to be eligible; damp/wet buckets are far
+    ``min_bucket_size`` sessions to be eligible; wet buckets are far
     smaller, so they use ``rain_min_bucket_size`` — without that, no rain
     session would ever be held out and the rain numbers would be whatever
     happened to fall into the dry slices. Sessions with ``unknown``

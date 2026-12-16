@@ -107,13 +107,15 @@ def _load_model(dataset_root: Path | None) -> dict[str, Any]:
 
 DEFAULT_CONDITION = "dry"
 
+#: The track states a prediction is asked for (the label of
+#: :mod:`.wetness`: wet or dry, no third state).
+TRACK_CONDITIONS = ("dry", "wet")
+
 # Per-condition fallback order: when the requested condition has no fit,
-# walk this list. Each list begins with the requested condition and walks
-# through physically-closest neighbors before giving up.
+# walk this list. Each list begins with the requested condition.
 _CONDITION_FALLBACK = {
     "dry": ("dry",),
-    "damp": ("damp", "dry"),  # if no damp data, fall back to dry
-    "wet": ("wet", "damp", "dry"),  # prefer damp over dry when wet data missing
+    "wet": ("wet", "dry"),  # no wet data: the dry entry
 }
 
 
@@ -313,11 +315,11 @@ def _lookup_g2(
     """Return (g2_typ, n_laps_used, source) — the corner's ``q_typ_by_corner``
     value on a schema-v5 artifact when ``corner`` is given.
 
-    Fallback walks the condition chain ((wet) → damp → dry, (damp) → dry,
-    (dry) → dry), then (track, car) pooled across conditions, then (track),
-    then global (:func:`_answering_rows`). A raw car (``car_aliases``) reads
-    its own entry before the pooled car's at each of the first two steps
-    (:func:`_entry_row`); the track and global steps average the pooled rows.
+    Fallback walks the condition chain (wet → dry), then (track, car) pooled
+    across conditions, then (track), then global (:func:`_answering_rows`). A
+    raw car (``car_aliases``) reads its own entry before the pooled car's at
+    each of the first two steps (:func:`_entry_row`); the track and global
+    steps average the pooled rows.
     """
     rows, tag = _answering_rows(
         model, "g2_typ_by_track_car_cond", track, car, condition, global_step=True
@@ -566,10 +568,13 @@ def predict_cold_pressure(
         reach their hot temperature sooner and end hotter; enter the TPMS
         reading from the pit lane to capture that.
     track_condition
-        One of ``"dry"`` (default), ``"damp"`` (light drizzle, 0.1–1 mm/hr),
-        or ``"wet"`` (≥ 1 mm/hr). Picks the condition-specific K, τ_sec,
+        ``"dry"`` (default) or ``"wet"``: the track state the model is
+        trained on (:mod:`.wetness`; wet is a film of water on the track,
+        raining or just stopped). Picks the condition-specific K, τ_sec,
         ⟨g²⟩, and lap_time_typ. Falls back to ``"dry"`` per-bucket when
-        the requested condition has no data.
+        the requested condition has no data. Anything else (``"damp"``,
+        the third state of models before 2026-12-12, included) raises
+        ``ValueError``.
     """
     model = _model if _model is not None else _load_model(dataset_root)
 
@@ -580,8 +585,8 @@ def predict_cold_pressure(
     car = fitted_car(model, car)
 
     cond = str(track_condition or "dry").lower()
-    if cond not in {"dry", "damp", "wet"}:
-        raise ValueError(f"track_condition must be one of dry/damp/wet; got {track_condition!r}")
+    if cond not in TRACK_CONDITIONS:
+        raise ValueError(f"track_condition must be dry or wet; got {track_condition!r}")
 
     # Lookups (all condition-aware where applicable)
     lap_time_typ_s, lt_n, _lt_source = _lookup_lap_time(model, track, entry_car, cond)

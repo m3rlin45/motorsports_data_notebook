@@ -191,11 +191,24 @@ public class TireModelTests
     }
 
     [Fact]
-    public void AvailableConditions_ContainsDryDampWet()
+    public void AvailableConditions_AreDryAndWet()
     {
         var model = LoadBundled();
-        Assert.Equal(new[] { "dry", "damp", "wet" }, model.AvailableConditions);
+        Assert.Equal(new[] { "dry", "wet" }, model.AvailableConditions);
         Assert.Equal("dry", model.DefaultCondition);
+    }
+
+    [Fact]
+    public void AvailableConditions_LeaveOutAnOlderArtifactsDamp()
+    {
+        // An artifact from before 2026-12-12 lists a third state, "damp": no
+        // prediction is asked for it, so it is not offered, nor its default.
+        var older = new TireModel(LoadBundled().Dto with
+        {
+            Conditions = new ConditionsConfigDto(new[] { "dry", "damp", "wet" }, "damp"),
+        });
+        Assert.Equal(new[] { "dry", "wet" }, older.AvailableConditions);
+        Assert.Equal("dry", older.DefaultCondition);
     }
 
     [Fact]
@@ -216,15 +229,9 @@ public class TireModelTests
     }
 
     [Fact]
-    public void ConditionChain_Damp_FallsBackToDry()
+    public void ConditionChain_Wet_FallsBackToDry()
     {
-        Assert.Equal(new[] { "damp", "dry" }, TireModel.ConditionChain("damp"));
-    }
-
-    [Fact]
-    public void ConditionChain_Wet_PrefersDampOverDry()
-    {
-        Assert.Equal(new[] { "wet", "damp", "dry" }, TireModel.ConditionChain("wet"));
+        Assert.Equal(new[] { "wet", "dry" }, TireModel.ConditionChain("wet"));
     }
 
     // ---------- Lookup helpers ----------
@@ -243,7 +250,7 @@ public class TireModelTests
     public void LookupK_FJ_Wet_ResolvesToAFittedBucketThroughTheChain()
     {
         // Rain τ/K are fitted per condition when a (car, track) rain bucket has
-        // enough sessions, else the lookup walks wet → damp → dry. Either way a
+        // enough sessions, else the lookup walks wet → dry. Either way a
         // wet FJ lookup must land on a fitted (FJ, fl, *) bucket, never a prior.
         var model = LoadBundled();
         var k = model.LookupK("FJ", "fl", "wet");

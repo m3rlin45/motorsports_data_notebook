@@ -13,8 +13,8 @@ What is served at a (track, car, condition) the simulation covers:
   the heat read log-log at the row's lap time (in the tyres' frame, with
   no factor, #376);
 - **the typical lap time** is, in the dry, the table's lap at the raw
-  car's fed use (:func:`~.car_gate.fed_use`); in the wet and the damp the
-  model's own logged lap time for the cell, where the chain finds one
+  car's fed use (:func:`~.car_gate.fed_use`); in the wet the model's own
+  logged lap time for the cell, where the chain finds one
   (:attr:`ServeRules.wet_lap_time`), with no simulated lap-time row;
 - **the out-lap** is the cell's own logged out-lap where the model has one
   (the simulated out-lap is driven at the flying knob, which a real
@@ -32,7 +32,7 @@ What is served at a (track, car, condition) the simulation covers:
 Every row the simulation writes carries ``source: "sim"`` (a logged row
 has none, or ``"logged"``) and a simulated curve its ``support``: the lap
 times of the car's logged range of use (``use_max`` and ``use_min``; the
-wet laps' slow end for a wet or damp row), which the calculators flag a
+wet laps' slow end for a wet row), which the calculators flag a
 target outside of. Neither moves a number.
 
 :class:`ServeRules` holds each rule apart, so that the arm can be moved
@@ -121,7 +121,7 @@ def pooled_as(model: dict[str, Any], raw_car: str) -> str:
 def support_of(src: pr.SimSource, condition: str) -> dict[str, float]:
     """The lap times of the export's logged range of use: ``lap_time_min_s``
     at ``use_max``, ``lap_time_max_s`` at the slow end (the dry laps' for a
-    dry row, the wet laps' as well for a wet or damp one); empty without a
+    dry row, the wet laps' as well for a wet one); empty without a
     range."""
     sup = src.export.support or {}
     hi = sup.get("use_max")
@@ -145,10 +145,10 @@ def sim_entry(
     rules: ServeRules,
 ) -> tuple[pr.Entry | None, bool]:
     """The simulated entry of (track, ``raw_car``, condition) and whether
-    the model's own lap-time row is kept (the wet and damp under
+    the model's own lap-time row is kept (the wet under
     ``wet_lap_time="chain"``): ``(entry, keep_lap_row)``. In the dry, and
     under ``"fed"``, the entry's lap is the table's at the fed use. Under
-    ``"chain"`` a wet or damp cell is served only where the model has a
+    ``"chain"`` a wet cell is served only where the model has a
     logged typical lap time of its own for exactly that condition (the
     raw car's or its pooled car's; the lead, 2026-11-27): the dry table is
     read at it (the owner's #208 ruling) and the row is kept. Elsewhere
@@ -286,7 +286,7 @@ def serve_cell(
     rules: ServeRules,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """``model`` with (track, ``raw_car``) served in each of ``conditions``
-    from one table, the dry first, so that a wet or damp row is read at the
+    from one table, the dry first, so that a wet row is read at the
     lap time the chain gives it once the dry is served (what ships, and so
     what the holdout's ``served`` arm places): ``(model, how)``, ``how``
     saying per condition ``sim`` or why not."""

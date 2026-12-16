@@ -400,9 +400,13 @@
                      Watermark="1:05.2" />
           </StackPanel>
         </WrapPanel>
-        <!-- A saved pooled car (FJ) reads the pooled entry; a simulated pace
+        <!-- What the condition label means (wet: raining or just stopped);
+             a saved pooled car (FJ) reads the pooled entry; a simulated pace
              curve flags a lap time outside the car's logged pace, or faster
              than its limit (answered either way). Mirrors the web app. -->
+        <TextBlock Text="{Binding T_ConditionHint}"
+                   FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                   HorizontalAlignment="Center" TextAlignment="Center" Margin="6,2" />
         <TextBlock Text="{Binding CarHintText}" IsVisible="{Binding ShowCarHint}"
                    FontSize="12" Opacity="0.7" TextWrapping="Wrap"
                    HorizontalAlignment="Center" TextAlignment="Center" Margin="6,2" />
