@@ -827,12 +827,16 @@ public sealed class WebApiTests(TestCluster cluster)
         "two marks",
         "a wrong mark",
         "another session's mark",
+        "another session's cookie",
+        "another session's cookie beside it",
         "the stored hash for a mark",
     };
 
     /// <summary>
-    /// Each fault of the cookie or the mark is signed out: 401, the cookie cleared, and nothing
-    /// revoked: the session reads again as it was.
+    /// Each fault of the cookie or the mark is signed out: 401, and nothing revoked: the session
+    /// reads again as it was. The cookie is cleared where two arrived, one of them written by
+    /// another host; every other fault leaves it as it is, since none shows that its session has
+    /// ended and the cookie may be another tab's live session.
     /// </summary>
     [Theory]
     [MemberData(nameof(NotASession))]
@@ -860,6 +864,8 @@ public sealed class WebApiTests(TestCluster cluster)
             "two marks" => (session.Cookie, session.Mark, request => request.Headers.TryAddWithoutValidation(Session.MarkHeader, session.Mark)),
             "a wrong mark" => (session.Cookie, session.Mark[..42] + (session.Mark[42] == 'A' ? 'B' : 'A'), null),
             "another session's mark" => (session.Cookie, other.Mark, null),
+            "another session's cookie" => (other.Cookie, session.Mark, null),
+            "another session's cookie beside it" => ($"{other.Cookie}; {session.Cookie}", session.Mark, null),
             "the stored hash for a mark" => (session.Cookie, Base64Url.EncodeToString(session.Hash), null),
             _ => throw new ArgumentOutOfRangeException(nameof(what)),
         };
@@ -867,10 +873,45 @@ public sealed class WebApiTests(TestCluster cluster)
         var answer = await web.PostAsync(WebApi.ReadPath, cookie: cookie, mark: mark, dress: dress);
 
         Assert.Equal((HttpStatusCode.Unauthorized, SignedOut, Private), (answer.Status, answer.Body, answer.CacheControl));
-        Assert.Equal([Cleared], answer.SetCookies);
+        string[] cleared = what is "two cookies" or "two cookies on two lines" or "another session's cookie beside it" ? [Cleared] : [];
+        Assert.Equal(cleared, answer.SetCookies);
         Assert.False(await Revoked(session));
         Assert.False(await Revoked(other));
         Assert.Equal(HttpStatusCode.OK, (await web.ReadAsync(session)).Status);
+    }
+
+    /// <summary>
+    /// A tab left open on one team after another tab signed out and in as a second team sends its
+    /// old mark with the new session's cookie. It is signed out (401), the cookie is not cleared
+    /// and nothing is ended, so the second team's session reads on as before: the old tab can
+    /// neither write to it nor sign it out.
+    /// </summary>
+    [Fact]
+    public async Task AnOldMarkWithANewSessionsCookieLeavesTheNewSessionAlone()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        await using var web = new WebSite(cluster, WebSite.Calling(site));
+        var alpha = await SignInAsync(web, site, await EnrolAsync(site));
+        Assert.Equal(HttpStatusCode.OK, (await web.EndAsync(alpha)).Status);
+        var bravo = await SignInAsync(web, site, await EnrolAsync(site, "Bravo Racing", "bea@example.com"));
+        var counted = new PlantedSignIn(otherwise: WebSite.Calling(site));
+        await using var watched = new WebSite(cluster, counted);
+
+        var read = await watched.PostAsync(WebApi.ReadPath, cookie: bravo.Cookie, mark: alpha.Mark);
+        var end = await watched.PostAsync(WebApi.EndPath, cookie: bravo.Cookie, mark: alpha.Mark);
+
+        foreach (var answer in new[] { read, end })
+        {
+            Assert.Equal((HttpStatusCode.Unauthorized, SignedOut, Private), (answer.Status, answer.Body, answer.CacheControl));
+            Assert.Empty(answer.SetCookies);
+        }
+
+        Assert.Equal(0, counted.Calls);
+        Assert.False(await Revoked(bravo));
+        var after = await web.ReadAsync(bravo);
+        Assert.Equal(HttpStatusCode.OK, after.Status);
+        Assert.Equal("Bravo Racing", after.Json.GetProperty("team").GetProperty("name").GetString());
     }
 
     /// <summary>A token the sign-in service has ended is signed out, and the cookie cleared.</summary>
@@ -1023,7 +1064,7 @@ public sealed class WebApiTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// A fault of the cookie or the mark at sign-out is signed out: the cookie cleared, the
+    /// A fault of the cookie or the mark at sign-out is signed out: the cookie not cleared, the
     /// sign-in service not asked, and nothing revoked.
     /// </summary>
     [Fact]
@@ -1044,7 +1085,7 @@ public sealed class WebApiTests(TestCluster cluster)
         foreach (var answer in new[] { wrongMark, noCookie })
         {
             Assert.Equal((HttpStatusCode.Unauthorized, SignedOut, Private), (answer.Status, answer.Body, answer.CacheControl));
-            Assert.Equal([Cleared], answer.SetCookies);
+            Assert.Empty(answer.SetCookies);
         }
 
         Assert.Equal(0, counted.Calls);

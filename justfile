@@ -239,9 +239,10 @@ cloud-test:
 cloud-format:
     cd cloud && dotnet format InfernoCloud.slnx
 
-# The sign-in host's scripts, outside a browser (node --test; build-cloud.yml runs the same).
+# The pages' scripts, the sign-in host's and the web app's, outside a browser (node --test;
+# build-cloud.yml runs the same).
 cloud-pages-test:
-    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs
+    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/app.test.mjs
 
 # The reference check on the programs as published (cloud/Check; #443 K10.4): only the data layer
 # refers to the database's driver. The image's own build runs the same check (cloud/Dockerfile).

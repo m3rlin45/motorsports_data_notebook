@@ -74,7 +74,7 @@ public static class Session
 
         if (cookies.Count > 1)
         {
-            return new Held.None("more than one session cookie");
+            return new Held.None("more than one session cookie", Several: true);
         }
 
         if (Secret.ThirtyTwoBytes(cookies[0]) is not { } token)
@@ -109,6 +109,11 @@ public static class Session
         public sealed record Token(string Text, byte[] Bytes) : Held;
 
         /// <summary>No session, and why, for the log.</summary>
-        public sealed record None(string Why) : Held;
+        /// <param name="Why">Why, for the log (never a value).</param>
+        /// <param name="Several">
+        /// More than one <c>__session</c> arrived: one at least was written by another host under the
+        /// domain, since this server writes one, for <c>Path=/</c> alone.
+        /// </param>
+        public sealed record None(string Why, bool Several = false) : Held;
     }
 }
