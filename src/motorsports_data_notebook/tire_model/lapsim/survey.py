@@ -78,7 +78,8 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -113,8 +114,11 @@ ATTRIBUTION = (
 
 # ------------------------------------------------------------------ parameters
 
-#: Plane rectangular coordinate system VIII: origin and scale.
+#: Plane rectangular coordinate systems: origin (latitude, longitude) and
+#: scale. VIII (EPSG:6676 in JGD2011) holds Fuji; V (EPSG:6673), origin
+#: 36° N 134° 20′ E, holds Okayama (:mod:`.survey_okayama`).
 PLANE_VIII = (36.0, 138.5)
+PLANE_V = (36.0, 134.0 + 20.0 / 60.0)
 SCALE_M0 = 0.9999
 #: 1/500 sheet size within the 1/5000 sheet ``08ME39`` (north, east) and the
 #: sheet's north-west corner (plane x north, y east).
@@ -206,16 +210,28 @@ def _tm_raw(lat: np.ndarray, dlon: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 _NORTH0 = float(_tm_raw(np.array([PLANE_VIII[0]]), np.array([0.0]))[0][0])
 
 
-def latlon_to_jpc(lat: np.ndarray, lon: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """JGD2011 latitude/longitude to plane rectangular VIII: ``(east, north)``
-    in metres (EPSG:6676's easting and northing)."""
-    north, east = _tm_raw(np.asarray(lat, float), np.asarray(lon, float) - PLANE_VIII[1])
-    return SCALE_M0 * east, SCALE_M0 * (north - _NORTH0)
+def _north0(plane: tuple[float, float]) -> float:
+    """The meridian arc from the equator to the plane's origin (unit scale)."""
+    if plane[0] == PLANE_VIII[0]:
+        return _NORTH0
+    return float(_tm_raw(np.array([plane[0]]), np.array([0.0]))[0][0])
 
 
-def jpc_to_latlon(east: np.ndarray, north: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def latlon_to_jpc(
+    lat: np.ndarray, lon: np.ndarray, plane: tuple[float, float] = PLANE_VIII
+) -> tuple[np.ndarray, np.ndarray]:
+    """JGD2011 latitude/longitude to plane rectangular ``plane`` (VIII by
+    default): ``(east, north)`` in metres (for VIII EPSG:6676's easting and
+    northing, for :data:`PLANE_V` EPSG:6673's)."""
+    north, east = _tm_raw(np.asarray(lat, float), np.asarray(lon, float) - plane[1])
+    return SCALE_M0 * east, SCALE_M0 * (north - _north0(plane))
+
+
+def jpc_to_latlon(
+    east: np.ndarray, north: np.ndarray, plane: tuple[float, float] = PLANE_VIII
+) -> tuple[np.ndarray, np.ndarray]:
     """The inverse of :func:`latlon_to_jpc`: ``(lat, lon)`` in degrees."""
-    xi = (np.asarray(north, float) / SCALE_M0 + _NORTH0) / (_A_M * _ABAR)
+    xi = (np.asarray(north, float) / SCALE_M0 + _north0(plane)) / (_A_M * _ABAR)
     eta = np.asarray(east, float) / SCALE_M0 / (_A_M * _ABAR)
     xi_p, eta_p = xi.copy(), eta.copy()
     for j, b in enumerate(_BETA, start=1):
@@ -226,7 +242,7 @@ def jpc_to_latlon(east: np.ndarray, north: np.ndarray) -> tuple[np.ndarray, np.n
     for j, d in enumerate(_DELTA, start=1):
         phi = phi + d * np.sin(2 * j * chi)
     lam = np.arctan2(np.sinh(eta_p), np.cos(xi_p))
-    return np.degrees(phi), PLANE_VIII[1] + np.degrees(lam)
+    return np.degrees(phi), plane[1] + np.degrees(lam)
 
 
 # ------------------------------------------------------------------ map sheets
@@ -294,18 +310,33 @@ def fetch_tile(root: Path, product: str, code: str) -> Path:
     folder = Path(root) / product
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / f"{code}.zip"
+    download(f"{BASE_URL}/{product}/08/ME/{code[4:6]}/{code}.zip", archive)
+    return unpack(archive, folder / code)
+
+
+def download(url: str, archive: Path) -> Path:
+    """Fetch ``url`` into ``archive`` once (through a ``.part`` file, so that an
+    interrupted download is not taken for a whole one)."""
+    archive = Path(archive)
     if not archive.exists():
-        url = f"{BASE_URL}/{product}/08/ME/{code[4:6]}/{code}.zip"
+        archive.parent.mkdir(parents=True, exist_ok=True)
         logger.info("fetching %s", url)
-        part = archive.with_suffix(".zip.part")
+        part = archive.with_suffix(archive.suffix + ".part")
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=300) as resp, part.open("wb") as out:
             while chunk := resp.read(1 << 20):
                 out.write(chunk)
         part.rename(archive)
-    target = folder / code
+    return archive
+
+
+def unpack(archive: Path, target: Path) -> Path:
+    """Unpack a zip archive into its own directory ``target`` (once): members
+    by their base name only (no paths from the archive, no hidden files);
+    nothing in it is run."""
+    target = Path(target)
     if not target.exists() or not any(target.iterdir()):
-        target.mkdir(exist_ok=True)
+        target.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive) as zf:
             for info in zf.infolist():
                 if info.is_dir():
@@ -411,6 +442,14 @@ def read_las(path: Path, *, mmap: bool = True) -> LasPoints:
         source=np.asarray(rec["source"]),
         scan_angle=np.asarray(rec["angle"]),
     )
+
+
+class Surface(Protocol):
+    """Anything heights are read from at plane coordinates: a :class:`Raster`,
+    or GSI's tiles read through latitude and longitude
+    (:class:`.survey_okayama.GsiSurface`)."""
+
+    def sample(self, east: np.ndarray, north: np.ndarray) -> np.ndarray: ...
 
 
 @dataclass
@@ -698,7 +737,7 @@ def tangents_closed(
 
 
 def sections(
-    raster: Raster,
+    raster: Surface,
     east: np.ndarray,
     north: np.ndarray,
     te: np.ndarray,
@@ -1052,19 +1091,45 @@ def seed_stations(
     return e, n, te, tn
 
 
-def walk_edges(intensity: Raster, east: np.ndarray, north: np.ndarray, ds: float = DS_M) -> Walk:
+#: A reader of the sections the walk looks at, in place of a raster of the
+#: LiDAR's intensity (:func:`walk_edges`): given the stations, their unit
+#: tangents and the offsets across (left +), it returns the profile at each
+#: (rows: stations; positive, larger where the surface is less like asphalt,
+#: NaN where nothing came back) and, per station, the split between the
+#: asphalt and the rest that the walk's stop rule and anchor use.
+Profiler = Callable[
+    [np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]
+]
+
+
+def walk_edges(
+    intensity: Raster | None,
+    east: np.ndarray,
+    north: np.ndarray,
+    ds: float = DS_M,
+    *,
+    profiler: Profiler | None = None,
+) -> Walk:
     """Find both edges along a closed seed line (:func:`side_candidates`
     on each side of every station, :func:`choose_edge`,
-    :func:`bridge_edge`)."""
+    :func:`bridge_edge`). The sections are the intensity raster's, split at
+    its Otsu threshold, or what ``profiler`` reads (:data:`Profiler`)."""
     e, n, te, tn = seed_stations(east, north, ds)
     offsets = np.arange(-SECTION_HALF_M, SECTION_HALF_M + 1e-9, SECTION_STEP_M)
-    prof = sections(intensity, e, n, te, tn, offsets)
-    threshold = otsu_threshold(prof)
+    if profiler is None:
+        if intensity is None:
+            raise ValueError("walk_edges needs an intensity raster or a profiler")
+        prof = sections(intensity, e, n, te, tn, offsets)
+        threshold = otsu_threshold(prof)
+        splits = np.full(len(e), threshold)
+    else:
+        prof, splits = profiler(e, n, te, tn, offsets)
+        threshold = float(np.nanmedian(splits))
     i0 = int(np.argmin(np.abs(offsets)))
     left: list[list[Candidate]] = []
     right: list[list[Candidate]] = []
-    for row in prof:
-        dark = np.isfinite(row) & (row <= threshold) & (np.abs(offsets) <= ANCHOR_M)
+    for row, split in zip(prof, splits):
+        dark = np.isfinite(row) & (row <= split) & (np.abs(offsets) <= ANCHOR_M)
         near = np.flatnonzero(dark)
         if near.size == 0:
             left.append([])
@@ -1074,13 +1139,13 @@ def walk_edges(intensity: Raster, east: np.ndarray, north: np.ndarray, ds: float
         left.append(
             [
                 Candidate(offsets[a] + c.offset_m, c.step)
-                for c in side_candidates(row[a:], SECTION_STEP_M, threshold)
+                for c in side_candidates(row[a:], SECTION_STEP_M, float(split))
             ]
         )
         right.append(
             [
                 Candidate(-offsets[a] + c.offset_m, c.step)
-                for c in side_candidates(row[a::-1], SECTION_STEP_M, threshold)
+                for c in side_candidates(row[a::-1], SECTION_STEP_M, float(split))
             ]
         )
     left_raw, right_raw = choose_edge(left), choose_edge(right)
@@ -1131,7 +1196,14 @@ def _distance_to(mask: np.ndarray, ds: float) -> np.ndarray:
     return np.asarray(np.minimum(np.minimum(da, n - da), np.minimum(db, n - db)) * ds)
 
 
-def walk_reseeded(intensity: Raster, east: np.ndarray, north: np.ndarray, ds: float = DS_M) -> Walk:
+def walk_reseeded(
+    intensity: Raster | None,
+    east: np.ndarray,
+    north: np.ndarray,
+    ds: float = DS_M,
+    *,
+    profiler: Profiler | None = None,
+) -> Walk:
     """:func:`walk_edges` from the seed, then again from the middle of the
     edges it found (:data:`SEED_PASSES` in all), so that where the seed
     runs off the middle of the road (OSM's way is up to a few metres off)
@@ -1146,7 +1218,7 @@ def walk_reseeded(intensity: Raster, east: np.ndarray, north: np.ndarray, ds: fl
     and 98.5 / 99.0 % on the right (99.8 / 99.3 % outside the pit lanes'
     mouths, where the pit exit's opening starts 10 m later or not), the
     openings the same to that 10 m (:data:`UNCERTAIN_EDGES`)."""
-    walk = walk_edges(intensity, east, north, ds)
+    walk = walk_edges(intensity, east, north, ds, profiler=profiler)
     n = len(walk.east)
     for _ in range(SEED_PASSES - 1):
         ops = openings(walk.left, walk.right, ds)
@@ -1167,7 +1239,7 @@ def walk_reseeded(intensity: Raster, east: np.ndarray, north: np.ndarray, ds: fl
         mid = mid * w
         me = walk.east - walk.tn * mid
         mn = walk.north + walk.te * mid
-        walk = walk_edges(intensity, np.r_[me, me[:1]], np.r_[mn, mn[:1]], ds)
+        walk = walk_edges(intensity, np.r_[me, me[:1]], np.r_[mn, mn[:1]], ds, profiler=profiler)
     return walk
 
 
@@ -1497,7 +1569,7 @@ def rotate_to_gate(
 
 
 def cross_slope(
-    dem: Raster,
+    dem: Surface,
     east: np.ndarray,
     north: np.ndarray,
     te: np.ndarray,
@@ -1516,7 +1588,7 @@ def cross_slope(
 
 
 def cross_plane(
-    dem: Raster,
+    dem: Surface,
     east: np.ndarray,
     north: np.ndarray,
     te: np.ndarray,
@@ -1874,7 +1946,7 @@ def through_edges(
 def reference_columns(
     survey: Survey,
     line: Any,
-    dem: Raster,
+    dem: Surface,
     centre_e: np.ndarray,
     centre_n: np.ndarray,
 ) -> None:
@@ -1905,19 +1977,22 @@ def reference_columns(
 
 
 def derive_table(
-    dem: Raster,
+    dem: Surface,
     walk: Walk,
     gate_e: float,
     gate_n: float,
     ds: float = DS_M,
     *,
     ortho: Ortho | None = None,
+    plane: tuple[float, float] = PLANE_VIII,
 ) -> Survey:
     """The centre line (midpoint of the edges carried through the one-sided
     openings, smoothed, resampled every ``ds`` from the foot of the
     start/finish gate), the edges as found as offsets from it, the width,
     the elevation, the grade, the cross-slope, the painted line's width
-    where it shows and, with ``ortho``, the kerbs' outer side."""
+    where it shows and, with ``ortho``, the kerbs' outer side. ``plane`` is
+    the plane rectangular system the coordinates are in (for latitude and
+    longitude)."""
     ops = openings(walk.left, walk.right, ds)
     th_left, th_right, open_mask = through_edges(walk.left, walk.right, ops)
     half = int(round(SMOOTH_M / ds))
@@ -1965,7 +2040,7 @@ def derive_table(
         z = dem.sample(ce, cn)
         grade = grade_closed(z, length / m, GRADE_HALF_M)
         slope, rms, z_sec = cross_plane(dem, ce, cn, te, tn, left, right)
-        lat, lon = jpc_to_latlon(ce, cn)
+        lat, lon = jpc_to_latlon(ce, cn, plane)
         l_e, l_n = ce - tn * left, cn + te * left
         r_e, r_n = ce + tn * right, cn - te * right
         # the seed's stations on the centre line's own arc length
@@ -2755,26 +2830,28 @@ ORTHO_CELL_M = 0.2
 
 @dataclass
 class Ortho:
-    """The orthophoto mosaic: RGB, north-up, its north-west corner."""
+    """The orthophoto mosaic: RGB, north-up, its north-west corner and its
+    pixel's size (Fuji's 0.2 m, Okayama's 0.25 m)."""
 
     rgb: np.ndarray
     east0: float
     north1: float
+    cell: float = ORTHO_CELL_M
 
     def extent(self) -> tuple[float, float, float, float]:
         h, w = self.rgb.shape[:2]
         return (
             self.east0,
-            self.east0 + w * ORTHO_CELL_M,
-            self.north1 - h * ORTHO_CELL_M,
+            self.east0 + w * self.cell,
+            self.north1 - h * self.cell,
             self.north1,
         )
 
     def sample(self, pe: np.ndarray, pn: np.ndarray) -> np.ndarray:
         """The nearest pixel's colour at each point."""
         h, w = self.rgb.shape[:2]
-        j = np.clip(np.floor((pe - self.east0) / ORTHO_CELL_M).astype(int), 0, w - 1)
-        i = np.clip(np.floor((self.north1 - pn) / ORTHO_CELL_M).astype(int), 0, h - 1)
+        j = np.clip(np.floor((pe - self.east0) / self.cell).astype(int), 0, w - 1)
+        i = np.clip(np.floor((self.north1 - pn) / self.cell).astype(int), 0, h - 1)
         return np.asarray(self.rgb[i, j])
 
 
@@ -2798,7 +2875,22 @@ def ortho_mosaic(root: Path, codes: list[str], *, fetch: bool = True) -> Ortho:
     return Ortho(img, frame.east0, frame.north1)
 
 
-def draw_overview(survey: Survey, ortho: Ortho, path: Path) -> Path:
+#: The overview's title (Fuji's; :func:`draw_overview` takes another).
+OVERVIEW_TITLE = (
+    "Fuji Speedway GP: asphalt edges and centre line from VIRTUAL SHIZUOKA 2019 LiDAR\n"
+    "orthophoto and derived lines: (c) Shizuoka Prefecture, CC BY 4.0; labels: s (m)"
+)
+OVERVIEW_AXES = ("easting, EPSG:6676 (m)", "northing (m)")
+
+
+def draw_overview(
+    survey: Survey,
+    ortho: Ortho,
+    path: Path,
+    *,
+    title: str = OVERVIEW_TITLE,
+    axes: tuple[str, str] = OVERVIEW_AXES,
+) -> Path:
     """The edges and the centre line over the orthophoto, the whole lap."""
     import matplotlib
 
@@ -2826,12 +2918,9 @@ def draw_overview(survey: Survey, ortho: Ortho, path: Path) -> Path:
     pad = 40.0
     ax.set_xlim(np.min(c["x_m"]) - pad, np.max(c["x_m"]) + pad)
     ax.set_ylim(np.min(c["y_m"]) - pad, np.max(c["y_m"]) + pad)
-    ax.set_xlabel("easting, EPSG:6676 (m)")
-    ax.set_ylabel("northing (m)")
-    ax.set_title(
-        "Fuji Speedway GP: asphalt edges and centre line from VIRTUAL SHIZUOKA 2019 LiDAR\n"
-        "orthophoto and derived lines: (c) Shizuoka Prefecture, CC BY 4.0; labels: s (m)"
-    )
+    ax.set_xlabel(axes[0])
+    ax.set_ylabel(axes[1])
+    ax.set_title(title)
     ax.legend(loc="lower right")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -3122,6 +3211,102 @@ def _figure_measured(met: bool, restated: bool) -> str:
     return "; meets the operator's figure" if met else "; **misses the operator's figure**"
 
 
+def length_item(survey: Survey, official_m: float, tol: float) -> Any:
+    """The gate's item on the centre line's length against the operator's
+    official length, within the fraction ``tol``."""
+    from .gates import GateItem
+
+    err = survey.length_m / official_m - 1.0
+    return GateItem(
+        "centre-line length",
+        abs(err) <= tol,
+        f"{survey.length_m:.1f} m ({err * 100:+.2f} %)",
+        f"{official_m:.0f} m ± {tol * 100:.1f} %",
+    )
+
+
+def edges_item(survey: Survey) -> tuple[Any, list[dict[str, Any]]]:
+    """The gate's item on the edges' continuity, the bridges and the
+    one-sided openings, and the steps of an edge over :data:`STEP_REPORT_M`
+    per metre (each with whether it lies in a flagged stretch)."""
+    import pandas as pd
+
+    from .gates import GateItem, md_table
+
+    c = survey.columns
+    s = c["s_m"]
+    ds = float(s[1] - s[0])
+    n = len(s)
+    bridges = survey.walk.bridges
+    mouths = survey.meta.get("mouths", [])
+    n_mouth = sum(1 for r in mouths if str(r["reason"]).startswith("lane mouth"))
+    total = {
+        side: sum(b.length_m for b in bridges if b.side == side)
+        + sum(r["length_m"] for r in mouths if r["side"] == side)
+        for side in ("left", "right")
+    }
+    flagged = {
+        side: (c[f"{side}_bridged"] + c[f"{side}_open"]).astype(bool) for side in ("left", "right")
+    }
+    big_steps: list[dict[str, Any]] = []
+    for side in ("left", "right"):
+        step = np.abs(np.diff(np.r_[c[f"{side}_m"], c[f"{side}_m"][:1]]))
+        for a, b in runs(step > STEP_REPORT_M):
+            idx = np.arange(a, b + 1) % n
+            big_steps.append(
+                {
+                    "side": side,
+                    "s_from_m": float(s[a % n]),
+                    "s_to_m": float(s[a % n] + (b - a) * ds),
+                    "largest step (m per m)": float(np.max(step[np.arange(a, b) % n])),
+                    "flagged": bool(flagged[side][idx].all()),
+                }
+            )
+    missing = sum(int(np.count_nonzero(~np.isfinite(c[f"{side}_m"]))) for side in ("left", "right"))
+    unexplained = [r for r in big_steps if not r["flagged"]]
+    btab = pd.DataFrame(survey.meta.get("bridges", []))
+    otab = pd.DataFrame(survey.meta.get("openings", []))
+    item = GateItem(
+        "edges continuous, bridges listed",
+        missing == 0 and not unexplained,
+        f"{'every station has both edges' if missing == 0 else f'{missing} edges missing'}; "
+        f"bridged {len(bridges) + len(mouths)} times ({n_mouth} across a lane's mouth, "
+        f"{len(mouths) - n_mouth} gaps in the edge beyond a blend line), left "
+        f"{total['left']:.0f} m and right "
+        f"{total['right']:.0f} m of the lap; none by hand; {len(otab)} one-sided openings; "
+        f"{len(big_steps)} steps over {STEP_REPORT_M} m per m, "
+        f"{len(unexplained)} of them outside a flagged stretch",
+        "an edge at every station; every bridge listed; no step over "
+        f"{STEP_REPORT_M} m per m outside a bridge or an opening",
+        "Bridges (centre-line s; the table's `*_bridged` columns mark them; the length is "
+        "on the seed line walked). An edge is bridged where no edge was found, or where it "
+        f"left the running median over ± {CONT_WINDOW_M:.0f} m by more than "
+        f"{CONT_JUMP_M} m: a departure of a few decimetres is the edge moving faster than "
+        "the median follows (a kerb's start), one of metres a lane or a run-off the "
+        "path stepped into:\n\n"
+        + md_table(btab, floats="{:.1f}")
+        + "\n\nOne-sided openings (`*_open`): the edge the walk takes leaves the road's run "
+        "and comes back (a pit lane's blend line cutting into the track). The blend line is "
+        "a marking, not the edge (`*_blend_m`): the edge there is the physical edge of the "
+        "asphalt beyond it (the first unbroken line or step outside it: the lane's edge "
+        "line, grass, a wall's base), so the merge area counts as track. The centre line is "
+        "taken to the edge outside the opening carried across (the other edge plus a width "
+        "interpolated between the opening's ends), so it does not follow the blend line or "
+        "the widening:\n\n"
+        + md_table(otab, floats="{:.1f}")
+        + "\n\nWhere a separator (a painted island, a wall, grass) ends at an opening's end "
+        "and the lane joins the track with nothing between (a lane's mouth), the edge is "
+        f"closed across the mouth by a straight taper ({CLOSE_TAPER:.0f} m along per m "
+        "across) from the separator's tip; those stations are bridged, as are the gaps in "
+        "the physical edge, interpolated (centre-line s, already in the bridges above):\n\n"
+        + md_table(pd.DataFrame(mouths), floats="{:.1f}")
+        + "\n\nSteps of the smoothed edge of more than "
+        f"{STEP_REPORT_M} m from one metre to the next (centre-line s):\n\n"
+        + md_table(pd.DataFrame(big_steps), floats="{:.2f}"),
+    )
+    return item, big_steps
+
+
 def check_survey(
     survey: Survey,
     *,
@@ -3152,86 +3337,11 @@ def check_survey(
     )
 
     # 1. length
-    err = survey.length_m / OFFICIAL_LENGTH_M - 1.0
-    report.items.append(
-        GateItem(
-            "centre-line length",
-            abs(err) <= LENGTH_TOL,
-            f"{survey.length_m:.1f} m ({err * 100:+.2f} %)",
-            f"{OFFICIAL_LENGTH_M:.0f} m ± {LENGTH_TOL * 100:.1f} %",
-        )
-    )
+    report.items.append(length_item(survey, OFFICIAL_LENGTH_M, LENGTH_TOL))
 
     # 2. edges: continuity, bridges and openings
-    bridges = survey.walk.bridges
-    mouths = survey.meta.get("mouths", [])
-    n_mouth = sum(1 for r in mouths if str(r["reason"]).startswith("lane mouth"))
-    total = {
-        side: sum(b.length_m for b in bridges if b.side == side)
-        + sum(r["length_m"] for r in mouths if r["side"] == side)
-        for side in ("left", "right")
-    }
-    flagged = {
-        side: (c[f"{side}_bridged"] + c[f"{side}_open"]).astype(bool) for side in ("left", "right")
-    }
-    big_steps: list[dict[str, Any]] = []
-    for side in ("left", "right"):
-        step = np.abs(np.diff(np.r_[c[f"{side}_m"], c[f"{side}_m"][:1]]))
-        for a, b in runs(step > STEP_REPORT_M):
-            idx = np.arange(a, b + 1) % n
-            big_steps.append(
-                {
-                    "side": side,
-                    "s_from_m": float(s[a % n]),
-                    "s_to_m": float(s[a % n] + (b - a) * ds),
-                    "largest step (m per m)": float(np.max(step[np.arange(a, b) % n])),
-                    "flagged": bool(flagged[side][idx].all()),
-                }
-            )
-    missing = sum(int(np.count_nonzero(~np.isfinite(c[f"{side}_m"]))) for side in ("left", "right"))
-    unexplained = [r for r in big_steps if not r["flagged"]]
-    btab = pd.DataFrame(survey.meta.get("bridges", []))
-    otab = pd.DataFrame(survey.meta.get("openings", []))
-    report.items.append(
-        GateItem(
-            "edges continuous, bridges listed",
-            missing == 0 and not unexplained,
-            f"{'every station has both edges' if missing == 0 else f'{missing} edges missing'}; "
-            f"bridged {len(bridges) + len(mouths)} times ({n_mouth} across a lane's mouth, "
-            f"{len(mouths) - n_mouth} gaps in the edge beyond a blend line), left "
-            f"{total['left']:.0f} m and right "
-            f"{total['right']:.0f} m of the lap; none by hand; {len(otab)} one-sided openings; "
-            f"{len(big_steps)} steps over {STEP_REPORT_M} m per m, "
-            f"{len(unexplained)} of them outside a flagged stretch",
-            "an edge at every station; every bridge listed; no step over "
-            f"{STEP_REPORT_M} m per m outside a bridge or an opening",
-            "Bridges (centre-line s; the table's `*_bridged` columns mark them; the length is "
-            "on the seed line walked). An edge is bridged where no edge was found, or where it "
-            f"left the running median over ± {CONT_WINDOW_M:.0f} m by more than "
-            f"{CONT_JUMP_M} m: a departure of a few decimetres is the edge moving faster than "
-            "the median follows (a kerb's start), one of metres a lane or a run-off the "
-            "path stepped into:\n\n"
-            + md_table(btab, floats="{:.1f}")
-            + "\n\nOne-sided openings (`*_open`): the edge the walk takes leaves the road's run "
-            "and comes back (a pit lane's blend line cutting into the track). The blend line is "
-            "a marking, not the edge (`*_blend_m`): the edge there is the physical edge of the "
-            "asphalt beyond it (the first unbroken line or step outside it: the lane's edge "
-            "line, grass, a wall's base), so the merge area counts as track. The centre line is "
-            "taken to the edge outside the opening carried across (the other edge plus a width "
-            "interpolated between the opening's ends), so it does not follow the blend line or "
-            "the widening:\n\n"
-            + md_table(otab, floats="{:.1f}")
-            + "\n\nWhere a separator (a painted island, a wall, grass) ends at an opening's end "
-            "and the lane joins the track with nothing between (a lane's mouth), the edge is "
-            f"closed across the mouth by a straight taper ({CLOSE_TAPER:.0f} m along per m "
-            "across) from the separator's tip; those stations are bridged, as are the gaps in "
-            "the physical edge, interpolated (centre-line s, already in the bridges above):\n\n"
-            + md_table(pd.DataFrame(mouths), floats="{:.1f}")
-            + "\n\nSteps of the smoothed edge of more than "
-            f"{STEP_REPORT_M} m from one metre to the next (centre-line s):\n\n"
-            + md_table(pd.DataFrame(big_steps), floats="{:.2f}"),
-        )
-    )
+    item, big_steps = edges_item(survey)
+    report.items.append(item)
 
     # 3. the centre line on the pit straight
     p0, p1 = pit_straight(c)
@@ -3564,9 +3674,11 @@ def white_noise(v: np.ndarray) -> float:
     return float(1.4826 * np.nanmedian(np.abs(q)) / np.sqrt(1.5))
 
 
-def reference_items(survey: Survey, report: Any) -> None:
+def reference_items(survey: Survey, report: Any, *, fuji: bool | None = None) -> None:
     """The gate's items on the reference line, the heights, the kerbs and
-    the limits (the table's readiness for a lap simulation)."""
+    the limits (the table's readiness for a lap simulation). ``fuji``: whether
+    to check Fuji's pit straight and Dunlop as well (None: when the table
+    reaches them, as Fuji's GP course does)."""
     import pandas as pd
 
     from .gates import GateItem, md_table
@@ -3593,7 +3705,8 @@ def reference_items(survey: Survey, report: Any) -> None:
     centre_ok = rms_in <= CENTRE_RMS_M and max_in <= CENTRE_MAX_M
     straight = (s >= STRAIGHT_S[0]) | (s <= STRAIGHT_S[1])
     dun = (s >= DUNLOP_S[0]) & (s <= DUNLOP_S[1])
-    fuji = survey.length_m > STRAIGHT_S[0] and dun.any()
+    if fuji is None:
+        fuji = bool(survey.length_m > STRAIGHT_S[0] and dun.any())
     if fuji:
         k_rms = float(np.sqrt(np.mean(k[straight] ** 2)))
         k_dun = float(np.max(np.abs(k[dun])))
@@ -3614,9 +3727,14 @@ def reference_items(survey: Survey, report: Any) -> None:
             "reference line",
             passed,
             measured_txt,
-            f"pit straight (s {STRAIGHT_S[0]:.0f} to {STRAIGHT_S[1]:.0f}) ≤ "
-            f"{STRAIGHT_KAPPA_RMS:.0e} /m rms; Dunlop within {DUNLOP_TOL * 100:.0f} % of "
-            f"{DUNLOP_KAPPA} /m; the measured centre line within {CENTRE_RMS_M * 100:.0f} cm rms "
+            (
+                f"pit straight (s {STRAIGHT_S[0]:.0f} to {STRAIGHT_S[1]:.0f}) ≤ "
+                f"{STRAIGHT_KAPPA_RMS:.0e} /m rms; Dunlop within {DUNLOP_TOL * 100:.0f} % of "
+                f"{DUNLOP_KAPPA} /m; "
+                if fuji
+                else ""
+            )
+            + f"the measured centre line within {CENTRE_RMS_M * 100:.0f} cm rms "
             f"and {CENTRE_MAX_M * 100:.0f} cm where it was measured",
             "The reference line is fitted to the measured centre line "
             "(`lapsim/survey_line.py`); where the measured line was carried through a pit "
@@ -3765,9 +3883,20 @@ def reference_items(survey: Survey, report: Any) -> None:
 # ------------------------------------------------------------------ the whole run
 
 
-def table_conventions(survey: Survey) -> list[str]:
+#: The table's precision as Fuji's header states it (:func:`table_conventions`).
+PRECISION_LINE = (
+    "Precision: the reference line's position is written to the micrometre and its heading "
+    "and curvature to 1e-9 so that they can be differentiated; that is the line's own "
+    "precision, not the survey's. The edges are good to a few centimetres (the half-rise of "
+    "the intensity on the ground points, 0.5 m cells), heights to about 2 mm per station on "
+    "a section's plane (z_section_m) and the kerbs' heights to about 1 cm."
+)
+
+
+def table_conventions(survey: Survey, *, precision: str = PRECISION_LINE) -> list[str]:
     """The header lines that say how to read the table (format, direction,
-    signs, the closed loop, precision, flags, the track limit)."""
+    signs, the closed loop, precision, flags, the track limit); ``precision``
+    is the line on what the survey resolves."""
     n = len(survey.columns["s_m"])
     return [
         f"format: {TABLE_FORMAT}. Direction of travel: clockwise (seen from above); s grows in "
@@ -3786,11 +3915,7 @@ def table_conventions(survey: Survey) -> list[str]:
         "lapsim/survey_path.py (SurveyTrack: any line at an offset d(s), its curvature, height, "
         "grade, vertical curvature and bank, and the inverse). The road across a station is a "
         "plane: height z_m + d * tan(bank_rad).",
-        "Precision: the reference line's position is written to the micrometre and its heading "
-        "and curvature to 1e-9 so that they can be differentiated; that is the line's own "
-        "precision, not the survey's. The edges are good to a few centimetres (the half-rise of "
-        "the intensity on the ground points, 0.5 m cells), heights to about 2 mm per station on "
-        "a section's plane (z_section_m) and the kerbs' heights to about 1 cm.",
+        precision,
         "Flags: *_bridged 1 where the edge was interpolated; *_open 1 in a pit lane's "
         "one-sided opening; *_limit_assumed 1 where the limit rests on the paint's default "
         "width or a mouth's taper; *_uncertain_m where the edge is known to move with the "

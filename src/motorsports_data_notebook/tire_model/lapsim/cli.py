@@ -227,6 +227,24 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Where the table goes (default: data/lapsim/survey/fuji_gp.csv, which is committed).",
     )
+    p_okayama = sub.add_parser(
+        "survey-okayama",
+        help="#558: Okayama International Circuit's asphalt edges from the Okayama iBox "
+        "orthophoto and its heights from GSI's 1 m elevation tiles (the iBox ground model as the "
+        "check; all fetched once into workspace/lapsim/okayama_ibox/); writes "
+        "data/lapsim/survey/okayama_gp.csv and checks it against the operator's drawing.",
+    )
+    p_okayama.add_argument(
+        "--offline", action="store_true", help="Use only what is in workspace/lapsim/okayama_ibox/."
+    )
+    p_okayama.add_argument("--no-figures", action="store_true", help="Skip the figures.")
+    p_okayama.add_argument(
+        "--table",
+        type=Path,
+        default=None,
+        help="Where the table goes (default: data/lapsim/survey/okayama_gp.csv, which is "
+        "committed).",
+    )
     p_map = sub.add_parser(
         "survey-map",
         help="The surveyed Fuji GP's map outline (edges, paint, kerbs, pit-lane openings, the pit "
@@ -291,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
         "check-pressure-holdout",
         "compare-pressure-holdouts",
         "survey-fuji",
+        "survey-okayama",
         "survey-map",
         "survey-map-3d",
         "survey-export-tum",
@@ -442,6 +461,15 @@ def _run(
         report = survey.run_survey(
             workspace,
             tracks_dir=tracks,
+            table_path=args.table,
+            fetch=not args.offline,
+            figures=not args.no_figures,
+        )
+    elif args.cmd == "survey-okayama":
+        from . import survey_okayama
+
+        report = survey_okayama.run_survey_okayama(
+            workspace,
             table_path=args.table,
             fetch=not args.offline,
             figures=not args.no_figures,

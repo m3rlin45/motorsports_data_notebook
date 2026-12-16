@@ -1,4 +1,20 @@
-# Fuji GP survey (`data/lapsim/survey/`)
+# Circuit surveys (`data/lapsim/survey/`)
+
+Two circuits surveyed from public open data, in one table format (format
+3, read by `lapsim/survey_path.py`'s `SurveyTrack.load()`):
+
+| table | circuit | built by | sources | heights | edges |
+|---|---|---|---|---|---|
+| `fuji_gp.csv` (and `fuji_gp_pit.csv`) | Fuji Speedway, GP course | `just tire-lapsim survey-fuji` (`lapsim/survey.py`) | VIRTUAL SHIZUOKA 2019 LiDAR (Shizuoka Prefecture) | the LiDAR's ground points | the points' return intensity |
+| `okayama_gp.csv` | Okayama International Circuit, full course | `just tire-lapsim survey-okayama` (`lapsim/survey_okayama.py`) | Okayama iBox orthophoto and ground model (Okayama Prefecture); GSI's elevation tiles | GSI's 1 m model | the orthophoto's colour |
+
+The way of reading a table (below, under Fuji) is the same for both; what
+Okayama's data cannot give is left empty there, and its header says so
+column by column. Okayama's differences, limits and attribution are in
+[their own section](#okayama-international-circuit-okayama_gpcsv).
+
+## Fuji GP: `fuji_gp.csv`, `fuji_gp_pit.csv`
+
 
 `fuji_gp.csv`: Fuji Speedway's GP course as surveyed from the air (#251),
 ready as the track of a lap simulation that drives any line. One row per
@@ -131,7 +147,7 @@ the asphalt is real. The lane's stations carry the track's arc length at
 their foot (`track_s_m`). The comment lines at the top say what every
 column is.
 
-## The surface off the plane: `*_residual.npz` (optional)
+### The surface off the plane: `*_residual.npz` (optional)
 
 `fuji_gp_residual.npz` and `fuji_gp_pit_residual.npz` hold what the
 road's surface does beyond each table's plane: a crown, a dip, a patch's
@@ -232,7 +248,7 @@ byte.
   - The gate's report (`SV_survey_fuji.md`) lists the crowns and the
     coherent features with their stations.
 
-## Attribution: VIRTUAL SHIZUOKA
+### Attribution: VIRTUAL SHIZUOKA
 
 The table is derived from Shizuoka Prefecture's open point cloud data
 (静岡県, VIRTUAL SHIZUOKA 静岡県 富士山南東部・伊豆東部 点群データ, 2019
@@ -292,18 +308,219 @@ shows their credits: "Track and terrain: VIRTUAL SHIZUOKA 2019 LiDAR (c)
 Shizuoka Prefecture, CC BY 4.0, processed" and "Terrain: VIRTUAL SHIZUOKA
 2019 LiDAR ground model (c) Shizuoka Prefecture, CC BY 4.0, processed".
 
-## Working on the survey
+## Okayama International Circuit: `okayama_gp.csv`
+
+`okayama_gp.csv`: the full (four-wheel) course of Okayama International
+Circuit (#558), in Fuji's format, one row per metre of a reference line
+from the painted control line, clockwise. Coordinates are in JGD2011 plane
+rectangular **V** (EPSG:6673; origin 36° N 134° 20′ E; `PLANE_V` beside
+`PLANE_VIII` in `lapsim/survey.py`). `just tire-lapsim survey-okayama`
+fetches the 12 quarter sheets of both iBox products once into
+`workspace/lapsim/okayama_ibox/` (git-ignored; 24 archives, 590 MB, about
+1.5 GB unpacked) and about 1 MB of GSI tiles, writes the report to
+`workspace/lapsim/reports/SVO_survey_okayama.md` and the figures (the
+overview and full-resolution strips of the whole lap over the photo) to
+`workspace/lapsim/okayama_ibox/figures/`. Two builds from an empty cache
+write the same table byte for byte.
+
+**How it differs from Fuji.** Okayama Prefecture publishes no point cloud
+with return intensity here: the iBox has a 0.5 m ground model as text
+(heights rounded to 0.1 m) and a 0.25 m orthophoto. So:
+
+- **Edges from the orthophoto**, by the same definition as Fuji's: the
+  inner side of the painted edge line or kerb. Each station's section is
+  compared with that station's own asphalt (the road's colour at the line,
+  a robust median over ±5 m across and ±2 stations along), so contrast is
+  local; a pixel's distance from it counts brightening, colour (grass,
+  gravel, a red kerb) and, weakly, darkening. The shared walk
+  (`walk_reseeded`: candidates, the choice over three laps, bridges,
+  one-sided openings) runs on that profile, and the chosen edge is placed
+  at the half-rise of the step on the photo.
+- **Heights from GSI's elevation tiles** (dem1a_png, zoom 17: the 1 m
+  airborne-laser model in 0.01 m steps), not from the iBox grid, whose
+  0.1 m rounding is several times a section's cross-fall. The iBox grid is
+  the check: GSI less iBox -0.283 m along the line (median), 1.4 cm rms
+  about that, relief 29.10 m against 29.14 m; white noise per station
+  1.3 mm (GSI) against 7.3 mm (iBox).
+- **Height datum.** `z_m` is in GSI's heights as served since 2026-03-31,
+  on the 2024 revision (測地成果2024, ジオイド2024); GSI's correction grid puts
+  them 0.18 m below the old heights (geoid 2011) here. The iBox grid is on
+  geoid 2011 and reads 0.28 m above GSI, so about 0.10 m of the offset is
+  not explained by the revision.
+- **Survey date unknown.** Neither the iBox dataset's pages nor the files'
+  metadata say when this area was flown (the dataset joins projects of
+  fiscal 2018 to 2024; the files are dated 2025). GSI's tiles carry no
+  date per area.
+- **The iBox grid's flag** (0 or 1, a few cells -9999) is undocumented; it
+  is kept (`grid_mosaic`) and not used.
+- **Kerbs** are read as the alternation of their red and white blocks
+  along the track (`kerb_pattern`), not as red in single sections as
+  Fuji's are: this photo is paler, and its colour fringes beside a white
+  line read red. The red (above the asphalt's own) is high-passed along
+  over 6 m and its rms taken over 4 m; a kerb is where that, within 1.5 m
+  beyond the edge, exceeds the largest it reaches anywhere on the asphalt
+  inside the edges (6.74, the photo's own noise), over runs of 5 m or more
+  whose band across is at least 0.6 m wide. Its ends are its red blocks',
+  its outer side where the alternation falls to half across (median 0.95 m
+  beyond the edge, i.e. beyond the paint's inner side). The gate scores
+  it against a list of every kerb read by eye on plain strips of the photo
+  before the reader was written (`KERB_REFERENCE`, labelled as read by
+  eye; its ends good to about 2 m).
+
+**Left empty: not measurable from these data**, as the header says per
+column: the painted line's width (`*_line_m`; the limits take 0.26 m
+everywhere, `*_limit_assumed` 1: Fuji's figure, the median measured on
+Fuji's points, not Okayama's; where a kerb borders the line the limit is
+the kerb's outer side as the photo shows it), the kerbs' kind and heights
+(`*_kerb_kind`, `*_kerb_mid_m`, `*_kerb_top_m`, `*_kerb_beyond_m`),
+`*_uncertain_m` (the seed-moving test was run on Fuji only), and no residual
+grid. **Not attempted**, by decision: flight-strip levelling, edges on
+LiDAR points, centimetre kerb heights, a residual grid. The pit lane, the
+2D outline and the 3D track are later work (#558's stack).
+
+**The control line** (s = 0; the venue `okayama` in
+`tire_etl/layouts.py`) is the full-width painted line in front of the
+control tower, read in the photo: the grid's boxes lie upstream of it and
+the first corner begins about 195 m on, against the drawing's 200 m. Other
+painted lines cross the pit straight (a faint line among the grid's boxes,
+a line from the left edge to the pit exit's blend line at s 152); they are
+not it. The motorcycle course (3,747 m, a chicane at corner 2) is not
+surveyed. Where a road joins on the right at s 2290-2306 (between
+Revolver and Piper) the limit is the paint across its mouth; the kerbs
+either side (s 2286-2289 and 2310-2313) curve into the joining road, and
+their outer side, read 1.75-1.85 m beyond the edge there (0.95 m
+elsewhere), may be on the joining road's kerb rather than one bordering
+the track: uncertain by up to about 1 m outward there (not in
+`*_uncertain_m`, which is the seed test's).
+
+**The gate** (`SVO_survey_okayama.md`; the operator's course drawing of
+2025-01-28): lap 3,695.3 m on the reference line against 3,703 m
+(-0.21 %, pass); both edges at every station with 11 bridged stretches
+(below); the width **misses** the drawing's 12-15 m (median 11.57 m, under
+12 m at 76 % of the stations; the edges are the paint's inner side, and
+with the assumed 0.26 m of paint each side the median is 12.09 m; of the
+0.43 m gap to 12 m, about 0.1 m could be the edge finder's inward bias
+measured on Fuji, below, which is not applied); the
+sector lines could not be checked (no paint across the track near 962 m or
+2,520 m); elevation against the drawing read by eye passes (low 245.6 m,
+high 274.7 m, relief 29.1 m against 245, 276 and 31 m; the tolerances, 2 m
+a reading and 2.8 m for the relief, were fixed before the first full run
+but after the prototype had shown the table's range, so this pass is not a
+blind test); the kerbs against the by-eye list **miss** on their ends:
+all 22 kerbs found, each in one piece, none false, ends off by 1.0 m
+(median), but three ends over the 3 m allowed: right s 3067-3073, where
+the reader takes in the orange line beside the pit-in separator ahead of
+the kerb (5.8 m); right 2305, where the kerb starts on the joining road's
+corner off the edge and the reader picks it up from 2312 (6.8 m); and
+right 1259, where the reader ends at 1263.5 (4.5 m) and a second look at
+5x, after the score, shows red blocks to about 1265 (the list is kept as
+first read). The 3 m allowed at an end and the reader's width criterion
+(0.6 m) were set after the first score was known, the width after it
+found one false run, right s 172-201 (red dots on the white line, 0.5 m
+wide). Fuji's check of the kerbs against the photo's red is not run for
+Okayama: it shared the reader's threshold. The kerbs' outer side moved
+0.10 m inward (median, where both readers have a kerb) against the
+previous reader's, to 0.95 m beyond the edge. The
+corners' radii are reported beside the drawing's on the line and both
+edges. The photo's registration against the height models, at five sharp
+breaks (a 1 m step beside the track, picked by eye): photo against GSI
+-0.05 m along the normal (median; -0.73 to +0.13), against iBox +0.20 m
+(-0.16 to +0.33); GSI against iBox +0.19 m. At Attwood's exit GSI puts the
+wall 0.97 m further downhill (west) than the iBox model, against
+0.13-0.21 m at the other four breaks. It is not a bad pick: section by
+section (147 over 73 m) the two differ by +0.43 to +1.12 m (P10-P90), and
+the two steps have the same height and width, one moved against the
+other. It is not a hole in GSI's grid either: GSI has a height at every
+point and no flat, filled patch there. The photo sides with the iBox
+model (+0.24 m against -0.73 m from GSI). So GSI's 1 m model places this
+short wall about one cell off; whether from its gridding or from GSI's
+own survey cannot be told from these data. It is left in. The wall is 6 m
+beyond the left edge, so the heights on the track do not rest on it.
+
+**Absolute position: good to about half a metre at best estimate, and not
+better established than that.** The edges and kerbs come from one photo
+and agree with one another, and one shift of the photo leaves the width
+and the radii as they are; but the five breaks bound the photo's own
+position only loosely (against GSI -0.73 to +0.13 m along normals that
+point mostly west, the north component resting on one break), and Fuji's
+photo of a similar kind sits half a metre off its LiDAR (below). As a
+sensitivity only (the gate report's row "heights if the photo is moved"):
+reading GSI 0.5 m east, west, north or south of the line changes `z_m` by
+1.4-1.6 cm rms (5.0 cm at most) and `cross_slope` by 0.04-0.05 % rms
+(0.25 % at most).
+
+**The method's accuracy, measured on Fuji** (`fuji_check`; the gate
+report's row "the edge finder on Fuji"). The same finder with the same
+settings, on Fuji's 0.2 m orthophoto resampled to 0.25 m, against the
+committed `fuji_gp.csv` edges from the LiDAR's intensity. Fuji's photo
+sits about 0.48 m west (and 0.07 m south) of its LiDAR, which moves each
+edge in or out with the road's heading. That shift is the photo's, not the
+finder's: the photo's brightness correlated with the LiDAR's intensity,
+without the finder, gives E −0.48, N −0.08 m, each quarter of the lap
+within 0.1 m of that (a separate check, in 75 windows of 60 m along the
+lap, found 0.50 m west and 0-0.1 m south, the same in every fifth of the
+lap); the finder on the photo at its own 0.2 m finds the same shift (raw:
+51-73 % of stations more
+than 0.3 m off); one shift for the lap is fitted together with a bias per
+side and kind. With the shift removed, the photo's edge lies **inward** of
+the LiDAR's by a median of 0.050 m (left, paint), 0.045 m (left, kerb),
+0.068 m (right, paint) and 0.050 m (right, kerb), quartiles within about
+±0.06 m of that, 2-4 % of stations more than 0.3 m off (at the photo's
+own 0.2 m: 0.038-0.052 m inward, so the resampling adds up to about a
+centimetre). The comparison itself is good to a few centimetres (on a
+synthetic ring it reads 2-3 cm with no error to find), so these figures do
+not resolve finer than that. A shift of the
+photo does not change the width, the bias does: read this way, Okayama's
+width would be about 0.1 m narrower than a LiDAR survey's. The two photos
+differ in sharpness and light, so this is an **indication** for Okayama,
+not a measurement there, and **no correction** is applied to its edges.
+
+**Bridged stretches** (centre-line s, m): right 79-91 (the pit exit lane's
+mouth, closed by a taper), right 98-109 and 148-152 (no edge beyond the
+pit exit's blend line), left 102-107 and right 102-106 (under the
+footbridge after the control line), left 2597-2605 and right 2603-2605
+(under the footbridge before Redman), right 3021-3029 and 3051-3066 (the pit
+entry: the separator's faded paint is the edge), left 3067 and right 3411
+(single stations). The pit exit's blend line opens the right side from
+s 72 to 159 (`right_open`); the merge area beyond it is track.
+
+### Attribution: Okayama iBox, GSI, OpenStreetMap
+
+- **Okayama iBox**: おかやまインフラボックス（おかやまiボックス） / Okayama
+  Infrastructure Box (Okayama iBox), Okayama Prefecture (岡山県), the
+  0.5 m ground model (05mcsv) and the orthophoto,
+  https://i-box.pref.okayama.jp/datasets/251, licensed **CC BY 4.0**
+  (https://creativecommons.org/licenses/by/4.0/; terms:
+  https://i-box.pref.okayama.jp/pages/terms). **Edited**: the edges, the
+  centre line and reference line, width, limits and kerbs were derived from
+  the photo by this project, the ground model used only as a check. The
+  tiles are not redistributed here.
+- **GSI**: 出典：国土地理院ウェブサイト
+  (https://maps.gsi.go.jp/development/ichiran.html);
+  地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成 (the
+  heights, grade, cross-slope and bank).
+- **OpenStreetMap**: way 177330893 (version 7), © OpenStreetMap
+  contributors, ODbL, seeds the search only. **No OSM coordinate is in the
+  table**: every coordinate comes from the photo.
+
+The table's first line carries this attribution; anything shipped from it
+carries it too.
+
+## Working on the surveys
 
 - **Rebuilt, never edited by hand.** `just tire-lapsim survey-fuji` writes
-  `survey/fuji_gp.csv` and `fuji_gp_pit.csv`, and their residual grids. After any change to them run
+  `survey/fuji_gp.csv` and `fuji_gp_pit.csv`, and their residual grids;
+  `just tire-lapsim survey-okayama` writes `okayama_gp.csv`. After any change to them run
   `just tire-lapsim survey-map` and `survey-map-3d --terrain` as well: the
   package assets under `src/motorsports_data_notebook/data/track_outlines/`
   are tested to rebuild byte for byte from the table.
 - **The raw tiles are not committed.** The LiDAR tiles and the orthophoto
-  stay in `workspace/lapsim/vshizuoka/` (5 GB; the licence would allow
-  them, their size does not).
-- **Attribution travels with the numbers.** Anything shipped from the
-  table carries Shizuoka Prefecture's CC BY 4.0 attribution: the table's
+  stay in `workspace/lapsim/vshizuoka/` (5 GB), Okayama's in
+  `workspace/lapsim/okayama_ibox/` (the licences would allow them, their
+  size does not).
+- **Attribution travels with the numbers.** Anything shipped from a
+  table carries its sources' attribution (Shizuoka Prefecture's CC BY 4.0
+  for Fuji; Okayama iBox, GSI and OSM for Okayama): the table's
   header, the assets' `attribution` field, a figure's credit line.
 - **The header is the table's manual.** A column added to the table is
   described in its header, which must stay enough to read the table by.

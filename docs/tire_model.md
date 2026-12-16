@@ -3288,6 +3288,33 @@ too. Not done: the short course (no layout in the repository uses it),
 the operator's corner radii (only the 2009 guide), and checks of
 DigSpice's edges.
 
+#### B2d. A surveyed Okayama International Circuit from open photo and heights (`survey_okayama.py`, `survey-okayama`, #558, 2026-12-15)
+
+Okayama Prefecture's open data (Okayama iBox) has no point cloud with
+return intensity, so B2c's walk is fed differently and the rest is shared.
+`just tire-lapsim survey-okayama` writes `data/lapsim/survey/okayama_gp.csv`
+in B2c's format 3 (plane rectangular V, EPSG:6673): edges from the 0.25 m
+orthophoto (each section against its own station's asphalt colour, the
+shared walk on that profile, the edge at the half-rise on the photo; the
+same definition as Fuji's, the paint's inner side), heights from GSI's 1 m
+`dem1a_png` tiles (on the 2024 height revision, 0.18 m below geoid 2011
+here), the iBox 0.5 m ground model (0.1 m steps) only as the check (GSI
+less iBox -0.28 m, 1.4 cm rms). The gate against the operator's drawing:
+lap 3,695.3 m (-0.21 % of 3,703 m); both edges continuous, 11 bridged
+stretches listed; width a miss (median 11.6 m between the paint's inner
+sides against 12-15 m); sector lines not visible, not checked; elevation
+within the drawing's reading (tolerances fixed after the prototype's range
+was known); kerbs read as the alternation of their red and white blocks,
+all 22 of a by-eye list found and none false, but three ends off by
+4.5-6.8 m (a miss); the photo within about 0.3 m of the height models at four of five
+sharp breaks (at the fifth GSI's model places a short wall about 1 m off),
+so its absolute position is good to about half a metre. The same finder on Fuji's photo, against Fuji's LiDAR edges, puts
+the edge 0.045-0.068 m inward per side once that photo's own 0.48 m shift
+is removed: an indication (not applied) that Okayama's width reads about
+0.1 m narrow. What the data cannot measure (paint width, kerb heights, the
+residual surface) is left empty. Details, the datum and the attribution:
+`data/lapsim/survey/README.md`.
+
 #### B3. One track for every car (`holdout.py`, gate `check-track-holdout`, 2026-11-15)
 
 The statistic is profile against profile: the curvature from one group of
