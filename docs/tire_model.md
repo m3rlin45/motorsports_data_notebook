@@ -3344,8 +3344,13 @@ Across each join the two planes meet to 0.90 cm (gate 1 cm; not a blind
 pass: it read 0.6-2.3 cm in development runs as the edges were corrected). A gate item keeps the lane
 off the track (outside the joins no edge over 0.10 m inside its right
 edge, beside the kerb at 3068-3100 none over 0.10 m inside the kerb's
-outer side): it FAILs on both, 0.13 m at the exit mouth's start and
-0.22 m at the kerb's tip, left standing.
+outer side): it misses on both, 0.13 m at the exit mouth's start and
+0.22 m at the kerb's tip, left standing. The four misses (width, the
+kerbs' ends, the lane's lines across against the list, its edges off the
+track) are accepted by the owner as known misses (`KNOWN_MISSES` in
+`survey_okayama.py`, each with its reason and figures): the report shows
+them as such and the command exits 0; a figure worse than recorded, or
+any other miss, is a FAIL (exit 1).
 
 **Okayama's outline and 3D track** (`survey-map okayama_gp`, `survey-map-3d
 okayama_gp [--terrain]`, #558, 2026-12-16). The two builders take the layout
