@@ -88,3 +88,13 @@ retrain reads, and it is not changed by the cars.
 Gate C2 (`check-car-fit`) writes its own car files to
 `workspace/lapsim/cars/`; those are the gate's (each car fitted for that
 gate's report) and are not these.
+
+## `survey/`
+
+Fuji Speedway's GP course and pit lane as surveyed from the air (#251):
+`fuji_gp.csv` and `fuji_gp_pit.csv`, one row per metre of a reference line
+with the asphalt's edges, the track limits, kerbs, height, grade and bank.
+Written by `just tire-lapsim survey-fuji`; not edited by hand. Derived from
+VIRTUAL SHIZUOKA 2019 LiDAR, Shizuoka Prefecture (静岡県), CC BY 4.0,
+processed. The columns, the full attribution and the rules for working on
+it are in [`survey/README.md`](survey/README.md).
