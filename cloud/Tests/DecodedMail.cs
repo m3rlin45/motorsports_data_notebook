@@ -24,7 +24,7 @@ internal sealed partial record DecodedMail(string FromName, string FromAddress, 
         var resend = new PlantedResend();
         resend.KeyDomain = PlantedResend.Domain(mail.SenderAddress);
         resend.Verified.Add(resend.KeyDomain);
-        using var sender = new ResendMail(resend, PlantedResend.Secret, ResendMail.Timeout);
+        using var sender = new ResendMail(resend, PlantedResend.Secret, ResendMail.Timeout, resend.Clock);
         await sender.SendAsync(mail, TestContext.Current.CancellationToken);
         return Of(Assert.Single(resend.Requests, request => request.Address == ResendMail.Emails).Body);
     }

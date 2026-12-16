@@ -607,7 +607,7 @@ public sealed class MakeTeamTests(TestCluster cluster)
     {
         await World.DeployAsync(cluster, Cancel);
         var resend = new PlantedResend();
-        using var mail = new ResendMail(resend, PlantedResend.Secret, ResendMail.Timeout);
+        using var mail = new ResendMail(resend, PlantedResend.Secret, ResendMail.Timeout, resend.Clock);
 
         var (code, said) = await Run(mail, Deployment.Staging, ["Alpha", "Ada Owner", Address], Cancel);
 

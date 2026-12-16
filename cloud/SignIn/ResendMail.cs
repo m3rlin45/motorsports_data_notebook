@@ -97,6 +97,7 @@ public sealed class ResendMail : IMailSender, IDisposable
     private readonly HttpClient client;
     private readonly MailKeySecret secret;
     private readonly TimeSpan timeout;
+    private readonly TimeProvider clock;
     private readonly SemaphoreSlim gate = new(1, 1);
     private string? key;
 
@@ -108,12 +109,14 @@ public sealed class ResendMail : IMailSender, IDisposable
     /// <param name="handler">What sends a request: the network's (<see cref="Handler"/>), or a test's.</param>
     /// <param name="secret">Where the key is kept.</param>
     /// <param name="timeout">The longest a call may take.</param>
-    public ResendMail(HttpMessageHandler handler, MailKeySecret secret, TimeSpan timeout)
+    /// <param name="clock">What times a call against <paramref name="timeout"/>: the system's, or a test's.</param>
+    public ResendMail(HttpMessageHandler handler, MailKeySecret secret, TimeSpan timeout, TimeProvider? clock = null)
     {
         client = new HttpClient(handler, disposeHandler: true) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         this.secret = secret;
         this.timeout = timeout;
+        this.clock = clock ?? TimeProvider.System;
     }
 
     /// <summary>The network's handler: no redirect followed, no cookie kept or sent.</summary>
@@ -281,8 +284,8 @@ public sealed class ResendMail : IMailSender, IDisposable
     )
         where T : class
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        limit.CancelAfter(timeout);
+        using var timed = new CancellationTokenSource(timeout, clock);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel, timed.Token);
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
