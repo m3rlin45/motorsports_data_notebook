@@ -47,7 +47,7 @@ import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -1080,7 +1080,183 @@ def draw_strips(
     return paths
 
 
+# ------------------------------------------------------------------ known misses
+
+
+class Bound(NamedTuple):
+    """One accepted figure of a known miss: the item's figure (a key of
+    :func:`known_miss_figures`), ``at least`` / ``at most`` the accepted
+    value, or ``only`` (every entry among the accepted ones), compared as the
+    report prints it (``decimals``): worse beyond rounding is worse."""
+
+    figure: str
+    kind: str
+    accepted: Any
+    decimals: int = 0
+
+
+#: The gate's misses the owner has accepted (#558): item name to its
+#: reason and accepted figures. Such an item is reported as a known miss
+#: and the command exits 0; worse than these, or any other item missing, it
+#: is a FAIL (exit 1); an item here that passes says its entry can go.
+KNOWN_MISSES: dict[str, tuple[str, tuple[Bound, ...]]] = {
+    "width": (
+        "the edges are the painted line's inner side, as Fuji's, and the drawing's 12-15 m may "
+        "be to its outer side; the paint's width is not measured",
+        (
+            Bound("P5 (m)", "at least", 11.43, 2),
+            Bound("P95 (m)", "at most", OFFICIAL_WIDTH_M[1], 2),
+        ),
+    ),
+    "kerbs against the by-eye list": (
+        "three ends of the list read by eye lie 4.5-6.8 m from the blocks read on the photo; the "
+        "list is kept as first read",
+        (
+            Bound("missed", "at most", 0),
+            Bound("false", "at most", 0),
+            Bound(
+                "ends over 3 m",
+                "only",
+                ("right 1108-1259 end", "right 2305-2322 start", "right 3073-3101 start"),
+            ),
+            Bound("largest end error (m)", "at most", 6.8, 1),
+        ),
+    ),
+    "pit lane: lines across against the by-eye list": (
+        "the line by eye at track s 3300 is read at 3301.8, 1.8 m off: a miss and a false line "
+        "by the 1 m rule",
+        (Bound("missed", "only", (3300.0,), 1), Bound("false", "only", (3301.8,), 1)),
+    ),
+    "pit lane: edges off the track": (
+        "the left edge reads 0.13 m inside the track's edge at the exit mouth's start and "
+        "0.22 m inside the kerb's outer side at its tip; left standing, nothing adjusted",
+        (
+            Bound("track part (m)", "at least", -0.13, 2),
+            Bound("kerb part (m)", "at least", -0.22, 2),
+            Bound("kerb stations inside", "at most", 1),
+        ),
+    ),
+}
+
+
+def _bound_text(b: Bound) -> str:
+    if b.kind == "only":
+        vals = ", ".join(v if isinstance(v, str) else f"{v:.{b.decimals}f}" for v in b.accepted)
+        return f"{b.figure} only {vals or 'none'}"
+    return f"{b.figure} {b.kind} {b.accepted:.{b.decimals}f}"
+
+
+def _worse(b: Bound, value: Any) -> bool:
+    """Whether ``value`` is worse than the bound beyond rounding (None and
+    a missing figure are worse)."""
+    if value is None:
+        return True
+    if b.kind == "only":
+        half = 0.5 * 10.0**-b.decimals + 1e-9
+        return any(
+            (
+                v not in b.accepted
+                if isinstance(v, str)
+                else not any(abs(float(v) - a) <= half for a in b.accepted)
+            )
+            for v in value
+        )
+    shown = round(float(value), b.decimals)
+    if not math.isfinite(shown):
+        return True
+    return bool(shown < b.accepted - 1e-9 if b.kind == "at least" else shown > b.accepted + 1e-9)
+
+
+def apply_known_misses(report: Any, figures: dict[str, dict[str, Any]]) -> None:
+    """Mark the report's items that miss within their :data:`KNOWN_MISSES`
+    entry as known misses, and say in its notes (first) why, what was
+    accepted, which got worse and which entry can be removed."""
+    notes = []
+    for item in report.items:
+        entry = KNOWN_MISSES.get(item.name)
+        if entry is None or item.passed is None:
+            continue
+        reason, bounds = entry
+        if item.passed:
+            notes.append(
+                f"Known miss '{item.name}' now passes: its entry in KNOWN_MISSES "
+                "(survey_okayama.py) can be removed."
+            )
+            continue
+        figs = figures.get(item.name, {})
+        worse = [
+            f"{_bound_text(b)}, now {figs.get(b.figure)}"
+            for b in bounds
+            if _worse(b, figs.get(b.figure))
+        ]
+        if worse:
+            notes.append(
+                f"'{item.name}' is worse than its known miss (KNOWN_MISSES in survey_okayama.py) "
+                "allows, so a FAIL: " + "; ".join(worse) + "."
+            )
+        else:
+            item.known_miss = True
+            notes.append(
+                f"Known miss '{item.name}' (accepted by the owner; KNOWN_MISSES in "
+                f"survey_okayama.py): {reason}. Accepted: "
+                + "; ".join(_bound_text(b) for b in bounds)
+                + "."
+            )
+    report.notes[:0] = notes
+
+
+def known_miss_figures(survey: sv.Survey, pit: Any) -> dict[str, dict[str, Any]]:
+    """The figures :data:`KNOWN_MISSES` bounds, from the track's table and
+    meta and the pit lane's meta (as the gate's items read them)."""
+    c = survey.columns
+    w = c["width_m"][_width_stations(survey)]
+    p_lo, p_hi = np.percentile(w, WIDTH_PERCENTILES)
+    figs: dict[str, dict[str, Any]] = {"width": {"P5 (m)": p_lo, "P95 (m)": p_hi}}
+    ks = survey.meta.get("kerb_score")
+    if ks is not None:
+        over = [
+            f"{r['side']} {r['list s (m)']} {end}"
+            for r in ks["rows"]
+            for end in ("start", "end")
+            if abs(r[f"{end} error (m)"]) > KERB_END_TOL_M
+        ]
+        figs["kerbs against the by-eye list"] = {
+            "missed": ks["missed"],
+            "false": len(ks["false"]),
+            "ends over 3 m": over,
+            "largest end error (m)": ks["end_max_m"],
+        }
+    sc = pit.meta["lines_score"]
+    figs["pit lane: lines across against the by-eye list"] = {
+        "missed": [
+            r["track s by eye (m)"]
+            for r in sc["rows"]
+            if not np.isfinite(r["off (m)"]) and not r["note"]
+        ],
+        "false": [ln["track_s_m"] for ln in sc["false"]],
+    }
+    ec = pit.meta["edge_clearance"]
+    tr, kb = ec["track"], ec.get("kerb")
+    figs["pit lane: edges off the track"] = {
+        "track part (m)": None if tr is None else tr[0],
+        "kerb part (m)": None if kb is None else kb[0],
+        "kerb stations inside": ec.get("kerb_inside"),
+    }
+    return figs
+
+
 # ------------------------------------------------------------------ the gate (#558)
+
+
+def _width_stations(survey: sv.Survey) -> np.ndarray:
+    """The stations the width is gated on: outside the openings and mouths."""
+    c = survey.columns
+    s = c["s_m"]
+    mouth = np.zeros(len(s), bool)
+    for mo in survey.meta.get("mouths", []):
+        lo, hi = mo["s_from_m"], mo["s_to_m"]
+        mouth |= ((s - lo) % survey.length_m) <= ((hi - lo) % survey.length_m)
+    return np.asarray((c["left_open"] == 0) & (c["right_open"] == 0) & ~mouth)
 
 
 def _sector_item() -> Any:
@@ -1132,11 +1308,7 @@ def check_okayama(
     report.items.append(item)
 
     # 3. width, outside the openings and mouths
-    mouth = np.zeros(len(s), bool)
-    for mo in survey.meta.get("mouths", []):
-        lo, hi = mo["s_from_m"], mo["s_to_m"]
-        mouth |= ((s - lo) % survey.length_m) <= ((hi - lo) % survey.length_m)
-    out = (c["left_open"] == 0) & (c["right_open"] == 0) & ~mouth
+    out = _width_stations(survey)
     w = c["width_m"][out]
     lo_w, hi_w = OFFICIAL_WIDTH_M
     q = np.percentile(w, [0, *WIDTH_PERCENTILES, 50, 100])
@@ -1482,6 +1654,7 @@ def run_survey_okayama(
     pit_items, pit_notes = sop.check_pit(pit)
     report.items += pit_items
     report.notes += pit_notes
+    apply_known_misses(report, known_miss_figures(survey, pit))
     pit_out = sop.write_pit_table(
         pit, Path(out).with_name("okayama_gp_pit.csv") if table_path else None
     )

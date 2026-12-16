@@ -397,6 +397,18 @@ elsewhere), may be on the joining road's kerb rather than one bordering
 the track: uncertain by up to about 1 m outward there (not in
 `*_uncertain_m`, which is the seed test's).
 
+**Known misses.** Four items miss: the width and the kerbs' ends against
+the by-eye list (below), and the pit lane's lines across against its
+by-eye list and its edges off the track (in the pit lane's section). The
+owner accepted them as they stand: `KNOWN_MISSES` in `survey_okayama.py`
+holds each one's reason and accepted figures (the ones below). The report
+keeps each one's threshold and measured value and marks it "known miss",
+never pass; its overall line reads "pass with 4 known misses (...)", and
+`just tire-lapsim survey-okayama` exits 0. A known miss that reads worse
+than its figures (beyond the report's rounding), or any other item that
+misses, is a FAIL and the command exits 1; a known miss that comes to
+pass shows as pass, with a note that its entry can be removed.
+
 **The gate** (`SVO_survey_okayama.md`; the operator's course drawing of
 2025-01-28): lap 3,695.3 m on the reference line against 3,703 m
 (-0.21 %, pass); both edges at every station with 11 bridged stretches
@@ -584,8 +596,8 @@ lane's; the header lists these stations.
 **Off the track** (gate item, threshold set by the lead before the run
 that first reported it: outside the joins no edge more than 0.10 m inside
 the track's right edge, and beside the kerb at 3068-3100 the left edge not
-more than 0.10 m inside its outer side): **FAIL on both parts**, nothing
-adjusted.
+more than 0.10 m inside its outer side): **a miss on both parts**, a
+known miss (above), nothing adjusted.
 - Track part: smallest -0.13 m, the left edge at lane s 713 (track s
   79.1), the last station before the exit's mouth: there the lane's left
   edge is the line the first line has run into, 0.2-0.3 m beyond the
@@ -656,7 +668,7 @@ pit signal at the control line; on the photo it stands on the pit wall's
 end at track s 3-5. Against a list read by eye before the reader was run
 (`LINES_BY_EYE`, 1 m allowed): 5 of 6 found within 1.0 m; the line by eye
 at 3300 is found at 3301.8, a miss and a false line by the gate's rule
-(**FAIL**; it read 3300.8-3301.6 in the builds of this change).
+(a known miss, above; it read 3300.8-3301.6 in the builds of this change).
 
 **Heights** from GSI as the track's. Across each join the lane's plane
 meets the track's on the shared line to 0.90 cm at most (rms 0.34 cm;
