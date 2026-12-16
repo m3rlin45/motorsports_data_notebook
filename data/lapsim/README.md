@@ -91,10 +91,16 @@ gate's report) and are not these.
 
 ## `survey/`
 
-Fuji Speedway's GP course and pit lane as surveyed from the air (#251):
+Two circuits surveyed from public open data. Fuji Speedway's GP course and
+pit lane as surveyed from the air (#251):
 `fuji_gp.csv` and `fuji_gp_pit.csv`, one row per metre of a reference line
 with the asphalt's edges, the track limits, kerbs, height, grade and bank.
 Written by `just tire-lapsim survey-fuji`; not edited by hand. Derived from
 VIRTUAL SHIZUOKA 2019 LiDAR, Shizuoka Prefecture (静岡県), CC BY 4.0,
-processed. The columns, the full attribution and the rules for working on
-it are in [`survey/README.md`](survey/README.md).
+processed. Okayama International Circuit's full course (#558):
+`okayama_gp.csv`, the same format, written by `just tire-lapsim
+survey-okayama`; edges from the Okayama iBox orthophoto (Okayama
+Prefecture, CC BY 4.0, edited), heights from GSI's elevation tiles
+(出典：国土地理院ウェブサイト, 加工して作成); OpenStreetMap only seeds the search.
+The columns, the full attribution and the rules for working on them are in
+[`survey/README.md`](survey/README.md).

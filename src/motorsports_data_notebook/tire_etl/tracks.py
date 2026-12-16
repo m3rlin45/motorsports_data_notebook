@@ -87,6 +87,15 @@ _TRACKS: dict[str, TrackInfo] = {
         lon=140.251,
         timezone="Asia/Tokyo",
     ),
+    "okayama": TrackInfo(
+        # Okayama International Circuit (formerly TI Circuit Aida). No logs
+        # yet: the control line as read in the Okayama iBox orthophoto (#558).
+        canonical="okayama",
+        display="Okayama International Circuit",
+        lat=34.914,
+        lon=134.219,
+        timezone="Asia/Tokyo",
+    ),
 }
 
 # Map arbitrary filename tokens (after lowercasing + stripping) to canonical IDs.
@@ -116,6 +125,14 @@ _ALIASES: dict[str, str] = {
     "minami": "minami",
     "minamichiba": "minami",
     "minamichiba1": "minami",
+    "okayama": "okayama",
+    "okayamagp": "okayama",
+    "okayamainternational": "okayama",
+    "okayamainternationalcircuit": "okayama",
+    "okayamacircuit": "okayama",
+    "tiaida": "okayama",
+    "ticircuitaida": "okayama",
+    "aida": "okayama",
 }
 
 

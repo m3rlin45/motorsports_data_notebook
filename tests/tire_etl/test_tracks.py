@@ -45,7 +45,14 @@ def test_known_canonicals_covers_expected() -> None:
         "marutai",
         "suzuka",
         "minami",
+        "okayama",
     }
+
+
+def test_okayama_aliases() -> None:
+    for raw in ("Okayama", "Okayama International Circuit", "TI Circuit Aida", "OKAYAMA_GP"):
+        assert normalize_track_name(raw) == "okayama"
+    assert get_track("okayama").timezone == "Asia/Tokyo"
 
 
 def test_suzuka_and_layout_aliases() -> None:

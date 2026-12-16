@@ -510,6 +510,7 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
         "FHC": "pressure_holdout_compare",
         "EX": "export_entries",
         "SV": "survey_fuji",
+        "SVO": "survey_okayama",
         "SM": "survey_map",
         "SM3": "survey_map_3d",
     }.get(report.gate, "report")
