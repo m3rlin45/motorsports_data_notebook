@@ -1342,15 +1342,16 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
 /// <summary>
 /// A run at a desk of the web server (<c>just cloud-run</c>): the main site's pages served by the
 /// server itself, with what Hosting gives them by the contract's entry of <c>firebase.json</c>
-/// (stage 4): clean addresses, and the four headers on <c>/app</c>, <c>/signed-in</c>,
-/// <c>/invited</c> and every script and stylesheet only. The pages here are stand-ins in a folder of the test's own.
+/// (stage 4): clean addresses, a content policy of <c>worker-src 'none'</c> on every file, and the
+/// four headers on <c>/app</c>, <c>/signed-in</c>, <c>/invited</c> and every script and stylesheet,
+/// whose own policy comes after it. The pages here are stand-ins in a folder of the test's own.
 /// </summary>
 public sealed class WebPagesTests : IDisposable
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private const string Policy =
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
     private static readonly string[] Files =
     [
@@ -1390,6 +1391,11 @@ public sealed class WebPagesTests : IDisposable
             ["public"] = "web",
             ["cleanUrls"] = true,
             ["headers"] = new JsonArray(
+                new JsonObject
+                {
+                    ["source"] = "**",
+                    ["headers"] = new JsonArray(new JsonObject { ["key"] = "Content-Security-Policy", ["value"] = "worker-src 'none'" }),
+                },
                 new JsonObject { ["source"] = "/app", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "/signed-in", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "/invited", ["headers"] = Headers() },
@@ -1443,11 +1449,11 @@ public sealed class WebPagesTests : IDisposable
         );
     }
 
-    /// <summary>The site's public page and its logo are given nothing, as Hosting gives them nothing.</summary>
+    /// <summary>The site's public page and its logo are given the rule for every path alone: no service worker.</summary>
     [Theory]
     [InlineData("/", "index.html")]
     [InlineData("/logo.png", "logo.png")]
-    public async Task ThePublicPageAndTheLogoAreGivenNoHeader(string path, string file)
+    public async Task ThePublicPageAndTheLogoAreGivenOnlyTheWorkerPolicy(string path, string file)
     {
         await using var factory = Desk(Deployment.Local);
         using var client = factory.CreateClient();
@@ -1457,7 +1463,7 @@ public sealed class WebPagesTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal($"stand-in {file}", await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(
-            (null, null, null, null),
+            ("worker-src 'none'", null, null, null),
             (Header(response, "Content-Security-Policy"), Header(response, "Referrer-Policy"), Header(response, "X-Content-Type-Options"), Header(response, "Cache-Control"))
         );
     }
