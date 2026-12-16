@@ -227,21 +227,54 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Where the table goes (default: data/lapsim/survey/fuji_gp.csv, which is committed).",
     )
+    p_okayama = sub.add_parser(
+        "survey-okayama",
+        help="#558: Okayama International Circuit's asphalt edges from the Okayama iBox "
+        "orthophoto and its heights from GSI's 1 m elevation tiles (the iBox ground model as the "
+        "check; all fetched once into workspace/lapsim/okayama_ibox/); writes "
+        "data/lapsim/survey/okayama_gp.csv and checks it against the operator's drawing.",
+    )
+    p_okayama.add_argument(
+        "--offline", action="store_true", help="Use only what is in workspace/lapsim/okayama_ibox/."
+    )
+    p_okayama.add_argument("--no-figures", action="store_true", help="Skip the figures.")
+    p_okayama.add_argument(
+        "--table",
+        type=Path,
+        default=None,
+        help="Where the table goes (default: data/lapsim/survey/okayama_gp.csv, which is "
+        "committed); the pit lane's, okayama_gp_pit.csv, goes beside it.",
+    )
     p_map = sub.add_parser(
         "survey-map",
-        help="The surveyed Fuji GP's map outline (edges, paint, kerbs, pit-lane openings, the pit "
-        "lane) from data/lapsim/survey/fuji_gp.csv and fuji_gp_pit.csv, written to the package's "
-        "data/track_outlines/fuji_gp.json (committed).",
+        help="A surveyed circuit's map outline (edges, paint, kerbs, pit-lane openings, the pit "
+        "lane where its table is there) from data/lapsim/survey/LAYOUT.csv and LAYOUT_pit.csv, "
+        "written to the package's data/track_outlines/LAYOUT.json (committed).",
+    )
+    p_map.add_argument(
+        "layout",
+        nargs="?",
+        default="fuji_gp",
+        choices=("fuji_gp", "okayama_gp"),
+        help="The circuit (fuji_gp).",
     )
     p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
     p_map.add_argument("--out", type=Path, default=None, help="Where the asset goes.")
     p_map3 = sub.add_parser(
         "survey-map-3d",
-        help="The surveyed Fuji GP's 3D track (stations with heights, cross-slope, paint and "
-        "kerbs; the pit lane) from data/lapsim/survey/fuji_gp.csv and fuji_gp_pit.csv, written "
-        "to the package's "
-        "data/track_outlines/3d/fuji_gp.json (committed); with --terrain also the terrain "
-        "from the survey's cached ground model (workspace/lapsim/vshizuoka/).",
+        help="A surveyed circuit's 3D track (stations with heights, cross-slope, paint and "
+        "kerbs; the pit lane where its table is there) from data/lapsim/survey/LAYOUT.csv and "
+        "LAYOUT_pit.csv, written to the package's data/track_outlines/3d/LAYOUT.json "
+        "(committed); with --terrain also the terrain from the height model: Fuji's cached "
+        "ground model (workspace/lapsim/vshizuoka/), Okayama's GSI tiles "
+        "(workspace/lapsim/okayama_ibox/gsi/, missing tiles fetched).",
+    )
+    p_map3.add_argument(
+        "layout",
+        nargs="?",
+        default="fuji_gp",
+        choices=("fuji_gp", "okayama_gp"),
+        help="The circuit (fuji_gp).",
     )
     p_map3.add_argument("--table", type=Path, default=None, help="The survey table to read.")
     p_map3.add_argument("--out", type=Path, default=None, help="Where the track asset goes.")
@@ -250,6 +283,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_map3.add_argument(
         "--terrain-out", type=Path, default=None, help="Where the terrain asset goes."
+    )
+    p_map3.add_argument(
+        "--offline", action="store_true", help="Fetch no GSI tile (Okayama's terrain)."
     )
     p_tum = sub.add_parser(
         "survey-export-tum",
@@ -291,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         "check-pressure-holdout",
         "compare-pressure-holdouts",
         "survey-fuji",
+        "survey-okayama",
         "survey-map",
         "survey-map-3d",
         "survey-export-tum",
@@ -446,10 +483,19 @@ def _run(
             fetch=not args.offline,
             figures=not args.no_figures,
         )
+    elif args.cmd == "survey-okayama":
+        from . import survey_okayama
+
+        report = survey_okayama.run_survey_okayama(
+            workspace,
+            table_path=args.table,
+            fetch=not args.offline,
+            figures=not args.no_figures,
+        )
     elif args.cmd == "survey-map":
         from . import survey_map
 
-        report = survey_map.run_survey_map(args.table, args.out)
+        report = survey_map.run_survey_map(args.table, args.out, args.layout)
     elif args.cmd == "survey-map-3d":
         from . import survey_map3d
 
@@ -457,8 +503,10 @@ def _run(
             args.table,
             args.out,
             terrain=args.terrain,
-            raster_root=workspace / "vshizuoka",
+            raster_root=workspace / survey_map3d.terrain_cache(args.layout),
             terrain_out=args.terrain_out,
+            layout=args.layout,
+            fetch=not args.offline,
         )
     elif args.cmd == "survey-export-tum":
         from . import survey_path

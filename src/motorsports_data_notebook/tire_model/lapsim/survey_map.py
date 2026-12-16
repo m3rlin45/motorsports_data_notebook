@@ -1,18 +1,23 @@
-"""The surveyed track's map asset (``data/track_outlines/<layout>.json``).
+"""The surveyed tracks' map assets (``data/track_outlines/<layout>.json``).
 
-:func:`build_outline` turns the surveyed table (``data/lapsim/survey/
-fuji_gp.csv``, :mod:`.survey`) into the small outline the package ships and
+:func:`build_outline` turns a surveyed table (``data/lapsim/survey/
+fuji_gp.csv``, :mod:`.survey`; ``okayama_gp.csv``, :mod:`.survey_okayama`)
+into the small outline the package ships and
 :mod:`motorsports_data_notebook.track_outline` reads: the edges, the outer
 side of the paint and the kerbs, the paint and kerb strips, the pit lanes'
 blend lines and the painted line across the track, simplified by
 Douglas-Peucker to :data:`TOLERANCE_M` and stored as 1e-7 degree integers.
-It reads the table alone, so the asset is remade from what is committed:
-``just tire-lapsim survey-map``.
+What differs between the circuits (the plane, the sources' attribution and
+credit, the line across the track, the texts) is a :class:`Circuit`
+(:data:`CIRCUITS`). It reads the table alone (and the pit lane's beside it,
+where there is one), so the asset is remade from what is committed:
+``just tire-lapsim survey-map [LAYOUT]``.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,6 +27,7 @@ import numpy as np
 from ...track_outline import FORMAT, encode_path, outline_from_dict
 from . import survey as sv
 from .gates import GateItem, GateReport
+from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
 
 #: Largest distance of a surveyed point from the simplified line.
@@ -42,6 +48,134 @@ CREDIT = "Track outline: VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka Prefecture, CC
 
 LAYOUT_ID = "fuji_gp"
 NAME = "Fuji Speedway GP (surveyed)"
+
+#: GSI's credit as the Okayama survey's README words it (its heights).
+GSI_CREDIT = (
+    "出典：国土地理院ウェブサイト, "
+    "地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
+)
+_OKAYAMA_IBOX = "Okayama iBox (c) Okayama Prefecture (岡山県), CC BY 4.0, processed"
+
+
+@dataclass(frozen=True)
+class Circuit:
+    """What the assets of one surveyed circuit take from it: the layout
+    (``tire_etl.layouts``), the table's plane rectangular system, the
+    sources' attribution and the figures' credit lines, the painted line
+    across the track (its arc length on the table and its label) and the
+    texts of the assets' ``meta``. ``pit_seed`` is the pit lane's seed
+    as the attribution names it, or None to read it from the pit lane's
+    table's first line (:func:`pit_seed_of`)."""
+
+    layout_id: str
+    venue: str
+    name: str
+    title: str
+    plane: tuple[float, float]
+    table: str
+    attribution: str
+    credit: str
+    credit_3d: str
+    terrain_credit: str
+    sf_s_m: float
+    sf_label: str
+    survey_flown: str
+    edges: str
+    limits: str
+    contents: str
+    heights: str
+    report: str
+    pit_seed: str | None = None
+    #: What the outline and the 3D track say of the painted line's width
+    #: where none is measured (None: as Fuji's, no statement).
+    paint_note: str | None = None
+
+
+FUJI = Circuit(
+    layout_id=LAYOUT_ID,
+    venue="fuji",
+    name=NAME,
+    title="Fuji GP",
+    plane=sv.PLANE_VIII,
+    table="fuji_gp.csv",
+    attribution=sv.ATTRIBUTION,
+    credit=CREDIT,
+    credit_3d=(
+        "Track and terrain: VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka Prefecture, CC BY 4.0, "
+        "processed"
+    ),
+    terrain_credit=(
+        "Terrain: VIRTUAL SHIZUOKA 2019 LiDAR ground model (c) Shizuoka Prefecture, CC BY 4.0, "
+        "processed"
+    ),
+    sf_s_m=SF_LINE_S_M,
+    sf_label=SF_LABEL,
+    survey_flown="2020-01-04/05",
+    edges="inner side of the painted line (or kerb, grass, wall base)",
+    limits="the table's track limits (left_limit_m, right_limit_m): " + sv.LIMIT_DEFINITION,
+    contents="the table's edges, the painted line's outer side where measured, the kerbs and "
+    "the pit lanes' blend lines",
+    heights="m, JGD2011 vertical (the LiDAR's orthometric heights)",
+    report="",
+    pit_seed=f"OpenStreetMap way {PIT_OSM_WAY} v{PIT_OSM_WAY_VERSION}, (c) OpenStreetMap "
+    "contributors, ODbL",
+)
+
+#: Okayama: the painted control line is s = 0 of the table (its README).
+OKAYAMA_PAINT = (
+    "the painted line's width is not measured at Okayama (the 0.25 m photo does not resolve "
+    "it): no painted line is drawn, and the limits take 0.26 m of paint everywhere (Fuji's "
+    "median, assumed; *_limit_assumed 1)"
+)
+OKAYAMA = Circuit(
+    layout_id="okayama_gp",
+    venue="okayama",
+    name="Okayama International Circuit (surveyed)",
+    title="Okayama International Circuit",
+    plane=sv.PLANE_V,
+    table="okayama_gp.csv",
+    attribution=OKAYAMA_ATTRIBUTION,
+    credit=f"Track outline: {_OKAYAMA_IBOX}; heights: {GSI_CREDIT}",
+    credit_3d=f"Track: {_OKAYAMA_IBOX}; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="control line (painted)",
+    survey_flown="unknown (the iBox dataset joins projects of fiscal 2018-2024; GSI's tiles "
+    "carry no date per area)",
+    edges="inner side of the painted line or kerb, read on the Okayama iBox 0.25 m orthophoto",
+    limits="the table's track limits (left_limit_m, right_limit_m): the outer side of the "
+    "painted edge line, its width assumed 0.26 m everywhere (not measured here; "
+    "*_limit_assumed 1), or, where a kerb borders the line, the kerb's outer side as the photo "
+    "shows it (type kerb); in the pit exit's opening the asphalt's physical edge plus the line "
+    "(type merge); across the lane's mouth the taper closing the edge (type mouth)",
+    contents="the table's edges and limits, the kerbs and the pit exit's blend line (no painted "
+    "line: its width is not measured here)",
+    heights="m, GSI's heights as served since 2026-03-31 (the 2024 revision: 測地成果2024, "
+    "ジオイド2024), from its 1 m model (dem1a)",
+    report="O",
+    paint_note=OKAYAMA_PAINT,
+)
+
+#: The circuits by layout id; the first is the default.
+CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA)}
+
+
+def circuit(layout_id: "str | Circuit" = LAYOUT_ID) -> Circuit:
+    """The :class:`Circuit` of a layout id."""
+    if isinstance(layout_id, Circuit):
+        return layout_id
+    try:
+        return CIRCUITS[str(layout_id)]
+    except KeyError:
+        raise KeyError(f"no surveyed circuit {layout_id!r} (have {sorted(CIRCUITS)})") from None
+
+
+_circuit = circuit
+
+
+def default_table_path(layout_id: "str | Circuit" = LAYOUT_ID) -> Path:
+    """The committed survey table of a layout (``data/lapsim/survey/``)."""
+    return sv.default_table_path().with_name(circuit(layout_id).table)
 
 
 def default_asset_path(layout_id: str = LAYOUT_ID) -> Path:
@@ -234,10 +368,16 @@ def blend_runs(table: dict[str, np.ndarray], side: str) -> list[tuple[np.ndarray
     return out
 
 
-def _ring_doc(x: np.ndarray, y: np.ndarray, tol: float, stats: list[float]) -> dict[str, Any]:
+def _ring_doc(
+    x: np.ndarray,
+    y: np.ndarray,
+    tol: float,
+    stats: list[float],
+    plane: tuple[float, float] = sv.PLANE_VIII,
+) -> dict[str, Any]:
     keep = simplify_ring(x, y, tol)
     stats.append(max_departure(x, y, keep, closed=True))
-    lat, lon = sv.jpc_to_latlon(x[keep], y[keep])
+    lat, lon = sv.jpc_to_latlon(x[keep], y[keep], plane)
     return encode_path(lat, lon)
 
 
@@ -246,6 +386,7 @@ def _strip_doc(
     outer: tuple[np.ndarray, np.ndarray],
     tol: float,
     stats: list[float],
+    plane: tuple[float, float] = sv.PLANE_VIII,
 ) -> dict[str, Any]:
     """A closed strip polygon: ``inner`` forward, ``outer`` back."""
     ki = simplify(*inner, tol)
@@ -254,14 +395,20 @@ def _strip_doc(
     stats.append(max_departure(*outer, ko, closed=False))
     x = np.r_[inner[0][ki], outer[0][ko][::-1]]
     y = np.r_[inner[1][ki], outer[1][ko][::-1]]
-    lat, lon = sv.jpc_to_latlon(x, y)
+    lat, lon = sv.jpc_to_latlon(x, y, plane)
     return encode_path(lat, lon)
 
 
-def _line_doc(x: np.ndarray, y: np.ndarray, tol: float, stats: list[float]) -> dict[str, Any]:
+def _line_doc(
+    x: np.ndarray,
+    y: np.ndarray,
+    tol: float,
+    stats: list[float],
+    plane: tuple[float, float] = sv.PLANE_VIII,
+) -> dict[str, Any]:
     keep = simplify(x, y, tol)
     stats.append(max_departure(x, y, keep, closed=False))
-    lat, lon = sv.jpc_to_latlon(x[keep], y[keep])
+    lat, lon = sv.jpc_to_latlon(x[keep], y[keep], plane)
     return encode_path(lat, lon)
 
 
@@ -297,7 +444,10 @@ def pit_line_ends(pit: dict[str, np.ndarray], i: int) -> tuple[np.ndarray, np.nd
 
 
 def build_pit_features(
-    pit: dict[str, np.ndarray], tolerance_m: float, stats: list[float]
+    pit: dict[str, np.ndarray],
+    tolerance_m: float,
+    stats: list[float],
+    plane: tuple[float, float] = sv.PLANE_VIII,
 ) -> dict[str, Any]:
     """The pit lane's part of the outline: its edges as open lines in the
     driving direction (they start and end on the track's right edge, the
@@ -307,22 +457,26 @@ def build_pit_features(
 
     nx, ny = pit_normals(pit)
     feats: dict[str, Any] = {
-        "edge_left": _line_doc(pit["left_x_m"], pit["left_y_m"], tolerance_m, stats),
-        "edge_right": _line_doc(pit["right_x_m"], pit["right_y_m"], tolerance_m, stats),
+        "edge_left": _line_doc(pit["left_x_m"], pit["left_y_m"], tolerance_m, stats, plane),
+        "edge_right": _line_doc(pit["right_x_m"], pit["right_y_m"], tolerance_m, stats, plane),
     }
     lane = []
     for idx in pit_lane_runs(pit):
         off = -pit["lane_line_m"][idx]
         lane.append(
             _line_doc(
-                pit["x_m"][idx] + nx[idx] * off, pit["y_m"][idx] + ny[idx] * off, tolerance_m, stats
+                pit["x_m"][idx] + nx[idx] * off,
+                pit["y_m"][idx] + ny[idx] * off,
+                tolerance_m,
+                stats,
+                plane,
             )
         )
     feats["lane_line"] = lane
     lines = []
     for i in np.flatnonzero(pit["line_kind"] > 0):
         x, y = pit_line_ends(pit, int(i))
-        lat, lon = sv.jpc_to_latlon(x, y)
+        lat, lon = sv.jpc_to_latlon(x, y, plane)
         kind = int(pit["line_kind"][i])
         lines.append(
             {
@@ -358,16 +512,29 @@ def pit_joins(pit: dict[str, np.ndarray]) -> list[dict[str, Any]]:
     return out
 
 
+def pit_seed_sentence(seed: str | None, what: str) -> str:
+    """The attribution's sentence on the pit lane's seed (none without one)."""
+    if not seed:
+        return ""
+    return f" The pit lane's seed: {seed}; no OSM coordinate is in this {what}."
+
+
 def build_outline(
     table: dict[str, np.ndarray],
     *,
     tolerance_m: float = TOLERANCE_M,
     pit: dict[str, np.ndarray] | None = None,
+    circuit: "str | Circuit" = LAYOUT_ID,
+    pit_seed: str | None = None,
 ) -> dict[str, Any]:
     """The outline document (JSON-ready) of a surveyed table (and, with
-    ``pit``, of the pit lane's table)."""
+    ``pit``, of the pit lane's table) of ``circuit`` (a layout id of
+    :data:`CIRCUITS`). ``pit_seed`` names the pit lane's seed where the
+    circuit does not (:func:`pit_seed_of`)."""
     from ...tire_etl.layouts import VENUES
 
+    c = _circuit(circuit)
+    plane = c.plane
     f = _Frame(table)
     t = table
     n = f.n
@@ -376,7 +543,7 @@ def build_outline(
 
     for side in ("left", "right"):
         ex, ey = f.edge[side]
-        feats[f"edge_{side}"] = _ring_doc(ex, ey, tolerance_m, stats)
+        feats[f"edge_{side}"] = _ring_doc(ex, ey, tolerance_m, stats, plane)
 
     paint: list[dict[str, Any]] = []
     kerbs: list[dict[str, Any]] = []
@@ -384,7 +551,11 @@ def build_outline(
     for strip in strip_runs(table, f):
         w = strip.widths
         doc = _strip_doc(
-            f.out(strip.side, strip.idx, 0 * w), f.out(strip.side, strip.idx, w), tolerance_m, stats
+            f.out(strip.side, strip.idx, 0 * w),
+            f.out(strip.side, strip.idx, w),
+            tolerance_m,
+            stats,
+            plane,
         )
         (paint if strip.kind == "paint" else kerbs).append(doc)
         have = extra[strip.side]
@@ -396,7 +567,7 @@ def build_outline(
         if f"{side}_limit_m" in t:
             extra[side] = np.maximum(t[f"{side}_limit_m"] - t[f"{side}_m"], 0.0)
         lx, ly = f.out(side, np.arange(n), extra[side])
-        feats[f"limit_{side}"] = _ring_doc(lx, ly, tolerance_m, stats)
+        feats[f"limit_{side}"] = _ring_doc(lx, ly, tolerance_m, stats, plane)
 
     # the pit lanes' blend lines over a flagged opening (a marking on the
     # track: the asphalt beyond it is track, the edge is outside it)
@@ -406,7 +577,7 @@ def build_outline(
             ex, ey = f.out(side, idx, off - t[f"{side}_m"][idx])
             keep = simplify(ex, ey, tolerance_m)
             stats.append(max_departure(ex, ey, keep, closed=False))
-            lat, lon = sv.jpc_to_latlon(ex[keep], ey[keep])
+            lat, lon = sv.jpc_to_latlon(ex[keep], ey[keep], plane)
             openings.append(
                 {
                     "side": side,
@@ -417,20 +588,20 @@ def build_outline(
             )
 
     # the painted line across the track
-    cx, cy, nx, ny, lm, rm = f.at_s(SF_LINE_S_M)
+    cx, cy, nx, ny, lm, rm = f.at_s(c.sf_s_m)
     sx = np.array([cx - nx * rm, cx + nx * lm])
     sy = np.array([cy - ny * rm, cy + ny * lm])
-    slat, slon = sv.jpc_to_latlon(sx, sy)
+    slat, slon = sv.jpc_to_latlon(sx, sy, plane)
 
     feats["paint"] = paint
     feats["kerbs"] = kerbs
     feats["openings"] = openings
-    feats["sf_line"] = {"label": SF_LABEL, "s_m": SF_LINE_S_M, "path": encode_path(slat, slon)}
+    feats["sf_line"] = {"label": c.sf_label, "s_m": c.sf_s_m, "path": encode_path(slat, slon)}
     if pit is not None:
-        feats["pit_lane"] = build_pit_features(pit, tolerance_m, stats)
+        feats["pit_lane"] = build_pit_features(pit, tolerance_m, stats, plane)
 
-    venue = VENUES["fuji"]
-    gate = venue.gates[venue.layout(LAYOUT_ID).sf_gate]
+    venue = VENUES[c.venue]
+    gate = venue.gates[venue.layout(c.layout_id).sf_gate]
     bridged = []
     for side in ("left", "right"):
         for a, b in sv.runs(t[f"{side}_bridged"] > 0):
@@ -441,40 +612,37 @@ def build_outline(
                     "s_to_m": round(float(t["s_m"][(b - 1) % n]), 1),
                 }
             )
+    meta: dict[str, Any] = {
+        "source": f"data/lapsim/survey/{c.table}",
+        "survey_flown": c.survey_flown,
+        "lap_m": round(f.length, 1),
+        "tolerance_m": tolerance_m,
+        "max_departure_m": round(max(stats), 3),
+        "coordinates": "JGD2011 latitude/longitude, delta-encoded integers of 1e-7 degree",
+        "edges": c.edges,
+        "limits": c.limits,
+        "bridged": bridged,
+    }
+    if c.paint_note:
+        meta["paint"] = c.paint_note
+    pit_name = c.table.replace(".csv", "_pit.csv")
     return {
         "format": FORMAT,
-        "layout_id": LAYOUT_ID,
-        "name": NAME,
-        "credit": CREDIT,
-        "attribution": sv.ATTRIBUTION
+        "layout_id": c.layout_id,
+        "name": c.name,
+        "credit": c.credit,
+        "attribution": c.attribution
+        + (pit_seed_sentence(c.pit_seed or pit_seed, "outline") if pit is not None else "")
+        + f" This outline: {c.contents}"
         + (
-            f" The pit lane's seed: OpenStreetMap way {PIT_OSM_WAY} v{PIT_OSM_WAY_VERSION}, "
-            "(c) OpenStreetMap contributors, ODbL; no OSM coordinate is in this outline."
-            if pit is not None
-            else ""
-        )
-        + " This outline: the table's edges, the painted line's outer side where measured, "
-        "the kerbs and the pit lanes' blend lines"
-        + (
-            ", and the pit lane's edges and lines (data/lapsim/survey/fuji_gp_pit.csv)"
+            f", and the pit lane's edges and lines (data/lapsim/survey/{pit_name})"
             if pit is not None
             else ""
         )
         + f", simplified to {tolerance_m:.2f} m "
         "(src/motorsports_data_notebook/tire_model/lapsim/survey_map.py).",
         "gate": {"lat": gate.lat, "lon": gate.lon, "source": "tire_etl.layouts (lap gate)"},
-        "meta": {
-            "source": "data/lapsim/survey/fuji_gp.csv",
-            "survey_flown": "2020-01-04/05",
-            "lap_m": round(f.length, 1),
-            "tolerance_m": tolerance_m,
-            "max_departure_m": round(max(stats), 3),
-            "coordinates": "JGD2011 latitude/longitude, delta-encoded integers of 1e-7 degree",
-            "edges": "inner side of the painted line (or kerb, grass, wall base)",
-            "limits": "the table's track limits (left_limit_m, right_limit_m): "
-            + sv.LIMIT_DEFINITION,
-            "bridged": bridged,
-        },
+        "meta": meta,
         "features": feats,
     }
 
@@ -490,22 +658,51 @@ def write_outline(doc: dict[str, Any], path: Path | None = None) -> Path:
 def read_pit(table_path: Path | None) -> dict[str, np.ndarray] | None:
     """The pit lane's table beside the track's (``<table>_pit.csv``), or
     None where there is none."""
-    base = Path(table_path) if table_path else sv.default_table_path()
-    path = base.with_name(base.stem + "_pit.csv")
+    path = pit_path(table_path)
     return sv.read_table(path) if path.exists() else None
 
 
-def run_survey_map(table_path: Path | None = None, out: Path | None = None) -> GateReport:
-    """Build and write the asset; the report lists what is in it."""
-    table = sv.read_table(Path(table_path) if table_path else sv.default_table_path())
-    doc = build_outline(table, pit=read_pit(table_path))
+def pit_path(table_path: Path | None) -> Path:
+    """Where the pit lane's table beside a track's table is."""
+    base = Path(table_path) if table_path else sv.default_table_path()
+    return base.with_name(base.stem + "_pit.csv")
+
+
+_SEED = re.compile(r"Seed line for the search only: (.+?); no OSM coordinate is in this table")
+
+
+def pit_seed_of(table_path: Path | None) -> str | None:
+    """The pit lane's seed as its table's attribution (its first line) names
+    it, or that whole line where it names none in those words; None where
+    there is no pit lane's table."""
+    path = pit_path(table_path)
+    if not path.exists():
+        return None
+    with path.open(encoding="utf-8") as fh:
+        first = fh.readline().lstrip("#").strip()
+    found = _SEED.search(first)
+    return found.group(1) if found else f"as its table's attribution says: {first}"
+
+
+def run_survey_map(
+    table_path: Path | None = None, out: Path | None = None, layout: str = LAYOUT_ID
+) -> GateReport:
+    """Build and write the asset of ``layout`` (a layout id of
+    :data:`CIRCUITS`) from its table (and its pit lane's beside it, where
+    there is one); the report lists what is in it."""
+    c = circuit(layout)
+    table_path = Path(table_path) if table_path else default_table_path(c)
+    table = sv.read_table(table_path)
+    doc = build_outline(
+        table, pit=read_pit(table_path), circuit=c, pit_seed=pit_seed_of(table_path)
+    )
     path = write_outline(doc, out)
     outline = outline_from_dict(json.loads(path.read_text(encoding="utf-8")))
     size = path.stat().st_size
     f = doc["features"]
     n_pts = sum(len(f[k]["lat"]) for k in ("edge_left", "edge_right", "limit_left", "limit_right"))
     n_pts += sum(len(p["lat"]) for p in f["paint"] + f["kerbs"])
-    report = GateReport(gate="SM", title="Fuji GP map outline from the survey table")
+    report = GateReport(gate="SM" + c.report, title=f"{c.title} map outline from the survey table")
     report.items.append(
         GateItem(
             name="simplification",
@@ -524,12 +721,12 @@ def run_survey_map(table_path: Path | None = None, out: Path | None = None) -> G
     )
     report.notes.append(
         f"Written {path}: {len(outline.paint)} paint strips, {len(outline.kerbs)} kerbs, "
-        f"{len(outline.openings)} openings, the line across the track at s {SF_LINE_S_M} m"
+        f"{len(outline.openings)} openings, the line across the track at s {c.sf_s_m} m"
         + (
             f"; the pit lane ({outline.pit.length_m:.0f} m, {len(outline.pit.lines)} lines "
             "across it)."
             if outline.pit is not None
-            else "."
+            else "; no pit lane (no pit lane's table beside the track's)."
         )
     )
     return report
