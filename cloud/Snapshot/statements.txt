@@ -206,6 +206,19 @@ SignInSql.AuditRecovery
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @User, 'user', 'account recovered', @Membership, 'membership', 'by email')
 
+SignInSql.AuditRevocation
+  file Data/SignInSql.cs
+  arguments RevocationAudit
+    @Detail text
+    @Id uuid
+    @Invitation uuid
+    @Person uuid
+    @Team uuid
+  row None
+  text
+    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
+    | values (@team, @Id, @Person, 'person', 'invitation revoked', @Invitation, 'invitation', @Detail)
+
 SignInSql.BeginAssertion
   file Data/SignInSql.cs
   arguments NewAssertion
@@ -410,6 +423,19 @@ SignInSql.InvitationToAccept
     |     and i.revoked_at is null and i.email is not null
     |     and not i.scoped and i.guardian_consent_at is null
     |     and not exists (select from account.user_account u where u.email = i.email)
+
+SignInSql.InvitationToRevoke
+  file Data/SignInSql.cs
+  arguments InvitationOf
+    @Invitation uuid
+    @Team uuid
+  row InvitationToRevokeRow
+    role text
+    invited_by uuid
+  text
+    | select role, invited_by from team.invitation
+    | where team_id = @team and id = @Invitation and accepted_at is null and revoked_at is null
+    |     and expires_at > now() and email is not null
 
 SignInSql.InviteOwner
   file Data/SignInSql.cs
@@ -662,10 +688,11 @@ SignInSql.PendingInvitations
     role text
     scoped boolean
     person_name text
+    invited_by uuid
     invited_by_name text
     expires_at timestamp with time zone
   text
-    | select i.id, i.email, i.role, i.scoped, p.name as person_name, b.name as invited_by_name, i.expires_at
+    | select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
     | from team.invitation i
     | left join team.person p on p.team_id = @team and p.id = i.person_id
     | left join team.person b on b.team_id = @team and b.id = i.invited_by
@@ -684,10 +711,11 @@ SignInSql.PendingInvitationsBy
     role text
     scoped boolean
     person_name text
+    invited_by uuid
     invited_by_name text
     expires_at timestamp with time zone
   text
-    | select i.id, i.email, i.role, i.scoped, p.name as person_name, b.name as invited_by_name, i.expires_at
+    | select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
     | from team.invitation i
     | left join team.person p on p.team_id = @team and p.id = i.person_id
     | left join team.person b on b.team_id = @team and b.id = i.invited_by
@@ -826,6 +854,19 @@ SignInSql.RemovePasskeys
     id uuid
   text
     | delete from account.credential where user_id = @Id returning id
+
+SignInSql.RevokeInvitation
+  file Data/SignInSql.cs
+  arguments InvitationOf
+    @Invitation uuid
+    @Team uuid
+  row RowId
+    id uuid
+  text
+    | update team.invitation set revoked_at = now()
+    | where team_id = @team and id = @Invitation and role <> 'owner' and accepted_at is null and revoked_at is null
+    |     and expires_at > now() and email is not null
+    | returning id
 
 SignInSql.ShareAccount
   file Data/SignInSql.cs

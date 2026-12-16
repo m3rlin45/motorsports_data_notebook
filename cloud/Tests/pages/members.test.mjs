@@ -10,6 +10,9 @@ import vm from "node:vm";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
+// The node a page last gave the focus to.
+let focused = null;
+
 // A node the page makes, or one of its HTML file's: text is only ever text.
 function node(tag, attributes = "") {
   const listeners = {};
@@ -24,11 +27,27 @@ function node(tag, attributes = "") {
     href: /\bhref="([^"]*)"/.exec(attributes)?.[1] ?? "",
     children: [],
     listeners,
+    parent: null,
     append(...added) {
+      for (const each of added) {
+        if (typeof each === "object") {
+          each.parent = this;
+        }
+      }
       this.children.push(...added);
     },
     replaceChildren(...added) {
-      this.children = [...added];
+      this.children = [];
+      this.append(...added);
+    },
+    remove() {
+      if (this.parent !== null) {
+        this.parent.children = this.parent.children.filter((each) => each !== this);
+        this.parent = null;
+      }
+    },
+    focus() {
+      focused = this;
     },
     addEventListener(type, listener) {
       (listeners[type] ??= []).push(listener);
@@ -112,6 +131,7 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
   vm.runInContext(read("common.js"), context, { filename: "common.js" });
   vm.runInContext(read(`${page}.js`), context, { filename: `${page}.js` });
   return {
+    context,
     found,
     sent,
     replaced,
@@ -199,6 +219,7 @@ const whole = {
       person: markup,
       invitedBy: "Ada Owner",
       expiresAt: "2026-12-19T12:00:00+00:00",
+      mayRevoke: true,
     },
     {
       invitation: "i-2",
@@ -208,6 +229,7 @@ const whole = {
       person: null,
       invitedBy: null,
       expiresAt: "2026-12-20T12:00:00+00:00",
+      mayRevoke: false,
     },
   ],
 };
@@ -357,4 +379,175 @@ test("a read the service could not answer says so", async () => {
 
   assert.equal(page.shown("team"), false);
   assert.match(page.text("problem"), /Something went wrong on our side/);
+});
+
+
+// The members page signed in to an owner's team, with the clock at what now() gives.
+async function opened(answers = {}, now = () => 0) {
+  const page = load("members", {
+    answers: {
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      "/api/sign-in/finish": answer(200, { pass, teams: [{ id: alpha, name: "Alpha Racing", role: "owner" }] }),
+      "/api/sign-in/team": answer(200, { pass: teamPass }),
+      "/api/members/read": answer(200, whole),
+      ...answers,
+    },
+    get: async () => credential,
+    now,
+  });
+  await settle();
+  page.found.get("sign-in").fire("click");
+  await settle();
+  return page;
+}
+
+// --- Steps on the team: the shared block (ask, change, reread, lost), on an entry of the test's own ---
+
+const question = (entry) => entry.children.find((each) => each.className === "question");
+
+test("ask puts the words, as text, and two buttons into the entry, the focus on the one that leaves it", async () => {
+  const page = await opened();
+  const entry = page.found.get("members").children[1];
+  const before = entry.children.length;
+
+  page.context.ask(entry, "Remove " + markup + "?", "Remove", async () => {});
+
+  const asked = question(entry);
+  assert.equal(entry.children.length, before + 1);
+  const [words, yes, no] = asked.children;
+  assert.equal(words.tag, "p");
+  assert.equal(words.textContent, "Remove " + markup + "?");
+  assert.equal(words.children.length, 0);
+  assert.deepEqual([yes.tag, yes.textContent, yes.className], ["button", "Remove", ""]);
+  assert.deepEqual([no.tag, no.textContent, no.className], ["button", "Leave it", "second"]);
+  assert.equal(focused, no);
+});
+
+test("one question is open at a time, and leaving it takes it away and sends nothing", async () => {
+  const page = await opened();
+  const [first, second] = page.found.get("members").children;
+  const sent = page.sent.length;
+
+  page.context.ask(first, "First?", "Do it", async () => {});
+  page.context.ask(second, "Second?", "Do it", async () => {});
+  assert.equal(question(first), undefined);
+  assert.notEqual(question(second), undefined);
+
+  question(second).children[2].fire("click");
+  assert.equal(question(second), undefined);
+  assert.equal(page.sent.length, sent);
+});
+
+test("a step's buttons are off while it runs; done, the team is read again with the same pass and shown afresh", async () => {
+  let release;
+  const after = { ...whole, members: [whole.members[0]] };
+  let reads = 0;
+  const page = await opened({
+    "/api/members/read": () => answer(200, reads++ === 0 ? whole : after),
+    "/api/members/step": () => new Promise((resolve) => (release = () => resolve(answer(200, { done: true })))),
+  });
+  const entry = page.found.get("members").children[1];
+  page.context.ask(entry, "Remove?", "Remove", () => page.context.change("/api/members/step", { membership: "m-2" }, "Removed."));
+  const [, yes, no] = question(entry).children;
+
+  yes.fire("click");
+  await settle();
+
+  assert.ok(yes.disabled && no.disabled);
+  assert.deepEqual(page.sent.at(-1).body, { membership: "m-2", pass: teamPass });
+  release();
+  await settle();
+
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/step", "/api/members/read"]);
+  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass });
+  assert.equal(page.found.get("members").children.length, 1);
+  assert.equal(page.text("done"), "Removed.");
+  assert.equal(page.shown("done"), true);
+  assert.equal(page.shown("problem"), false);
+});
+
+test("a step refused and a pass at its end are told alike, with the way to sign in again", async () => {
+  const told = [];
+  for (const [answers, clock] of [
+    [{ "/api/members/step": answer(400) }, 0],
+    [{ "/api/members/step": answer(200, { done: true }) }, 5 * 60 * 1000 - 15 * 1000],
+  ]) {
+    let now = 0;
+    const page = await opened(answers, () => now);
+    now = clock;
+    await page.context.change("/api/members/step", { membership: "m-2" }, "Removed.");
+    await settle();
+
+    assert.equal(page.shown("team"), false);
+    assert.equal(page.shown("ready"), true);
+    assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+    assert.equal(page.paths().filter((path) => path === "/api/members/step").length, clock === 0 ? 1 : 0);
+    told.push(page.text("problem"));
+  }
+  assert.equal(told[0], "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(told[1], told[0]);
+});
+
+test("a step done whose reading again is refused takes the team off the page and asks to sign in again", async () => {
+  let reads = 0;
+  const page = await opened({
+    "/api/members/read": () => (reads++ === 0 ? answer(200, whole) : answer(400)),
+    "/api/members/step": answer(200, { done: true }),
+  });
+
+  await page.context.change("/api/members/step", {}, "Removed.");
+  await settle();
+
+  assert.equal(page.shown("team"), false);
+  assert.equal(page.text("problem"), "This team's members cannot be shown. Sign in again to go on.");
+  assert.equal(page.shown("ready"), true);
+});
+
+test("a step the service could not answer says so, and the team is read again", async () => {
+  const page = await opened({ "/api/members/step": answer(503, { error: "unavailable" }) });
+
+  await page.context.change("/api/members/step", {}, "Removed.");
+  await settle();
+
+  assert.match(page.text("problem"), /Something went wrong on our side/);
+  assert.equal(page.paths().at(-1), "/api/members/read");
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.shown("done"), false);
+});
+
+// --- Revoking an invitation (S9) ---
+
+// The actions part of an invitation's entry, if it has one.
+const actionsOf = (entry) => entry.children.find((each) => each.className === "actions");
+
+test("an invitation the reader may revoke has a Revoke button in its entry, and one they may not has none", async () => {
+  const page = await opened();
+
+  const [first, second] = page.found.get("invitations").children;
+  assert.deepEqual(actionsOf(first).children.map((each) => [each.tag, each.textContent]), [["button", "Revoke"]]);
+  assert.equal(actionsOf(second), undefined);
+});
+
+test("Revoke asks in the entry, naming the address, the role and the person, and sends nothing until the second press", async () => {
+  const page = await opened({ "/api/members/invitation/revoke": answer(200, { revoked: true }) });
+  const entry = page.found.get("invitations").children[0];
+
+  actionsOf(entry).children[0].fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().filter((path) => path.includes("revoke")), []);
+  const [words, yes, no] = question(entry).children;
+  assert.equal(
+    words.textContent,
+    "Revoke the invitation to pat@example.com as an engineer, for " + markup + "? " +
+      "The link in its email will no longer open anything, and nobody can join this team with it."
+  );
+  assert.deepEqual([yes.textContent, no.textContent], ["Revoke the invitation", "Leave it"]);
+
+  yes.fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/invitation/revoke", "/api/members/read"]);
+  assert.deepEqual(page.sent.at(-2).body, { invitation: "i-1", pass: teamPass });
+  assert.equal(page.text("done"), "The invitation to pat@example.com is revoked.");
 });

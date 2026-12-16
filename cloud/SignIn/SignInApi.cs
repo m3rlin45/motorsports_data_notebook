@@ -76,6 +76,9 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string ReadMembersRoute = "/members/read";
 
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string RevokeInvitationRoute = "/members/invitation/revoke";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -117,6 +120,9 @@ public static class SignInApi
 
     /// <inheritdoc cref="OpenPath"/>
     public const string ReadMembersPath = ApiRoutes.PagesPrefix + ReadMembersRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string RevokeInvitationPath = ApiRoutes.PagesPrefix + RevokeInvitationRoute;
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -653,6 +659,39 @@ public static class SignInApi
                 {
                     var page = await signIn.ReadMembersAsync(pass, cancel);
                     return Answered(page, "members read", logger, MembersAnswered);
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // Revoking a pending invitation of the team (#434, slice 6), given the team's pass, as the
+        // reader's role, read again here, lets them; the team is the pass's.
+        api.MapPost(
+            RevokeInvitationRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RevokeInvitationRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "invitation revoke", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "invitation revoke", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var revoked = await signIn.RevokeInvitationAsync(pass, request.Invitation, cancel);
+                    return Answered(
+                        revoked,
+                        "invitation revoke",
+                        logger,
+                        _ => Results.Json(new RevokedAnswer(true), SignInJson.Strict.RevokedAnswer)
+                    );
                 }
                 catch (DatabaseException failed)
                 {
@@ -1381,6 +1420,12 @@ internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, Invita
 /// <summary>An engineer's members page: the reader's role, and the pending invitations they made (#433, ruling 93).</summary>
 internal sealed record OwnInvitationsAnswer(string Role, InvitationAnswer[] Invitations);
 
+/// <summary>A team's pass, and the pending invitation of its team to revoke.</summary>
+internal sealed record RevokeInvitationRequest(string Pass, Guid Invitation);
+
+/// <summary>The invitation is revoked: its link no longer opens anything.</summary>
+internal sealed record RevokedAnswer(bool Revoked);
+
 /// <summary>
 /// A live member: the membership, the person's name, the role, whether it is scoped, the account's
 /// address, a support membership's reason, when it ends, the last activity in the team and the
@@ -1414,12 +1459,31 @@ internal sealed record MemberAnswer(
 
 /// <summary>
 /// A pending invitation: its address, role, whether it is scoped, the person it names, who
-/// invited (each name null where there is none), and when it expires.
+/// invited (each name null where there is none), when it expires, and whether the reader may
+/// revoke it (the step decides again when it is asked; this spares the page a useless button).
 /// </summary>
-internal sealed record InvitationAnswer(Guid Invitation, string Address, string Role, bool Scoped, string? Person, string? InvitedBy, DateTimeOffset ExpiresAt)
+internal sealed record InvitationAnswer(
+    Guid Invitation,
+    string Address,
+    string Role,
+    bool Scoped,
+    string? Person,
+    string? InvitedBy,
+    DateTimeOffset ExpiresAt,
+    bool MayRevoke
+)
 {
     public static InvitationAnswer Of(PendingInvitation invitation) =>
-        new(invitation.Invitation, invitation.Address, invitation.Role, invitation.Scoped, invitation.Person, invitation.InvitedBy, invitation.ExpiresAt);
+        new(
+            invitation.Invitation,
+            invitation.Address,
+            invitation.Role,
+            invitation.Scoped,
+            invitation.Person,
+            invitation.InvitedBy,
+            invitation.ExpiresAt,
+            invitation.MayRevoke
+        );
 }
 
 /// <summary>The sign-in API's own records, read and written strictly (<see cref="StrictJson.Options"/>).</summary>
@@ -1448,6 +1512,8 @@ internal sealed record InvitationAnswer(Guid Invitation, string Address, string 
 [JsonSerializable(typeof(MembersRequest))]
 [JsonSerializable(typeof(MembersAnswer))]
 [JsonSerializable(typeof(OwnInvitationsAnswer))]
+[JsonSerializable(typeof(RevokeInvitationRequest))]
+[JsonSerializable(typeof(RevokedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>
