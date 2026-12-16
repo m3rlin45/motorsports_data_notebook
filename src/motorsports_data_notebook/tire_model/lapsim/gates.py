@@ -513,6 +513,8 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
         "SVO": "survey_okayama",
         "SM": "survey_map",
         "SM3": "survey_map_3d",
+        "SMO": "survey_map_okayama",
+        "SM3O": "survey_map_3d_okayama",
     }.get(report.gate, "report")
     path = out_dir / f"{report.gate}_{slug}.md"
     path.write_text(report.to_markdown())

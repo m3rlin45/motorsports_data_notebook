@@ -3347,6 +3347,31 @@ edge, beside the kerb at 3068-3100 none over 0.10 m inside the kerb's
 outer side): it FAILs on both, 0.13 m at the exit mouth's start and
 0.22 m at the kerb's tip, left standing.
 
+**Okayama's outline and 3D track** (`survey-map okayama_gp`, `survey-map-3d
+okayama_gp [--terrain]`, #558, 2026-12-16). The two builders take the layout
+(`fuji_gp` by default, so Fuji's commands and assets are unchanged byte for
+byte) and the same code makes Okayama's from `okayama_gp.csv` in plane V
+and its pit lane from `okayama_gp_pit.csv` beside it (without that table
+the assets are complete for the track alone): the outline (32 kB; edges and
+limits within 0.050 m, 22 kerbs, the pit exit's blend line, the control line
+at s = 0, the pit lane's edges, six lines across it and its two joins), the
+3D track (72 kB; 1,127 of 3,695 stations, within 0.049 m in plan and 0.036 m
+in height; the pit lane's 373 of 726, within 0.050 m and 0.017 m) and the
+terrain (319 kB) from GSI's 1 m tiles, the heights' own source. GSI has no height over
+water: its six enclosed holes (200-2,250 m², each a pond on the photo, four
+inside the lap) are filled flat at the lowest height round each and listed in
+the terrain's meta. No painted line is drawn (its width is not measured there;
+the limits assume 0.26 m), and the assets and figures carry Okayama iBox's
+and GSI's credit. The readers pick the circuit from a session's positions;
+with no logs from Okayama, the tests map synthetic laps made from the tables
+(a known GPS offset recovered within 0.1 m by `fit_shift`; heights within
+0.07 m of the table): every station of the track's centre line maps to the
+track, and 712 of the pit lane's 726 to the lane, exactly those where the
+table's centre line lies between its edges (the other 14: the entry's first
+8 m, where the lane is a wedge widening beside the track's edge, map to
+neither surface; the exit's last 6 m, inside the track's mouth, to the track,
+as at Fuji). Details: `data/lapsim/survey/README.md`.
+
 #### B3. One track for every car (`holdout.py`, gate `check-track-holdout`, 2026-11-15)
 
 The statistic is profile against profile: the curvature from one group of

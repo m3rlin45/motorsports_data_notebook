@@ -12,7 +12,7 @@ from motorsports_data_notebook import track3d as t3
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_map3d as sm3
 from motorsports_data_notebook.visualization import plot_track_map, plot_track_map_3d
-from tests._pit_ring import ring_pit, ring_xy_to_latlon
+from tests._pit_ring import OKAYAMA, ring_pit, ring_xy_to_latlon
 
 ASSET = Path(t3.__file__).parent / "data" / "track_outlines" / "3d" / "fuji_gp.json"
 TERRAIN = ASSET.with_name("fuji_gp_terrain.npz")
@@ -20,6 +20,11 @@ TABLE = Path(__file__).resolve().parents[1] / "data" / "lapsim" / "survey" / "fu
 PIT_TABLE = TABLE.with_name("fuji_gp_pit.csv")
 TSUKUBA = (36.15010, 139.91944)
 CENTRE = (35.3722, 138.9271)
+OK_ASSET = ASSET.with_name("okayama_gp.json")
+OK_TERRAIN = ASSET.with_name("okayama_gp_terrain.npz")
+OK_TABLE = TABLE.with_name("okayama_gp.csv")
+OK_PIT = TABLE.with_name("okayama_gp_pit.csv")
+FUJI_WORDS = ("Shizuoka", "静岡", "SHIZUOKA", "LiDAR", "VIII", "6676", "2020-01", "measured on")
 
 
 def _check_mesh(mesh, n_vertices=None):
@@ -39,13 +44,16 @@ def _check_mesh(mesh, n_vertices=None):
 # ---------------------------------------------------------------- synthetic
 
 
-def _slope_table(radius=100.0, half=7.0, cs=0.04, opening=False):
+def _slope_table(
+    radius=100.0, half=7.0, cs=0.04, opening=False, centre=CENTRE, plane=sv.PLANE_VIII
+):
     """A circular survey table near Fuji's gate, driven clockwise, its centre
     rising and falling 3 m once a lap, cross-slope ``cs`` (left higher), a
     kerb on the right and a painted line on the left. With ``opening``, a pit
     lane's blend line on the right over stations 400-479, 4 m right of the
-    centre, and the asphalt beyond it to 10 m (the merge area)."""
-    e0, n0 = sv.latlon_to_jpc(np.array([CENTRE[0]]), np.array([CENTRE[1]]))
+    centre, and the asphalt beyond it to 10 m (the merge area). ``centre``
+    and ``plane`` put it elsewhere (Okayama's, plane V)."""
+    e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), plane)
     n = int(round(2 * math.pi * radius))
     a = -np.arange(n) / radius
     s = np.arange(n, dtype=float) * (2 * math.pi * radius / n)
@@ -67,8 +75,8 @@ def _slope_table(radius=100.0, half=7.0, cs=0.04, opening=False):
         "s_m": s,
         "x_m": x,
         "y_m": y,
-        "lat": sv.jpc_to_latlon(x, y)[0],
-        "lon": sv.jpc_to_latlon(x, y)[1],
+        "lat": sv.jpc_to_latlon(x, y, plane)[0],
+        "lon": sv.jpc_to_latlon(x, y, plane)[1],
         "left_x_m": e0[0] + r_left * np.cos(a),
         "left_y_m": n0[0] + r_left * np.sin(a),
         "right_x_m": e0[0] + r_right * np.cos(a),
@@ -400,7 +408,7 @@ def fuji():
 class TestPackaged:
     def test_attribution(self, fuji):
         assert "CC BY 4.0" in fuji.credit and "Shizuoka" in fuji.attribution
-        assert t3.available_tracks3d() == ["fuji_gp"]
+        assert t3.available_tracks3d() == ["fuji_gp", "okayama_gp"]
 
     def test_meshes(self, fuji):
         _check_mesh(fuji.ribbon())
@@ -538,3 +546,194 @@ def test_asset_is_reproducible_from_the_table(tmp_path):
     report = sm3.run_survey_map3d(TABLE, tmp_path / "fuji_gp.json")
     assert report.passed
     assert (tmp_path / "fuji_gp.json").read_bytes() == ASSET.read_bytes()
+
+
+# ---------------------------------------------------------------- Okayama
+
+
+def test_fill_water():
+    z = np.full((12, 12), 250.0)
+    z[3:9, 3:9] = 251.0 + np.arange(6)[None, :]  # a bank, lowest 251 m
+    z[5:7, 5:7] = np.nan  # a pond inside it
+    z[:, :1] = np.nan  # the edge of the data
+    f, holes = sm3.fill_water(z)
+    assert np.allclose(f[5:7, 5:7], 252.0)  # flat, at the lowest height round it
+    assert np.isnan(f[:, :1]).all() and (holes[:, :1] == 0).all()
+    assert (holes[5:7, 5:7] > 0).all() and len(np.unique(holes[holes > 0])) == 1
+
+
+class _Pond:
+    """A height model in plane rectangular V with a pond (no height) 40 m
+    across about a point: 250 m and a 1 % slope east, the pond's bank
+    lowest at its west side."""
+
+    def __init__(self, centre_e: float, centre_n: float) -> None:
+        self.e, self.n = centre_e, centre_n
+
+    def sample(self, east, north):
+        z = 250.0 + 0.01 * (np.asarray(east) - self.e)
+        return np.where(np.hypot(east - self.e, north - self.n) < 20.0, np.nan, z)
+
+
+def test_okayama_ring_with_and_without_a_pit_lane_and_its_terrain():
+    table = _slope_table(centre=OKAYAMA, plane=sv.PLANE_V)
+    bare = sm3.build_track3d(table, circuit="okayama_gp")
+    assert "pit_lane" not in bare and bare["layout_id"] == "okayama_gp"
+    assert (
+        bare["credit"].startswith("Track: Okayama iBox") and "not measured" in bare["meta"]["paint"]
+    )
+    assert bare["sf_line"] == {"s_m": 0.0, "label": "control line (painted)"}
+    doc = sm3.build_track3d(
+        table, pit=ring_pit(centre=OKAYAMA, plane=sv.PLANE_V), circuit="okayama_gp", pit_seed="seed"
+    )
+    assert doc["pit_lane"]["meta"]["source"] == "data/lapsim/survey/okayama_gp_pit.csv"
+    track = t3.track3d_from_dict(json.loads(json.dumps(doc)))
+    assert track.pit is not None
+    # where the tables put them: on the ring, in the wall, in the lane
+    lat, lon = ring_xy_to_latlon(
+        np.array([96.0, 92.0, 88.5]), np.full(3, 200.0), centre=OKAYAMA, plane=sv.PLANE_V
+    )
+    m = t3.map_lap(lat, lon, track=track, continuity=False)
+    assert m is not None and m.projection.surface.tolist() == ["track", "none", "pit"]
+    # the terrain, in plane V, with its pond filled flat at its lowest bank
+    e0, n0 = sv.latlon_to_jpc(np.array([OKAYAMA[0]]), np.array([OKAYAMA[1]]), sv.PLANE_V)
+    arrays = sm3.build_terrain(doc, _Pond(float(e0[0]), float(n0[0])), grid_m=5.0, crop_m=40.0)
+    meta = json.loads(bytes(arrays["meta"]).decode())
+    assert meta["credit"].startswith("Terrain: 出典：国土地理院") and meta["unfilled_points"] == 0
+    (hole,) = meta["holes"]
+    assert hole["level_m"] == pytest.approx(249.8, abs=0.06)
+    assert abs(hole["x_m"] - track.to_xy(*OKAYAMA)[0]) < 3.0
+    assert "filled flat at the lowest height" in meta["attribution"]
+
+
+@pytest.fixture(scope="module")
+def okayama3d():
+    return t3.load_track3d("okayama_gp")
+
+
+@pytest.mark.skipif(
+    not (OK_ASSET.exists() and OK_TABLE.exists()), reason="Okayama's 3D track or table is not here"
+)
+class TestOkayama3D:
+    def test_attribution_and_nothing_of_fuji(self, okayama3d):
+        assert "Okayama iBox" in okayama3d.credit and "国土地理院" in okayama3d.credit
+        assert "おかやまiボックス" in okayama3d.attribution
+        text = OK_ASSET.read_text(encoding="utf-8")
+        assert not [w for w in FUJI_WORDS if w in text]
+        assert okayama3d.meta["heights"].startswith("m, GSI's heights")
+        assert "not measured" in okayama3d.meta["paint"]
+        assert [s.kind for s in okayama3d.strips] == ["kerb"] * 22
+        assert okayama3d.sf_s == 0.0
+        m = okayama3d.meta
+        assert max(m["max_departure_m"], m["max_height_departure_m"]) <= sm3.TOLERANCE_M + 1e-9
+        assert OK_ASSET.stat().st_size < 120_000
+
+    def test_meshes(self, okayama3d):
+        _check_mesh(okayama3d.ribbon())
+        mesh, _ = okayama3d.strip_mesh(okayama3d.strips, lift=0.05)
+        _check_mesh(mesh)
+
+    def test_heights_and_synthetic_laps(self, okayama3d):
+        t = sv.read_table(OK_TABLE)
+        sec = okayama3d.section(t["s_m"])
+        tol = 0.05 + 2e-3
+        assert np.abs(sec["z"] - t["z_m"]).max() <= tol
+        cs = np.tan(t["bank_rad"])
+        zl = t["z_m"] + cs * t["left_m"]
+        assert np.abs(sec["z"] + sec["cross_slope"] * sec["left"] - zl).max() <= tol + 0.01
+        ex, ey = okayama3d.to_xy(*sv.jpc_to_latlon(t["left_x_m"], t["left_y_m"], sv.PLANE_V))
+        px = sec["cx"] + sec["nx"] * sec["left"]
+        py = sec["cy"] + sec["ny"] * sec["left"]
+        assert np.hypot(px - ex, py - ey).max() <= tol + 0.02
+        # a lap on the table's centre line, found by its positions alone
+        m = t3.map_lap(t["lat"], t["lon"])
+        assert m is not None and m.track is okayama3d
+        p = m.projection
+        assert np.abs(p.z - t["z_m"]).max() <= tol + 0.02 and np.abs(p.d).max() < 0.06
+        assert p.on_asphalt.all()
+        # a line 3 m left of it, GPS 1 m off: on the asphalt, its height the plane's
+        h = t["heading_rad"]
+        lat, lon = sv.jpc_to_latlon(
+            t["x_m"] - 3.0 * np.sin(h), t["y_m"] + 3.0 * np.cos(h), sv.PLANE_V
+        )
+        lat, lon = to_shift(okayama3d, lat, lon, (1.0, -0.4))
+        m2 = t3.map_lap(lat, lon, fit_to_outline=(-1.0, 0.4))
+        assert m2 is not None and "shifted 1.1 m" in m2.describe()
+        assert np.abs(m2.projection.d - 3.0).max() < 0.08
+        assert np.abs(m2.projection.z - (t["z_m"] + 3.0 * cs)).max() <= tol + 0.02
+        # beyond the pit exit's blend line only in its opening
+        assert np.isnan(m.projection.beyond_blend[t["right_open"] == 0]).all()
+
+    @pytest.mark.skipif(not OK_PIT.exists(), reason="Okayama's pit lane table is not here")
+    def test_the_pit_lane(self, okayama3d):
+        p = okayama3d.pit
+        assert p is not None and "OpenStreetMap way 267173063" in okayama3d.attribution
+        _check_mesh(p.ribbon())
+        assert p.meta["stations"] < 400 and p.length_m == pytest.approx(725.2, abs=0.1)
+        assert max(p.meta["max_departure_m"], p.meta["max_height_departure_m"]) <= 0.05 + 1e-9
+        t = sv.read_table(OK_PIT)
+        tol = 0.05 + 2e-3
+        assert np.abs(p.section(t["s_m"])["z"] - t["z_m"]).max() <= tol
+        assert [ln["kind"] for ln in p.lines] == [4] * 6
+        # across each join the lane's left edge is the track's right edge
+        for j in p.joins:
+            k = (p.s >= j["s_from_m"]) & (p.s <= j["s_to_m"])
+            pr = okayama3d.project(p.lx[k], p.ly[k])
+            assert np.abs(pr.to_right_edge).max() < 0.06
+        # a lap along the lane's centre line: on the lane exactly where the table
+        # puts it between the lane's edges (not the entry's widening wedge, not
+        # the track's mouth at the exit), at the lane's heights
+        m = t3.map_lap(t["lat"], t["lon"], track=okayama3d)
+        assert m is not None
+        inside = (t["left_m"] > 0) & (t["right_m"] > 0)
+        assert ((m.projection.surface == "pit") == inside).all() and inside.sum() >= 700
+        assert np.abs(m.projection.z - t["z_m"])[inside].max() <= tol
+
+    @pytest.mark.skipif(not OK_TERRAIN.exists(), reason="Okayama's terrain is not packaged")
+    def test_terrain(self, okayama3d):
+        ter = t3.load_terrain("okayama_gp")
+        assert ter is not None and ter.credit.startswith("Terrain: 出典：国土地理院")
+        assert not [w for w in FUJI_WORDS if w in json.dumps(ter.meta, ensure_ascii=False)]
+        _check_mesh(ter.mesh)
+        # the ponds GSI leaves empty are listed, filled; nothing in the crop is left out
+        assert len(ter.meta["holes"]) >= 1 and ter.meta["unfilled_points"] == 0
+        p = okayama3d.project(ter.x, ter.y)
+        on = p.on_asphalt & (np.minimum(p.to_left_edge, p.to_right_edge) > 0.3)
+        assert (ter.z[on] <= p.z[on] + 0.02).all()
+        if okayama3d.pit is not None:
+            assert p.on_pit_lane is not None and p.pit_to_left_edge is not None
+            lane = p.on_pit_lane & (np.minimum(p.pit_to_left_edge, p.pit_to_right_edge) > 0.3)
+            assert (ter.z[lane] <= p.z[lane] + 0.02).all()
+        # the terrain meets the road: the ring at the edge (where no kerb is) is
+        # 2 cm under the road's edge
+        edge = np.minimum(np.abs(p.to_left_edge), np.abs(p.to_right_edge)) < 0.06
+        assert edge.sum() > 1000
+        assert np.abs(ter.z[edge] - (p.z[edge] - 0.02)).max() < 0.03
+
+    def test_figure(self, okayama3d):
+        t = sv.read_table(OK_TABLE)
+        lat, lon = t["lat"][::7], t["lon"][::7]
+        fig = plot_track_map_3d(lat, lon, [(np.linspace(60, 200, len(lat)), "Speed", "Viridis")])
+        names = [tr.name for tr in fig.data]
+        assert fig.layout.meta["track3d"] == "okayama_gp"
+        assert "Asphalt (surveyed)" in names and "Kerbs" in names
+        assert "Painted line" not in names
+        assert ("Terrain" in names) == OK_TERRAIN.exists()
+        credit = fig.layout.annotations[0].text
+        assert "Okayama iBox" in credit and "国土地理院" in credit and "Shizuoka" not in credit
+        lap = [tr for tr in fig.data if tr.name and tr.name.startswith("Lap (GPS)")][0]
+        assert np.allclose(np.asarray(lap.z) - 0.3, t["z_m"][::7], atol=0.07)
+
+
+def to_shift(track, lat, lon, shift_m):
+    x, y = track.to_xy(lat, lon)
+    return track.to_latlon(x + shift_m[0], y + shift_m[1])
+
+
+@pytest.mark.skipif(
+    not (OK_ASSET.exists() and OK_TABLE.exists()), reason="Okayama's 3D track or table is not here"
+)
+def test_okayama_asset_is_reproducible_from_the_table(tmp_path):
+    report = sm3.run_survey_map3d(OK_TABLE, tmp_path / "okayama_gp.json", layout="okayama_gp")
+    assert report.passed and report.gate == "SM3O"
+    assert (tmp_path / "okayama_gp.json").read_bytes() == OK_ASSET.read_bytes()

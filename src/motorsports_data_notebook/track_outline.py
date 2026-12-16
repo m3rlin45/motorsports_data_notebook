@@ -2,10 +2,15 @@
 
 A track outline is a small JSON asset shipped with the package
 (``data/track_outlines/<layout>.json``), made from a surveyed track table
-by ``just tire-lapsim survey-map`` (:mod:`.tire_model.lapsim.survey_map`).
-The first is Fuji Speedway's GP course, from Shizuoka Prefecture's
-VIRTUAL SHIZUOKA 2019 LiDAR (CC BY 4.0): anything drawn from it shows the
-asset's :attr:`TrackOutline.credit`.
+by ``just tire-lapsim survey-map [LAYOUT]``
+(:mod:`.tire_model.lapsim.survey_map`). There are two: Fuji Speedway's GP
+course (``fuji_gp``, from Shizuoka Prefecture's VIRTUAL SHIZUOKA 2019
+LiDAR, CC BY 4.0) and Okayama International Circuit (``okayama_gp``, from
+the Okayama iBox orthophoto, CC BY 4.0, and GSI's elevation tiles). Each
+asset carries its own sources' attribution and credit: anything drawn
+from it shows the asset's :attr:`TrackOutline.credit`, and its ``meta``
+says what was measured (Okayama's painted line was not: it has no
+``paint``, and its limits rest on an assumed width).
 
 What an outline holds (all in latitude/longitude, JGD2011, which is WGS84
 to within the decimetres of crustal motion since the frame's epoch):
@@ -17,8 +22,8 @@ to within the decimetres of crustal motion since the frame's epoch):
   kerb where one is known, else the edge: how far a wheel can be and still
   be on something painted.
 - ``paint`` and ``kerbs``: closed polygons, the painted edge line where its
-  outer side was measured and the kerbs (red in the orthophoto; the
-  red-and-white hatched areas at the pit lanes count).
+  outer side was measured (none where no width was measured) and the kerbs
+  (red in the orthophoto).
 - ``openings``: where a pit lane's blend line cuts into the track, with
   that line. It is a marking, not the edge: the asphalt beyond it (the
   merge area) is track, and the edge there is the asphalt's physical edge
@@ -496,7 +501,7 @@ _CACHE: dict[str, TrackOutline] = {}
 
 
 def load_outline(layout_id: str | Path) -> TrackOutline:
-    """The packaged outline of ``layout_id`` (e.g. ``"fuji_gp"``), or one
+    """The packaged outline of ``layout_id`` (``"fuji_gp"``, ``"okayama_gp"``), or one
     read from a file path."""
     if isinstance(layout_id, Path) or str(layout_id).endswith(".json"):
         doc = json.loads(Path(layout_id).read_text(encoding="utf-8"))

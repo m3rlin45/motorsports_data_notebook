@@ -379,8 +379,8 @@ the kerb's outer side as the photo shows it), the kerbs' kind and heights
 `*_uncertain_m` (the seed-moving test was run on Fuji only), and no residual
 grid. **Not attempted**, by decision: flight-strip levelling, edges on
 LiDAR points, centimetre kerb heights, a residual grid. The pit lane is
-`okayama_gp_pit.csv` (below); the 2D outline and the 3D track are later
-work (#558's stack).
+`okayama_gp_pit.csv` (below); the 2D outline, the 3D track and the terrain
+made from both are in "The package's maps of both circuits" below.
 
 **The control line** (s = 0; the venue `okayama` in
 `tire_etl/layouts.py`) is the full-width painted line in front of the
@@ -705,14 +705,90 @@ P90, single sections up to 95 %) but no run of 3 m over 30 %, so Fuji's
 The table's first line carries this attribution; anything shipped from it
 carries it too.
 
+## The package's maps of both circuits
+
+`just tire-lapsim survey-map [LAYOUT]` and `just tire-lapsim survey-map-3d
+[LAYOUT] [--terrain]` build the assets of either circuit with the same code
+(`lapsim/survey_map.py`, `lapsim/survey_map3d.py`; what differs between the
+circuits is a `Circuit` there: the plane, the attribution and credit lines,
+the line across the track, the texts). `LAYOUT` is `fuji_gp` (the default,
+so the commands without it build Fuji's as above) or `okayama_gp`. Each reads
+its table and, where it lies beside it, its pit lane's (`<table>_pit.csv`):
+with it the assets carry the pit lane, without it they are complete for the
+track alone. The readers (`track_outline.py`, `track3d.py`, numpy only)
+choose the circuit from a session's positions (`find_outline`: within 5 km
+of the asset's lap gate and on its asphalt), so a session at Fuji gets Fuji's
+outline, one at Okayama gets Okayama's and one elsewhere gets none; every
+text, credit and gate comes from the asset itself.
+
+Okayama's assets (`okayama_gp.json`, `3d/okayama_gp.json`,
+`3d/okayama_gp_terrain.npz`) are made from `okayama_gp.csv` in plane
+rectangular V and carry its attribution (Okayama iBox, GSI, the OSM seed) in
+their `attribution` field; every figure drawn from them shows "Track
+outline: Okayama iBox (c) Okayama Prefecture (岡山県), CC BY 4.0, processed;
+heights: 出典：国土地理院ウェブサイト,
+地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成" (in
+3D "Track: ...", and "Terrain: 出典：国土地理院ウェブサイト, ...を加工して作成"),
+one source to a line.
+
+- **The outline** (32 kB): the edges and the limits as closed rings
+  (Douglas-Peucker to 0.05 m), the 22 kerbs, the pit exit's blend line (two
+  runs, s 72-101 and 108-148 m: the table has no line under the footbridge),
+  the painted control line at s = 0, and the pit lane (725.2 m): its edges,
+  the line right of the fast lane, its six lines across (none a speed-limit
+  or control line, so each is labelled "line across the lane") and its two
+  joins, the entry at track s 3015-3067 and the exit in the track's mouth
+  at track s 80.1-91.3 (the lane's last 11 m). **No painted line is
+  drawn**: its width is not measured at Okayama, and `meta.paint` says so;
+  the limits are the table's, which take 0.26 m of paint everywhere
+  (assumed).
+- **The 3D track** (72 kB): 1,127 of the 3,695 stations, so that linear
+  interpolation is within 0.049 m in plan and 0.036 m in height of every
+  surveyed station; the kerbs as widths (to 0.009 m), the blend line as an
+  offset; the pit lane the same way, 373 of its 726 stations (0.050 m in
+  plan, 0.017 m in height, 0.010 m in width). Heights are GSI's (the 2024
+  revision; `meta.heights`). The kerbs are drawn flat on the road's plane:
+  their kind and heights are not measured here.
+- **The terrain** (319 kB, 35,528 vertices, 66,071 triangles): GSI's 1 m
+  model (`dem1a_png`, zoom 17, the tiles the table's heights come from; not
+  the iBox grid, which is rounded to 0.1 m and reads 0.28 m higher) on a 5 m
+  grid within 150 m of the centre line and inside the lap, joined to the
+  road's and the pit lane's edges as Fuji's is (no point above either). It
+  reads 35 tiles where the survey reads 14, which `survey-map-3d okayama_gp
+  --terrain` fetches into
+  `workspace/lapsim/okayama_ibox/gsi/` once (`--offline` fetches none); a
+  tile GSI does not have stops the build. **Holes**: GSI's model has no
+  height over water. A run of grid points with no height that does not
+  reach the grid's border is taken as water and filled flat at the lowest
+  height of the points round it (a pond's surface is level and no higher
+  than its lowest bank); one that reaches the border would be left out
+  (there is none). Six are filled, 200-2,250 m², and each is a pond on the
+  orthophoto (read on crops at their centres); four lie inside the lap, the
+  two largest (about 2,250 m² each) 70 m east of the pit straight (filled
+  at 245.47 m) and in the infield of the southern loop (258.36 m). The
+  terrain's `meta.holes` lists each with its place and level, and
+  `meta.unfilled_points` is 0. The filled water is drawn as ground.
+- Two builds give the same bytes; the tests rebuild the outline and the 3D
+  track from the tables and compare them byte for byte, and map synthetic
+  laps made from the tables (there are no logs from Okayama). Every station
+  of the track's centre line maps to the track; of the pit lane's 726, the
+  712 where the table's centre line lies between the lane's edges map to
+  the lane, in 2D and in 3D. The other 14 are where it does not: the
+  entry's first 8 m (lane s 0-7), where the lane is a wedge widening from
+  nothing beside the track's edge and its centre line lies 3 m beyond the
+  track, map to neither surface; the exit's last 6 m (lane s 720-725), inside
+  the track's mouth, map to the track, as Fuji's lane does at its mouths.
+
 ## Working on the surveys
 
 - **Rebuilt, never edited by hand.** `just tire-lapsim survey-fuji` writes
   `survey/fuji_gp.csv` and `fuji_gp_pit.csv`, and their residual grids;
-  `just tire-lapsim survey-okayama` writes `okayama_gp.csv` and `okayama_gp_pit.csv`. After any change to them run
-  `just tire-lapsim survey-map` and `survey-map-3d --terrain` as well: the
-  package assets under `src/motorsports_data_notebook/data/track_outlines/`
-  are tested to rebuild byte for byte from the table.
+  `just tire-lapsim survey-okayama` writes `okayama_gp.csv` and
+  `okayama_gp_pit.csv`. After any change to them run
+  `just tire-lapsim survey-map [LAYOUT]` and `survey-map-3d [LAYOUT] --terrain`
+  as well (`fuji_gp`, the default, or `okayama_gp`): the package assets
+  under `src/motorsports_data_notebook/data/track_outlines/` are tested to
+  rebuild byte for byte from the table (and the pit lane's beside it).
 - **The raw tiles are not committed.** The LiDAR tiles and the orthophoto
   stay in `workspace/lapsim/vshizuoka/` (5 GB), Okayama's in
   `workspace/lapsim/okayama_ibox/` (the licences would allow them, their
