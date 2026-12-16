@@ -127,8 +127,8 @@ public sealed class SignInTests(TestCluster cluster)
         await Hand("insert into team.person (team_id, id, name) values (@team, @person, 'Bea Driver')", ("team", owner.Team), ("person", person));
         await Hand(
             """
-            insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
-            values (@team, @id, @email, 'driver', @person, @hash, now() + interval '7 days')
+            insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+            values (@team, @id, @email, 'driver', @person, (select o.person_id from team.invitation o where o.team_id = @team and o.role = 'owner'), @hash, now() + interval '7 days')
             """,
             ("team", owner.Team),
             ("id", Guid.CreateVersion7()),

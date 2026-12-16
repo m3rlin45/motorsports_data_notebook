@@ -9,15 +9,16 @@ namespace InfernoCloud.Data;
 internal static class SignInAcrossTeamsSql
 {
     /// <summary>
-    /// Whether any team has a pending invitation to the address that has not expired. It crosses
-    /// teams because an address is invited by one team at a time until an account can belong to
-    /// several (#434, slice 6): make-team asks it of every team before inviting a new team's owner.
+    /// Whether any team has a pending invitation to the address that has not expired nor been
+    /// revoked. It crosses teams because an address is invited by one team at a time until an
+    /// account can belong to several (#434, slice 6): make-team asks it of every team before
+    /// inviting a new team's owner.
     /// </summary>
     internal static readonly Statement<Address, Taken> PendingInvitationOfAddress = Statement<Address, Taken>.Of(
         """
         select exists (
             select from team.invitation
-            where email = @Email and accepted_at is null and expires_at > now()
+            where email = @Email and accepted_at is null and expires_at > now() and revoked_at is null
         ) as is_taken
         """
     );

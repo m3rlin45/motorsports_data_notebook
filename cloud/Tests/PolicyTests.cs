@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using InfernoCloud.Data;
 using InfernoCloud.Schema;
 using Npgsql;
@@ -759,7 +760,8 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.True(guard.Passed);
         Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
 
-        var lines = await Migrate(MigrationFile.Shipped());
+        var five = MigrationFile.Shipped().Take(5).ToArray();
+        var lines = await Migrate(five);
 
         Assert.Equal(
             [
@@ -776,7 +778,466 @@ public sealed class PolicyTests(TestCluster cluster)
             lines
         );
         Assert.Equal(before, await RightsOn(look, untouched));
+        await NothingToChange(five);
+    }
+
+    /// <summary>
+    /// Staging's path to slice 6's tables (#434 B1, B4, B7, B8): the instance as master
+    /// 154c2d23bb7d left it (version 5, its policy script recorded, which gave the sign-in service
+    /// the update of an account's every column) takes 0006 in one deploy, holding what staging
+    /// holds: an account in a team, a team with no member, and a pending invitation. The policy
+    /// script's first pass writes the membership audit trigger's new body, takes the update of the
+    /// whole account back and gives the two columns that master's statements write; its second gives the new columns their rights; the other
+    /// rights on the tables it found are as they were; no row is changed, and every new column of
+    /// every row is empty; the sign-in service's statements are each planned under its role and
+    /// its flows run; and the next deploy changes nothing. That state is made by
+    /// <see cref="AtTheChangeOfAddressAsync"/>.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtTheChangeOfAddressTakesTheMembersTablesInOneDeploy()
+    {
+        var (alpha, _, _, _) = await AtTheChangeOfAddressAsync();
+        await using var look = cluster.AsSuperuser();
+        var audit = Function.All.Single(function => function.Name == "membership_audit");
+        Assert.Equal(
+            $"version 5; accounts 1, members 1 of 3 teams, pending 1; rights on the whole account {Roles.SignIn}=arwd/{Roles.Migrator}, on none of its columns",
+            await look.ScalarAsync<string>(
+                $"""
+                select format('version %s; accounts %s, members %s of %s teams, pending %s; rights on the whole account %s, on %s of its columns',
+                    (select max(version) from {Migrator.VersionTable}),
+                    (select count(*) from account.user_account),
+                    (select count(*) from team.membership),
+                    (select count(*) from team.team),
+                    (select count(*) from team.invitation where accepted_at is null and email is not null),
+                    (select string_agg(a::text, ',') from pg_class c cross join lateral unnest(c.relacl) a
+                        where c.oid = 'account.user_account'::regclass and a::text like '{Roles.SignIn}=%'),
+                    (select coalesce(nullif(count(*), 0)::text, 'none') from pg_attribute a
+                        where a.attrelid = 'account.user_account'::regclass and a.attacl is not null))
+                """,
+                Cancel
+            )
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        string[] changed = ["account.user_account", "team.invitation"];
+        string[] untouched = [.. found.Where(table => !changed.Contains(table))];
+        var rightsBefore = await RightsOn(look, untouched);
+        string[] records = [Migrator.VersionTable, Migrator.PolicyTable];
+        string[] held = [.. found.Where(table => !records.Contains(table))];
+        var rowsBefore = await RowsOf(look, held);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            [
+                $"the function team.membership_audit is as written: {audit.Create}",
+                "signin_role may not update the whole of account.user_account: revoke update on account.user_account from signin_role",
+                "signin_role may update the column email on account.user_account: grant update (email) on account.user_account to signin_role",
+                "signin_role may update the column email_verified_at on account.user_account: "
+                    + "grant update (email_verified_at) on account.user_account to signin_role",
+                "Applying 0006_members.",
+                "team_role may select every column but token_hash on team.invitation: "
+                    + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to team_role",
+                "signin_role may update the column birth_date on account.user_account: grant update (birth_date) on account.user_account to signin_role",
+                "signin_role may update the column country on account.user_account: grant update (country) on account.user_account to signin_role",
+                "signin_role may update the column revoked_at on team.invitation: grant update (revoked_at) on team.invitation to signin_role",
+                "support_role may select every column but token_hash on team.invitation: "
+                    + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
+                .. new[] { ("invitation", "invited_by"), ("invitation", "revoked_at"), ("invitation", "scoped"), ("invitation", "guardian_consent_at"),
+                    ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by") }.Select(column =>
+                    $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
+                ),
+                "The policy script made 15 change(s).",
+                "The catalog test passed.",
+                "The database is at version 6.",
+            ],
+            lines
+        );
+        Assert.Equal(rightsBefore, await RightsOn(look, untouched));
+        Assert.Equal(rowsBefore, await RowsOf(look, held));
+        Assert.Equal(
+            "accounts 1 of 1, invitations 3 of 3, memberships 1 of 1",
+            await look.ScalarAsync<string>(
+                """
+                select format('accounts %s of %s, invitations %s of %s, memberships %s of %s',
+                    (select count(*) filter (where birth_date is null and country is null) from account.user_account),
+                    (select count(*) from account.user_account),
+                    (select count(*) filter (where invited_by is null and revoked_at is null and not scoped and guardian_consent_at is null)
+                        from team.invitation),
+                    (select count(*) from team.invitation),
+                    (select count(*) filter (where guardian_consent_at is null and guardian_consent_by is null) from team.membership),
+                    (select count(*) from team.membership))
+                """,
+                Cancel
+            )
+        );
+
+        // The sign-in service as it is, on the new schema: every statement planned under its role,
+        // and its flows (a team made and joined, and signed in; a change of address and a
+        // recovery, which hold the account's row) run.
+        Assert.Empty(await MembersTablesTests.RefusedToTheSignInServiceAsync(cluster, Cancel));
+        await World.MakeTeamAsync(cluster, "delta", Cancel);
+        await World.ChangeAddressAsync(cluster, alpha, "owner@alpha.example.com", Cancel);
+        await World.RecoverAsync(cluster, "owner@alpha.example.com", RandomNumberGenerator.GetBytes(16), Cancel);
         await NothingToChange();
+    }
+
+    /// <summary>
+    /// The instance as master 154c2d23bb7d left it, holding what staging holds: an account in a
+    /// team (alpha), a team whose one member has gone, with its person (bravo), and a team made
+    /// and its owner's invitation pending (charlie, with its link's hash). Made by a deploy of this
+    /// release, whose flows write none of 0006's columns, less what master never made: 0006's
+    /// columns, their checks and its indexes, its record, the narrowing, and the audit trigger's
+    /// body as master writes it; under the recorded hash of master's script.
+    /// </summary>
+    private async Task<(TeamOf Alpha, TeamOf Bravo, TeamMaking.Made Charlie, byte[] CharlieLink)> AtTheChangeOfAddressAsync()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var link = World.MadeUp();
+        TeamMaking.Made charlie;
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            charlie = Assert.IsType<TeamMaking.Made>(
+                await new SignInDatabase(database).MakeTeamAsync(
+                    new NewTeam("charlie", "Owner of charlie", World.OwnerAddress("charlie"), link, DateTimeOffset.UtcNow.AddDays(7)),
+                    World.Unmailed,
+                    Cancel
+                )
+            );
+        }
+
+        await using var look = cluster.AsSuperuser();
+        var audit = Function.All.Single(function => function.Name == "membership_audit");
+        await look.RunAsync(
+            $"""
+            delete from team.membership where team_id = '{bravo.Team}';
+            delete from account.user_account where id = '{bravo.User}';
+            """,
+            Cancel
+        );
+        await look.RunAsync(
+            $"""
+            alter table account.user_account drop column birth_date, drop column country;
+            alter table team.invitation drop column invited_by, drop column revoked_at, drop column scoped, drop column guardian_consent_at;
+            alter table team.membership drop column guardian_consent_at, drop column guardian_consent_by;
+            drop index team.invitation_team_id_created_at_idx, team.invitation_email_created_at_idx;
+            delete from {Migrator.VersionTable} where version = 6;
+            {(audit with { Body = MastersMembershipAudit }).Create};
+            revoke update on account.user_account from {Roles.SignIn};
+            grant update on account.user_account to {Roles.SignIn};
+            update {Migrator.PolicyTable} set hash = 'the policy script of 154c2d23bb7d';
+            """,
+            Cancel
+        );
+        return (alpha, bravo, charlie, link);
+    }
+
+    // The release before 0006's statements that it changes, as that release sends them.
+    private const string MastersInvitationToAccept = """
+        select i.id, i.email, i.role, p.name as person_name, o.name as team_name
+        from team.invitation i
+        join team.person p on p.team_id = @team and p.id = i.person_id and p.removed_at is null
+        join operator.team o on o.id = @team and o.status = 'active'
+        where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
+            and i.email is not null
+            and not exists (select from account.user_account u where u.email = i.email)
+        """;
+
+    private const string MastersCloseInvitation = """
+        update team.invitation set accepted_at = now(), email = null
+        where team_id = @team and id = @Invitation and accepted_at is null and expires_at > now()
+            and email is not null and person_id is not null
+        returning old.email, role, person_id
+        """;
+
+    private const string MastersPendingInvitationOfAddress = """
+        select exists (
+            select from team.invitation
+            where email = @Email and accepted_at is null and expires_at > now()
+        ) as is_taken
+        """;
+
+    /// <summary>One statement of the release before, with its arguments.</summary>
+    private sealed record Sent(string Text, params (string Name, object Value)[] Arguments);
+
+    /// <summary>
+    /// A transaction of the release before 0006, in the order it sends its statements: an
+    /// acceptance of charlie's invitation; make-team for a new team; a pick of alpha's team by
+    /// alpha's pass; an address change asked by alpha. The statements this release changes are
+    /// sent as master's text; the rest are the same in both.
+    /// </summary>
+    private static Sent[] TransactionOf(string transaction, TeamOf alpha, TeamMaking.Made charlie, byte[] link)
+    {
+        var (account, delta) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        return transaction switch
+        {
+            "acceptance" =>
+            [
+                new(MastersInvitationToAccept, ("team", charlie.Team), ("TokenHash", link)),
+                new(MastersCloseInvitation, ("team", charlie.Team), ("Invitation", charlie.Invitation)),
+                new(SignInSql.MakeAccount.Text, ("Id", account), ("Email", World.OwnerAddress("charlie"))),
+                new(
+                    SignInSql.MakeMembership.ToString(),
+                    ("team", charlie.Team),
+                    ("Id", Guid.CreateVersion7()),
+                    ("Person", charlie.Person),
+                    ("User", account),
+                    ("Role", "owner")
+                ),
+            ],
+            "make-team" =>
+            [
+                new(MastersPendingInvitationOfAddress, ("Email", World.OwnerAddress("delta"))),
+                new(SignInSql.AccountOfAddress.Text, ("Email", World.OwnerAddress("delta"))),
+                new(SignInSql.MakeRegistryRow.Text, ("team", delta), ("Name", "delta")),
+                new(SignInSql.MakeAnchor.Text, ("team", delta)),
+            ],
+            "pick-team" =>
+            [
+                new(SignInSql.ShareAccount.Text, ("Id", alpha.User)),
+                new(SignInSql.LiveMembership.Text, ("team", alpha.Team), ("User", alpha.User)),
+            ],
+            "address change" =>
+            [
+                new(SignInSql.HoldAccount.Text, ("Id", alpha.User)),
+                new(MastersPendingInvitationOfAddress, ("Email", "new@alpha.example")),
+                new(SignInSql.AccountOfAddress.Text, ("Email", "new@alpha.example")),
+            ],
+            _ => throw new ArgumentException(transaction, nameof(transaction)),
+        };
+    }
+
+    /// <summary>
+    /// 0006 beside a transaction of the release before it, which serves until the deploy ends: the
+    /// transaction sends its first statement, the deploy comes to wait on a lock it took, and the
+    /// transaction goes on. 0006 alters the account, the invitation and then the membership. A pick
+    /// of a team holds the account and reads the membership after it, an address change holds the
+    /// account and reads the invitation after it, and an acceptance that starts before the deploy
+    /// reads the invitation and the account in its first statement: each ends, and the deploy after
+    /// it. make-team reads the invitation and then the account: it meets the deploy holding the
+    /// table the deploy waits for and waiting for one the deploy holds, so the database ends one of
+    /// the two whole (40P01), nothing of it is left, the other ends, and the next deploy takes 0006.
+    /// An acceptance that starts between the deploy's first two alters can meet it in a deadlock
+    /// the same way; it is not held here.
+    /// </summary>
+    [Theory]
+    [InlineData("acceptance", false)]
+    [InlineData("make-team", true)]
+    [InlineData("pick-team", false)]
+    [InlineData("address change", false)]
+    public async Task ATransactionOfTheReleaseBeforeMeetsTheUpgrade(string transaction, bool deadlock)
+    {
+        var (alpha, _, charlie, link) = await AtTheChangeOfAddressAsync();
+        var statements = TransactionOf(transaction, alpha, charlie, link);
+        await using var signIn = cluster.As(Logins.SignIn, errorDetail: true);
+        await using var connection = await signIn.OpenConnectionAsync(Cancel);
+        var before = await connection.BeginTransactionAsync(Cancel);
+        await connection.RunAsync($"set local role {Roles.SignIn}", Cancel);
+        await connection.RunAsync(statements[0].Text, Cancel, statements[0].Arguments);
+
+        var migrating = Migrate(MigrationFile.Shipped());
+        await RecoveryLockTests.WaitingAsync(cluster, 1);
+        string ended;
+        try
+        {
+            foreach (var statement in statements.Skip(1))
+            {
+                await connection.RunAsync(statement.Text, Cancel, statement.Arguments);
+            }
+
+            await before.CommitAsync(Cancel);
+            ended = "committed";
+        }
+        catch (PostgresException failed)
+        {
+            ended = failed.SqlState;
+        }
+
+        string migrated;
+        try
+        {
+            migrated = (await migrating)[^1];
+        }
+        catch (MigrationException failed) when (failed.InnerException is PostgresException { SqlState: var state })
+        {
+            migrated = state;
+        }
+
+        if (deadlock)
+        {
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 6.") });
+        }
+        else
+        {
+            Assert.Equal(("committed", "The database is at version 6."), (ended, migrated));
+        }
+
+        await using var look = cluster.AsSuperuser();
+        if (transaction == "make-team")
+        {
+            Assert.Equal(
+                ended == "committed" ? 1L : 0L,
+                await look.ScalarAsync<long>("select count(*) from operator.team where name = 'delta'", Cancel)
+            );
+        }
+
+        if (migrated != "The database is at version 6.")
+        {
+            Assert.Equal(
+                "version 5, no birth date",
+                await look.ScalarAsync<string>(
+                    $"""
+                    select format('version %s, %s', (select max(version) from {Migrator.VersionTable}),
+                        case when exists (select from pg_attribute where attrelid = 'account.user_account'::regclass and attname = 'birth_date')
+                            then 'a birth date' else 'no birth date' end)
+                    """,
+                    Cancel
+                )
+            );
+            Assert.Equal("The database is at version 6.", (await Migrate(MigrationFile.Shipped()))[^1]);
+        }
+
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// An acceptance of the release before 0006 that comes once the deploy has altered the account
+    /// and the invitation and waits for the membership, which a transaction of the test's holds:
+    /// the acceptance comes to wait for the invitation. Let go,
+    /// the deploy ends, and the acceptance, its statements sent as master sends them, ends on the
+    /// new tables: the account, the membership, the invitation accepted.
+    /// </summary>
+    [Fact]
+    public async Task AnAcceptanceOfTheReleaseBeforeThatComesDuringTheUpgradeWaitsAndEnds()
+    {
+        var (alpha, _, charlie, link) = await AtTheChangeOfAddressAsync();
+        var statements = TransactionOf("acceptance", alpha, charlie, link);
+        await using var look = cluster.AsSuperuser();
+        await using var holder = await look.OpenConnectionAsync(Cancel);
+        var holding = await holder.BeginTransactionAsync(Cancel);
+        await holder.RunAsync("select from team.membership limit 1", Cancel);
+
+        var migrating = Migrate(MigrationFile.Shipped());
+        await RecoveryLockTests.WaitingAsync(cluster, 1);
+        await using var signIn = cluster.As(Logins.SignIn, errorDetail: true);
+        await using var connection = await signIn.OpenConnectionAsync(Cancel);
+        var accepting = await connection.BeginTransactionAsync(Cancel);
+        await connection.RunAsync($"set local role {Roles.SignIn}", Cancel);
+        var first = connection.RunAsync(statements[0].Text, Cancel, statements[0].Arguments);
+        await RecoveryLockTests.WaitingAsync(cluster, 2);
+        await holding.RollbackAsync(Cancel);
+
+        Assert.Equal("The database is at version 6.", (await migrating)[^1]);
+        await first;
+        foreach (var statement in statements.Skip(1))
+        {
+            await connection.RunAsync(statement.Text, Cancel, statement.Arguments);
+        }
+
+        await accepting.CommitAsync(Cancel);
+        Assert.Equal(
+            "accepted, 2 accounts, 2 memberships",
+            await look.ScalarAsync<string>(
+                """
+                select format('%s, %s accounts, %s memberships',
+                    (select case when accepted_at is not null then 'accepted' end from team.invitation where id = @id),
+                    (select count(*) from account.user_account),
+                    (select count(*) from team.membership))
+                """,
+                Cancel,
+                ("id", charlie.Invitation)
+            )
+        );
+        await NothingToChange();
+    }
+
+    /// <summary>The membership audit trigger's body as master 154c2d23bb7d writes it.</summary>
+    private const string MastersMembershipAudit = """
+
+        declare
+            m record;
+            what text;
+        begin
+            if tg_op = 'DELETE' then
+                -- A purge deletes the team's anchor row and everything under it: there is
+                -- no team left to tell.
+                if not exists (select from team.team t where t.team_id = old.team_id) then
+                    return null;
+                end if;
+                m := old;
+                what := 'membership removed';
+            elsif tg_op = 'INSERT' then
+                m := new;
+                what := 'membership made';
+            else
+                m := new;
+                what := 'membership changed';
+            end if;
+            insert into team.audit_outbox (team_id, actor_id, actor_kind, action, target_id, target_kind, detail)
+            values (
+                m.team_id,
+                nullif(current_setting('audit.actor_id', true), '')::uuid,
+                coalesce(nullif(current_setting('audit.actor_kind', true), ''), 'database role ' || current_user),
+                what,
+                m.id,
+                'membership',
+                concat_ws(
+                    ', ',
+                    'user ' || m.user_id,
+                    'role ' || m.role,
+                    case when m.scoped then 'scoped' end,
+                    'until ' || m.ends_at,
+                    'support: ' || m.support_reason,
+                    case when m.by_operator then 'by the operator' end
+                )
+            );
+            return null;
+        end
+
+        """;
+
+    /// <summary>The columns 0006 adds, by table.</summary>
+    private static readonly Dictionary<string, string[]> SixthFileAdds = new()
+    {
+        ["account.user_account"] = ["birth_date", "country"],
+        ["team.invitation"] = ["invited_by", "revoked_at", "scoped", "guardian_consent_at"],
+        ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
+    };
+
+    /// <summary>
+    /// Every row of the tables given, but for the columns 0006 adds to that table, as one line
+    /// each: to see that a release changes no row it found.
+    /// </summary>
+    private async Task<string> RowsOf(NpgsqlDataSource look, string[] tables)
+    {
+        var lines = new List<string>();
+        foreach (var table in tables)
+        {
+            lines.Add(
+                await look.ScalarAsync<string>(
+                    $"""
+                    select format('{table}: %s', coalesce(string_agg(row::text, E'\n' order by row::text), ''))
+                    from (select to_jsonb(t) - @added as row from {table} t) rows
+                    """,
+                    Cancel,
+                    ("added", SixthFileAdds.GetValueOrDefault(table, []))
+                )
+            );
+        }
+
+        return string.Join("\n", lines);
     }
 
     /// <summary>
@@ -1112,6 +1573,21 @@ public sealed class PolicyTests(TestCluster cluster)
                 "guard_owner may select on operator.support_entry: grant select on operator.support_entry to guard_owner",
                 "guard_owner may insert on operator.support_entry: grant insert on operator.support_entry to guard_owner",
             ]
+        },
+        {
+            // The sign-in service would change every column of an account: the right withdrawn is
+            // taken back, which takes its four columns with it, and they are given again.
+            "grant update on account.user_account to signin_role",
+            [
+                "signin_role may not update the whole of account.user_account: revoke update on account.user_account from signin_role",
+                .. new[] { "email", "email_verified_at", "birth_date", "country" }.Select(column =>
+                    $"signin_role may update the column {column} on account.user_account: grant update ({column}) on account.user_account to signin_role"
+                ),
+            ]
+        },
+        {
+            "revoke update (revoked_at) on team.invitation from signin_role",
+            ["signin_role may update the column revoked_at on team.invitation: grant update (revoked_at) on team.invitation to signin_role"]
         },
     };
 

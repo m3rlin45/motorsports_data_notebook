@@ -612,8 +612,9 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await Hand(
             """
             insert into team.person (team_id, id, name) values (@team, '00000000-0000-7000-8000-000000000001', 'Bo Driver');
-            insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
-            values (@team, '00000000-0000-7000-8000-000000000002', 'bo@example.com', 'driver', '00000000-0000-7000-8000-000000000001', @hash, now() + interval '1 day')
+            insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+            values (@team, '00000000-0000-7000-8000-000000000002', 'bo@example.com', 'driver', '00000000-0000-7000-8000-000000000001',
+                (select o.person_id from team.invitation o where o.team_id = @team and o.role = 'owner'), @hash, now() + interval '1 day')
             """,
             ("team", link.Team),
             ("hash", InvitationLink.HashOf(otherToken))

@@ -473,8 +473,8 @@ public sealed class RecoveryTests(TestCluster cluster)
         await Hand("insert into team.person (team_id, id, name) values (@team, @person, 'A driver')", ("team", team.Team), ("person", person));
         await Hand(
             """
-            insert into team.invitation (team_id, id, email, role, person_id, token_hash, expires_at)
-            values (@team, uuidv7(), 'driver@example.com', 'driver', @person, @hash, now() + interval '7 days')
+            insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+            values (@team, uuidv7(), 'driver@example.com', 'driver', @person, (select o.person_id from team.invitation o where o.team_id = @team and o.role = 'owner'), @hash, now() + interval '7 days')
             """,
             ("team", team.Team),
             ("person", person),
@@ -651,7 +651,9 @@ public sealed class RecoveryTests(TestCluster cluster)
     {
         await OneTeam();
         await Hand(
-            "insert into team.invitation (team_id, role, email, token_hash, expires_at) select team_id, 'viewer', 'ada@example.com', sha256('x'), now() + interval '1 day' from team.team"
+            "insert into team.invitation (team_id, role, email, invited_by, token_hash, expires_at) "
+                + "select t.team_id, 'viewer', 'ada@example.com', o.person_id, sha256('x'), now() + interval '1 day' "
+                + "from team.team t join team.invitation o on o.team_id = t.team_id and o.role = 'owner'"
         );
         await using var look = cluster.AsSuperuser();
 
@@ -677,6 +679,18 @@ public sealed class RecoveryTests(TestCluster cluster)
             await Look<long>(
                 "select count(*) from pg_constraint where conrelid = 'account.webauthn_ceremony'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%kind%'"
             )
+        );
+
+        // This release's statements read 0006's columns of an invitation, and its audit trigger
+        // those of a membership: they are there, empty, while the rows of 0003 are written, and
+        // taken away before the deploy, which then finds the rows as 0003's release wrote them
+        // (this release writes none of those columns).
+        await Hand(
+            """
+            alter table team.invitation add column revoked_at timestamptz, add column scoped boolean not null default false,
+                add column guardian_consent_at timestamptz;
+            alter table team.membership add column guardian_consent_at timestamptz, add column guardian_consent_by uuid;
+            """
         );
 
         // At 0003: two teams' owners invited, one enrolled (a used registration) and one not (an
@@ -714,6 +728,12 @@ public sealed class RecoveryTests(TestCluster cluster)
         }
 
         // The deploy of this release, then each ceremony used as it would have been.
+        await Hand(
+            """
+            alter table team.invitation drop column revoked_at, drop column scoped, drop column guardian_consent_at;
+            alter table team.membership drop column guardian_consent_at, drop column guardian_consent_by;
+            """
+        );
         await DeployAsync(MigrationFile.Shipped());
         Assert.Equal("4 ceremonies, none bound to a recovery", await Look<string>("select format('%s ceremonies, %s', count(*), case when count(recovery_id) = 0 then 'none bound to a recovery' end) from account.webauthn_ceremony"));
         await using (var database = cluster.Service(TestCluster.Logins.SignIn))

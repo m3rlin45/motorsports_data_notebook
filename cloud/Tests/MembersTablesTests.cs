@@ -1,0 +1,739 @@
+using System.Security.Cryptography;
+using InfernoCloud.Data;
+using InfernoCloud.Schema;
+using Npgsql;
+
+namespace InfernoCloud.Tests;
+
+/// <summary>
+/// What slice 6's columns rest on (#434 B1, B4, B7, B8; #443 K3.1, K3.3, K8; 0006): who may read
+/// and write each new column, by name; the checks an invitation, a membership and an account are
+/// held to; who invited and who confirmed a guardian's consent, plain ids; what this release does
+/// not accept of an invitation; who a membership's audit entry says acted, and its consent; and
+/// every statement of the sign-in service as it is, planned under the sign-in service's own role.
+/// </summary>
+[Collection(DatabaseCollection.Name)]
+public sealed class MembersTablesTests(TestCluster cluster)
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private async Task<TeamOf> OneTeam()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        return await World.MakeTeamAsync(cluster, "alpha", Cancel);
+    }
+
+    private Task SignIn(Func<NpgsqlConnection, Task> work) => World.AsSignInAsync(cluster, work, Cancel);
+
+    /// <summary>
+    /// Every statement of the sign-in service and of its commands (SignInSql and the file of those
+    /// that cross teams), each planned on the sign-in service's login under its role, with every
+    /// argument null: planning a statement checks every right it needs, as running it would. Each
+    /// one the database refuses, by its name and the refusal.
+    /// </summary>
+    internal static async Task<List<string>> RefusedToTheSignInServiceAsync(TestCluster cluster, CancellationToken cancel)
+    {
+        var (statements, made) = StatementScan.OfTheBuild();
+        Assert.Empty(made);
+        string[] files = [nameof(SignInSql) + ".cs", StatementScan.AcrossTeamsFile];
+        var ours = statements.Where(statement => files.Contains(Path.GetFileName(statement.File))).ToList();
+        Assert.Contains(ours, statement => statement.Name == $"{nameof(SignInSql)}.{nameof(SignInSql.ChangeAddress)}");
+        Assert.Contains(ours, statement => statement.CrossesTeams);
+
+        var refused = new List<string>();
+        await using var database = cluster.As(TestCluster.Logins.SignIn, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(cancel);
+        foreach (var statement in ours)
+        {
+            var arguments = statement
+                .Arguments.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
+                .Select(property => (property.Name, Type: Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType))
+                .ToList();
+            if (!arguments.Any(argument => argument.Name.Equals(Transaction.TeamParameter, StringComparison.OrdinalIgnoreCase)))
+            {
+                arguments.Add((Transaction.TeamParameter, typeof(Guid)));
+            }
+
+            await using var transaction = await connection.BeginTransactionAsync(cancel);
+            await connection.RunAsync($"set local role {Roles.SignIn}", cancel);
+            await using var command = new NpgsqlCommand("explain " + statement.Text, connection);
+            foreach (var (name, type) in arguments)
+            {
+                command.Parameters.Add(new NpgsqlParameter { ParameterName = name, DataTypeName = StatementCheck.SentAs[type], Value = DBNull.Value });
+            }
+
+            try
+            {
+                await command.ExecuteNonQueryAsync(cancel);
+            }
+            catch (PostgresException refusal)
+            {
+                refused.Add($"{statement.Name}: {refusal.SqlState} {refusal.MessageText}");
+            }
+
+            await transaction.RollbackAsync(cancel);
+        }
+
+        return refused;
+    }
+
+    /// <summary>
+    /// The statements of the sign-in service as they are, on this release's schema and rights:
+    /// none is refused. Refused the address, the one statement that writes it is named, and no
+    /// other, so that what is planned is what is checked.
+    /// </summary>
+    [Fact]
+    public async Task EveryStatementOfTheSignInServiceIsPlannedUnderItsRole()
+    {
+        await World.DeployAsync(cluster, Cancel);
+
+        Assert.Empty(await RefusedToTheSignInServiceAsync(cluster, Cancel));
+
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync($"revoke update (email) on account.user_account from {Roles.SignIn}", Cancel);
+        }
+
+        Assert.Equal(
+            [$"{nameof(SignInSql)}.{nameof(SignInSql.ChangeAddress)}: {PostgresErrorCodes.InsufficientPrivilege} permission denied for table user_account"],
+            await RefusedToTheSignInServiceAsync(cluster, Cancel)
+        );
+
+        // Refused every column, the statements that hold an account's row are named too: holding
+        // a row needs the right to change one of its columns, which the four give.
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync($"revoke update on account.user_account from {Roles.SignIn}", Cancel);
+        }
+
+        var refused = await RefusedToTheSignInServiceAsync(cluster, Cancel);
+        Assert.Equal(
+            new[]
+            {
+                nameof(SignInSql.ChangeAddress),
+                nameof(SignInSql.HoldAccount),
+                nameof(SignInSql.HoldAccountWhole),
+                nameof(SignInSql.RecoverableAccount),
+                nameof(SignInSql.ShareAccount),
+            }.Select(name => $"{nameof(SignInSql)}.{name}: {PostgresErrorCodes.InsufficientPrivilege} permission denied for table user_account"),
+            refused.Order(StringComparer.Ordinal)
+        );
+    }
+
+    /// <summary>
+    /// A right withdrawn is one on a whole table that the list no longer gives whole: given and
+    /// taken back by one script, it would be made and taken back at every run.
+    /// </summary>
+    [Fact]
+    public void ARightWithdrawnIsOnAWholeTableAndTheListGivesItThereByColumnOrNotAtAll()
+    {
+        Assert.NotEmpty(Policies.Withdrawn);
+        foreach (var right in Policies.Withdrawn)
+        {
+            Assert.Null(right.Columns);
+            Assert.DoesNotContain(
+                Policies.TableGrants,
+                grant => grant.Columns is null && grant.Role == right.Role && grant.Privilege == right.Privilege
+                    && grant.Schema == right.Schema && (grant.Table == right.Table || (grant.Schema == Roles.TeamSchema && grant.Table.Length == 1))
+            );
+        }
+    }
+
+    /// <summary>
+    /// Who may read and who may change each column this release adds, and an invitation's token
+    /// hash beside them, by role. An account's birth date and country are the account's: the
+    /// sign-in service's alone, and no team's role, the guard's or the support reader's. The
+    /// invitation's new columns are read as the rest of it is, without its hash; of them the
+    /// sign-in service changes only when it was revoked. A membership's are read as the rest of it.
+    /// </summary>
+    [Fact]
+    public async Task EachNewColumnIsReadAndWrittenByTheRolesNamedAndNoOther()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var look = cluster.AsSuperuser();
+
+        var rights = await look.ScalarAsync<string>(
+            """
+            select string_agg(line, E'\n' order by position) from (
+                select c.position, format('%s: read by %s; changed by %s', c.name,
+                    (select string_agg(r, ', ' order by r) from unnest(@roles) r
+                        where has_column_privilege(r::name, split_part(c.name, ' ', 1), split_part(c.name, ' ', 2), 'select')),
+                    coalesce((select string_agg(r, ', ' order by r) from unnest(@roles) r
+                        where has_column_privilege(r::name, split_part(c.name, ' ', 1), split_part(c.name, ' ', 2), 'update')), 'none')) as line
+                from unnest(@columns) with ordinality as c (name, position)
+            ) lines
+            """,
+            Cancel,
+            ("roles", Roles.All),
+            (
+                "columns",
+                new[]
+                {
+                    "account.user_account birth_date",
+                    "account.user_account country",
+                    "account.user_account email",
+                    "account.user_account email_verified_at",
+                    "account.user_account name",
+                    "account.user_account created_at",
+                    "team.invitation invited_by",
+                    "team.invitation revoked_at",
+                    "team.invitation scoped",
+                    "team.invitation guardian_consent_at",
+                    "team.invitation token_hash",
+                    "team.membership guardian_consent_at",
+                    "team.membership guardian_consent_by",
+                }
+            )
+        );
+
+        Assert.Equal(
+            """
+            account.user_account birth_date: read by migrator, signin_role; changed by migrator, signin_role
+            account.user_account country: read by migrator, signin_role; changed by migrator, signin_role
+            account.user_account email: read by migrator, signin_role; changed by migrator, signin_role
+            account.user_account email_verified_at: read by migrator, signin_role; changed by migrator, signin_role
+            account.user_account name: read by migrator, signin_role; changed by migrator
+            account.user_account created_at: read by migrator, signin_role; changed by migrator
+            team.invitation invited_by: read by migrator, signin_role, support_role, team_role; changed by migrator
+            team.invitation revoked_at: read by migrator, signin_role, support_role, team_role; changed by migrator, signin_role
+            team.invitation scoped: read by migrator, signin_role, support_role, team_role; changed by migrator
+            team.invitation guardian_consent_at: read by migrator, signin_role, support_role, team_role; changed by migrator
+            team.invitation token_hash: read by migrator, signin_role; changed by migrator
+            team.membership guardian_consent_at: read by guard_owner, migrator, signin_role, support_role, team_role; changed by migrator, signin_role
+            team.membership guardian_consent_by: read by guard_owner, migrator, signin_role, support_role, team_role; changed by migrator, signin_role
+            """.ReplaceLineEndings("\n"),
+            rights
+        );
+    }
+
+    /// <summary>
+    /// The sign-in service writes an account's address, its verified time, its birth date and its
+    /// country, and is refused every other column of it; of an invitation's new columns it writes
+    /// when it was revoked, and is refused the rest: who invited, the scope and the consent are
+    /// written as the invitation is made.
+    /// </summary>
+    [Fact]
+    public async Task TheSignInServiceWritesTheColumnsItNeedsAndIsRefusedTheRest()
+    {
+        var team = await OneTeam();
+
+        await SignIn(async connection =>
+        {
+            Assert.Equal(
+                1,
+                await connection.RunAsync(
+                    "update account.user_account set birth_date = date '2001-04-01', country = 'JP' where id = @user",
+                    Cancel,
+                    ("user", team.User)
+                )
+            );
+            Assert.Equal(1, await connection.RunAsync("update team.invitation set revoked_at = null where id = @id", Cancel, ("id", team.Invitation)));
+        });
+
+        foreach (
+            var statement in new[]
+            {
+                "update account.user_account set name = 'Someone else'",
+                "update account.user_account set created_at = now()",
+                "update account.user_account set id = uuidv7()",
+                "update team.invitation set invited_by = person_id",
+                "update team.invitation set scoped = true",
+                "update team.invitation set guardian_consent_at = now()",
+            }
+        )
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => SignIn(connection => connection.RunAsync(statement, Cancel)));
+            Assert.True(refused.SqlState == PostgresErrorCodes.InsufficientPrivilege, $"{statement}: {refused.SqlState} {refused.MessageText}");
+        }
+    }
+
+    /// <summary>
+    /// An invitation, a membership and an account of a shape that means nothing are refused by
+    /// the tables: an owner's invitation or membership scoped or carrying a guardian's consent
+    /// (the owner is 18 at least), a member's invitation that names no inviter (only the
+    /// operator's names none, and the operator invites only an owner), an invitation both accepted
+    /// and revoked, a consent that names who confirmed it and not when, a birth date before 1900,
+    /// a country that is not two upper-case letters.
+    /// </summary>
+    [Theory]
+    [InlineData("update team.invitation set scoped = true", "invitation_owner_shape")]
+    [InlineData("update team.invitation set guardian_consent_at = now()", "invitation_owner_shape")]
+    [InlineData("update team.invitation set role = 'viewer'", "invitation_inviter")]
+    [InlineData("update team.invitation set revoked_at = now()", "invitation_accepted_or_revoked")]
+    [InlineData("update team.membership set guardian_consent_at = now()", "membership_owner_consent")]
+    [InlineData("update team.membership set guardian_consent_by = person_id", "membership_guardian_consent_shape")]
+    [InlineData("update account.user_account set birth_date = date '1899-12-31'", "user_account_birth_date_floor")]
+    [InlineData("update account.user_account set country = 'jp'", "user_account_country_code")]
+    [InlineData("update account.user_account set country = 'JPN'", "user_account_country_code")]
+    [InlineData("update account.user_account set country = ''", "user_account_country_code")]
+    public async Task AnInvitationOrAnAccountOfAShapeThatMeansNothingIsRefused(string statement, string constraint)
+    {
+        await OneTeam();
+        await using var look = cluster.AsSuperuser();
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => look.RunAsync(statement, Cancel));
+
+        Assert.Equal((PostgresErrorCodes.CheckViolation, constraint), (refused.SqlState, refused.ConstraintName));
+    }
+
+    /// <summary>
+    /// What those checks leave open: an invitation to a member that is scoped, carries a guardian's
+    /// consent and names who invited, revoked while it is pending; a member's consent, with who
+    /// confirmed it or without; an account's birth date from 1900 on, and its country; and each
+    /// left empty.
+    /// </summary>
+    [Fact]
+    public async Task AMembersInvitationAndAnAccountsBirthDateAndCountryAreTakenAsWritten()
+    {
+        var team = await OneTeam();
+        var (membership, _) = await World.AddMemberAsync(cluster, team, "A young driver", "driver", Cancel);
+        var invitation = Guid.CreateVersion7();
+
+        await SignIn(async connection =>
+        {
+            await connection.RunAsync(
+                """
+                insert into team.invitation (team_id, id, email, role, invited_by, token_hash, expires_at, scoped, guardian_consent_at)
+                values (@team, @id, 'driver@alpha.example', 'driver', @by, @hash, now() + interval '7 days', true, now())
+                """,
+                Cancel,
+                ("team", team.Team),
+                ("id", invitation),
+                ("by", team.Person),
+                ("hash", World.MadeUp())
+            );
+            await connection.RunAsync("update team.invitation set revoked_at = now() where id = @id", Cancel, ("id", invitation));
+            await connection.RunAsync("update team.membership set guardian_consent_at = now() where id = @id", Cancel, ("id", membership));
+            await connection.RunAsync("update team.membership set guardian_consent_by = @by where id = @id", Cancel, ("by", team.Person), ("id", membership));
+            await connection.RunAsync("update account.user_account set birth_date = date '1900-01-01' where id = @user", Cancel, ("user", team.User));
+            await connection.RunAsync("update account.user_account set birth_date = date '2013-12-15', country = 'US' where id = @user", Cancel, ("user", team.User));
+            await connection.RunAsync("update account.user_account set birth_date = null, country = null where id = @user", Cancel, ("user", team.User));
+        });
+
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            $"{team.Person} t",
+            await look.ScalarAsync<string>(
+                "select format('%s %s', guardian_consent_by, guardian_consent_at is not null) from team.membership where id = @id",
+                Cancel,
+                ("id", membership)
+            )
+        );
+        Assert.Equal(
+            $"{team.Person} t t t driver@alpha.example",
+            await look.ScalarAsync<string>(
+                "select format('%s %s %s %s %s', invited_by, scoped, guardian_consent_at is not null, revoked_at is not null, email) from team.invitation where id = @id",
+                Cancel,
+                ("id", invitation)
+            )
+        );
+    }
+
+    /// <summary>
+    /// A driver's invitation of the team, written as the members tool will write it, naming a
+    /// person of its own and the owner as who invited; then changed by
+    /// <paramref name="change"/>, if any.
+    /// </summary>
+    private async Task<(Guid Invitation, Guid Person, byte[] Link)> DriverInvitationAsync(TeamOf team, string address, string? change = null)
+    {
+        var (invitation, person, link) = (Guid.CreateVersion7(), Guid.CreateVersion7(), World.MadeUp());
+        await SignIn(async connection =>
+        {
+            await connection.RunAsync("insert into team.person (team_id, id, name) values (@team, @id, 'A driver')", Cancel, ("team", team.Team), ("id", person));
+            await connection.RunAsync(
+                """
+                insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+                values (@team, @id, @email, 'driver', @person, @by, @hash, now() + interval '7 days')
+                """,
+                Cancel,
+                ("team", team.Team),
+                ("id", invitation),
+                ("email", address),
+                ("person", person),
+                ("by", team.Person),
+                ("hash", link)
+            );
+        });
+        if (change is not null)
+        {
+            await ChangeAsync(invitation, change);
+        }
+
+        return (invitation, person, link);
+    }
+
+    /// <summary>An invitation changed by hand, as only a later release will change one.</summary>
+    private async Task ChangeAsync(Guid invitation, string change)
+    {
+        await using var hand = cluster.AsSuperuser();
+        Assert.Equal(1, await hand.ScalarAsync<long>($"with changed as (update team.invitation set {change} where id = @id returning 1) select count(*) from changed", Cancel, ("id", invitation)));
+    }
+
+    private static Task<InvitationOpening> OpenAsync(SignInDatabase signIn, InvitationKey key) =>
+        signIn.OpenInvitationAsync(
+            key,
+            DateTimeOffset.UtcNow.AddMinutes(5),
+            (registrant, _) => Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D"))),
+            Cancel
+        );
+
+    private static Task<InvitationAcceptance> AcceptAsync(SignInDatabase signIn, InvitationKey key, Guid ceremony) =>
+        signIn.AcceptInvitationAsync(
+            key,
+            ceremony,
+            (state, _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16))),
+            new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
+            Cancel
+        );
+
+    /// <summary>
+    /// An invitation revoked, scoped or carrying a guardian's consent is not one this release
+    /// accepts: its link does not open, and one opened before it was changed is refused at the
+    /// acceptance, the ceremony used and nothing else written. A revoked invitation is not
+    /// pending, so it does not hold its address from make-team; a scoped one is pending and does.
+    /// </summary>
+    [Theory]
+    [InlineData("revoked_at = now()", false)]
+    [InlineData("scoped = true", true)]
+    [InlineData("guardian_consent_at = now()", true)]
+    public async Task AnInvitationThisReleaseCannotHonourIsNotAccepted(string change, bool pending)
+    {
+        var a = await OneTeam();
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var signIn = new SignInDatabase(database);
+
+        var (_, _, changedFirst) = await DriverInvitationAsync(a, "first@alpha.example", change);
+        Assert.IsType<InvitationOpening.Refused>(await OpenAsync(signIn, new InvitationKey(a.Team, changedFirst)));
+
+        var (invitation, person, link) = await DriverInvitationAsync(a, "driver@alpha.example");
+        var key = new InvitationKey(a.Team, link);
+        var opened = Assert.IsType<InvitationOpening.Opened>(await OpenAsync(signIn, key));
+        await ChangeAsync(invitation, change);
+        Assert.IsType<InvitationAcceptance.Refused>(await AcceptAsync(signIn, key, opened.Ceremony));
+
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            "accounts 0, memberships 0, invitation not accepted, driver@alpha.example; ceremony used",
+            await look.ScalarAsync<string>(
+                """
+                select format('accounts %s, memberships %s, invitation %s, %s; ceremony %s',
+                    (select count(*) from account.user_account where email = 'driver@alpha.example'),
+                    (select count(*) from team.membership where person_id = @person),
+                    (select case when accepted_at is null then 'not accepted' else 'accepted' end from team.invitation where id = @id),
+                    (select email from team.invitation where id = @id),
+                    (select case when used_at is null then 'unused' else 'used' end from account.webauthn_ceremony where id = @ceremony))
+                """,
+                Cancel,
+                ("person", person),
+                ("id", invitation),
+                ("ceremony", opened.Ceremony)
+            )
+        );
+
+        // The acceptance's own update refuses it too, should the read before it be passed.
+        await SignIn(async connection =>
+            Assert.Equal(
+                0,
+                await connection.RunAsync(SignInSql.CloseInvitation.Text, Cancel, ("team", a.Team), ("Invitation", invitation))
+            )
+        );
+
+        // make-team, asked to invite the address as a new team's owner.
+        var making = await signIn.MakeTeamAsync(
+            new NewTeam("bravo", "Owner of bravo", "driver@alpha.example", World.MadeUp(), DateTimeOffset.UtcNow.AddDays(7)),
+            World.Unmailed,
+            Cancel
+        );
+        if (pending)
+        {
+            Assert.IsType<TeamMaking.AddressIsInvited>(making);
+        }
+        else
+        {
+            Assert.IsType<TeamMaking.Made>(making);
+        }
+    }
+
+    /// <summary>
+    /// The release before this one knows no revocation: its acceptance of a revoked invitation,
+    /// its own update sent as it was, is refused by the table, and nothing of it is left.
+    /// </summary>
+    [Fact]
+    public async Task AnInvitationRevokedIsNotAcceptedByTheReleaseThatKnowsNoRevocation()
+    {
+        var a = await OneTeam();
+        var (invitation, _, _) = await DriverInvitationAsync(a, "driver@alpha.example", "revoked_at = now()");
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+            SignIn(connection =>
+                connection.RunAsync(
+                    """
+                    update team.invitation set accepted_at = now(), email = null
+                    where team_id = @team and id = @Invitation and accepted_at is null and expires_at > now()
+                        and email is not null and person_id is not null
+                    returning old.email, role, person_id
+                    """,
+                    Cancel,
+                    ("team", a.Team),
+                    ("Invitation", invitation)
+                )
+            )
+        );
+
+        Assert.Equal((PostgresErrorCodes.CheckViolation, "invitation_accepted_or_revoked"), (refused.SqlState, refused.ConstraintName));
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            "revoked, not accepted, driver@alpha.example",
+            await look.ScalarAsync<string>(
+                "select format('%s, %s, %s', case when revoked_at is not null then 'revoked' end, case when accepted_at is null then 'not accepted' end, email) from team.invitation where id = @id",
+                Cancel,
+                ("id", invitation)
+            )
+        );
+    }
+
+    /// <summary>
+    /// Who invited and who confirmed a guardian's consent are plain ids: the database holds
+    /// neither to a person of the team (the sign-in service takes it from the acting account's own
+    /// membership), so one of another team's, or one made up, is taken as written. Deleting that
+    /// person, as the web server may, leaves both on their rows, naming nothing, and writes no
+    /// membership: the membership's audit rows are its making and the consent's, by the sign-in
+    /// service, and none in the web server's name, whatever the web server says of itself.
+    /// </summary>
+    [Fact]
+    public async Task WhoInvitedOrConfirmedIsAPlainIdThatADeletedPersonLeavesOnTheRow()
+    {
+        var a = await OneTeam();
+        var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var (membership, _) = await World.AddMemberAsync(cluster, a, "A young driver", "driver", Cancel);
+        var (confirmer, invitation) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        foreach (var other in new[] { b.Person, Guid.CreateVersion7() })
+        {
+            await SignIn(async connection =>
+            {
+                await connection.RunAsync(
+                    """
+                    insert into team.invitation (team_id, email, role, invited_by, token_hash, expires_at)
+                    values (@team, 'friend@alpha.example', 'viewer', @by, @hash, now() + interval '7 days')
+                    """,
+                    Cancel,
+                    ("team", a.Team),
+                    ("by", other),
+                    ("hash", World.MadeUp())
+                );
+                await connection.RunAsync(
+                    "update team.membership set guardian_consent_at = now(), guardian_consent_by = @by where id = @id",
+                    Cancel,
+                    ("by", other),
+                    ("id", membership)
+                );
+            });
+        }
+
+        // A person of the team with no membership of their own (an admin who has since left),
+        // who invited someone and confirmed the young driver's consent.
+        await SignIn(async connection =>
+        {
+            await connection.RunAsync("insert into team.person (team_id, id, name) values (@team, @id, 'A former admin')", Cancel, ("team", a.Team), ("id", confirmer));
+            await connection.RunAsync(
+                """
+                insert into team.invitation (team_id, id, email, role, invited_by, token_hash, expires_at)
+                values (@team, @id, 'friend@alpha.example', 'viewer', @by, @hash, now() + interval '7 days')
+                """,
+                Cancel,
+                ("team", a.Team),
+                ("id", invitation),
+                ("by", confirmer),
+                ("hash", World.MadeUp())
+            );
+            await connection.RunAsync(
+                "update team.membership set guardian_consent_at = now(), guardian_consent_by = @by where id = @id",
+                Cancel,
+                ("by", confirmer),
+                ("id", membership)
+            );
+        });
+        await using var look = cluster.AsSuperuser();
+        const string Audited = "select count(*) from team.audit_outbox where team_id = @team and target_id = @membership";
+        var audited = await look.ScalarAsync<long>(Audited, Cancel, ("team", a.Team), ("membership", membership));
+
+        // As the web server, entered for the team, saying it is the operator: a person is its to delete.
+        await using (var server = cluster.As(TestCluster.Logins.Server, errorDetail: true))
+        await using (var connection = await server.OpenConnectionAsync(Cancel))
+        await using (var transaction = await connection.BeginTransactionAsync(Cancel))
+        {
+            await World.EnterAsync(connection, a.Hash, Cancel);
+            await connection.RunAsync(
+                "select set_config('audit.actor_kind', 'operator', true), set_config('audit.actor_id', @actor, true)",
+                Cancel,
+                ("actor", Guid.CreateVersion7().ToString())
+            );
+            Assert.Equal(1, await connection.RunAsync("delete from team.person where id = @id", Cancel, ("id", confirmer)));
+            await transaction.CommitAsync(Cancel);
+        }
+
+        Assert.Equal(
+            $"invitation {confirmer}; membership {confirmer} t; person gone",
+            await look.ScalarAsync<string>(
+                """
+                select format('invitation %s; membership %s %s; person %s',
+                    (select invited_by from team.invitation where id = @invitation),
+                    (select guardian_consent_by from team.membership where id = @membership),
+                    (select guardian_consent_at is not null from team.membership where id = @membership),
+                    case when exists (select from team.person where id = @confirmer) then 'kept' else 'gone' end)
+                """,
+                Cancel,
+                ("invitation", invitation),
+                ("membership", membership),
+                ("confirmer", confirmer)
+            )
+        );
+        Assert.Equal(audited, await look.ScalarAsync<long>(Audited, Cancel, ("team", a.Team), ("membership", membership)));
+        Assert.Equal(
+            0,
+            await look.ScalarAsync<long>("select count(*) from team.audit_outbox where actor_kind = 'operator' and action <> 'team made'", Cancel)
+        );
+    }
+
+    /// <summary>
+    /// A membership's audit row says who acted as the sign-in service says it for the
+    /// transaction, and nothing any other role says: as the web server's role (given, for this
+    /// transaction only, the right to write a membership, which it has not) or the migrator's, the
+    /// row names that database role and no actor id, whatever the role has set.
+    /// </summary>
+    [Theory]
+    [InlineData(Roles.SignIn, "user | {actor}")]
+    [InlineData(Roles.Team, "database role team_role | -")]
+    [InlineData(Roles.Migrator, "database role migrator | -")]
+    public async Task OnlyTheSignInServiceSaysWhoActedOnAMembership(string role, string expected)
+    {
+        var a = await OneTeam();
+        var (membership, _) = await World.AddMemberAsync(cluster, a, "A driver", "driver", Cancel);
+        var actor = Guid.CreateVersion7();
+        const string Say = "select set_config('audit.actor_kind', 'user', true), set_config('audit.actor_id', @actor, true)";
+        const string Write = "update team.membership set scoped = true where id = @id";
+        const string Said =
+            "select concat_ws(' | ', actor_kind, coalesce(actor_id::text, '-')) from team.audit_outbox where target_id = @id and action = 'membership changed'";
+        string written;
+        await using var look = cluster.AsSuperuser();
+        if (role == Roles.Team)
+        {
+            await using var connection = await look.OpenConnectionAsync(Cancel);
+            await using var transaction = await connection.BeginTransactionAsync(Cancel);
+            await connection.RunAsync($"grant update on team.membership to {Roles.Team}", Cancel);
+            await World.EnterAsync(connection, a.Hash, Cancel);
+            await connection.RunAsync(Say, Cancel, ("actor", actor.ToString()));
+            Assert.Equal(1, await connection.RunAsync(Write, Cancel, ("id", membership)));
+            await connection.RunAsync("reset role", Cancel);
+            written = await connection.ScalarAsync<string>(Said, Cancel, ("id", membership));
+            await transaction.RollbackAsync(Cancel);
+        }
+        else
+        {
+            var login = role == Roles.SignIn ? TestCluster.Logins.SignIn : TestCluster.Logins.Migrator;
+            await World.AsAsync(
+                cluster,
+                login,
+                role,
+                async connection =>
+                {
+                    await connection.RunAsync(Say, Cancel, ("actor", actor.ToString()));
+                    Assert.Equal(1, await connection.RunAsync(Write, Cancel, ("id", membership)));
+                },
+                Cancel
+            );
+            written = await look.ScalarAsync<string>(Said, Cancel, ("id", membership));
+        }
+
+        Assert.Equal(expected.Replace("{actor}", actor.ToString(), StringComparison.Ordinal), written);
+    }
+
+    /// <summary>
+    /// A membership's audit row says its guardian's consent, when it was confirmed and by whom, so
+    /// that a consent given and a consent lost are both in the log.
+    /// </summary>
+    [Fact]
+    public async Task AMembershipsAuditRowSaysItsGuardiansConsent()
+    {
+        var a = await OneTeam();
+        var (membership, user) = await World.AddMemberAsync(cluster, a, "A young driver", "driver", Cancel);
+        await SignIn(connection =>
+            connection.RunAsync(
+                "update team.membership set guardian_consent_at = timestamptz '2026-12-01 09:30:00+00', guardian_consent_by = @by where id = @id",
+                Cancel,
+                ("by", a.Person),
+                ("id", membership)
+            )
+        );
+        await SignIn(connection => connection.RunAsync("update team.membership set guardian_consent_at = null, guardian_consent_by = null where id = @id", Cancel, ("id", membership)));
+
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            $"""
+            membership made | user {user}, role driver
+            membership changed | user {user}, role driver, guardian's consent {await look.ScalarAsync<string>("select timestamptz '2026-12-01 09:30:00+00'::text", Cancel)}, confirmed by {a.Person}
+            membership changed | user {user}, role driver
+            """.ReplaceLineEndings("\n"),
+            await look.ScalarAsync<string>(
+                "select string_agg(concat_ws(' | ', action, detail), E'\n' order by id) from team.audit_outbox where target_id = @id",
+                Cancel,
+                ("id", membership)
+            )
+        );
+    }
+
+    /// <summary>
+    /// A purge of a team whose invitations and memberships name the people who invited and
+    /// confirmed leaves nothing of the team, and the other team's rows as they were.
+    /// </summary>
+    [Fact]
+    public async Task APurgeOfATeamWhoseRowsNameWhoInvitedAndConfirmedLeavesNothing()
+    {
+        var a = await OneTeam();
+        var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var (membership, _) = await World.AddMemberAsync(cluster, a, "A young driver", "driver", Cancel);
+        await SignIn(async connection =>
+        {
+            await connection.RunAsync(
+                """
+                insert into team.invitation (team_id, email, role, invited_by, token_hash, expires_at, scoped, guardian_consent_at)
+                values (@team, 'friend@alpha.example', 'driver', @by, @hash, now() + interval '7 days', true, now())
+                """,
+                Cancel,
+                ("team", a.Team),
+                ("by", a.Person),
+                ("hash", World.MadeUp())
+            );
+            await connection.RunAsync(
+                "update team.membership set guardian_consent_at = now(), guardian_consent_by = @by where id = @id",
+                Cancel,
+                ("by", a.Person),
+                ("id", membership)
+            );
+        });
+        await using var look = cluster.AsSuperuser();
+        var tables = await World.TeamTablesAsync(look, Cancel);
+        const string Rows = "select coalesce(string_agg(t::text, E'\\n' order by t::text), '') from team.{0} t where team_id = @team";
+        var others = new List<string>();
+        foreach (var table in tables)
+        {
+            others.Add(await look.ScalarAsync<string>(string.Format(Rows, table), Cancel, ("team", b.Team)));
+        }
+
+        await World.AsAsync(
+            cluster,
+            TestCluster.Logins.Migrator,
+            Roles.Migrator,
+            async connection => Assert.Equal(1, await connection.RunAsync("delete from team.team where team_id = @team", Cancel, ("team", a.Team))),
+            Cancel
+        );
+
+        for (var i = 0; i < tables.Length; i++)
+        {
+            Assert.Equal("", await look.ScalarAsync<string>(string.Format(Rows, tables[i]), Cancel, ("team", a.Team)));
+            Assert.Equal(others[i], await look.ScalarAsync<string>(string.Format(Rows, tables[i]), Cancel, ("team", b.Team)));
+        }
+    }
+}
