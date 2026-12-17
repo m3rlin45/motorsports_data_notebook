@@ -10,8 +10,9 @@ public sealed partial class SignInDatabase
     /// account's live membership refuses a reader who is no owner, admin or engineer before any
     /// lock is taken. Then the step's locks (<see cref="HoldMembersStepAsync"/>, holding no account
     /// but the actor's: the invitee's, if there is one, is not touched), and under them: the role
-    /// must be one the actor's role invites (<see cref="RolesInvitedBy"/>), and one of the team's
-    /// people is named by the owner or an admin alone; the counts (#433, ruling
+    /// must be one the actor's role invites (<see cref="RolesInvitedBy"/>), a scoped actor's
+    /// invitation must be scoped, and one of the team's people is named by the owner or an admin
+    /// alone; the counts (#433, ruling
     /// 98): the team's in its UTC day, the environment's in its UTC day and the address's in its
     /// window, every invitation made counted whatever came of it but an acceptance, which clears
     /// the address; the team's earlier pending invitations to the address revoked, each with its
@@ -22,7 +23,8 @@ public sealed partial class SignInDatabase
     /// (<see cref="SignInSql.InvitablePerson"/>), named or, for the owner or an admin, the person
     /// of a replaced invitation who has the name typed (<see cref="SamePersonAsync"/>), or else
     /// made by name; the invitation, invited by the actor's person
-    /// as read under the locks; and the team's audit row for it, with its role and its person and
+    /// as read under the locks, scoped and carrying a guardian's consent as asked (the route has
+    /// refused a scoped admin, and 0007 holds it); and the team's audit row for it, with its role and its person and
     /// not its address. Then <paramref name="beforeCommit"/>, the mail: whatever it throws rolls
     /// everything back and is thrown on, so that no invitation is left that was not sent.
     /// </summary>
@@ -73,6 +75,14 @@ public sealed partial class SignInDatabase
                 if (!RolesInvitedBy(actor.Role).Contains(invite.Role))
                 {
                     return Refuse<Inviting>($"the actor is {actor.Role}, who does not invite someone to be {invite.Role}");
+                }
+
+                // A scoped member invites scoped members alone: an invitation with no scope, to an
+                // address of their own, would give them all of the team's data. Read under the
+                // locks, so that a member scoped while the step waits is held to it.
+                if (actor.Scoped && !invite.Scoped)
+                {
+                    return Refuse<Inviting>("the actor is scoped, and invites nobody who is not");
                 }
 
                 // One of the team's people is invited again by the owner or an admin alone (#433,
@@ -153,7 +163,7 @@ public sealed partial class SignInDatabase
                 var invitation = Guid.CreateVersion7();
                 var written = await transaction.RunAsync(
                     SignInSql.InviteMember,
-                    new MemberInvitation(team, invitation, invite.Address, invite.Role, person, actor.Person, invite.TokenHash, invite.ExpiresAt)
+                    new MemberInvitation(team, invitation, invite.Address, invite.Role, person, actor.Person, invite.TokenHash, invite.ExpiresAt, invite.Scoped, invite.GuardianConsent)
                 );
                 if (written != 1)
                 {
@@ -163,7 +173,13 @@ public sealed partial class SignInDatabase
                 Audited(
                     await transaction.RunAsync(
                         SignInSql.AuditInvitation,
-                        new InvitationAudit(team, Guid.CreateVersion7(), actor.Person, invitation, $"role {invite.Role}, person {person}")
+                        new InvitationAudit(
+                            team,
+                            Guid.CreateVersion7(),
+                            actor.Person,
+                            invitation,
+                            $"role {invite.Role}, person {person}{(invite.Scoped ? ", scoped" : "")}{(invite.GuardianConsent ? ", a guardian's consent" : "")}"
+                        )
                     )
                 );
                 var names = await transaction.ReadOneAsync(SignInSql.NamesOf, new PersonOf(team, actor.Person));
@@ -236,6 +252,8 @@ public sealed partial class SignInDatabase
 /// <param name="PerEnvironment">How many invitations the environment makes in a UTC day.</param>
 /// <param name="PerTeam">How many invitations a team makes in a UTC day.</param>
 /// <param name="PerAddress">How many invitations an address is sent in its window.</param>
+/// <param name="Scoped">Whether the member it makes is scoped (ruling 96); never an admin (0007).</param>
+/// <param name="GuardianConsent">Whether the inviter says the person is under 16 and a parent or guardian has agreed (ruling 95): confirmed now, by the inviter's person.</param>
 public sealed record MemberToInvite(
     byte[] Pass,
     string Role,
@@ -248,7 +266,9 @@ public sealed record MemberToInvite(
     DateTimeOffset AddressFrom,
     int PerEnvironment,
     int PerTeam,
-    int PerAddress
+    int PerAddress,
+    bool Scoped = false,
+    bool GuardianConsent = false
 );
 
 /// <summary>What came of a member's invitation.</summary>

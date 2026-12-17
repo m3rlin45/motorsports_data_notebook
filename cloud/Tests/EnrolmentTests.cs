@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -131,20 +132,34 @@ internal sealed class SignInSite : IAsyncDisposable
     public Task<Answer> OpenAsync(InvitationLink link, string? cookie = null) =>
         PostAsync(SignInApi.OpenPath, OpenBody(link), cookie: cookie);
 
-    public Task<Answer> AcceptAsync(InvitationLink link, Guid ceremony, string credential, string? cookie = null) =>
-        PostAsync(SignInApi.AcceptPath, AcceptBody(link, ceremony, credential), cookie: cookie);
+    /// <summary>
+    /// An invitation accepted: a new account's passkey answer goes with what it declares
+    /// (<paramref name="declared"/>; <see cref="World.Adult"/> where the test is not about it), an
+    /// account's passkey answer with nothing.
+    /// </summary>
+    public Task<Answer> AcceptAsync(InvitationLink link, Guid ceremony, string credential, Declared? declared = null, string? cookie = null) =>
+        PostAsync(SignInApi.AcceptPath, AcceptBody(link, ceremony, credential, declared), cookie: cookie);
 
     public static string OpenBody(InvitationLink link) =>
         new JsonObject { ["team"] = link.Team.ToString("D"), ["token"] = Base64Url.EncodeToString(link.Token) }.ToJsonString();
 
-    public static string AcceptBody(InvitationLink link, Guid ceremony, string credential) =>
-        new JsonObject
+    public static string AcceptBody(InvitationLink link, Guid ceremony, string credential, Declared? declared = null)
+    {
+        var body = new JsonObject
         {
             ["team"] = link.Team.ToString("D"),
             ["token"] = Base64Url.EncodeToString(link.Token),
             ["ceremony"] = ceremony.ToString("D"),
             ["credential"] = JsonNode.Parse(credential),
-        }.ToJsonString();
+        };
+        if (declared is not null)
+        {
+            body["birthDate"] = declared.BirthDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            body["country"] = declared.Country;
+        }
+
+        return body.ToJsonString();
+    }
 
     public Task<Answer> BeginAsync() => PostAsync(SignInApi.BeginPath, "{}");
 
@@ -324,7 +339,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.Equal(300000, options.GetProperty("timeout").GetInt32());
         Assert.Equal(43, options.GetProperty("challenge").GetString()!.Length);
 
-        var accepted = await site.AcceptAsync(link, opened.Ceremony, authenticator.Register(options, SignInSite.Origin));
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, authenticator.Register(options, SignInSite.Origin), World.Adult);
         Assert.Equal(HttpStatusCode.OK, accepted.Status);
         Assert.Equal(["pass", "team"], accepted.Json.EnumerateObject().Select(property => property.Name));
         Assert.Equal(link.Team, accepted.Json.GetProperty("team").GetGuid());
@@ -434,7 +449,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var opened = await site.OpenAsync(link);
         var bare = new SoftAuthenticator().Register(opened.Options, SignInSite.Origin, browser: false);
 
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, bare)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, bare, World.Adult)).Status);
         Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
     }
 
@@ -456,7 +471,8 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var answer = await site.AcceptAsync(
             link,
             opened.Ceremony,
-            new SoftAuthenticator().Register(opened.Options, SignInSite.Origin, browser: false, transports: transports, noTransports: none)
+            new SoftAuthenticator().Register(opened.Options, SignInSite.Origin, browser: false, transports: transports, noTransports: none),
+            World.Adult
         );
 
         Assert.Equal(HttpStatusCode.OK, answer.Status);
@@ -489,7 +505,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
             response[name] = value?.DeepClone();
         }
 
-        var body = SignInSite.AcceptBody(link, opened.Ceremony, credential.ToJsonString());
+        var body = SignInSite.AcceptBody(link, opened.Ceremony, credential.ToJsonString(), World.Adult);
         Assert.Contains(members[1..^1], body, StringComparison.Ordinal);
         var answer = await site.PostAsync(SignInApi.AcceptPath, body);
 
@@ -511,10 +527,10 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await using var site = new SignInSite(cluster);
         var key = new SoftAuthenticator();
         var opened = await site.OpenAsync(first);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(first, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(first, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
 
         var again = await site.OpenAsync(second);
-        var answer = await site.AcceptAsync(second, again.Ceremony, key.Register(again.Options, SignInSite.Origin));
+        var answer = await site.AcceptAsync(second, again.Ceremony, key.Register(again.Options, SignInSite.Origin), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.True(await Spent(again.Ceremony));
@@ -541,7 +557,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await using var site = new SignInSite(cluster);
         var opened = await site.OpenAsync(link);
 
-        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, origin));
+        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, origin), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(NoneEnrolled, await Enrolled());
@@ -569,7 +585,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await using var site = new SignInSite(cluster);
         var opened = await site.OpenAsync(link);
 
-        var answer = await site.AcceptAsync(link, opened.Ceremony, answerWith(new SoftAuthenticator(), opened.Options));
+        var answer = await site.AcceptAsync(link, opened.Ceremony, answerWith(new SoftAuthenticator(), opened.Options), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(NoneEnrolled, await Enrolled());
@@ -578,7 +594,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var again = await site.OpenAsync(link);
         Assert.Equal(
             HttpStatusCode.OK,
-            (await site.AcceptAsync(link, again.Ceremony, new SoftAuthenticator().Register(again.Options, SignInSite.Origin))).Status
+            (await site.AcceptAsync(link, again.Ceremony, new SoftAuthenticator().Register(again.Options, SignInSite.Origin), World.Adult)).Status
         );
     }
 
@@ -592,7 +608,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var first = await site.OpenAsync(link);
         var second = await site.OpenAsync(link);
 
-        var answer = await site.AcceptAsync(link, second.Ceremony, new SoftAuthenticator().Register(first.Options, SignInSite.Origin));
+        var answer = await site.AcceptAsync(link, second.Ceremony, new SoftAuthenticator().Register(first.Options, SignInSite.Origin), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(NoneEnrolled, await Enrolled());
@@ -626,7 +642,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         foreach (var other in new[] { sameTeam, otherTeam })
         {
             var opened = await site.OpenAsync(other);
-            var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin));
+            var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult);
 
             Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
             Assert.Equal(NoneEnrolled, await Enrolled());
@@ -643,7 +659,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var opened = await site.OpenAsync(link);
         await Hand("update account.webauthn_ceremony set expires_at = now() - interval '1 second'");
 
-        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin));
+        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(NoneEnrolled, await Enrolled());
@@ -658,9 +674,9 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await using var site = new SignInSite(cluster);
         var opened = await site.OpenAsync(link);
         var credential = new SoftAuthenticator().Register(opened.Options, SignInSite.Origin);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, credential)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, credential, World.Adult)).Status);
 
-        var again = await site.AcceptAsync(link, opened.Ceremony, credential);
+        var again = await site.AcceptAsync(link, opened.Ceremony, credential, World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (again.Status, again.Body));
         Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
@@ -676,7 +692,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var opened = await site.OpenAsync(link);
         var credential = new SoftAuthenticator().Register(opened.Options, SignInSite.Origin);
 
-        var answers = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => site.AcceptAsync(link, opened.Ceremony, credential)));
+        var answers = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => site.AcceptAsync(link, opened.Ceremony, credential, World.Adult)));
 
         Assert.Equal(
             [(HttpStatusCode.OK, true), (HttpStatusCode.BadRequest, false)],
@@ -697,10 +713,10 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var second = await site.OpenAsync(link);
         Assert.Equal(
             HttpStatusCode.OK,
-            (await site.AcceptAsync(link, first.Ceremony, new SoftAuthenticator().Register(first.Options, SignInSite.Origin))).Status
+            (await site.AcceptAsync(link, first.Ceremony, new SoftAuthenticator().Register(first.Options, SignInSite.Origin), World.Adult)).Status
         );
 
-        var answer = await site.AcceptAsync(link, second.Ceremony, new SoftAuthenticator().Register(second.Options, SignInSite.Origin));
+        var answer = await site.AcceptAsync(link, second.Ceremony, new SoftAuthenticator().Register(second.Options, SignInSite.Origin), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal("accounts 1, passkeys 1, memberships 1, passes 1", await Enrolled());
@@ -737,7 +753,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         Assert.False(opened.Json.GetProperty("hasAccount").GetBoolean());
         await Hand($"insert into account.user_account (email) values ('{Address}')");
 
-        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin));
+        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal("accounts 1, passkeys 0, memberships 0, passes 0", await Enrolled());
@@ -771,7 +787,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         var opened = await site.OpenAsync(link);
         await Hand(made);
 
-        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin));
+        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult);
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
         Assert.Equal(0L, await Look<long>("select count(*) from account.credential"));
@@ -818,7 +834,7 @@ public sealed class EnrolmentTests(TestCluster cluster)
         await using var site = new SignInSite(cluster, more: services => services.AddSingleton<IDataProtectionProvider>(counting));
 
         var opened = await site.OpenAsync(link);
-        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin));
+        var answer = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult);
 
         Assert.Equal(HttpStatusCode.OK, answer.Status);
         Assert.Equal(0, counting.Asked);

@@ -182,7 +182,7 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         var key = new SoftAuthenticator();
         var opened = await site.OpenAsync(link);
         Assert.Equal(HttpStatusCode.OK, opened.Status);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
         Assert.Equal(
             $"driver {person}, dee@example.com",
             await Look<string>(
@@ -194,6 +194,110 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
                 ("person", person)
             )
         );
+    }
+
+    /// <summary>
+    /// The two marks asked on the page (#433, rulings 95, 96 and 103): an engineer invites a
+    /// driver scoped and says a parent or guardian has agreed; the invitation is scoped, its
+    /// consent confirmed then, and its audit row says both. The link, accepted by someone of 14,
+    /// makes a scoped driver whose membership carries the consent and, as who confirmed it, the
+    /// engineer's person. An invitation with neither mark carries neither.
+    /// </summary>
+    [Fact]
+    public async Task AScopedInvitationWithAGuardiansConsentMakesAScopedMemberOf14()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var engineer = await World.AddMemberAsync(cluster, alpha, "Eve Engineer", "engineer", Cancel);
+        var engineerPerson = await PersonOfAsync(engineer.Membership);
+        var mail = new RecordingMail();
+        await using var site = new SignInSite(cluster, mail: mail);
+        var pass = await PlantedPassAsync(engineer.User, alpha.Team);
+        var body = JsonNode.Parse(Body(pass, "driver", "kit@example.com", name: "Kit Junior"))!.AsObject();
+        body["scoped"] = true;
+        body["guardianConsent"] = true;
+
+        var invited = await site.PostAsync(SignInApi.InviteMemberPath, body.ToJsonString());
+
+        Assert.Equal(HttpStatusCode.OK, invited.Status);
+        var invitation = await Look<Guid>("select id from team.invitation where email = 'kit@example.com'");
+        var person = await Look<Guid>("select person_id from team.invitation where id = @id", ("id", invitation));
+        Assert.Equal(
+            $"scoped, consent at its making, by {engineerPerson}",
+            await Look<string>(
+                """
+                select format('%s, %s, by %s', case when scoped then 'scoped' else 'not scoped' end,
+                    case when guardian_consent_at = created_at then 'consent at its making' else coalesce(guardian_consent_at::text, 'no consent') end, invited_by)
+                from team.invitation where id = @id
+                """,
+                ("id", invitation)
+            )
+        );
+        Assert.Equal($"person {engineerPerson}: invitation made {invitation}, role driver, person {person}, scoped, a guardian's consent", await AuditsAsync(alpha.Team));
+
+        var link = LinkOf(Assert.Single(mail.Sent));
+        var opened = await site.OpenAsync(link);
+        Assert.Equal(HttpStatusCode.OK, opened.Status);
+        Assert.True(opened.Json.GetProperty("guardianConsent").GetBoolean());
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), new Declared(World.Today.AddYears(-14), "NZ"));
+        Assert.Equal(HttpStatusCode.OK, accepted.Status);
+        Assert.Equal(
+            $"driver, scoped, consent as the invitation's, by {engineerPerson}",
+            await Look<string>(
+                """
+                select format('%s, %s, %s, by %s', m.role, case when m.scoped then 'scoped' else 'not scoped' end,
+                    case when m.guardian_consent_at = i.guardian_consent_at then 'consent as the invitation''s' else 'another consent' end, m.guardian_consent_by)
+                from team.membership m join team.invitation i on i.team_id = m.team_id and i.id = @invitation
+                where m.team_id = @team and m.person_id = @person
+                """,
+                ("invitation", invitation),
+                ("team", alpha.Team),
+                ("person", person)
+            )
+        );
+
+        var plain = await site.PostAsync(SignInApi.InviteMemberPath, Body(pass, "viewer", "lee@example.com", name: "Lee Viewer"));
+        Assert.Equal(HttpStatusCode.OK, plain.Status);
+        Assert.Equal(
+            "not scoped, no consent",
+            await Look<string>(
+                "select format('%s, %s', case when scoped then 'scoped' else 'not scoped' end, case when guardian_consent_at is null then 'no consent' else 'consent' end) from team.invitation where email = 'lee@example.com'"
+            )
+        );
+    }
+
+    /// <summary>
+    /// A scoped member invites scoped members alone (#433, ruling 96): a scoped engineer's
+    /// invitation not marked scoped is refused with the one answer, writing and mailing nothing;
+    /// marked, it is made scoped. The members page tells the engineer they are scoped.
+    /// </summary>
+    [Fact]
+    public async Task AScopedMembersInvitationIsScopedOrRefused()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var engineer = await World.AddMemberAsync(cluster, alpha, "Eve Engineer", "engineer", Cancel);
+        await HandAsync("update team.membership set scoped = true where id = @id", ("id", engineer.Membership));
+        var mail = new RecordingMail();
+        await using var site = new SignInSite(cluster, mail: mail);
+        var pass = await PlantedPassAsync(engineer.User, alpha.Team);
+
+        var read = await site.PostAsync(SignInApi.ReadMembersPath, new JsonObject { ["pass"] = pass }.ToJsonString());
+        Assert.Equal((HttpStatusCode.OK, true), (read.Status, read.Json.GetProperty("scoped").GetBoolean()));
+
+        var mark = site.Log.Lines.Count;
+        var refused = await site.PostAsync(SignInApi.InviteMemberPath, Body(pass, "driver", "kit@example.com", name: "Kit Junior"));
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (refused.Status, refused.Body));
+        Assert.Contains("Warning: A sign-in step was refused at member invite: the actor is scoped, and invites nobody who is not.", site.Log.Since(mark));
+        Assert.Equal(1L, await Look<long>("select count(*) from team.invitation"));
+        Assert.Equal("none", await AuditsAsync(alpha.Team));
+        Assert.Empty(mail.Sent);
+
+        var body = JsonNode.Parse(Body(pass, "driver", "kit@example.com", name: "Kit Junior"))!.AsObject();
+        body["scoped"] = true;
+        var invited = await site.PostAsync(SignInApi.InviteMemberPath, body.ToJsonString());
+        Assert.Equal(HttpStatusCode.OK, invited.Status);
+        Assert.True(await Look<bool>("select scoped from team.invitation where email = 'kit@example.com'"));
     }
 
     /// <summary>The mail, word for word, for each role a member is invited to; the owner's role is no member's to be mailed.</summary>
@@ -566,7 +670,7 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         // The link, opened and accepted through the invitation's routes, makes the same person a driver.
         var link = LinkOf(Assert.Single(mail.Sent));
         var opened = await site.OpenAsync(link);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
         Assert.Equal("driver", await Look<string>("select role from team.membership where team_id = @team and person_id = @person", ("team", alpha.Team), ("person", former)));
     }
 
@@ -639,7 +743,7 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
 
         var own = new InvitationLink(alpha.Team, token);
         var enrolling = await site.OpenAsync(own);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(own, enrolling.Ceremony, key.Register(enrolling.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(own, enrolling.Ceremony, key.Register(enrolling.Options, SignInSite.Origin), World.Adult)).Status);
         var account = SoftAuthenticator.UserHandleOf(enrolling.Options);
 
         // Bravo's owner invites her address from the members page.
@@ -687,8 +791,8 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
     /// What is refused, with the one answer, writing and mailing nothing: a reader who is a driver
     /// or a viewer, or whose pass is the account's and not a team's; a request that names both a
     /// new person and one of the team's, or neither; a name that cannot be one; an address that is
-    /// not plain; and a request that asks for what this release does not offer from the page, an
-    /// invitation scoped or with a guardian's consent, or names a team.
+    /// not plain; an admin scoped (ruling 103); and a request that names what is not the page's to
+    /// say, a team or who invited.
     /// </summary>
     [Fact]
     public async Task WhatMayNotBeAskedIsRefusedAlike()
@@ -704,10 +808,14 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         var fay = Guid.CreateVersion7();
         await HandAsync("insert into team.person (team_id, id, name) values (@team, @id, 'Fay Former')", ("team", alpha.Team), ("id", fay));
 
-        JsonObject With(string key, JsonNode? value)
+        JsonObject With(params (string Key, JsonNode? Value)[] changes)
         {
             var body = JsonNode.Parse(Body(pass, "driver", "dee@example.com", name: "Dee Driver"))!.AsObject();
-            body[key] = value;
+            foreach (var (key, value) in changes)
+            {
+                body[key] = value;
+            }
+
             return body;
         }
 
@@ -726,10 +834,10 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
             // An engineer who knows the id of one of the team's people, whom their page never offers.
             Body(await PlantedPassAsync(engineer.User, alpha.Team), "driver", "dee@example.com", person: fay),
             Body(pass, "driver", "Dee Driver <dee@example.com>", name: "Dee Driver"),
-            With("scoped", true).ToJsonString(),
-            With("guardianConsent", true).ToJsonString(),
-            With("team", alpha.Team.ToString()).ToJsonString(),
-            With("invitedBy", Guid.CreateVersion7().ToString()).ToJsonString(),
+            With(("role", "admin"), ("scoped", true)).ToJsonString(),
+            With(("scoped", "yes")).ToJsonString(),
+            With(("team", alpha.Team.ToString())).ToJsonString(),
+            With(("invitedBy", Guid.CreateVersion7().ToString())).ToJsonString(),
         ];
         foreach (var body in bodies)
         {

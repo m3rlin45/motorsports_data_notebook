@@ -152,9 +152,10 @@ policy, function and trigger, each written as the role that owns the thing: a mi
 tables and nothing else, and a table a file makes is given all of it by the script's second pass,
 with no line written for it. The scripts give and put back; they take away two kinds of thing: a
 function of ours that is no longer on the list (a release that changes a function's arguments
-leaves the old one behind), and a right on a whole table that an earlier release gave and the
-policy script names as withdrawn (`Policies.Withdrawn`), which it takes back before it gives the
-columns that are still given. The catalog test reads the database as the release leaves it and
+leaves the old one behind), and a right on a whole table or a column that an earlier release gave
+and the policy script names as withdrawn (`Policies.Withdrawn`), which it takes back before it
+gives the columns that are still given: the sign-in service's update of a whole account, and of
+an account's birth date and country, which no step changes once declared. The catalog test reads the database as the release leaves it and
 holds it to exact lists: a role that is not ours or the instance's, a superuser beside the
 instance's own, a login holding a role it is not listed with, a schema or a grant on one, a right
 on the database beside connecting for each login, a table that is neither in `team` nor on the table
@@ -193,9 +194,9 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `operator.team` | the registry of teams, with the status the guard reads: it admits a request only to an `active` one |
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
 | `team.person` | the team's record of someone, with the name the team wrote |
-| `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it |
+| `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it. An admin's is never scoped (`0007`; #433, ruling 103) |
 | `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log |
-| `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent, which is carried to the membership: until slice 6 honours them, an invitation that is scoped or carries a consent is not accepted. An owner's is never scoped and carries no consent. Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
+| `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent; both are carried to the membership ("Who may join" below). An owner's is never scoped and carries no consent, and an admin's is never scoped (`0007`). Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
 | `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists |
 | `account.page_pass` | the sign-in host's pass, by its hash: for an account, and for a team if it names one. A row is never changed: picking a team makes a second pass, which ends when the first does |
@@ -247,7 +248,7 @@ makes can be run by nobody until the script says who.
 | Role | May |
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing four columns only (the address, when it was verified, the birth date, the country); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes two things there, in a recovery only: the account's passkeys and its passes; every other row goes with its account. It cannot enter a team |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in three steps only: a recovery, the account's passkeys and passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -418,8 +419,8 @@ to the web app, in three steps:
 |---|---|
 | The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s five headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
 | The sign-in host's `/invitation` | reads the team and the token from the fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again); the same for the web app's challenge and state, carried on only where the challenge is 32 bytes in base64url and the state is not empty. A fragment of the invitation alone (`<team id>.<token>`, a link that names this page directly) enrols as well. Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else (no service worker), and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
-| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s |
-| `POST /api/invitation/accept` | given the browser's answer to the ceremony: in one transaction the ceremony is used, the invitation closed and its address cleared, and, to a registration's, the account (its address the invitation's, verified by the link), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; to an assertion's, what "Accepting with an account" says. Answers the pass and the team. A refusal makes no pass |
+| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s |
+| `POST /api/invitation/accept` | given the browser's answer to the ceremony, and to a registration's the birth date and the country the person declared ("Who may join" below): in one transaction the ceremony is used, the invitation closed and its address cleared, and, to a registration's, the account (its address the invitation's, verified by the link, with what it declared), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; to an assertion's, what "Accepting with an account" says. Answers the pass and the team. A refusal makes no pass |
 
 - **What the person sees where it does not sign in.** Enrolling stands whatever comes after it:
   - the sign-in host's `team` or `code` refused or not answered after `accept`: the page says the
@@ -471,17 +472,17 @@ team only by an invitation to its own address.
   written only with the membership.
 - **In one transaction, under the locks, in this order**: the ceremony used (an assertion's, bound
   to the invitation; a sign-in's `finish` cannot use it, nor `accept` a sign-in's); the
-  invitation read again (pending, unexpired, not scoped, carrying no consent, its person not
-  removed, its team active); the answer verified by the passkey library; the account the passkey
+  invitation read again (pending, unexpired, its person not removed, its team active); the answer verified by the passkey library; the account the passkey
   names shared (`for share`), before any row of the team, so that its recovery, the confirmation
   of a change of its address and a removal of it run before or after and never beside; its
-  address, read under that hold, the invitation's; the team's lock, as every step of the members
+  address, read under that hold, the invitation's; its ages, by its stored birth date ("Who may
+  join" below); the team's lock, as every step of the members
   page takes it (asked twice where the owner changed meanwhile; an owner's invitation, from
   `make-team`, takes none, its team having no owner yet); no membership of the team, live or
   ended, of the account or of the invitation's person; the passkey's counter moved, which reads
   the passkey again under the hold, since a recovery deletes passkeys; the account named as who
-  acts; the invitation closed by the one update that finds it pending; the membership with the invitation's role and person (its audit row the
-  trigger's, naming the account as `user`); the account's events `passkey used` and `joined`
+  acts; the invitation closed by the one update that finds it pending; the membership with the invitation's role and person, scoped where it is
+  and with the consent it carries (its audit row the trigger's, naming the account as `user`); the account's events `passkey used` and `joined`
   (naming the team, the invitation and the passkey; "Joined a team by an invitation" on the
   account's page); the account's pass. Nothing of its other teams, its sign-ins or its other
   passkeys is touched. A refusal commits what came before it and nothing more (above). A
@@ -511,7 +512,67 @@ team only by an invitation to its own address.
   A registration takes no team's lock: one and an acceptance with an account that name one person
   at once meet on the membership's unique key, and the second is rolled back whole and answered
   503; its invitation stays pending, and is refused when tried again.
-  Against the deletion of the account: with that step (slice 6, S12).
+  Against the deletion of the account (`DeleteAccountLockTests`, both orders): the acceptance
+  first is waited for, and its new membership deleted with the account's others; the deletion
+  first leaves the acceptance an account that is gone, refused with nothing written, and the
+  invitation pending.
+
+**Who may join: the birth date, the country, a guardian's consent and a scope** (#434 B7; #433,
+rulings 16, 94, 95, 96 and 103; slice 6). The service holds the rules (`Ages` and `Countries`
+in `cloud/Data`); the invitation's page has a copy of the ages and the lists, which a test holds
+equal, so that it can say which rule before a passkey is made.
+
+- **A new account declares** its birth date and the country where it lives on the invitation's
+  page, before the passkey is made. `accept` takes them with a registration's answer
+  (`birthDate`, `yyyy-MM-dd`, and `country`, two upper-case letters; both or neither, and
+  never with an assertion's), checks them again right after the invitation is read again, before
+  the passkey library is asked, and keeps them on the account in the acceptance's transaction.
+  The page says what they are for and who sees them: used only for the three ages and where the
+  service is offered, kept with the account, neither shown to the team, and an owner who tries
+  to hand the team over learns only whether the member can own it. So it is: only the sign-in
+  service's role and the migrator read the two columns (not the web server's nor support's), the
+  sign-in service reads the date only as a bool for an age, no answer of any route holds either,
+  and nothing is exported or audited of them. No step changes a birth date or a country once
+  declared: the sign-in service may insert them and not update them.
+- **The rules**: under 13, refused; under 18, by an owner's invitation (`make-team`'s), refused;
+  under 16, by an invitation that carries no guardian's consent, refused, and it takes a new
+  invitation that does (ruling 95); a country where the service is not offered, or a code ISO
+  3166-1 does not assign, refused. A person is of an age on the day of the month they were born,
+  that many years on, by the UTC date of the service's clock (the page's too); one born on the
+  29th of February is a year older on the 1st of March of a year that has none. Handing a team
+  over asks 18 by the same rule and the same statement.
+- **Where the service is not offered** (`Countries.NotOffered`, each code with why): the EEA
+  (the European Union's 27, Iceland, Liechtenstein, Norway), the United Kingdom and Switzerland.
+  A country that is refused is refused with every territory of its own that has a code of its
+  own, whatever law applies there and however few live there: Denmark's Faroes and Greenland,
+  Finland's Åland, France's outermost regions and overseas collectivities and its southern lands,
+  the Netherlands' Caribbean, Norway's Svalbard and Bouvet, the United Kingdom's Crown
+  Dependencies and Overseas Territories. Andorra, Monaco, San Marino and the Vatican are states of
+  their own outside the EEA, and Antarctica (`AQ`) is nobody's: each is taken as any other code.
+- **Not built**: #434 B7 also refuses a team based where the service is not offered. A team has
+  no country: `make-team` asks none, and nothing refuses a team for one.
+- **A refusal writes the ceremony's use and nothing else**: no birth date or country of someone
+  refused is kept, logged or answered. The answer is the one refusal; the log has the rule
+  ("under 13", "a country where the service is not offered"), never the date or the code; the page
+  has said which rule in plain words before the passkey was made.
+- **An account that exists is not asked** (ruling 94): its stored birth date is read for the
+  three ages, a bool for each (`AccountWasBornBy`: the date never leaves the database), in the
+  acceptance's transaction, under the account's hold, once its address matched. One with no birth
+  date is refused. One with no country passes: an account made before countries were asked has
+  none, and none is asked of it. The page's refusal names the ages, as it cannot know which one.
+- **A guardian's consent** goes from the invitation to the membership, when it was confirmed and,
+  as who confirmed it, the person who invited. An owner's invitation carries none.
+- **A scoped invitation makes a scoped member** (ruling 96). An admin is never scoped (`0007`, on
+  the invitation and on the membership; ruling 103). Until the scope editor (#438), a scoped
+  member sees none of the team's data: no route of the web server serves team data yet, and the
+  first that does must refuse a scoped member (`guard.enter` answers `scoped`); no policy of the
+  team tables holds it. The page that invites says no more than that: a scoped member sees nothing
+  of the team's data until someone gives them something to see, which cannot be done yet. On the
+  members page a scoped engineer sees what any engineer sees, the invitations they made, and
+  every invitation they make is scoped. The scope editor (#438), which first lets someone scope a
+  member, must settle the pending invitations with no scope that member made before.
+- One account's birth date was entered by hand, once, on staging (ruling 94); no page asks an
+  existing account for one.
 
 - **Every route of the API is a write and is checked before its body is read**: exactly one
   `Origin`, equal to the sign-in host's origin from the service's compiled table, and the header
@@ -523,8 +584,9 @@ team only by an invitation to its own address.
   invitation, one accepted or expired, one whose person was removed or whose team is not
   active, a registration to an address that has an account by then, a ceremony used, expired or
   another invitation's, an answer the passkey library refuses, a passkey of an account that is
-  not the invitation's address's, an account or person a member of the team already. Why goes to the service's log, without
-  the address or the token. A database that cannot be reached is a 503.
+  not the invitation's address's, an account or person a member of the team already, a person the
+  invitation may not take ("Who may join" above). Why goes to the service's log, without
+  the address, the token, a birth date or a country. A database that cannot be reached is a 503.
 - **An answer uses its ceremony whatever comes of it**: the ceremony is marked used by the one
   update that finds it unused, before anything is verified, and a refusal after that is
   committed. Anything the database refuses rolls the whole back.
@@ -674,7 +736,7 @@ it is in, which is a stated limit.
   removes every passkey and ends every sign-in, and that it can be ignored.
 - Not built: a notice mailed after a recovery (the next sign-in shows it, as ruled); the sweep
   of used and expired recoveries (slice 7); linked analyzers, which end with a recovery when
-  slice 8 makes them.
+  #439 makes them.
 
 **The account's page, and a change of address** (#434, "The email address, and recovery"; slice 5).
 `/account` on the sign-in host asks for one key touch (the sign-in ceremony, which gives an
@@ -774,11 +836,13 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   the last activity in this team (the latest last use of the account's sign-ins to this team; one
   to another team does not count) and the account's last recovery (its `recovered` event).
   Live members only: not ended, the person not removed. **A pending invitation** is one not
-  accepted, not revoked, unexpired and holding its address; it is shown by its address, role,
-  whether scoped, the person it names and who invited (by name; none where the id names nobody
-  or there is none), when it expires, and whether the reader may revoke it (`mayRevoke`, which the
-  service works out; the page shows the button only there). No statement of the page reads a
-  birth date, a country or a guardian's consent.
+  accepted, not revoked, unexpired and holding its address; it is shown by its address, role, its
+  two marks (scoped, a guardian's consent: whether, never when or by whom, so that whoever replaces
+  or revokes it sees what it carried), the person it names and who invited (by name; none where the
+  id names nobody or there is none), when it expires, and whether the reader may revoke it
+  (`mayRevoke`, which the service works out; the page shows the button only there). No statement of
+  the page reads a birth date or a country, and of a guardian's consent only whether an invitation
+  carries one.
 - **Every statement binds its team** (`SignInSql`, "The members page"); none crosses teams. The
   page puts every text in as text.
 - **The read takes no lock but the account's share**, so a role changed while it reads can be
@@ -956,12 +1020,24 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   an invitation replaced stays, offered among the team's people. A bare IP address in a name
   passes the rule, and some mail programs make a link of it. An invitation an admin made naming
   one of the team's people stays when the admin is lowered to engineer: it was theirs to make, the
-  owner and admins see it and may revoke it, and its role is one an engineer gives. Scoped invitations and a guardian's consent are
-  not offered on the page and are refused by the route until the acceptance honours them.
+  owner and admins see it and may revoke it, and its role is one an engineer gives. The two marks
+  ("Who may join" below) are asked on the page and taken by the route: scoped, for any role but
+  an admin's (the route refuses a scoped admin, and `0007` holds it), and "they are under 16 and
+  a parent or guardian agrees that they join", confirmed then by whoever invites, as any inviter
+  does. A scoped member's invitation is always scoped: one not marked so is refused with the one
+  answer, by the actor's scope as read under the step's locks (`HoldActingMember`), and the page
+  shows the mark ticked and fixed for them, with why; an invitation with no scope to an address of
+  their own would otherwise give them all of the team's data. An invitation that replaces another
+  has the marks ticked for it, not the other's.
 - **The page** offers "Invite someone" below the invitations to the owner, an admin and an
   engineer: the address, a role among those the reader's role invites, and someone new by name
-  or, for an owner or an admin, one of the team's people. "Go on" asks twice, as every step does,
-  naming the person, the address, the team and the role, that the mail goes now and that the
+  or, for an owner or an admin, one of the team's people; "Scoped: they see nothing of the team's
+  data until someone gives them something to see, which cannot be done yet", not offered for an
+  admin and ticked and fixed for a scoped reader, and "They are under 16 and a parent or guardian
+  agrees that they join". The page's copy of who invites whom
+  (`rolesInvitedBy` in `members.js`) is held equal to the service's by a test. "Go on" asks
+  twice, as every step does, naming the person, the address, the team, the role and the marks
+  ticked, that the mail goes now and that the
   person opens its link and then uses a passkey to join; an admin who would invite an admin is
   told first that they cannot take it back once the person joins. Before it asks, the page says
   in plain words what is wrong with a name typed (the rules above), and what it already holds of

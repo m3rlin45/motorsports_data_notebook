@@ -116,17 +116,6 @@ SignInSql.AccountHasAddress
   text
     | select exists (select from account.user_account where id = @Id and email = @Email) as is_taken
 
-SignInSql.AccountMayOwn
-  file Data/SignInSql.cs
-  arguments AccountOfAge
-    @BornBy date
-    @Id uuid
-    @team uuid
-  row Taken
-    is_taken boolean
-  text
-    | select exists (select from account.user_account where id = @Id and birth_date <= @BornBy) as is_taken
-
 SignInSql.AccountOfAddress
   file Data/SignInSql.cs
   arguments Address
@@ -157,6 +146,17 @@ SignInSql.AccountOfCredential
   text
     | select user_id from account.credential where credential_id = @CredentialId
 
+SignInSql.AccountWasBornBy
+  file Data/SignInSql.cs
+  arguments AccountBornBy
+    @BornBy date
+    @Id uuid
+    @team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from account.user_account where id = @Id and birth_date <= @BornBy) as is_taken
+
 SignInSql.ActingMember
   file Data/SignInSql.cs
   arguments MemberAt
@@ -166,8 +166,9 @@ SignInSql.ActingMember
     id uuid
     person_id uuid
     role text
+    scoped boolean
   text
-    | select m.id, m.person_id, m.role
+    | select m.id, m.person_id, m.role, m.scoped
     | from team.membership m
     | join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
     | join operator.team o on o.id = @team and o.status = 'active'
@@ -399,12 +400,14 @@ SignInSql.CloseInvitation
     email text
     role text
     person_id uuid
+    scoped boolean
+    guardian_consent_at timestamp with time zone
+    invited_by uuid
   text
     | update team.invitation set accepted_at = now(), email = null
     | where team_id = @team and id = @Invitation and accepted_at is null and expires_at > now()
     |     and revoked_at is null and email is not null and person_id is not null
-    |     and not scoped and guardian_consent_at is null
-    | returning old.email, role, person_id
+    | returning old.email, role, person_id, scoped, guardian_consent_at, invited_by
 
 SignInSql.DeleteAccount
   file Data/SignInSql.cs
@@ -558,8 +561,9 @@ SignInSql.HoldActingMember
     id uuid
     person_id uuid
     role text
+    scoped boolean
   text
-    | select m.id, m.person_id, m.role
+    | select m.id, m.person_id, m.role, m.scoped
     | from team.membership m
     | join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
     | join operator.team o on o.id = @team and o.status = 'active'
@@ -632,14 +636,16 @@ SignInSql.InvitationToAccept
     person_id uuid
     person_name text
     team_name text
+    scoped boolean
+    has_consent boolean
   text
-    | select i.id, i.email, i.role, i.person_id, p.name as person_name, o.name as team_name
+    | select i.id, i.email, i.role, i.person_id, p.name as person_name, o.name as team_name,
+    |     i.scoped, i.guardian_consent_at is not null as has_consent
     | from team.invitation i
     | join team.person p on p.team_id = @team and p.id = i.person_id and p.removed_at is null
     | join operator.team o on o.id = @team and o.status = 'active'
     | where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
     |     and i.revoked_at is null and i.email is not null
-    |     and not i.scoped and i.guardian_consent_at is null
 
 SignInSql.InvitationToRevoke
   file Data/SignInSql.cs
@@ -669,16 +675,18 @@ SignInSql.InviteMember
   arguments MemberInvitation
     @Email text
     @ExpiresAt timestamptz
+    @GuardianConsent boolean
     @Id uuid
     @InvitedBy uuid
     @Person uuid
     @Role text
+    @Scoped boolean
     @Team uuid
     @TokenHash bytea
   row None
   text
-    | insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
-    | select @team, @Id, @Email, @Role, @Person, @InvitedBy, @TokenHash, @ExpiresAt
+    | insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at, scoped, guardian_consent_at)
+    | select @team, @Id, @Email, @Role, @Person, @InvitedBy, @TokenHash, @ExpiresAt, @Scoped, case when @GuardianConsent then now() end
     | where @Role <> 'owner'
 
 SignInSql.InviteOwner
@@ -713,13 +721,17 @@ SignInSql.LiveMembership
 SignInSql.MakeAccount
   file Data/SignInSql.cs
   arguments NewAccount
+    @BirthDate date
+    @Country text
     @Email text
     @Id uuid
     @team uuid
   row AccountRow
     id uuid
   text
-    | insert into account.user_account (id, email, email_verified_at) values (@Id, @Email, now()) on conflict (email) do nothing returning id
+    | insert into account.user_account (id, email, email_verified_at, birth_date, country)
+    | values (@Id, @Email, now(), @BirthDate, @Country)
+    | on conflict (email) do nothing returning id
 
 SignInSql.MakeAddressChange
   file Data/SignInSql.cs
@@ -773,14 +785,18 @@ SignInSql.MakeEndedAddressChange
 SignInSql.MakeMembership
   file Data/SignInSql.cs
   arguments NewMembership
+    @GuardianConsentAt timestamptz
+    @GuardianConsentBy uuid
     @Id uuid
     @Person uuid
     @Role text
+    @Scoped boolean
     @Team uuid
     @User uuid
   row None
   text
-    | insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @Id, @Person, @User, @Role)
+    | insert into team.membership (team_id, id, person_id, user_id, role, scoped, guardian_consent_at, guardian_consent_by)
+    | values (@team, @Id, @Person, @User, @Role, @Scoped, @GuardianConsentAt, @GuardianConsentBy)
 
 SignInSql.MakePass
   file Data/SignInSql.cs
@@ -1002,12 +1018,13 @@ SignInSql.PendingInvitations
     email text
     role text
     scoped boolean
+    guardian_consent boolean
     person_name text
     invited_by uuid
     invited_by_name text
     expires_at timestamp with time zone
   text
-    | select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
+    | select i.id, i.email, i.role, i.scoped, i.guardian_consent_at is not null as guardian_consent, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
     | from team.invitation i
     | left join team.person p on p.team_id = @team and p.id = i.person_id
     | left join team.person b on b.team_id = @team and b.id = i.invited_by
@@ -1025,12 +1042,13 @@ SignInSql.PendingInvitationsBy
     email text
     role text
     scoped boolean
+    guardian_consent boolean
     person_name text
     invited_by uuid
     invited_by_name text
     expires_at timestamp with time zone
   text
-    | select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
+    | select i.id, i.email, i.role, i.scoped, i.guardian_consent_at is not null as guardian_consent, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
     | from team.invitation i
     | left join team.person p on p.team_id = @team and p.id = i.person_id
     | left join team.person b on b.team_id = @team and b.id = i.invited_by

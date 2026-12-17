@@ -117,6 +117,8 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         return await new SignInDatabase(database).AcceptInvitationAsync(
             key,
             ceremony,
+            null,
+            World.Today,
             (_, _) => throw new InvalidOperationException("The ceremony is an assertion."),
             (_, _) => Task.FromResult<AssertedPasskey?>(new AssertedPasskey(account, credential, (uint)count + above)),
             new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
@@ -589,6 +591,8 @@ public sealed class AcceptExistingLockTests(TestCluster cluster)
         return await new SignInDatabase(database).AcceptInvitationAsync(
             key,
             ceremony,
+            World.Adult,
+            World.Today,
             (state, _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), credential)),
             World.NoAssertion,
             new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),

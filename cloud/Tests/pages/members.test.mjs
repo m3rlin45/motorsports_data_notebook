@@ -216,6 +216,7 @@ const whole = {
       address: "pat@example.com",
       role: "engineer",
       scoped: false,
+      guardianConsent: false,
       person: markup,
       invitedBy: "Ada Owner",
       expiresAt: "2026-12-19T12:00:00+00:00",
@@ -226,6 +227,7 @@ const whole = {
       address: "kim@example.com",
       role: "viewer",
       scoped: true,
+      guardianConsent: true,
       person: null,
       invitedBy: null,
       expiresAt: "2026-12-20T12:00:00+00:00",
@@ -292,7 +294,8 @@ test("an owner's one team is read with its pass, and every member and invitation
   assert.match(textOf(invitations[0]), /^pat@example\.com as an engineer/);
   assert.match(textOf(invitations[0]), /For <img src=x onerror=alert\(1\)>/);
   assert.match(textOf(invitations[0]), /Invited by Ada Owner/);
-  assert.match(textOf(invitations[1]), /^kim@example\.com as a viewer, scoped/);
+  assert.doesNotMatch(textOf(invitations[0]), /scoped|under 16/);
+  assert.match(textOf(invitations[1]), /^kim@example\.com as a viewer, scoped, under 16 with a parent or guardian agreeing/);
   assert.doesNotMatch(textOf(invitations[1]), /For |Invited by /);
   const expires = invitations[1].children.at(-1).children.find((each) => each.tag === "time");
   assert.equal(expires.dateTime, "2026-12-20T12:00:00+00:00");
@@ -515,7 +518,7 @@ test("a step the service could not answer says so, and the team is read again", 
   assert.equal(page.shown("done"), false);
 });
 
-// --- Revoking an invitation (S9) ---
+// --- Revoking an invitation ---
 
 // The actions part of an invitation's entry, if it has one.
 const actionsOf = (entry) => entry.children.find((each) => each.className === "actions");
@@ -552,7 +555,7 @@ test("Revoke asks in the entry, naming the address, the role and the person, and
   assert.equal(page.text("done"), "The invitation to pat@example.com is revoked.");
 });
 
-// --- Removing a member (S6) ---
+// --- Removing a member ---
 
 const removeOf = (entry) => actionsOf(entry)?.children[0];
 
@@ -611,7 +614,7 @@ test("a member with no address is named alone, put in as text", async () => {
   assert.equal(yes.textContent, "Remove " + markup);
 });
 
-// --- Changing a member's role (S7) ---
+// --- Changing a member's role ---
 
 const roleMember = (membership, name, role, more = {}) => ({
   membership,
@@ -776,7 +779,7 @@ test("the question says what else a change takes away: the limit of a scoped mem
   assert.equal(await asked("Val Viewer", "an engineer"), "");
 });
 
-// --- Inviting someone by mail (S8) ---
+// --- Inviting someone by mail ---
 
 // A node of the tree under `root` that `holds`, depth first; undefined where none does.
 const findIn = (root, holds) => {
@@ -811,7 +814,7 @@ const openedToInvite = (role, answers = {}) =>
   });
 
 // The invite block's form opened, its fields filled, and Go on pressed.
-const inviteGoOn = async (page, { address = "", role = null, person = null, name = "" }) => {
+const inviteGoOn = async (page, { address = "", role = null, person = null, name = "", scoped = false, consent = false }) => {
   const entry = page.found.get("invite-entry");
   if (findIn(entry, (each) => each.id === "invite-address") === undefined) {
     await pressIn(entry.children[0], "Invite someone");
@@ -825,6 +828,8 @@ const inviteGoOn = async (page, { address = "", role = null, person = null, name
     byId(page, "invite-person").fire("change");
   }
   byId(page, "invite-name").value = name;
+  byId(page, "invite-scoped").checked = scoped;
+  byId(page, "invite-consent").checked = consent;
   await pressIn(entry.children[1], "Go on");
   return entry;
 };
@@ -875,7 +880,7 @@ test("Go on asks in the block, naming the person, the address, the team and the 
   await settle();
 
   assert.deepEqual(page.paths().slice(-2), ["/api/members/invite", "/api/members/read"]);
-  assert.deepEqual(page.sent.at(-2).body, { address: "dee@example.com", role: "driver", person: null, name: markup, pass: teamPass });
+  assert.deepEqual(page.sent.at(-2).body, { address: "dee@example.com", role: "driver", person: null, name: markup, scoped: false, guardianConsent: false, pass: teamPass });
   assert.equal(page.text("done"), "An invitation is on its way to dee@example.com.");
   assert.deepEqual(page.found.get("invite-entry").children.map((each) => textOf(each)), ["Invite someone"]);
   // What it said goes when the form is opened again.
@@ -891,12 +896,76 @@ test("one of the team's people picked hides the name, and is sent by id with no 
   assert.match(question(entry).children[0].textContent, /^Invite Fay Former \(fay@example.com\) to Alpha Racing as a viewer\? /);
   question(entry).children[1].fire("click");
   await settle();
-  assert.deepEqual(page.sent.at(-2).body, { address: "fay@example.com", role: "viewer", person: "p-f", name: null, pass: teamPass });
+  assert.deepEqual(page.sent.at(-2).body, { address: "fay@example.com", role: "viewer", person: "p-f", name: null, scoped: false, guardianConsent: false, pass: teamPass });
 
   await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
   await pressIn(page.found.get("invite-entry").children[1], "Leave it");
   assert.deepEqual(page.found.get("invite-entry").children.map((each) => textOf(each)), ["Invite someone"]);
   assert.equal(page.paths().filter((path) => path === "/api/members/invite").length, 1);
+});
+
+test("the two marks: scoped, offered for every role but an admin's, and a guardian's consent; each ticked is named in the question and sent", async () => {
+  const page = await openedToInvite("owner", { "/api/members/invite": answer(200, { invited: true }) });
+  await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
+  const label = (id) => findIn(page.found.get("invite-entry"), (each) => each.tag === "label" && each.children.includes(byId(page, id)));
+  assert.deepEqual(
+    ["invite-scoped", "invite-consent"].map((id) => [byId(page, id).type, label(id).className, textOf(label(id)), label(id).hidden]),
+    [
+      ["checkbox", "check", " Scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet", false],
+      ["checkbox", "check", " They are under 16 and a parent or guardian agrees that they join", false],
+    ]
+  );
+  const role = byId(page, "invite-role");
+  role.value = "admin";
+  role.fire("change");
+  assert.deepEqual([label("invite-scoped").hidden, label("invite-consent").hidden], [true, false]);
+  role.value = "viewer";
+  role.fire("change");
+  assert.equal(label("invite-scoped").hidden, false);
+
+  const entry = await inviteGoOn(page, { address: "kit@example.com", role: "driver", name: "Kit Junior", scoped: true, consent: true });
+  assert.equal(
+    question(entry).children[0].textContent,
+    "Invite Kit Junior (kit@example.com) to Alpha Racing as a driver? An email with a link goes to that address now. " +
+      "The link works once, within 7 days: they open it, then use a passkey to join the team. " +
+      "They will be scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet. " +
+      "You say that they are under 16 and that a parent or guardian agrees that they join."
+  );
+  question(entry).children[1].fire("click");
+  await settle();
+  assert.deepEqual(page.sent.at(-2).body, { address: "kit@example.com", role: "driver", person: null, name: "Kit Junior", scoped: true, guardianConsent: true, pass: teamPass });
+});
+
+test("a scoped engineer's every invitation is scoped: the mark is ticked and fixed, with why, and sent so; an engineer who is not is offered it as anyone", async () => {
+  const opened = (scoped) =>
+    openedAsRole("engineer", {
+      "/api/members/read": answer(200, { role: "engineer", scoped, invitations: [] }),
+      "/api/members/invite": answer(200, { invited: true }),
+    });
+  const page = await opened(true);
+  await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
+  const box = byId(page, "invite-scoped");
+  const why = findIn(page.found.get("invite-entry"), (each) => each.className === "why");
+  assert.deepEqual([box.checked, box.disabled, why?.textContent], [true, true, "You are scoped yourself, so everyone you invite is scoped too."]);
+  const entry = await inviteGoOn(page, { address: "kit@example.com", role: "driver", name: "Kit Junior" });
+  assert.match(question(entry).children[0].textContent, / They will be scoped: /);
+  question(entry).children[1].fire("click");
+  await settle();
+  assert.deepEqual(page.sent.at(-2).body, { address: "kit@example.com", role: "driver", person: null, name: "Kit Junior", scoped: true, guardianConsent: false, pass: teamPass });
+
+  const free = await opened(false);
+  await pressIn(free.found.get("invite-entry").children[0], "Invite someone");
+  assert.deepEqual([byId(free, "invite-scoped").checked, byId(free, "invite-scoped").disabled], [undefined, false]);
+  assert.equal(findIn(free.found.get("invite-entry"), (each) => each.className === "why"), undefined);
+});
+
+test("an admin is never sent scoped, though the mark was ticked before the role was changed", async () => {
+  const page = await openedToInvite("owner", { "/api/members/invite": answer(200, { invited: true }) });
+  const entry = await inviteGoOn(page, { address: "abe@example.com", role: "admin", name: "Abe", scoped: true });
+  assert.doesNotMatch(question(entry).children[0].textContent, /scoped/);
+  question(entry).children[1].fire("click");
+  await settle();
+  assert.deepEqual(page.sent.at(-2).body, { address: "abe@example.com", role: "admin", person: null, name: "Abe", scoped: false, guardianConsent: false, pass: teamPass });
 });
 
 test("Go on with no address or no name asks for them and sends nothing", async () => {
@@ -1030,7 +1099,7 @@ test("a name typed for someone new is held to the service's rules before anythin
   assert.equal(await told("a".repeat(81)), "Their name can be at most 80 characters long.");
 });
 
-// --- Handing the team over (S11) ---
+// --- Handing the team over ---
 
 const newTeamPass = "N".repeat(42) + "w";
 

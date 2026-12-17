@@ -61,7 +61,7 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         var link = new InvitationLink(made.Team, token);
         var opened = await site.OpenAsync(link);
         Assert.False(opened.Json.GetProperty("hasAccount").GetBoolean());
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
         return (SoftAuthenticator.UserHandleOf(opened.Options), made.Team);
     }
 
@@ -125,7 +125,7 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         var opened = await site.OpenAsync(world.Link);
         Assert.Equal(HttpStatusCode.OK, opened.Status);
         Assert.Equal(
-            ["ceremony", "options", "teamName", "role", "address", "personName", "hasAccount"],
+            ["ceremony", "options", "teamName", "role", "address", "personName", "guardianConsent", "hasAccount"],
             opened.Json.EnumerateObject().Select(property => property.Name)
         );
         Assert.Equal(
@@ -298,19 +298,28 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
                 return world.Key.Assert(options, SignInSite.Origin);
             }
         },
+        // The ages, by the account's stored birth date (#433, rulings 16, 94 and 95): it is not asked.
         {
-            "the invitation made scoped",
+            "the account with no birth date stored",
             async (test, _, world, options) =>
             {
-                await test.Hand("update team.invitation set scoped = true where id = @id", ("id", world.Invitation));
+                await test.Hand("update account.user_account set birth_date = null where id = @user", ("user", world.Account));
                 return world.Key.Assert(options, SignInSite.Origin);
             }
         },
         {
-            "the invitation given a guardian's consent",
+            "the account 13 tomorrow",
             async (test, _, world, options) =>
             {
-                await test.Hand("update team.invitation set guardian_consent_at = now() where id = @id", ("id", world.Invitation));
+                await test.Hand("update account.user_account set birth_date = @born where id = @user", ("born", World.Today.AddYears(-13).AddDays(1)), ("user", world.Account));
+                return world.Key.Assert(options, SignInSite.Origin);
+            }
+        },
+        {
+            "the account 16 tomorrow, by an invitation that carries no guardian's consent",
+            async (test, _, world, options) =>
+            {
+                await test.Hand("update account.user_account set birth_date = @born where id = @user", ("born", World.Today.AddYears(-16).AddDays(1)), ("user", world.Account));
                 return world.Key.Assert(options, SignInSite.Origin);
             }
         },
@@ -373,23 +382,67 @@ public sealed class AcceptExistingApiTests(TestCluster cluster)
         );
 
     /// <summary>
-    /// A scoped invitation, or one that carries a guardian's consent, to an address that has an
-    /// account is not opened, as for a new account: neither is honoured yet (#434 slice 6).
+    /// A scoped invitation, or one that carries a guardian's consent, accepted by an account that
+    /// exists (#433, rulings 95 and 96): the membership is scoped, or carries the consent, as the
+    /// invitation did, with whoever invited as who confirmed it; the page is told of the consent.
+    /// The account's stored birth date passes on the day it is 13 or 16, as the invitation asks.
     /// </summary>
     [Theory]
-    [InlineData("scoped = true")]
-    [InlineData("guardian_consent_at = now()")]
-    public async Task AScopedOrConsentBearingInvitationIsNotOpened(string set)
+    [InlineData("scoped = true", 16, "scoped; no consent; consent shown false")]
+    [InlineData("guardian_consent_at = now()", 13, "not scoped; consent by the inviter; consent shown true")]
+    [InlineData("scoped = true, guardian_consent_at = now()", 13, "scoped; consent by the inviter; consent shown true")]
+    public async Task AScopedOrConsentBearingInvitationArrivesOnTheMembership(string set, int age, string arrived)
     {
         await World.DeployAsync(cluster, Cancel);
         await using var site = new SignInSite(cluster);
         var world = await WorldAsync(site);
         await Hand($"update team.invitation set {set} where id = @id", ("id", world.Invitation));
+        await Hand("update account.user_account set birth_date = @born where id = @user", ("born", World.Today.AddYears(-age)), ("user", world.Account));
 
         var opened = await site.OpenAsync(world.Link);
+        var accepted = await site.AcceptAsync(world.Link, opened.Ceremony, world.Key.Assert(opened.Options, SignInSite.Origin));
 
-        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (opened.Status, opened.Body));
-        Assert.Equal(0L, await Look<long>("select count(*) from account.webauthn_ceremony where invitation_id = @id", ("id", world.Invitation)));
+        Assert.Equal(HttpStatusCode.OK, accepted.Status);
+        Assert.Equal(
+            arrived,
+            await Look<string>(
+                """
+                select format('%s; %s; consent shown %s',
+                    case when m.scoped then 'scoped' else 'not scoped' end,
+                    case when m.guardian_consent_at is null and m.guardian_consent_by is null then 'no consent'
+                        when m.guardian_consent_at = i.guardian_consent_at and m.guardian_consent_by = i.invited_by then 'consent by the inviter'
+                        else 'another consent' end,
+                    @shown)
+                from team.membership m join team.invitation i on i.team_id = m.team_id and i.person_id = m.person_id
+                where m.team_id = @team and m.user_id = @user and i.id = @invitation
+                """,
+                ("team", world.Bravo.Team),
+                ("user", world.Account),
+                ("invitation", world.Invitation),
+                ("shown", opened.Json.GetProperty("guardianConsent").GetBoolean().ToString().ToLowerInvariant())
+            )
+        );
+    }
+
+    /// <summary>
+    /// An account that exists is not asked (#433, ruling 94): a birth date or a country sent with
+    /// its passkey's answer is refused, and nothing but the ceremony's use is written.
+    /// </summary>
+    [Fact]
+    public async Task ADeclarationSentWithAnAccountsPasskeyIsRefused()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var world = await WorldAsync(site);
+        var opened = await site.OpenAsync(world.Link);
+        var traces = await TracesAsync();
+
+        var answer = await site.AcceptAsync(world.Link, opened.Ceremony, world.Key.Assert(opened.Options, SignInSite.Origin), World.Adult);
+
+        Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
+        Assert.Equal("memberships 0, joined 0, invitation pending", await StandingAsync(world));
+        Assert.Equal(traces, await TracesAsync());
+        Assert.NotNull(await Look<DateTime?>("select used_at from account.webauthn_ceremony where id = @id", ("id", opened.Ceremony)));
     }
 
     /// <summary>A good answer, given again: the ceremony is used, and the second joins nothing.</summary>

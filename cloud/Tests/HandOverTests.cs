@@ -453,7 +453,7 @@ public sealed class HandOverTests(TestCluster cluster)
                 {
                     await transaction.ActAsAsync(Actor.Person(crew.Alpha.Person));
                     Assert.Equal(1, await transaction.RunAsync(SignInSql.DemoteOwner, owner));
-                    var rows = await transaction.RunAsync(SignInSql.PromoteToOwner, new HeirOfAge(change.Team, change.Id, change.User, SignInDatabase.OwnerBornBy(Today)));
+                    var rows = await transaction.RunAsync(SignInSql.PromoteToOwner, new HeirOfAge(change.Team, change.Id, change.User, Ages.BornBy(Today, Ages.Owner)));
                     transaction.Abandon();
                     return rows;
                 },

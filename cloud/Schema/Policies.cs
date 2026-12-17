@@ -40,8 +40,8 @@ public sealed record TableGrant(string Schema, string Table, string Role, string
 /// <para>
 /// It gives and puts back. It takes away two kinds of thing: a function of ours that is not on
 /// its list, since a release that changes a function's arguments leaves the old one behind; and a
-/// right on a whole table that an earlier release gave and this one has withdrawn, by name
-/// (<see cref="Withdrawn"/>). A grant, a policy or a trigger that is on no list is the catalog
+/// right on a whole table or a column that an earlier release gave and this one has withdrawn, by
+/// name (<see cref="Withdrawn"/>). A grant, a policy or a trigger that is on no list is the catalog
 /// test's to find (<see cref="Catalog"/>), and fails the deploy: it is never taken away silently.
 /// </para>
 /// </remarks>
@@ -167,12 +167,11 @@ public static class Policies
         // The sign-in service: the accounts, and what a way in rests on.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "insert"),
-        // An account's address and the time it was verified (enrolling, a change of address), and
-        // its birth date and country (#434 B7, slice 6); no other column (Withdrawn).
+        // An account's address and the time it was verified (enrolling, a change of address); no
+        // other column (Withdrawn). Its birth date and country (#434 B7) are written once, when the
+        // account is made, and no step changes either.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "email"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "email_verified_at"),
-        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "birth_date"),
-        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "country"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "insert"),
@@ -255,18 +254,24 @@ public static class Policies
     ];
 
     /// <summary>
-    /// The rights on a whole table that an earlier release gave and this one does not, each taken
-    /// back where it is found: on a database that release deployed, or given again by a hand. A
-    /// new database never has one, so it is told nothing. Taking a right on a whole table back
-    /// takes the role's rights on its columns with it, so these are taken back before the rights
-    /// of the list are given (<see cref="TableGrants"/>), which gives the columns again. A right
-    /// here is never one the list gives on the whole table.
+    /// The rights on a whole table or a column that an earlier release gave and this one does not,
+    /// each taken back where it is found: on a database that release deployed, or given again by a
+    /// hand. A new database never has one, so it is told nothing. Taking a right on a whole table
+    /// back takes the role's rights on its columns with it, so these are taken back before the
+    /// rights of the list are given (<see cref="TableGrants"/>), which gives the columns again. A
+    /// right here is never one the list gives: not on the whole table, nor, of a column's, on that
+    /// column. A column's is named by its name alone.
     /// </summary>
     public static readonly TableGrant[] Withdrawn =
     [
         // A security review found that the sign-in service could change every column of an
-        // account, where it writes four (#434, slice 6).
+        // account, where it writes two: the address and when it was verified (#434, slice 6).
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update"),
+        // The release before let the sign-in service change an account's birth date and country
+        // (#434 B7, slice 6), which are written once, when the account is made, and changed by no
+        // step.
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "birth_date"),
+        new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "country"),
     ];
 
     /// <summary>The rules, in the order they are put right.</summary>
@@ -665,9 +670,38 @@ public static class Policies
 
     /// <summary>
     /// A right withdrawn (<see cref="Withdrawn"/>): taken back from the role where it holds it on
-    /// the whole table. Only the tables' owner gives a right on them, so it is the owner's to take.
+    /// the whole table, or on the column named. Only the tables' owner gives a right on them, so it
+    /// is the owner's to take.
     /// </summary>
     private static Rule WithdrawnOf(TableGrant grant) =>
+        grant.Columns is null ? WithdrawnOfTable(grant) : WithdrawnOfColumn(grant);
+
+    private static Rule WithdrawnOfColumn(TableGrant grant) =>
+        new(
+            $"{grant.Role} may not {grant.Privilege} the column {grant.Columns} on {grant.Schema}.{grant.Table}",
+            """
+            select format('revoke %s (%I) on %I.%I from %I', @privilege, a.attname, n.nspname, c.relname, r.rolname)
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            join pg_attribute a on a.attrelid = c.oid and a.attname = @column and a.attnum > 0 and not a.attisdropped
+            join pg_roles r on r.rolname = @role
+            where n.nspname = @schema and c.relname = @table and c.relkind in ('r', 'p')
+                and exists (
+                    select from aclexplode(a.attacl) x
+                    where x.grantee = r.oid and x.privilege_type = upper(@privilege)
+                )
+            """,
+            ("schema", grant.Schema),
+            ("table", grant.Table),
+            ("role", grant.Role),
+            ("privilege", grant.Privilege),
+            ("column", grant.Columns!)
+        )
+        {
+            As = Roles.Migrator,
+        };
+
+    private static Rule WithdrawnOfTable(TableGrant grant) =>
         new(
             $"{grant.Role} may not {grant.Privilege} the whole of {grant.Schema}.{grant.Table}",
             """

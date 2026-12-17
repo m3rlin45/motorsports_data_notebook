@@ -528,7 +528,7 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData("grant delete on team.invitation to signin_role", "a right on a table that is not on the list: DELETE on team.invitation to signin_role")]
     // Slice 6's columns (0006): an invitation's revocation is the sign-in service's to write, and
     // no other new column of it; an account's birth date and country are read by it alone; and it
-    // changes four columns of an account, not every one.
+    // changes two columns of an account (the address and when it was verified), not every one.
     [InlineData(
         "grant update (scoped) on team.invitation to signin_role",
         "a right on a table that is not on the list: UPDATE (scoped) on team.invitation to signin_role"

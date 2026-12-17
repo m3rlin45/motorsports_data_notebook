@@ -157,7 +157,7 @@ internal sealed record TwoTeams(
         await using var transaction = await connection.BeginTransactionAsync(cancel);
         await connection.RunAsync($"truncate {string.Join(", ", tables.All.Select(table => table.Name))}", cancel);
         await connection.RunAsync(
-            "insert into account.user_account (id, email) values (@first, 'first@members.example'), (@second, 'second@members.example')",
+            "insert into account.user_account (id, email, birth_date, country) values (@first, 'first@members.example', date '1990-01-01', 'JP'), (@second, 'second@members.example', null, null)",
             cancel,
             ("first", First),
             ("second", Second)
@@ -174,9 +174,9 @@ internal sealed record TwoTeams(
                     (@team, @firstPerson, 'First member of ' || @name),
                     (@team, @secondPerson, 'Second member of ' || @name),
                     (@team, @formerPerson, 'Former member of ' || @name);
-                insert into account.user_account (id, email, email_verified_at) values
-                    (@owner, 'owner@' || @name || '.example', @when),
-                    (@joiner, 'joiner@' || @name || '.example', @when);
+                insert into account.user_account (id, email, email_verified_at, birth_date, country) values
+                    (@owner, 'owner@' || @name || '.example', @when, date '1985-07-21', 'JP'),
+                    (@joiner, 'joiner@' || @name || '.example', @when, null, null);
                 insert into team.membership (team_id, id, person_id, user_id, role) values
                     (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
                     (@team, @firstMembership, @firstPerson, @first, 'driver'),
