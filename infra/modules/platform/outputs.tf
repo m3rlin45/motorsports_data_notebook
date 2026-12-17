@@ -41,6 +41,11 @@ output "settings" {
   ])
 }
 
+output "ledger_bucket" {
+  description = "The ledger's bucket (ledger.tf); empty where the switch is off."
+  value       = join("", google_storage_bucket.ledger[*].name)
+}
+
 output "commands" {
   description = "The operator's commands (#434 B9), each a Cloud Run job that a run gives its image once the services serve it; empty where the switch is off."
   value       = join(" ", keys(google_cloud_run_v2_job.command))

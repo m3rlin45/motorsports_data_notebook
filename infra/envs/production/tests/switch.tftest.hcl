@@ -95,6 +95,11 @@ run "off_means_absent" {
   }
 
   assert {
+    condition     = length(google_storage_bucket.ledger) == 0 && output.ledger_bucket == ""
+    error_message = "With the switch off, the ledger's bucket is still in the plan."
+  }
+
+  assert {
     condition = (
       length(google_project_service.mail_key) == 0
       && length(google_secret_manager_secret.mail_key) == 0
@@ -194,6 +199,11 @@ run "the_mail_keys_slot_alone" {
   assert {
     condition     = length(google_cloud_run_v2_job.command) == 0
     error_message = "With the slot asked for, an operator's command (prove-mail among them) is in the plan."
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.ledger) == 0
+    error_message = "With the slot asked for, the ledger's bucket is in the plan."
   }
 
   assert {
