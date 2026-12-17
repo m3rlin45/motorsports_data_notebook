@@ -1029,3 +1029,187 @@ test("a name typed for someone new is held to the service's rules before anythin
   }
   assert.equal(await told("a".repeat(81)), "Their name can be at most 80 characters long.");
 });
+
+// --- Handing the team over (S11) ---
+
+const newTeamPass = "N".repeat(42) + "w";
+
+// The members page signed in to Alpha Racing as the role, its crew read; the passkey's dialog
+// answers as `get` says on each call after the first (the sign-in's), and the team's pass made
+// after a hand-over's passkey is a new one.
+async function handOverPage(role, answers = {}, { get = async () => credential, now = () => 0 } = {}) {
+  let gets = 0;
+  let picks = 0;
+  const page = load("members", {
+    answers: {
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      "/api/sign-in/finish": answer(200, { pass, teams: [{ id: alpha, name: "Alpha Racing", role }] }),
+      "/api/sign-in/team": () => answer(200, { pass: picks++ === 0 ? teamPass : newTeamPass }),
+      "/api/members/read": answer(200, roleCrew(role)),
+      ...answers,
+    },
+    get: () => (gets++ === 0 ? Promise.resolve(credential) : get()),
+    now,
+  });
+  await settle();
+  page.found.get("sign-in").fire("click");
+  await settle();
+  return page;
+}
+
+const handOverOf = (entry) => entry.children.find((each) => each.className === "actions hand-over");
+
+test("the owner alone is offered a hand-over, on every member but the owner, a support membership and one whose account is gone", async () => {
+  const offered = async (role) => {
+    const page = await handOverPage(role);
+    return roleCrew(role)
+      .members.filter((each) => handOverOf(roleEntry(page, each.name)) !== undefined)
+      .map((each) => each.name);
+  };
+
+  assert.deepEqual(await offered("owner"), ["Abe Admin", "Eve Engineer", markup, "Val Viewer"]);
+  assert.deepEqual(await offered("admin"), []);
+});
+
+test("Hand over the team asks in the entry, naming the person and the address and what will happen; the second press asks for the passkey again, makes the team's pass afresh, hands the team over with it and shows the team as an admin", async () => {
+  let reads = 0;
+  const after = roleCrew("admin");
+  after.members[0] = { ...after.members[0], role: "admin" };
+  after.members[3] = { ...after.members[3], role: "owner" };
+  const page = await handOverPage("owner", {
+    "/api/members/read": () => answer(200, reads++ === 0 ? roleCrew("owner") : after),
+    "/api/members/hand-over": answer(200, { handedOver: true, cannotOwnYet: false }),
+  });
+  const entry = roleEntry(page, markup);
+  const begins = page.paths().filter((path) => path === "/api/sign-in/begin").length;
+
+  await pressIn(handOverOf(entry), "Hand over the team");
+  assert.equal(page.paths().filter((path) => path === "/api/sign-in/begin").length, begins + 1);
+  const [words, yes, no] = question(entry).children;
+  assert.equal(
+    words.textContent,
+    markup + " (dan@example.com) will be the owner of this team at once, and you will be an admin. " +
+      "Only they can give it back to you. Your passkey is asked for again."
+  );
+  assert.deepEqual([yes.textContent, yes.className, no.textContent, no.className], ["Hand over the team", "", "Leave it", "second"]);
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.paths().includes("/api/members/hand-over"), false);
+
+  yes.fire("click");
+  assert.equal(page.asked.length, 2);
+  await settle();
+
+  assert.deepEqual(page.paths().slice(-4), ["/api/sign-in/finish", "/api/sign-in/team", "/api/members/hand-over", "/api/members/read"]);
+  assert.deepEqual(page.sent.at(-3).body, { pass, team: alpha });
+  assert.deepEqual(page.sent.at(-2).body, { pass: newTeamPass, membership: "m-d" });
+  assert.deepEqual(page.sent.at(-1).body, { pass: newTeamPass });
+  assert.equal(page.text("role"), "an admin");
+  assert.equal(page.text("done"), markup + " owns the team now, and you are an admin.");
+  assert.equal(handOverOf(roleEntry(page, "Ada Owner")), undefined);
+});
+
+test("after a hand-over the team is read as an admin's, and the invite block offers what an admin invites, telling them an admin they invite cannot be taken back", async () => {
+  let reads = 0;
+  const after = roleCrew("admin");
+  after.members[0] = { ...after.members[0], role: "admin" };
+  after.members[3] = { ...after.members[3], role: "owner" };
+  const page = await handOverPage("owner", {
+    "/api/members/read": () => answer(200, reads++ === 0 ? { ...roleCrew("owner"), people } : { ...after, people }),
+    "/api/members/hand-over": answer(200, { handedOver: true, cannotOwnYet: false }),
+  });
+  const asOwner = await inviteGoOn(page, { address: "dee@example.com", role: "admin", name: "Dee New" });
+  assert.equal(question(asOwner).children[0].textContent.includes("You cannot take this back"), false);
+  question(asOwner).children[2].fire("click");
+  await settle();
+
+  await pressIn(handOverOf(roleEntry(page, markup)), "Hand over the team");
+  question(roleEntry(page, markup)).children[1].fire("click");
+  await settle();
+
+  assert.equal(page.text("role"), "an admin");
+  assert.equal(page.shown("invite-part"), true);
+  const entry = page.found.get("invite-entry");
+  assert.deepEqual(entry.children.map((each) => textOf(each)), ["Invite someone"]);
+  await pressIn(entry.children[0], "Invite someone");
+  assert.deepEqual(
+    byId(page, "invite-role").children.map((each) => each.value),
+    ["admin", "engineer", "driver", "viewer"]
+  );
+  assert.deepEqual(
+    byId(page, "invite-person").children.map((each) => each.textContent),
+    ["Someone new", "Fay Former", markup]
+  );
+  const asked = await inviteGoOn(page, { address: "dee@example.com", role: "admin", name: "Dee New" });
+  assert.equal(
+    question(asked).children[0].textContent,
+    "Invite Dee New (dee@example.com) to Alpha Racing as an admin? An email with a link goes to that address now. " +
+      "The link works once, within 7 days: they open it, then use a passkey to join the team. " +
+      "You cannot take this back once they join: only the owner can change an admin's role."
+  );
+});
+
+test("the question says a scoped member loses the limit on what they see", async () => {
+  const page = await handOverPage("owner");
+  const entry = roleEntry(page, "Eve Engineer");
+  await pressIn(handOverOf(entry), "Hand over the team");
+  assert.equal(
+    question(entry).children[0].textContent,
+    "Eve Engineer (eve.engineer@example.com) will be the owner of this team at once, and you will be an admin. " +
+      "Only they can give it back to you. They will see all of the team's data: the limit on what they see is taken away. " +
+      "Your passkey is asked for again."
+  );
+});
+
+test("a member who cannot own a team yet is said so, and not why; the reader is still the owner", async () => {
+  const page = await handOverPage("owner", { "/api/members/hand-over": answer(200, { handedOver: false, cannotOwnYet: true }) });
+  const entry = roleEntry(page, "Val Viewer");
+  await pressIn(handOverOf(entry), "Hand over the team");
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.equal(page.text("problem"), "Val Viewer cannot own a team yet. Nothing changed: you are still the owner.");
+  assert.equal(page.shown("problem"), true);
+  assert.equal(page.shown("done"), false);
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.text("role"), "the owner");
+});
+
+test("a hand-over refused is told as every refused step is, with the way to sign in again", async () => {
+  const page = await handOverPage("owner", { "/api/members/hand-over": answer(400) });
+  const entry = roleEntry(page, "Abe Admin");
+  await pressIn(handOverOf(entry), "Hand over the team");
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.equal(page.shown("team"), false);
+  assert.equal(page.text("problem"), "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+});
+
+test("a passkey cancelled sends nothing and leaves the team shown, saying nothing changed", async () => {
+  const page = await handOverPage("owner", {}, { get: () => Promise.reject(Object.assign(new Error("no"), { name: "NotAllowedError" })) });
+  const entry = roleEntry(page, "Abe Admin");
+  await pressIn(handOverOf(entry), "Hand over the team");
+  const finishes = page.paths().filter((path) => path === "/api/sign-in/finish").length;
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, finishes);
+  assert.equal(page.paths().includes("/api/members/hand-over"), false);
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.text("problem"), "The team was not handed over: the passkey was cancelled, or took too long. Nothing changed.");
+});
+
+test("a ceremony four minutes old is not used: the dialog is not opened and the person presses again", async () => {
+  let clock = 0;
+  const page = await handOverPage("owner", {}, { now: () => clock });
+  const entry = roleEntry(page, "Abe Admin");
+  await pressIn(handOverOf(entry), "Hand over the team");
+  clock = 4 * 60 * 1000;
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.paths().includes("/api/members/hand-over"), false);
+  assert.equal(page.text("problem"), "Press the button again to sign in.");
+});

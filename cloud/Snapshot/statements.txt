@@ -116,6 +116,17 @@ SignInSql.AccountHasAddress
   text
     | select exists (select from account.user_account where id = @Id and email = @Email) as is_taken
 
+SignInSql.AccountMayOwn
+  file Data/SignInSql.cs
+  arguments AccountOfAge
+    @BornBy date
+    @Id uuid
+    @team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from account.user_account where id = @Id and birth_date <= @BornBy) as is_taken
+
 SignInSql.AccountOfAddress
   file Data/SignInSql.cs
   arguments Address
@@ -412,6 +423,17 @@ SignInSql.DeleteSignInUsesOfAccount
   row None
   text
     | delete from account.sign_in_use where sign_in_id in (select id from account.sign_in where user_id = @Id)
+
+SignInSql.DemoteOwner
+  file Data/SignInSql.cs
+  arguments OwnerChange
+    @Id uuid
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | update team.membership set role = 'admin'
+    | where team_id = @team and id = @Id and user_id = @User and role = 'owner'
 
 SignInSql.EndAddressChange
   file Data/SignInSql.cs
@@ -1031,6 +1053,25 @@ SignInSql.PendingInvitationsToAddress
     | where team_id = @team and email = @Email and accepted_at is null and revoked_at is null and expires_at > now()
     | order by id
 
+SignInSql.PromoteToOwner
+  file Data/SignInSql.cs
+  arguments HeirOfAge
+    @BornBy date
+    @Id uuid
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | update team.membership m
+    | set role = 'owner', scoped = false, guardian_consent_at = null, guardian_consent_by = null
+    | where m.team_id = @team and m.id = @Id and m.user_id = @User
+    |     and m.role <> 'owner' and m.support_reason is null and m.ends_at is null
+    |     and exists (select from team.person p where p.team_id = @team and p.id = m.person_id and p.removed_at is null)
+    |     and exists (
+    |         select from account.user_account a
+    |         where a.id = @User and a.birth_date <= @BornBy
+    |     )
+
 SignInSql.RecordAddressChange
   file Data/SignInSql.cs
   arguments SecurityEvent
@@ -1052,6 +1093,17 @@ SignInSql.RecordEnrolment
   row None
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'enrolled', @Detail)
+
+SignInSql.RecordHandOver
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team handed over', @Detail)
 
 SignInSql.RecordJoin
   file Data/SignInSql.cs

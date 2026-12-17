@@ -166,6 +166,7 @@ internal static class StatementCheck
         [typeof(long)] = "bigint",
         [typeof(DateTimeOffset)] = "timestamptz",
         [typeof(DateTime)] = "timestamptz",
+        [typeof(DateOnly)] = "date",
         [typeof(string[])] = "text[]",
         [typeof(Guid[])] = "uuid[]",
     };
