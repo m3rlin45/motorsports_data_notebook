@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -712,3 +713,96 @@ class TestRedoingTheComparisons:
         assert "| KK-F | table | 2 | 10.00 |" in text  # 10 mbar worse on both its sessions
         empty = pg.compare_holdouts(a, b.assign(fold=9), ("pooled", "split"))
         assert not empty.passed
+
+
+#: The modules the fit's keyed modules import that are not in its key, and
+#: why a change to one cannot change a fold's fit. A module the fit runs
+#: is keyed; the tracks a fold is laid on enter the key by their content.
+_FIT_KEY_EXEMPT = {
+    "tire_etl/paths.py": "where the dataset's files are; the files are keyed",
+    "tire_etl/extract.py": "a type of the extraction, named by the dataset's loader",
+    "_util.py": "a lap-time helper of the extraction's re-splitting of laps",
+    "tire_model/lapsim/cli.py": "the default directory of the committed tracks",
+    "tire_model/lapsim/gates.py": "the report types of frame.py's own gate",
+    "tire_model/lapsim/heat.py": "frame.py's own gate (C0) reads its heat series",
+    "tire_model/lapsim/holdout.py": "frame.py's own gate reads production's shares",
+    "tire_model/sim_entries.py": "simulated entries placed in a model for export: a fit has none",
+}
+
+#: Files named in the keyed modules that are not a fit's input.
+_FIT_FILES_EXEMPT = {
+    "lap_index.parquet": "a cache of numbers made from the keyed dataset files",
+    "tire_model.json": "the committed model, written by a full build or read by gates",
+    "warmup_table.parquet": "written by a full build",
+}
+
+
+def _package_imports(path: Path, package: Path) -> set[Path]:
+    """The modules of the package ``path`` imports, anywhere in it."""
+    import ast
+
+    def module(parts: list[str]) -> Path | None:
+        where = package.parent.joinpath(*parts)
+        if (where / "__init__.py").exists():
+            return where / "__init__.py"
+        return where.with_suffix(".py") if where.with_suffix(".py").exists() else None
+
+    here = list(path.relative_to(package.parent).with_suffix("").parts[:-1])
+    out: set[Path] = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.ImportFrom):
+            base = here[: len(here) - node.level + 1] if node.level else []
+            name = base + (node.module.split(".") if node.module else [])
+            if name[:1] != [package.name]:
+                continue
+            for alias in node.names:
+                got = module(name + [alias.name]) or module(name)
+                if got is not None:
+                    out.add(got)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == package.name:
+                    got = module(alias.name.split("."))
+                    if got is not None:
+                        out.add(got)
+    return out
+
+
+def test_every_module_a_fold_s_fit_imports_is_in_its_cache_key() -> None:
+    """A cached fold is keyed by the bytes of the modules its fit is made
+    by: a module those import and the key misses would leave an old fit
+    reused after an edit. Every import of a keyed module is keyed or
+    exempt for a reason, and every exemption is still imported."""
+    package = Path(pg.__file__).resolve().parents[2]
+    tire_model = package / "tire_model"
+    keyed = {(tire_model / n).resolve() for n in pg._FIT_SOURCES + pg._TYRES_SOURCES}
+    assert all(p.exists() for p in keyed)
+    imported: set[Path] = set()
+    for path in keyed:
+        imported |= {p.resolve() for p in _package_imports(path, package)}
+    missing = {p.relative_to(package).as_posix() for p in imported - keyed}
+    assert missing == set(_FIT_KEY_EXEMPT)
+
+
+def test_every_file_a_fold_s_fit_names_is_in_its_cache_key() -> None:
+    """The dataset's files the fit's modules name (a sidecar such as the
+    compound labels the notes give) are keyed, or not an input of a fit."""
+    import re
+
+    package = Path(pg.__file__).resolve().parents[2]
+    tire_model = package / "tire_model"
+    named: set[str] = set()
+    for name in pg._FIT_SOURCES + pg._TYRES_SOURCES:
+        text = (tire_model / name).read_text()
+        named |= set(re.findall(r"\"([A-Za-z0-9_.-]+\.(?:parquet|ya?ml|json|csv))\"", text))
+    assert named - set(_FIT_FILES_EXEMPT) <= set(pg._FIT_SIDECARS)
+    assert {"notes_matches.parquet", "hot_pressure_targets.yaml"} <= named
+
+
+def test_a_sidecar_the_fit_reads_is_in_its_signature(tmp_path: Path) -> None:
+    before = pg._fit_signature(tmp_path)
+    for name in pg._FIT_SIDECARS:
+        (tmp_path / name).write_text(name)
+        after = pg._fit_signature(tmp_path)
+        assert after != before, name
+        before = after

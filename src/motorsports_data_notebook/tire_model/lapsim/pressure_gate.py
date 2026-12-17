@@ -95,11 +95,16 @@ SIM_ARMS: dict[str, dict] = {
 }
 #: The source files a fold's fit is made by (beside ``tire_model/``: the
 #: loaders the fit reads the timeseries through): a cached fold is of
-#: their bytes.
+#: their bytes. Every module these import is here, in :data:`_TYRES_SOURCES`
+#: or named with why it is not (the tests hold the list to the imports).
 _FIT_SOURCES = (
     "../tire_etl/kinematics.py",
     "../tire_etl/dataset.py",
     "../tire_etl/amedas.py",
+    "../tire_etl/aggregates.py",
+    "../tire_etl/layouts.py",
+    "../tire_etl/tracks.py",
+    "../tire_etl/weather.py",
     "warmup_table.py",
     "weather_record.py",
     "statespace.py",
@@ -112,6 +117,8 @@ _FIT_SOURCES = (
     "wetness.py",
     "solar.py",
     "heat_frame.py",
+    "validate.py",
+    "predict.py",
 )
 #: What a fold fitted in the tyres' frame is made by beside them (#376): the
 #: rebuilding of the series from GPS and the track, and the committed tracks.
@@ -121,12 +128,17 @@ _TYRES_SOURCES = (
     "lapsim/frame.py",
     "lapsim/bank.py",
     "lapsim/track.py",
+    "lapsim/_kernel.py",
 )
+#: The dataset's files a fold's fit reads beside its timeseries, laps,
+#: sessions and weather (keyed by :func:`_fit_signature` apart).
 _FIT_SIDECARS = (
     "sensor_blacklist.yaml",
     "tire_compounds.yaml",
     "session_overrides.yaml",
     "condition_overrides.yaml",
+    "notes_matches.parquet",
+    "hot_pressure_targets.yaml",
 )
 
 
