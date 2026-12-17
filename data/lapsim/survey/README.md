@@ -791,6 +791,32 @@ one source to a line.
   track, map to neither surface; the exit's last 6 m (lane s 720-725), inside
   the track's mouth, map to the track, as Fuji's lane does at its mouths.
 
+**The fly-along video** (`scripts/survey_flythrough.py`, for inspecting a
+table against the photo; not in the package) is made from the same tables
+for either circuit, offline from the tiles the survey commands cached:
+
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py fuji_gp
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py okayama_gp
+
+It writes `workspace/track_map/LAYOUT_flythrough.mp4` (`--out` to change;
+`--at track:S,pit:S,card,closing` writes those frames as PNG instead), at
+27 m of track a second: the lap from s = 0, a one-second PIT LANE card, the
+pit lane, then the sources' full attribution. Each frame shows a 3D chase
+view of the tables over the ground model (1:1 vertical, the credit at its
+foot), the station's readout and the flags the table sets there, the
+elevation profile and a minimap, and a heading-up window of the orthophoto
+(60 m across by 104 m along, travel up, the road's left on the left) with the
+table's lines on it, beside the same window of Fuji's LiDAR intensity or of
+a shaded relief of GSI's heights at Okayama. The legend, the readout and the
+flags show only what the table has (Okayama's: no kerb kinds or heights, the
+paint's width assumed, so every limit dashed). The painted lines across
+(the lap's and the pit lane's) are drawn edge to edge square to the line's
+reference line at their station, since the tables give no angle: where
+Okayama's lane runs across the paint at a slant, near track s 10 and 15, the
+drawn lines are tilted against the painted ones. The credits and the
+attribution are drawn with Noto Sans CJK (`fonts-noto-cjk`); without it the
+video stops where they have Japanese, as both circuits' attributions do.
+
 ## Working on the surveys
 
 - **Rebuilt, never edited by hand.** `just tire-lapsim survey-fuji` writes
