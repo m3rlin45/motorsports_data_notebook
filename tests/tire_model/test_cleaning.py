@@ -581,12 +581,12 @@ def test_both_consumers_mask_the_same_samples(tmp_path) -> None:
 
     sid = "2026-02-07_103020_Inferno-86_sodegaura_a4512"
     _write_wet_outlap_session(tmp_path, sid)
-    statespace._session_timeseries_in.cache_clear()
+    statespace._SERIES.clear()
     try:
         with heat_frame.using(heat_frame.SENSOR):
             series = statespace._session_timeseries(str(tmp_path), sid)
     finally:
-        statespace._session_timeseries_in.cache_clear()
+        statespace._SERIES.clear()
     assert series is not None and series.tpms is not None
     agg = load_tpms_timeseries(tmp_path, sid)
     assert agg is not None
@@ -691,3 +691,116 @@ def test_mask_corner_sessions_masks_that_corner_in_that_session_only() -> None:
         assert out.loc[a, col].isna().all() and out.loc[b, col].notna().all()
     assert out.loc[a, "tpms_temp_fr_start"].notna().all()
     assert out.loc[a, "tire_usable"].all()
+
+
+def _fold_dataset(root: Path) -> None:
+    """Four sessions of two laps; the fourth's status is not ok."""
+    from motorsports_data_notebook.tire_etl.paths import laps_dir, sessions_dir, timeseries_dir
+
+    for d in (laps_dir(root), sessions_dir(root), timeseries_dir(root)):
+        d.mkdir(parents=True)
+    for k in range(4):
+        sid = f"s{k}"
+        rows = [
+            _base_lap(lap_num=n, lap_time_s=60.0 + k + n, tpms_press_fl_max=2.1 + 0.01 * n)
+            | {"session_id": sid}
+            for n in (1, 2)
+        ]
+        pq.write_table(_laps(rows), laps_dir(root) / f"{sid}.parquet")
+        pq.write_table(
+            pa.table(
+                {
+                    "session_id": [sid],
+                    "status": ["ok" if k < 3 else "bad"],
+                    "has_tpms": [True],
+                    "track_canonical": ["t"],
+                    "car": ["FJ"],
+                    "session_start_utc": [pd.Timestamp("2026-01-10T01:00", tz="UTC")],
+                    "date": ["2026-01-10"],
+                }
+            ),
+            sessions_dir(root) / f"{sid}.parquet",
+        )
+
+
+def test_a_folds_laps_are_the_frame_kept_for_the_run_with_its_own_drift_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A holdout's worker keeps the laps frame but the drift mask for the
+    run: what each fold reads, the mask of its own held-out sessions put on
+    it, is the frame read and masked whole for that fold, whatever fold
+    came before."""
+    from motorsports_data_notebook.tire_model import cleaning as cl
+    from motorsports_data_notebook.tire_model import statespace as ss
+    from motorsports_data_notebook.tire_model import warmup_table as wt
+
+    _fold_dataset(tmp_path)
+
+    def flags(root: str, signature: object, without: frozenset[str]) -> frozenset:
+        if "s2" in without:
+            return frozenset({("s0", "fl"), ("s3", "rr")})  # s3 is not in the frame
+        return frozenset({("s1", "rr")})
+
+    monkeypatch.setattr(cl, "_drifting_tpms_flags", flags)
+    folds = [frozenset({"s2"}), frozenset({"s1"}), frozenset({"s2"}), frozenset()]
+    plain = []
+    for held in folds:
+        with cl.holding_out(held):
+            plain.append(wt._load_filtered_laps(tmp_path))
+    assert not plain[0].equals(plain[1])
+    assert plain[0]["tpms_press_fl_max"].isna().any()
+    with ss.reusing_sessions({}) as memo:
+        for held, want in zip(folds, plain):
+            with cl.holding_out(held):
+                got = wt._load_filtered_laps(tmp_path)
+            pd.testing.assert_frame_equal(got, want, check_exact=True)
+            got.loc[:, "tpms_press_rr_max"] = -1.0  # the fold's own copy
+        assert sum(1 for k in memo if k[:2] == ("of_run", "filtered_laps")) == 1
+
+
+def test_the_weather_and_its_water_balance_kept_for_the_run_are_the_ones_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The weather record is kept for a worker's run and handed out as a
+    copy; the surface water balance is kept by the record's every bit, so
+    another record is balanced anew."""
+    from motorsports_data_notebook.tire_model import statespace as ss
+    from motorsports_data_notebook.tire_model import warmup_table as wt
+    from motorsports_data_notebook.tire_model import wetness
+
+    hours = pd.date_range("2026-01-09T00:00", periods=48, freq="h", tz="UTC")
+    record = pd.DataFrame(
+        {
+            "track_canonical": "tsukuba_2000",
+            "ts_utc": hours.strftime("%Y-%m-%dT%H:00"),
+            "temperature_2m": 8.0,
+            "cloud_cover": 50.0,
+            "precipitation": np.where(np.arange(48) == 30, 2.0, 0.0),
+            "relative_humidity_2m": 70.0,
+            "wind_speed_10m": 2.0,
+        }
+    )
+    reads = []
+
+    def read(root: Path) -> pd.DataFrame:
+        reads.append(root)
+        return record.copy()
+
+    monkeypatch.setattr(wt, "_read_weather", read)
+    with ss.reusing_sessions({}):
+        first = wt._load_weather(tmp_path)
+        first.loc[:, "temperature_2m"] = 99.0
+        again = wt._load_weather(tmp_path)
+        pd.testing.assert_frame_equal(again, record, check_exact=True)
+        wetter = again.copy()
+        wetter.loc[31, "precipitation"] = 3.0
+        for weather in (again, wetter, again):
+            got = wt._surface_water(weather)
+            want = wetness.surface_water_by_track(weather)
+            assert got.keys() == want.keys()
+            for k in want:
+                pd.testing.assert_series_equal(got[k], want[k], check_exact=True)
+        assert not wt._surface_water(wetter)["tsukuba_2000"].equals(
+            wt._surface_water(again)["tsukuba_2000"]
+        )
+    assert len(reads) == 1

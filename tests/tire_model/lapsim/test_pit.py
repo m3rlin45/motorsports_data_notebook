@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import warnings
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -102,3 +105,51 @@ class TestVerticalCurvature:
         data = b.model.to_json()
         del data["kappa_v_1_per_m"]
         assert trk.TrackModel.from_json(data).kappa_v.size == 0
+
+
+def _percentiles(a, q):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # a column with no number
+        return np.nanpercentile(a, q, axis=0)
+
+
+class TestColumnPercentiles:
+    """The build band's percentiles, every column at once."""
+
+    QS = (1, 99, 0, 100, 50, 37.5, 2.0)
+
+    def _columns(self, rng, trial):
+        rows, cols = int(rng.integers(1, 45)), int(rng.integers(1, 30))
+        a = np.round(rng.normal(0.0, 2.0, (rows, cols)), int(rng.integers(0, 3)))  # ties
+        a[rng.random(a.shape) < 0.3] = np.nan
+        a[rng.random(a.shape) < 0.1] = 0.0
+        a[rng.random(a.shape) < 0.1] = -0.0
+        a[:, rng.random(cols) < 0.1] = np.nan  # columns with no number
+        if trial % 7 == 0:
+            a[rng.random(a.shape) < 0.05] = np.inf
+            a[rng.random(a.shape) < 0.05] = -np.inf
+        return a
+
+    def test_numpys_percentiles_but_for_the_sign_of_a_zero(self):
+        rng = np.random.default_rng(8)
+        signs = 0
+        for trial in range(400):
+            a = self._columns(rng, trial)
+            for q, got in zip(self.QS, pit.column_percentiles(a, self.QS)):
+                want = _percentiles(a, q)
+                both_nan = np.isnan(got) & np.isnan(want)
+                assert ((got == want) | both_nan).all()
+                other = (np.signbit(got) != np.signbit(want)) & ~both_nan
+                assert (got[other] == 0.0).all()
+                signs += int(other.sum())
+        assert signs > 0  # the case the margin is there for does come up
+
+    def test_the_band_is_numpys_to_the_last_bit(self):
+        rng = np.random.default_rng(9)
+        for trial in range(200):
+            offset = self._columns(rng, trial)
+            offset = np.hstack([offset, np.zeros((len(offset), 1))])  # the closing bin
+            lo, hi = pit.build_band(SimpleNamespace(proj=SimpleNamespace(offset=offset)))
+            want_lo = _percentiles(offset[:, :-1], 1) - pit.BAND_MARGIN_M
+            want_hi = _percentiles(offset[:, :-1], 99) + pit.BAND_MARGIN_M
+            assert lo.tobytes() == want_lo.tobytes() and hi.tobytes() == want_hi.tobytes()

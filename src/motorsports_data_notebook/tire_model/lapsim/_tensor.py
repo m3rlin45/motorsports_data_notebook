@@ -13,8 +13,11 @@ does not have:
   alone while the others go round again.
 
 This is the reference the compiled lanes of :mod:`._kernel` are held to,
-and what runs where numba is not installed. It takes and returns what
-:func:`._kernel.solve_lanes` and :func:`._kernel.drive_lanes` do. Along
+and what runs where numba is not installed. It returns what
+:func:`._kernel.solve_lanes` and :func:`._kernel.drive_lanes` do, and takes
+what they take but the compiled solve's own shortcuts (``group`` and
+``first``, the lanes that share a first bracket, and ``nodes``, whether
+the lap is driven again at its u), which change no number. Along
 the track it is a loop in Python over the nodes, so it pays from a few
 hundred laps at once; one lap alone costs about 200 µs a node.
 """

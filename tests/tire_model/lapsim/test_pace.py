@@ -339,6 +339,84 @@ class TestUseRange:
         wet_only = cg.use_range(_model(), {"oval": track}, pd.concat([rows, wet]), "car", "wet")
         assert wet_only["oval"]["laps"] == 1 and wet_only["oval"]["max"] < got["min"]
 
+    def test_a_range_is_solved_when_it_is_read_and_is_the_one_solved_at_once(self, monkeypatch):
+        oval = _oval_track()
+        small = _oval_track()
+        small.layout_key = "small"
+        uses = np.array([0.82, 0.86, 0.90, 0.93, 0.97])
+        rows = pd.concat(
+            [
+                pd.DataFrame(
+                    {
+                        "car": "car",
+                        "layout_id": layout,
+                        "basis": "dry",
+                        "date": ["d1", "d1", "d2", "d2", "d3"],
+                        "lap_time_s": [sv.lap_time(track, CAR, float(u)) * f for u in uses],
+                    }
+                )
+                # a layout whose laps no use can drive has no range
+                for layout, track, f in (("oval", oval, 1.0), ("small", small, 1.0), ("x", oval, 9))
+            ]
+        )
+        tracks = {"oval": oval, "small": small, "x": oval}
+        at_once = cg.use_range(_model(), tracks, rows, "car")
+        assert list(at_once) == ["oval", "small"]
+        assert at_once == _use_range_whole(_model(), tracks, rows, "car")
+        solved: list[int] = []
+        real = sv.solve_laps
+
+        def counted(*args, **kwargs):
+            solved.append(len(args[2]))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(sv, "solve_laps", counted)
+        lazy = cg.UseRanges(_model(), tracks, rows, "car")
+        assert not solved
+        model, eager = _ranged(_model()), _ranged(_model())
+        model.meta["use_range"], eager.meta["use_range"] = lazy, at_once
+        assert pace.support_of(model, "small") == pace.support_of(eager, "small")
+        assert solved == [5]  # the one layout read
+        assert "x" not in lazy and lazy.get("x") is None and len(solved) == 2
+        assert lazy and len(solved) == 3  # read in order: the first has a range
+        assert dict(lazy) == at_once and list(lazy) == list(at_once) and len(solved) == 3
+        for name in ("oval", "small", "elsewhere"):  # the last is the car's over them all
+            assert pace.support_of(model, name) == pace.support_of(eager, name)
+        assert not cg.UseRanges(_model(), {}, rows, "car") and lazy == at_once
+
+
+def _use_range_whole(who, tracks, rows, car, basis="dry"):  # type: ignore[no-untyped-def]
+    """:func:`.car_gate.use_range` as it was before :class:`.car_gate.UseRanges`:
+    every layout solved at once, each lap driven again at its use."""
+    drive = cg.as_drive(who)
+    own = rows[(rows["car"] == car) & (rows["basis"] == basis)]
+    out: dict[str, dict] = {}
+    for layout, grp in own.groupby("layout_id"):
+        if layout not in tracks:
+            continue
+        recs = cg._records(grp)
+        got = sv.solve_laps(
+            cg.profile_of(drive, tracks[str(layout)]),
+            [cg._lap_car(drive, row) for row in recs],
+            [float(row["lap_time_s"]) for row in recs],
+            guess=cg.typical_use(who),
+        )
+        use = np.asarray(got.u, float)[np.asarray(got.ok, bool)]
+        use = use[np.isfinite(use)]
+        if use.size == 0:
+            continue
+        lo, mid, hi = np.percentile(use, [5.0, 50.0, 95.0])
+        out[str(layout)] = {
+            "min": float(use.min()),
+            "p05": float(lo),
+            "median": float(mid),
+            "p95": float(hi),
+            "max": float(use.max()),
+            "laps": int(use.size),
+            "days": int(grp["date"].nunique()) if "date" in grp.columns else 0,
+        }
+    return out
+
 
 @pytest.fixture(scope="module")
 def piped():

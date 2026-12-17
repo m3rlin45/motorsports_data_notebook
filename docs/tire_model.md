@@ -1480,9 +1480,13 @@ linear algebra moved the fitted τ by up to 2.6e-4, K by 2.1e-4 and
 now; the rain solve's final cost spread over such runs went from 1.5e-4 to
 1.6e-5 relative (it stopped on `ftol` every time, before and after). On the
 standing holdout (`lapsim check-pressure-holdout`: 15 folds, 129 sessions,
-5,703 rows, the same rows both sides) no fold's τ or K moved by more than
+5,703 rows, the same rows both sides; the holdout as it was then, one draw
+with the held-out sessions in the tracks, car, cleaning and compounds,
+§3.2a) no fold's τ or K moved by more than
 4.2e-4, the calculator stays at 36.19 mbar (per session −0.0002 ± 0.0002
-mbar) and the served arm at 36.12 (−0.0001 ± 0.0002); the largest single
+mbar) and the served arm at 36.12 (−0.0001 ± 0.0002; strict, 2026-12-16:
+35.47 and 35.58 on the standing draw, 35.67 ± 0.25 and 35.79 ± 0.25 over
+16 draws, §3.2a); the largest single
 prediction moved by 0.04 mbar.
 
 History: the per-second fit replaced the per-lap closed form in 2026-10
@@ -1991,7 +1995,9 @@ docs/track_moisture.md):
   (docs/weather_sources.md, "The two changes apart and together").
   On the standing holdout the two-state rule on the archive alone scored
   35.9 mbar against 36.2 before (−0.09 ± 0.58 by session on the 129
-  sessions both runs hold out).
+  sessions both runs hold out; the holdout as it was then, §3.2a: on the
+  strict holdout of 2026-12-16 the committed labels score 35.67 ± 0.25
+  over 16 draws).
   On the built model it is 40.7, of which two sessions of one fold are
   201 mbar too high because the K lookup then took a compound's dry K
   before the car's wet K (changed on 2026-12-12, §2.11); without them 34.1,
@@ -7015,8 +7021,9 @@ standing holdout (`tire-predict-holdout`: folds of held-out sessions,
 calculator inputs, hot pressure against the TPMS, MAE and bias per tyre,
 pooled, per car and per condition), the simulation-based calculator
 beside the current one on the same folds, fits and rows
-(`lapsim check-pressure-holdout`). Gate F's paired-day measure is
-reported beside it. One thing is known of this MAE and is to be read with
+(`lapsim check-pressure-holdout`; strict since 2026-12-16, and read
+against the spread over many draws of the folds, §3.2a). Gate F's
+paired-day measure is reported beside it. One thing is known of this MAE and is to be read with
 it: on these data a heat 5 % too low scores better in three of five
 cells (gate F, S2; #208 findings 1 and 2), so a small difference in MAE
 between two heat sources is not by itself evidence for either.
@@ -7783,8 +7790,12 @@ removes.
 - **Session picking.** Within each eligible bucket the session_ids are
   sorted and `--n-folds` disjoint slices of `--n-per-bucket` are swept
   through them, so k-fold CV evaluates every session once until a bucket
-  runs out. Deterministic, reproducible. The per-fold line prints how many
-  dry / wet sessions are held out (dry / damp / wet before 2026-12-12).
+  runs out. Deterministic, reproducible. `lapsim check-pressure-holdout
+  --draws` also scores other draws: a seed other than 0 shuffles each
+  bucket's sorted sessions (`random.Random(f"{seed}|{bucket}")`) before
+  the slices are taken (docs/calculator_evaluation.md, the noise floor).
+  The per-fold line prints how many dry / wet sessions are held out
+  (dry / damp / wet before 2026-12-12).
 - **Lap filtering.** The first full lap of each stint
   (`lap_within_stint == 0`) is not scored, so numbers stay comparable with
   the v0 reports; the stint's first finite TPMS reading is the initial
@@ -7841,6 +7852,93 @@ removes.
   reported per corner. T_hot is the right metric because everything
   downstream (Gay-Lussac, cold pressure) is a deterministic transform of
   it — predict T_hot well and the cold pressure is right.
+
+### 3.2a The lap simulation's holdout is strict, and read against a noise floor (2026-12-16)
+
+`lapsim check-pressure-holdout` (the current calculator and the
+simulation-based one on the same folds, §2.12) holds a fold's sessions out
+of everything the prediction for them rests on but what the driver types
+(the owner's ruling of 2026-12-15, #448). Before, a fold held them out of
+the pressure model's fit, the car model, the track's curvature, the frame
+factor and the fed use, but not of the following, each of which a fold now
+makes from the sessions left:
+
+- **Tracks.** Every layout where a fold holds sessions out has a track of
+  the fold's own, built as gate B2 builds one from the sessions left (the
+  lap index's build verdicts made without the held-out sessions; line,
+  curvature, grade, the pit exit from the out-laps left, the bank read
+  along the line from the elevation tiles). Every session of the layout,
+  trained on or held out, is laid on it, so the fold's fit reads heat laid
+  on it, and the simulated arms are driven on it. Where the sessions left
+  cannot support a track the layout's sessions are in the ground frame
+  and have no simulated entry. Before, the heat was laid on the committed
+  tracks, built from every session.
+- **Car.** Made of the sessions left alone: the lap index's verdicts, the
+  sample tables laid on the fold's tracks, the day's shift point and
+  gears (a day with no session left has none).
+- **Cleaning.** The threshold that masks a tyre losing gas (its median,
+  spread and count) is read over the tyres of the sessions left; a
+  held-out session's tyres are judged against it.
+- **Compound.** A held-out session's compound is its human label or
+  condition seed. Without either it is scored with the car's own K of the
+  condition (`compound_known` false in the rows), where before it took the
+  compound the production EM inferred from its own temperatures (the "mild
+  leak" of §3.2, which `tire-predict-holdout` still has).
+
+So the `calculator` arm of this holdout is no longer row for row
+`tire-predict-holdout`: its cleaning and its unlabelled sessions'
+compounds are the fold's. `--held-out-leak tracks cars compounds
+cleaning` puts any of these back, one by one; it exists to measure what a
+leak was worth and for nothing else. The sensor heat frame runs only with
+`tracks` leaked.
+
+**The noise floor.** `--draws 16 6:3` scores 22 draws of the folds in one
+run (seed 0 the standing order, every other seed a shuffle of each bucket;
+16 draws at two sessions per bucket, 6 at three): the draws of a scheme
+hold out the same sessions in other company, and the spread of the MAE
+over them is what the choice of folds alone does
+(`docs/calculator_evaluation.md`, "The noise floor"). A difference between
+two configurations is read against it.
+
+**Measured, strict, on the committed dataset (2026-12-16).** Over the 16
+draws at two per bucket (131 sessions, mbar, mean ± sd over the draws):
+
+| arm | all | dry | wet | compound known |
+|---|---|---|---|---|
+| calculator | 35.67 ± 0.25 | 35.47 ± 0.17 | 36.86 ± 1.30 | 34.40 ± 0.27 |
+| served | 35.79 ± 0.25 | 35.66 ± 0.17 | 36.54 ± 1.32 | 34.46 ± 0.28 |
+
+At three per bucket (6 draws): calculator 37.02 ± 1.66 (dry 35.43 ± 0.14,
+wet 46.69 ± 11.30), served 37.29 ± 1.84. The served arm less the
+calculator at two per bucket, draw by draw on the rows both have (the
+difference of each draw's row-weighted MAE): +0.12 mbar, sd 0.01 over the
+16 draws (dry +0.19, sd 0.01; wet −0.33, sd 0.08). That sd is the folds'
+share of the uncertainty only: the same sessions in other company. The
+spread over sessions and dates is separate and here far larger: by
+session (each session's difference averaged over the draws first, 131
+sessions on 48 dates, every session counting once) +0.16 mbar, SE 0.11 by
+session and 0.13 by date (dry +0.20, SE 0.12 / 0.14; wet −0.05, SE 0.30 /
+0.35). So the two arms are not told apart on these sessions. The standing draw alone (seed
+0, 16 folds, 5,912 rows): calculator 35.47, served 35.58. Of the
+130,229 rows over the draws, 16,368 are of sessions without a known
+compound; on the rest the calculator is at 34.83 pooled. The wet floor is
+several times the dry one, and at three per bucket the wet figure rests
+on so few sessions that a change in it is not read on its own.
+
+The run's cost, in fold work (one process a fit): the 22 draws (311
+distinct fits of 322 folds) are about twenty times a standing run of 16
+folds. Of the fold work the fits are about two fifths, the simulated cars
+and the drives of the held-out sessions' laps about a fifth each, the
+folds' own tracks under a tenth and the other steps the rest, besides
+the run's set-up (each
+session's lap traces and out-laps read once, the simulation's side loaded
+once). The same strict run before the exact speed-ups that came with it
+took about 2.3 times the fold work.
+
+Every `check-pressure-holdout` figure quoted elsewhere in this document
+before 2026-12-16 was measured on the holdout as it was then: one draw of
+the folds, the tracks, the car's lap verdicts and tables, the cleaning
+threshold and the unlabelled compounds made with the held-out sessions.
 
 ### 3.3 Pressure is what matters: the hot-pressure residual
 

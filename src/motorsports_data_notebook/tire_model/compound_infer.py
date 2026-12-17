@@ -286,7 +286,9 @@ def fit_compounds_em(
         if sess_press:
             mu_sd: dict[str, tuple[float, float]] = {}
             for comp in compounds:
-                vals = [sess_press[s] for s in pinned_here.get(comp, set()) if s in sess_press]
+                # in an order of their own, not the hash's: the same sum every run
+                pinned_ids = sorted(pinned_here.get(comp, set()))
+                vals = [sess_press[s] for s in pinned_ids if s in sess_press]
                 if len(vals) >= PRESSURE_PRIOR_MIN_SESSIONS:
                     mu_sd[comp] = (
                         float(np.mean(vals)),

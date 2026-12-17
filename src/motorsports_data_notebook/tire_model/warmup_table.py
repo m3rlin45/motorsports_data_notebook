@@ -38,7 +38,7 @@ from ..tire_etl.paths import (
     weather_dir,
 )
 from . import wetness as _wetness
-from .cleaning import clean_laps
+from .cleaning import clean_laps, clean_laps_but_drift, drifting_flags, mask_corner_sessions
 from .energy_balance import P_ATM_BAR, T_ZERO_C_TO_K, t_effective_c, t_road_proxy_c
 from .predict import RAW_CAR_TABLES
 from .weather_record import load_weather_record
@@ -416,6 +416,26 @@ def _load_filtered_laps(root: Path) -> pd.DataFrame:
     so every consumer — the fit, held-out evaluation, sensor audit — sees
     the pooled car names.
     """
+    from .statespace import _REUSE, of_run
+
+    if _REUSE is None:
+        laps, sessions = _read_laps(root)
+        return _filtered_laps(clean_laps(root, laps), sessions)
+
+    def but_drift() -> tuple[pd.DataFrame, bool]:
+        laps, sessions = _read_laps(root)
+        cleaned, drift = clean_laps_but_drift(root, laps)
+        return _filtered_laps(cleaned, sessions), drift
+
+    # Inside a holdout's worker the frame but the drift mask is of every
+    # session's own files: kept for the run; the mask is the fold's own.
+    kept, drift = of_run(("filtered_laps", str(Path(root).resolve())), but_drift)
+    out = mask_corner_sessions(kept, drifting_flags(root)) if drift else kept
+    return out.copy() if out is kept else out
+
+
+def _read_laps(root: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The laps and sessions tables of the dataset at ``root``, as read."""
     laps_files = sorted((laps_dir(root)).glob("*.parquet"))
     sessions_files = sorted((sessions_dir(root)).glob("*.parquet"))
     if not laps_files or not sessions_files:
@@ -428,8 +448,12 @@ def _load_filtered_laps(root: Path) -> pd.DataFrame:
     sessions = pa.concat_tables(
         [pq.read_table(f) for f in sessions_files], promote_options="default"
     ).to_pandas()
-    laps = clean_laps(root, laps)
+    return laps, sessions
 
+
+def _filtered_laps(laps: pd.DataFrame, sessions: pd.DataFrame) -> pd.DataFrame:
+    """The cleaned ``laps`` of the sessions kept (ok, with TPMS), filtered
+    to the usable laps with a track and a car, the car labels pooled."""
     sessions_keep = sessions[(sessions["status"] == "ok") & sessions["has_tpms"]]
     cols_from_sessions = ["session_id", "track_canonical", "car", "session_start_utc", "date"]
     df = laps.merge(sessions_keep[cols_from_sessions], on="session_id", how="inner")
@@ -451,6 +475,14 @@ def _load_weather(root: Path) -> pd.DataFrame:
     cover always. Nothing else in the model reads ``weather_hourly/``
     directly; :func:`.lapsim.car.air_state` reads the same record.
     """
+    from .statespace import of_run
+
+    kept: pd.DataFrame = of_run(("weather", str(Path(root).resolve())), lambda: _read_weather(root))
+    return kept.copy()
+
+
+def _read_weather(root: Path) -> pd.DataFrame:
+    """:func:`_load_weather` as read from the files."""
     cols = [
         "track_canonical",
         "ts_utc",
@@ -527,7 +559,6 @@ def _attach_weather(
         classify_wetness,
         history_hours,
         session_wetness,
-        surface_water_by_track,
     )
 
     if weather.empty:
@@ -558,7 +589,7 @@ def _attach_weather(
     out = _attach_amedas_air(out, amedas, from_archive=from_archive)
 
     # Expected track wetness per session from the surface water balance.
-    depth_by_track = surface_water_by_track(weather)
+    depth_by_track = _surface_water(weather)
     duration = out.groupby("session_id")["on_track_s"].sum()
     feats: dict[str, dict[str, float]] = {}
     short: list[str] = []
@@ -586,6 +617,26 @@ def _attach_weather(
     )
     out["condition"] = out["track_wetness_run_max_mm"].apply(classify_wetness)
     return apply_condition_overrides(out, overrides)
+
+
+def _surface_water(weather: pd.DataFrame) -> dict[str, pd.Series]:
+    """:func:`.wetness.surface_water_by_track` of ``weather``, kept inside a
+    holdout's worker for every fold that reads the same record (the
+    weather alone enters it): keyed by the record's columns, types, index
+    and every value's bits."""
+    import hashlib
+
+    from .statespace import _REUSE, of_run
+    from .wetness import surface_water_by_track
+
+    if _REUSE is None:
+        return surface_water_by_track(weather)
+    digest = hashlib.sha256(pd.util.hash_pandas_object(weather, index=True).to_numpy().tobytes())
+    digest.update(repr((list(weather.columns), [str(t) for t in weather.dtypes])).encode())
+    kept: dict[str, pd.Series] = of_run(
+        ("surface_water", digest.hexdigest()), lambda: surface_water_by_track(weather)
+    )
+    return {k: v.copy() for k, v in kept.items()}
 
 
 def _attach_amedas_air(
@@ -694,84 +745,94 @@ def _compute_stint_anchor(laps: pd.DataFrame) -> pd.DataFrame:
     dropped by the fit.
     """
     df = laps.sort_values(["session_id", "stint_id", "lap_num"]).copy()
-    df["_roll_s"] = _rolling_time_s(df)
-    df["_is_out"] = _is_outlap_col(df)
-    df["_from_pit"] = (
-        df["outlap_from_pit"].fillna(False).astype(bool)
-        if "outlap_from_pit" in df.columns
-        else False
-    )
+    n = len(df)
     for c in CORNERS:
         df[f"t_anchor_{c}"] = np.nan
         df[f"t_start_{c}"] = np.nan
         df[f"p_start_{c}"] = np.nan
         df[f"anchor_kind_{c}"] = None
-    for (_sid, _stint), grp in df.groupby(["session_id", "stint_id"], sort=False):
-        first = grp.iloc[0]
-        for c in CORNERS:
-            start_col, end_col = f"tpms_temp_{c}_start", f"tpms_temp_{c}_end"
-            p_start_col, p_end_col = f"tpms_press_{c}_start", f"tpms_press_{c}_end"
-            fv_col = f"tpms_temp_{c}_first_valid_s"
-            anchor: tuple[float, float, float] | None = None
-            kind = "first_lap"
-            if (
-                bool(first["_is_out"])
-                and bool(first["_from_pit"])
-                and start_col in grp.columns
-                and pd.notna(first[start_col])
-            ):
-                first_valid = float(first[fv_col]) if fv_col in grp.columns else 0.0
-                if not np.isfinite(first_valid):
-                    first_valid = 0.0
-                wait_s = max(float(first["on_track_s"]) - float(first["_roll_s"]), 0.0)
-                t_read = max(first_valid - wait_s, 0.0)
-                p_val = first[p_start_col] if p_start_col in grp.columns else np.nan
-                anchor = (
-                    t_read,
-                    float(first[start_col]),
-                    float(p_val) if pd.notna(p_val) else np.nan,
-                )
-                kind = "pit_exit"
-            for row in grp.itertuples(index=False):
-                if anchor is not None:
-                    break
-                t_end = float(getattr(row, "t_cum_s"))
-                t_begin = max(t_end - float(getattr(row, "on_track_s")), 0.0)
-                t_s = getattr(row, start_col, np.nan) if start_col in grp.columns else np.nan
-                t_e = getattr(row, end_col, np.nan)
-                if pd.notna(t_s):
-                    p_s = (
-                        getattr(row, p_start_col, np.nan) if p_start_col in grp.columns else np.nan
-                    )
-                    # The reading's own time (#371), as for a pit exit: its
-                    # lap-relative first-valid time less the standstill
-                    # before the car moved, from the lap's start.
-                    fv = getattr(row, fv_col, np.nan) if fv_col in grp.columns else np.nan
-                    moving = (
-                        getattr(row, "moving_s", np.nan) if "moving_s" in grp.columns else np.nan
-                    )
-                    wait = (
-                        max(float(getattr(row, "on_track_s")) - float(moving), 0.0)
-                        if pd.notna(moving)
-                        else 0.0
-                    )
-                    lag = max(float(fv) - wait, 0.0) if pd.notna(fv) else 0.0
-                    anchor = (
-                        min(t_begin + lag, t_end),
-                        float(t_s),
-                        float(p_s) if pd.notna(p_s) else np.nan,
-                    )
-                    break
-                if pd.notna(t_e):
-                    p_e = getattr(row, p_end_col, np.nan) if p_end_col in grp.columns else np.nan
-                    anchor = (t_end, float(t_e), float(p_e) if pd.notna(p_e) else np.nan)
-                    break
-            if anchor is not None:
-                df.loc[grp.index, f"t_anchor_{c}"] = anchor[0]
-                df.loc[grp.index, f"t_start_{c}"] = anchor[1]
-                df.loc[grp.index, f"p_start_{c}"] = anchor[2]
-                df.loc[grp.index, f"anchor_kind_{c}"] = kind
-    df = df.drop(columns=["_roll_s", "_is_out", "_from_pit"])
+    if n == 0:
+        return df.reset_index(drop=True)
+    # Every stint at once (the rows are sorted, so a stint is a run of rows):
+    # ``first`` is each stint's first row, ``stint`` each row's stint.
+    keyed = (df["session_id"].notna() & df["stint_id"].notna()).to_numpy()
+    group = df.groupby(["session_id", "stint_id"], sort=False).ngroup().to_numpy()
+    starts = np.flatnonzero(np.r_[True, group[1:] != group[:-1]])
+    starts = starts[keyed[starts]]
+    if not len(starts):
+        return df.reset_index(drop=True)
+    stint = np.full(n, -1)
+    stint[starts[0] :] = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, n]))
+    stint[~keyed] = -1
+    first = starts
+
+    def col(name: str) -> np.ndarray:
+        if name not in df.columns:
+            return np.full(n, np.nan)
+        return df[name].to_numpy(dtype=float, na_value=np.nan)
+
+    def at_least_0(x: np.ndarray) -> np.ndarray:
+        # Python's max(x, 0.0): x unless 0.0 is greater (a NaN stays NaN)
+        return np.where(0.0 > x, 0.0, x)
+
+    on_track = col("on_track_s")
+    t_cum = col("t_cum_s")
+    moving = col("moving_s")
+    roll = _rolling_time_s(df).to_numpy(dtype=float, na_value=np.nan)
+    is_out = _is_outlap_col(df).to_numpy()
+    from_pit = (
+        df["outlap_from_pit"].fillna(False).astype(bool).to_numpy()
+        if "outlap_from_pit" in df.columns
+        else np.zeros(n, dtype=bool)
+    )
+    rows = np.arange(n)
+    for c in CORNERS:
+        start_col, end_col = f"tpms_temp_{c}_start", f"tpms_temp_{c}_end"
+        p_start_col, p_end_col = f"tpms_press_{c}_start", f"tpms_press_{c}_end"
+        fv_col = f"tpms_temp_{c}_first_valid_s"
+        t_s, t_e = col(start_col), col(end_col)
+        p_s, p_e, fv = col(p_start_col), col(p_end_col), col(fv_col)
+        has_s, has_e = ~np.isnan(t_s), ~np.isnan(t_e)
+        # A pit exit: the stint's out-lap left the pits with the channel's
+        # first valid reading in it, at that reading's time less the standstill.
+        pit = is_out[first] & from_pit[first] & has_s[first]
+        first_valid = fv[first] if fv_col in df.columns else np.zeros(len(first))
+        first_valid = np.where(np.isfinite(first_valid), first_valid, 0.0)
+        wait_s = at_least_0(on_track[first] - roll[first])
+        pit_t = at_least_0(first_valid - wait_s)
+        # Else the first lap of the stint with a start or an end reading: its
+        # start reading at the reading's own time (#371), else its end reading
+        # at the lap's end.
+        cand = np.where((has_s | has_e) & (stint >= 0), rows, n)
+        pick = np.minimum.reduceat(cand, first)
+        found = pick < n
+        r = np.where(found, pick, 0)
+        t_end = t_cum[r]
+        t_begin = at_least_0(t_end - on_track[r])
+        wait = np.where(np.isnan(moving[r]), 0.0, at_least_0(on_track[r] - moving[r]))
+        lag = np.where(np.isnan(fv[r]), 0.0, at_least_0(fv[r] - wait))
+        begin_lag = t_begin + lag
+        from_start = has_s[r]
+        lap_t = np.where(from_start, np.where(t_end < begin_lag, t_end, begin_lag), t_end)
+        lap_temp = np.where(from_start, t_s[r], t_e[r])
+        lap_press = np.where(from_start, p_s[r], p_e[r])
+        anchored = pit | found
+        t_a = np.where(pit, pit_t, lap_t)
+        temp = np.where(pit, t_s[first], lap_temp)
+        press = np.where(pit, p_s[first], lap_press)
+        kind = np.where(pit, "pit_exit", "first_lap").astype(object)
+        on = (stint >= 0) & anchored[np.maximum(stint, 0)]
+        own = stint[on]
+        out_t = np.full(n, np.nan)
+        out_temp = np.full(n, np.nan)
+        out_press = np.full(n, np.nan)
+        out_kind = np.full(n, None, dtype=object)
+        out_t[on], out_temp[on], out_press[on] = t_a[own], temp[own], press[own]
+        out_kind[on] = kind[own]
+        df[f"t_anchor_{c}"] = out_t
+        df[f"t_start_{c}"] = out_temp
+        df[f"p_start_{c}"] = out_press
+        df[f"anchor_kind_{c}"] = pd.Series(out_kind, index=df.index, dtype=object)
     return df.reset_index(drop=True)
 
 

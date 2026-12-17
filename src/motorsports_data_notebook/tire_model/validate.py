@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -261,6 +262,7 @@ def _pick_holdout_sessions(
     *,
     session_condition: dict[str, str] | None = None,
     rain_min_bucket_size: int = 3,
+    seed: int | None = None,
 ) -> list[str]:
     """Pick deterministic held-out session_ids, stratified by condition.
 
@@ -278,6 +280,13 @@ def _pick_holdout_sessions(
     every session through the held-out set exactly once (until the bucket
     runs out, at which point that bucket is silently skipped for later
     folds).
+
+    ``seed`` draws the folds another way: None or 0 is the order above;
+    any other seed shuffles each bucket's sorted sessions with
+    ``random.Random(f"{seed}|{key}")`` (``key`` the bucket's groupby key)
+    before the slices are taken, so that the folds of one seed are still
+    disjoint and cover the same sessions, and each seed is its own fixed
+    draw (``check-pressure-holdout --draws``).
     """
     ok = sessions[(sessions["status"] == "ok") & sessions["has_tpms"]]
     ok = ok[ok["track_canonical"].notna() & ok["car"].notna()]
@@ -305,6 +314,8 @@ def _pick_holdout_sessions(
         if len(grp) < needed:
             continue
         ordered = sorted(grp["session_id"].tolist())
+        if seed:
+            random.Random(f"{seed}|{key}").shuffle(ordered)
         if start >= len(ordered):
             continue  # this bucket has been exhausted by earlier folds
         held_out.extend(ordered[start:stop])
@@ -430,7 +441,8 @@ class FoldLaps:
     would have selected; ``session_lap_time`` the lap time typed in
     (:data:`TARGET_LAP_TIME_QUANTILE`); ``stint_outlap`` the measured
     out-lap per ``(session_id, stint_id)`` as ``(rolling-clock end,
-    {corner: q})``."""
+    {corner: q})``; ``known`` the sessions whose compound is the driver's
+    own word (a human label or a condition seed), not inferred."""
 
     flying: pd.DataFrame
     full: pd.DataFrame
@@ -438,6 +450,7 @@ class FoldLaps:
     session_lap_time: dict[str, float]
     stint_outlap: dict[tuple[str, int], tuple[float, dict[str, float]]]
     kappa_by_car: dict[str, float]
+    known: frozenset[str] = frozenset()
 
 
 #: What the warmup curve is fed for one lap and corner: the signature of
@@ -643,6 +656,7 @@ def _prepare_fold_laps(
     label_by_session: dict[str, str] = {
         str(r.session_id): r.compound for r in labels.itertuples() if isinstance(r.compound, str)
     }
+    known = frozenset(label_by_session)
     # The driver always selects the tire. For sessions without a human or
     # seed label, stand in the EM's inferred compound (fitted once on the
     # full dataset) for what they would have selected.
@@ -680,6 +694,7 @@ def _prepare_fold_laps(
         session_lap_time=session_lap_time,
         stint_outlap=stint_outlap,
         kappa_by_car=kappa_by_car,
+        known=known,
     )
 
 

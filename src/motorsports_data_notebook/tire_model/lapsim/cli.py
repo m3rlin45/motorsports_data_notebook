@@ -131,6 +131,38 @@ def main(argv: list[str] | None = None) -> int:
     p_holdout.add_argument("--n-per-bucket", type=int, default=2)
     p_holdout.add_argument("--min-bucket-size", type=int, default=10)
     p_holdout.add_argument(
+        "--draws",
+        nargs="+",
+        default=[],
+        metavar="COUNT[:PER_BUCKET]",
+        help="Score the holdout on several draws of its folds in one run and report its noise "
+        "floor (the spread of the MAE over the draws, and two draws of the same scheme set "
+        "against each other). COUNT is the seeds 0 to COUNT-1 at --n-per-bucket sessions per "
+        "bucket; COUNT:PER_BUCKET the same at PER_BUCKET; several items are run in the order "
+        "given (e.g. `--draws 16 6:3`: seeds 0-15 at --n-per-bucket, then seeds 0-5 at 3 per "
+        "bucket). Seed 0 is the standing, time-sorted folds; another seed shuffles each bucket "
+        "before it is sliced. With more than one draw the rows (with `draw`, `seed` and "
+        "`n_per_bucket` beside `fold`) go to holdout_rows__draws__<hash>.parquet, the hash "
+        "of the options that tell runs apart (the report says the file). Default: the "
+        "standing draw alone, as without the option.",
+    )
+    p_holdout.add_argument(
+        "--held-out-leak",
+        nargs="+",
+        default=[],
+        choices=["tracks", "cars", "compounds", "cleaning"],
+        help="For measurement only: put back a leak the strict holdout closes, to measure what "
+        "it was worth. These exist for nothing else; the holdout is the run without them. "
+        "`tracks`: lay the heat on the committed tracks (built from every session's laps, the "
+        "held-out ones among them) and drive the simulated arms on the old fold track; "
+        "`cars`: make the car with the held-out sessions in its lap verdicts, sample tables "
+        "and shift points; `compounds`: give a held-out session without a label the compound "
+        "the production EM inferred from its own temperatures; `cleaning`: read the threshold "
+        "that masks a tyre losing gas over every session's tyres, the held-out ones among them. "
+        "The sensor heat frame is strict in none of this: it runs only with `tracks` leaked. "
+        "The rows go to files of their own (`__leak-<name>`).",
+    )
+    p_holdout.add_argument(
         "--split",
         nargs="+",
         default=[],
@@ -150,8 +182,8 @@ def main(argv: list[str] | None = None) -> int:
         "--workers",
         type=int,
         default=None,
-        help="Folds scored side by side (default: half the cores; a fold's fit and the "
-        "solver use about two each, and a fold needs about 2.3 GB).",
+        help="Folds scored side by side (default: half the CPUs the process may use; a "
+        "fold's fit and the solver use about two each).",
     )
     p_holdout.add_argument(
         "--heat-frame",
@@ -305,10 +337,15 @@ def main(argv: list[str] | None = None) -> int:
     p_compare = sub.add_parser(
         "compare-pressure-holdouts",
         help="Two saved runs of check-pressure-holdout on the same folds, row for row "
-        "(workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet).",
+        "(workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet; each run's report "
+        "names its tag). A run of several draws pairs only with another of several draws.",
     )
     p_compare.add_argument("--a", default="", help="The first run's tag (default: the plain run).")
-    p_compare.add_argument("--b", default="__split", help="The second run's tag.")
+    p_compare.add_argument(
+        "--b",
+        default="__split-KK-F+KK-F-V2",
+        help="The second run's tag (default: the run with --split KK-F KK-F-V2).",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     root = args.dataset_root or default_dataset_root()
@@ -458,6 +495,9 @@ def _run(
             served_rules=args.served_rules,
             served_steps=tuple(args.served_steps),
             arms=tuple(dict.fromkeys(["calculator", *args.arms])),
+            draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
+            leaks=tuple(args.held_out_leak),
+            ground_dir=workspace / "gsi",
         )
     elif args.cmd == "pressure-pace-margins":
         from . import pressure_gate

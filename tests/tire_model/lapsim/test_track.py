@@ -265,6 +265,87 @@ class TestBuild:
         with pytest.raises(ValueError, match="need 3"):
             trk.build_track_model(root, LAYOUT_ID, cars=["other"], inertial=False)
 
+    def test_kept_traces_build_the_same_tracks(self, tmp_path, monkeypatch):
+        """With the traces kept (``keeping_traces``) a build is the one made
+        without, whatever left out before; each session's GPS is read once."""
+        root = _dataset(tmp_path)
+        gone = ["2026-01-10_s0"]
+        plain = [
+            trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0).model,
+            trk.build_track_model(
+                root, LAYOUT_ID, inertial=False, n_boot=0, exclude_session_ids=gone
+            ).model,
+        ]
+        reads: list[str] = []
+        real = geo.load_session_geometry
+
+        def counted(root_, sid, layout):
+            reads.append(sid)
+            return real(root_, sid, layout)
+
+        monkeypatch.setattr(geo, "load_session_geometry", counted)
+        with trk.keeping_traces() as memo:
+            kept = [
+                trk.build_track_model(
+                    root, LAYOUT_ID, inertial=False, n_boot=0, exclude_session_ids=gone
+                ).model,
+                trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0).model,
+            ]
+        assert sorted(reads) == ["2026-01-10_s0", "2026-01-11_s1", "2026-01-12_s2"]
+        assert all("geom" not in v for v in memo.values())  # the GPS is not kept
+        for a, b in zip(plain, kept[::-1]):
+            for name in ("kappa_heat", "x_m", "y_m", "alt_m", "grade", "n_laps"):
+                assert np.array_equal(getattr(a, name), getattr(b, name), equal_nan=True)
+            assert a.corners == b.corners
+            assert {**a.meta, "fit_at_utc": ""} == {**b.meta, "fit_at_utc": ""}  # but the clock
+
+    def test_a_line_projected_on_before_is_read_and_not_projected_again(
+        self, tmp_path, monkeypatch
+    ):
+        """The open first projection's rows are kept by the line and the lap:
+        a build that shares its fastest lap with one before reads them, and
+        every build is the one made without anything kept."""
+        root = _dataset(tmp_path)
+        whole = trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0)
+        fastest = min(whole.laps, key=lambda lap: lap.lap_time_s).session_id
+        gone = [sorted({lap.session_id for lap in whole.laps} - {fastest})[0]]
+        plain = trk.build_track_model(
+            root, LAYOUT_ID, inertial=False, n_boot=0, exclude_session_ids=gone
+        ).model
+        projected: list[tuple[bool, int, bool]] = []
+        real = trk.project_laps
+
+        def counted(laps, xr, yr, *, closed=True, offsets_only=False):
+            projected.append((closed, len(laps), offsets_only))
+            return real(laps, xr, yr, closed=closed, offsets_only=offsets_only)
+
+        monkeypatch.setattr(trk, "project_laps", counted)
+        with trk.keeping_traces():
+            again = trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0).model
+            projected.clear()
+            kept = trk.build_track_model(
+                root, LAYOUT_ID, inertial=False, n_boot=0, exclude_session_ids=gone
+            ).model
+        # the open line's rows were all there; the two closed ones move the
+        # line (offsets alone) and the last is the build's
+        assert [c for c, _, _ in projected] == [True, True]
+        assert [o for _, _, o in projected] == [True, False]
+        for a, b in ((whole.model, again), (plain, kept)):
+            for name in ("kappa_heat", "x_m", "y_m", "alt_m", "grade", "n_laps"):
+                assert np.array_equal(getattr(a, name), getattr(b, name), equal_nan=True)
+            assert a.corners == b.corners
+
+    def test_the_offsets_alone_are_the_projections(self, tmp_path):
+        root = _dataset(tmp_path)
+        build = trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0)
+        xr, yr = build.model.x_m, build.model.y_m
+        xr, yr = np.append(xr, xr[0]), np.append(yr, yr[0])
+        for closed in (True, False):
+            full = trk.project_laps(build.laps, xr, yr, closed=closed)
+            some = trk.project_laps(build.laps, xr, yr, closed=closed, offsets_only=True)
+            assert np.array_equal(full.offset, some.offset, equal_nan=True)
+            assert np.array_equal(full.grid, some.grid) and np.isnan(some.speed).all()
+
     def test_json_round_trip(self, tmp_path):
         root = _dataset(tmp_path / "data")
         model = trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0).model
