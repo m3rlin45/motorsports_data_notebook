@@ -387,6 +387,75 @@ run "the_database_is_as_declared" {
   }
 }
 
+# The module with the switch on: the ledger's bucket (ledger.tf). Each line is a rule that a later
+# change could drop without any plan complaining: in Tokyo, by IAM alone and never public; every
+# object kept 365 days, the policy not locked (locking is production's switch's to decide), and
+# deleted by one lifecycle rule the day after; never emptied by OpenTofu to be removed.
+run "the_ledger_keeps_each_entry_a_year" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.ledger) == 1
+      && google_storage_bucket.ledger[0].project == "example"
+      && google_storage_bucket.ledger[0].name == "example-ledger"
+      && google_storage_bucket.ledger[0].location == "asia-northeast1"
+      && output.ledger_bucket == "example-ledger"
+    )
+    error_message = "The ledger is not one bucket, the project's <project>-ledger, in Tokyo, or the module does not name it."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket.ledger[0].uniform_bucket_level_access
+      && google_storage_bucket.ledger[0].public_access_prevention == "enforced"
+    )
+    error_message = "The ledger's bucket is not reached by IAM alone, or could be made public."
+  }
+
+  assert {
+    condition = (
+      tonumber(google_storage_bucket.ledger[0].retention_policy[0].retention_period) == 365 * 24 * 60 * 60
+      && !google_storage_bucket.ledger[0].retention_policy[0].is_locked
+    )
+    error_message = "The ledger does not keep each object 365 days, or its retention is locked, which cannot be undone."
+  }
+
+  assert {
+    condition     = !google_storage_bucket.ledger[0].force_destroy
+    error_message = "OpenTofu would empty the ledger's bucket to remove it."
+  }
+
+  # A retention policy deletes nothing: one rule deletes each entry, and only once its retention
+  # is over, so that the rule never meets an object still held.
+  assert {
+    condition = (
+      length(google_storage_bucket.ledger[0].lifecycle_rule) == 1
+      && one(google_storage_bucket.ledger[0].lifecycle_rule[0].action).type == "Delete"
+      && one(google_storage_bucket.ledger[0].lifecycle_rule[0].condition).age == 366
+    )
+    error_message = "The ledger's bucket has not exactly one lifecycle rule, deleting an object at 366 days."
+  }
+
+  assert {
+    condition = (
+      one(google_storage_bucket.ledger[0].lifecycle_rule[0].condition).age * 24 * 60 * 60
+      > tonumber(google_storage_bucket.ledger[0].retention_policy[0].retention_period)
+    )
+    error_message = "The ledger's lifecycle rule would delete an object still under retention."
+  }
+}
+
 # A revision is told one of the two deployed environments the image knows by name
 # (cloud/Service/Deployment.cs); a plan for any other name stops before it reaches a service.
 run "an_unknown_environment_is_refused" {

@@ -72,7 +72,8 @@ after sign-in the page sends, with every request, a mark made from the token, an
 refuses a request whose cookie does not answer to it.
 
 Turning production's switch on is the owner's word, when the whole of #434 works in staging
-(#434, slice 9): `identity = true` and `sign_in_domains`, merged and released.
+(#434, slice 9): `identity = true` and `sign_in_domains`, merged and released. Whether the ledger's
+retention is locked in production is decided then too ("The ledger").
 
 ## The database
 
@@ -182,6 +183,63 @@ statement each belongs to: run `just cloud-snapshot`, read what it changed, and 
 change that moved it. Neither is edited by hand. `statements.txt` holds what planning a statement
 needs, so the last release's statements can be planned against a newer schema from the file as it
 stands at the release's tag, without building that commit.
+
+**The additive gate** (#443 K10.5; `cloud/deploy/github/additive.sh`, run on every pull request by
+`build-cloud.yml`): a release only adds to the schema, so that the release before it runs on the
+schema this one leaves (staging's old server while a deploy rolls out, production's from a merge to
+the next release) and traffic can go back to it. It sets `schema.txt` at the pull request beside the
+same file at the pull request's base and at the latest published release, which production runs
+(`latest_release.sh` asks GitHub: never a draft, a pre-release or a tag no release was published
+for; none where GitHub answers 404, and any other answer fails the job). It is plain text, with no
+database and no build; a side with no `schema.txt`, as a release made before the snapshot, passes
+and the gate says so. On a table the base has, it refuses a table, column, constraint or
+index gone; a column's type changed (a narrowed one, a collation); a default changed, given or taken
+away; a column that may now be null, or may no longer be; a new column that is not null with no
+default, or whose default is not a constant (a quoted literal, a number, a boolean: a function, even
+`now()`, is refused, as the gate cannot tell one that rewrites the table); a new generated or
+identity column; a new unique index or a changed index; and a new or changed constraint. On a new
+table, it refuses a foreign key to a table the base has whose `ON DELETE` neither deletes nor clears
+its rows: the release before would be refused a deletion it makes freely. A new table, a new column
+that may be null or has a constant default, and a plain index pass. A new or changed constraint,
+such a foreign key, and a new unique index (as a rule for some rows only, `unique … where`, has to
+be) pass with a line of their own in a migration file the base does not have, which names the
+constraint or the index and says why the release before writes no row it refuses:
+
+```sql
+-- additive gate: account.credential.credential_label_shape: the release before this one writes no label.
+```
+
+The gate prints the line beside what it lets through, and the review reads it. A line lets that one
+constraint or index through and nothing else. Nothing else is let through: a changed or dropped
+index, and a filled column made not null, are refused with no line to pass them; how a filled column
+is made not null is open. A line not of that form, a second line for one name, or a line that names
+nothing the gate refuses against any base, is refused itself; a line one base needs is not refused
+against another (a release cut before a file landed needs that file's lines, which a later file
+carries). Every file in the migrations folder must be named as `MigrationFile` reads one (four digits, an
+underscore, lower-case words, `.sql`) and be no symbolic link, or it is refused. The gate reads tables, columns,
+constraints and indexes, and nothing of triggers, functions, policies or grants, which
+`schema.txt` does not hold: those stay with review. The gate that runs is the pull request's own
+copy, so a change to a gate is held by review alone. `just cloud-additive [REV]` runs it at a desk
+against master or the revision named.
+
+**The last release's statements** (#443 K10.4, K10.5; `cloud/Tests/LastReleaseStatementsTests.cs`,
+among the tests): every statement of a release before this one, read from its `statements.txt`, is
+described, prepared and given its generic plan on the schema this commit's migrations make, with
+each argument typed as the file says, and must answer a row of the same columns with the same
+types. It is planned as the role the data layer sends it under, by its file (`signin_role` for the
+sign-in service's, `team_role` for the web server's; a file with no known role is refused), so that
+a right on a table or a column the release used and this one takes away is refused: planning checks
+rights, preparing does not. Nothing is run. On a pull request `build-cloud.yml` names its base and
+the latest published release, on master the release alone, in `INFERNO_RELEASED_STATEMENTS`
+(`NAME=FOLDER;…`, each folder a checkout holding `cloud/Snapshot`); a release with no
+`statements.txt`, as one made before the snapshot, passes, and the step says so. Unset at a desk,
+the build's own file is planned; unset on GitHub Actions, the test fails. A file not as the snapshot
+writes it is refused, not read in part. It finds a column or table renamed or dropped, a type
+changed on a column a row answers, the key an `ON CONFLICT` names taken away, and a right taken
+back. It does not see a type narrowed on a column a statement only writes, a new column that is not
+null with no default, a default computed for every row, or a check that refuses what a statement
+writes; the additive gate refuses the schema changes among these that it can read. What neither gate
+sees is a trigger, a function or a policy on an existing table: those stay with review.
 
 **The first tables** (`cloud/Schema/migrations/0001_people_and_access.sql`; #443 K3.1 to K3.3):
 what the guard reads to admit a request to a team, and what a way in rests on.
@@ -1417,6 +1475,48 @@ Every record of a run is a table in the database, so nothing survives a drop to 
 read the missing schemas as changed by hand (`PolicyTests`, "a database dropped and made
 again").
 
+## The ledger
+
+A bucket, `<project>-ledger` in Tokyo (`modules/platform/ledger.tf`, behind the switch; #434 B8,
+K8), for the record of what was deleted for good and when: ids and times, never a name or an
+address. After the database is restored from a backup, the deletions it records are made again.
+Nothing writes to it yet, and no account is granted anything on it in OpenTofu: the job runner,
+when it comes, gets the right to add an object and to read one, and never to replace or delete
+one. A grant made on the whole project reaches this bucket too (on staging the old Cloud Build
+service account holds `roles/cloudbuild.builds.builder` on the project, which carries rights on
+storage objects; #602), so the project's grants are looked at before the job runner writes. It is
+reached by IAM alone, and is never public whatever a rule grants.
+
+- **Every object is kept 365 days** (a retention policy). Until then Storage refuses to delete or
+  replace it. An entry written by mistake therefore stays: it is answered by a later entry. The
+  bucket cannot be deleted while it holds an object, so once one is written a plan that would
+  remove it (the switch turned off, the resource renamed or taken out) fails at the apply;
+  OpenTofu is told never to empty it first.
+- **Why a year.** The ledger has to outlive every copy of the database that can be restored, and a
+  backup that holds a purged thing is gone 30 days after the purge (#434 B8; #443's vault keeps 14
+  locked days, the copy off Google Cloud 28). The period is raised before any copy is kept longer
+  than that. It is not longer than needed either: keeping the ids of deleted accounts and removed
+  people longer is a cost.
+- **The policy is not locked**, which is a way out of a mistake and also a limit: the pipeline (so
+  any change merged and released) and the owner's login can take the policy away and delete
+  entries. Locking cannot be undone: afterwards the period can only grow. Even locked, the bucket
+  goes with its project. Against a held owner the protection is to be the vault (#443 K7): a
+  separate project, with an owner, a billing account and hardware keys of its own, that keeps a
+  replica of the ledger. It is designed and not built (#435); until it exists there is none.
+  Whether to lock production's is decided at production's switch.
+- **Each entry is deleted the day after its year** (a lifecycle rule at an age of 366 days), by
+  Storage itself: a retention policy keeps an object from going early and deletes nothing. The
+  rule's age and the retention period come from one value in `ledger.tf`, so that neither is raised
+  without the other, and the rule never meets an object still under retention. Soft delete is at
+  Storage's default, so a deleted entry can still be brought back for seven days more. The vault's
+  replica (#435) will need the same rule when it is built.
+- The pipeline makes it as the project's owner (`bootstrap.sh`), and Storage's API is the one
+  the bootstrap turns on for the state bucket, so nothing is granted for it. Staging's
+  Organization policies in effect limit no retention period, soft delete or location. Production's
+  have not been read: the bootstrap does not show the Organization's storage policies, and one
+  that limits retention periods would refuse the apply that makes the bucket.
+- It holds a few kilobytes: nothing a month.
+
 ## Where things are
 
 ```
@@ -1430,8 +1530,10 @@ cloud/                  the services, their tests, their image, the sites' pages
   deploy/staging.yaml     a run in staging: the steps Cloud Build takes, in order
   deploy/production.yaml  a run in production
   deploy/steps/           one script per step
-  deploy/github/          what the workflows on GitHub run: the gate, asking for a run, the issue
-  deploy/tests/           the steps and the issue script run against stand-ins for gcloud and gh
+  deploy/github/          what the workflows on GitHub run: the gate, asking for a run, the issue,
+                          and the gates on a pull request (no edit, additive)
+  deploy/tests/           the steps and the issue script run against stand-ins for gcloud and gh,
+                          and the gates on a pull request on planted ones
 infra/
   modules/platform/       everything inside a project, in OpenTofu (sign_in.tf: what the switch holds)
   envs/staging/           staging's settings and state; tests/: what its plan holds
@@ -1703,9 +1805,10 @@ in 22 s):
   in `cloud/Schema/migrations/` (`0007_what_it_adds.sql`: tables and nothing else, every name with
   its schema), and a released file is never edited: the database keeps each file's hash and
   `migrate` refuses a changed one. A new file, or a changed statement, is committed with the
-  snapshot it moves (`just cloud-snapshot`). A role, a membership or a login's limit is a rule in
-  `cloud/Schema/Roles.cs`. A new login is its service account in `database.tf`'s list, and its
-  name given to the `guard` job and to the roles script.
+  snapshot it moves (`just cloud-snapshot`). On a table the last release has, a new constraint
+  passes the additive gate only with its line ("The additive gate" above). A role, a membership or
+  a login's limit is a rule in `cloud/Schema/Roles.cs`. A new login is its service account in
+  `database.tf`'s list, and its name given to the `guard` job and to the roles script.
 - **A new service or site is three things in one commit**: its resource behind the switch with
   its place in the module's `services` or `sites` output; its command in `command_of` and its
   folder in `cloud/Dockerfile`; for a site, its entry in `cloud/firebase.json`, named by the
@@ -1725,5 +1828,5 @@ just cloud-snapshot      # writes the snapshot of the schema and the statements 
                          # (cloud/Snapshot), which the tests hold
 just cloud-infra-check   # OpenTofu's formatting and validity, what each environment's plan holds
                          # (production's switch), the shell scripts, and the tests of the frame,
-                         # the steps and the issue script
+                         # the steps, the issue script and the gates on a pull request
 ```
