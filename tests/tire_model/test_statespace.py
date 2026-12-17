@@ -369,3 +369,250 @@ def test_sum_blocks_restart_at_stints_and_never_split_a_segment() -> None:
         assert {320, 400} <= set(edges)  # the stretch after the hole, the second stint
         block = np.searchsorted(edges, np.arange(700), side="right")
         np.testing.assert_array_equal(block, block[d.seg_start[:, j]])
+
+
+def _solver_stints(seed: int = 0) -> list[ss.StintSeries]:
+    """Stints of two cars, dry and wet, with holes that re-anchor the
+    simulation: enough of every part of the per-second design to solve."""
+    rng = np.random.default_rng(seed)
+    out = []
+    plan = [("A", "dry")] * 3 + [("B", "dry")] * 2 + [("A", "wet")] * 3
+    for k, (car, cond) in enumerate(plan):
+        n = 180 + 20 * k
+        lat = rng.normal(0.0, 0.9, n)
+        lng = rng.normal(0.0, 0.5, n)
+        v = 18.0 + 14.0 * rng.random(n)
+        t = np.arange(n)
+        tau, gain = (320.0, 25.0) if cond == "dry" else (260.0, 15.0)
+        obs = np.empty((n, 4))
+        for j in range(4):
+            obs[:, j] = 30.0 + gain * (1.0 - np.exp(-t / tau)) + rng.normal(0.0, 0.3, n) + j
+        obs[rng.random((n, 4)) < 0.05] = np.nan
+        obs[:3] = 30.0
+        seg_anchor = None
+        if k in (1, 6):  # a hole at 100 s, the simulation starts again at 110 s
+            obs[100:110] = np.nan
+            seg_anchor = np.full((n, 4), -1)
+            seg_anchor[110:] = 110
+        out.append(
+            ss.StintSeries(
+                session_id=f"s{k}",
+                stint_id=1,
+                car=car,
+                track="t",
+                condition=cond,
+                t_eff_c=25.0 + k,
+                g2=lat**2 + lng**2,
+                v=v,
+                surf=np.full((n, 4), np.nan),
+                surf_zone_range=np.full((n, 4), np.nan),
+                obs=obs,
+                anchor_idx=np.zeros(4, dtype=int),
+                t_start=obs[0].copy(),
+                p_start=np.full(4, 1.8),
+                n_laps=3,
+                lap_ends=(t % 60) == 59,
+                lat_pos=np.maximum(lat, 0.0),
+                lat_neg=np.maximum(-lat, 0.0),
+                long_pos=np.maximum(lng, 0.0),
+                long_neg=np.maximum(-lng, 0.0),
+                seg_anchor=seg_anchor,
+            )
+        )
+    return out
+
+
+_SOLVER_ARGS: dict = {
+    "v_corr": True,
+    "share_a": True,
+    "share_b": "axle",
+    "share_model": True,
+    "driven_by_car": {"A": "rear", "B": "front"},
+    "share_fixed": {
+        car: {"p_f": pf, "beta0": 0.4, "beta1": 0.0, "g_x_transfer": np.inf, "eps_drive": 1.0}
+        | {"eps_brake": 1.0}
+        for car, pf in (("A", 0.42), ("B", 0.53))
+    },
+    "share_tie_gc": True,
+}
+
+
+def _dry_design(stints: list[ss.StintSeries]) -> ss._Design:
+    dry = [s for s in stints if s.condition == "dry"]
+    cells = sorted({(s.car, "dry") for s in dry})
+    a = _SOLVER_ARGS
+    return ss._Design(
+        dry, cells, {}, None, None, None, None, True, None, a["share_a"], a["share_b"],
+        False, False, None, None, True, None, a["driven_by_car"], a["share_fixed"], True,
+    )  # fmt: skip
+
+
+def _cell_by_cell_pattern(d: ss._Design):  # type: ignore[no-untyped-def]
+    """The sparsity as it was first built, entry by entry (the reference)."""
+    from scipy.sparse import lil_matrix
+
+    mask = d.fin & (d.cell >= 0)[:, None]
+    row_car = np.repeat(d.car_idx[:, None], 4, axis=1)[mask]
+    S = lil_matrix((row_car.size, len(d.names)), dtype=np.int8)
+    for j, nme in enumerate(d.names):
+        parts = nme.split("|")
+        car = parts[1] if len(parts) > 1 and parts[1] in d.cars else None
+        rows = np.flatnonzero(row_car == d.cars.index(car)) if car else np.arange(row_car.size)
+        S[rows, j] = 1
+    return S.tocsr()
+
+
+def _bits(a: np.ndarray, b: np.ndarray) -> bool:
+    return a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes()
+
+
+class TestTheSolveToTheLastBit:
+    def test_the_staged_residuals_are_the_designs(self) -> None:
+        d = _dry_design(_solver_stints())
+        assert ss._StagedResiduals.applies(d) and d.reanchors
+        staged = ss._StagedResiduals(d)
+        x0, lo, hi = d.bounds({})
+        rng = np.random.default_rng(1)
+        kinds = [nme.split("|")[0] for nme in d.names]
+        points = [x0]
+        for _ in range(40):  # moves of one kind, of several, and returns to a point seen
+            x = points[rng.integers(len(points))].copy()
+            moved = rng.choice(sorted(set(kinds)), size=rng.integers(1, 3), replace=False)
+            for j, k in enumerate(kinds):
+                if k in moved:
+                    x[j] = np.clip(x[j] + rng.normal(0.0, 1e-3) * max(1.0, abs(x[j])), lo[j], hi[j])
+            points.append(x)
+        for x in points:
+            got = staged(x)
+            assert _bits(got, d.residuals(x))
+            got[:] = 0.0  # the caller's copy
+            assert _bits(staged(x), d.residuals(x))
+
+    def test_a_design_with_a_parameter_no_stage_reads_is_not_staged(self) -> None:
+        stints = _solver_stints()
+        d = ss._Design(
+            [s for s in stints if s.condition == "dry"], [("A", "dry"), ("B", "dry")], {}
+        )
+        assert ss._StagedResiduals.applies(d)
+        d = ss._Design(
+            [s for s in stints if s.condition == "dry"], [("A", "dry"), ("B", "dry")], {},
+            cool_mode="speed",
+        )  # fmt: skip
+        assert not ss._StagedResiduals.applies(d)
+
+    def test_the_sparsity_is_the_pattern_built_entry_by_entry(self) -> None:
+        for d in (
+            _dry_design(_solver_stints()),
+            ss._Design(_solver_stints(), [("A", "wet")], {}, v_corr=True, share_b="cars"),
+        ):
+            got, ref = d.jac_sparsity(), _cell_by_cell_pattern(d)
+            assert got.shape == ref.shape and got.has_sorted_indices
+            for name in ("data", "indices", "indptr"):
+                assert _bits(getattr(got, name), getattr(ref, name))
+
+    def test_a_car_labelled_empty_is_a_car_of_its_own(self) -> None:
+        """A parameter of the car labelled ``""`` reads that car's rows only
+        (the pattern built entry by entry took an empty label for no car)."""
+        import dataclasses
+
+        dry = [s for s in _solver_stints() if s.condition == "dry"]
+        d = ss._Design(
+            [dataclasses.replace(s, car="" if s.car == "A" else s.car) for s in dry],
+            [("", "dry"), ("B", "dry")],
+            {},
+        )
+        mask = d.fin & (d.cell >= 0)[:, None]
+        row_car = np.repeat(d.car_idx[:, None], 4, axis=1)[mask]
+        col = d.jac_sparsity().toarray()[:, d.names.index("a||fl|dry")]
+        assert d.cars[0] == "" and np.array_equal(col == 1, row_car == 0)
+
+    def test_the_grouped_differences_are_scipys(self) -> None:
+        from scipy.optimize._numdiff import approx_derivative, group_columns
+
+        d = _dry_design(_solver_stints())
+        fun = ss._StagedResiduals(d)
+        x0, lo, hi = d.bounds({})
+        pattern = d.jac_sparsity()
+        jac = ss._GroupedDifferences.of(fun, pattern, lo, hi)
+        assert jac is not None  # this scipy has what the Jacobian is made with
+        x_hi = x0.copy()
+        x_hi[0] = hi[0] - 1e-12  # a step that must be taken backwards, off the bound
+        for x in (x0, x_hi, (lo + hi) / 2):
+            want = approx_derivative(
+                d.residuals,
+                x,
+                method="2-point",
+                f0=d.residuals(x),
+                bounds=(lo, hi),
+                sparsity=(pattern, group_columns(pattern)),
+            ).tocsr()
+            got = jac(x)
+            for name in ("data", "indices", "indptr"):
+                assert _bits(
+                    getattr(got, name).astype(getattr(want, name).dtype), getattr(want, name)
+                )
+            assert got.dtype == want.dtype and got.shape == want.shape
+
+    def test_a_fit_is_the_fit_scipy_differences_to_the_last_bit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import dataclasses
+        import pickle
+
+        stints = _solver_stints()
+        fast = ss.fit_cells(stints, max_nfev=40, **_SOLVER_ARGS)
+
+        def scipys(d, x0, lo, hi, max_nfev):  # type: ignore[no-untyped-def]
+            return ss.least_squares(
+                d.residuals, x0, bounds=(lo, hi), method="trf", x_scale="jac",
+                max_nfev=max_nfev, jac_sparsity=_cell_by_cell_pattern(d), tr_solver="lsmr",
+            )  # fmt: skip
+
+        monkeypatch.setattr(ss, "_solve", scipys)
+        slow = ss.fit_cells(stints, max_nfev=40, **_SOLVER_ARGS)
+        assert ("A", "fl", "wet") in fast.ab  # both solves ran
+        assert pickle.dumps(dataclasses.asdict(fast)) == pickle.dumps(dataclasses.asdict(slow))
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"p_mode": "anchor", "p_exp": 0.3},
+            {"cool_mode": "speed", "cool_beta": 2.0},
+            {"fixed_cool": {"w|road": 0.4}},
+        ],
+        ids=["a fixed pressure exponent", "a fixed cooling slope", "a held sink weight"],
+    )
+    def test_a_design_no_stage_reads_whole_is_scipys(
+        self, monkeypatch: pytest.MonkeyPatch, extra: dict
+    ) -> None:
+        """A design whose residuals read what no stage reads (the pressure
+        exponent, the cooling's speed slope, a held weight of the road in
+        the sink) is not staged, and its fit is the one scipy's own
+        differences give, to the last bit."""
+        import dataclasses
+        import pickle
+
+        stints = [  # a road warmer than the air, so that the sink's weight tells
+            dataclasses.replace(s, surf=np.full_like(s.obs, s.t_eff_c + 12.0))
+            for s in _solver_stints()
+        ]
+        made: list[ss._Design] = []
+        real = ss._StagedResiduals.__init__
+
+        def counted(self: ss._StagedResiduals, d: ss._Design) -> None:
+            made.append(d)
+            real(self, d)
+
+        monkeypatch.setattr(ss._StagedResiduals, "__init__", counted)
+        fast = ss.fit_cells(stints, max_nfev=40, **_SOLVER_ARGS, **extra)
+        assert not made
+
+        def scipys(d, x0, lo, hi, max_nfev):  # type: ignore[no-untyped-def]
+            return ss.least_squares(
+                d.residuals, x0, bounds=(lo, hi), method="trf", x_scale="jac",
+                max_nfev=max_nfev, jac_sparsity=_cell_by_cell_pattern(d), tr_solver="lsmr",
+            )  # fmt: skip
+
+        monkeypatch.setattr(ss, "_solve", scipys)
+        slow = ss.fit_cells(stints, max_nfev=40, **_SOLVER_ARGS, **extra)
+        assert pickle.dumps(dataclasses.asdict(fast)) == pickle.dumps(dataclasses.asdict(slow))
