@@ -476,8 +476,10 @@ def support_of(model: cm.CarModel, layout_id: str) -> dict:
     the car's wet build laps (``meta.use_range_wet``, likewise the
     layout's own or the car's): ``use_min_dry`` keeps the dry laps' slow
     end and ``wet_laps`` says how many wet laps stand behind the rest."""
-    ranges = model.meta.get("use_range") or {}
-    if layout_id in ranges:
+    ranges = model.meta.get("use_range")
+    if ranges is None:
+        ranges = {}
+    if layout_id in ranges:  # a lazily solved range (`car_gate.UseRanges`) solves this one
         own = [ranges[layout_id]]
         source = "the car's laps at this layout"
     else:

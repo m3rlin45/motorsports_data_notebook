@@ -38,6 +38,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -267,6 +268,7 @@ def reference_u(
             [_lap_car(drive, row) for row in recs],
             [float(row["lap_time_s"]) for row in recs],
             guess=guess,
+            nodes=False,
         )
         us: dict[str, float] = {}
         for row, u in zip(recs, got.u):
@@ -300,35 +302,98 @@ def use_range(
     target outside it is answered and flagged). With ``basis="wet"`` it
     is the wet build laps', each as a lower use of the same car on the dry
     track (gate D2's null, which is how the wet is driven): the use of
-    the dry limit a wet lap comes to, down to the wettest logged day."""
-    drive = as_drive(who)
-    own = rows[(rows["car"] == car) & (rows["basis"] == basis)]
-    out: dict[str, dict] = {}
-    for layout, grp in own.groupby("layout_id"):
-        if layout not in tracks:
-            continue
-        recs = _records(grp)
-        got = sv.solve_laps(
-            profile_of(drive, tracks[str(layout)]),
-            [_lap_car(drive, row) for row in recs],
-            [float(row["lap_time_s"]) for row in recs],
-            guess=typical_use(who),
-        )
-        use = np.asarray(got.u, float)[np.asarray(got.ok, bool)]
-        use = use[np.isfinite(use)]
-        if use.size == 0:
-            continue
-        lo, mid, hi = np.percentile(use, [5.0, 50.0, 95.0])
-        out[str(layout)] = {
-            "min": float(use.min()),
-            "p05": float(lo),
-            "median": float(mid),
-            "p95": float(hi),
-            "max": float(use.max()),
-            "laps": int(use.size),
-            "days": int(grp["date"].nunique()) if "date" in grp.columns else 0,
-        }
-    return out
+    the dry limit a wet lap comes to, down to the wettest logged day.
+    :class:`UseRanges` is the same, solved a layout at a time as it is
+    read."""
+    return dict(UseRanges(who, tracks, rows, car, basis).items())
+
+
+class UseRanges(Mapping[str, dict]):
+    """:func:`use_range` as a mapping that solves a layout's laps the first
+    time the layout is read (``in``, ``[]``, ``get``), and every layout's
+    only when all are (iterated, counted or compared): what reads one
+    layout's range, as a pace table's support does, solves that layout
+    alone. The cars, the lap times, the tracks' profiles and the guess
+    are taken when it is made, so what it gives is what :func:`use_range`
+    would have given then, whenever it is read; the layouts come in the
+    same order.
+
+    Parameters
+    ----------
+    who : CarModel, Drive or SolverCar
+        The car the laps are driven with.
+    tracks : dict
+        Layout -> its track.
+    rows : DataFrame
+        Build laps (``car, layout_id, basis, lap_time_s`` and the day's keys).
+    car : str
+        The car whose laps are read.
+    basis : str
+        ``dry`` or ``wet``."""
+
+    def __init__(
+        self,
+        who: Who,
+        tracks: dict[str, trk.TrackModel],
+        rows: pd.DataFrame,
+        car: str,
+        basis: str = "dry",
+    ) -> None:
+        drive = as_drive(who)
+        guess = typical_use(who)
+        own = rows[(rows["car"] == car) & (rows["basis"] == basis)]
+        self._laps: dict[str, tuple] = {}
+        for layout, grp in own.groupby("layout_id"):
+            if layout not in tracks:
+                continue
+            recs = _records(grp)
+            self._laps[str(layout)] = (
+                profile_of(drive, tracks[str(layout)]),
+                [_lap_car(drive, row) for row in recs],
+                [float(row["lap_time_s"]) for row in recs],
+                guess,
+                int(grp["date"].nunique()) if "date" in grp.columns else 0,
+            )
+        self._solved: dict[str, dict | None] = {}
+
+    def _range(self, layout: str) -> dict | None:
+        if layout not in self._solved:
+            profile, cars, times, guess, days = self._laps[layout]
+            got = sv.solve_laps(profile, cars, times, guess=guess, nodes=False)
+            use = np.asarray(got.u, float)[np.asarray(got.ok, bool)]
+            use = use[np.isfinite(use)]
+            if use.size == 0:
+                self._solved[layout] = None
+            else:
+                lo, mid, hi = np.percentile(use, [5.0, 50.0, 95.0])
+                self._solved[layout] = {
+                    "min": float(use.min()),
+                    "p05": float(lo),
+                    "median": float(mid),
+                    "p95": float(hi),
+                    "max": float(use.max()),
+                    "laps": int(use.size),
+                    "days": days,
+                }
+        return self._solved[layout]
+
+    def __getitem__(self, layout: str) -> dict:
+        got = self._range(layout) if layout in self._laps else None
+        if got is None:
+            raise KeyError(layout)
+        return got
+
+    def __contains__(self, layout: object) -> bool:
+        return isinstance(layout, str) and layout in self._laps and self._range(layout) is not None
+
+    def __iter__(self) -> Iterator[str]:
+        return (layout for layout in self._laps if self._range(layout) is not None)
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def __bool__(self) -> bool:
+        return any(True for _ in self)
 
 
 def _with_mu_y(model: cm.CarModel, mu_y: float, *, hold_use: bool = False) -> cm.CarModel:
@@ -524,6 +589,7 @@ def set_use(
                 cars,
                 [float(rec["lap_time_s"]) for rec in recs],
                 guess=guess.get(layout, 1.0),
+                nodes=False,
             )
             guess[layout] = np.where(got.ok, got.u, 1.0)
             good = got.ok[own.lap]
@@ -707,6 +773,7 @@ def fed_use(who: Who, tracks: dict[str, trk.TrackModel], fed: pd.DataFrame) -> d
             [_lap_car(drive, row) for row in recs],
             [float(row["lap_time_s"]) for row in recs],
             guess=typical_use(who),
+            nodes=False,
         )
         solved = grp.assign(
             use=np.where(np.asarray(got.ok, bool), np.asarray(got.u, float), np.nan)

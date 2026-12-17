@@ -912,9 +912,11 @@ def solve_laps(
     *,
     guess: float | Sequence[float] | np.ndarray = 1.0,
     wet: bool = False,
+    nodes: bool = True,
 ) -> LapBatch:
     """:func:`solve_u_near` for many laps of one track at once, and each
-    lap driven at the u found.
+    lap driven at the u found (``nodes=False``: not driven, for a caller
+    that reads only the u; ``v_node_ms`` then has no rows).
 
     ``cars`` is one car for every lap or one per lap (a lap's own
     powertrain, shift point and air), ``guess`` likewise. The laps have
@@ -933,7 +935,9 @@ def solve_laps(
     if USE_COMPILED and profile.closed:
         spread = laps > 1 and laps * profile.n >= PARALLEL_MIN_NODES
         run = _kernel.solve_lanes_parallel if spread else _kernel.solve_lanes
-        u, status, v = run(target, start, *_lanes(profile, own, wet))
+        lanes = _lanes(profile, own, wet)
+        group, first = _bracket_groups(start, lanes)
+        u, status, v = run(target, start, group, first, nodes, *lanes)
     else:
         parts = [
             _tensor.solve_lanes(
@@ -952,8 +956,23 @@ def solve_laps(
             # past the cap the lap time is the capped car's: solved again on it
             u[i], good = _solve_capped(profile, car, float(target[i]), wet)
             ok[i] = good
-            v[i] = drive_laps(profile, car, [u[i]], wet=wet).v_node_ms[0] if good else np.nan
-    return LapBatch(u, ok, np.where(ok, target, np.nan), v)
+            if nodes:
+                v[i] = drive_laps(profile, car, [u[i]], wet=wet).v_node_ms[0] if good else np.nan
+    return LapBatch(u, ok, np.where(ok, target, np.nan), v if nodes else v[:0])
+
+
+def _bracket_groups(guess: np.ndarray, lanes: tuple) -> tuple[np.ndarray, np.ndarray]:
+    """The lanes of :func:`_lanes` that open the same first bracket on the
+    same car (``_kernel.bracket_times``: the guess, the power table and
+    the car's seven numbers, bit for bit): each lane's group and a lane of
+    each group."""
+    numbers = np.column_stack([guess, *lanes[7:14]]).astype(float)
+    bits = np.column_stack([numbers.view(np.uint64), lanes[6].astype(np.uint64)])
+    _, first, group = np.unique(bits, axis=0, return_index=True, return_inverse=True)
+    return (
+        np.ascontiguousarray(group.reshape(-1), dtype=np.int64),
+        np.ascontiguousarray(first, dtype=np.int64),
+    )
 
 
 def _solve_capped(

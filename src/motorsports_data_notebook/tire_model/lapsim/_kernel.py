@@ -119,6 +119,61 @@ def _step_back(  # type: ignore[no-untyped-def]
     return v_i
 
 
+#: Past this size :func:`_cannot_lower` does not answer: with every number
+#: of the road, the car and the speeds within it no step back can overflow
+#: (the largest product it makes is of five of them).
+SANE = 1e15
+
+
+@njit(cache=True)
+def _sane_road(kap, grd, kv, cos, gsb, lim, mu, mub, c, be, g, ds, floor, rounds):  # type: ignore[no-untyped-def]
+    """Whether the numbers :func:`_cannot_lower` stands on have the signs
+    and sizes it needs: every one finite and within :data:`SANE`; the
+    grips, the drag, the floor and the limits not negative, ``be`` in
+    [0, 1], ``g`` and ``ds`` positive, one round at least."""
+    if rounds < 1 or not (0.0 <= be <= 1.0) or not (0.0 < g <= SANE and 0.0 < ds <= SANE):
+        return False
+    if not (0.0 <= mu <= SANE and 0.0 <= mub <= SANE and 0.0 <= c <= SANE):
+        return False
+    if not 0.0 <= floor <= SANE:
+        return False
+    for i in range(len(lim)):
+        if not (0.0 <= lim[i] <= SANE and abs(kap[i]) <= SANE and abs(grd[i]) <= SANE):
+            return False
+        if not (abs(kv[i]) <= SANE and abs(cos[i]) <= SANE and abs(gsb[i]) <= SANE):
+            return False
+    return True
+
+
+@njit(cache=True)
+def _cannot_lower(v_j, v_i, i, j, kv, cos, grd, lim, g, ds, floor):  # type: ignore[no-untyped-def]
+    """Whether :func:`_step_back` from node j at ``v_j`` comes out at
+    ``v_i`` or above at node i, told without taking the step (on a road
+    and a car :func:`_sane_road` passed).
+
+    Each round of the step is ``sqrt(max(v_j² − ds·(b_j + b_i), floor²))``
+    with b_j :func:`_brake` at j and b_i at i at a speed up to ``lim[i]``.
+    Where the load on the tyres is not negative a brake is its tyres' part
+    and the drag, neither of which is positive, less the grade's part: at
+    most ``0 − g·grd``, as rounded. Every operation of a round is rounded
+    monotonically and the bound below is made of the same ones, so every
+    round, the last among them, is at least the bound. The loads are made
+    as :func:`_brake` makes them: at j at ``v_j``, at i at ``lim[i]`` where
+    the load falls with speed (``kv < 0``) and at no speed otherwise."""
+    if not (0.0 <= v_j <= SANE):
+        return False
+    if not g * cos[j] + v_j * v_j * kv[j] >= 0.0:
+        return False
+    if kv[i] < 0.0:
+        if not g * cos[i] + lim[i] * lim[i] * kv[i] >= 0.0:
+            return False
+    elif not g * cos[i] >= 0.0:
+        return False
+    e = v_j * v_j - ds * ((0.0 - g * grd[j]) + (0.0 - g * grd[i]))
+    floor2 = floor * floor
+    return math.sqrt(e if e > floor2 else floor2) >= v_i
+
+
 @njit(cache=True)
 def passes(  # type: ignore[no-untyped-def]
     kap,
@@ -217,34 +272,55 @@ def passes(  # type: ignore[no-untyped-def]
             v[0] = closing
             if abs(gap) < close_tol:
                 break
-        for _ in range(2):
+        # The pass back, twice over. A node's step back is a function of the
+        # node after it (and of the road) alone, so a node the second pass
+        # leaves as the first made it steps back as the first pass did, which
+        # lowers nothing: the second pass ends at the first node it does not
+        # lower, and is the first again (nothing) where the first left v[0].
+        v0 = v[0]
+        back = _step_back(
+            v[0], n - 1, 0, kap, cos, kv, grd, gsb, lim, mu, mub, c, g, be, ds, floor, rounds
+        )
+        if back < v[n - 1]:
+            v[n - 1] = back
+        sane = _sane_road(kap, grd, kv, cos, gsb, lim, mu, mub, c, be, g, ds, floor, rounds)
+        for i in range(n - 2, -1, -1):
+            if sane and _cannot_lower(v[i + 1], v[i], i, i + 1, kv, cos, grd, lim, g, ds, floor):
+                continue
+            back = _step_back(
+                v[i + 1],
+                i,
+                i + 1,
+                kap,
+                cos,
+                kv,
+                grd,
+                gsb,
+                lim,
+                mu,
+                mub,
+                c,
+                g,
+                be,
+                ds,
+                floor,
+                rounds,
+            )
+            if back < v[i]:
+                v[i] = back
+        if v[0] != v0:
             back = _step_back(
                 v[0], n - 1, 0, kap, cos, kv, grd, gsb, lim, mu, mub, c, g, be, ds, floor, rounds
             )
-            if back < v[n - 1]:
-                v[n - 1] = back
-            for i in range(n - 2, -1, -1):
-                back = _step_back(
-                    v[i + 1],
-                    i,
-                    i + 1,
-                    kap,
-                    cos,
-                    kv,
-                    grd,
-                    gsb,
-                    lim,
-                    mu,
-                    mub,
-                    c,
-                    g,
-                    be,
-                    ds,
-                    floor,
-                    rounds,
-                )
-                if back < v[i]:
-                    v[i] = back
+            i = n - 1
+            while i >= 0 and back < v[i]:
+                v[i] = back
+                i -= 1
+                if i >= 0:
+                    back = _step_back(
+                        v[i + 1], i, i + 1, kap, cos, kv, grd, gsb, lim, mu, mub, c, g, be, ds,
+                        floor, rounds,
+                    )  # fmt: skip
     else:
         if not math.isnan(v_start):
             v[0] = v_start if v_start < lim[0] else lim[0]
@@ -530,6 +606,38 @@ def _bisect_u(target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, on
 
 
 @njit(cache=True)
+def _bracket(guess, cst):  # type: ignore[no-untyped-def]
+    """The two ends of the first bracket :func:`_solve_u` opens around a
+    finite ``guess``."""
+    lo = guess * 0.94
+    if lo < cst[U_MIN]:
+        lo = cst[U_MIN]
+    hi = guess * 1.06
+    if hi > cst[U_MAX]:
+        hi = cst[U_MAX]
+    return lo, hi
+
+
+@njit(cache=True)
+def bracket_times(guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
+    """The lap times at the two ends of the first bracket around ``guess``
+    (:func:`_bracket`), driven as :func:`_solve_u` drives them; NaN for a
+    guess that is not finite, which opens no bracket. They are the car's
+    and the guess's, not the lap time's: lanes of one car and one guess
+    share them (:func:`solve_lanes`)."""
+    if not math.isfinite(guess):
+        return np.nan, np.nan
+    lo, hi = _bracket(guess, cst)
+    t_lo = lap_nodes(
+        kap, grd, kv, cos, gsb, ptab, mu_y * lo * w, mu_b * lo * w, c, kc, be, ons, cst, out
+    )
+    t_hi = lap_nodes(
+        kap, grd, kv, cos, gsb, ptab, mu_y * hi * w, mu_b * hi * w, c, kc, be, ons, cst, out
+    )
+    return t_lo, t_hi
+
+
+@njit(cache=True)
 def _solve_u(target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
     """:func:`.solver.solve_u_near`: a bracket opened around the guess and
     widened until it holds the lap time, then Brent's method (scipy's
@@ -538,16 +646,28 @@ def _solve_u(target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, 
         return _bisect_u(
             target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
         )
+    t_lo, t_hi = bracket_times(
+        guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
+    )
+    return _search_u(
+        target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons,
+        cst, out,
+    )  # fmt: skip
+
+
+@njit(cache=True)
+def _search_u(target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
+    """:func:`_solve_u` from the lap times at its first bracket's two ends
+    (:func:`bracket_times`)."""
+    if not (math.isfinite(target) and math.isfinite(guess)):
+        return _bisect_u(
+            target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
+        )
     u_min = cst[U_MIN]
     u_max = cst[U_MAX]
-    lo = guess * 0.94
-    if lo < u_min:
-        lo = u_min
-    hi = guess * 1.06
-    if hi > u_max:
-        hi = u_max
-    f_lo = _miss(lo, target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out)
-    f_hi = _miss(hi, target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out)
+    lo, hi = _bracket(guess, cst)
+    f_lo = t_lo - target  # what _miss makes of each end
+    f_hi = t_hi - target
     for _ in range(8):
         if f_lo >= 0.0 >= f_hi:
             break
@@ -642,29 +762,65 @@ def _solve_u(target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, 
 def solve_lane(target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
     """The u at which one lane laps in ``target`` and its status; the
     lap's node speeds at that u are left in ``out`` (NaN without a root)."""
-    u, status = _solve_u(
-        target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
+    t_lo, t_hi = bracket_times(
+        guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
     )
-    if status == OK:
-        lap_nodes(
-            kap, grd, kv, cos, gsb, ptab, mu_y * u * w, mu_b * u * w, c, kc, be, ons, cst, out
-        )
+    return _lane(
+        target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons,
+        cst, out, True,
+    )  # fmt: skip
+
+
+@njit(cache=True)
+def _lane(target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out, nodes):  # type: ignore[no-untyped-def]
+    """:func:`solve_lane` from its first bracket's lap times; with
+    ``nodes`` False the lap is not driven again at the u found and
+    ``out`` holds whatever the search left in it."""
+    if math.isfinite(target) and math.isfinite(guess):
+        u, status = _search_u(
+            target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be,
+            ons, cst, out,
+        )  # fmt: skip
     else:
-        out[:] = np.nan
+        u, status = _bisect_u(
+            target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
+        )
+    if nodes:
+        if status == OK:
+            lap_nodes(
+                kap, grd, kv, cos, gsb, ptab, mu_y * u * w, mu_b * u * w, c, kc, be, ons, cst, out
+            )
+        else:
+            out[:] = np.nan
     return u, status
 
 
 @njit(cache=True)
-def solve_lanes(target, guess, kap, grd, kv, cos, gsb, ptabs, which, mu_y, mu_b, w, c, kc, be, ons, cst):  # type: ignore[no-untyped-def]
-    """:func:`solve_lane` for every lane, one after the other."""
+def solve_lanes(target, guess, group, first, nodes, kap, grd, kv, cos, gsb, ptabs, which, mu_y, mu_b, w, c, kc, be, ons, cst):  # type: ignore[no-untyped-def]
+    """:func:`solve_lane` for every lane, one after the other, the first
+    bracket's two laps driven once for each group of lanes of one car and
+    one guess (``group``: each lane's; ``first``: a lane of each group;
+    :func:`bracket_times`). Without ``nodes`` no lap is driven at the u
+    found and ``v`` has no rows."""
     lanes = len(target)
+    n = len(kap)
+    t_lo = np.empty(len(first))
+    t_hi = np.empty(len(first))
+    out = np.empty(n)
+    for k in range(len(first)):
+        b = first[k]
+        t_lo[k], t_hi[k] = bracket_times(
+            guess[b], kap, grd, kv, cos, gsb, ptabs[which[b]], mu_y[b], mu_b[b], w[b], c[b],
+            kc[b], be[b], ons[b], cst, out,
+        )  # fmt: skip
     u = np.empty(lanes)
     status = np.empty(lanes, np.int64)
-    v = np.empty((lanes, len(kap)))
+    v = np.empty((lanes if nodes else 0, n))
     for b in range(lanes):
-        got = solve_lane(
-            target[b], guess[b], kap, grd, kv, cos, gsb, ptabs[which[b]], mu_y[b], mu_b[b], w[b],
-            c[b], kc[b], be[b], ons[b], cst, v[b],
+        got = _lane(
+            target[b], guess[b], t_lo[group[b]], t_hi[group[b]], kap, grd, kv, cos, gsb,
+            ptabs[which[b]], mu_y[b], mu_b[b], w[b], c[b], kc[b], be[b], ons[b], cst,
+            v[b] if nodes else out, nodes,
         )  # fmt: skip
         u[b] = got[0]
         status[b] = got[1]
@@ -672,16 +828,29 @@ def solve_lanes(target, guess, kap, grd, kv, cos, gsb, ptabs, which, mu_y, mu_b,
 
 
 @njit(cache=True, parallel=True)
-def solve_lanes_parallel(target, guess, kap, grd, kv, cos, gsb, ptabs, which, mu_y, mu_b, w, c, kc, be, ons, cst):  # type: ignore[no-untyped-def]
-    """:func:`solve_lanes` with the lanes spread over the cores."""
+def solve_lanes_parallel(target, guess, group, first, nodes, kap, grd, kv, cos, gsb, ptabs, which, mu_y, mu_b, w, c, kc, be, ons, cst):  # type: ignore[no-untyped-def]
+    """:func:`solve_lanes` with the groups' brackets, then the lanes,
+    spread over the cores."""
     lanes = len(target)
+    n = len(kap)
+    t_lo = np.empty(len(first))
+    t_hi = np.empty(len(first))
+    for k in prange(len(first)):
+        b = first[k]
+        got = bracket_times(
+            guess[b], kap, grd, kv, cos, gsb, ptabs[which[b]], mu_y[b], mu_b[b], w[b], c[b],
+            kc[b], be[b], ons[b], cst, np.empty(n),
+        )  # fmt: skip
+        t_lo[k] = got[0]
+        t_hi[k] = got[1]
     u = np.empty(lanes)
     status = np.empty(lanes, np.int64)
-    v = np.empty((lanes, len(kap)))
+    v = np.empty((lanes if nodes else 0, n))
     for b in prange(lanes):
-        got = solve_lane(
-            target[b], guess[b], kap, grd, kv, cos, gsb, ptabs[which[b]], mu_y[b], mu_b[b], w[b],
-            c[b], kc[b], be[b], ons[b], cst, v[b],
+        got = _lane(
+            target[b], guess[b], t_lo[group[b]], t_hi[group[b]], kap, grd, kv, cos, gsb,
+            ptabs[which[b]], mu_y[b], mu_b[b], w[b], c[b], kc[b], be[b], ons[b], cst,
+            v[b] if nodes else np.empty(n), nodes,
         )  # fmt: skip
         u[b] = got[0]
         status[b] = got[1]
@@ -718,6 +887,7 @@ def drive_lanes_parallel(u, kap, grd, kv, cos, gsb, ptabs, which, mu_y, mu_b, w,
 
 __all__ = [
     "HAVE_NUMBA",
+    "bracket_times",
     "drive_lanes",
     "drive_lanes_parallel",
     "lap_nodes",

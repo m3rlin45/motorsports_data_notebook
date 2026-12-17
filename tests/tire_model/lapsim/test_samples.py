@@ -306,6 +306,34 @@ class TestApexRows:
         cos = math.cos(0.05) / math.sqrt(1 + 0.03**2)
         assert a["load"] == pytest.approx(cos + 25.0**2 * (1e-4 + 0.02 * math.sin(0.05)) / G)
 
+    def test_a_laps_corners_are_looked_for_on_its_own_fixes_alone(self, monkeypatch):
+        # five laps, a gap off any lap, a lap whose fixes come back after
+        # another's, and holes in the speed and the lateral
+        n = 2600
+        rng = np.random.default_rng(4)
+        s = np.mod(np.arange(n) * 1.6, 800.0)
+        lap_of = (np.arange(n) * 1.6 // 800.0).astype(np.int64) + 3
+        lap_of[600:640] = -1
+        lap_of[1500:1520] = 4
+        lat = rng.normal(0.0, 1.0, n)
+        speed = 30.0 + rng.normal(0.0, 3.0, n)
+        speed[rng.random(n) < 0.02] = np.nan
+        lat[rng.random(n) < 0.02] = np.nan
+        acc = np.where(rng.random(n) < 0.5, rng.normal(0.0, 1.0, n), np.nan)
+        sig = _signals(n, lat_g=lat, speed=speed, lat_acc=acc)
+        spans = smp._lap_spans(lap_of)
+        assert [n for n, _, _ in spans] == [3, 4, 5, 6, 7, 8]
+        for num, first, last in spans:
+            own = np.flatnonzero(lap_of == num)
+            assert (first, last) == (own[0], own[-1])
+        got = smp.apex_rows(sig, self._track(), s, lap_of)
+        # every lap over the whole session, as the rows were read before
+        monkeypatch.setattr(
+            smp, "_lap_spans", lambda laps: [(k, 0, len(laps) - 1) for k, _, _ in spans]
+        )
+        whole = smp.apex_rows(sig, self._track(), s, lap_of)
+        assert len(got) > 10 and got.equals(whole)
+
     def test_a_sessions_lateral_in_the_tyres_frame(self):
         track = self._track()
         track.bank = np.full(track.n, 0.04)  # the left side higher

@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -583,6 +584,18 @@ APEX_COLUMNS = [
 ]
 
 
+def _lap_spans(lap_of: np.ndarray) -> list[tuple[int, int, int]]:
+    """``(lap_num, first, last)`` per lap of ``lap_of`` (a fix's lap, −1
+    off any), in the order of the laps: the indices of its first and its
+    last fix."""
+    at = np.flatnonzero(lap_of >= 0)
+    laps = lap_of[at]
+    nums, first = np.unique(laps, return_index=True)
+    _, from_end = np.unique(laps[::-1], return_index=True)
+    last = len(at) - 1 - from_end
+    return [(n, int(at[a]), int(at[b])) for n, a, b in zip(nums, first, last)]
+
+
 def apex_rows(
     sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
@@ -624,13 +637,22 @@ def apex_rows(
         near = (int(round(corner["s_apex"] / track.ds_m)) + np.arange(-reach, reach + 1)) % track.n
         road.append((float(np.median(left[near])), cos[near], kv[near]))
     rows: list[dict] = []
-    for lap_num in np.unique(lap_of[lap_of >= 0]):
-        in_lap = lap_of == lap_num
+    usable = np.isfinite(v) & np.isfinite(sig.lat_g)
+    for lap_num, first, last in _lap_spans(lap_of):
+        # a lap's fixes lie between its first and its last: its corners are
+        # looked for there and not over the whole session (the same fixes)
+        span = slice(first, last + 1)
+        s_lap = s[span]
+        in_lap = (lap_of[span] == lap_num) & usable[span]
         for k, corner in enumerate(track.corners):
             s_in, s_out, s_apex = corner["s_in"], corner["s_out"], corner["s_apex"]
             with np.errstate(invalid="ignore"):
-                inside = (s >= s_in) & (s <= s_out) if s_in <= s_out else (s >= s_in) | (s <= s_out)
-            idx = np.flatnonzero(in_lap & inside & np.isfinite(v) & np.isfinite(sig.lat_g))
+                inside = (
+                    (s_lap >= s_in) & (s_lap <= s_out)
+                    if s_in <= s_out
+                    else (s_lap >= s_in) | (s_lap <= s_out)
+                )
+            idx = first + np.flatnonzero(in_lap & inside)
             if idx.size < 3:
                 continue
             sign = float(corner["sign"])
@@ -726,6 +748,19 @@ def session_tables(
     sig = session_signals(root, session_id, track.layout_key, clean_laps)
     if sig is None:
         return None
+    return tables_on(sig, session_id, track, laps)
+
+
+def tables_on(
+    sig: Signals, session_id: str, track: trk.TrackModel, laps: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+    """:func:`session_tables` from the session's signals (its first step,
+    :func:`session_signals`, of the session's own files alone): its laps
+    placed on ``track``, the grade read there and the samples taken.
+    ``sig`` is left as it is."""
+    from copy import copy
+
+    sig = copy(sig)
     s, grade, lap_of = track_position(sig, track, laps)
     sig.lat_tyre = in_tyres_frame(sig, track, s)
     basis = dict(zip(laps["lap_num"].astype(int), laps["basis"]))
@@ -873,19 +908,33 @@ def car_tables(
         if (store / "signature.txt").read_text() == sig:
             return CarTables.load(store)
     clean = index[index["clean"]]
+
+    def _one(sid: str, grp: pd.DataFrame) -> dict[str, pd.DataFrame] | None:
+        layout = str(grp.iloc[0]["layout_id"])
+        return session_tables(root, sid, tracks[layout], grp, clean[clean["session_id"] == sid])
+
+    tables = assemble_tables(rows, _one)
+    if store is not None:
+        tables.save(store, sig)
+    return tables
+
+
+def assemble_tables(
+    rows: pd.DataFrame, one: Callable[[str, pd.DataFrame], dict[str, pd.DataFrame] | None]
+) -> CarTables:
+    """The :class:`CarTables` of the build laps ``rows`` from each
+    session's tables (``one(session_id, its rows)``: :func:`session_tables`
+    or the like), session by session in order."""
+    keys = ("car", "date", "layout_id", "logger_id")
     parts: dict[str, list[pd.DataFrame]] = {name: [] for name in TABLE_NAMES + ("speed_laps",)}
+    # each row's session keys, put in once the sessions' rows are together
+    own: dict[str, list[tuple[int, tuple[str, ...]]]] = {name: [] for name in parts}
     speed: dict[str, list[np.ndarray]] = {}
     lateral: dict[str, list[np.ndarray]] = {}
     for sid, grp in rows.groupby("session_id", sort=True):
         first = grp.iloc[0]
         try:
-            got = session_tables(
-                root,
-                str(sid),
-                tracks[str(first["layout_id"])],
-                grp,
-                clean[clean["session_id"] == sid],
-            )
+            got = one(str(sid), grp)
         except Exception:  # noqa: BLE001 - one unreadable session must not stop the tables
             logger.warning("car tables: failed for %s", sid, exc_info=True)
             continue
@@ -900,21 +949,32 @@ def car_tables(
         lateral.setdefault(layout, []).append(own_lat)
         got["speed_laps"]["row"] = sum(len(v) for v in traces) + np.arange(len(v_grid))
         traces.append(np.asarray(v_grid))
+        values = tuple(str(first[col]) for col in keys)
         for name, tbl in got.items():
-            for i, col in enumerate(("car", "date", "layout_id", "logger_id")):
-                tbl.insert(1 + i, col, str(first[col]))
+            if any(col in tbl.columns for col in keys):
+                raise ValueError(f"{sid}: the {name} table has a session key of its own")
             parts[name].append(tbl)
-    tables = CarTables(
-        **{
-            name: (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame())
-            for name, frames in parts.items()
-        },
+            own[name].append((len(tbl), values))
+
+    def _together(name: str) -> pd.DataFrame:
+        frames = parts[name]
+        if not frames:
+            return pd.DataFrame()
+        out = pd.concat(frames, ignore_index=True)
+        counts = [n for n, _ in own[name]]
+        for i, col in enumerate(keys):
+            values = [v[i] for _, v in own[name]]
+            if len(out):
+                out.insert(1 + i, col, np.repeat(np.array(values, dtype=object), counts))
+            else:  # typed as a session's own key put into its empty table is
+                out.insert(1 + i, col, values[0])
+        return out
+
+    return CarTables(
+        **{name: _together(name) for name in parts},
         speed={k: np.vstack(v) for k, v in speed.items() if v},
         lateral={k: np.vstack(v) for k, v in lateral.items() if v},
     )
-    if store is not None:
-        tables.save(store, sig)
-    return tables
 
 
 # ---------------------------------------------------------------- summaries
