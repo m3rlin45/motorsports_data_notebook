@@ -36,6 +36,8 @@ parquet file for ad-hoc queries.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -558,7 +560,10 @@ def gas_drift_screen(laps: pd.DataFrame) -> pd.DataFrame:
 
 
 def drifting_tpms(
-    screen: pd.DataFrame, false_flag_rate: float = DRIFT_FALSE_FLAG_RATE
+    screen: pd.DataFrame,
+    false_flag_rate: float = DRIFT_FALSE_FLAG_RATE,
+    *,
+    without: frozenset[str] | set[str] = frozenset(),
 ) -> pd.DataFrame:
     """Flag the tyres that lose gas through a session (#373).
 
@@ -575,16 +580,22 @@ def drifting_tpms(
     flagged; a tyre does not gain gas in a session. Nothing is flagged on
     fewer than :data:`DRIFT_MIN_SCREENED` tyre-sessions.
 
+    ``without`` are sessions the threshold is read without (a holdout's
+    held-out sessions): ``m``, ``s`` and ``N`` are of the other sessions'
+    tyres, and every tyre of ``screen``, theirs among them, is judged
+    against it on its own change.
+
     Returns ``screen`` with ``flagged`` and the ``threshold_pct`` and
     ``reference_band_pct`` used.
     """
     out = screen.copy()
-    n = len(out)
+    left = ~out["session_id"].astype(str).isin({str(x) for x in without}).to_numpy(dtype=bool)
+    n = int(left.sum())
     if n < DRIFT_MIN_SCREENED:
         return out.assign(flagged=False, threshold_pct=np.nan, reference_band_pct=np.nan)
     change = out["change_pct"].to_numpy(dtype=np.float64)
-    m = float(np.median(change))
-    s = 1.4826 * float(np.median(np.abs(change - m)))
+    m = float(np.median(change[left]))
+    s = 1.4826 * float(np.median(np.abs(change[left] - m)))
     z = NormalDist().inv_cdf(1.0 - false_flag_rate / n)
     band = z * s
     sound_reference = np.array(
@@ -597,20 +608,53 @@ def drifting_tpms(
 
 
 @lru_cache(maxsize=4)
-def _drifting_tpms_flags(
-    root_str: str, signature: tuple[tuple[str, int, int], ...]
-) -> frozenset[tuple[str, str]]:
-    """The ``(session_id, corner)`` pairs :func:`drifting_tpms` flags over
-    every session of the dataset at ``root``, cleaned by steps 1–3 with the
-    default filters. Cached per dataset state."""
+def _drift_screen(root_str: str, signature: tuple[tuple[str, int, int], ...]) -> pd.DataFrame:
+    """:func:`gas_drift_screen` of every session of the dataset at ``root``,
+    cleaned by steps 1–3 with the default filters: a row per session and
+    tyre, of that session's own laps alone. Cached per dataset state."""
     root = Path(root_str)
     files = sorted(laps_dir(root).glob("*.parquet"))
     if not files:
-        return frozenset()
+        return pd.DataFrame()
     laps = pa.concat_tables(
         [pq.read_table(f) for f in files], promote_options="default"
     ).to_pandas()
-    flags = drifting_tpms(gas_drift_screen(_clean_steps_1_to_3(root, laps, None)))
+    return gas_drift_screen(_clean_steps_1_to_3(root, laps, None))
+
+
+#: The sessions :func:`clean_laps` reads the drift threshold without
+#: (:func:`holding_out`).
+_HELD_OUT: dict[str, frozenset[str]] = {"ids": frozenset()}
+
+
+@contextmanager
+def holding_out(session_ids: Iterable[str]) -> Iterator[None]:
+    """Inside the block :func:`clean_laps` flags drifting tyres on the
+    threshold read without ``session_ids`` (a holdout fold's held-out
+    sessions; :func:`drifting_tpms`' ``without``): the sessions left
+    decide which tyres are masked, the held-out ones' among them."""
+    before = _HELD_OUT["ids"]
+    _HELD_OUT["ids"] = frozenset(str(s) for s in session_ids)
+    try:
+        yield
+    finally:
+        _HELD_OUT["ids"] = before
+
+
+@lru_cache(maxsize=8)
+def _drifting_tpms_flags(
+    root_str: str,
+    signature: tuple[tuple[str, int, int], ...],
+    without: frozenset[str] = frozenset(),
+) -> frozenset[tuple[str, str]]:
+    """The ``(session_id, corner)`` pairs :func:`drifting_tpms` flags over
+    every session of the dataset at ``root`` (:func:`_drift_screen`), the
+    threshold read without the sessions ``without``. Cached per dataset
+    state and sessions left out."""
+    screen = _drift_screen(root_str, signature)
+    if screen.empty:
+        return frozenset()
+    flags = drifting_tpms(screen, without=without)
     hit = flags[flags["flagged"]]
     for sid, corner, change, threshold in zip(
         hit["session_id"], hit["corner"], hit["change_pct"], hit["threshold_pct"]
@@ -679,16 +723,62 @@ def clean_laps(root: Path, laps: pd.DataFrame, cfg: FilterConfig | None = None) 
     Rows whose session has a TPMS timeseries under ``root`` get their TPMS
     summary columns replaced by the cleaned values; the others keep what the
     frame had. A corner that :func:`drifting_tpms` flags over the whole
-    dataset has its TPMS columns masked for that session. A frame that lacks
+    dataset (the threshold read without the sessions of a
+    :func:`holding_out` block) has its TPMS columns masked for that
+    session. A frame that lacks
     the filter inputs (synthetic test data, frames that were cleaned
     already) is returned unchanged when it carries a ``tire_usable`` column.
     """
+    out, drift = clean_laps_but_drift(root, laps, cfg)
+    if drift:
+        out = mask_corner_sessions(out, drifting_flags(root))
+    return out
+
+
+def clean_laps_but_drift(
+    root: Path, laps: pd.DataFrame, cfg: FilterConfig | None = None
+) -> tuple[pd.DataFrame, bool]:
+    """:func:`clean_laps` but the drift mask, and whether :func:`clean_laps`
+    masks the drifting tyres (:func:`drifting_flags`) in it. The mask sets
+    TPMS summary columns of whole (session, corner) pairs to NaN, so it can
+    be put on any frame of these rows, filtered or not.
+
+    Parameters
+    ----------
+    root : Path
+        The dataset root the laps were read from.
+    laps : pandas.DataFrame
+        The laps frame as read.
+    cfg : FilterConfig, optional
+        The usability filters.
+
+    Returns
+    -------
+    tuple of (pandas.DataFrame, bool)
+        The cleaned frame, unmasked, and whether the mask applies.
+    """
     if not set(FILTER_INPUT_COLUMNS).issubset(laps.columns):
         if "tire_usable" in laps.columns:
-            return laps.copy()
+            return laps.copy(), False
         missing = sorted(set(FILTER_INPUT_COLUMNS) - set(laps.columns))
         raise ValueError(f"laps frame lacks the filter inputs {missing}")
     out = _clean_steps_1_to_3(root, laps, cfg)
-    if not out.empty and laps_dir(root).exists() and timeseries_dir(root).exists():
-        out = mask_corner_sessions(out, _drifting_tpms_flags(str(root), _dataset_signature(root)))
-    return out
+    drift = not out.empty and laps_dir(root).exists() and timeseries_dir(root).exists()
+    return out, drift
+
+
+def drifting_flags(root: Path) -> frozenset[tuple[str, str]]:
+    """The ``(session_id, corner)`` pairs :func:`clean_laps` masks as losing
+    gas: :func:`drifting_tpms` with its threshold read without the sessions
+    of the :func:`holding_out` block in force.
+
+    Parameters
+    ----------
+    root : Path
+        The dataset root.
+
+    Returns
+    -------
+    frozenset of tuple of (str, str)
+    """
+    return _drifting_tpms_flags(str(root), _dataset_signature(root), _HELD_OUT["ids"])

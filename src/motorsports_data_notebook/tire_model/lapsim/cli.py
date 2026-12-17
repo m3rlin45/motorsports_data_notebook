@@ -147,6 +147,22 @@ def main(argv: list[str] | None = None) -> int:
         "standing draw alone, as without the option.",
     )
     p_holdout.add_argument(
+        "--held-out-leak",
+        nargs="+",
+        default=[],
+        choices=["tracks", "cars", "compounds", "cleaning"],
+        help="For measurement only: put back a leak the strict holdout closes, to measure what "
+        "it was worth. These exist for nothing else; the holdout is the run without them. "
+        "`tracks`: lay the heat on the committed tracks (built from every session's laps, the "
+        "held-out ones among them) and drive the simulated arms on the old fold track; "
+        "`cars`: make the car with the held-out sessions in its lap verdicts, sample tables "
+        "and shift points; `compounds`: give a held-out session without a label the compound "
+        "the production EM inferred from its own temperatures; `cleaning`: read the threshold "
+        "that masks a tyre losing gas over every session's tyres, the held-out ones among them. "
+        "The sensor heat frame is strict in none of this: it runs only with `tracks` leaked. "
+        "The rows go to files of their own (`__leak-<name>`).",
+    )
+    p_holdout.add_argument(
         "--split",
         nargs="+",
         default=[],
@@ -480,6 +496,8 @@ def _run(
             served_steps=tuple(args.served_steps),
             arms=tuple(dict.fromkeys(["calculator", *args.arms])),
             draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
+            leaks=tuple(args.held_out_leak),
+            ground_dir=workspace / "gsi",
         )
     elif args.cmd == "pressure-pace-margins":
         from . import pressure_gate

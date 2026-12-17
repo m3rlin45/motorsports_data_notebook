@@ -35,13 +35,17 @@ those.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
+from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -177,6 +181,170 @@ def accel_delay(
     return best + 0.5 * float(np.median(np.diff(geom.t)))
 
 
+#: The lap traces kept while a :func:`keeping_traces` block is open (None:
+#: nothing kept).
+_TRACES: dict[tuple, Any] | None = None
+
+
+#: The run's store the traces of :func:`keeping_traces` are also kept in, as
+#: files (None: none).
+_STORE: Path | None = None
+
+
+@contextmanager
+def keeping_traces(
+    memo: dict[tuple, Any] | None = None, store: Path | None = None
+) -> Iterator[dict[tuple, Any]]:
+    """Inside the block :func:`load_layout_laps` reads each session's GPS
+    (and accelerometer) once and keeps its laps' traces and inertial lateral
+    (:func:`~.geometry.lap_trace`, by dataset root, session, layout and lap):
+    every track built in the block from a session's laps reads the same
+    traces, whatever else is in the build. A trace is of the session's own
+    file and the layout's committed gate alone. Of a build, the block keeps
+    only each lap's offsets from an open reference line, by the line's
+    bytes and the lap's trace (:func:`_open_offsets`, the last
+    :data:`OPEN_LINES_KEPT` lines of a layout): a row is a function of that
+    line and that lap alone, the same whichever build asks for it.
+    ``memo`` carries them across calls (e.g. the folds a worker scores):
+    keep it to one run, the dataset being read as it is when a session is
+    first read. Outside any block every build reads its sessions again.
+
+    ``store`` (a directory of the run's, shared by its processes) also
+    keeps each session's traces, every lap of it, and its pit out-laps as
+    files (:func:`stored`): the first process to read a session writes
+    them and the others read them back (:func:`fill_traces` reads them all
+    at a run's start, spread over its processes)."""
+    global _TRACES, _STORE
+    before = _TRACES, _STORE
+    _TRACES = {} if memo is None else memo
+    _STORE = None if store is None else Path(store)
+    try:
+        yield _TRACES
+    finally:
+        _TRACES, _STORE = before
+
+
+def stored(what: tuple, make: Callable[[], Any]) -> Any:
+    """``make()``, kept as a file of the store of the open
+    :func:`keeping_traces` block (none: made each time). ``what`` names it
+    whole (the dataset, the session, the layout, what of it): one session's
+    own data, read from its own files, so whichever process makes it makes
+    the same. A file is written whole under a name of its own and renamed
+    into place, so two processes making it at once leave one complete
+    file; the name read back is checked against ``what``.
+
+    Parameters
+    ----------
+    what : tuple
+        What is kept, whole: the file's name is its hash.
+    make : callable
+        Makes it, when no file has it.
+
+    Returns
+    -------
+    Any
+        What ``make()`` makes, or the file's copy of it."""
+    import os
+    import pickle
+
+    if _STORE is None:
+        return make()
+    path = _STORE / f"{hashlib.sha256(repr(what).encode()).hexdigest()[:40]}.pickle"
+    if path.exists():
+        kept, got = pickle.loads(path.read_bytes())
+        if kept != what:
+            raise RuntimeError(f"trace store: {path} holds {kept!r}, not {what!r}")
+        return got
+    got = make()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    part.write_bytes(pickle.dumps((what, got), protocol=pickle.HIGHEST_PROTOCOL))
+    os.replace(part, path)
+    return got
+
+
+def _lap_traces(
+    root: Path,
+    sid: str,
+    geom: geo.SessionGeometry,
+    lap_nums: Iterable[int],
+    slope: float | None,
+) -> tuple[dict[int, tuple[Any, np.ndarray | None, float]], float]:
+    """Per lap of ``lap_nums``: its trace (:func:`~.geometry.lap_trace`,
+    None where it has none), its inertial lateral g (with ``slope``, the
+    session's audit slope; None where the accelerometer does not cover
+    it) and the session's accelerometer delay; and that delay. A lap's
+    are a function of the session's files and of the lap alone."""
+    empty = np.zeros(0)
+    t_in, lat_in, imu_in = empty, empty, np.zeros(0, dtype=bool)
+    delay = float("nan")
+    if slope is not None:
+        t_in, lat_in, imu_in = _session_inertial(root, sid)
+        delay = accel_delay(geom, t_in, lat_in, imu_in)
+    usable = bool(np.isfinite(delay)) and t_in.size > 1
+    laps: dict[int, tuple[Any, np.ndarray | None, float]] = {}
+    for lap_num in lap_nums:
+        tr = geo.lap_trace(geom, int(lap_num))
+        lat_g = None
+        if usable and tr is not None and len(tr.t) >= 50:
+            i0, i1 = np.searchsorted(t_in, [tr.t[0], tr.t[-1]])
+            covered = (
+                i1 - i0 > 50
+                and bool(np.all(imu_in[i0:i1]))
+                and float(np.max(np.diff(t_in[i0:i1]))) <= 0.5
+                and t_in[i0] - tr.t[0] <= 0.5
+                and tr.t[-1] - t_in[i1 - 1] <= 0.5
+            )
+            if covered:
+                assert slope is not None
+                lat_g = np.interp(tr.t + delay, t_in, lat_in) / slope
+        laps[int(lap_num)] = (tr, lat_g, delay)
+    return laps, delay
+
+
+def whole_session(
+    root: Path,
+    sid: str,
+    layout_key: str,
+    slope: float | None,
+    geom: geo.SessionGeometry | None = None,
+) -> tuple[dict[int, tuple[Any, np.ndarray | None, float]], float] | None:
+    """:func:`_lap_traces` of every lap of the session that has a trace
+    (those :func:`~.geometry.match_laps` matches: any other lap has none),
+    and the delay; None for a session without geometry. ``geom``: the
+    session's geometry, when it is already read."""
+    if geom is None:
+        geom = geo.load_session_geometry(root, sid, layout_key)
+    if geom is None:
+        return None
+    return _lap_traces(root, sid, geom, sorted(geo.match_laps(geom)), slope)
+
+
+def _session_laps(
+    root: Path,
+    sid: str,
+    layout_key: str,
+    lap_nums: list[int],
+    slope: float | None,
+) -> dict[int, tuple[Any, np.ndarray | None, float]]:
+    """Per lap of ``lap_nums`` of the session: its trace, its inertial
+    lateral and the session's accelerometer delay (:func:`_lap_traces`).
+    Of the session's own files alone. Inside :func:`keeping_traces` every
+    lap of the session is read at once and kept (:func:`whole_session`,
+    and in the block's store), outside it the laps asked alone."""
+    key = (str(Path(root).resolve()), sid, str(layout_key), slope)
+    if _TRACES is None:
+        geom = geo.load_session_geometry(root, sid, layout_key)
+        return {} if geom is None else _lap_traces(root, sid, geom, lap_nums, slope)[0]
+    if key not in _TRACES:
+        _TRACES[key] = stored(("laps",) + key, lambda: whole_session(root, sid, layout_key, slope))
+    whole = _TRACES[key]
+    if whole is None:
+        return {}
+    every, delay = whole
+    return {n: every.get(int(n), (None, None, delay)) for n in lap_nums}
+
+
 def load_layout_laps(
     root: Path,
     layout_key: str,
@@ -197,35 +365,17 @@ def load_layout_laps(
         slopes = _session_slopes(sessions if sessions is not None else geo.load_sessions(root))
     out: list[LapRecord] = []
     for sid, grp in rows.groupby("session_id", sort=True):
-        geom = geo.load_session_geometry(root, str(sid), layout_key)
-        if geom is None:
-            continue
-        empty = np.zeros(0)
-        t_in, lat_in, imu_in = empty, empty, np.zeros(0, dtype=bool)
-        delay = float("nan")
-        if inertial and str(sid) in slopes:
-            t_in, lat_in, imu_in = _session_inertial(root, str(sid))
-            delay = accel_delay(geom, t_in, lat_in, imu_in)
-        usable = bool(np.isfinite(delay)) and t_in.size > 1
         ordered = grp.sort_values("lap_num")
+        nums = [int(n) for n in ordered["lap_num"]]
+        got = _session_laps(root, str(sid), layout_key, nums, slopes.get(str(sid)))
+        if not got:
+            continue
         for lap_num, car, date, lap_time in zip(
-            ordered["lap_num"], ordered["car"], ordered["date"], ordered["lap_time_s"]
+            nums, ordered["car"], ordered["date"], ordered["lap_time_s"]
         ):
-            tr = geo.lap_trace(geom, int(lap_num))
+            tr, lat_g, delay = got[lap_num]
             if tr is None or len(tr.t) < 50:
                 continue
-            lat_g = None
-            if usable:
-                i0, i1 = np.searchsorted(t_in, [tr.t[0], tr.t[-1]])
-                covered = (
-                    i1 - i0 > 50
-                    and bool(np.all(imu_in[i0:i1]))
-                    and float(np.max(np.diff(t_in[i0:i1]))) <= 0.5
-                    and t_in[i0] - tr.t[0] <= 0.5
-                    and tr.t[-1] - t_in[i1 - 1] <= 0.5
-                )
-                if covered:
-                    lat_g = np.interp(tr.t + delay, t_in, lat_in) / slopes[str(sid)]
             out.append(
                 LapRecord(
                     session_id=str(sid),
@@ -386,14 +536,20 @@ def lap_turns(trace: geo.LapTrace) -> int:
 
 
 def project_laps(
-    laps: Sequence[LapRecord], xr: np.ndarray, yr: np.ndarray, *, closed: bool = True
+    laps: Sequence[LapRecord],
+    xr: np.ndarray,
+    yr: np.ndarray,
+    *,
+    closed: bool = True,
+    offsets_only: bool = False,
 ) -> Projection:
     """Project ``laps`` onto the line ``(xr, yr)`` and bin their series.
 
     ``closed`` (the line's last vertex is its first) lets a lap's ends
     reach past the line's and fills the bins a lap does not reach from its
     other end (:func:`_bin_series`); the first reference, one lap's own
-    trace, is open.
+    trace, is open. ``offsets_only`` bins the offsets alone (the other
+    series are left NaN): what a projection made to move the line reads.
     """
     seg = np.hypot(np.diff(xr), np.diff(yr))
     grid = np.concatenate([[0.0], np.cumsum(seg)])
@@ -405,10 +561,12 @@ def project_laps(
         tr = lap.trace
         guess = tr.s * (length / tr.s[-1]) if tr.s[-1] > 0 else tr.s
         s, off = project_onto(xr, yr, tr.x, tr.y, guess, closed=closed)
+        out["offset"][i] = _bin_series(s, off, grid, lap_m=lap_m)
+        if offsets_only:
+            continue
         whole = 2.0 * math.pi * lap_turns(tr)
         out["course"][i] = _bin_series(s, tr.course, grid, lap_m=lap_m, wrap_value=whole)
         out["speed"][i] = _bin_series(s, tr.speed, grid, lap_m=lap_m)
-        out["offset"][i] = _bin_series(s, off, grid, lap_m=lap_m)
         out["alt"][i] = _bin_series(s, tr.alt, grid, lap_m=lap_m)
         out["time"][i] = _bin_series(s, tr.t, grid)
         if lap.lat_g is not None:
@@ -786,6 +944,52 @@ def bootstrap_kappa_se(
     return np.asarray(np.std(np.vstack(reps), axis=0, ddof=1))
 
 
+#: How many lines of a layout :func:`_open_offsets` keeps the laps' rows of.
+OPEN_LINES_KEPT = 2
+
+
+def _digest(*arrays: np.ndarray) -> str:
+    """The arrays' dtypes, shapes and bytes, hashed."""
+    h = hashlib.sha256()
+    for a in arrays:
+        a = np.ascontiguousarray(a)
+        h.update(f"{a.dtype.str}{a.shape}".encode())
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def _open_offsets(
+    laps: Sequence[LapRecord], layout_key: str, xr: np.ndarray, yr: np.ndarray
+) -> np.ndarray:
+    """``project_laps(laps, xr, yr, closed=False, offsets_only=True).offset``:
+    the laps' offsets from the first reference, an open line.
+
+    A lap's row is a function of the line and of the lap's own trace
+    alone, so inside :func:`keeping_traces` each row is kept by the line's
+    bytes and the trace's (its x, y and distance, all the projection
+    reads): two builds of a layout on the same line (the folds that leave
+    its fastest lap in) share the rows of the laps they share. The rows of
+    the last :data:`OPEN_LINES_KEPT` lines of a layout are kept."""
+    if _TRACES is None:
+        return project_laps(laps, xr, yr, closed=False, offsets_only=True).offset
+    lines: OrderedDict[str, dict[str, np.ndarray]] = _TRACES.setdefault(
+        ("open offsets", str(layout_key)), OrderedDict()
+    )
+    line = _digest(xr, yr)
+    rows = lines.get(line)
+    if rows is None:
+        rows = lines[line] = {}
+        while len(lines) > OPEN_LINES_KEPT:
+            lines.popitem(last=False)
+    keys = [_digest(lap.trace.x, lap.trace.y, lap.trace.s) for lap in laps]
+    todo = [i for i, key in enumerate(keys) if key not in rows]
+    if todo:
+        got = project_laps([laps[i] for i in todo], xr, yr, closed=False, offsets_only=True)
+        for i, row in zip(todo, got.offset):
+            rows[keys[i]] = row
+    return np.vstack([rows[key] for key in keys])
+
+
 def build_from_laps(
     laps: Sequence[LapRecord],
     layout_key: str,
@@ -808,9 +1012,8 @@ def build_from_laps(
     xr, yr = _reference_from_fastest(laps, ds_m)
     # The fastest lap as an open line, then the median line (closed), then
     # the median line once more now that the laps are binned around the seam.
-    first = project_laps(laps, xr, yr, closed=False)
-    xr, yr = _rereference(xr, yr, first.offset, ds_m, closed=False)
-    second = project_laps(laps, xr, yr)
+    xr, yr = _rereference(xr, yr, _open_offsets(laps, layout_key, xr, yr), ds_m, closed=False)
+    second = project_laps(laps, xr, yr, offsets_only=True)
     xr, yr = _rereference(xr, yr, second.offset, ds_m, closed=True)
     proj = project_laps(laps, xr, yr)
     n = len(xr) - 1
@@ -901,6 +1104,7 @@ def build_track_model(
     n_boot: int = 40,
     measure_convergence: bool = False,
     basis: str = "dry",
+    index: pd.DataFrame | None = None,
 ) -> TrackBuild:
     """Build the track of ``layout_key`` from its build laps: every car's,
     or only ``cars``', without the sessions in ``exclude_session_ids``.
@@ -908,9 +1112,12 @@ def build_track_model(
     ``basis`` chooses the population (:data:`BASES`): ``"dry"``, the laps
     at the car's pace, or ``"wet"``, the fast laps of wet sessions judged
     against each other. The road is one; the line driven on it is not, so
-    a layout has a track per basis where it has the laps.
+    a layout has a track per basis where it has the laps. ``index``: the
+    lap index whose build verdicts pick the laps (``clean_lap_index``'s by
+    default).
     """
-    index = geo.clean_lap_index(root, cache_dir=cache_dir)
+    if index is None:
+        index = geo.clean_lap_index(root, cache_dir=cache_dir)
     rows = index[index[BASES[basis]] & (index["layout_id"] == layout_key)]
     if cars is not None:
         rows = rows[rows["car"].isin(list(cars))]

@@ -58,6 +58,7 @@ import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable, Iterable
 
 import numpy as np
 import pandas as pd
@@ -901,8 +902,28 @@ def gyro_scale_of(
 # ------------------------------------------------------------ the lap index
 
 
+def _kept_table(what: tuple, read: Callable[[], pd.DataFrame]) -> pd.DataFrame:
+    """``read()``, read once inside a :func:`.track.keeping_traces` block
+    (a copy handed out each time), every time outside one."""
+    from . import track as trk
+
+    memo = trk._TRACES
+    if memo is None:
+        return read()
+    key = ("table",) + what
+    if key not in memo:
+        memo[key] = read()
+    kept: pd.DataFrame = memo[key]
+    return kept.copy()
+
+
 def load_sessions(root: Path) -> pd.DataFrame:
-    """The dataset's session rows, one frame."""
+    """The dataset's session rows, one frame (read once inside a
+    :func:`.track.keeping_traces` block)."""
+    return _kept_table(("sessions", str(Path(root).resolve())), lambda: _load_sessions(root))
+
+
+def _load_sessions(root: Path) -> pd.DataFrame:
     files = sorted(sessions_dir(root).glob("*.parquet"))
     if not files:
         raise FileNotFoundError(f"no session partitions under {root}")
@@ -912,7 +933,13 @@ def load_sessions(root: Path) -> pd.DataFrame:
 
 
 def load_laps(root: Path, columns: list[str] | None = None) -> pd.DataFrame:
-    """The dataset's lap rows (``columns`` of them), one frame."""
+    """The dataset's lap rows (``columns`` of them), one frame (read once
+    inside a :func:`.track.keeping_traces` block)."""
+    what = ("laps", str(Path(root).resolve()), None if columns is None else tuple(columns))
+    return _kept_table(what, lambda: _load_laps(root, columns))
+
+
+def _load_laps(root: Path, columns: list[str] | None = None) -> pd.DataFrame:
     files = sorted(laps_dir(root).glob("*.parquet"))
     if not files:
         raise FileNotFoundError(f"no lap partitions under {root}")
@@ -1173,17 +1200,8 @@ _SESSION_COLUMNS = [
 ]
 
 
-def clean_lap_index(root: Path, *, cache_dir: Path | None = None) -> pd.DataFrame:
-    """Every lap of every session with a known layout: the per-lap geometry
-    numbers (:func:`session_lap_rows`), the session's car, layout, date,
-    logger and condition, and the verdicts of :func:`classify_laps`
-    (``clean``, ``flagged``, ``in_build`` and their reasons).
-
-    Reading every session's GPS takes minutes, so the per-lap numbers are
-    cached: in the process, and in ``cache_dir`` (a parquet file keyed by
-    the dataset's file list) when one is given. The verdicts are recomputed
-    on every call.
-    """
+def _raw_lap_index(root: Path, *, cache_dir: Path | None = None) -> pd.DataFrame:
+    """:func:`clean_lap_index` before its verdicts (the per-lap numbers)."""
     root = Path(root)
     sig = _index_signature(root)
     key = f"{root.resolve()}:{sig}"
@@ -1205,6 +1223,29 @@ def clean_lap_index(root: Path, *, cache_dir: Path | None = None) -> pd.DataFram
             pq.write_table(tbl, part)
             os.replace(part, cache_file)
     _INDEX_CACHE[key] = raw
+    return raw
+
+
+def clean_lap_index(
+    root: Path, *, cache_dir: Path | None = None, without: Iterable[str] = ()
+) -> pd.DataFrame:
+    """Every lap of every session with a known layout: the per-lap geometry
+    numbers (:func:`session_lap_rows`), the session's car, layout, date,
+    logger and condition, and the verdicts of :func:`classify_laps`
+    (``clean``, ``flagged``, ``in_build`` and their reasons).
+
+    Reading every session's GPS takes minutes, so the per-lap numbers are
+    cached: in the process, and in ``cache_dir`` (a parquet file keyed by
+    the dataset's file list) when one is given. The verdicts are recomputed
+    on every call, over the sessions but ``without``: a verdict pools a
+    layout's sessions (the layout's median length, a car's reference pace),
+    so the verdicts of an index without some sessions are made as if they
+    had never been driven.
+    """
+    raw = _raw_lap_index(root, cache_dir=cache_dir)
+    gone = {str(s) for s in without}
+    if gone:
+        raw = raw[~raw["session_id"].astype(str).isin(gone)].reset_index(drop=True)
     return classify_laps(raw)
 
 
