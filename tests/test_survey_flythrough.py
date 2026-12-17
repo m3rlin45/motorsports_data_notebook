@@ -1,0 +1,158 @@
+"""Tests for scripts/survey_flythrough.py: the parts that need no tiles (the timeline,
+the heading-up window's orientation, the pit lane across the lap's line, what the
+tables decide)."""
+
+from __future__ import annotations
+
+import importlib.util
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "survey_flythrough.py"
+_spec = importlib.util.spec_from_file_location("survey_flythrough", _SCRIPT)
+assert _spec is not None and _spec.loader is not None
+fly = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = fly  # its dataclass looks itself up there
+_spec.loader.exec_module(fly)
+
+OKAYAMA_LAP = 3695.3
+
+
+class TestTimeline:
+    def test_track_then_card_then_pit_then_closing(self) -> None:
+        specs = fly.frame_specs(OKAYAMA_LAP, 725.2)
+        parts = fly.timeline(specs)
+        assert list(parts) == ["track", "card", "pit", "closing"]
+        t_card, t_pit = parts["card"][0], parts["pit"][0]
+        assert parts["track"][0] == 0.0
+        assert parts["track"][1] == pytest.approx(t_card)
+        assert t_pit - t_card == pytest.approx(fly.CARD_S)
+        assert parts["closing"][1] - parts["closing"][0] == pytest.approx(fly.CLOSING_S)
+
+    def test_station_is_speed_times_video_time(self) -> None:
+        specs = fly.frame_specs(OKAYAMA_LAP, 725.2)
+        t_pit = fly.timeline(specs)["pit"][0]
+        for k, (kind, s) in enumerate(specs):
+            t = k / fly.FPS
+            if kind == "track":
+                assert s == pytest.approx(fly.SPEED * t)
+            elif kind == "pit":
+                assert s == pytest.approx(fly.SPEED * (t - t_pit))
+        assert fly.SPEED == 27.0 and fly.FPS == 30
+
+    def test_whole_lap_and_whole_lane(self) -> None:
+        specs = fly.frame_specs(OKAYAMA_LAP, 725.2)
+        track = [s for kind, s in specs if kind == "track"]
+        pit = [s for kind, s in specs if kind == "pit"]
+        assert track[0] == 0.0 and OKAYAMA_LAP - 2 * fly.STEP <= track[-1] < OKAYAMA_LAP
+        assert pit[0] == 0.0 and 725.2 - fly.STEP <= pit[-1] <= 725.2
+
+    def test_no_closing_card(self) -> None:
+        assert "closing" not in fly.timeline(fly.frame_specs(100.0, 10.0, closing=False))
+
+
+class TestHeadingUpWindow:
+    PW, PH, RES = 600, 1040, 0.1
+
+    def station_pixel(self) -> tuple[float, float]:
+        return self.PW / 2, self.PH - fly.BEHIND_M / self.RES
+
+    @pytest.mark.parametrize("psi", [0.0, 1.0, math.pi / 2, -2.5, 3.0])
+    def test_travel_up_and_left_on_the_left(self, psi: float) -> None:
+        qx, qy = 1000.0, -2000.0
+        ahead = (qx + 20 * math.cos(psi), qy + 20 * math.sin(psi))
+        left = (qx - 10 * math.sin(psi), qy + 10 * math.cos(psi))
+        cx, cy = self.station_pixel()
+        args = (qx, qy, psi, self.PW, self.PH, self.RES)
+        ax, ay = fly.panel_pixels(*args, *ahead)
+        lx, ly = fly.panel_pixels(*args, *left)
+        assert (float(ax), float(ay)) == pytest.approx((cx, cy - 200))  # 20 m up
+        assert (float(lx), float(ly)) == pytest.approx((cx - 100, cy))  # 10 m left
+
+    def test_northbound_road_has_east_on_the_right(self) -> None:
+        x, _ = fly.panel_pixels(0.0, 0.0, math.pi / 2, self.PW, self.PH, self.RES, 5.0, 0.0)
+        assert float(x) > self.PW / 2
+
+    def test_pixels_and_world_agree(self) -> None:
+        args = (12.0, 34.0, 0.7, 60, 104, 1.0)
+        E, N = fly.panel_world(*args)
+        px, py = fly.panel_pixels(*args, E, N)
+        cols, rows = np.meshgrid(np.arange(60) + 0.5, np.arange(104) + 0.5)
+        np.testing.assert_allclose(px, cols, atol=1e-9)
+        np.testing.assert_allclose(py, rows, atol=1e-9)
+
+
+class TestPitLaneAcrossTheLapLine:
+    def test_synthetic_wrap(self) -> None:
+        lap = 1000.0
+        pit_s = np.arange(0.0, 50.0)
+        track_s = (980.0 + pit_s) % lap  # crosses 0 between lane s 19 and 20
+        got = [fly.track_s_on_pit(track_s, lap, pit_s, s) for s in np.arange(0, 49, 0.25)]
+        steps = np.diff(np.unwrap(got, period=lap))
+        np.testing.assert_allclose(steps, 0.25, atol=1e-9)
+        assert fly.track_s_on_pit(track_s, lap, pit_s, 19.5) == pytest.approx(999.5)
+        assert fly.track_s_on_pit(track_s, lap, pit_s, 20.5) == pytest.approx(0.5)
+
+    def test_okayama_lane(self) -> None:
+        fly.setup("okayama_gp", rasters=False)
+        p, lap = fly.S.p, fly.S.track.L
+        s = np.arange(0.0, fly.S.pit.L, 0.3)
+        ts = np.array([fly.track_s_on_pit(p["track_s_m"], lap, p["s_m"], v) for v in s])
+        assert np.all((ts >= 0) & (ts < lap))
+        step = np.diff(ts)
+        step = np.where(step < -lap / 2, step + lap, step)
+        assert step.max() < 1.0 and step.min() > -0.1  # never through mid-lap
+        wrap = s[1:][np.diff(ts) < -lap / 2]
+        assert len(wrap) == 1 and 600 < wrap[0] < 660
+
+
+class TestWhatTheTablesDecide:
+    def test_okayama(self) -> None:
+        fly.setup("okayama_gp", rasters=False)
+        T = fly.S.traits
+        assert fly.S.direction == "clockwise"
+        assert not T.paint_measured and not T.kerb_kinds and not T.uncertain and T.kerbs
+        assert T.paint_m == pytest.approx(0.26)
+        assert {"island"}.isdisjoint(T.limit_types)
+        labels = [lab for lab, _ in fly.flags_of(fly.S.t, 0, False)]
+        assert not any("UNCERTAIN" in lab for lab in labels)
+        labels = [lab for lab, _ in fly.flags_of(fly.S.p, 0, True)]
+        assert "COVERED" not in labels and "WORKING LANE" in labels
+
+    def test_fuji(self) -> None:
+        fly.setup("fuji_gp", rasters=False)
+        T = fly.S.traits
+        assert T.paint_measured and T.kerb_kinds and T.islands
+
+
+class TestCreditFont:
+    def test_japanese_detected(self) -> None:
+        assert fly.has_japanese("Okayama Prefecture (岡山県)")
+        assert fly.has_japanese("出典：国土地理院")
+        assert not fly.has_japanese("VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka Prefecture, ±0.1 → x")
+
+    def test_without_a_japanese_font(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(fly, "find_cjk_font", lambda: None)
+        assert fly.text_font(15, "Track: CC BY 4.0, processed", "credit") is not None
+        with pytest.raises(SystemExit, match="fonts-noto-cjk"):
+            fly.text_font(15, "Okayama Prefecture (岡山県)", "credit")
+
+    def test_circuits_credits(self) -> None:
+        # Fuji's 3D credit is Latin letters only; Okayama's names GSI in Japanese
+        assert not fly.has_japanese(fly.smap.circuit("fuji_gp").credit_3d)
+        assert fly.has_japanese(fly.smap.circuit("okayama_gp").credit_3d)
+
+
+def test_parse_at() -> None:
+    assert fly.parse_at("track:260, pit:20.5,card,closing") == [
+        ("track", 260.0),
+        ("pit", 20.5),
+        ("card", 0.0),
+        ("closing", 0.0),
+    ]
+    with pytest.raises(ValueError):
+        fly.parse_at("lap:3")
