@@ -39,8 +39,12 @@ export of the simulated laps and the car models it is made from
 
 `just tire-lapsim check-pressure-holdout` → `FH_pressure_holdout.md`
 
-This is the calculator's standing holdout (`just tire-predict-holdout
---n-folds 20`): sessions are bucketed by (track, car, condition), two per
+Its folds are those of the calculator's standing holdout (`just
+tire-predict-holdout --n-folds 20`), and its `calculator` arm is the same
+calculator, but fitted on the fold's strict inputs (below): its rows are
+`tire-predict-holdout`'s only with every leak put back
+(`--held-out-leak tracks cars compounds cleaning`), and otherwise differ,
+as the report says. Sessions are bucketed by (track, car, condition), two per
 bucket are held out per fold (dry buckets of ten sessions or more, rain
 buckets of three), the pressure model is refitted without them, and each
 held-out lap is predicted from *calculator inputs* only: the pit-exit
@@ -59,21 +63,90 @@ Each fold is fitted once and scored by four calculators on the same rows:
 
 | arm | what answers for the session's cell |
 |---|---|
-| `calculator` | the fold's own entry: the current calculator, row for row the standing holdout |
+| `calculator` | the fold's own entry: the current calculator, fitted on the fold's strict inputs (so not row for row `tire-predict-holdout`, which keeps the leaks below) |
 | `table` | the simulation, as a precomputed pace table read at the typed lap time |
 | `direct` | the simulation, the lap of the typed lap time driven for the asking, in the session's air |
 | `direct_setup` | the same with the day's logged shift point and gears |
 
-**The holdout applies to every model.** A fold's held-out sessions, and
-only those, are out of everything a simulated answer is made of: the
-pressure model's fit (K, τ, κ, the force shares, the compound
-multipliers), the car model with its limit, braking use and typical use,
-the track's curvature, the frame factor and the fed use. Do not hold out
-more (a whole car, a whole track) in this evaluation, and do not leave a
-held-out session in any of them. What a fold does not remove: which laps
-count as build laps, the track's reference line, bank, grade and pit
-exit, and the compound label of an unlabelled session (the standing
-holdout's own practice).
+**The holdout is strict** (the owner's ruling of 2026-12-15, #448). A
+fold's held-out sessions, and only those, are out of everything the
+prediction for them rests on but what the driver types:
+
+- the pressure model's fit (K, τ, κ, the force shares, the compound
+  multipliers), the frame factor and the fed use;
+- the tracks: every layout where the fold holds sessions out has a track
+  of the fold's own, built as gate B2 builds one from the sessions left
+  (the lap index's build verdicts without the held-out sessions; line,
+  curvature, grade, the pit exit from the out-laps left, the bank read
+  from the elevation tiles in `workspace/lapsim/gsi/`, which a strict run
+  needs). Every session of the layout is laid on it, for the fit's heat
+  and for the simulated arms; where the sessions left cannot support a
+  track the layout has no simulated entry;
+- the car: its lap verdicts, sample tables, limit, braking use, typical
+  use, and the day's shift point and gears, all from the sessions left;
+- the cleaning: the threshold that masks a tyre losing gas is read over
+  the tyres of the sessions left;
+- the compound: a held-out session's is its human label or condition
+  seed; without either it is scored with the car's own K of the
+  condition (`compound_known` false). The report gives the MAE over the
+  rows whose compound is known beside the whole.
+
+What the driver types stays in: the pit-exit reading, the lap time, the
+day's powertrain and the session's air. Do not hold out more (a whole
+car, a whole track) in this evaluation, and do not leave a held-out
+session in any of these. Beside them, of the held-out session's own log:
+
+- **Where a stint starts.** A stint is predicted from its pit-exit
+  reading; a stint without one (the logger started late or the reading is
+  missing) starts from its first finite reading, which is later and
+  hotter than a driver's cold reading (`anchor_kind` `first_lap`). The
+  rows are scored as every other (a row is one corner of one lap with a
+  residual, counted once per draw). On a strict run with `--draws 16 6:3
+  --arms calculator served` on the committed dataset (2026-12-16, the
+  commit that made the holdout strict): 753 of the 5,920 calculator rows
+  of a draw, in 19 of the 131 sessions. On its 16 draws at 2 per bucket
+  the served arm's MAE is 38.07 mbar on these rows
+  against 35.45 from the pit exit (35.79 over all); the report gives the
+  MAE by kind of start for every arm ("How strict the holdout is").
+- **The speed the sensor reads at.** A TPMS reading on the move is above
+  the standstill pressure of the same gas by a factor
+  `1 + kappa·v²` (`validate.py`, `f_speed`): every arm's predicted
+  pressure is converted from the speed of the stint's start reading to
+  the held-out lap's end speed, from the log. It converts a standstill
+  pressure into what the sensor shows at that speed; it is not a driving
+  input of the model. Its size: on fold 0, with the lap-end speed
+  replaced by a typical one, the served MAE moves 34.90 → 34.94 mbar and
+  the calculator's 35.68 → 35.75.
+
+What no fold can take out: **constants chosen by looking at holdout
+results.** Each was set on the sessions the holdout scores, so only
+sessions logged after the choice test it:
+
+- the typical ⟨g²⟩ percentile, 75 → 50, for the +0.015 bar the 75th
+  over-predicted held-out hot pressure by (`warmup_table.G2_TYP_PERCENTILE`);
+- the raw-car guard (a raw car's own entry only on two training sessions
+  and a pace curve), checked on the standing folds
+  (`warmup_table.RAW_CAR_MIN_SESSIONS`, `RAW_CAR_NEEDS_CURVE`; docs
+  `tire_model.md` §2.5a);
+- the wet threshold, 0.98 mm of film (`wetness.WET_FILM_MM`), chosen
+  against the notes of the same sessions: `docs/track_moisture.md` §4.6
+  says what it rests on.
+
+`--held-out-leak tracks cars compounds cleaning` puts a leak back, one by
+one, with the rows in files of their own (`__leak-<name>`). It is for
+measuring what a leak was worth and for nothing else: a result is quoted
+from the run without it. The sensor heat frame (`--heat-frame sensor`)
+reads frame factors off laps laid on the committed tracks, so it runs only
+with `tracks` leaked.
+
+**Cost.** Of a fold's work (a fit and its scoring in one process) the
+fit is about two fifths, the simulated car and the drives of the
+held-out laps about a fifth each, the fold's own tracks under a tenth,
+and the other steps the rest.
+`--draws 16 6:3 --arms calculator served` (311 distinct fits of 322
+folds) is about twenty times a standing run of 16 folds. The workers
+share the run's CPUs (`--workers`, by default half of the CPUs the
+process may use).
 
 The report also has the same rows **at levels of pace** (P75, P90, P95:
 the laps above that percentile of pace among the held-out laps of the
@@ -262,6 +335,8 @@ Two arms are always compared on the stints both have.
 | the standing holdout, split into fit / prepare / score | `tire_model/validate.py` (`_fit_fold`, `_prepare_fold_laps`, `_score_fold_laps`) |
 | an entry, placing it in a fold's model, the recommended cold pressure | `tire_model/lapsim/pressure.py` |
 | the folds, the arms, every report above | `tire_model/lapsim/pressure_gate.py` |
+| a fold's own tracks, and laying a session on them | `tire_model/lapsim/fold_tracks.py`, `session_lay.py` |
+| the cleaning threshold of the sessions left | `tire_model/cleaning.py` (`holding_out`) |
 | a pace table as the laps the heat chain reads | `tire_model/lapsim/export.py`, `pace.py` |
 | the fed use (the lap an entry stands for) | `tire_model/lapsim/car_gate.py` (`fed_use`) |
 | the commands | `tire_model/lapsim/cli.py`, `justfile` |

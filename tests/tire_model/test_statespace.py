@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -369,6 +371,299 @@ def test_sum_blocks_restart_at_stints_and_never_split_a_segment() -> None:
         assert {320, 400} <= set(edges)  # the stretch after the hole, the second stint
         block = np.searchsorted(edges, np.arange(700), side="right")
         np.testing.assert_array_equal(block, block[d.seg_start[:, j]])
+
+
+# ------------------------------------------------- reuse across the folds
+
+
+def _three_sessions(root: Path) -> pd.DataFrame:
+    """Three sessions on two tracks, one with a discarded window."""
+    return pd.concat(
+        [
+            _make_stint(root, "s_x", "tsukuba_2000", 6, quantise=False, kappa=8e-6),
+            _make_stint(root, "s_y", "fuji", 6, quantise=True, discard_windows=(3,)),
+            _make_stint(root, "s_z", "fuji", 5, quantise=False, drop_laps={2}),
+        ],
+        ignore_index=True,
+    )
+
+
+def _fold(root: Path, laps: pd.DataFrame, held: str) -> dict:
+    """What a fold's fit reads of the sessions it trains on: the binned
+    stints (both binnings), the per-second fit on them and the speed terms."""
+    own = laps[laps["session_id"] != held].reset_index(drop=True)
+    stints = ss.build_stint_series(root, own)
+    return {
+        "stints": stints,
+        "fit": ss.fit_cells(stints, v_corr=True),
+        "terms": ss.stint_speed_terms(root, own),
+    }
+
+
+def _same(a: object, b: object) -> None:
+    """Bit for bit: arrays by their bytes (NaN included), the rest by ==."""
+    if isinstance(a, np.ndarray):
+        assert isinstance(b, np.ndarray) and a.dtype == b.dtype and a.shape == b.shape
+        assert a.tobytes() == b.tobytes()
+    elif isinstance(a, pd.DataFrame):
+        pd.testing.assert_frame_equal(a, b, check_exact=True)
+    elif isinstance(a, dict):
+        assert isinstance(b, dict) and list(a) == list(b)
+        for k in a:
+            _same(a[k], b[k])
+    elif isinstance(a, (list, tuple)):
+        assert isinstance(b, type(a)) and len(a) == len(b)
+        for x, y in zip(a, b):
+            _same(x, y)
+    elif hasattr(a, "__dataclass_fields__"):
+        assert type(a) is type(b)
+        for name in a.__dataclass_fields__:
+            _same(getattr(a, name), getattr(b, name))
+    elif isinstance(a, float) and np.isnan(a):
+        assert isinstance(b, float) and np.isnan(b)
+    else:
+        assert a == b
+
+
+class TestReusingSessions:
+    """``reusing_sessions``: a session's stints are binned once for every
+    fold, and nothing of a fold reaches another."""
+
+    def test_reused_bins_are_the_uncached_ones(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        laps = _three_sessions(tmp_path)
+        plain = _fold(tmp_path, laps, held="s_z")
+        loads: list[str] = []
+        real = ss._session_inputs
+
+        def counted(root_str: str, session_id: str, frame: str) -> ss.SessionInputs:
+            loads.append(session_id)
+            return real(root_str, session_id, frame)
+
+        binned: list[list[int]] = []
+        real_bin = ss._bin_stint
+
+        def counted_bin(ts, lap_nums, *args):  # type: ignore[no-untyped-def]
+            binned.append(list(lap_nums))
+            return real_bin(ts, lap_nums, *args)
+
+        monkeypatch.setattr(ss, "_session_inputs", counted)
+        monkeypatch.setattr(ss, "_bin_stint", counted_bin)
+        monkeypatch.setattr(ss, "_SERIES", OrderedDict())
+        with ss.reusing_sessions() as memo:
+            first = _fold(tmp_path, laps, held="s_z")
+            n_first, n_binned = len(loads), len(binned)
+            again = _fold(tmp_path, laps, held="s_z")
+            assert n_binned > 0 and len(binned) == n_binned  # the second fold bins nothing
+            # a stint handed out is a copy: changing it changes nothing kept
+            again["stints"][0].g2[:] = -1.0
+            third = _fold(tmp_path, laps, held="s_z")
+        assert n_first > 0 and len(loads) == n_first  # read once, then from the memo
+        assert any(k[0] == "bins" for k in memo)
+        _same(plain, first)
+        _same(plain, third)
+        # outside a block nothing is kept
+        assert ss._REUSE is None
+
+    def test_the_key_holds_the_laps_the_binning_and_the_frame(self, tmp_path: Path) -> None:
+        laps = _three_sessions(tmp_path)
+        with ss.reusing_sessions() as memo:
+            ss.build_stint_series(tmp_path, laps, ss.PHYSICAL_HEAT_INPUT)
+            ss.stint_speed_terms(tmp_path, laps)
+            fewer = laps[~((laps["session_id"] == "s_x") & (laps["lap_num"] == 5))]
+            ss.build_stint_series(tmp_path, fewer, ss.PHYSICAL_HEAT_INPUT)
+        bins = [k for k in memo if k[0] == "bins"]
+        frames = {k[3] for k in bins}
+        assert frames == {heat_frame.SENSOR}
+        x_laps = {k[5] for k in bins if k[2] == "s_x"}
+        assert x_laps == {tuple(range(6)), tuple(range(5))}
+        assert len({k[6] for k in bins}) == 2  # the fit's heat input and the speed terms'
+
+    def test_a_warm_memo_carries_nothing_of_a_held_out_session(self, tmp_path: Path) -> None:
+        """Fold A trains on s_x; fold B holds s_x out. Fold B with the memo
+        warm from fold A is bit for bit fold B in a fresh process."""
+        import pickle
+        import subprocess
+        import sys
+
+        laps = _three_sessions(tmp_path)
+        with ss.reusing_sessions():
+            _fold(tmp_path, laps, held="s_z")  # fold A: s_x in its fit
+            warm = _fold(tmp_path, laps, held="s_x")  # fold B
+        laps.to_pickle(tmp_path / "laps.pkl")
+        script = (
+            "import pickle, sys, pandas as pd\n"
+            "from pathlib import Path\n"
+            "from motorsports_data_notebook.tire_model import heat_frame\n"
+            "from motorsports_data_notebook.tire_model import statespace as ss\n"
+            "root = Path(sys.argv[1]); laps = pd.read_pickle(root / 'laps.pkl')\n"
+            "own = laps[laps['session_id'] != 's_x'].reset_index(drop=True)\n"
+            "with heat_frame.using(heat_frame.SENSOR):\n"
+            "    stints = ss.build_stint_series(root, own)\n"
+            "    out = {'stints': stints, 'fit': ss.fit_cells(stints, v_corr=True),\n"
+            "           'terms': ss.stint_speed_terms(root, own)}\n"
+            "(root / 'fresh.pkl').write_bytes(pickle.dumps(out))\n"
+        )
+        subprocess.run([sys.executable, "-c", script, str(tmp_path)], check=True)
+        fresh = pickle.loads((tmp_path / "fresh.pkl").read_bytes())
+        _same(fresh, warm)
+
+    def test_a_session_laid_on_another_track_is_another_entry(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The laid and binned step is keyed by the track's identity: a fold
+        on a track built without some sessions would not read the committed
+        track's bins."""
+        from motorsports_data_notebook.tire_model.lapsim import tyres_frame
+
+        from tests.tire_model.lapsim.test_car_gate import _oval_track
+
+        laps = _three_sessions(tmp_path)
+        current = ["track-a"]
+        monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
+        with ss.reusing_sessions() as memo:
+            ss.stint_speed_terms(tmp_path, laps)
+            n = len(memo)
+            ss.stint_speed_terms(tmp_path, laps)
+            assert len(memo) == n
+            current[0] = "track-b"
+            ss.stint_speed_terms(tmp_path, laps)
+            assert {k[4] for k in memo if k[0] == "bins"} == {"track-a", "track-b"}
+        assert tyres_frame.track_identity(None) == "none"
+        track = _oval_track()
+        same = _oval_track()
+        assert tyres_frame.track_identity(track) == tyres_frame.track_identity(same)
+        before = tyres_frame.track_identity(same)
+        other = _oval_track()
+        other.grade = other.grade + 1e-9
+        assert tyres_frame.track_identity(track) != tyres_frame.track_identity(other)
+        # made once per track object (a track is not changed once laid on)
+        same.grade = same.grade + 1e-9
+        assert tyres_frame.track_identity(same) == before
+
+    def test_of_session_is_kept_per_track_in_a_block_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made: list[int] = []
+
+        def make() -> dict:
+            made.append(1)
+            return {"n": len(made)}
+
+        current = ["track-a"]
+        monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
+        assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 1}
+        assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 2}  # nothing kept
+        with ss.reusing_sessions():
+            assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 3}
+            assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 3}
+            assert ss.of_session(tmp_path, "s", ("y",), make) == {"n": 4}
+            current[0] = "track-b"  # laid on another track: made again
+            assert ss.of_session(tmp_path, "s", ("x",), make) == {"n": 5}
+
+    def test_a_series_is_laid_on_the_track_its_key_names(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The series kept for a track is the one laid on it, never one laid
+        on another track before (the series and the bins alike)."""
+        import pyarrow as pa
+
+        kin = pa.table(
+            {
+                "t_session_s": [0.0, 1.0],
+                "lap_num": [1, 1],
+                "speed_ms": [20.0, 21.0],
+                "lat_g": [0.5, 0.6],
+                "long_g": [0.0, 0.1],
+            }
+        )
+        tracks = {"a": object(), "b": object()}
+        current = ["a"]
+        laid: list[object] = []
+
+        def lay(inputs, track):  # type: ignore[no-untyped-def]
+            laid.append(track)
+            scale = 1.0 if track is tracks["a"] else 2.0
+            return kin.set_column(3, "lat_g", pa.array([0.5 * scale, 0.6 * scale]))
+
+        monkeypatch.setattr(
+            heat_frame, "heat_inputs", lambda r, s, f=None: heat_frame.HeatInputs(s, f, kin)
+        )
+        monkeypatch.setattr(heat_frame, "lay_heat", lay)
+        monkeypatch.setattr(heat_frame, "heat_track", lambda r, s, f=None: tracks[current[0]])
+        monkeypatch.setattr(
+            "motorsports_data_notebook.tire_model.lapsim.tyres_frame.track_identity",
+            lambda t: "none" if t is None else ("id-a" if t is tracks["a"] else "id-b"),
+        )
+        monkeypatch.setattr(
+            "motorsports_data_notebook.tire_etl.dataset.load_group", lambda *a, **k: None
+        )
+        monkeypatch.setattr(ss, "_SERIES", OrderedDict())
+        with heat_frame.using(heat_frame.TYRES):
+            a = ss._session_timeseries(str(tmp_path), "s")
+            current[0] = "b"
+            b = ss._session_timeseries(str(tmp_path), "s")
+            current[0] = "a"
+            a2 = ss._session_timeseries(str(tmp_path), "s")
+        assert laid == [tracks["a"], tracks["b"]]  # a again: kept under its own key
+        assert a is a2 and list(a.kin["lat_g"]) == [0.5, 0.6]
+        assert list(b.kin["lat_g"]) == [1.0, 1.2]
+
+    def test_no_kinematics_without_a_sessions_table_is_none_in_a_block(
+        self, tmp_path: Path
+    ) -> None:
+        """As outside a block: a session with nothing to read is skipped, and
+        the missing sessions table is not asked for."""
+        laps = _three_sessions(tmp_path)
+        gone = laps.assign(session_id="nothing_here")
+        with heat_frame.using(heat_frame.TYRES):
+            assert ss.build_stint_series(tmp_path / "empty", gone) == []
+            with ss.reusing_sessions():
+                assert not ss._SessionBins(tmp_path / "empty", "nothing_here").has_series()
+                assert ss.build_stint_series(tmp_path / "empty", gone) == []
+
+
+def test_stored_inputs_are_the_ones_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session's own inputs kept as files for a run (storing_inputs) are
+    the ones read without the store, and read from the file the next time."""
+    laps = _three_sessions(tmp_path)
+    plain = _fold(tmp_path, laps, held="s_z")
+    store = tmp_path / "store"
+    reads: list[str] = []
+    real = ss._read_inputs
+
+    def counted(root_str: str, session_id: str, frame: str) -> ss.SessionInputs:
+        reads.append(session_id)
+        return real(root_str, session_id, frame)
+
+    monkeypatch.setattr(ss, "_read_inputs", counted)
+    with ss.storing_inputs(store):
+        monkeypatch.setattr(ss, "_SERIES", OrderedDict())
+        first = _fold(tmp_path, laps, held="s_z")
+        made = sorted(p.name for p in store.iterdir())
+        n_reads = len(reads)
+        monkeypatch.setattr(ss, "_SERIES", OrderedDict())
+        again = _fold(tmp_path, laps, held="s_z")
+    assert n_reads > 0 and len(reads) == n_reads  # the second fold reads the store alone
+    assert len(made) == 2 and sorted(p.name for p in store.iterdir()) == made
+    _same(plain, first)
+    _same(plain, again)
+    assert ss._STORE["dir"] is None
+
+
+def test_a_folds_own_tracks_are_forgotten_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    laps = _three_sessions(tmp_path)
+    current = ["committed"]
+    monkeypatch.setattr(ss, "_placed", lambda root, sid: (current[0], None))
+    with ss.reusing_sessions() as memo:
+        ss.stint_speed_terms(tmp_path, laps)
+        current[0] = "fold-own"
+        ss.stint_speed_terms(tmp_path, laps)
+        ss.forget_laid_on(memo, {"fold-own"})
+        assert {k[4] for k in memo if len(k) > 4} == {"committed"}
 
 
 def _solver_stints(seed: int = 0) -> list[ss.StintSeries]:

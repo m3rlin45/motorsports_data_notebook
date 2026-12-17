@@ -716,6 +716,333 @@ class TestRedoingTheComparisons:
         assert not empty.passed
 
 
+# ------------------------------------------------------------ draws of the folds
+
+
+def test_clustered_standard_error_by_hand() -> None:
+    values = pd.Series([1.0, 2.0, 3.0, 4.0])
+    # one value a cluster: sd / sqrt(n)
+    alone = pg._clustered_se(values, pd.Series(["a", "b", "c", "d"]))
+    assert alone == pytest.approx(np.std(values, ddof=1) / 2.0)
+    # two clusters: sums of the deviations -2 and +2, sqrt(2 / 1 * 8) / 4 = 1
+    assert pg._clustered_se(values, pd.Series(["a", "a", "b", "b"])) == pytest.approx(1.0)
+    assert np.isnan(pg._clustered_se(values, pd.Series(["a"] * 4)))
+
+
+def test_a_run_s_tag_tells_its_options_apart() -> None:
+    options, tag = pg.holdout_options()
+    assert tag == ""  # the plain standing run keeps its file names
+    assert options["draws"] == [[0, 2]] and options["arms"] == list(pg.HOLDOUT_ARMS)
+    assert pg.holdout_options(split=("KK-F", "KK-F-V2"))[1] == "__split-KK-F+KK-F-V2"
+    assert pg.holdout_options(fastest=0.25)[1] == "__fast25"
+    assert pg.holdout_options(heat_frame="sensor")[1] == "__sensor"
+    # the arms in another order are the same run
+    arms = tuple(reversed(pg.HOLDOUT_ARMS))
+    assert pg.holdout_options(arms=arms)[1] == ""
+    draws = tuple(pg.holdout_draws(["16", "6:3"], 2))
+    tags = {
+        pg.holdout_options(draws=draws)[1],
+        pg.holdout_options(draws=draws, arms=("calculator", "served"))[1],
+        pg.holdout_options(draws=tuple(pg.holdout_draws(["16"], 2)))[1],
+        pg.holdout_options(n_folds=10)[1],
+        pg.holdout_options(n_per_bucket=3)[1],
+        pg.holdout_options(min_bucket_size=8)[1],
+        pg.holdout_options(served_steps=("committee",))[1],
+        pg.holdout_options(split=("KK-F", "KK-F-V3"))[1],
+        "",
+    }
+    assert len(tags) == 9  # every one its own files
+    assert pg.holdout_options(draws=draws)[1].startswith("__draws__")
+
+
+def test_the_rows_and_report_carry_the_run_s_options(tmp_path: Path) -> None:
+    import pyarrow.parquet as pq
+
+    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport, write_report
+
+    options, tag = pg.holdout_options(n_folds=3)
+    pg._save_with_options(_draw_rows(), tmp_path / f"holdout_rows{tag}.parquet", options)
+    meta = pq.read_schema(tmp_path / f"holdout_rows{tag}.parquet").metadata
+    assert json.loads(meta[b"holdout.options"]) == options
+    rep = GateReport("FH", "test", tag=tag)
+    assert write_report(rep, tmp_path).name == f"FH_pressure_holdout{tag}.md"
+    assert write_report(GateReport("FH", "test"), tmp_path).name == "FH_pressure_holdout.md"
+
+
+def test_a_run_of_draws_does_not_pair_with_a_standing_one() -> None:
+    drawn = _draw_rows()
+    standing = drawn[drawn["draw"] == 0].drop(columns=["draw", "seed", "n_per_bucket"])
+    for a, b in ((drawn, standing), (standing, drawn)):
+        with pytest.raises(ValueError, match="several draws"):
+            pg.compare_holdouts(a.assign(raw_car="x"), b.assign(raw_car="x"), ("a", "b"))
+    assert pg.compare_holdouts(drawn.assign(raw_car="x"), drawn.assign(raw_car="x"), ("a", "b"))
+
+
+def test_holdout_draws_reads_counts_and_bucket_sizes() -> None:
+    assert pg.holdout_draws([], 2) == [(0, 2)]
+    assert pg.holdout_draws(["3"], 2) == [(0, 2), (1, 2), (2, 2)]
+    got = pg.holdout_draws(["16", "6:3"], 2)
+    assert got == [(s, 2) for s in range(16)] + [(s, 3) for s in range(6)]
+    for bad in ("0", "x", "2:0", "2:y"):
+        with pytest.raises(ValueError):
+            pg.holdout_draws([bad], 2)
+
+
+def test_needs_simulation_only_for_a_simulated_arm_or_step() -> None:
+    assert not pg.needs_simulation(("calculator",))
+    assert pg.needs_simulation(("calculator", "served"))
+    assert pg.needs_simulation(("calculator",), ("committee",))
+
+
+def _draw_rows() -> pd.DataFrame:
+    """Three draws of one scheme (2 per bucket) and one of another (3), the
+    same two sessions (dry ``d``, wet ``w``) in each, two rows a session;
+    |resid| in mbar chosen so that every figure is easy by hand."""
+    ae = {  # draw -> (d rows, w rows), mbar
+        0: ((10.0, 20.0), (30.0, 50.0)),
+        1: ((12.0, 22.0), (36.0, 56.0)),
+        2: ((14.0, 18.0), (28.0, 44.0)),
+        3: ((10.0, 10.0), (40.0, 40.0)),
+    }
+    rows = []
+    for draw, per in ae.items():
+        seed, size = (draw, 2) if draw < 3 else (0, 3)
+        for sid, cond, vals in (("d", "dry", per[0]), ("w", "wet", per[1])):
+            for lap, v in enumerate(vals):
+                sign = -1.0 if lap else 1.0
+                rows.append(
+                    {
+                        "session_id": sid,
+                        "lap_num": lap,
+                        "corner": "fl",
+                        "fold": 0 if sid == "d" else 1,
+                        "draw": draw,
+                        "seed": seed,
+                        "n_per_bucket": size,
+                        "condition": cond,
+                        "arm": "calculator",
+                        "resid_bar": sign * v / 1000.0,
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+def test_noise_floor_by_hand() -> None:
+    floor = pg.noise_floor(_draw_rows())
+    draws = floor["draws"].set_index("draw")
+    # draw 0: dry 15, wet 40, all four rows 27.5; bias of +10 -20 +30 -50 = -7.5
+    assert draws.loc[0, ["total", "dry", "wet", "bias"]].tolist() == pytest.approx(
+        [27.5, 15.0, 40.0, -7.5]
+    )
+    assert draws.loc[1, ["total", "dry", "wet"]].tolist() == pytest.approx([31.5, 17.0, 46.0])
+    assert draws.loc[2, ["total", "dry", "wet"]].tolist() == pytest.approx([26.0, 16.0, 36.0])
+    assert draws.loc[0, ["folds", "sessions", "rows", "n_per_bucket"]].tolist() == [2, 2, 4, 2]
+    schemes = floor["schemes"].set_index(["n_per_bucket", "measure"])
+    two = schemes.loc[(2, "total")]
+    assert two["draws"] == 3
+    assert [two["mean"], two["min"], two["max"]] == pytest.approx([85.0 / 3, 26.0, 31.5])
+    assert two["sd"] == pytest.approx(np.std([27.5, 31.5, 26.0], ddof=1))
+    assert schemes.loc[(2, "wet"), "sd"] == pytest.approx(np.std([40.0, 46.0, 36.0], ddof=1))
+    assert np.isnan(schemes.loc[(3, "total"), "sd"])  # one draw: no spread
+    null = floor["null"].set_index(["n_per_bucket", "sessions_of"])
+    # per-session MAE: d 15, 17, 16; w 40, 46, 36. Pairs (0,1), (0,2), (1,2):
+    # every session (2+6)/2 = 4, (1-4)/2 = -1.5, (-1-10)/2 = -5.5
+    every = null.loc[(2, "every session")]
+    assert every["pairs"] == 3 and every["sessions"] == 2
+    assert every["sd"] == pytest.approx(np.std([4.0, -1.5, -5.5], ddof=1))
+    # pairs (0,1), (0,2), (1,2) of the dry session: 2, 1, -1
+    assert null.loc[(2, "dry"), "sd"] == pytest.approx(np.std([2.0, 1.0, -1.0], ddof=1))
+    # the pairs share their draws: no tail of them is quoted as if they were independent
+    assert not {"p95_abs", "max_abs"} & set(floor["null"].columns)
+    sessions = floor["sessions"].set_index(["n_per_bucket", "condition"])
+    assert sessions.loc[(2, "dry"), "sd_median"] == pytest.approx(1.0)  # sd of 15, 17, 16
+    assert sessions.loc[(2, "wet"), "sd_max"] == pytest.approx(np.std([40, 46, 36], ddof=1))
+    assert sessions.loc[(2, "wet"), "mae_median"] == pytest.approx(122.0 / 3)
+
+
+def test_noise_floor_in_the_report_and_draws_kept_apart() -> None:
+    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
+
+    rows = _draw_rows()
+    rep = GateReport("FH_draws", "test")
+    pg.report_noise_floor(rep, rows, ("calculator",))
+    assert len(rep.items) == 1 and "2 per bucket, 3 draws" in rep.items[0].measured
+    # the same lap of two draws is two rows, not one
+    assert len(pg._common(rows, ("calculator",))) == len(rows)
+    assert pg.mae_table(rows, [], ("calculator",)).iloc[-1]["rows"] == len(rows)
+
+
+def test_noise_floor_per_arm_and_paired_with_the_calculator() -> None:
+    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
+
+    calc = _draw_rows()
+    # served: every |resid| 2 mbar above the calculator's on dry rows, 4 below on wet ones
+    served = calc.assign(
+        arm="served",
+        resid_bar=np.sign(calc["resid_bar"])
+        * (calc["resid_bar"].abs() + np.where(calc["condition"] == "dry", 0.002, -0.004)),
+    )
+    rows = pd.concat([calc, served], ignore_index=True)
+    floor = pg.noise_floor(rows, ("calculator", "served"))
+    draws = floor["draws"].set_index(["arm", "draw"])
+    assert draws.loc[("served", 0), ["total", "dry", "wet"]].tolist() == pytest.approx(
+        [26.5, 17.0, 36.0]
+    )
+    paired = floor["paired"].set_index("draw")
+    assert set(paired["arm"]) == {"served - calculator"}
+    assert paired[["total", "dry", "wet"]].to_numpy() == pytest.approx(
+        np.tile([-1.0, 2.0, -4.0], (4, 1))
+    )
+    schemes = floor["schemes"].set_index(["arm", "n_per_bucket", "measure"])
+    one = schemes.loc[("served - calculator", 2, "wet")]
+    assert [one["mean"], one["sd"], one["draws"]] == pytest.approx([-4.0, 0.0, 3])
+    # by session, averaged over the draws: d +2, w -4; one session a date, then one date
+    by_session = floor["paired_sessions"].set_index("n_per_bucket")
+    two = by_session.loc[2]
+    assert [two["sessions"], two["dates"], two["nearer"]] == [2, 2, 1]
+    assert two["mean"] == pytest.approx(-1.0)
+    assert two["se_session"] == pytest.approx(np.std([2.0, -4.0], ddof=1) / np.sqrt(2))
+    assert two["se_date"] == pytest.approx(two["se_session"])  # a date a session
+    one_day = pg.noise_floor(rows, ("calculator", "served"), {"d": "day", "w": "day"})
+    assert np.isnan(one_day["paired_sessions"].set_index("n_per_bucket").loc[2, "se_date"])
+    rep = GateReport("FH_draws", "test")
+    pg.report_noise_floor(rep, rows, ("calculator", "served"))
+    text = rep.items[0].measured
+    assert "calculator, 2 per bucket" in text and "served, 2 per bucket" in text
+    assert "served - calculator, 2 per bucket" in text
+    assert "standard error 3.00 by session and 3.00 by date (2 sessions, 2 dates)" in text
+
+
+def test_workers_read_the_simulation_one_process_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_sim_job`` loads the simulation's side once and writes it whole;
+    a worker given its path reads that object and loads nothing itself."""
+    loads: list[str] = []
+
+    def fake_sim(root, **kwargs):  # type: ignore[no-untyped-def]
+        loads.append(str(root))
+        return {"tables": np.arange(5.0), "root": str(root)}
+
+    monkeypatch.setattr(pg, "load_sim", fake_sim)
+    monkeypatch.setattr(pg, "load_production", lambda root: "prod")
+    monkeypatch.setattr(pg, "_WORKER", {})
+    path = str(pg._sim_job((tmp_path, None, None, None, (), "tyres", str(tmp_path / "sim.pickle"))))
+    assert loads == [str(tmp_path)] and list(tmp_path.iterdir()) == [tmp_path / "sim.pickle"]
+    state = pg._worker(tmp_path, None, None, None, (), "tyres", True, path)
+    assert loads == [str(tmp_path)]  # not loaded again
+    assert np.array_equal(state["sim"]["tables"], np.arange(5.0))
+    assert state["prod"] == "prod" and state["memo"] == {} and state["traces"] == {}
+
+
+def test_a_draw_asked_twice_and_what_is_the_standing_holdout() -> None:
+    with pytest.raises(ValueError, match="twice"):
+        pg.holdout_draws(["2", "2"], 2)
+    with pytest.raises(ValueError, match="twice"):
+        pg.holdout_draws(["1:3", "2:3"], 2)
+    assert pg.holdout_draws(["2", "2:3"], 2) == [(0, 2), (1, 2), (0, 3), (1, 3)]
+    assert pg.is_standing(((0, 2),), 2)
+    assert not pg.is_standing(((0, 3),), 2)  # --draws 1:3 at the default 2
+    assert not pg.is_standing(((1, 2),), 2)
+    assert not pg.is_standing(((0, 2), (1, 2)), 2)
+
+
+def test_the_floor_is_on_the_sessions_of_every_draw_and_each_arm_on_its_own() -> None:
+    calc = _draw_rows()
+    calc = calc[calc["n_per_bucket"] == 2]
+    # a third session scored by draw 0 only: left out of the floor, and counted
+    extra = calc[(calc["draw"] == 0) & (calc["session_id"] == "d")].assign(
+        session_id="e", resid_bar=0.5
+    )
+    calc = pd.concat([calc, extra], ignore_index=True)
+    # served has no rows for the wet session in draw 1: the calculator's floor
+    # does not move, served's leaves the wet session out
+    served = calc[~((calc["draw"] == 1) & (calc["session_id"] == "w"))].assign(arm="served")
+    rows = pd.concat([calc, served], ignore_index=True)
+    floor = pg.noise_floor(rows, ("calculator", "served"))
+    alone = pg.noise_floor(_draw_rows()[lambda x: x["n_per_bucket"] == 2])
+    draws = floor["draws"].set_index(["arm", "draw"])
+    mine = alone["draws"].set_index(["arm", "draw"])
+    for d in (0, 1, 2):
+        assert draws.loc[("calculator", d), "total"] == pytest.approx(
+            mine.loc[("calculator", d), "total"]
+        )
+    assert draws.loc[("served", 0), "total"] == pytest.approx(15.0)  # the dry session only
+    cover = floor["coverage"].set_index("arm")
+    assert cover.loc["calculator", ["sessions_some_draw", "left_out"]].tolist() == [3, 1]
+    assert cover.loc["served", ["sessions_some_draw", "left_out"]].tolist() == [3, 2]
+    # paired: on the sessions both arms score in every draw, as the floors: the dry
+    # session alone (served misses the wet one in draw 1, the third is in draw 0 only)
+    paired = floor["paired"].set_index("draw")
+    assert paired["rows"].tolist() == [2, 2, 2]
+    assert paired["total"].tolist() == pytest.approx([0.0, 0.0, 0.0])
+    assert floor["paired_sessions"]["sessions"].tolist() == [1]
+    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
+
+    rep = GateReport("FH_draws", "test")
+    pg.report_noise_floor(rep, rows, ("calculator", "served"))
+    assert "do not all score the same sessions" in rep.items[0].measured
+
+
+def test_a_failure_in_the_parent_stops_the_run_at_once(tmp_path: Path) -> None:
+    """The labels failing while the workers fit: the error is raised at once
+    and the fits queued behind are cancelled, not run first."""
+    import time
+
+    def broken() -> dict[str, str]:
+        raise RuntimeError("labels failed")
+
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="labels failed"):
+        pg._run_folds(
+            [[f"s{k}"] for k in range(200)],
+            broken,
+            root=tmp_path,
+            cache_dir=None,
+            tracks_dir=None,
+            folds_dir=None,
+            split=(),
+            heat_frame="sensor",
+            rules=pg.SERVED_RULES_DEFAULT,
+            steps=(),
+            arms=("calculator",),
+            workers=2,
+            ground_dir=tmp_path / "gsi",
+        )
+    assert time.monotonic() - t0 < 120
+
+
+def test_a_strict_run_has_banked_fold_tracks_or_stops(tmp_path: Path) -> None:
+    """Without the ground elevation tiles a fold's own tracks would be flat
+    beside the banked committed ones: a strict run stops before it starts."""
+    with pytest.raises(ValueError, match="ground_dir"):
+        pg._run_folds(
+            [["s0"]],
+            dict,
+            root=tmp_path,
+            cache_dir=None,
+            tracks_dir=None,
+            folds_dir=None,
+            split=(),
+            heat_frame="tyres",
+            rules=pg.SERVED_RULES_DEFAULT,
+            steps=(),
+            arms=("calculator",),
+            workers=1,
+        )
+
+
+def test_a_strict_run_refuses_the_sensor_frame(tmp_path: Path) -> None:
+    """The sensor frame's factors are read off laps laid on the committed
+    tracks: a strict run in it stops; with ``tracks`` leaked it is a
+    measurement and goes on (here to the missing dataset)."""
+    with pytest.raises(ValueError, match="tyres' frame"):
+        pg.check_pressure_holdout(tmp_path, heat_frame="sensor", workers=1)
+    with pytest.raises(Exception) as got:
+        pg.check_pressure_holdout(tmp_path, heat_frame="sensor", workers=1, leaks=("tracks",))
+    assert "tyres' frame" not in str(got.value)
+
+
 def test_a_fold_runs_its_linear_algebra_on_one_thread() -> None:
     """What a fold's fit and scoring run in: BLAS on one thread, so that a
     fold's numbers do not move with the run's workers or the machine."""
@@ -724,6 +1051,113 @@ def test_a_fold_runs_its_linear_algebra_on_one_thread() -> None:
     with pg.one_blas_thread():
         blas = [i for i in threadpool_info() if i["user_api"] == "blas"]
         assert blas and all(i["num_threads"] == 1 for i in blas)
+
+
+def _index_of(sessions: list[tuple[str, str, str]]) -> pd.DataFrame:
+    """A lap index of four build laps a session: ``(session, car, layout)``."""
+    rows = []
+    for sid, car, layout in sessions:
+        for lap in range(1, 5):
+            rows.append(
+                {
+                    "session_id": sid,
+                    "car": car,
+                    "date": "2026-0" + sid[-1] + "-01",
+                    "layout_id": layout,
+                    "logger_id": "x",
+                    "lap_num": lap,
+                    "stint_id": 1,
+                    "lap_time_s": 100.0 + lap,
+                    "lap_type": "full",
+                    "condition": "dry",
+                    "clean": True,
+                    "in_build": lap != 4,
+                    "in_build_wet": False,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def _session_tables(sig, sid: str, track, grp: pd.DataFrame) -> dict:
+    """A session's sample tables as :func:`.samples.tables_on` gives them:
+    numbers of the session and its track alone."""
+    rng = np.random.default_rng([int(sid[1:]), int(track.n)])
+    laps = pd.DataFrame({"session_id": sid, "basis": grp["basis"].to_numpy()})
+    laps["lap_num"] = grp["lap_num"].to_numpy()
+    out = {name: laps.assign(x=rng.normal(size=len(laps))) for name in pg.smp.TABLE_NAMES}
+    out["sessions"] = pd.DataFrame({"session_id": [sid], "n_laps": [len(grp)]})
+    out["speed_laps"] = laps.copy()
+    out["speed"] = rng.normal(size=(len(laps), track.n))
+    out["lateral"] = rng.normal(size=(len(laps), track.n))
+    return out
+
+
+def test_a_fold_lays_only_the_cars_it_drives_and_theirs_are_the_same(monkeypatch) -> None:
+    """``fold_sim(families=...)`` lays again only the sessions of the cars the
+    fold drives; what those cars read of its tables (their own rows, their
+    speed and lateral traces) is what the fold laying every car gives."""
+    sessions = [
+        ("s1", "KK-F", "a"),
+        ("s2", "Inferno 86", "a"),
+        ("s3", "KK-F-V2", "a"),
+        ("s4", "Inferno 86", "b"),
+        ("s5", "KK-SII", "a"),
+        ("s6", "KK-F", "b"),
+        ("s7", "Inferno 86", "a"),
+        ("s8", "Inferno 86", "c"),
+    ]
+    index = _index_of(sessions)
+    committed = {k: SimpleNamespace(n=n) for k, n in (("a", 7), ("b", 5), ("c", 4))}
+
+    def clean_index(root, cache_dir=None, without=()):
+        return index[~index["session_id"].isin(set(without))].reset_index(drop=True)
+
+    laid: list[str] = []
+
+    def tables_on(sig, sid, track, grp):
+        laid.append(sid)
+        return _session_tables(sig, sid, track, grp)
+
+    monkeypatch.setattr(pg.geo, "clean_lap_index", clean_index)
+    monkeypatch.setattr(pg.smp, "tables_on", tables_on)
+    rows = pg.smp.build_laps(index)
+    base = pg.cm.as_families(
+        pg.smp.assemble_tables(
+            rows,
+            lambda sid, grp: _session_tables(None, sid, committed[grp.iloc[0]["layout_id"]], grp),
+        )
+    )
+    sim = SimpleNamespace(root=Path("."), cache_dir=None, tracks=committed, tables=base)
+    signals = SimpleNamespace(get=lambda sid, layout, clean: object())
+    held = {"s7"}
+    fold_tracks = {"a": SimpleNamespace(n=9), "b": SimpleNamespace(n=6)}
+    every = pg.fold_sim(sim, held, fold_tracks, signals)  # type: ignore[arg-type]
+    assert sorted(laid) == ["s1", "s2", "s3", "s4", "s5", "s6"]
+    laid.clear()
+    some = pg.fold_sim(sim, held, fold_tracks, signals, families={"KK-F"})  # type: ignore[arg-type]
+    assert sorted(laid) == ["s1", "s3", "s6"]  # the KK-F-V2 is a KK-F's
+    for name in ("rows", "fed", "lap_time", "no_track"):
+        assert pd.Series([getattr(every, name)]).equals(pd.Series([getattr(some, name)]))
+    assert every.tracks == some.tracks
+    a = pg.ch.car_only(every.tables, "KK-F")
+    b = pg.ch.car_only(some.tables, "KK-F")
+    for name in (*pg.smp.TABLE_NAMES, "speed_laps"):
+        x, y = getattr(a, name).reset_index(drop=True), getattr(b, name).reset_index(drop=True)
+        if name == "speed_laps":
+            x, y = x.drop(columns="row"), y.drop(columns="row")
+        assert x.equals(y), name
+    assert len(b.speed_laps) == 9  # s1 and s3 at a, s6 at b: three dry laps each
+    for layout in ("a", "b", "c"):
+        for basis in ("dry", "wet"):
+            ka, va = a.lap_speeds("KK-F", layout, basis)
+            kb, vb = b.lap_speeds("KK-F", layout, basis)
+            assert ka.drop(columns="row").equals(kb.drop(columns="row"))
+            assert np.array_equal(va, vb)
+            la, lb = a.lap_laterals("KK-F", layout, basis), b.lap_laterals("KK-F", layout, basis)
+            assert (la is None) == (lb is None) and (la is None or np.array_equal(la, lb))
+    # the car not driven has no rows at the layouts laid again, and the run's elsewhere
+    other = pg.ch.car_only(some.tables, "Inferno 86").speed_laps
+    assert set(other["session_id"]) == {"s8"}
 
 
 class TestUsableCpus:
@@ -827,243 +1261,6 @@ class TestUsableCpus:
         assert pg.usable_cpus(tmp_path, none) == (os.cpu_count() or 1)
 
 
-def _draw_rows() -> pd.DataFrame:
-    """Three draws of one scheme (2 per bucket) and one of another (3), the
-    same two sessions (dry ``d``, wet ``w``) in each, two rows a session;
-    |resid| in mbar chosen so that every figure is easy by hand."""
-    ae = {  # draw -> (d rows, w rows), mbar
-        0: ((10.0, 20.0), (30.0, 50.0)),
-        1: ((12.0, 22.0), (36.0, 56.0)),
-        2: ((14.0, 18.0), (28.0, 44.0)),
-        3: ((10.0, 10.0), (40.0, 40.0)),
-    }
-    rows = []
-    for draw, per in ae.items():
-        seed, size = (draw, 2) if draw < 3 else (0, 3)
-        for sid, cond, vals in (("d", "dry", per[0]), ("w", "wet", per[1])):
-            for lap, v in enumerate(vals):
-                sign = -1.0 if lap else 1.0
-                rows.append(
-                    {
-                        "session_id": sid,
-                        "lap_num": lap,
-                        "corner": "fl",
-                        "fold": 0 if sid == "d" else 1,
-                        "draw": draw,
-                        "seed": seed,
-                        "n_per_bucket": size,
-                        "condition": cond,
-                        "arm": "calculator",
-                        "resid_bar": sign * v / 1000.0,
-                    }
-                )
-    return pd.DataFrame(rows)
-
-
-def test_clustered_standard_error_by_hand() -> None:
-    values = pd.Series([1.0, 2.0, 3.0, 4.0])
-    # one value a cluster: sd / sqrt(n)
-    alone = pg._clustered_se(values, pd.Series(["a", "b", "c", "d"]))
-    assert alone == pytest.approx(np.std(values, ddof=1) / 2.0)
-    # two clusters: sums of the deviations -2 and +2, sqrt(2 / 1 * 8) / 4 = 1
-    assert pg._clustered_se(values, pd.Series(["a", "a", "b", "b"])) == pytest.approx(1.0)
-    assert np.isnan(pg._clustered_se(values, pd.Series(["a"] * 4)))
-
-
-def test_a_run_s_tag_tells_its_options_apart() -> None:
-    options, tag = pg.holdout_options()
-    assert tag == ""  # the plain standing run keeps its file names
-    assert options["draws"] == [[0, 2]] and options["arms"] == list(pg.HOLDOUT_ARMS)
-    assert pg.holdout_options(split=("KK-F", "KK-F-V2"))[1] == "__split-KK-F+KK-F-V2"
-    assert pg.holdout_options(fastest=0.25)[1] == "__fast25"
-    assert pg.holdout_options(heat_frame="sensor")[1] == "__sensor"
-    # the arms in another order are the same run
-    arms = tuple(reversed(pg.HOLDOUT_ARMS))
-    assert pg.holdout_options(arms=arms)[1] == ""
-    draws = tuple(pg.holdout_draws(["16", "6:3"], 2))
-    tags = {
-        pg.holdout_options(draws=draws)[1],
-        pg.holdout_options(draws=draws, arms=("calculator", "served"))[1],
-        pg.holdout_options(draws=tuple(pg.holdout_draws(["16"], 2)))[1],
-        pg.holdout_options(n_folds=10)[1],
-        pg.holdout_options(n_per_bucket=3)[1],
-        pg.holdout_options(min_bucket_size=8)[1],
-        pg.holdout_options(served_steps=("committee",))[1],
-        pg.holdout_options(split=("KK-F", "KK-F-V3"))[1],
-        "",
-    }
-    assert len(tags) == 9  # every one its own files
-    assert pg.holdout_options(draws=draws)[1].startswith("__draws__")
-
-
-def test_the_rows_and_report_carry_the_run_s_options(tmp_path: Path) -> None:
-    import pyarrow.parquet as pq
-
-    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport, write_report
-
-    options, tag = pg.holdout_options(n_folds=3)
-    pg._save_with_options(_draw_rows(), tmp_path / f"holdout_rows{tag}.parquet", options)
-    meta = pq.read_schema(tmp_path / f"holdout_rows{tag}.parquet").metadata
-    assert json.loads(meta[b"holdout.options"]) == options
-    rep = GateReport("FH", "test", tag=tag)
-    assert write_report(rep, tmp_path).name == f"FH_pressure_holdout{tag}.md"
-    assert write_report(GateReport("FH", "test"), tmp_path).name == "FH_pressure_holdout.md"
-
-
-def test_a_run_of_draws_does_not_pair_with_a_standing_one() -> None:
-    drawn = _draw_rows()
-    standing = drawn[drawn["draw"] == 0].drop(columns=["draw", "seed", "n_per_bucket"])
-    for a, b in ((drawn, standing), (standing, drawn)):
-        with pytest.raises(ValueError, match="several draws"):
-            pg.compare_holdouts(a.assign(raw_car="x"), b.assign(raw_car="x"), ("a", "b"))
-    assert pg.compare_holdouts(drawn.assign(raw_car="x"), drawn.assign(raw_car="x"), ("a", "b"))
-
-
-def test_holdout_draws_reads_counts_and_bucket_sizes() -> None:
-    assert pg.holdout_draws([], 2) == [(0, 2)]
-    assert pg.holdout_draws(["3"], 2) == [(0, 2), (1, 2), (2, 2)]
-    got = pg.holdout_draws(["16", "6:3"], 2)
-    assert got == [(s, 2) for s in range(16)] + [(s, 3) for s in range(6)]
-    for bad in ("0", "x", "2:0", "2:y"):
-        with pytest.raises(ValueError):
-            pg.holdout_draws([bad], 2)
-
-
-def test_a_draw_asked_twice_and_what_is_the_standing_holdout() -> None:
-    with pytest.raises(ValueError, match="twice"):
-        pg.holdout_draws(["2", "2"], 2)
-    with pytest.raises(ValueError, match="twice"):
-        pg.holdout_draws(["1:3", "2:3"], 2)
-    assert pg.holdout_draws(["2", "2:3"], 2) == [(0, 2), (1, 2), (0, 3), (1, 3)]
-    assert pg.is_standing(((0, 2),), 2)
-    assert not pg.is_standing(((0, 3),), 2)  # --draws 1:3 at the default 2
-    assert not pg.is_standing(((1, 2),), 2)
-    assert not pg.is_standing(((0, 2), (1, 2)), 2)
-
-
-def test_noise_floor_by_hand() -> None:
-    floor = pg.noise_floor(_draw_rows())
-    draws = floor["draws"].set_index("draw")
-    # draw 0: dry 15, wet 40, all four rows 27.5; bias of +10 -20 +30 -50 = -7.5
-    assert draws.loc[0, ["total", "dry", "wet", "bias"]].tolist() == pytest.approx(
-        [27.5, 15.0, 40.0, -7.5]
-    )
-    assert draws.loc[1, ["total", "dry", "wet"]].tolist() == pytest.approx([31.5, 17.0, 46.0])
-    assert draws.loc[2, ["total", "dry", "wet"]].tolist() == pytest.approx([26.0, 16.0, 36.0])
-    assert draws.loc[0, ["folds", "sessions", "rows", "n_per_bucket"]].tolist() == [2, 2, 4, 2]
-    schemes = floor["schemes"].set_index(["n_per_bucket", "measure"])
-    two = schemes.loc[(2, "total")]
-    assert two["draws"] == 3
-    assert [two["mean"], two["min"], two["max"]] == pytest.approx([85.0 / 3, 26.0, 31.5])
-    assert two["sd"] == pytest.approx(np.std([27.5, 31.5, 26.0], ddof=1))
-    assert schemes.loc[(2, "wet"), "sd"] == pytest.approx(np.std([40.0, 46.0, 36.0], ddof=1))
-    assert np.isnan(schemes.loc[(3, "total"), "sd"])  # one draw: no spread
-    null = floor["null"].set_index(["n_per_bucket", "sessions_of"])
-    # per-session MAE: d 15, 17, 16; w 40, 46, 36. Pairs (0,1), (0,2), (1,2):
-    # every session (2+6)/2 = 4, (1-4)/2 = -1.5, (-1-10)/2 = -5.5
-    every = null.loc[(2, "every session")]
-    assert every["pairs"] == 3 and every["sessions"] == 2
-    assert every["sd"] == pytest.approx(np.std([4.0, -1.5, -5.5], ddof=1))
-    # pairs (0,1), (0,2), (1,2) of the dry session: 2, 1, -1
-    assert null.loc[(2, "dry"), "sd"] == pytest.approx(np.std([2.0, 1.0, -1.0], ddof=1))
-    # the pairs share their draws: no tail of them is quoted as if they were independent
-    assert not {"p95_abs", "max_abs"} & set(floor["null"].columns)
-    sessions = floor["sessions"].set_index(["n_per_bucket", "condition"])
-    assert sessions.loc[(2, "dry"), "sd_median"] == pytest.approx(1.0)  # sd of 15, 17, 16
-    assert sessions.loc[(2, "wet"), "sd_max"] == pytest.approx(np.std([40, 46, 36], ddof=1))
-    assert sessions.loc[(2, "wet"), "mae_median"] == pytest.approx(122.0 / 3)
-
-
-def test_noise_floor_in_the_report_and_draws_kept_apart() -> None:
-    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
-
-    rows = _draw_rows()
-    rep = GateReport("FH_draws", "test")
-    pg.report_noise_floor(rep, rows, ("calculator",))
-    assert len(rep.items) == 1 and "2 per bucket, 3 draws" in rep.items[0].measured
-    # the same lap of two draws is two rows, not one
-    assert len(pg._common(rows, ("calculator",))) == len(rows)
-    assert pg.mae_table(rows, [], ("calculator",)).iloc[-1]["rows"] == len(rows)
-
-
-def test_noise_floor_per_arm_and_paired_with_the_calculator() -> None:
-    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
-
-    calc = _draw_rows()
-    # served: every |resid| 2 mbar above the calculator's on dry rows, 4 below on wet ones
-    served = calc.assign(
-        arm="served",
-        resid_bar=np.sign(calc["resid_bar"])
-        * (calc["resid_bar"].abs() + np.where(calc["condition"] == "dry", 0.002, -0.004)),
-    )
-    rows = pd.concat([calc, served], ignore_index=True)
-    floor = pg.noise_floor(rows, ("calculator", "served"))
-    draws = floor["draws"].set_index(["arm", "draw"])
-    assert draws.loc[("served", 0), ["total", "dry", "wet"]].tolist() == pytest.approx(
-        [26.5, 17.0, 36.0]
-    )
-    paired = floor["paired"].set_index("draw")
-    assert set(paired["arm"]) == {"served - calculator"}
-    assert paired[["total", "dry", "wet"]].to_numpy() == pytest.approx(
-        np.tile([-1.0, 2.0, -4.0], (4, 1))
-    )
-    schemes = floor["schemes"].set_index(["arm", "n_per_bucket", "measure"])
-    one = schemes.loc[("served - calculator", 2, "wet")]
-    assert [one["mean"], one["sd"], one["draws"]] == pytest.approx([-4.0, 0.0, 3])
-    # by session, averaged over the draws: d +2, w -4; one session a date, then one date
-    by_session = floor["paired_sessions"].set_index("n_per_bucket")
-    two = by_session.loc[2]
-    assert [two["sessions"], two["dates"], two["nearer"]] == [2, 2, 1]
-    assert two["mean"] == pytest.approx(-1.0)
-    assert two["se_session"] == pytest.approx(np.std([2.0, -4.0], ddof=1) / np.sqrt(2))
-    assert two["se_date"] == pytest.approx(two["se_session"])  # a date a session
-    one_day = pg.noise_floor(rows, ("calculator", "served"), {"d": "day", "w": "day"})
-    assert np.isnan(one_day["paired_sessions"].set_index("n_per_bucket").loc[2, "se_date"])
-    rep = GateReport("FH_draws", "test")
-    pg.report_noise_floor(rep, rows, ("calculator", "served"))
-    text = rep.items[0].measured
-    assert "calculator, 2 per bucket" in text and "served, 2 per bucket" in text
-    assert "served - calculator, 2 per bucket" in text
-    assert "standard error 3.00 by session and 3.00 by date (2 sessions, 2 dates)" in text
-
-
-def test_the_floor_is_on_the_sessions_of_every_draw_and_each_arm_on_its_own() -> None:
-    calc = _draw_rows()
-    calc = calc[calc["n_per_bucket"] == 2]
-    # a third session scored by draw 0 only: left out of the floor, and counted
-    extra = calc[(calc["draw"] == 0) & (calc["session_id"] == "d")].assign(
-        session_id="e", resid_bar=0.5
-    )
-    calc = pd.concat([calc, extra], ignore_index=True)
-    # served has no rows for the wet session in draw 1: the calculator's floor
-    # does not move, served's leaves the wet session out
-    served = calc[~((calc["draw"] == 1) & (calc["session_id"] == "w"))].assign(arm="served")
-    rows = pd.concat([calc, served], ignore_index=True)
-    floor = pg.noise_floor(rows, ("calculator", "served"))
-    alone = pg.noise_floor(_draw_rows()[lambda x: x["n_per_bucket"] == 2])
-    draws = floor["draws"].set_index(["arm", "draw"])
-    mine = alone["draws"].set_index(["arm", "draw"])
-    for d in (0, 1, 2):
-        assert draws.loc[("calculator", d), "total"] == pytest.approx(
-            mine.loc[("calculator", d), "total"]
-        )
-    assert draws.loc[("served", 0), "total"] == pytest.approx(15.0)  # the dry session only
-    cover = floor["coverage"].set_index("arm")
-    assert cover.loc["calculator", ["sessions_some_draw", "left_out"]].tolist() == [3, 1]
-    assert cover.loc["served", ["sessions_some_draw", "left_out"]].tolist() == [3, 2]
-    # paired: on the sessions both arms score in every draw, as the floors: the dry
-    # session alone (served misses the wet one in draw 1, the third is in draw 0 only)
-    paired = floor["paired"].set_index("draw")
-    assert paired["rows"].tolist() == [2, 2, 2]
-    assert paired["total"].tolist() == pytest.approx([0.0, 0.0, 0.0])
-    assert floor["paired_sessions"]["sessions"].tolist() == [1]
-    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
-
-    rep = GateReport("FH_draws", "test")
-    pg.report_noise_floor(rep, rows, ("calculator", "served"))
-    assert "do not all score the same sessions" in rep.items[0].measured
-
-
 def test_a_run_of_draws_reports_its_floor_under_its_own_tag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1080,55 +1277,258 @@ def test_a_run_of_draws_reports_its_floor_under_its_own_tag(
         conditions={i: "dry" for i in ids},
     )
     monkeypatch.setattr(pg, "load_production", lambda root: prod)
-    monkeypatch.setattr(va, "_inferred_compound_labels", lambda root: {})
 
     def pick(sessions, raw_laps, *, fold, seed, **kwargs):  # type: ignore[no-untyped-def]
         return [ids[(fold + seed) % 2]] if fold < 2 else []
 
     monkeypatch.setattr(va, "_pick_holdout_sessions", pick)
 
-    def job(spec: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame]:
-        k, held = spec[4], spec[5]
-        rows = pd.DataFrame(
-            {
-                "session_id": held * 2,
-                "lap_num": [1, 1],
-                "corner": ["fl", "fl"],
-                "condition": ["dry", "dry"],
-                "car": ["car", "car"],
-                "track": ["t", "t"],
-                "arm": ["calculator", "served"],
-                "resid_bar": [0.010 + 0.001 * k, 0.012],
-            }
-        )
-        notes = pd.DataFrame(
-            {
-                "session_id": held,
-                "raw_car": ["car"],
-                "car": ["car"],
-                "track": ["t"],
-                "condition": ["dry"],
-                "source": ["x"],
-                "why": [""],
-                "served": [True],
-            }
-        )
-        return k, rows, notes
+    def run_folds(fits, make_labels, **kwargs):  # type: ignore[no-untyped-def]
+        out = {}
+        for k, held in enumerate(fits):
+            rows = pd.DataFrame(
+                {
+                    "session_id": list(held) * 2,
+                    "lap_num": [1, 1],
+                    "corner": ["fl", "fl"],
+                    "condition": ["dry", "dry"],
+                    "car": ["car", "car"],
+                    "track": ["t", "t"],
+                    "arm": ["calculator", "served"],
+                    "resid_bar": [0.010 + 0.001 * k, 0.012],
+                    "anchor_kind": ["pit_exit", "pit_exit"],
+                    "compound_known": [True, True],
+                }
+            )
+            notes = pd.DataFrame(
+                {
+                    "session_id": list(held),
+                    "raw_car": ["car"],
+                    "car": ["car"],
+                    "track": ["t"],
+                    "condition": ["dry"],
+                    "source": ["x"],
+                    "why": [""],
+                    "served": [True],
+                    "fold_track": ["own"],
+                    "compound_known": [True],
+                }
+            )
+            out[k] = (rows, notes)
+        return out
 
-    monkeypatch.setattr(pg, "_fold_job", job)
+    monkeypatch.setattr(pg, "_run_folds", run_folds)
     draws = tuple(pg.holdout_draws(["3"], 1))
     arms = ("calculator", "served")
     rep = pg.check_pressure_holdout(
-        tmp_path, cache_dir=tmp_path, workers=1, n_per_bucket=1, arms=arms, draws=draws
+        tmp_path,
+        cache_dir=tmp_path,
+        workers=1,
+        n_per_bucket=1,
+        arms=arms,
+        draws=draws,
+        leaks=("tracks",),
     )
-    _, tag = pg.holdout_options(n_per_bucket=1, arms=arms, draws=draws)
-    assert rep.tag == tag and tag.startswith("__draws__")
+    _, tag = pg.holdout_options(n_per_bucket=1, arms=arms, draws=draws, leaks=("tracks",))
+    assert rep.tag == tag and tag.startswith("__draws__leak-tracks__")
     saved = tmp_path / "pressure_rows" / f"holdout_rows{tag}.parquet"
     meta = json.loads(pq.read_schema(saved).metadata[b"holdout.options"])
     assert meta["draws"] == [[0, 1], [1, 1], [2, 1]] and meta["arms"] == list(arms)
     assert sorted(pd.read_parquet(saved)["draw"].unique()) == [0, 1, 2]
     floor = [i for i in rep.items if i.name.startswith("The noise floor")]
     assert len(floor) == 1 and "standard error" in floor[0].measured
+    # the tracks put back: the calculator differs by its cleaning and compounds only
+    (own,) = [i for i in rep.items if i.name.startswith("The calculator's rows")]
+    assert own.name == "The calculator's rows are not the standing holdout's"
+    assert "drift threshold" in own.threshold and "inferred" in own.threshold
+    assert "committed tracks" not in own.threshold
+
+
+def test_a_strict_run_without_the_tiles_stops_before_it_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh clone has no elevation tiles: the run stops before it reads
+    the dataset, and says how to fetch them."""
+    import shutil
+
+    from motorsports_data_notebook.tire_model.heat_frame import default_tracks_dir
+
+    tracks = tmp_path / "tracks"
+    tracks.mkdir()
+    shutil.copy(default_tracks_dir() / "tsukuba_2000.json", tracks)
+
+    def never(root):  # type: ignore[no-untyped-def]
+        raise AssertionError("the run started")
+
+    monkeypatch.setattr(pg, "load_production", never)
+    with pytest.raises(pg.StrictInputError, match="just tire-lapsim check-track-truth"):
+        pg.check_pressure_holdout(
+            tmp_path, tracks_dir=tracks, ground_dir=tmp_path / "gsi", workers=1
+        )
+
+
+def test_a_strict_run_that_simulates_needs_every_build_layout_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A layout with build laps and no committed track would be built from
+    every session by the simulation's side: a strict run that simulates
+    stops; one that does not, or a run that leaks the tracks, goes on."""
+    tracks = tmp_path / "tracks"
+    tracks.mkdir()
+    (tracks / "here.json").write_text("{}")
+    monkeypatch.setattr(pg.trk.TrackModel, "load", staticmethod(lambda path: None))
+    monkeypatch.setattr(
+        "motorsports_data_notebook.tire_model.lapsim.bank.road_bank", lambda t, g: None
+    )
+    monkeypatch.setattr(pg.geo, "clean_lap_index", lambda root, cache_dir=None: pd.DataFrame())
+    monkeypatch.setattr(
+        pg.smp, "build_laps", lambda index: pd.DataFrame({"layout_id": ["here", "nowhere"]})
+    )
+    kwargs = {"cache_dir": None, "tracks_dir": tracks, "ground_dir": tmp_path / "gsi"}
+    with pytest.raises(pg.StrictInputError, match="no committed track for nowhere"):
+        pg.check_strict_inputs(tmp_path, simulate=True, **kwargs)
+    pg.check_strict_inputs(tmp_path, simulate=False, **kwargs)
+    with pytest.raises(pg.StrictInputError, match="nowhere"):
+        pg.check_pressure_holdout(tmp_path, tracks_dir=tracks, ground_dir=tmp_path, workers=1)
+
+
+# Jobs of the real pool, run in its spawned workers (found there by this module's name).
+
+
+def _fill_fails(job: tuple) -> int:
+    raise RuntimeError("the trace store could not be filled")
+
+
+def _fill_nothing(job: tuple) -> int:
+    return 0
+
+
+def _fit_slowly(job: tuple) -> tuple:
+    import time
+
+    time.sleep(5.0)
+    return job[0], {}, 0.0, None, 0.0
+
+
+def _fit_nothing(job: tuple) -> tuple:
+    return job[0], {"fitted_without": list(job[5])}, 0.0, None, 0.0
+
+
+def _score_labels(job: tuple) -> tuple:
+    """A scoring that says which compound labels it was handed."""
+    k, ids, labels = job[0], job[5], job[7]
+    rows = pd.DataFrame(
+        {
+            "session_id": list(ids),
+            "lap_num": [1] * len(ids),
+            "corner": ["fl"] * len(ids),
+            "condition": ["dry"] * len(ids),
+            "car": ["car"] * len(ids),
+            "track": ["t"] * len(ids),
+            "arm": ["calculator"] * len(ids),
+            "resid_bar": [0.01] * len(ids),
+            "anchor_kind": ["pit_exit"] * len(ids),
+            "compound_known": [True] * len(ids),
+            "labels_handed": [len(labels)] * len(ids),
+        }
+    )
+    notes = pd.DataFrame(
+        {
+            "session_id": list(ids),
+            "raw_car": ["car"] * len(ids),
+            "car": ["car"] * len(ids),
+            "track": ["t"] * len(ids),
+            "condition": ["dry"] * len(ids),
+            "source": ["x"] * len(ids),
+            "why": [""] * len(ids),
+            "fold_track": ["own"] * len(ids),
+            "compound_known": [True] * len(ids),
+        }
+    )
+    return k, rows, notes, {}
+
+
+def test_a_failed_fill_stops_the_run_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fill of the trace store failing at the run's start stops the run
+    then, not after every fold has been fitted."""
+    import time
+
+    monkeypatch.setattr(pg, "_fill_job", _fill_fails)
+    monkeypatch.setattr(pg, "_fit_job", _fit_slowly)
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="could not be filled"):
+        pg._run_folds(
+            [[f"s{k}"] for k in range(40)],
+            dict,
+            root=tmp_path,
+            cache_dir=None,
+            tracks_dir=None,
+            folds_dir=None,
+            split=(),
+            heat_frame="tyres",
+            rules=pg.SERVED_RULES_DEFAULT,
+            steps=(),
+            arms=("calculator",),
+            workers=2,
+            ground_dir=tmp_path / "gsi",
+        )
+    assert time.monotonic() - t0 < 60  # 40 fits of 5 s on 2 workers would take 100 s
+
+
+@pytest.mark.parametrize("leaks", [(), ("compounds",)])
+def test_a_strict_fold_through_the_real_pool_gets_no_inferred_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leaks: tuple[str, ...]
+) -> None:
+    """The strict run's folds, scored in the pool's own processes, are
+    handed no inferred compound label, and none is inferred; with the
+    compounds leaked (the control) they are handed the inferred ones."""
+    from motorsports_data_notebook.tire_model import validate as va
+
+    ids = ["2026-01-10_a", "2026-01-11_b", "2026-01-12_c"]
+    prod = SimpleNamespace(
+        sessions=pd.DataFrame(
+            {"session_id": ids, "date": ["2026-01-10", "2026-01-11", "2026-01-12"]}
+        ),
+        raw_laps=pd.DataFrame({"session_id": ids, "lap_num": [1] * 3, "lap_time_s": [60.0] * 3}),
+        conditions={i: "dry" for i in ids},
+    )
+
+    inferred: list[Path] = []
+
+    def infer(root):  # type: ignore[no-untyped-def]
+        inferred.append(root)
+        return {sid: "A052" for sid in ids}
+
+    monkeypatch.setattr(pg, "load_production", lambda root: prod)
+    monkeypatch.setattr(va, "_inferred_compound_labels", infer)
+    monkeypatch.setattr(
+        va, "_pick_holdout_sessions", lambda *a, fold, **k: [ids[fold]] if fold < 3 else []
+    )
+    monkeypatch.setattr(pg, "check_strict_inputs", lambda *a, **k: None)
+    monkeypatch.setattr(pg, "_fill_job", _fill_nothing)
+    monkeypatch.setattr(pg, "_fit_job", _fit_nothing)
+    monkeypatch.setattr(pg, "_score_job", _score_labels)
+    rep = pg.check_pressure_holdout(
+        tmp_path,
+        cache_dir=tmp_path,
+        workers=2,
+        arms=("calculator",),
+        ground_dir=tmp_path,
+        leaks=leaks,
+    )
+    _, tag = pg.holdout_options(arms=("calculator",), leaks=leaks)
+    rows = pd.read_parquet(tmp_path / "pressure_rows" / f"holdout_rows{tag}.parquet")
+    assert sorted(rows["session_id"]) == ids
+    if leaks:
+        assert len(inferred) == 1 and (rows["labels_handed"] == len(ids)).all()
+        return
+    assert not inferred and (rows["labels_handed"] == 0).all()
+    # the strict calculator is not tire-predict-holdout's, and the report says why
+    (own,) = [i for i in rep.items if i.name.startswith("The calculator's rows")]
+    assert own.name == "The calculator's rows are not the standing holdout's"
+    assert "prints other numbers" in own.threshold and "committed tracks" in own.threshold
 
 
 #: The modules the fit's keyed modules import that are not in its key, and

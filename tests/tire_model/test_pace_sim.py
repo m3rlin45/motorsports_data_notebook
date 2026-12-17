@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -256,3 +257,40 @@ def pytest_approx(v: float, rel: float = 1e-9):
     import pytest
 
     return pytest.approx(v, rel=rel)
+
+
+@pytest.mark.parametrize(
+    "share",
+    [
+        ShareParams(0.42, 2.0, 2.0, 0.32, 0.0, 1.0, 1.0),
+        ShareParams(0.53, 1.4, 2.6, 0.6, 0.8, 1.3, 0.7, driven="front", g_x_transfer=3.0),
+        ShareParams(0.5, 2.2, 2.2, -0.4, 1.5, 0.9, 1.2, driven="all"),
+    ],
+)
+def test_the_pace_ratios_are_those_of_the_scaled_laps_to_the_last_bit(share: ShareParams) -> None:
+    """The heat ratios made once per lap for every target are each target's
+    scaled lap's means over the lap's own, as they were made one by one."""
+    from motorsports_data_notebook.tire_model import pace_sim as ps
+
+    rng = np.random.default_rng(3)
+    n = 900
+    lap = ps.LapSamples(
+        dt_s=rng.uniform(0.03, 0.05, n),
+        speed_ms=rng.uniform(15.0, 55.0, n),
+        lat_g=rng.normal(0.0, 0.9, n),
+        long_g=rng.normal(0.0, 0.5, n),
+    )
+    targets = [lap.lap_time_s * f for f in (0.9, 0.97, 1.0, 1.05, 1.3)]
+    base = ps.corner_heat_means(share, lap)
+    want = np.array(
+        [
+            ps.corner_heat_means(share, ps.scaled_lap(lap, lap.lap_time_s / t)) / base
+            for t in targets
+        ]
+    )
+    got = ps.lap_heat_ratios(share, lap, targets)
+    assert got is not None and got.tobytes() == want.tobytes()
+    with pytest.raises(ValueError):
+        ps.lap_heat_ratios(share, lap, [0.0])
+    still = replace(lap, lat_g=np.zeros(n), long_g=np.zeros(n))
+    assert ps.lap_heat_ratios(share, still, [0.0]) is None  # no heat comes first

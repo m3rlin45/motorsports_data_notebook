@@ -441,7 +441,8 @@ class FoldLaps:
     would have selected; ``session_lap_time`` the lap time typed in
     (:data:`TARGET_LAP_TIME_QUANTILE`); ``stint_outlap`` the measured
     out-lap per ``(session_id, stint_id)`` as ``(rolling-clock end,
-    {corner: q})``."""
+    {corner: q})``; ``known`` the sessions whose compound is the driver's
+    own word (a human label or a condition seed), not inferred."""
 
     flying: pd.DataFrame
     full: pd.DataFrame
@@ -449,6 +450,7 @@ class FoldLaps:
     session_lap_time: dict[str, float]
     stint_outlap: dict[tuple[str, int], tuple[float, dict[str, float]]]
     kappa_by_car: dict[str, float]
+    known: frozenset[str] = frozenset()
 
 
 #: What the warmup curve is fed for one lap and corner: the signature of
@@ -654,6 +656,7 @@ def _prepare_fold_laps(
     label_by_session: dict[str, str] = {
         str(r.session_id): r.compound for r in labels.itertuples() if isinstance(r.compound, str)
     }
+    known = frozenset(label_by_session)
     # The driver always selects the tire. For sessions without a human or
     # seed label, stand in the EM's inferred compound (fitted once on the
     # full dataset) for what they would have selected.
@@ -691,6 +694,7 @@ def _prepare_fold_laps(
         session_lap_time=session_lap_time,
         stint_outlap=stint_outlap,
         kappa_by_car=kappa_by_car,
+        known=known,
     )
 
 

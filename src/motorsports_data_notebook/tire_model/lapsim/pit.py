@@ -33,10 +33,61 @@ MIN_OUTLAP_SAMPLES = 200
 def build_band(build: trk.TrackBuild) -> tuple[np.ndarray, np.ndarray]:
     """The band the build laps occupy at each bin: their 1st and 99th
     percentile of lateral offset, widened by :data:`BAND_MARGIN_M`."""
-    with np.errstate(invalid="ignore"):
-        lo = np.nanpercentile(build.proj.offset[:, :-1], 1, axis=0) - BAND_MARGIN_M
-        hi = np.nanpercentile(build.proj.offset[:, :-1], 99, axis=0) + BAND_MARGIN_M
-    return np.asarray(lo), np.asarray(hi)
+    lo, hi = column_percentiles(build.proj.offset[:, :-1], (1, 99))
+    return np.asarray(lo - BAND_MARGIN_M), np.asarray(hi + BAND_MARGIN_M)
+
+
+def column_percentiles(a: np.ndarray, qs: tuple[float, ...]) -> list[np.ndarray]:
+    """``np.nanpercentile(a, q, axis=0)`` for each q of ``qs`` (2-D ``a``),
+    all the columns at once where numpy goes through them one by one.
+
+    numpy's arithmetic, its default (linear) method: a column of n numbers
+    (NaN left out) sorted, the value at ``(n − 1)·q/100`` between its two
+    neighbours ``a`` and ``b`` as ``a + (b − a)·γ``, or ``b − (b − a)·(1 −
+    γ)`` where ``γ ≥ ½``; past the last number, that number (γ then counts
+    from the index −1, as numpy counts it). NaN for a column with no
+    number. numpy partitions where this sorts: the two pick the same
+    numbers but for the order of ``0.0`` and ``-0.0``, which compare
+    equal, so the two answers can differ only in the sign of a zero (the
+    rest of the arithmetic is the same on the same numbers). An answer
+    that is read with any margin added is the same either way.
+
+    Parameters
+    ----------
+    a : ndarray
+        Rows of numbers (NaN: none), one column per bin.
+    qs : tuple of float
+        The percentiles, 0 to 100.
+
+    Returns
+    -------
+    list of ndarray
+        Per percentile, its value in every column."""
+    a = np.asarray(a, dtype=float)
+    if a.ndim != 2 or a.shape[0] == 0:
+        with np.errstate(invalid="ignore"):
+            return [np.asarray(np.nanpercentile(a, q, axis=0)) for q in qs]
+    a = np.sort(a, axis=0)  # NaN last
+    n = (~np.isnan(a)).sum(axis=0)
+    cols = np.arange(a.shape[1])
+    last = np.maximum(n - 1, 0)
+    out = []
+    for q in qs:
+        at = (n - 1) * np.true_divide(q, a.dtype.type(100))
+        top = at >= n - 1
+        before = np.floor(at)
+        gamma = at - np.where(top, -1.0, before)
+        i = np.where(top, last, before).astype(np.intp)
+        j = np.where(top, last, before + 1).astype(np.intp)
+        lo, hi = a[i, cols], a[j, cols]
+        with np.errstate(invalid="ignore"):  # NaN where a column has none, or ±inf
+            diff = hi - lo
+            got = lo + diff * gamma
+            late = gamma >= 0.5
+            got[late] = (hi - diff * (1 - gamma))[late]
+        got[n == 0] = np.nan
+        out.append(got)
+    return out
 
 
 def join_of_outlap(
@@ -85,19 +136,117 @@ def join_of_outlap(
     return None
 
 
-def pit_exit(root: Path, build: trk.TrackBuild, *, max_outlaps: int = 60) -> dict:
+#: One out-lap's GPS: ``t, x, y, speed``.
+OutLap = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+
+
+def _outlaps(root: Path, sid: str, layout: str, lap_nums: list[int]) -> list[OutLap]:
+    """The GPS of the session's out-laps of ``lap_nums`` that :func:`pit_exit`
+    can read (``t, x, y, speed`` from the lap's start to the first gate
+    crossing after its end), in lap order. Of the session's own file alone;
+    kept inside :func:`.track.keeping_traces`, and where the block has a
+    store, every out-lap of the session from the pit is kept there
+    (:func:`every_outlap`) and these are read off it."""
+    key = ("outlaps", str(Path(root).resolve()), sid, layout, tuple(lap_nums))
+    memo = trk._TRACES
+    if memo is not None and key in memo:
+        return memo[key]  # type: ignore[no-any-return]
+    out: list[OutLap] | None = None
+    if trk._STORE is not None:
+        every = trk.stored(key[:4], lambda: every_outlap(root, sid, layout))
+        if all(int(n) in every for n in lap_nums):
+            out = [lap for lap in (every[int(n)] for n in lap_nums) if lap is not None]
+    if out is None:
+        out = read_outlaps(root, sid, layout, lap_nums)
+    if memo is not None:
+        memo[key] = out
+    return out
+
+
+def read_outlaps(
+    root: Path,
+    sid: str,
+    layout: str,
+    lap_nums: list[int],
+    geom: geo.SessionGeometry | None = None,
+) -> list[OutLap]:
+    """:func:`_outlaps` read from the session's file (``geom``: its
+    geometry, when it is already read)."""
+    if geom is None:
+        geom = geo.load_session_geometry(root, sid, layout)
+    if geom is None or geom.crossings.size == 0:
+        return []
+    raw_speed = np.where(np.isfinite(geom.speed), geom.speed, 0.0)
+    got = (_outlap(geom, raw_speed, int(num)) for num in lap_nums)
+    return [lap for lap in got if lap is not None]
+
+
+def every_outlap(
+    root: Path, sid: str, layout: str, geom: geo.SessionGeometry | None = None
+) -> dict[int, OutLap | None]:
+    """Per out-lap from the pit of the session (:func:`pit_outlaps`), what
+    :func:`read_outlaps` reads of it (None: nothing it can read). A lap's
+    is of the session's file and the lap alone."""
+    nums = pit_outlaps(root, layout).get(str(sid), [])
+    if geom is None and nums:
+        geom = geo.load_session_geometry(root, sid, layout)
+    if geom is None or geom.crossings.size == 0:
+        return {int(n): None for n in nums}
+    raw_speed = np.where(np.isfinite(geom.speed), geom.speed, 0.0)
+    return {int(n): _outlap(geom, raw_speed, int(n)) for n in nums}
+
+
+def _outlap(geom: geo.SessionGeometry, raw_speed: np.ndarray, num: int) -> OutLap | None:
+    span = geom.lap_spans.get(int(num))
+    if span is None:
+        return None
+    # the out-lap ends on the first crossing at or after its own end
+    after = geom.crossings[geom.crossings >= span[1] - 1.0]
+    if after.size == 0 or after[0] - span[1] > 2.0:
+        return None
+    i0, i1 = np.searchsorted(geom.t, [span[0], after[0]])
+    if i1 - i0 < MIN_OUTLAP_SAMPLES or len(np.unique(geom.seg[i0:i1])) != 1:
+        return None
+    sl = slice(i0, i1)
+    return (geom.t[sl], geom.x[sl], geom.y[sl], raw_speed[sl])
+
+
+def pit_outlaps(root: Path, layout: str) -> dict[str, list[int]]:
+    """Per session at ``layout``, the laps :func:`pit_exit` reads as its
+    out-laps from the pit (before any session is left out)."""
+    laps = geo.load_laps(root)
+    if "outlap_from_pit" not in laps.columns:
+        return {}
+    sessions = geo.load_sessions(root)
+    here = set(sessions.loc[sessions["layout_id"] == layout, "session_id"].astype(str))
+    out = laps[
+        (laps["lap_type"] == "out")
+        & laps["outlap_from_pit"].fillna(False).astype(bool)
+        & laps["session_id"].astype(str).isin(here)
+    ]
+    return {str(sid): [int(n) for n in grp["lap_num"]] for sid, grp in out.groupby("session_id")}
+
+
+def pit_exit(
+    root: Path,
+    build: trk.TrackBuild,
+    *,
+    max_outlaps: int = 60,
+    exclude_session_ids: set[str] | frozenset[str] = frozenset(),
+) -> dict:
     """The layout's pit-exit join: ``{"s_join_m", "s_join_p10_m",
     "s_join_p90_m", "rolling_s", "rolling_p10_s", "rolling_p90_s",
     "v_join_ms", "v_join_p10_ms", "v_join_p90_ms", "n"}``
     over its out-laps from the pit (the dataset's ``outlap_from_pit``), at
-    most ``max_outlaps`` of them, the latest first; ``n`` is 0 when none
-    could be read."""
+    most ``max_outlaps`` of them, the latest first, none of the sessions
+    ``exclude_session_ids``; ``n`` is 0 when none could be read."""
     layout = build.model.layout_key
     laps = geo.load_laps(root)
     if "outlap_from_pit" not in laps.columns:
         return {"n": 0}
     sessions = geo.load_sessions(root)
     here = set(sessions.loc[sessions["layout_id"] == layout, "session_id"].astype(str))
+    here -= {str(s) for s in exclude_session_ids}
     out = laps[
         (laps["lap_type"] == "out")
         & laps["outlap_from_pit"].fillna(False).astype(bool)
@@ -108,23 +257,8 @@ def pit_exit(root: Path, build: trk.TrackBuild, *, max_outlaps: int = 60) -> dic
     for sid, grp in out.groupby("session_id", sort=False):
         if len(joins) >= max_outlaps:
             break
-        geom = geo.load_session_geometry(root, str(sid), layout)
-        if geom is None or geom.crossings.size == 0:
-            continue
-        raw_speed = np.where(np.isfinite(geom.speed), geom.speed, 0.0)
-        for num in grp["lap_num"]:
-            span = geom.lap_spans.get(int(num))
-            if span is None:
-                continue
-            # the out-lap ends on the first crossing at or after its own end
-            after = geom.crossings[geom.crossings >= span[1] - 1.0]
-            if after.size == 0 or after[0] - span[1] > 2.0:
-                continue
-            i0, i1 = np.searchsorted(geom.t, [span[0], after[0]])
-            if i1 - i0 < MIN_OUTLAP_SAMPLES or len(np.unique(geom.seg[i0:i1])) != 1:
-                continue
-            sl = slice(i0, i1)
-            hit = join_of_outlap(build, geom.t[sl], geom.x[sl], geom.y[sl], raw_speed[sl], band)
+        for t, x, y, v in _outlaps(root, str(sid), layout, [int(n) for n in grp["lap_num"]]):
+            hit = join_of_outlap(build, t, x, y, v, band)
             if hit is not None:
                 joins.append(hit)
     if not joins:

@@ -479,6 +479,121 @@ def nearest_vertex(xr, yr, x, y, centre, half, last):  # type: ignore[no-untyped
 
 
 @njit(cache=True)
+def drop_onto(xr, yr, seg, sr, x, y, near, last):  # type: ignore[no-untyped-def]
+    """The drop of :func:`.track.project_onto` once its nearest vertex
+    ``near`` of each point is found: the point dropped onto the two
+    segments meeting there (the segment from ``near − 1`` first, both
+    clipped to ``0..last − 1``), the nearer kept (the first where they are
+    as near). Its statements, one point at a time, in their order of
+    arithmetic; the segments are finite. ``(along, offset)``."""
+    m = len(x)
+    best_s = np.full(m, np.nan)
+    best_off = np.full(m, np.nan)
+    for i in range(m):
+        best_d = np.inf
+        for step in range(2):
+            first = near[i] - 1 + step
+            if first < 0:
+                first = 0
+            elif first > last - 1:
+                first = last - 1
+            ax = xr[first]
+            ay = yr[first]
+            tx = xr[first + 1] - ax
+            ty = yr[first + 1] - ay
+            length = seg[first]
+            if length < 1e-9:
+                length = 1e-9
+            tx = tx / length
+            ty = ty / length
+            along = (x[i] - ax) * tx + (y[i] - ay) * ty
+            if along < 0.0:
+                along = 0.0
+            if along > length:
+                along = length
+            px = ax + along * tx
+            py = ay + along * ty
+            dist = math.hypot(x[i] - px, y[i] - py)
+            off = (x[i] - px) * ty - (y[i] - py) * tx
+            if dist < best_d:
+                best_d = dist
+                best_s[i] = sr[first] + along
+                best_off[i] = off
+    return best_s, best_off
+
+
+@njit(cache=True)
+def grid_nearest(xn, yn, x0, y0, cell, nx, ny, start, items, x, y, rings, near_tie):  # type: ignore[no-untyped-def]
+    """The node of ``(xn, yn)`` nearest each point (squared distance
+    ``dx·dx + dy·dy``), from the nodes binned on a grid of ``cell``-sided
+    squares from ``(x0, y0)`` (``items[start[c]:start[c + 1]]`` are cell
+    ``c``'s, ``c = row·nx + column``): rings of cells around the point's
+    own until every node not looked at is further than the nearest by more
+    than ``near_tie`` relatively, every node where that takes more than
+    ``rings`` rings. ``(node, unsure)``: unsure where another node is
+    within ``near_tie`` of the nearest, relatively."""
+    m = len(x)
+    out = np.empty(m, np.int64)
+    unsure = np.zeros(m, np.bool_)
+    for i in range(m):
+        px = x[i]
+        py = y[i]
+        cx = int(math.floor((px - x0) / cell))
+        cy = int(math.floor((py - y0) / cell))
+        best = -1
+        best_d = np.inf
+        second = np.inf
+        found = False
+        if -rings <= cx < nx + rings and -rings <= cy < ny + rings:
+            for r in range(rings + 1):
+                for gy in range(cy - r, cy + r + 1):
+                    if gy < 0 or gy >= ny:
+                        continue
+                    edge = gy == cy - r or gy == cy + r
+                    gx = cx - r
+                    while gx <= cx + r:
+                        if 0 <= gx < nx:
+                            c = gy * nx + gx
+                            for k in range(start[c], start[c + 1]):
+                                j = items[k]
+                                dx = px - xn[j]
+                                dy = py - yn[j]
+                                d = dx * dx + dy * dy
+                                if d < best_d:
+                                    second = best_d
+                                    best_d = d
+                                    best = j
+                                elif d < second:
+                                    second = d
+                        if edge or r == 0:
+                            gx += 1
+                        else:
+                            gx += 2 * r
+                # a node not looked at yet is in a ring past r: r cells away at least
+                bound = r * cell - 1e-6
+                if best >= 0 and bound > 0.0 and best_d * (1.0 + near_tie) < bound * bound:
+                    found = True
+                    break
+        if not found:
+            best = -1
+            best_d = np.inf
+            second = np.inf
+            for j in range(len(xn)):
+                dx = px - xn[j]
+                dy = py - yn[j]
+                d = dx * dx + dy * dy
+                if d < best_d:
+                    second = best_d
+                    best_d = d
+                    best = j
+                elif d < second:
+                    second = d
+        out[i] = best
+        unsure[i] = not (second > best_d * (1.0 + near_tie))
+    return out, unsure
+
+
+@njit(cache=True)
 def sorted_bounds(key, query, right):  # type: ignore[no-untyped-def]
     """``np.searchsorted(key, query, side)`` where both are sorted: one
     walk along the two instead of a binary search per query."""

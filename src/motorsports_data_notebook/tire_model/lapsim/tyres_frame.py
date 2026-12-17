@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
@@ -202,7 +202,26 @@ def tyres_kinematics(
     sensor verdict's ``lat_source`` as a label (what the session's logger
     measured with: reports and the pairing by kind of source read it; no
     heat does). None when the session has no GPS geometry."""
-    geom = geo.load_session_geometry(root, session_id, layout_id)
+    return laid_kinematics(geo.load_session_geometry(root, session_id, layout_id), kin, track)
+
+
+def laid_kinematics(
+    geom: geo.SessionGeometry | None, kin: pa.Table, track: "TrackModel | None"
+) -> pa.Table | None:
+    """:func:`tyres_kinematics` of a session whose geometry is already
+    loaded (``geom``, :func:`~.geometry.load_session_geometry`): the part of
+    it a track enters, laid on ``track``."""
+    got = laid_columns(geom, kin, track)
+    return None if got is None else with_laid(kin, got)
+
+
+def laid_columns(
+    geom: geo.SessionGeometry | None, kin: pa.Table, track: "TrackModel | None"
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """What :func:`laid_kinematics` makes of a session on ``track``, before
+    it is put in the kinematics' table (:func:`with_laid`): per row of
+    ``kin`` the lateral and longitudinal g in the tyres' frame, whether the
+    fix is on the line and whether it is discarded."""
     if geom is None or len(geom) < 2:
         return None
     series = session_series(geom, track)
@@ -218,10 +237,20 @@ def tyres_kinematics(
     still = np.nan_to_num(speed, nan=0.0) < STILL_SPEED_MS
     lat = np.where(hole & still, 0.0, lat)
     lng = np.where(hole & still, 0.0, lng)
-    source = np.full(len(t), TYRES, dtype=object)
-    source[hole & ~still] = DISCARD
-    lat[hole & ~still] = np.nan
-    lng[hole & ~still] = np.nan
+    gone = hole & ~still
+    lat[gone] = np.nan
+    lng[gone] = np.nan
+    return lat, lng, on & ~hole, gone
+
+
+def with_laid(
+    kin: pa.Table, laid: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+) -> pa.Table:
+    """``kin`` with :func:`laid_columns`' ``laid`` in it."""
+    lat, lng, on, gone = laid
+    names = kin.schema.names
+    source = np.full(len(lat), TYRES, dtype=object)
+    source[gone] = DISCARD
     out = kin
     for name, values in (("lat_g", lat), ("long_g", lng)):
         col = pa.array(values, type=pa.float64())
@@ -233,16 +262,50 @@ def tyres_kinematics(
     sensor = (
         kin.column("lat_source")
         if "lat_source" in names
-        else pa.array([None] * len(t), type=pa.string())
+        else pa.array([None] * len(lat), type=pa.string())
     )
     for name, col in (
         ("sensor_source", sensor),
         ("lat_source", labels),
         ("long_source", labels),
-        ("on_line", pa.array(on & ~hole, type=pa.bool_())),
+        ("on_line", pa.array(on, type=pa.bool_())),
     ):
         if name in out.schema.names:
             out = out.set_column(out.schema.names.index(name), name, col)
         else:
             out = out.append_column(name, col)
     return out
+
+
+#: track_identity's digests, per live track object.
+_IDENTITIES: dict[int, tuple[Any, str]] = {}
+
+
+def track_identity(track: "TrackModel | None") -> str:
+    """A digest of everything of ``track`` (every array's bytes, every other
+    field's repr): what a session laid on it is keyed by, so that a session
+    laid on another track (one built without some sessions, say) is never
+    taken for it. ``"none"`` for no track (the ground frame). Made once per
+    track object: a track is not changed once sessions are laid on it."""
+    import hashlib
+    import weakref
+    from dataclasses import fields
+
+    if track is None:
+        return "none"
+    got = _IDENTITIES.get(id(track))
+    if got is not None and got[0]() is track:
+        return got[1]
+    h = hashlib.sha256(type(track).__name__.encode())
+    for f in fields(track):
+        value = getattr(track, f.name)
+        h.update(f.name.encode())
+        if isinstance(value, np.ndarray):
+            h.update(f"{value.dtype}{value.shape}".encode())
+            h.update(np.ascontiguousarray(value).tobytes())
+        else:
+            h.update(repr(value).encode())
+    digest = h.hexdigest()
+    _IDENTITIES[id(track)] = (weakref.ref(track), digest)
+    weakref.finalize(track, _IDENTITIES.pop, id(track), None)
+    return digest
