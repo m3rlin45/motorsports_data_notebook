@@ -11,10 +11,15 @@ from motorsports_data_notebook import track_outline as to
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_map as sm
 from motorsports_data_notebook.visualization import plot_lap_gps, plot_track_map
-from tests._pit_ring import ring_pit, ring_xy_to_latlon
+from tests._pit_ring import OKAYAMA, ring_pit, ring_xy_to_latlon
 
 ASSET = Path(to.__file__).parent / "data" / "track_outlines" / "fuji_gp.json"
 TABLE = Path(__file__).resolve().parents[1] / "data" / "lapsim" / "survey" / "fuji_gp.csv"
+OK_ASSET = ASSET.with_name("okayama_gp.json")
+OK_TABLE = TABLE.with_name("okayama_gp.csv")
+OK_PIT = TABLE.with_name("okayama_gp_pit.csv")
+#: What belongs to Fuji's survey and must not be in Okayama's assets.
+FUJI_WORDS = ("Shizuoka", "静岡", "SHIZUOKA", "LiDAR", "VIII", "6676", "2020-01", "measured on")
 # a lap at Tsukuba: no outline there
 TSUKUBA = (36.15010, 139.91944)
 
@@ -65,7 +70,7 @@ def outline():
 class TestPackagedOutline:
 
     def test_loads_with_attribution(self, outline):
-        assert to.available_outlines() == ["fuji_gp"]
+        assert to.available_outlines() == ["fuji_gp", "okayama_gp"]
         assert "CC BY 4.0" in outline.credit and "Shizuoka" in outline.credit
         assert "VIRTUAL SHIZUOKA" in outline.attribution and "CC BY 4.0" in outline.attribution
         assert outline.kerbs and outline.paint and len(outline.openings) == 2
@@ -144,12 +149,13 @@ def test_refuses_another_format():
 # ---------------------------------------------------------------- builder
 
 
-def _ring_table(radius=100.0, half=7.0, n=None):
-    """A circular survey table near Fuji's gate, driven clockwise: the left
-    edge outside. Kerbs 1 m wide over a quarter, a measured line 0.25 m wide
-    over another, a one-sided opening on the right: a blend line 4 m right
-    of the centre, the asphalt beyond it to 10 m (the merge area)."""
-    e0, n0 = sv.latlon_to_jpc(np.array([35.3722]), np.array([138.9271]))
+def _ring_table(radius=100.0, half=7.0, n=None, centre=(35.3722, 138.9271), plane=sv.PLANE_VIII):
+    """A circular survey table near Fuji's gate (or ``centre`` in ``plane``),
+    driven clockwise: the left edge outside. Kerbs 1 m wide over a quarter, a
+    measured line 0.25 m wide over another, a one-sided opening on the right:
+    a blend line 4 m right of the centre, the asphalt beyond it to 10 m (the
+    merge area)."""
+    e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), plane)
     n = n or int(round(2 * math.pi * radius))
     a = -np.arange(n) / radius  # clockwise
     x = e0[0] + radius * np.cos(a)
@@ -166,8 +172,8 @@ def _ring_table(radius=100.0, half=7.0, n=None):
         "s_m": np.arange(n, dtype=float) * (2 * math.pi * radius / n),
         "x_m": x,
         "y_m": y,
-        "lat": sv.jpc_to_latlon(x, y)[0],
-        "lon": sv.jpc_to_latlon(x, y)[1],
+        "lat": sv.jpc_to_latlon(x, y, plane)[0],
+        "lon": sv.jpc_to_latlon(x, y, plane)[1],
         "left_x_m": e0[0] + r_left * np.cos(a),
         "left_y_m": n0[0] + r_left * np.sin(a),
         "right_x_m": e0[0] + r_right * np.cos(a),
@@ -356,3 +362,211 @@ def test_asset_is_reproducible_from_the_table(tmp_path):
     report = sm.run_survey_map(TABLE, tmp_path / "fuji_gp.json")
     assert report.passed
     assert (tmp_path / "fuji_gp.json").read_bytes() == ASSET.read_bytes()
+
+
+# ---------------------------------------------------------------- Okayama
+
+
+def _okayama_lines(t, inside_m=0.8):
+    """Two synthetic laps from Okayama's table: lines ``inside_m`` inside
+    each track limit (as a car's antenna hugging them), in latitude and
+    longitude."""
+    h = t["heading_rad"]
+    nx, ny = -np.sin(h), np.cos(h)  # left of the driving direction
+    lats, lons = [], []
+    for d in (t["left_limit_m"] - inside_m, -(t["right_limit_m"] - inside_m)):
+        lat, lon = sv.jpc_to_latlon(t["x_m"] + nx * d, t["y_m"] + ny * d, sv.PLANE_V)
+        lats.append(lat)
+        lons.append(lon)
+    return np.concatenate(lats), np.concatenate(lons)
+
+
+@pytest.fixture(scope="module")
+def okayama():
+    return to.load_outline("okayama_gp")
+
+
+@pytest.fixture(scope="module")
+def table():
+    return sv.read_table(OK_TABLE)
+
+
+@pytest.mark.skipif(
+    not (OK_ASSET.exists() and OK_TABLE.exists()), reason="Okayama's outline or table is not here"
+)
+class TestOkayamaOutline:
+    def test_attribution_and_nothing_of_fuji(self, okayama):
+        from motorsports_data_notebook.tire_etl.layouts import VENUES
+
+        assert "Okayama iBox" in okayama.credit and "CC BY 4.0" in okayama.credit
+        assert "国土地理院" in okayama.credit and "加工して作成" in okayama.credit
+        assert "おかやまiボックス" in okayama.attribution and "国土地理院" in okayama.attribution
+        assert "OpenStreetMap way 177330893" in okayama.attribution
+        text = OK_ASSET.read_text(encoding="utf-8")
+        assert not [w for w in FUJI_WORDS if w in text]
+        gate = VENUES["okayama"].gates["sf"]
+        assert okayama.gate == (gate.lat, gate.lon)
+        assert okayama.sf_label == "control line (painted)"
+        assert okayama.meta["source"] == "data/lapsim/survey/okayama_gp.csv"
+        # no painted line's width was measured: none drawn, and the meta says why
+        assert okayama.paint == [] and "not measured" in okayama.meta["paint"]
+        assert "assumed 0.26 m" in okayama.meta["limits"]
+        assert len(okayama.kerbs) == 22 and [o.side for o in okayama.openings] == ["right"] * 2
+        assert okayama.meta["max_departure_m"] <= sm.TOLERANCE_M + 1e-9
+        assert OK_ASSET.stat().st_size < 60_000
+
+    def test_rings_closed_and_simple(self, okayama):
+        rings = [okayama.edge_left, okayama.edge_right, okayama.limit_left, okayama.limit_right]
+        for path in rings + okayama.kerbs:
+            xy = _xy(okayama, path)
+            assert len(xy) >= 3 and np.hypot(*(xy[0] - xy[-1])) > 1e-3
+            assert _segments_cross(xy, xy, same=True) == 0
+        el, er = _xy(okayama, okayama.edge_left), _xy(okayama, okayama.edge_right)
+        assert _segments_cross(el, er, same=False) == 0
+
+    def test_on_the_table_in_plane_v(self, okayama, table):
+        t = table
+        # the table's edges (plane rectangular V) lie on the outline's rings
+        for side in ("left", "right"):
+            lat, lon = sv.jpc_to_latlon(t[f"{side}_x_m"], t[f"{side}_y_m"], sv.PLANE_V)
+            ring = to._RingIndex(_xy(okayama, getattr(okayama, f"edge_{side}")))
+            d, *_ = ring.query(*okayama.to_xy(lat, lon))
+            assert d.max() <= sm.TOLERANCE_M + 0.005
+        # the limits are the edge and 0.26 m of paint, or the kerb's outer side
+        h = t["heading_rad"]
+        lat, lon = sv.jpc_to_latlon(
+            t["x_m"] - np.sin(h) * t["left_limit_m"],
+            t["y_m"] + np.cos(h) * t["left_limit_m"],
+            sv.PLANE_V,
+        )
+        d, *_ = to._RingIndex(_xy(okayama, okayama.limit_left)).query(*okayama.to_xy(lat, lon))
+        assert d.max() <= sm.TOLERANCE_M + 0.005
+        # the middle of the road is on the asphalt and within the limits
+        lat, lon = sv.jpc_to_latlon(
+            (t["left_x_m"] + t["right_x_m"]) / 2, (t["left_y_m"] + t["right_y_m"]) / 2, sv.PLANE_V
+        )
+        fit = to.lap_fit(okayama, lat, lon)
+        assert fit.on_asphalt == 1.0 and fit.within_limits == 1.0 and fit.on_pit_lane == 0.0
+
+    def test_each_circuit_its_own_outline(self, okayama, table):
+        assert to.find_outline(table["lat"], table["lon"]) is okayama
+        if TABLE.exists():
+            fuji = sv.read_table(TABLE)
+            assert to.find_outline(fuji["lat"], fuji["lon"]).layout_id == "fuji_gp"
+        lat = TSUKUBA[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
+        lon = TSUKUBA[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
+        assert to.find_outline(lat, lon) is None
+        # 30 m off the course is not on it
+        assert (
+            to.find_outline(*okayama.shift_latlon(table["lat"], table["lon"], (30.0, 0.0))) is None
+        )
+
+    def test_shift_recovers_a_known_offset(self, okayama, table):
+        lat, lon = _okayama_lines(table)
+        fit0 = to.fit_shift(okayama, lat, lon)
+        assert fit0.magnitude_m < 0.1 and fit0.before.within_limits > 0.999
+        moved = okayama.shift_latlon(lat, lon, (1.5, -0.7))
+        fit = to.fit_shift(okayama, *moved)
+        assert fit.east_m == pytest.approx(-1.5, abs=0.1)
+        assert fit.north_m == pytest.approx(0.7, abs=0.1)
+        assert fit.before.within_limits < 0.9 and fit.after.within_limits > 0.99
+
+    @pytest.mark.skipif(not OK_PIT.exists(), reason="Okayama's pit lane table is not here")
+    def test_the_pit_lane(self, okayama, table):
+        pit = okayama.pit
+        assert pit is not None and "OpenStreetMap way 267173063" in okayama.attribution
+        assert "okayama_gp_pit.csv" in okayama.attribution
+        assert pit.length_m == pytest.approx(725.2, abs=0.1)
+        # six lines across, none a speed-limit or control line
+        assert [(ln.kind, ln.label) for ln in pit.lines] == [(4, "line across the lane")] * 6
+        assert [j["name"] for j in pit.joins] == ["entry", "exit"]
+        assert pit.joins[0]["track_s_from_m"] == pytest.approx(3015.0, abs=1.0)
+        assert pit.joins[0]["track_s_to_m"] == pytest.approx(3066.6, abs=1.0)
+        assert pit.joins[1]["track_s_to_m"] == pytest.approx(91.3, abs=1.0)
+        poly = okayama.pit_polygon_xy()
+        assert poly is not None and _segments_cross(poly, poly, same=True) == 0
+        # the lane's centre line is on the lane exactly where the table puts it
+        # between the lane's edges: not the entry's first metres (a wedge widening
+        # beside the track's edge, the centre line beyond it) nor the exit's last
+        # (inside the track's mouth, which is the track's)
+        p = sv.read_table(OK_PIT)
+        inside = (p["left_m"] > 0) & (p["right_m"] > 0)
+        lab = to.surface_labels(okayama, p["lat"], p["lon"])
+        assert ((lab == "pit") == inside).all() and inside.sum() >= 700
+        assert (lab[~inside & (p["left_m"] <= 0)] == "track").all()
+        # and the track's centre line on the track, at the joins too
+        assert (to.surface_labels(okayama, table["lat"], table["lon"]) == "track").all()
+
+    def test_the_map(self, okayama, table):
+        lat, lon = table["lat"][::5], table["lon"][::5]
+        speed = np.linspace(60, 200, len(lat))
+        fig = plot_track_map(lat, lon, [(speed, "Speed (km/h)", "Viridis")])
+        names = [tr.name for tr in fig.data]
+        assert fig.layout.meta["outline"] == "okayama_gp"
+        assert "Kerbs" in names and "Asphalt (surveyed)" in names
+        assert not [n for n in names if n and "Painted line" in n]
+        assert ("Pit lane (surveyed)" in names) == (okayama.pit is not None)
+        credit = fig.layout.annotations[0].text
+        assert "Okayama iBox" in credit and "国土地理院" in credit and "Shizuoka" not in credit
+        # one line per source, so that it is not cut off at the figure's edge
+        assert credit.count("<br>") == okayama.credit.count("; ")
+        assert fig.layout.xaxis.scaleratio == pytest.approx(
+            math.cos(math.radians(34.915)), abs=6e-3
+        )
+
+
+def test_okayama_without_and_with_a_pit_lane():
+    """Okayama's builder with the pit lane's table and without it: a ring in
+    plane rectangular V near Okayama's gate, and the pit lane beside it."""
+    table = _ring_table(centre=OKAYAMA, plane=sv.PLANE_V)
+    bare = sm.build_outline(table, circuit="okayama_gp")
+    assert "pit_lane" not in bare["features"] and "pit lane" not in bare["attribution"]
+    assert bare["layout_id"] == "okayama_gp" and bare["features"]["sf_line"]["s_m"] == 0.0
+    seed = "OpenStreetMap way 1 v1 (the pit lane), (c) OpenStreetMap contributors, ODbL"
+    doc = sm.build_outline(
+        table, pit=ring_pit(centre=OKAYAMA, plane=sv.PLANE_V), circuit="okayama_gp", pit_seed=seed
+    )
+    assert f"The pit lane's seed: {seed}; no OSM coordinate" in doc["attribution"]
+    assert "okayama_gp_pit.csv" in doc["attribution"] and "fuji" not in doc["attribution"]
+    outline = to.outline_from_dict(json.loads(json.dumps(doc)))
+    pit = outline.pit
+    assert pit is not None and [j["name"] for j in pit.joins] == ["entry", "exit"]
+    # the plane: the ring and the lane where the tables put them
+    lat, lon = ring_xy_to_latlon(
+        np.array([96.0, 92.0, 88.5, 84.0]), np.full(4, 200.0), centre=OKAYAMA, plane=sv.PLANE_V
+    )
+    assert to.surface_labels(outline, lat, lon).tolist() == ["track", "none", "pit", "none"]
+    cx, cy = (float(v[0]) for v in outline.to_xy(np.array([OKAYAMA[0]]), np.array([OKAYAMA[1]])))
+    for path in (pit.edge_left, pit.edge_right):
+        xy = _xy(outline, path)
+        assert math.hypot(*(xy[0] - (cx, cy))) == pytest.approx(93.0, abs=0.06)
+
+
+def test_the_pit_lanes_seed_from_its_table(tmp_path):
+    table = tmp_path / "okayama_gp.csv"
+    assert sm.pit_seed_of(table) is None
+    head = (
+        "# Derived from: x. Seed line for the search only: OpenStreetMap way 5 v2 (the pit lane), "
+    )
+    (tmp_path / "okayama_gp_pit.csv").write_text(
+        head + "(c) OpenStreetMap contributors, ODbL; no OSM coordinate is in this table.\ns_m\n"
+    )
+    assert sm.pit_seed_of(table) == (
+        "OpenStreetMap way 5 v2 (the pit lane), (c) OpenStreetMap contributors, ODbL"
+    )
+    (tmp_path / "okayama_gp_pit.csv").write_text("# Derived from: y, seeded otherwise.\ns_m\n")
+    assert (
+        sm.pit_seed_of(table)
+        == "as its table's attribution says: Derived from: y, seeded otherwise."
+    )
+    with pytest.raises(KeyError):
+        sm.circuit("tsukuba_2000")
+
+
+@pytest.mark.skipif(
+    not (OK_ASSET.exists() and OK_TABLE.exists()), reason="Okayama's outline or table is not here"
+)
+def test_okayama_asset_is_reproducible_from_the_table(tmp_path):
+    report = sm.run_survey_map(OK_TABLE, tmp_path / "okayama_gp.json", "okayama_gp")
+    assert report.passed and report.gate == "SMO"
+    assert (tmp_path / "okayama_gp.json").read_bytes() == OK_ASSET.read_bytes()

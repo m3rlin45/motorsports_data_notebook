@@ -135,6 +135,8 @@ def test_layout_aliases() -> None:
     assert normalize_layout_name("Tsukuba_Car") == "tsukuba_2000"
     assert normalize_layout_name("Motegi East") == "motegi_east"
     assert normalize_layout_name("Fuji GP Sh") == "fuji_short"
+    assert normalize_layout_name("Okayama International Circuit") == "okayama_gp"
+    assert normalize_layout_name("TI Circuit Aida") == "okayama_gp"
     assert normalize_layout_name("Race") is None
     assert normalize_layout_name(None) is None
 

@@ -173,6 +173,29 @@ VENUES: dict[str, Venue] = {
         layouts=(Layout("minami", "minami", ("sf",), "Minami Chiba Circuit"),),
         default_layout="minami",
     ),
+    "okayama": Venue(
+        venue_id="okayama",
+        # The gate is the painted control line (the finish line) as seen in
+        # the Okayama iBox orthophoto, not from logs (none yet): the full-width
+        # line in front of the control tower, with the grid's boxes upstream
+        # of it and the first corner about 200 m on, as on the operator's
+        # course drawing (2025-01-28). Other painted lines cross the pit
+        # straight (the grid's front line, a line from the left edge to the
+        # pit exit's blend line); they are not the control line (#558).
+        gates={"sf": Gate("sf", 34.91430, 134.21895)},
+        layouts=(
+            # The four-wheel full course. The motorcycle course (3,747 m, a
+            # chicane at corner 2) shares the gate and is not registered.
+            Layout(
+                "okayama_gp",
+                "okayama",
+                ("sf",),
+                "Okayama International Circuit",
+                lap_length_m=3703.0,
+            ),
+        ),
+        default_layout="okayama_gp",
+    ),
 }
 
 # Dash / filename variant strings -> layout id. Keys are lowercased alnum.
@@ -195,6 +218,14 @@ _LAYOUT_ALIASES: dict[str, str] = {
     "suzukawest": "suzuka_west",
     "suzukaeast": "suzuka_east",
     "minami": "minami",
+    "okayama": "okayama_gp",
+    "okayamagp": "okayama_gp",
+    "okayamainternational": "okayama_gp",
+    "okayamainternationalcircuit": "okayama_gp",
+    "okayamacircuit": "okayama_gp",
+    "tiaida": "okayama_gp",
+    "ticircuitaida": "okayama_gp",
+    "aida": "okayama_gp",
 }
 
 

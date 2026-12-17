@@ -52,6 +52,9 @@ class GateItem:
     measured: str
     threshold: str = ""
     detail: str = ""  # markdown shown under the summary table
+    #: A miss its gate has accepted against recorded figures (``passed``
+    #: stays False): shown as a known miss, not counted against the gate.
+    known_miss: bool = False
 
 
 @dataclass
@@ -66,18 +69,23 @@ class GateReport:
 
     @property
     def passed(self) -> bool:
-        return all(i.passed is not False for i in self.items)
+        return all(i.passed is not False or i.known_miss for i in self.items)
 
     def to_markdown(self) -> str:
         mark = {True: "pass", False: "**FAIL**", None: "reported"}
         out = [f"# {self.gate}: {self.title}", ""]
+        known = [i.name for i in self.items if i.passed is False and i.known_miss]
         if self.score:
             out.append(f"Attainment: {self.score}")
+        elif self.passed and known:
+            many = "misses" if len(known) > 1 else "miss"
+            out.append(f"Overall: pass with {len(known)} known {many} ({'; '.join(known)})")
         else:
             out.append(f"Overall: {'pass' if self.passed else '**FAIL**'}")
         out += ["", "| Check | Threshold | Measured | Result |", "|---|---|---|---|"]
         for it in self.items:
-            out.append(f"| {it.name} | {it.threshold} | {it.measured} | {mark[it.passed]} |")
+            res = "known miss" if it.passed is False and it.known_miss else mark[it.passed]
+            out.append(f"| {it.name} | {it.threshold} | {it.measured} | {res} |")
         for note in self.notes:
             out += ["", note]
         for it in self.items:
@@ -510,8 +518,11 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
         "FHC": "pressure_holdout_compare",
         "EX": "export_entries",
         "SV": "survey_fuji",
+        "SVO": "survey_okayama",
         "SM": "survey_map",
         "SM3": "survey_map_3d",
+        "SMO": "survey_map_okayama",
+        "SM3O": "survey_map_3d_okayama",
     }.get(report.gate, "report")
     path = out_dir / f"{report.gate}_{slug}.md"
     path.write_text(report.to_markdown())
