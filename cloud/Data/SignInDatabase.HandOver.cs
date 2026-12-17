@@ -19,7 +19,7 @@ public sealed partial class SignInDatabase
     /// read again, still that account's, live, this team's, no support membership and not the
     /// owner's own;</item>
     /// <item>whether the account may own a team, 18 today by its stored birth date (#433, ruling 94;
-    /// <see cref="SignInSql.AccountMayOwn"/>): where it may not, the step is answered so and
+    /// <see cref="Ages"/>, <see cref="SignInSql.AccountWasBornBy"/>): where it may not, the step is answered so and
     /// nothing is written;</item>
     /// <item>the owner's person named as who acts (<see cref="Transaction.ActAsAsync"/>); the
     /// owner's membership made an admin's (<see cref="SignInSql.DemoteOwner"/>), then the member's
@@ -49,12 +49,6 @@ public sealed partial class SignInDatabase
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<SignInStep<HandOver>> HandOverAsync(byte[] pass, Guid membership, DateOnly today, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => HandOverAsync(transaction, pass, membership, today), cancel);
-
-    /// <summary>The age from which an account may own a team (#433, ruling 94).</summary>
-    public const int OwnerAge = 18;
-
-    /// <summary>The day a person who is <see cref="OwnerAge"/> on <paramref name="today"/> was born at the latest; one born on the 29th of February is 18 on the 1st of March of a year with none.</summary>
-    internal static DateOnly OwnerBornBy(DateOnly today) => today.AddYears(-OwnerAge);
 
     /// <summary>The hand-over, in a transaction of the sign-in service's (<see cref="HandOverAsync(byte[], Guid, DateOnly, CancellationToken)"/>).</summary>
     internal static async Task<SignInStep<HandOver>> HandOverAsync(Transaction transaction, byte[] pass, Guid membership, DateOnly today)
@@ -102,8 +96,8 @@ public sealed partial class SignInDatabase
             return Refuse<HandOver>("the membership is a support membership, which is never the owner's");
         }
 
-        var bornBy = OwnerBornBy(today);
-        if (!(await transaction.ReadOneAsync(SignInSql.AccountMayOwn, new AccountOfAge(target.UserId, bornBy))).IsTaken)
+        var bornBy = Ages.BornBy(today, Ages.Owner);
+        if (!(await transaction.ReadOneAsync(SignInSql.AccountWasBornBy, new AccountBornBy(target.UserId, bornBy))).IsTaken)
         {
             // Nothing is written by then; rolled back all the same, so that it stays so.
             transaction.Abandon();

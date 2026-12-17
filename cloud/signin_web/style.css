@@ -41,7 +41,7 @@ button:disabled { background: #999; cursor: default; }
 .teams .role { display: block; font-weight: 400; font-size: 0.9em; }
 .asking { margin: 1.5rem 0 0; text-align: left; }
 .asking label { display: block; margin: 1rem 0 0; color: #555; }
-.asking input, .asking select {
+.asking input, .asking select, .declare input, .declare select {
   display: block;
   width: 100%;
   margin: 0.25rem 0 0;
@@ -51,6 +51,12 @@ button:disabled { background: #999; cursor: default; }
   font: inherit;
   box-sizing: border-box;
 }
+.asking label.check { display: flex; gap: 0.5rem; align-items: flex-start; color: inherit; }
+.asking label.check input { width: auto; margin: 0.2rem 0 0; padding: 0; flex: none; }
+.asking .why { margin: 0.25rem 0 0; color: #555; font-size: 0.9em; }
+.declare { margin: 1.5rem 0 0; }
+.declare label { display: block; margin: 1rem 0 0; color: #555; }
+.declare select { background: #fff; color: inherit; }
 .aside { margin: 2rem 0 0; font-size: 0.9em; }
 .aside a { color: #8a0b12; }
 .aside + .aside { margin-top: 0.5rem; }

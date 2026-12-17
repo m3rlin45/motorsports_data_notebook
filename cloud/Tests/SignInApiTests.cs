@@ -459,7 +459,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         var link = await TeamAsync();
         await using var site = new SignInSite(cluster);
         var opened = await site.OpenAsync(link);
-        var good = JsonNode.Parse(SignInSite.AcceptBody(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin)))!.AsObject();
+        var good = JsonNode.Parse(SignInSite.AcceptBody(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult))!.AsObject();
 
         var answer = await site.PostAsync(SignInApi.AcceptPath, spoil(good).ToJsonString());
 
@@ -546,7 +546,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         const string Cookies = "__session=SENTINEL-SESSION; theme=dark; __Host-x=1";
 
         var opened = await site.OpenAsync(link, cookie: Cookies);
-        var accepted = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), cookie: Cookies);
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, new SoftAuthenticator().Register(opened.Options, SignInSite.Origin), World.Adult, cookie: Cookies);
         var refused = await site.OpenAsync(link, cookie: Cookies);
         var forbidden = await site.PostAsync(SignInApi.OpenPath, SignInSite.OpenBody(link), origin: null, cookie: Cookies);
 

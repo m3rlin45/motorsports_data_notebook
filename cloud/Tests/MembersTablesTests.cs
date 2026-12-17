@@ -8,8 +8,9 @@ namespace InfernoCloud.Tests;
 /// <summary>
 /// What slice 6's columns rest on (#434 B1, B4, B7, B8; #443 K3.1, K3.3, K8; 0006): who may read
 /// and write each new column, by name; the checks an invitation, a membership and an account are
-/// held to; who invited and who confirmed a guardian's consent, plain ids; what this release does
-/// not accept of an invitation; who a membership's audit entry says acted, and its consent; and
+/// held to, an admin never scoped among them (0007); who invited and who confirmed a guardian's
+/// consent, plain ids; that a revoked invitation is not accepted; who a membership's audit entry
+/// says acted, and its consent; and
 /// every statement of the sign-in service as it is, planned under the sign-in service's own role.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
@@ -122,20 +123,26 @@ public sealed class MembersTablesTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// A right withdrawn is one on a whole table that the list no longer gives whole: given and
-    /// taken back by one script, it would be made and taken back at every run.
+    /// A right withdrawn is one on a whole table that the list no longer gives whole, or one on a
+    /// column, named by its name alone, that the list gives neither whole nor on that column:
+    /// given and taken back by one script, it would be made and taken back at every run.
     /// </summary>
     [Fact]
-    public void ARightWithdrawnIsOnAWholeTableAndTheListGivesItThereByColumnOrNotAtAll()
+    public void ARightWithdrawnIsOnAWholeTableOrAColumnThatTheListDoesNotGiveThere()
     {
         Assert.NotEmpty(Policies.Withdrawn);
         foreach (var right in Policies.Withdrawn)
         {
-            Assert.Null(right.Columns);
+            Assert.True(right.Columns is null || (right.Columns.Length > 0 && char.IsLetter(right.Columns[0])), right.ToString());
             Assert.DoesNotContain(
                 Policies.TableGrants,
-                grant => grant.Columns is null && grant.Role == right.Role && grant.Privilege == right.Privilege
-                    && grant.Schema == right.Schema && (grant.Table == right.Table || (grant.Schema == Roles.TeamSchema && grant.Table.Length == 1))
+                grant => grant.Role == right.Role && grant.Privilege == right.Privilege && grant.Schema == right.Schema
+                    && (grant.Table == right.Table || (grant.Schema == Roles.TeamSchema && grant.Table.Length == 1))
+                    && (
+                        grant.Columns is null
+                        || (right.Columns is { } column
+                            && (grant.Columns == column || (grant.Columns.StartsWith('-') && grant.Columns[1..] != column)))
+                    )
             );
         }
     }
@@ -143,7 +150,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
     /// <summary>
     /// Who may read and who may change each column this release adds, and an invitation's token
     /// hash beside them, by role. An account's birth date and country are the account's: the
-    /// sign-in service's alone, and no team's role, the guard's or the support reader's. The
+    /// sign-in service's alone to read, and no team's role, the guard's or the support reader's;
+    /// written when the account is made, and changed by no role but the migrator's. The
     /// invitation's new columns are read as the rest of it is, without its hash; of them the
     /// sign-in service changes only when it was revoked. A membership's are read as the rest of it.
     /// </summary>
@@ -189,8 +197,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
 
         Assert.Equal(
             """
-            account.user_account birth_date: read by migrator, signin_role; changed by migrator, signin_role
-            account.user_account country: read by migrator, signin_role; changed by migrator, signin_role
+            account.user_account birth_date: read by migrator, signin_role; changed by migrator
+            account.user_account country: read by migrator, signin_role; changed by migrator
             account.user_account email: read by migrator, signin_role; changed by migrator, signin_role
             account.user_account email_verified_at: read by migrator, signin_role; changed by migrator, signin_role
             account.user_account name: read by migrator, signin_role; changed by migrator
@@ -208,8 +216,9 @@ public sealed class MembersTablesTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// The sign-in service writes an account's address, its verified time, its birth date and its
-    /// country, and is refused every other column of it; of an invitation's new columns it writes
+    /// The sign-in service writes an account's address and its verified time, and is refused every
+    /// other column of it: the birth date and the country are written when the account is made,
+    /// and no step changes either; of an invitation's new columns it writes
     /// when it was revoked, and is refused the rest: who invited, the scope and the consent are
     /// written as the invitation is made.
     /// </summary>
@@ -220,14 +229,7 @@ public sealed class MembersTablesTests(TestCluster cluster)
 
         await SignIn(async connection =>
         {
-            Assert.Equal(
-                1,
-                await connection.RunAsync(
-                    "update account.user_account set birth_date = date '2001-04-01', country = 'JP' where id = @user",
-                    Cancel,
-                    ("user", team.User)
-                )
-            );
+            Assert.Equal(1, await connection.RunAsync("update account.user_account set email_verified_at = now() where id = @user", Cancel, ("user", team.User)));
             Assert.Equal(1, await connection.RunAsync("update team.invitation set revoked_at = null where id = @id", Cancel, ("id", team.Invitation)));
         });
 
@@ -237,6 +239,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
                 "update account.user_account set name = 'Someone else'",
                 "update account.user_account set created_at = now()",
                 "update account.user_account set id = uuidv7()",
+                "update account.user_account set birth_date = date '2001-04-01'",
+                "update account.user_account set country = 'JP'",
                 "update team.invitation set invited_by = person_id",
                 "update team.invitation set scoped = true",
                 "update team.invitation set guardian_consent_at = now()",
@@ -253,7 +257,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
     /// the tables: an owner's invitation or membership scoped or carrying a guardian's consent
     /// (the owner is 18 at least), a member's invitation that names no inviter (only the
     /// operator's names none, and the operator invites only an owner), an invitation both accepted
-    /// and revoked, a consent that names who confirmed it and not when, a birth date before 1900,
+    /// and revoked, a consent that names who confirmed it and not when, an admin's invitation or
+    /// membership scoped (0007; #433, ruling 103), a birth date before 1900,
     /// a country that is not two upper-case letters.
     /// </summary>
     [Theory]
@@ -263,6 +268,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
     [InlineData("update team.invitation set revoked_at = now()", "invitation_accepted_or_revoked")]
     [InlineData("update team.membership set guardian_consent_at = now()", "membership_owner_consent")]
     [InlineData("update team.membership set guardian_consent_by = person_id", "membership_guardian_consent_shape")]
+    [InlineData("update team.invitation set role = 'admin', invited_by = person_id, scoped = true", "invitation_admin_unscoped")]
+    [InlineData("update team.membership set role = 'admin', scoped = true", "membership_admin_unscoped")]
     [InlineData("update account.user_account set birth_date = date '1899-12-31'", "user_account_birth_date_floor")]
     [InlineData("update account.user_account set country = 'jp'", "user_account_country_code")]
     [InlineData("update account.user_account set country = 'JPN'", "user_account_country_code")]
@@ -306,9 +313,15 @@ public sealed class MembersTablesTests(TestCluster cluster)
             await connection.RunAsync("update team.invitation set revoked_at = now() where id = @id", Cancel, ("id", invitation));
             await connection.RunAsync("update team.membership set guardian_consent_at = now() where id = @id", Cancel, ("id", membership));
             await connection.RunAsync("update team.membership set guardian_consent_by = @by where id = @id", Cancel, ("by", team.Person), ("id", membership));
-            await connection.RunAsync("update account.user_account set birth_date = date '1900-01-01' where id = @user", Cancel, ("user", team.User));
-            await connection.RunAsync("update account.user_account set birth_date = date '2013-12-15', country = 'US' where id = @user", Cancel, ("user", team.User));
-            await connection.RunAsync("update account.user_account set birth_date = null, country = null where id = @user", Cancel, ("user", team.User));
+            await connection.RunAsync(
+                """
+                insert into account.user_account (id, email, birth_date, country) values
+                    (uuidv7(), 'born-1900@example.com', date '1900-01-01', 'US'),
+                    (uuidv7(), 'born-2013@example.com', date '2013-12-15', 'US'),
+                    (uuidv7(), 'none-declared@example.com', null, null)
+                """,
+                Cancel
+            );
         });
 
         await using var look = cluster.AsSuperuser();
@@ -383,6 +396,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
         signIn.AcceptInvitationAsync(
             key,
             ceremony,
+            World.Adult,
+            World.Today,
             (state, _) => Task.FromResult<VerifiedPasskey?>(World.NewPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16))),
             World.NoAssertion,
             new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
@@ -390,15 +405,14 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
 
     /// <summary>
-    /// An invitation revoked, scoped or carrying a guardian's consent is not one this release
-    /// accepts: its link does not open, and one opened before it was changed is refused at the
-    /// acceptance, the ceremony used and nothing else written.
+    /// An invitation revoked is not accepted: its link does not open, and one opened before it was
+    /// revoked is refused at the acceptance, the ceremony used and nothing else written. (One that
+    /// is scoped or carries a guardian's consent is accepted, and both arrive on the membership:
+    /// <see cref="DeclareAgeTests"/>.)
     /// </summary>
     [Theory]
     [InlineData("revoked_at = now()")]
-    [InlineData("scoped = true")]
-    [InlineData("guardian_consent_at = now()")]
-    public async Task AnInvitationThisReleaseCannotHonourIsNotAccepted(string change)
+    public async Task ARevokedInvitationIsNotAccepted(string change)
     {
         var a = await OneTeam();
         await using var database = cluster.Service(TestCluster.Logins.SignIn);

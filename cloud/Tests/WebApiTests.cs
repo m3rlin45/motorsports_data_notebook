@@ -249,7 +249,7 @@ public sealed class WebApiTests(TestCluster cluster)
     private static async Task AcceptAsync(SignInSite site, InvitationLink link, SoftAuthenticator key)
     {
         var opened = await site.OpenAsync(link);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
     }
 
     /// <summary>

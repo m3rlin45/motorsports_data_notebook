@@ -840,6 +840,8 @@ public sealed class HandOverLockTests(TestCluster cluster)
         return await new SignInDatabase(database).AcceptInvitationAsync(
             key,
             ceremony,
+            null,
+            World.Today,
             (_, _) => throw new InvalidOperationException("The ceremony is an assertion."),
             (_, _) => Task.FromResult<AssertedPasskey?>(new AssertedPasskey(charlie.User, charlie.Credential, (uint)count + 1)),
             new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),

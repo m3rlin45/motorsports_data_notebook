@@ -79,6 +79,8 @@ public sealed class RevokeInvitationLockTests(TestCluster cluster)
         return await new SignInDatabase(database).AcceptInvitationAsync(
             key,
             ceremony,
+            World.Adult,
+            World.Today,
             (state, _) =>
                 Task.FromResult<VerifiedPasskey?>(
                     new VerifiedPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16), RandomNumberGenerator.GetBytes(77), 0, true, ["internal"])

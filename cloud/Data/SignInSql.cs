@@ -60,22 +60,21 @@ internal static class SignInSql
     /// team has not removed (an invitation that names none is not accepted), of a team that is
     /// active. Whether an account has its address is asked apart (<see cref="AccountOfAddress"/>):
     /// it decides how the invitation is accepted, by a new account or by that account's passkey.
-    /// One that is scoped or carries a guardian's consent is not accepted either, as
-    /// <see cref="CloseInvitation"/> refuses it: this release cannot honour either (#434, slice 6
-    /// lifts it when it does).
+    /// Whether it makes a scoped member and whether it carries a guardian's consent come with it:
+    /// the consent decides who under 16 may join by it (#433, ruling 95).
     /// </summary>
     internal static readonly Statement<InvitationAt, AcceptableInvitation> InvitationToAccept = Statement<
         InvitationAt,
         AcceptableInvitation
     >.Of(
         """
-        select i.id, i.email, i.role, i.person_id, p.name as person_name, o.name as team_name
+        select i.id, i.email, i.role, i.person_id, p.name as person_name, o.name as team_name,
+            i.scoped, i.guardian_consent_at is not null as has_consent
         from team.invitation i
         join team.person p on p.team_id = @team and p.id = i.person_id and p.removed_at is null
         join operator.team o on o.id = @team and o.status = 'active'
         where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
             and i.revoked_at is null and i.email is not null
-            and not i.scoped and i.guardian_consent_at is null
         """
     );
 
@@ -126,10 +125,9 @@ internal static class SignInSql
     /// <summary>
     /// The invitation accepted and its address cleared: the one update that finds it still
     /// pending, unexpired and not revoked, with its address and its person. It answers the address
-    /// it held, the role and the person (PostgreSQL 18's <c>old</c>: the row before the update).
-    /// One that is scoped or carries a guardian's consent is refused: this release would make of it
-    /// a member who is not scoped, or an account with no birth date for someone under 16 (#434,
-    /// slice 6 lifts it when it honours both).
+    /// it held, the role, the person, whether it makes a scoped member, and the guardian's consent
+    /// it carries with who confirmed it, its inviter (PostgreSQL 18's <c>old</c>: the row before
+    /// the update).
     /// </summary>
     internal static readonly Statement<InvitationOf, ClosedInvitation> CloseInvitation = Statement<
         InvitationOf,
@@ -139,18 +137,22 @@ internal static class SignInSql
         update team.invitation set accepted_at = now(), email = null
         where team_id = @team and id = @Invitation and accepted_at is null and expires_at > now()
             and revoked_at is null and email is not null and person_id is not null
-            and not scoped and guardian_consent_at is null
-        returning old.email, role, person_id
+        returning old.email, role, person_id, scoped, guardian_consent_at, invited_by
         """
     );
 
     /// <summary>
-    /// An account, its address verified by the invitation it was mailed (#434 B2); no row where an
-    /// account has the address already, made meanwhile by another invitation to it: the unique key
+    /// An account, its address verified by the invitation it was mailed (#434 B2), with the birth
+    /// date and the country it declared (#434 B7; #433, ruling 94); no row where an account has the
+    /// address already, made meanwhile by another invitation to it: the unique key
     /// decides, once that other's transaction has ended, and the caller refuses.
     /// </summary>
     internal static readonly Statement<NewAccount, AccountRow> MakeAccount = Statement<NewAccount, AccountRow>.Of(
-        "insert into account.user_account (id, email, email_verified_at) values (@Id, @Email, now()) on conflict (email) do nothing returning id"
+        """
+        insert into account.user_account (id, email, email_verified_at, birth_date, country)
+        values (@Id, @Email, now(), @BirthDate, @Country)
+        on conflict (email) do nothing returning id
+        """
     );
 
     // --- Accepting an invitation with an account that exists (#434 slice 6; #433, ruling 97) ----
@@ -158,6 +160,15 @@ internal static class SignInSql
     /// <summary>Whether the account has the address: the invitation's, read once the account is held.</summary>
     internal static readonly Statement<AccountAddress, Taken> AccountHasAddress = Statement<AccountAddress, Taken>.Of(
         "select exists (select from account.user_account where id = @Id and email = @Email) as is_taken"
+    );
+
+    /// <summary>
+    /// Whether the account was born on the day given or before (<see cref="Ages.BornBy"/>), by its
+    /// stored birth date; false where it has none. The date stays in the database: the step learns
+    /// a bool for each age it asks.
+    /// </summary>
+    internal static readonly Statement<AccountBornBy, Taken> AccountWasBornBy = Statement<AccountBornBy, Taken>.Of(
+        "select exists (select from account.user_account where id = @Id and birth_date <= @BornBy) as is_taken"
     );
 
     /// <summary>
@@ -185,12 +196,16 @@ internal static class SignInSql
     );
 
     /// <summary>
-    /// A membership, with the role and the person its invitation names; its audit row is the
-    /// trigger's, naming the actor the transaction named.
+    /// A membership, with the role and the person its invitation names, scoped where it says so
+    /// (#433, ruling 96), and with the guardian's consent it carries and who confirmed it (ruling
+    /// 95); its audit row is the trigger's, naming the actor the transaction named.
     /// </summary>
     internal static readonly MembershipWrite<NewMembership> MakeMembership = new(
         Statement<NewMembership, None>.Of(
-            "insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @Id, @Person, @User, @Role)"
+            """
+            insert into team.membership (team_id, id, person_id, user_id, role, scoped, guardian_consent_at, guardian_consent_by)
+            values (@team, @Id, @Person, @User, @Role, @Scoped, @GuardianConsentAt, @GuardianConsentBy)
+            """
         )
     );
 
@@ -586,12 +601,12 @@ internal static class SignInSql
 
     /// <summary>
     /// The account's live membership of the team (not ended, its person not removed, the team
-    /// active) and its role: who acts on the members page, read again in the step's own
+    /// active), its role and whether it is scoped: who acts on the members page, read again in the step's own
     /// transaction, since a pass carries no role. Read without a lock.
     /// </summary>
     internal static readonly Statement<MemberAt, ActingMemberRow> ActingMember = Statement<MemberAt, ActingMemberRow>.Of(
         """
-        select m.id, m.person_id, m.role
+        select m.id, m.person_id, m.role, m.scoped
         from team.membership m
         join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
         join operator.team o on o.id = @team and o.status = 'active'
@@ -606,7 +621,7 @@ internal static class SignInSql
     /// </summary>
     internal static readonly Statement<MemberAt, ActingMemberRow> HoldActingMember = Statement<MemberAt, ActingMemberRow>.Of(
         """
-        select m.id, m.person_id, m.role
+        select m.id, m.person_id, m.role, m.scoped
         from team.membership m
         join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
         join operator.team o on o.id = @team and o.status = 'active'
@@ -658,13 +673,13 @@ internal static class SignInSql
 
     /// <summary>
     /// The team's pending invitations (not accepted, not revoked, unexpired, still holding their
-    /// address), oldest first: the address, the role, whether it is scoped, the name of the person
-    /// it names, who invited (the person's id, and their name: none where there is no such
+    /// address), oldest first: the address, the role, its two marks (scoped, a guardian's consent),
+    /// the name of the person it names, who invited (the person's id, and their name: none where there is no such
     /// person), and when it expires.
     /// </summary>
     internal static readonly Statement<TeamAt, PendingInvitationRow> PendingInvitations = Statement<TeamAt, PendingInvitationRow>.Of(
         """
-        select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
+        select i.id, i.email, i.role, i.scoped, i.guardian_consent_at is not null as guardian_consent, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
         from team.invitation i
         left join team.person p on p.team_id = @team and p.id = i.person_id
         left join team.person b on b.team_id = @team and b.id = i.invited_by
@@ -680,7 +695,7 @@ internal static class SignInSql
         PendingInvitationRow
     >.Of(
         """
-        select i.id, i.email, i.role, i.scoped, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
+        select i.id, i.email, i.role, i.scoped, i.guardian_consent_at is not null as guardian_consent, p.name as person_name, i.invited_by, b.name as invited_by_name, i.expires_at
         from team.invitation i
         left join team.person p on p.team_id = @team and p.id = i.person_id
         left join team.person b on b.team_id = @team and b.id = i.invited_by
@@ -963,12 +978,14 @@ internal static class SignInSql
     /// <summary>
     /// A member's invitation, naming the person and the member who invited (their person, read
     /// under the step's locks and never from a request), of any role but the owner's, which the
-    /// statement does not write: a new owner comes by the hand-over alone.
+    /// statement does not write: a new owner comes by the hand-over alone. Scoped or not (never an
+    /// admin: 0007), and a guardian's consent confirmed now where the inviter says so; who
+    /// confirmed it is who invited, carried to the membership at acceptance.
     /// </summary>
     internal static readonly Statement<MemberInvitation, None> InviteMember = Statement<MemberInvitation, None>.Of(
         """
-        insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
-        select @team, @Id, @Email, @Role, @Person, @InvitedBy, @TokenHash, @ExpiresAt
+        insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at, scoped, guardian_consent_at)
+        select @team, @Id, @Email, @Role, @Person, @InvitedBy, @TokenHash, @ExpiresAt, @Scoped, case when @GuardianConsent then now() end
         where @Role <> 'owner'
         """
     );
@@ -977,7 +994,7 @@ internal static class SignInSql
     /// The team's audit row for an invitation made, naming the member who made it by their person
     /// in the team and the invitation by its id; an invitation has no trigger, so the step writes
     /// it, in the transaction that makes it. Its detail is the role and the person it names, and
-    /// never its address.
+    /// whether it is scoped or carries a guardian's consent, and never its address.
     /// </summary>
     internal static readonly Statement<InvitationAudit, None> AuditInvitation = Statement<InvitationAudit, None>.Of(
         $"""
@@ -1058,15 +1075,6 @@ internal static class SignInSql
     // --- Handing the team over (#434 B4; #433, rulings 92 and 94; slice 6) ------------------------
 
     /// <summary>
-    /// Whether an account may own a team (#433, ruling 94): its stored birth date is on or before
-    /// the day the step's caller says a person of 18 today was born (UTC). An account with no
-    /// birth date may not. Only the answer leaves the database, never the date.
-    /// </summary>
-    internal static readonly Statement<AccountOfAge, Taken> AccountMayOwn = Statement<AccountOfAge, Taken>.Of(
-        "select exists (select from account.user_account where id = @Id and birth_date <= @BornBy) as is_taken"
-    );
-
-    /// <summary>
     /// The owner's membership made an admin's, as a hand-over makes it (#433, ruling 92): of that
     /// account, and the owner's when it is changed, one row or none. The trigger writes the audit
     /// row, naming who acts.
@@ -1084,7 +1092,7 @@ internal static class SignInSql
     /// A member made the team's owner, after the owner's membership was made an admin's in the same
     /// transaction (<see cref="DemoteOwner"/>): of that account, live, its person not removed, no
     /// support membership, not the owner's already, and the account 18 by its stored birth date
-    /// (#433, ruling 94; <see cref="AccountMayOwn"/>), one row or none (a support membership always
+    /// (#433, ruling 94; <see cref="AccountWasBornBy"/>), one row or none (a support membership always
     /// has an end, so the end's clause keeps it out as well). An owner is never scoped and
     /// carries no guardian's consent (0006), so both are cleared in the same update. The trigger
     /// writes the audit row, naming who acts.
@@ -1157,7 +1165,9 @@ internal sealed record OperatorAudit(Guid Team, Guid Id, string Action, Guid Tar
 internal sealed record InvitationAt(Guid Team, byte[] TokenHash);
 
 /// <summary>An invitation that can be accepted, with what its page shows.</summary>
-internal sealed record AcceptableInvitation(Guid Id, string Email, string Role, Guid PersonId, string PersonName, string TeamName);
+/// <param name="Scoped">Whether it makes a scoped member.</param>
+/// <param name="HasConsent">Whether it carries a guardian's consent.</param>
+internal sealed record AcceptableInvitation(Guid Id, string Email, string Role, Guid PersonId, string PersonName, string TeamName, bool Scoped, bool HasConsent);
 
 /// <summary>A ceremony to begin, of either kind, bound to an invitation of the team.</summary>
 internal sealed record NewInvitationCeremony(Guid Team, Guid Id, string State, Guid Invitation, DateTimeOffset ExpiresAt);
@@ -1172,10 +1182,15 @@ internal sealed record SpentInvitationCeremony(string Kind, string State, Guid T
 internal sealed record InvitationOf(Guid Team, Guid Invitation);
 
 /// <summary>An invitation as it was before it was accepted.</summary>
-internal sealed record ClosedInvitation(string Email, string Role, Guid PersonId);
+/// <param name="GuardianConsentAt">When whoever invited confirmed a guardian's consent; none where it carries none.</param>
+/// <param name="InvitedBy">The person of the team who invited: who confirmed the consent; none for an owner's.</param>
+internal sealed record ClosedInvitation(string Email, string Role, Guid PersonId, bool Scoped, DateTime? GuardianConsentAt, Guid? InvitedBy);
 
-/// <summary>An account to make.</summary>
-internal sealed record NewAccount(Guid Id, string Email);
+/// <summary>An account to make, with what it declared.</summary>
+internal sealed record NewAccount(Guid Id, string Email, DateOnly BirthDate, string Country);
+
+/// <summary>An account, and a day: the latest a person of some age today was born.</summary>
+internal sealed record AccountBornBy(Guid Id, DateOnly BornBy);
 
 /// <summary>An account, and the address it is to have.</summary>
 internal sealed record AccountAddress(Guid Id, string Email);
@@ -1195,7 +1210,19 @@ internal sealed record FirstPasskey(
 );
 
 /// <summary>A membership to make.</summary>
-internal sealed record NewMembership(Guid Team, Guid Id, Guid Person, Guid User, string Role);
+/// <param name="Scoped">Whether the member is held to a scope.</param>
+/// <param name="GuardianConsentAt">When a guardian's consent was confirmed, as the invitation carried it; none where it carried none.</param>
+/// <param name="GuardianConsentBy">The person who confirmed it; none where there is none.</param>
+internal sealed record NewMembership(
+    Guid Team,
+    Guid Id,
+    Guid Person,
+    Guid User,
+    string Role,
+    bool Scoped = false,
+    DateTime? GuardianConsentAt = null,
+    Guid? GuardianConsentBy = null
+);
 
 /// <summary>A security event of an account.</summary>
 internal sealed record SecurityEvent(Guid Id, Guid User, string Detail);
@@ -1337,7 +1364,7 @@ internal sealed record AddressAudit(Guid Team, Guid Id, Guid User, Guid Membersh
 internal sealed record TeamAt(Guid Team);
 
 /// <summary>A membership of the account that acts, its person and its role.</summary>
-internal sealed record ActingMemberRow(Guid Id, Guid PersonId, string Role);
+internal sealed record ActingMemberRow(Guid Id, Guid PersonId, string Role, bool Scoped);
 
 /// <summary>A live membership as the members page shows it.</summary>
 /// <param name="Email">The account's address; null where no account has the membership's id.</param>
@@ -1369,6 +1396,7 @@ internal sealed record PendingInvitationRow(
     string Email,
     string Role,
     bool Scoped,
+    bool GuardianConsent,
     string? PersonName,
     Guid? InvitedBy,
     string? InvitedByName,
@@ -1427,7 +1455,7 @@ internal sealed record PersonNameRow(string Name);
 /// <summary>A person of the team who may be invited: their id and name.</summary>
 internal sealed record InvitablePersonRow(Guid Id, string Name);
 
-/// <summary>A member's invitation: the address, the role, the person it names, the person who invited, the token's hash and the end.</summary>
+/// <summary>A member's invitation: the address, the role, the person it names, the person who invited, the token's hash, the end, whether it is scoped and whether it carries a guardian's consent.</summary>
 internal sealed record MemberInvitation(
     Guid Team,
     Guid Id,
@@ -1436,7 +1464,9 @@ internal sealed record MemberInvitation(
     Guid Person,
     Guid InvitedBy,
     byte[] TokenHash,
-    DateTimeOffset ExpiresAt
+    DateTimeOffset ExpiresAt,
+    bool Scoped = false,
+    bool GuardianConsent = false
 );
 
 /// <summary>A team's audit row for an invitation made: who made it (their person), the invitation, and its detail.</summary>
@@ -1457,9 +1487,6 @@ internal sealed record PassFreshness(byte[] PassHash, int LeftSeconds)
 
 /// <summary>A membership a hand-over changes: the team, the membership, and its account as read under the step's locks.</summary>
 internal sealed record OwnerChange(Guid Team, Guid Id, Guid User);
-
-/// <summary>An account, and the day a person of 18 today was born: who was born on it or before may own a team.</summary>
-internal sealed record AccountOfAge(Guid Id, DateOnly BornBy);
 
 /// <summary>The membership a hand-over makes the owner's, its account as read under the step's locks, and the day a person of 18 today was born.</summary>
 internal sealed record HeirOfAge(Guid Team, Guid Id, Guid User, DateOnly BornBy);

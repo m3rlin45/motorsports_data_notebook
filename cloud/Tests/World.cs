@@ -60,6 +60,15 @@ internal static class World
     public static readonly Func<string, IPasskeyLookups, Task<AssertedPasskey?>> NoAssertion = (_, _) =>
         throw new InvalidOperationException("An invitation's assertion was answered, which this test does not open.");
 
+    /// <summary>
+    /// What a made-up adult declares when a test makes a new account and is not about it: 18 and
+    /// over, by any test's clock, and living where the service is offered.
+    /// </summary>
+    public static readonly Declared Adult = new(new DateOnly(1985, 7, 21), "JP");
+
+    /// <summary>Today's date (UTC), as the sign-in service works out ages from it.</summary>
+    public static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+
     /// <summary>The hash of a token nobody was given.</summary>
     public static byte[] MadeUp() => SHA256.HashData(Guid.NewGuid().ToByteArray());
 
@@ -111,6 +120,8 @@ internal static class World
                 await signIn.AcceptInvitationAsync(
                     key,
                     opened.Ceremony,
+                    World.Adult,
+                    World.Today,
                     (state, _) =>
                         Task.FromResult<VerifiedPasskey?>(
                             new VerifiedPasskey(Guid.Parse(state), credential, RandomNumberGenerator.GetBytes(77), 0, true, ["internal", "hybrid"])
@@ -177,7 +188,7 @@ internal static class World
         return made;
     }
 
-    /// <summary>Another member of a team: an account, the team's record of the person, the membership.</summary>
+    /// <summary>Another member of a team: an account (of age, as <see cref="Adult"/>), the team's record of the person, the membership.</summary>
     /// <returns>The membership's id and the account's.</returns>
     public static async Task<(Guid Membership, Guid User)> AddMemberAsync(
         TestCluster cluster,
@@ -192,10 +203,12 @@ internal static class World
             cluster,
             connection =>
                 connection.RunAsync(
-                    "insert into account.user_account (id, email) values (@user, @email)",
+                    "insert into account.user_account (id, email, birth_date, country) values (@user, @email, @born, @country)",
                     cancel,
                     ("user", user),
-                    ("email", $"member@{user:N}.example")
+                    ("email", $"member@{user:N}.example"),
+                    ("born", Adult.BirthDate),
+                    ("country", Adult.Country)
                 ),
             cancel
         );

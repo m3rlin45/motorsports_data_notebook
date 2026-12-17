@@ -58,7 +58,7 @@ public sealed class SignInTests(TestCluster cluster)
         var link = new InvitationLink(made.Team, token);
         var key = new SoftAuthenticator(rs256);
         var opened = await site.OpenAsync(link);
-        var accepted = await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin));
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult);
         Assert.Equal(HttpStatusCode.OK, accepted.Status);
         return new Enrolled(made.Team, SoftAuthenticator.UserHandleOf(opened.Options), key, accepted.Json.GetProperty("pass").GetString()!);
     }
@@ -139,7 +139,7 @@ public sealed class SignInTests(TestCluster cluster)
         var link = new InvitationLink(owner.Team, token);
         var key = new SoftAuthenticator();
         var opened = await site.OpenAsync(link);
-        var accepted = await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin));
+        var accepted = await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult);
         Assert.Equal(HttpStatusCode.OK, accepted.Status);
         return new Enrolled(owner.Team, SoftAuthenticator.UserHandleOf(opened.Options), key, accepted.Json.GetProperty("pass").GetString()!);
     }
