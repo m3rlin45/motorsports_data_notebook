@@ -55,6 +55,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1189,9 +1190,7 @@ def clean_lap_index(root: Path, *, cache_dir: Path | None = None) -> pd.DataFram
     raw = _INDEX_CACHE.get(key)
     cache_file = Path(cache_dir) / "lap_index.parquet" if cache_dir is not None else None
     if raw is None and cache_file is not None and cache_file.exists():
-        meta = pq.read_schema(cache_file).metadata or {}
-        if meta.get(b"lapsim.signature", b"").decode() == sig:
-            raw = pq.read_table(cache_file).to_pandas()
+        raw = _read_index_cache(cache_file, sig)
     if raw is None:
         raw = _build_index(root)
         if cache_file is not None:
@@ -1200,9 +1199,28 @@ def clean_lap_index(root: Path, *, cache_dir: Path | None = None) -> pd.DataFram
             tbl = tbl.replace_schema_metadata(
                 {**(tbl.schema.metadata or {}), b"lapsim.signature": sig.encode()}
             )
-            pq.write_table(tbl, cache_file)
+            # written whole under another name and moved into place, so that
+            # a reader (another process of the run) never sees a part of it
+            part = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.part")
+            pq.write_table(tbl, part)
+            os.replace(part, cache_file)
     _INDEX_CACHE[key] = raw
     return classify_laps(raw)
+
+
+def _read_index_cache(cache_file: Path, sig: str) -> pd.DataFrame | None:
+    """The cached per-lap numbers when ``cache_file`` holds them for the
+    dataset signature ``sig``, else None; a file that cannot be read (cut
+    short by a killed run) is a miss, and is written again."""
+    try:
+        meta = pq.read_schema(cache_file).metadata or {}
+        if meta.get(b"lapsim.signature", b"").decode() != sig:
+            return None
+        got: pd.DataFrame = pq.read_table(cache_file).to_pandas()
+        return got
+    except (OSError, pa.ArrowException):
+        logger.warning("lap index: the cache %s cannot be read; building it again", cache_file)
+        return None
 
 
 def _build_index(root: Path) -> pd.DataFrame:

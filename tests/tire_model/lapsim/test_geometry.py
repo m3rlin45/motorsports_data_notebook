@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -526,6 +527,31 @@ class TestCleanLapIndex:
         monkeypatch.setattr(geo, "_build_index", _no_build)
         second = geo.clean_lap_index(root, cache_dir=cache)
         pd.testing.assert_frame_equal(first, second)
+
+    def test_a_cache_cut_short_is_built_again(self, root, tmp_path, monkeypatch):
+        """A run killed while it wrote the cache leaves no file a later run
+        trips on: the cache is written whole under another name and moved
+        into place, and a file that cannot be read is a miss."""
+        geo._INDEX_CACHE.clear()
+        cache = tmp_path / "cache"
+        first = geo.clean_lap_index(root, cache_dir=cache)
+        assert [p.name for p in cache.iterdir()] == ["lap_index.parquet"]
+        whole = (cache / "lap_index.parquet").read_bytes()
+        (cache / "lap_index.parquet").write_bytes(whole[: len(whole) // 2])
+        geo._INDEX_CACHE.clear()
+        built: list[Path] = []
+        real = geo._build_index
+
+        def counted(root_: Path) -> pd.DataFrame:
+            built.append(root_)
+            return real(root_)
+
+        monkeypatch.setattr(geo, "_build_index", counted)
+        again = geo.clean_lap_index(root, cache_dir=cache)
+        assert len(built) == 1
+        pd.testing.assert_frame_equal(first, again)
+        assert (cache / "lap_index.parquet").read_bytes() == whole
+        assert [p.name for p in cache.iterdir()] == ["lap_index.parquet"]
 
     def test_cache_is_dropped_when_the_dataset_changes(self, root, tmp_path):
         geo._INDEX_CACHE.clear()
