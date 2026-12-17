@@ -63,6 +63,20 @@ def _brake(v, i, kap, cos, kv, grd, gsb, mu, mub, c, g, be):  # type: ignore[no-
 
 
 @njit(cache=True)
+def _in_table(lim, ptab, inv_dv, v_start):  # type: ignore[no-untyped-def]
+    """Whether every speed the passes can reach from ``lim`` and ``v_start``
+    reads the power table within its bounds: each limit and a given start
+    at least zero, and each limit with the 5 m/s over it that a step's
+    bisection brackets short of the table's last speed (its last entry is
+    not power). NaN fails every comparison, so a NaN fails."""
+    reach = (ptab.shape[0] - 2) / inv_dv - 5.0
+    for i in range(len(lim)):
+        if not (0.0 <= lim[i] <= reach):
+            return False
+    return math.isnan(v_start) or v_start >= 0.0
+
+
+@njit(cache=True)
 def _step_on(  # type: ignore[no-untyped-def]
     v_i, i, j, kap, cos, kv, grd, gsb, lim, ptab, inv_dv, mu, c, kc, g, ds, floor, rounds, tol
 ):
@@ -141,8 +155,16 @@ def passes(  # type: ignore[no-untyped-def]
     the angle b they are ``|κ|·cos b``, ``κ_v + |κ|·sin b``,
     ``cos θ·cos b`` and ``g·sin b``: the tyres then hold
     ``V²·kap − gsb`` sideways under the load ``g·cos + V²·kv``, and the
-    statements are the flat road's with those two read so."""
+    statements are the flat road's with those two read so.
+
+    A limit that is not a speed the power table covers (NaN, infinite,
+    negative, or within 5 m/s of the table's end, where a step's bracket
+    would read past it), or a negative ``v_start``, gives NaN at every
+    node: the lap fails as a NaN lap time does, and no speed indexes the
+    table outside its bounds."""
     n = len(lim)
+    if not _in_table(lim, ptab, inv_dv, v_start):
+        return np.full(n, np.nan)
     v = lim.copy()
     if closed:
         for _ in range(close_rounds):

@@ -1336,3 +1336,63 @@ class TestUseCap:
         sim = sv.simulate_lap(track, self.CAPPED, 1.1)
         used = sv.combined_use(sim, track, self.CAPPED)
         assert used.max() == pytest.approx(1.0, abs=0.02)
+
+
+_OUT_OF_TABLE = """
+import sys
+import numpy as np
+from dataclasses import replace
+from tests.tire_model.lapsim.test_solver import CAR, _short
+from motorsports_data_notebook.tire_model.lapsim import _kernel
+from motorsports_data_notebook.tire_model.lapsim import solver as sv
+
+prof = _short()
+corner = int(np.argmax(np.abs(prof.kappa)))
+kap, grd, kv, cos, gsb = sv._road(prof)
+ptab = sv._power_table(CAR)
+for bad in (np.nan, np.inf, -np.inf, 1e300, -3.0):
+    for at in (0, 1, corner, prof.n - 1):
+        for closed in (True, False):
+            lim = sv.corner_speed_limit(prof, CAR.mu_y)
+            lim[at] = bad
+            v = _kernel.passes(
+                kap, grd, kv, cos, gsb, lim, ptab, 1.0 / sv.POWER_TABLE_DV, CAR.mu_y, CAR.mu_b,
+                CAR.c_drag, CAR.k_corner_drag, CAR.brake_ellipse, sv.G_MS2, prof.ds_m, closed,
+                np.nan, np.nan, sv.V_FLOOR_MS, sv.FIXED_POINT_ROUNDS, sv.STEP_TOL_MS,
+                sv.CLOSE_TOL_MS, sv.CLOSE_MAX_ROUNDS,
+            )
+            assert np.isnan(v).all(), (bad, at, closed)
+# a road whose grade is NaN at a corner: a NaN limit inside the compiled lanes
+grade = prof.grade.copy()
+grade[corner] = np.nan
+broken = replace(prof, grade=grade)
+target = sv.lap_time(prof, CAR, 1.0)
+solved = sv.solve_laps(broken, [CAR, CAR], [target, target], guess=1.0)
+assert not np.asarray(solved.ok).any() and np.isnan(solved.u).all()
+driven = sv.drive_laps(broken, [CAR, CAR], np.array([1.0, 1.0]))
+assert np.isnan(driven.lap_time_s).all()
+assert np.isnan(sv.lap_time(broken, CAR, 1.0))
+print("survived")
+"""
+
+
+@pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
+def test_a_limit_the_power_table_does_not_cover_fails_the_lap_and_nothing_else():
+    """A lane whose cornering limit is NaN, infinite, negative or past the
+    power table comes back as a failed lap (NaN speeds; no root), and the
+    process lives: run apart, so that a read outside the table fails this
+    test and not the run."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    got = subprocess.run(
+        [sys.executable, "-c", _OUT_OF_TABLE],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert got.returncode == 0, got.stderr[-2000:]
+    assert got.stdout.strip().endswith("survived")
