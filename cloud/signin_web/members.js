@@ -149,7 +149,7 @@ async function read(pass, team) {
   return reread();
 }
 
-// --- Steps on the team: what every step that changes the team shares (S6, S7, S9) ---
+// --- Steps on the team: what every step that changes the team shares ---
 
 // How long the service takes a team's pass, and how near its end a step is no longer sent.
 const passLasts = 5 * 60 * 1000;
@@ -340,8 +340,12 @@ function invitationItem(invitation) {
   address.textContent = invitation.address;
   const item = document.createElement("li");
   item.append(address, " as " + (roles[invitation.role] ?? invitation.role));
+  // Its two marks, so that whoever replaces or revokes it sees what it carried.
   if (invitation.scoped) {
     item.append(", scoped");
+  }
+  if (invitation.guardianConsent === true) {
+    item.append(", under 16 with a parent or guardian agreeing");
   }
   if (invitation.person !== null) {
     item.append(line("For " + invitation.person));
@@ -356,7 +360,7 @@ function invitationItem(invitation) {
   return item;
 }
 
-// --- Revoking an invitation (S9) ---
+// --- Revoking an invitation ---
 
 // The button that begins a revocation, in the invitation's own entry, where the service said the
 // reader may (it decides; the page only spares a useless button). Its press asks once more.
@@ -382,7 +386,7 @@ function revokeButton(item, invitation) {
   return actions;
 }
 
-// --- Removing a member (S6) ---
+// --- Removing a member ---
 
 // Whom the reader's role may remove (ruling 91): the owner anyone but the owner, an admin an
 // engineer, a driver or a viewer. The service decides; the page only spares a useless button.
@@ -414,13 +418,13 @@ function removeButton(item, member) {
   return actions;
 }
 
-// --- Changing a member's role (S7) ---
+// --- Changing a member's role ---
 
 // The roles a member may be given here: a new owner comes by the hand-over alone.
 const rolesToGive = ["admin", "engineer", "driver", "viewer"];
 
 // The roles a member of each role may invite someone to be, as the service holds it (#433, ruling
-// 104), and in words: a member whose role is lowered loses the pending invitations they made that
+// 104; MembersPageRulesTests holds the two equal), and in words: a member whose role is lowered loses the pending invitations they made that
 // the new role could not have made.
 const rolesInvitedBy = { owner: rolesToGive, admin: rolesToGive, engineer: ["driver", "viewer"] };
 const invitesInWords = {
@@ -486,13 +490,16 @@ function roleButton(item, member, reader) {
   return actions;
 }
 
-// --- Inviting someone by mail (S8) ---
+// --- Inviting someone by mail ---
 
 // The invitation's block, under the invitations, where the reader's role invites anyone (#433,
-// rulings 93 and 102): a button that opens the form; the form, their address, the role (those the
-// reader's role invites) and who they are, someone new by name or, for an owner or an admin, one
-// of the team's people who may be invited again; and a button that asks once more, naming the
-// address, the person, the team and the role, before the invitation is mailed.
+// rulings 93, 95, 96, 102 and 103): a button that opens the form; the form, their address, the
+// role (those the reader's role invites) and who they are, someone new by name or, for an owner or
+// an admin, one of the team's people who may be invited again; whether they are scoped, for any
+// role but an admin's and always where the reader is scoped, and whether they are under 16 and a
+// parent or guardian agrees; and a
+// button that asks once more, naming the address, the person, the team, the role and the marks,
+// before the invitation is mailed.
 function showInvite(page) {
   const offered = invitedBy(page.role);
   const entry = document.getElementById("invite-entry");
@@ -511,6 +518,12 @@ function showInvite(page) {
   const field = (label, control) => {
     const element = document.createElement("label");
     element.append(label, control);
+    return element;
+  };
+  const check = (control, label) => {
+    const element = document.createElement("label");
+    element.className = "check";
+    element.append(control, " ", label);
     return element;
   };
   const begin = () => {
@@ -552,6 +565,32 @@ function showInvite(page) {
       parts.push(field("Who", person));
     }
     parts.push(nameField);
+    const scoped = document.createElement("input");
+    scoped.type = "checkbox";
+    scoped.id = "invite-scoped";
+    const scopedField = check(scoped, "Scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet");
+    // An admin is never scoped (ruling 103): the mark is not offered for one, nor sent.
+    const scopable = () => role.value !== "admin";
+    scopedField.hidden = !scopable();
+    role.addEventListener("change", () => {
+      scopedField.hidden = !scopable();
+    });
+    parts.push(scopedField);
+    // A scoped reader invites scoped members alone (the service holds it): the mark is ticked and
+    // fixed, with why. An engineer, the one reader who can be scoped, invites no admin.
+    const readerScoped = page.scoped === true;
+    if (readerScoped) {
+      scoped.checked = true;
+      scoped.disabled = true;
+      const why = document.createElement("p");
+      why.className = "why";
+      why.textContent = "You are scoped yourself, so everyone you invite is scoped too.";
+      parts.push(why);
+    }
+    const consent = document.createElement("input");
+    consent.type = "checkbox";
+    consent.id = "invite-consent";
+    parts.push(check(consent, "They are under 16 and a parent or guardian agrees that they join"));
     const missing = document.createElement("p");
     missing.className = "problem";
     missing.hidden = true;
@@ -567,6 +606,8 @@ function showInvite(page) {
           role: role.value,
           person: person !== null && person.value !== "" ? person.value : null,
           name: person !== null && person.value !== "" ? null : name.value.trim(),
+          scoped: scopable() && (readerScoped || scoped.checked === true),
+          guardianConsent: consent.checked === true,
         };
         const who = given.person === null ? given.name : people.find((each) => each.person === given.person).name;
         if (given.address === "" || who === "") {
@@ -645,20 +686,22 @@ function knownOf(page, address) {
   return { stop: null, more: "" };
 }
 
-// The question before an invitation is mailed: whom, at what address, to which team, as what, and
-// what the mail does. An admin who would invite an admin is told they cannot take it back (#433,
-// ruling 102).
+// The question before an invitation is mailed: whom, at what address, to which team, as what, with
+// which marks, and what the mail does. An admin who would invite an admin is told they cannot take
+// it back (#433, ruling 102).
 function inviteWords(reader, who, given) {
   const team = opened?.team.name ?? "the team";
   const role = roles[given.role] ?? given.role;
   return (
     "Invite " + who + " (" + given.address + ") to " + team + " as " + role + "? " +
     "An email with a link goes to that address now. The link works once, within 7 days: they open it, then use a passkey to join the team." +
+    (given.scoped ? " They will be scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet." : "") +
+    (given.guardianConsent ? " You say that they are under 16 and that a parent or guardian agrees that they join." : "") +
     (reader === "admin" && given.role === "admin" ? " You cannot take this back once they join: only the owner can change an admin's role." : "")
   );
 }
 
-// --- Handing the team over (S11) ---
+// --- Handing the team over ---
 
 const handOverSays = {
   cancelled: "The team was not handed over: the passkey was cancelled, or took too long. Nothing changed.",

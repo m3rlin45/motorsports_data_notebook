@@ -37,7 +37,7 @@ public sealed class ServerAloneTests(TestCluster cluster)
             """
             update team.invitation set accepted_at = now(), email = null
             where id = @Invitation and accepted_at is null and expires_at > now()
-            returning old.email, role, person_id
+            returning old.email, role, person_id, scoped, guardian_consent_at, invited_by
             """
         );
     }
@@ -47,7 +47,7 @@ public sealed class ServerAloneTests(TestCluster cluster)
             new(SampleFile.Reads(Unbound.Read, new PersonAt(world.OwnerPerson), new Named("Owner of alpha")), "planted unbound read", Sender.Server, false),
             new(SampleFile.Writes(Unbound.Write, new Renamed(world.OwnerPerson, "Renamed in alpha"), 1), "planted unbound write", Sender.Server, false),
             new(
-                SampleFile.Reads(Unbound.Close, new InvitationOf(world.A.Team, world.Invitation), new ClosedInvitation(world.A.InvitedAddress, "driver", world.InvitedPerson)),
+                SampleFile.Reads(Unbound.Close, new InvitationOf(world.A.Team, world.Invitation), new ClosedInvitation(world.A.InvitedAddress, "driver", world.InvitedPerson, false, null, world.OwnerPerson)),
                 "planted unbound close",
                 Sender.SignIn,
                 false

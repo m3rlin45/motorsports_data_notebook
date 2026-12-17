@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using InfernoCloud.Data;
@@ -234,6 +235,7 @@ public static class SignInApi
                             opened.Invited.Role,
                             opened.Invited.Address,
                             opened.Invited.PersonName,
+                            opened.Invited.GuardianConsent,
                             opened.HasAccount
                         ),
                         SignInJson.Strict.OpenAnswer
@@ -267,6 +269,25 @@ public static class SignInApi
                     return Refused;
                 }
 
+                // Both or neither; a date that is not one, or a country not written as a code is,
+                // is refused as any malformed request. Neither is ever logged or answered.
+                Declared? declared = null;
+                if (request.BirthDate is not null || request.Country is not null)
+                {
+                    if (
+                        request.BirthDate is null
+                        || request.Country is null
+                        || !DateOnly.TryParseExact(request.BirthDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var born)
+                        || request.Country is not { Length: 2 } code
+                        || !code.All(char.IsAsciiLetterUpper)
+                    )
+                    {
+                        return Refused;
+                    }
+
+                    declared = new Declared(born, request.Country);
+                }
+
                 try
                 {
                     var credential = request.Credential.GetRawText();
@@ -274,14 +295,19 @@ public static class SignInApi
                     var acceptance = await signIn.AcceptInvitationAsync(
                         new InvitationKey(link.Team, link.Hash),
                         request.Ceremony,
+                        declared,
+                        DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime),
                         (state, lookups) => passkeys.VerifyRegistrationAsync(state, credential, lookups, http, cancel),
                         (state, lookups) => passkeys.VerifySignInAsync(state, credential, lookups, http, cancel),
                         new PassToMake(pass.Hash, clock.GetUtcNow() + PassLifetime),
                         cancel
                     );
-                    return acceptance is InvitationAcceptance.Accepted accepted
-                        ? Results.Json(new AcceptAnswer(pass.Text, accepted.Team), SignInJson.Strict.AcceptAnswer)
-                        : Refused;
+                    return acceptance switch
+                    {
+                        InvitationAcceptance.Accepted accepted => Results.Json(new AcceptAnswer(pass.Text, accepted.Team), SignInJson.Strict.AcceptAnswer),
+                        InvitationAcceptance.NotAllowed notAllowed => RefusedFor(logger, "accept", notAllowed.Rule),
+                        _ => Refused,
+                    };
                 }
                 catch (DatabaseException failed)
                 {
@@ -855,6 +881,11 @@ public static class SignInApi
                     return RefusedFor(logger, "member invite", "the role is not one a member is invited to be");
                 }
 
+                if (request.Scoped && request.Role == "admin")
+                {
+                    return RefusedFor(logger, "member invite", "a scoped admin: an admin is never scoped");
+                }
+
                 if ((request.Name is null) == (request.Person is null))
                 {
                     return RefusedFor(logger, "member invite", "the request names neither a new person nor one of the team's, or both");
@@ -894,7 +925,9 @@ public static class SignInApi
                             now - Invitations.Window,
                             MailDay.Of(deployment).Invitations,
                             Invitations.PerTeam,
-                            Invitations.PerAddress
+                            Invitations.PerAddress,
+                            request.Scoped,
+                            request.GuardianConsent
                         ),
                         async made =>
                         {
@@ -1728,7 +1761,7 @@ public static class SignInApi
                 SignInJson.Strict.MembersAnswer
             ),
             MembersPage.OwnInvitations own => Results.Json(
-                new OwnInvitationsAnswer(own.Role, [.. own.Invitations.Select(InvitationAnswer.Of)]),
+                new OwnInvitationsAnswer(own.Role, own.Scoped, [.. own.Invitations.Select(InvitationAnswer.Of)]),
                 SignInJson.Strict.OwnInvitationsAnswer
             ),
             _ => throw new InvalidOperationException($"The members page was read as {page.GetType().Name}, which is no page the route answers."),
@@ -1746,7 +1779,12 @@ internal sealed record OpenRequest(string Team, string Token);
 
 /// <summary>The browser's answer to a ceremony, with the link it was opened from.</summary>
 /// <param name="Credential">The credential, as the browser's <c>PublicKeyCredential.toJSON()</c> writes it.</param>
-internal sealed record AcceptRequest(string Team, string Token, Guid Ceremony, JsonElement Credential);
+/// <param name="BirthDate">
+/// A new account's birth date, <c>yyyy-MM-dd</c> (#434 B7; #433, ruling 94); sent with a
+/// registration's answer and never with an account's passkey.
+/// </param>
+/// <param name="Country">A new account's country of residence, two upper-case letters of ISO 3166-1; as <paramref name="BirthDate"/>.</param>
+internal sealed record AcceptRequest(string Team, string Token, Guid Ceremony, JsonElement Credential, string? BirthDate = null, string? Country = null);
 
 /// <summary>A ceremony for the invitation, with what the page shows.</summary>
 /// <param name="Options">
@@ -1758,7 +1796,20 @@ internal sealed record AcceptRequest(string Team, string Token, Guid Ceremony, J
 /// Whether an account has the invitation's address, which accepts it with its passkey (#433,
 /// ruling 97): all the page learns of that account.
 /// </param>
-internal sealed record OpenAnswer(Guid Ceremony, JsonElement Options, string TeamName, string Role, string Address, string PersonName, bool HasAccount);
+/// <param name="GuardianConsent">
+/// Whether the invitation carries a guardian's consent: what the page needs to say, before a
+/// passkey is made, that someone under 16 cannot join by it (#433, ruling 95).
+/// </param>
+internal sealed record OpenAnswer(
+    Guid Ceremony,
+    JsonElement Options,
+    string TeamName,
+    string Role,
+    string Address,
+    string PersonName,
+    bool GuardianConsent,
+    bool HasAccount
+);
 
 /// <summary>
 /// The invitation accepted: the account's pass, which ends as finish's does, and the team it is now a
@@ -1854,11 +1905,11 @@ internal sealed record PersonAnswer(Guid Person, string Name);
 
 /// <summary>
 /// A member to invite: the team's pass, the role, the address, and either a new person's name or
-/// one of the team's people who may be invited (the other null). Nothing else: an invitation that
-/// is scoped or carries a guardian's consent is not asked for here (#434, slice 6 brings them with
-/// what an acceptance asks).
+/// one of the team's people who may be invited (the other null); whether they are to be scoped
+/// (never an admin: ruling 103), and whether the inviter says they are under 16 and a parent or
+/// guardian has agreed (ruling 95). Either left out is false.
 /// </summary>
-internal sealed record InviteMemberRequest(string Pass, string Role, string Address, string? Name, Guid? Person);
+internal sealed record InviteMemberRequest(string Pass, string Role, string Address, string? Name, Guid? Person, bool Scoped = false, bool GuardianConsent = false);
 
 /// <summary>The invitation was made and mailed.</summary>
 internal sealed record InvitedAnswer(bool Invited);
@@ -1875,8 +1926,8 @@ internal sealed record HandOverRequest(string Pass, Guid Membership);
 /// <summary>Whether the team was handed over, or the member cannot own a team yet (#433, ruling 94; never why).</summary>
 internal sealed record HandedOverAnswer(bool HandedOver, bool CannotOwnYet);
 
-/// <summary>An engineer's members page: the reader's role, and the pending invitations they made (#433, ruling 93).</summary>
-internal sealed record OwnInvitationsAnswer(string Role, InvitationAnswer[] Invitations);
+/// <summary>An engineer's members page: the reader's role, whether they are scoped, and the pending invitations they made (#433, ruling 93).</summary>
+internal sealed record OwnInvitationsAnswer(string Role, bool Scoped, InvitationAnswer[] Invitations);
 
 /// <summary>A team's pass, and the pending invitation of its team to revoke.</summary>
 internal sealed record RevokeInvitationRequest(string Pass, Guid Invitation);
@@ -1916,7 +1967,8 @@ internal sealed record MemberAnswer(
 }
 
 /// <summary>
-/// A pending invitation: its address, role, whether it is scoped, the person it names, who
+/// A pending invitation: its address, role, its two marks (scoped, a guardian's consent: so that
+/// whoever replaces or revokes it sees what it carried), the person it names, who
 /// invited (each name null where there is none), when it expires, and whether the reader may
 /// revoke it (the step decides again when it is asked; this spares the page a useless button).
 /// </summary>
@@ -1925,6 +1977,7 @@ internal sealed record InvitationAnswer(
     string Address,
     string Role,
     bool Scoped,
+    bool GuardianConsent,
     string? Person,
     string? InvitedBy,
     DateTimeOffset ExpiresAt,
@@ -1937,6 +1990,7 @@ internal sealed record InvitationAnswer(
             invitation.Address,
             invitation.Role,
             invitation.Scoped,
+            invitation.GuardianConsent,
             invitation.Person,
             invitation.InvitedBy,
             invitation.ExpiresAt,

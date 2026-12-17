@@ -9,9 +9,10 @@ namespace InfernoCloud.Tests;
 /// 104; slice 6), with real concurrency and in both orders, each step by the data layer's own
 /// method: the first stopped inside it by a lock the test holds, the second sent to wait on what
 /// the first holds. Against an acceptance of the earlier invitation to the address it replaces;
-/// against the inviter's removal and the lowering of their role; and against another invitation
-/// to the same address, or naming the same person. The team's lock puts every step of the
-/// members page in a line, and the invitation's row decides between it and an acceptance.
+/// against the inviter's removal, the lowering of their role and their being scoped; and against
+/// another invitation to the same address, or naming the same person. The team's lock puts every
+/// step of the members page in a line, and the invitation's row decides between it and an
+/// acceptance.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class InviteMemberLockTests(TestCluster cluster)
@@ -46,7 +47,7 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
     }
 
     /// <summary>An invitation, by the data layer's own method, of a new person by name or one of the team's, no count reached; nothing is mailed.</summary>
-    private async Task<SignInStep<Inviting>> InviteAsync(byte[] pass, string role, string address, string? name = "Dee Driver", Guid? person = null)
+    private async Task<SignInStep<Inviting>> InviteAsync(byte[] pass, string role, string address, string? name = "Dee Driver", Guid? person = null, bool scoped = false)
     {
         var now = DateTimeOffset.UtcNow;
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
@@ -63,7 +64,8 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
                 now - Invitations.Window,
                 100,
                 100,
-                100
+                100,
+                scoped
             ),
             _ => Task.CompletedTask,
             Cancel
@@ -175,6 +177,8 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         return await new SignInDatabase(database).AcceptInvitationAsync(
             key,
             ceremony,
+            World.Adult,
+            World.Today,
             (state, _) =>
                 Task.FromResult<VerifiedPasskey?>(
                     new VerifiedPasskey(Guid.Parse(state), RandomNumberGenerator.GetBytes(16), RandomNumberGenerator.GetBytes(77), 0, true, ["internal"])
@@ -302,6 +306,63 @@ public sealed class InviteMemberLockTests(TestCluster cluster)
         Assert.IsType<Inviting.Made>(Assert.IsType<SignInStep<Inviting>.Done>(inviting).Made);
         Assert.Equal(1, Assert.IsType<SignInStep<MemberRemoved>.Done>(removed).Made.Invitations);
         Assert.Equal("driver revoked, audited made and revoked", await InvitationsToAsync(team.Team, "dee@example.com"));
+    }
+
+    /// <summary>
+    /// The engineer made scoped first, by hand (no step of this release scopes a member), in a
+    /// transaction that holds the team's lock; the engineer's invitation with no scope, sent then,
+    /// waits for the team's lock. Once the scope commits, the membership read again under the
+    /// locks is scoped: refused, nothing written. Marked scoped, the same invitation is made.
+    /// </summary>
+    [Fact]
+    public async Task AnEngineerScopedFirstIsRefusedAnInvitationWithNoScope()
+    {
+        var (team, engineer, _, engineersPass) = await CrewAsync();
+        await using var hand = cluster.AsSuperuser();
+        await using var connection = await hand.OpenConnectionAsync(Cancel);
+        await using var scoping = await connection.BeginTransactionAsync(Cancel);
+        await connection.RunAsync(SignInSql.HoldTeam.Text, Cancel, ("team", team.Team));
+        await connection.RunAsync("update team.membership set scoped = true where id = @id", Cancel, ("id", engineer.Membership));
+
+        var inviting = InviteAsync(engineersPass, "driver", "dee@example.com");
+        await RecoveryLockTests.WaitingAsync(cluster, 1);
+        Assert.False(inviting.IsCompleted);
+        await scoping.CommitAsync(Cancel);
+
+        Assert.IsType<SignInStep<Inviting>.Refused>(await inviting.WaitAsync(Ends, Cancel));
+        Assert.Equal("none", await InvitationsToAsync(team.Team, "dee@example.com"));
+        Assert.IsType<SignInStep<Inviting>.Done>(await InviteAsync(engineersPass, "driver", "dee@example.com", scoped: true));
+        Assert.Equal("driver pending, audited made", await InvitationsToAsync(team.Team, "dee@example.com"));
+    }
+
+    /// <summary>
+    /// The engineer's invitation with no scope first, stopped at its audit row with the
+    /// engineer's membership shared; the engineer made scoped by hand, sent then, waits for that
+    /// membership. The invitation commits unscoped and stays pending once the scope commits: a
+    /// member scoped after inviting keeps the invitations they made, which the scope editor (#438),
+    /// the first step that scopes a member, must settle.
+    /// </summary>
+    [Fact]
+    public async Task AnInvitationFirstStaysUnscopedWhenItsEngineerIsScopedAfter()
+    {
+        var (team, engineer, _, engineersPass) = await CrewAsync();
+
+        var (inviting, scoped) = await RaceAsync(
+            TeamsAnchor,
+            ("team", team.Team),
+            () => InviteAsync(engineersPass, "driver", "dee@example.com"),
+            async () =>
+            {
+                await using var hand = cluster.AsSuperuser();
+                await using var connection = await hand.OpenConnectionAsync(Cancel);
+                return await connection.RunAsync("update team.membership set scoped = true where id = @id", Cancel, ("id", engineer.Membership));
+            }
+        );
+
+        Assert.IsType<SignInStep<Inviting>.Done>(inviting);
+        Assert.Equal(1, scoped);
+        Assert.Equal("driver pending, audited made", await InvitationsToAsync(team.Team, "dee@example.com"));
+        Assert.False(await Look<bool>("select bool_or(scoped) from team.invitation where team_id = @team and email = 'dee@example.com'", ("team", team.Team)));
     }
 
     /// <summary>

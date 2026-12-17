@@ -24,6 +24,21 @@
           <dt>Email</dt>
           <dd id="address"></dd>
         </dl>
+        <div id="declare" class="declare" hidden>
+          <p>
+            First, your date of birth and the country where you live. They are used only to check the
+            ages of 13, 16 and 18 (to have an account, to join without a parent or guardian agreeing,
+            to own a team) and whether the service is offered where you live. Both are kept with
+            your account and are not shown to your team: if its owner tries to hand the team over
+            to you, they learn only whether you can own it.
+          </p>
+          <label for="birth-date">Date of birth</label>
+          <input id="birth-date" type="date" min="1900-01-01" autocomplete="bday" required>
+          <label for="country">Country where you live</label>
+          <select id="country" autocomplete="country" required>
+            <option value="">Choose a country</option>
+          </select>
+        </div>
         <p id="to-enrol">
           To accept, save a passkey for this address. Your phone or computer will ask for your
           fingerprint, your face or its screen lock. No password is made.

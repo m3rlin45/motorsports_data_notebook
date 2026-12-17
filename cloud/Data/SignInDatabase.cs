@@ -175,7 +175,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
                 }
 
                 var id = Guid.CreateVersion7();
-                var invited = new Invited(found.TeamName, found.Role, found.Email, found.PersonName);
+                var invited = new Invited(found.TeamName, found.Role, found.Email, found.PersonName, found.HasConsent);
                 if ((await transaction.ReadOneAsync(SignInSql.AccountOfAddress, new Address(found.Email))).IsTaken)
                 {
                     var assertion = await beginSignIn(new PasskeyLookups(transaction));
@@ -205,17 +205,23 @@ public sealed partial class SignInDatabase(MainDatabase database)
     /// finds it unused and unexpired, before anything is verified; it must be the link's
     /// invitation's, which must still be acceptable. Then by the ceremony's kind:
     /// <list type="bullet">
-    /// <item>a registration (no account had the address): no account may have it now;
+    /// <item>a registration (no account had the address): <paramref name="declared"/> must be
+    /// given, a country where the service is offered (<see cref="Countries"/>) and a birth date of
+    /// someone the invitation may take (<see cref="Ages"/>: 13; 18 for an owner's; 16 where it
+    /// carries no guardian's consent), else it is refused before anything else is read; no account
+    /// may have the address now;
     /// <paramref name="verifyRegistration"/> (the passkey library) must accept the answer against
     /// the ceremony's state; the account, which the passkey names, is named as who acts, the
     /// invitation is closed and its address cleared, by the one update that finds it pending, and
-    /// the account (its address the invitation's, verified now; refused whole where another
-    /// invitation to the address made an account meanwhile), its first passkey, the membership and
-    /// the account's event 'enrolled' are written;</item>
+    /// the account (its address the invitation's, verified now, with the date and the country it
+    /// declared; refused whole where another invitation to the address made an account
+    /// meanwhile), its first passkey, the membership and the account's event 'enrolled' are
+    /// written;</item>
     /// <item>an assertion (an account had the address; #433, ruling 97):
     /// <see cref="AcceptWithAccountAsync"/>.</item>
     /// </list>
-    /// The membership's audit row is the trigger's, naming the account. Last, the account's pass
+    /// The membership is scoped where the invitation says so, and carries its guardian's consent,
+    /// confirmed by whoever invited. Its audit row is the trigger's, naming the account. Last, the account's pass
     /// (no team), as <see cref="FinishSignInAsync"/> makes one, so that the page can go on to the
     /// team and the web app's code by the same steps as a sign-in (#433 rulings 88, 101), and the
     /// team's pass is made only where <see cref="PickTeamAsync"/> finds the membership live.
@@ -228,6 +234,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
     /// </remarks>
     /// <param name="invitation">The invitation, as its link names it.</param>
     /// <param name="ceremony">The ceremony the answer is to.</param>
+    /// <param name="declared">What a new account declares; none for an account that exists, which is not asked.</param>
+    /// <param name="today">Today's date (UTC), from which the ages are worked out.</param>
     /// <param name="verifyRegistration">
     /// The passkey library, for a registration: given the ceremony's state and what it may ask of
     /// the database, the passkey and the account it is for, or null when it refuses the answer.
@@ -243,6 +251,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
     public Task<InvitationAcceptance> AcceptInvitationAsync(
         InvitationKey invitation,
         Guid ceremony,
+        Declared? declared,
+        DateOnly today,
         Func<string, IPasskeyLookups, Task<VerifiedPasskey?>> verifyRegistration,
         Func<string, IPasskeyLookups, Task<AssertedPasskey?>> verifySignIn,
         PassToMake pass,
@@ -269,7 +279,27 @@ public sealed partial class SignInDatabase(MainDatabase database)
 
                 if (spent.Kind == SignInSql.InvitationSignInKind)
                 {
-                    return await AcceptWithAccountAsync(transaction, invitation.Team, found, spent.State, verifySignIn, pass);
+                    // An account that exists is not asked (#433, ruling 94): its stored date decides.
+                    return declared is null
+                        ? await AcceptWithAccountAsync(transaction, invitation.Team, found, spent.State, today, verifySignIn, pass)
+                        : InvitationAcceptance.Refused.Instance;
+                }
+
+                // A new account declares its birth date and country (#434 B7; #433, rulings 94 and
+                // 95), and who may not join by this invitation is refused before anything else is
+                // read or written: the date and the country are kept only with the account.
+                if (declared is null || declared.BirthDate < Declared.Earliest)
+                {
+                    return InvitationAcceptance.Refused.Instance;
+                }
+
+                var born = declared.BirthDate;
+                var rule =
+                    Countries.Refusal(declared.Country)
+                    ?? await Ages.RefusalAsync(years => Task.FromResult(born <= Ages.BornBy(today, years)), found.Role, found.HasConsent);
+                if (rule is not null)
+                {
+                    return new InvitationAcceptance.NotAllowed(rule);
                 }
 
                 if ((await transaction.ReadOneAsync(SignInSql.AccountOfAddress, new Address(found.Email))).IsTaken)
@@ -290,7 +320,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return InvitationAcceptance.Refused.Instance;
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.MakeAccount, new NewAccount(passkey.Account, closed.Email)) is null)
+                if (await transaction.ReadOptionalAsync(SignInSql.MakeAccount, new NewAccount(passkey.Account, closed.Email, born, declared.Country)) is null)
                 {
                     // Another invitation to the address made its account meanwhile: that account
                     // accepts this one by its passkey, from a fresh opening.
@@ -312,10 +342,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     )
                 );
                 var membership = Guid.CreateVersion7();
-                await transaction.RunAsync(
-                    SignInSql.MakeMembership,
-                    new NewMembership(invitation.Team, membership, closed.PersonId, passkey.Account, closed.Role)
-                );
+                await transaction.RunAsync(SignInSql.MakeMembership, MembershipOf(invitation.Team, membership, passkey.Account, closed));
                 await transaction.RunAsync(
                     SignInSql.RecordEnrolment,
                     new SecurityEvent(
@@ -334,13 +361,31 @@ public sealed partial class SignInDatabase(MainDatabase database)
         );
 
     /// <summary>
+    /// The membership an invitation makes: its role and person, scoped where it says so (#433,
+    /// ruling 96), and the guardian's consent it carries, confirmed by whoever invited (ruling 95).
+    /// </summary>
+    private static NewMembership MembershipOf(Guid team, Guid membership, Guid account, ClosedInvitation closed) =>
+        new(
+            team,
+            membership,
+            closed.PersonId,
+            account,
+            closed.Role,
+            closed.Scoped,
+            closed.GuardianConsentAt,
+            closed.GuardianConsentAt is null ? null : closed.InvitedBy
+        );
+
+    /// <summary>
     /// An invitation accepted by the passkey of the account that has its address (#434 slice 6;
     /// #433, ruling 97), once its ceremony is used and the invitation found acceptable. In order:
     /// <paramref name="verify"/> (the passkey library) must accept the answer against the
     /// ceremony's state and the passkey the database holds; the account the passkey names is
     /// shared (<see cref="SignInSql.ShareAccount"/>), before any other row of it and of the team, so
     /// that its recovery and a confirmation of a change of its address run before or after and
-    /// never beside; its address, read under that hold, must be the invitation's; then the team's
+    /// never beside; its address, read under that hold, must be the invitation's; its ages, by its
+    /// stored birth date, a bool each (<see cref="SignInSql.AccountWasBornBy"/>), must be those the
+    /// invitation asks (<see cref="Ages"/>; none stored is none); then the team's
     /// lock (<see cref="SignInSql.HoldTeam"/>), asked once more where the owner changed while it
     /// waited, which puts the acceptance in line with every step of the members page of the team;
     /// an owner's invitation (make-team's) takes none, its team having no owner yet; the team must
@@ -359,6 +404,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
         Guid team,
         AcceptableInvitation found,
         string state,
+        DateOnly today,
         Func<string, IPasskeyLookups, Task<AssertedPasskey?>> verify,
         PassToMake pass
     )
@@ -374,6 +420,22 @@ public sealed partial class SignInDatabase(MainDatabase database)
         )
         {
             return InvitationAcceptance.Refused.Instance;
+        }
+
+        // The ages, by the stored birth date, a bool each (#433, ruling 94): an account with none
+        // is under every age. Its country is not asked: one it declared was taken then, and one
+        // made before countries were asked has none.
+        var account = passkey.Account;
+        if (
+            await Ages.RefusalAsync(
+                async years => (await transaction.ReadOneAsync(SignInSql.AccountWasBornBy, new AccountBornBy(account, Ages.BornBy(today, years)))).IsTaken,
+                found.Role,
+                found.HasConsent
+            )
+            is { } rule
+        )
+        {
+            return new InvitationAcceptance.NotAllowed($"{rule} (by the account's stored birth date, or none stored)");
         }
 
         if (
@@ -414,7 +476,7 @@ public sealed partial class SignInDatabase(MainDatabase database)
         }
 
         var membership = Guid.CreateVersion7();
-        await transaction.RunAsync(SignInSql.MakeMembership, new NewMembership(team, membership, closed.PersonId, passkey.Account, closed.Role));
+        await transaction.RunAsync(SignInSql.MakeMembership, MembershipOf(team, membership, passkey.Account, closed));
         await transaction.RunAsync(SignInSql.RecordPasskeyUse, new SecurityEvent(Guid.CreateVersion7(), passkey.Account, $"passkey {moved.Id}"));
         await transaction.RunAsync(
             SignInSql.RecordJoin,
@@ -1409,6 +1471,16 @@ public abstract record SignInStep<T>
     public sealed record Refused(string Why) : SignInStep<T>;
 }
 
+/// <summary>
+/// What a new account declares when it accepts an invitation (#434 B7; #433, ruling 94): its
+/// birth date and its country of residence, two upper-case letters of ISO 3166-1.
+/// </summary>
+public sealed record Declared(DateOnly BirthDate, string Country)
+{
+    /// <summary>The earliest birth date taken, as the table's check has it.</summary>
+    public static readonly DateOnly Earliest = new(1900, 1, 1);
+}
+
 /// <summary>An invitation as its link names it: its team, and the SHA-256 of its token.</summary>
 public sealed record InvitationKey(Guid Team, byte[] TokenHash);
 
@@ -1424,7 +1496,8 @@ public sealed record Registrant(Guid Account, string Address, string PersonName)
 public sealed record RegistrationCeremony(string OptionsJson, string State);
 
 /// <summary>What an invitation's page shows.</summary>
-public sealed record Invited(string TeamName, string Role, string Address, string PersonName);
+/// <param name="GuardianConsent">Whether the invitation carries a guardian's consent, which decides who under 16 may join by it.</param>
+public sealed record Invited(string TeamName, string Role, string Address, string PersonName, bool GuardianConsent);
 
 /// <summary>What became of an invitation opened.</summary>
 public abstract record InvitationOpening
@@ -1461,6 +1534,14 @@ public abstract record InvitationAcceptance
 
     /// <summary>The membership is made, and the account with its first passkey where it was new; <c>Credential</c> is the passkey made or used.</summary>
     public sealed record Accepted(Guid Account, Guid Team, Guid Membership, Guid Credential) : InvitationAcceptance;
+
+    /// <summary>
+    /// The person may not join by it (#434 B7; #433, rulings 16, 94 and 95): too young for it, or
+    /// living where the service is not offered. Refused as any other, nothing but the ceremony's
+    /// use written; <paramref name="Rule"/> says which, for the log, and never holds the date or
+    /// the country.
+    /// </summary>
+    public sealed record NotAllowed(string Rule) : InvitationAcceptance;
 
     /// <summary>It is refused, for a reason not said; nothing but the ceremony's use is written.</summary>
     public sealed record Refused : InvitationAcceptance

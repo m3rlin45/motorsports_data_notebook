@@ -50,7 +50,7 @@ public sealed partial class SignInDatabase
                     case "engineer":
                         var own = await transaction.ReadAsync(SignInSql.PendingInvitationsBy, new InvitationsBy(team, actor.PersonId));
                         return new SignInStep<MembersPage>.Done(
-                            new MembersPage.OwnInvitations(actor.Role, [.. own.Select(row => InvitationOf(row, actor))])
+                            new MembersPage.OwnInvitations(actor.Role, actor.Scoped, [.. own.Select(row => InvitationOf(row, actor))])
                         );
                     default:
                         return Refuse<MembersPage>($"the account is {actor.Role} in the pass's team, for whom the members page does not open");
@@ -128,7 +128,7 @@ public sealed partial class SignInDatabase
         }
 
         return await transaction.ReadOptionalAsync(SignInSql.HoldActingMember, new MemberAt(team, named.UserId)) is { } actor
-            ? new ActingMember(named.UserId, team, actor.Id, actor.PersonId, actor.Role)
+            ? new ActingMember(named.UserId, team, actor.Id, actor.PersonId, actor.Role, actor.Scoped)
             : null;
     }
 
@@ -141,6 +141,7 @@ public sealed partial class SignInDatabase
             row.Email,
             row.Role,
             row.Scoped,
+            row.GuardianConsent,
             row.PersonName,
             row.InvitedByName,
             Utc(row.ExpiresAt),
@@ -156,8 +157,8 @@ public sealed partial class SignInDatabase
 /// <param name="Hold"><see cref="SignInSql.HoldAccount"/>, <see cref="SignInSql.HoldAccountWhole"/> or <see cref="SignInSql.ShareAccount"/>.</param>
 internal sealed record AccountHold(Guid Account, Statement<AccountId, AccountRow> Hold);
 
-/// <summary>Who acts on the members page: the account, the team, its membership and person there, and its role, as read under the step's locks.</summary>
-internal sealed record ActingMember(Guid Account, Guid Team, Guid Membership, Guid Person, string Role);
+/// <summary>Who acts on the members page: the account, the team, its membership and person there, its role and whether it is scoped, as read under the step's locks.</summary>
+internal sealed record ActingMember(Guid Account, Guid Team, Guid Membership, Guid Person, string Role, bool Scoped);
 
 /// <summary>What the members page shows, by the role of who reads it.</summary>
 public abstract record MembersPage
@@ -172,8 +173,12 @@ public abstract record MembersPage
         IReadOnlyList<InvitablePerson> People
     ) : MembersPage;
 
-    /// <summary>An engineer's: the pending invitations they made, and nothing else (#433, ruling 93).</summary>
-    public sealed record OwnInvitations(string Role, IReadOnlyList<PendingInvitation> Invitations) : MembersPage;
+    /// <summary>
+    /// An engineer's: whether they are scoped, so that the page can say every invitation they make
+    /// is scoped too, and the pending invitations they made, and nothing else (#433, ruling 93).
+    /// An owner and an admin are never scoped.
+    /// </summary>
+    public sealed record OwnInvitations(string Role, bool Scoped, IReadOnlyList<PendingInvitation> Invitations) : MembersPage;
 }
 
 /// <summary>A live member as the members page shows them.</summary>
@@ -195,6 +200,7 @@ public sealed record Member(
 );
 
 /// <summary>A pending invitation as the members page shows it.</summary>
+/// <param name="GuardianConsent">Whether it carries a guardian's consent: the mark, never when or by whom.</param>
 /// <param name="Person">The name of the person it names; null where it names none.</param>
 /// <param name="InvitedBy">The name of the person who invited; null where the id names nobody, or there is none.</param>
 /// <param name="MayRevoke">Whether the member who reads may revoke it (<see cref="SignInDatabase.MayRevoke"/>).</param>
@@ -203,6 +209,7 @@ public sealed record PendingInvitation(
     string Address,
     string Role,
     bool Scoped,
+    bool GuardianConsent,
     string? Person,
     string? InvitedBy,
     DateTimeOffset ExpiresAt,

@@ -247,6 +247,8 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
                 await signIn.AcceptInvitationAsync(
                     key,
                     opened.Ceremony,
+                    null,
+                    World.Today,
                     (_, _) => throw new InvalidOperationException("The ceremony is an assertion."),
                     (_, _) => Task.FromResult<AssertedPasskey?>(new AssertedPasskey(driver.User, credential, 1)),
                     new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
