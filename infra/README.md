@@ -221,6 +221,25 @@ constraints and indexes, and nothing of triggers, functions, policies or grants,
 copy, so a change to a gate is held by review alone. `just cloud-additive [REV]` runs it at a desk
 against master or the revision named.
 
+**The last release's statements** (#443 K10.4, K10.5; `cloud/Tests/LastReleaseStatementsTests.cs`,
+among the tests): every statement of a release before this one, read from its `statements.txt`, is
+described, prepared and given its generic plan on the schema this commit's migrations make, with
+each argument typed as the file says, and must answer a row of the same columns with the same
+types. It is planned as the role the data layer sends it under, by its file (`signin_role` for the
+sign-in service's, `team_role` for the web server's; a file with no known role is refused), so that
+a right on a table or a column the release used and this one takes away is refused: planning checks
+rights, preparing does not. Nothing is run. On a pull request `build-cloud.yml` names its base and
+the latest published release, on master the release alone, in `INFERNO_RELEASED_STATEMENTS`
+(`NAME=FOLDER;…`, each folder a checkout holding `cloud/Snapshot`); a release with no
+`statements.txt`, as one made before the snapshot, passes, and the step says so. Unset at a desk,
+the build's own file is planned; unset on GitHub Actions, the test fails. A file not as the snapshot
+writes it is refused, not read in part. It finds a column or table renamed or dropped, a type
+changed on a column a row answers, the key an `ON CONFLICT` names taken away, and a right taken
+back. It does not see a type narrowed on a column a statement only writes, a new column that is not
+null with no default, a default computed for every row, or a check that refuses what a statement
+writes; the additive gate refuses the schema changes among these that it can read. What neither gate
+sees is a trigger, a function or a policy on an existing table: those stay with review.
+
 **The first tables** (`cloud/Schema/migrations/0001_people_and_access.sql`; #443 K3.1 to K3.3):
 what the guard reads to admit a request to a team, and what a way in rests on.
 
