@@ -150,8 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         "--workers",
         type=int,
         default=None,
-        help="Folds scored side by side (default: half the cores; a fold's fit and the "
-        "solver use about two each, and a fold needs about 2.3 GB).",
+        help="Folds scored side by side (default: half the CPUs the process may use; a "
+        "fold's fit and the solver use about two each).",
     )
     p_holdout.add_argument(
         "--heat-frame",

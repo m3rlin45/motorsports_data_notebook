@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -713,6 +714,117 @@ class TestRedoingTheComparisons:
         assert "| KK-F | table | 2 | 10.00 |" in text  # 10 mbar worse on both its sessions
         empty = pg.compare_holdouts(a, b.assign(fold=9), ("pooled", "split"))
         assert not empty.passed
+
+
+def test_a_fold_runs_its_linear_algebra_on_one_thread() -> None:
+    """What a fold's fit and scoring run in: BLAS on one thread, so that a
+    fold's numbers do not move with the run's workers or the machine."""
+    from threadpoolctl import threadpool_info  # type: ignore[import-untyped]
+
+    with pg.one_blas_thread():
+        blas = [i for i in threadpool_info() if i["user_api"] == "blas"]
+        assert blas and all(i["num_threads"] == 1 for i in blas)
+
+
+class TestUsableCpus:
+    """The pool shares out the CPUs the process may run on (#583): its
+    affinity, capped by the tightest CPU quota of its cgroup and those above
+    it, never the machine's count."""
+
+    @pytest.fixture
+    def allowed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(pg.os, "process_cpu_count", lambda: 12, raising=False)
+        monkeypatch.setattr(pg.os, "cpu_count", lambda: 64)
+
+    @staticmethod
+    def _own(tmp_path: Path, *lines: str) -> Path:
+        own = tmp_path / "proc_self_cgroup"
+        own.write_text("".join(f"{line}\n" for line in lines))
+        return own
+
+    @pytest.mark.usefixtures("allowed")
+    def test_no_cgroup_files_is_the_affinity(self, tmp_path: Path) -> None:
+        assert pg.usable_cpus(tmp_path, tmp_path / "none") == 12
+
+    @pytest.mark.usefixtures("allowed")
+    def test_a_v2_quota_at_the_root_caps_it_rounded_up(self, tmp_path: Path) -> None:
+        none = tmp_path / "none"
+        (tmp_path / "cpu.max").write_text("450000 100000\n")
+        assert pg.usable_cpus(tmp_path, none) == 5
+        (tmp_path / "cpu.max").write_text("max 100000\n")
+        assert pg.usable_cpus(tmp_path, none) == 12
+        (tmp_path / "cpu.max").write_text("9900000 100000\n")
+        assert pg.usable_cpus(tmp_path, none) == 12  # a quota above the affinity
+
+    @pytest.mark.usefixtures("allowed")
+    def test_a_v1_quota_at_the_root_caps_it(self, tmp_path: Path) -> None:
+        none = tmp_path / "none"
+        (tmp_path / "cpu").mkdir()
+        (tmp_path / "cpu" / "cpu.cfs_period_us").write_text("100000\n")
+        (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("800000\n")
+        assert pg.usable_cpus(tmp_path, none) == 8
+        (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("-1\n")  # no quota
+        assert pg.usable_cpus(tmp_path, none) == 12
+        (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("garbled\n")
+        assert pg.usable_cpus(tmp_path, none) == 12
+
+    @pytest.mark.usefixtures("allowed")
+    def test_the_process_s_own_v2_cgroup_and_those_above_it(self, tmp_path: Path) -> None:
+        own = self._own(tmp_path, "0::/jobs/batch/step")
+        step = tmp_path / "jobs" / "batch" / "step"
+        step.mkdir(parents=True)
+        (step / "cpu.max").write_text("max 100000\n")
+        (tmp_path / "jobs" / "batch" / "cpu.max").write_text("300000 100000\n")
+        (tmp_path / "jobs" / "cpu.max").write_text("700000 100000\n")
+        assert pg.usable_cpus(tmp_path, own) == 3  # the tightest up the tree
+        (step / "cpu.max").write_text("150000 100000\n")
+        assert pg.usable_cpus(tmp_path, own) == 2
+        # a sibling's quota is not the process's
+        (tmp_path / "jobs" / "other").mkdir()
+        (tmp_path / "jobs" / "other" / "cpu.max").write_text("100000 100000\n")
+        assert pg.usable_cpus(tmp_path, own) == 2
+
+    @pytest.mark.usefixtures("allowed")
+    def test_the_process_s_own_v1_cpu_cgroup(self, tmp_path: Path) -> None:
+        own = self._own(tmp_path, "7:memory:/elsewhere", "5:cpu,cpuacct:/job/task")
+        mount = tmp_path / "cpu,cpuacct"
+        task = mount / "job" / "task"
+        task.mkdir(parents=True)
+        (task / "cpu.cfs_period_us").write_text("100000\n")
+        (task / "cpu.cfs_quota_us").write_text("400000\n")
+        (mount / "job" / "cpu.cfs_period_us").write_text("100000\n")
+        (mount / "job" / "cpu.cfs_quota_us").write_text("-1\n")
+        assert pg.usable_cpus(tmp_path, own) == 4
+
+    @pytest.mark.usefixtures("allowed")
+    def test_a_path_not_mounted_here_reads_the_mount_s_root(self, tmp_path: Path) -> None:
+        # in a container the cgroup file names the host's path; the container
+        # sees its own cgroup at the mount's root
+        own = self._own(tmp_path, "5:cpu,cpuacct:/host/container")
+        (tmp_path / "cpu").mkdir()
+        (tmp_path / "cpu" / "cpu.cfs_period_us").write_text("100000\n")
+        (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text("600000\n")
+        assert pg.usable_cpus(tmp_path, own) == 6
+        garbled = self._own(tmp_path, "not a cgroup line")
+        assert pg.usable_cpus(tmp_path, garbled) == 6
+
+    def test_never_below_one(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(pg.os, "process_cpu_count", lambda: None, raising=False)
+        (tmp_path / "cpu.max").write_text("1000 100000\n")
+        assert pg.usable_cpus(tmp_path, tmp_path / "none") == 1
+
+    def test_before_python_3_13_the_affinity_is_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without ``os.process_cpu_count`` the affinity's own CPUs, as the
+        system gives them; without affinity either, the CPU count."""
+        if not hasattr(os, "sched_getaffinity"):
+            pytest.skip("this platform has no CPU affinity")
+        monkeypatch.delattr(pg.os, "process_cpu_count", raising=False)
+        none = tmp_path / "none"
+        assert pg.usable_cpus(tmp_path, none) == len(os.sched_getaffinity(0))
+        monkeypatch.delattr(pg.os, "sched_getaffinity")
+        assert pg.usable_cpus(tmp_path, none) == (os.cpu_count() or 1)
 
 
 #: The modules the fit's keyed modules import that are not in its key, and
