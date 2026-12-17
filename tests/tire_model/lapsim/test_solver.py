@@ -1103,6 +1103,134 @@ class TestBatch:
             assert np.array_equal(a.lap_time_s, b.lap_time_s)
 
 
+@pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
+class TestTheCompiledShortcuts:
+    """What the compiled lap leaves out changes no bit: a step back that
+    cannot lower its node is not taken, the second pass back stops at the
+    first node it leaves, the first bracket's two laps are driven once per
+    car and guess, and a caller that reads the u alone has no lap driven at
+    it."""
+
+    ROUNDS, DS, FLOOR = sv.FIXED_POINT_ROUNDS, 2.0, sv.V_FLOOR_MS
+
+    def _bound(self, v_j, grd):
+        e = v_j * v_j - self.DS * ((0.0 - G * grd[1]) + (0.0 - G * grd[0]))
+        floor2 = self.FLOOR * self.FLOOR
+        return math.sqrt(e if e > floor2 else floor2)
+
+    def test_a_step_said_not_to_lower_its_node_does_not(self):
+        rng = np.random.default_rng(5)
+        said = level = 0
+        for k in range(20000):
+            kap, gsb = rng.uniform(0.0, 0.05, 2), rng.uniform(-1.0, 1.0, 2)
+            grd, kv = rng.uniform(-0.12, 0.12, 2), rng.uniform(-0.02, 0.01, 2)
+            cos, lim = rng.uniform(0.9, 1.0, 2), rng.uniform(3.0, 80.0, 2)
+            # a car with neither brakes nor drag steps back to the bound itself
+            bare = (k // 4) % 3 == 0
+            mu, mub = rng.uniform(0.0, 1.6), 0.0 if bare else rng.uniform(0.0, 1.6)
+            c, be = 0.0 if bare else rng.uniform(0.0, 1e-3), (0.0, 0.4, 1.0)[k % 3]
+            v_j = rng.uniform(0.0, 90.0)
+            bound = self._bound(v_j, grd)
+            # at the bound, a bit either side of it, and anywhere
+            v_i = (bound, np.nextafter(bound, 0.0), np.nextafter(bound, 99.0), 40.0)[k % 4 - 1]
+            if not _kernel._cannot_lower(v_j, v_i, 0, 1, kv, cos, grd, lim, G, self.DS, self.FLOOR):
+                continue
+            said += 1
+            back = _kernel._step_back(
+                v_j, 0, 1, kap, cos, kv, grd, gsb, lim, mu, mub, c, G, be, self.DS, self.FLOOR,
+                self.ROUNDS,
+            )  # fmt: skip
+            assert not back < v_i
+            level += back == v_i
+        assert said > 4000 and level > 100
+
+    def test_it_is_not_asked_where_its_signs_do_not_hold(self):
+        n = 4
+        road = [np.zeros(n), np.zeros(n), np.zeros(n), np.ones(n), np.zeros(n), np.full(n, 30.0)]
+        args = (1.2, 1.0, 3e-4, 0.5, G, self.DS, self.FLOOR, self.ROUNDS)
+        assert _kernel._sane_road(*road, *args)
+        for at, bad in ((0, np.inf), (1, np.nan), (5, -1.0), (2, 1e16)):
+            spoilt = [a.copy() for a in road]
+            spoilt[at][2] = bad
+            assert not _kernel._sane_road(*spoilt, *args)
+        for at, bad in ((0, np.inf), (1, -0.1), (2, np.nan), (3, 1.5), (5, 0.0), (7, 0)):
+            assert not _kernel._sane_road(*road, *args[:at], bad, *args[at + 1 :])
+        grd, kv, cos, lim = np.zeros(2), np.zeros(2), np.ones(2), np.full(2, 30.0)
+        for v_j in (np.inf, np.nan, -1.0):
+            assert not _kernel._cannot_lower(v_j, 0.0, 0, 1, kv, cos, grd, lim, G, 2.0, 1.0)
+        # a crest that lifts the tyres off the road at j, or at i at its limit
+        lifted = np.array([0.0, -0.02])
+        assert not _kernel._cannot_lower(30.0, 0.0, 0, 1, lifted, cos, grd, lim, G, 2.0, 1.0)
+        assert not _kernel._cannot_lower(1.0, 0.0, 1, 0, lifted, cos, grd, lim, G, 2.0, 1.0)
+
+    def test_the_passes_take_the_shortcuts_and_come_out_the_same(self, monkeypatch):
+        prof = _banked(_rough(_short()), 0.09, -0.03)
+        compiled = _kernel.passes
+        count = {"steps": 0, "skipped": 0}
+        step_back, cannot_lower = _kernel._step_back, _kernel._cannot_lower
+
+        def counted_step(*args):
+            count["steps"] += 1
+            return step_back(*args)
+
+        def counted_skip(*args):
+            said = cannot_lower(*args)
+            count["skipped"] += bool(said)
+            return said
+
+        for car in (CAR, SHIFTING, replace(CAR, mu_b=0.6, brake_ellipse=1.0)):
+            for u in (0.8, 1.0, 1.2):
+                fast = sv._passes(prof, car, u, False, None, None)
+                with monkeypatch.context() as m:
+                    m.setattr(_kernel, "_step_back", counted_step)
+                    m.setattr(_kernel, "_cannot_lower", counted_skip)
+                    m.setattr(_kernel, "passes", compiled.py_func)
+                    slow = sv._passes(prof, car, u, False, None, None)
+                with monkeypatch.context() as m:  # the batch in numpy, which takes no shortcut
+                    m.setattr(sv, "USE_COMPILED", False)
+                    plain = sv._passes(prof, car, u, False, None, None)
+                assert np.array_equal(fast, slow) and np.array_equal(fast, plain)
+        # nine laps, each two passes back over every node: far fewer steps taken
+        assert count["skipped"] > 0
+        assert count["steps"] + count["skipped"] < 9 * 2 * prof.n
+
+    def test_lanes_share_a_bracket_only_bit_for_bit(self):
+        prof = _short()
+        # one car three times; another number of the car; zero guessed either sign
+        cars = [CAR, CAR, CAR, replace(CAR, c_drag=2.0 * CAR.c_drag), CAR, CAR]
+        guess = np.array([1.0, 1.0, 1.0, 1.0, 0.0, -0.0])
+        lanes = sv._lanes(prof, cars, False)
+        group, first = sv._bracket_groups(guess, lanes)
+        assert group[0] == group[1] == group[2] and len(set(group[2:])) == 4
+        cars[3] = GEARED  # the same numbers on another engine
+        lanes = sv._lanes(prof, cars, False)
+        assert len(set(sv._bracket_groups(guess, lanes)[0][2:])) == 4
+        assert np.array_equal(group[first], np.arange(len(first)))
+
+    @pytest.mark.parametrize("least", [0, 10**12], ids=["spread", "in turn"])
+    def test_shared_brackets_and_laps_left_undriven_change_nothing(self, least, monkeypatch):
+        monkeypatch.setattr(sv, "PARALLEL_MIN_NODES", least)
+        prof = _banked(_rough(_short()), 0.09, -0.03)
+        cars, us = _mixed(6)
+        times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
+        # every car three times over: twice at one guess, once at another
+        cars, times = cars * 3, times * 3
+        guess = [0.97] * 12 + [1.05] * 5 + [float("nan")]
+        got = sv.solve_laps(prof, cars, times, guess=guess)
+        bare = sv.solve_laps(prof, cars, times, guess=guess, nodes=False)
+        for k in (0, 6, 12, 17):
+            u, status = sv.solve_u_near(prof, cars[k], times[k], guess[k])
+            assert got.u[k] == u and got.status[k] == status
+            alone = sv.simulate_lap(prof, cars[k], u).v_node_ms
+            assert np.array_equal(got.v_node_ms[k], alone)
+        assert np.array_equal(got.u, bare.u) and np.array_equal(got.ok, bare.ok)
+        assert np.array_equal(got.lap_time_s, bare.lap_time_s, equal_nan=True)
+        assert bare.v_node_ms.shape == (0, prof.n)
+        monkeypatch.setattr(sv, "USE_COMPILED", False)
+        numpy = sv.solve_laps(prof, cars, times, guess=guess, nodes=False)
+        assert np.array_equal(numpy.u, bare.u) and numpy.v_node_ms.shape == (0, prof.n)
+
+
 def _banked(prof, into=0.06, across=0.02):
     """``prof`` on a road that leans into its corners by ``into`` (rad) at
     full curvature and has a cross-slope of ``across`` on its straights."""
