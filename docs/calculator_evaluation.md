@@ -92,10 +92,75 @@ How to read it:
   every arm were fitted on logged heat. A difference of about 1 mbar
   between two heat sources is not by itself evidence for either.
 
+## The noise floor: many draws of the folds
+
+`just tire-lapsim check-pressure-holdout --draws 16 6:3` →
+`FH_draws_pressure_holdout_draws__draws__<hash>.md`
+
+The standing folds are one draw: each bucket's sessions sorted by time
+and sliced in order. `--draws COUNT[:PER_BUCKET] ...` scores the holdout
+on several draws in one run: seeds 0 to COUNT−1 at `--n-per-bucket`
+sessions per bucket (or at PER_BUCKET), seed 0 being the standing order
+and every other seed shuffling each bucket before it is sliced, so the
+draws of one scheme hold out the same sessions in other company. A fold
+that several draws hold out is fitted once. The rows carry `draw`,
+`seed` and `n_per_bucket` beside `fold`.
+
+Every run but the plain standing one saves its rows and its report under
+a tag of its options (`holdout_rows<tag>.parquet`, the report's file name
+ends in it): the cars of `--split`, `--fastest`, the sensor's frame and
+the served rules readably, and where the folds, the sessions per bucket,
+the least bucket, the draws, the arms or the served steps differ from the
+plain run's, the first eight hex digits of a hash of them. Two runs that
+differ in any option do not write over each other. The options are in
+the files' metadata (`holdout.options`) and in the report, which names
+its files.
+
+The report's noise floor is per arm and scheme, on the sessions the arm
+scores in every draw of the scheme (a session scored in some draws only
+is left out and counted):
+- the MAE of each draw, over every row and over the dry and the wet
+  sessions' rows, and their mean, standard deviation, minimum and maximum
+  over the draws;
+- each simulated arm's MAE less the calculator's on the same rows, draw
+  by draw, on the sessions both score in every draw;
+- the same difference by session, each session's averaged over the draws
+  first, with its standard error by session and by date (the sessions of
+  one day taken together);
+- the difference between two draws' session-weighted MAE (a session's
+  MAE averaged over the sessions; the floors weigh every row alike),
+  every pair of draws of a scheme, and its standard deviation. The pairs
+  share their draws (16 draws make 120 pairs), so they are not
+  independent: this is the floor seen another way, not a second check.
+
+How to read a difference against it:
+
+- Two configurations are compared on the same draws, scheme by scheme.
+  Set one draw of a configuration against one draw of another, and a
+  difference smaller than the standard deviation over the draws is what
+  the choice of folds alone does, and is not a result.
+- On the same n draws, take the difference draw by draw: its mean, with
+  sd / √n of those differences for the choice of folds. An arm against
+  the calculator is read this way (the paired rows, per draw): the
+  per-draw difference has a much smaller spread than either MAE, so a
+  steady difference of a fraction of a mbar can be told from the folds
+  where the MAEs' own spread is larger.
+- That covers the folds only. Every draw scores the same sessions, so
+  how a difference varies from session to session and from day to day is
+  not in it: that is a separate uncertainty, and usually the larger. Give
+  the standard error by session and by date (the report's paired table
+  by session) beside the draws' figure, and call a difference real only
+  against both.
+- The wet sessions are few: their floor is several times the dry one,
+  and at three sessions per bucket it is larger still. A wet figure is
+  read against the wet floor, never the pooled one.
+- The other sections of a run with draws pool the draws: a session is in
+  them once per draw.
+
 ## A lap time under anything trained on
 
 `just tire-lapsim pressure-pace-margins` → `FHM_pressure_pace_margins.md`
-`just tire-lapsim check-pressure-holdout --fastest 0.8` → `FHP_pressure_holdout_pace.md`
+`just tire-lapsim check-pressure-holdout --fastest 0.8` → `FHP_pressure_holdout_pace__fast80.md`
 
 The same evaluation with the folds replaced by a holdout by pace: per raw
 car and track with ten dry sessions, the fastest fraction of them (by
@@ -113,8 +178,8 @@ is a handful of its slowest dry sessions.
 
 ## A change to the pooling of the cars
 
-`just tire-lapsim check-pressure-holdout --split KK-F KK-F-V2` → `FHS_pressure_holdout_split.md`
-`just tire-lapsim compare-pressure-holdouts --a "" --b __split` → `FHC_pressure_holdout_compare.md`
+`just tire-lapsim check-pressure-holdout --split KK-F KK-F-V2` → `FHS_pressure_holdout_split__split-KK-F+KK-F-V2.md`
+`just tire-lapsim compare-pressure-holdouts --a "" --b __split-KK-F+KK-F-V2` → `FHC_pressure_holdout_compare.md`
 
 `--split` fits the raw cars named as a pooled car of their own (named
 after the first) on the same folds; it changes the pooling for that
@@ -123,7 +188,9 @@ two saved runs against each other row for row: each arm's MAE and bias in
 both, per raw car, per raw car and condition, and the change session by
 session. The saved rows are
 `workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet` (tags:
-none, `__split`, `__fast<percent>`); any two can be compared.
+none for the plain run, `__split-<cars>`, `__fast<percent>`, and the
+others above); any two of the same kind can be compared, a run of
+several draws only with another run of draws.
 
 ## A track the car has not run: gate F
 
@@ -162,6 +229,7 @@ Two arms are always compared on the stints both have.
 |---|---|---|
 | Is a calculator more accurate in everyday use? | hot-pressure MAE over held-out folds | `check-pressure-holdout` |
 | Does it hold up on the fastest laps? | the same at P75, P90, P95 | in the same report |
+| Is a difference between two runs more than the choice of folds? | the spread of the MAE over draws of the folds | `check-pressure-holdout --draws 16 6:3` |
 | Does it hold up at a pace it was not trained on? | the same, fastest sessions held out | `check-pressure-holdout --fastest F` |
 | Would fitting a car apart help? | the same folds refitted, row for row | `--split`, then `compare-pressure-holdouts` |
 | Pace table or direct simulation? | the two side by side on the same rows | in every holdout report |
@@ -182,6 +250,10 @@ Two arms are always compared on the stints both have.
 - Compare like with like: the same folds, the same rows (every table
   here is on the rows all its arms have), and the per-session difference
   with its standard error before calling a gap real.
+- Before calling a change in the MAE real, set it beside the noise floor
+  of the same scheme (`--draws`): a change inside the spread over the
+  draws is the folds, not the change; and give the standard error by
+  session and by date beside it, which the draws do not hold.
 
 ## Where the code is
 

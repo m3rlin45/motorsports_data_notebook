@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -261,6 +262,7 @@ def _pick_holdout_sessions(
     *,
     session_condition: dict[str, str] | None = None,
     rain_min_bucket_size: int = 3,
+    seed: int | None = None,
 ) -> list[str]:
     """Pick deterministic held-out session_ids, stratified by condition.
 
@@ -278,6 +280,13 @@ def _pick_holdout_sessions(
     every session through the held-out set exactly once (until the bucket
     runs out, at which point that bucket is silently skipped for later
     folds).
+
+    ``seed`` draws the folds another way: None or 0 is the order above;
+    any other seed shuffles each bucket's sorted sessions with
+    ``random.Random(f"{seed}|{key}")`` (``key`` the bucket's groupby key)
+    before the slices are taken, so that the folds of one seed are still
+    disjoint and cover the same sessions, and each seed is its own fixed
+    draw (``check-pressure-holdout --draws``).
     """
     ok = sessions[(sessions["status"] == "ok") & sessions["has_tpms"]]
     ok = ok[ok["track_canonical"].notna() & ok["car"].notna()]
@@ -305,6 +314,8 @@ def _pick_holdout_sessions(
         if len(grp) < needed:
             continue
         ordered = sorted(grp["session_id"].tolist())
+        if seed:
+            random.Random(f"{seed}|{key}").shuffle(ordered)
         if start >= len(ordered):
             continue  # this bucket has been exhausted by earlier folds
         held_out.extend(ordered[start:stop])

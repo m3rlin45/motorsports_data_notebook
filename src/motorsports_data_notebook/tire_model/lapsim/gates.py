@@ -66,6 +66,9 @@ class GateReport:
     #: A gate that is a score to be raised and not a pass or a fail says
     #: here what it reached ("41 of 96"); it then heads the report.
     score: str = ""
+    #: Appended to the report's file name: what tells a run apart from
+    #: another of the same gate (``pressure_gate.holdout_options``).
+    tag: str = ""
 
     @property
     def passed(self) -> bool:
@@ -496,7 +499,7 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
 
 
 def write_report(report: GateReport, out_dir: Path) -> Path:
-    """Write the report as ``<out_dir>/<gate>_<slug>.md``; returns the path."""
+    """Write the report as ``<out_dir>/<gate>_<slug><tag>.md``; returns the path."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = {
@@ -514,6 +517,7 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
         "FH": "pressure_holdout",
         "FHS": "pressure_holdout_split",
         "FHP": "pressure_holdout_pace",
+        "FH_draws": "pressure_holdout_draws",
         "FHM": "pressure_pace_margins",
         "FHC": "pressure_holdout_compare",
         "EX": "export_entries",
@@ -524,7 +528,7 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
         "SMO": "survey_map_okayama",
         "SM3O": "survey_map_3d_okayama",
     }.get(report.gate, "report")
-    path = out_dir / f"{report.gate}_{slug}.md"
+    path = out_dir / f"{report.gate}_{slug}{report.tag}.md"
     path.write_text(report.to_markdown())
     return path
 

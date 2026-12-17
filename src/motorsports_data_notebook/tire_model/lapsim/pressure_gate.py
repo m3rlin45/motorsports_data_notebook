@@ -47,7 +47,7 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -3149,9 +3149,16 @@ def holdout_rows(
     return pd.concat(parts, ignore_index=True), pd.DataFrame(notes)
 
 
+def _row_keys(rows: pd.DataFrame) -> list[str]:
+    """What tells two rows of one arm apart: the lap × tyre of a fold, and
+    of a draw where the rows are of several (``check_pressure_holdout``'s
+    ``draws``)."""
+    return ["session_id", "lap_num", "corner", "fold"] + (["draw"] if "draw" in rows else [])
+
+
 def _common(rows: pd.DataFrame, arms: tuple[str, ...]) -> pd.DataFrame:
     """The rows of ``arms`` on the lap × tyre keys every one of them has."""
-    keys = ["session_id", "lap_num", "corner", "fold"]
+    keys = _row_keys(rows)
     ok = rows[rows["resid_bar"].notna() & rows["arm"].isin(arms)]
     have = None
     for arm in arms:
@@ -3182,6 +3189,313 @@ def mae_table(
             row.update({f"{arm}_bias": float(stat.loc[arm, "bias"]) for arm in arms})
             out.append(row)
     return pd.DataFrame(out)
+
+
+#: The conditions the noise floor is read apart in, beside every session.
+NOISE_CONDITIONS = ("dry", "wet")
+
+
+def _stats(x: pd.Series) -> dict[str, Any]:
+    return {
+        "draws": int(len(x)),
+        "mean": float(x.mean()),
+        "sd": float(x.std(ddof=1)) if len(x) > 1 else float("nan"),
+        "min": float(x.min()),
+        "max": float(x.max()),
+    }
+
+
+def _by_draw(grp: pd.DataFrame) -> dict[str, Any]:
+    """One draw's MAE (mbar) over every row and over the dry and the wet
+    sessions' rows, with the bias, of rows carrying ``ae``."""
+    out: dict[str, Any] = {"folds": int(grp["fold"].nunique())}
+    out.update(sessions=int(grp["session_id"].nunique()), rows=int(len(grp)))
+    out["total"] = float(grp["ae"].mean())
+    for name in NOISE_CONDITIONS:
+        out[name] = float(grp.loc[grp["condition"] == name, "ae"].mean())
+    out["bias"] = float(1000.0 * grp["resid_bar"].mean())
+    return out
+
+
+def noise_floor(
+    rows: pd.DataFrame,
+    arms: tuple[str, ...] = ("calculator",),
+    dates: Mapping[str, str] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """The noise floor of the holdout from several draws of its folds
+    (``check_pressure_holdout``'s ``draws``: rows with ``draw``, ``seed``
+    and ``n_per_bucket``), per arm of ``arms``. The draws of a scheme (one
+    ``n_per_bucket``) are meant to hold out the same sessions in other
+    company, so that what moves between two draws is only the company:
+    this is checked, and an arm's floor is on its own rows of the sessions
+    it scores in every draw of the scheme (``coverage`` says how many it
+    scores in some draw only, which are left out). All in mbar, the
+    absolute residual of a lap × tyre row (``1000 · |resid_bar|``)
+    averaged.
+
+    ``draws``: per arm and draw its folds, sessions, rows and the MAE over
+    every row (``total``) and over the dry and the wet sessions' rows, with
+    the bias. ``schemes``: per arm, scheme and measure the mean, the
+    standard deviation (ddof 1), the minimum and the maximum over its
+    draws. ``null``: every pair of draws of a scheme, a configuration set
+    against itself on another draw: per pair the difference between the
+    two draws' session-weighted MAE (the mean over the sessions of a
+    session's MAE, where the floors above weigh every row alike), and its
+    standard deviation over the pairs, over every session and over the dry
+    and the wet ones. The pairs share their draws (16 draws make 120 pairs
+    of 16 draws), so they are not independent: this is the floors' spread
+    seen another way, not a second check. ``sessions``: per scheme the
+    standard deviation over the draws of one session's MAE, its median,
+    90th percentile and maximum over the sessions of each condition.
+    ``paired``: with ``calculator`` among ``arms``, per other arm and draw
+    the difference of its MAE from the calculator's on the rows both have
+    of the sessions both score in every draw of the scheme, as the floors
+    (``<arm> - calculator``: total, dry, wet); its mean, sd, minimum and
+    maximum over a scheme's draws are in ``schemes`` under that name.
+    ``paired_sessions``: per other arm and scheme the same difference per
+    session, each session's averaged over the draws first
+    (:func:`paired_by_session`): its mean over the sessions with the
+    standard error by session and by date (``dates``, session -> date;
+    None: the date a session id starts with). The sd over the draws is
+    what the choice of folds does to a difference; these are what the
+    sessions and the days do, a separate and usually larger uncertainty.
+    ``coverage``: per arm and scheme the sessions scored in some draw, in
+    every draw, and those left out of the floor."""
+    from itertools import combinations
+
+    ok = rows[rows["resid_bar"].notna() & rows["arm"].isin(arms)]
+    ok = ok.assign(ae=1000.0 * ok["resid_bar"].abs())
+    draws, schemes, null, sessions, coverage = [], [], [], [], []
+    every_of: dict[tuple[str, int], set[str]] = {}
+    key: Any
+    size: Any
+    for arm in arms:
+        mine = ok[ok["arm"] == arm]
+        for size, scheme in mine.groupby("n_per_bucket", sort=True):
+            per = [set(g["session_id"]) for _, g in scheme.groupby("draw", sort=True)]
+            every = set.intersection(*per) if per else set()
+            some = set.union(*per) if per else set()
+            every_of[(arm, int(size))] = every
+            coverage.append(
+                {
+                    "arm": arm,
+                    "n_per_bucket": int(size),
+                    "draws": len(per),
+                    "sessions_some_draw": len(some),
+                    "sessions_every_draw": len(every),
+                    "left_out": len(some - every),
+                }
+            )
+            own = scheme[scheme["session_id"].isin(every)]
+            table = []
+            for key, grp in own.groupby(["draw", "seed"], sort=True):
+                row: dict[str, Any] = {"arm": arm, "draw": int(key[0]), "seed": int(key[1])}
+                row["n_per_bucket"] = int(size)
+                row.update(_by_draw(grp))
+                table.append(row)
+            per_draw = pd.DataFrame(table)
+            draws.append(per_draw)
+            for what in ("total", *NOISE_CONDITIONS):
+                stat = _stats(per_draw[what]) if len(per_draw) else _stats(pd.Series(dtype=float))
+                schemes.append({"arm": arm, "n_per_bucket": int(size), "measure": what, **stat})
+            by_session = own.groupby(["session_id", "draw"])["ae"].mean().unstack()
+            of_session = own.groupby("session_id")["condition"].first()
+            spread = by_session.std(axis=1, ddof=1)
+            for what in ("every session", *NOISE_CONDITIONS):
+                keep: Any = (
+                    of_session.index
+                    if what == "every session"
+                    else of_session.index[of_session == what]
+                )
+                diffs = [
+                    float((by_session[j] - by_session[i]).loc[keep].dropna().mean())
+                    for i, j in combinations(sorted(by_session.columns), 2)
+                ]
+                d = pd.Series(diffs, dtype=float)
+                null.append(
+                    {
+                        "arm": arm,
+                        "n_per_bucket": int(size),
+                        "sessions_of": what,
+                        "sessions": int(len(keep)),
+                        "pairs": int(len(d)),
+                        "sd": float(d.std(ddof=1)) if len(d) > 1 else float("nan"),
+                    }
+                )
+                if what == "every session":
+                    continue
+                sd = spread.loc[keep]
+                sessions.append(
+                    {
+                        "arm": arm,
+                        "n_per_bucket": int(size),
+                        "condition": what,
+                        "sessions": int(len(sd)),
+                        "draws": int(by_session.shape[1]),
+                        "sd_median": float(sd.median()),
+                        "sd_p90": float(sd.quantile(0.9)),
+                        "sd_max": float(sd.max()),
+                        "mae_median": float(by_session.loc[keep].mean(axis=1).median()),
+                    }
+                )
+    paired, paired_sessions = [], []
+    if "calculator" in arms:
+        for arm in arms:
+            if arm == "calculator":
+                continue
+            for size, scheme in ok.groupby("n_per_bucket", sort=True):
+                # the sessions both arms score in every draw of the scheme, as the floors
+                kept = every_of.get(("calculator", int(size)), set()) & every_of.get(
+                    (arm, int(size)), set()
+                )
+                both = _common(scheme[scheme["session_id"].isin(kept)], ("calculator", arm))
+                for key, grp in both.groupby(["draw", "seed"], sort=True):
+                    row = {"arm": f"{arm} - calculator", "draw": int(key[0]), "seed": int(key[1])}
+                    row.update(n_per_bucket=int(size), rows=int((grp["arm"] == arm).sum()))
+                    mine_d = _by_draw(grp[grp["arm"] == arm])
+                    base_d = _by_draw(grp[grp["arm"] == "calculator"])
+                    for what in ("total", *NOISE_CONDITIONS):
+                        row[what] = float(mine_d[what] - base_d[what])
+                    paired.append(row)
+                if len(both):
+                    got = paired_by_session(both, arm, dates=dates)
+                    paired_sessions.append(
+                        {
+                            "arm": f"{arm} - calculator",
+                            "n_per_bucket": int(size),
+                            "sessions": got["sessions"],
+                            "dates": got["dates"],
+                            "mean": 1000.0 * got["mean"],
+                            "se_session": 1000.0 * got["se"],
+                            "se_date": 1000.0 * got["se_date"],
+                            "nearer": got["nearer"],
+                        }
+                    )
+    pairs = pd.DataFrame(paired)
+    which: Any
+    for which, grp in pairs.groupby(["arm", "n_per_bucket"], sort=True) if paired else []:
+        for what in ("total", *NOISE_CONDITIONS):
+            schemes.append(
+                {
+                    "arm": str(which[0]),
+                    "n_per_bucket": int(which[1]),
+                    "measure": what,
+                    **_stats(grp[what]),
+                }
+            )
+    return {
+        "draws": pd.concat(draws, ignore_index=True) if draws else pd.DataFrame(),
+        "paired": pairs,
+        "paired_sessions": pd.DataFrame(paired_sessions),
+        "schemes": pd.DataFrame(schemes),
+        "null": pd.DataFrame(null),
+        "sessions": pd.DataFrame(sessions),
+        "coverage": pd.DataFrame(coverage),
+    }
+
+
+def report_noise_floor(
+    rep: GateReport,
+    rows: pd.DataFrame,
+    arms: tuple[str, ...],
+    dates: Mapping[str, str] | None = None,
+) -> None:
+    """The noise floor of a run on several draws of the folds
+    (:func:`noise_floor`) as an item of ``rep``."""
+    floor = noise_floor(rows, arms, dates)
+    schemes, null, sessions = floor["schemes"], floor["null"], floor["sessions"]
+    by_session = floor["paired_sessions"]
+    if schemes.empty:
+        return
+    said = []
+    named = list(arms) + [a for a in schemes["arm"].unique() if a not in arms]
+    for arm in named:
+        for size in sorted(schemes.loc[schemes["arm"] == arm, "n_per_bucket"].unique()):
+            mine = schemes[(schemes["arm"] == arm) & (schemes["n_per_bucket"] == size)]
+            mine = mine.set_index("measure")
+            what = "MAE less the calculator's" if arm.endswith(" - calculator") else "MAE"
+            line = (
+                f"{arm}, {size} per bucket, {int(mine.loc['total', 'draws'])} draws: {what} "
+                f"{mine.loc['total', 'mean']:.2f} ± {mine.loc['total', 'sd']:.2f} mbar (sd over "
+                f"the draws; {mine.loc['total', 'min']:.2f} to {mine.loc['total', 'max']:.2f}), "
+                f"dry {mine.loc['dry', 'mean']:.2f} ± {mine.loc['dry', 'sd']:.2f}, wet "
+                f"{mine.loc['wet', 'mean']:.2f} ± {mine.loc['wet', 'sd']:.2f}"
+            )
+            per = (
+                by_session[(by_session["arm"] == arm) & (by_session["n_per_bucket"] == size)]
+                if len(by_session)
+                else by_session
+            )
+            if len(per):
+                p = per.iloc[0]
+                line += (
+                    f"; by session, averaged over the draws, {p['mean']:+.2f} mbar, standard "
+                    f"error {p['se_session']:.2f} by session and {p['se_date']:.2f} by date "
+                    f"({int(p['sessions'])} sessions, {int(p['dates'])} dates)"
+                )
+            said.append(line)
+    coverage = floor["coverage"]
+    left = coverage[coverage["left_out"] > 0]
+    if len(left):
+        said.insert(
+            0,
+            "**the draws of a scheme do not all score the same sessions**: "
+            + ", ".join(
+                f"{r.arm} at {r.n_per_bucket} per bucket leaves out {r.left_out} of "
+                f"{r.sessions_some_draw}"
+                for r in left.itertuples()
+            )
+            + " (each floor is on the sessions scored in every draw of its scheme)",
+        )
+    rep.items.append(
+        GateItem(
+            "The noise floor: the same holdout on other draws of the folds",
+            None,
+            "; ".join(said),
+            "reported: a difference between two configurations means something only beside it",
+            "Each draw of a scheme holds out the sessions of the others in other company "
+            "(seed 0: the folds sliced from each bucket in time order; another seed: each "
+            "bucket shuffled first), so the spread over the draws is what the choice of folds "
+            "alone does to the figure. That is checked: an arm's floor is on its own rows of "
+            "the sessions it scores in every draw of the scheme, and a session scored in some "
+            "draws only is left out of it and counted here. mbar, the mean of 1000 · "
+            "|resid_bar| over a set's lap × tyre rows.\n\n**Sessions per scheme** (scored in "
+            "some draw, in every draw, left out).\n\n"
+            + md_table(coverage)
+            + "\n\n**Per draw** (`total`, `dry`, `wet`: the MAE over every row and over "
+            "the dry and the wet sessions' rows).\n\n"
+            + md_table(floor["draws"], floats="{:.2f}")
+            + (
+                "\n\n**Paired, per draw**: an arm's MAE less the calculator's on the rows "
+                "both have in the draw, of the sessions both score in every draw of the "
+                "scheme.\n\n"
+                + md_table(floor["paired"], floats="{:.2f}")
+                + "\n\n**Paired, by session**: the same difference per session, averaged "
+                "over the draws first; its mean over the sessions and its standard error by "
+                "session and by date (sessions of one day clustered). The sd over the draws "
+                "(per scheme, below) is the folds' share of the uncertainty of a difference; "
+                "these are the sessions' and the days', a separate one and usually the "
+                "larger: give them beside it.\n\n" + md_table(by_session, floats="{:.2f}")
+                if len(floor["paired"])
+                else ""
+            )
+            + "\n\n**Per scheme** (draws of one number of sessions per bucket): the mean, "
+            "standard deviation, minimum and maximum over its draws.\n\n"
+            + md_table(schemes, floats="{:.2f}")
+            + "\n\n**Two draws of the same scheme.** Per pair of draws the difference between "
+            "their session-weighted MAE (the mean over the sessions of a session's MAE; the "
+            "floors above weigh every row alike), a configuration set against itself on "
+            "another draw, and its standard deviation over the pairs; over every session and "
+            "over the dry and the wet ones. The pairs share their draws and are not "
+            "independent: this is the spread over the draws seen another way, not a second "
+            "check.\n\n"
+            + md_table(null, floats="{:.2f}")
+            + "\n\n**One session across the draws**: the standard deviation over the draws of "
+            "a session's MAE, its median, 90th percentile and maximum over the sessions "
+            "(`mae_median`: the median over them of a session's MAE averaged over the "
+            "draws).\n\n" + md_table(sessions, floats="{:.2f}"),
+        )
+    )
 
 
 def mae_by_pace(
@@ -3327,8 +3641,15 @@ def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -
     raw car, per raw car and condition and over every car, each arm's MAE
     and bias in the two runs on the rows both have, and per raw car the
     change session by session."""
+    if ("draw" in a.columns) != ("draw" in b.columns):
+        drawn = names[0] if "draw" in a.columns else names[1]
+        raise ValueError(
+            f"{drawn} is of several draws of the folds (--draws) and the other is of one: "
+            "their rows do not pair. Compare two runs of the same draws, or a standing run "
+            "with another standing run."
+        )
     rep = GateReport("FHC", f"two holdouts on the same rows: {names[0]} against {names[1]}")
-    keys = ["session_id", "lap_num", "corner", "fold", "arm"]
+    keys = _row_keys(a) + ["arm"]
     extra = [c for c in ("raw_car", "condition") if c in a.columns]
     both = a[keys + extra + ["resid_bar"]].merge(
         b[keys + ["resid_bar"]], on=keys, suffixes=("_a", "_b")
@@ -3395,23 +3716,55 @@ def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -
     return rep
 
 
-def paired_by_session(rows: pd.DataFrame, arm: str, base: str = "calculator") -> dict:
+def paired_by_session(
+    rows: pd.DataFrame,
+    arm: str,
+    base: str = "calculator",
+    dates: Mapping[str, str] | None = None,
+) -> dict:
     """``arm``'s mean absolute residual less ``base``'s, per held-out
-    session on the rows both have: its mean over sessions, the standard
-    error of that mean and the sessions on which ``arm`` is nearer the
-    TPMS (bar)."""
-    keys = ["session_id", "lap_num", "corner", "fold"]
+    session on the rows both have (over the draws, where the rows are of
+    several: a session's rows of every draw averaged): its mean over
+    sessions, the standard error of that mean by session (``se``) and by
+    date (``se_date``: the sessions of one date clustered; ``dates``,
+    session -> date, None: the date a session id starts with), and the
+    sessions on which ``arm`` is nearer the TPMS (bar)."""
+    keys = _row_keys(rows)
     ok = _common(rows, (arm, base)).assign(size=lambda d: d["resid_bar"].abs())
     wide = ok.pivot_table(index=keys, columns="arm", values="size", aggfunc="first").dropna()
     if wide.empty or not {arm, base} <= set(wide.columns):
-        return {"sessions": 0, "mean": float("nan"), "se": float("nan"), "nearer": 0}
+        return {
+            "sessions": 0,
+            "dates": 0,
+            "mean": float("nan"),
+            "se": float("nan"),
+            "se_date": float("nan"),
+            "nearer": 0,
+        }
     per = (wide[arm] - wide[base]).groupby(level="session_id").mean()
+    day = pd.Series(
+        [str((dates or {}).get(sid, str(sid)[:10])) for sid in per.index], index=per.index
+    )
     return {
         "sessions": int(len(per)),
+        "dates": int(day.nunique()),
         "mean": float(per.mean()),
         "se": float(per.std(ddof=1) / np.sqrt(len(per))) if len(per) > 1 else float("nan"),
+        "se_date": _clustered_se(per, day),
         "nearer": int((per < 0).sum()),
     }
+
+
+def _clustered_se(values: pd.Series, clusters: pd.Series) -> float:
+    """The standard error of the mean of ``values`` with the values of a
+    cluster taken together (the sandwich estimator with the small-sample
+    factor G / (G − 1)); one value a cluster gives sd / sqrt(n). NaN with
+    fewer than two clusters."""
+    n, groups = len(values), clusters.nunique()
+    if groups < 2:
+        return float("nan")
+    sums = (values - values.mean()).groupby(clusters).sum()
+    return float(np.sqrt(groups / (groups - 1) * float((sums**2).sum())) / n)
 
 
 def fastest_sessions(
@@ -3638,6 +3991,117 @@ def _fold_job(job: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame]:
     return fold, rows, notes
 
 
+def holdout_options(
+    *,
+    n_folds: int = 20,
+    n_per_bucket: int = 2,
+    min_bucket_size: int = 10,
+    split: tuple[str, ...] = (),
+    fastest: float = 0.0,
+    heat_frame: str | None = None,
+    served_rules: str = SERVED_RULES_DEFAULT,
+    served_steps: tuple[str, ...] = (),
+    arms: tuple[str, ...] = HOLDOUT_ARMS,
+    draws: tuple[tuple[int, int], ...] = (),
+) -> tuple[dict[str, Any], str]:
+    """The options a run of :func:`check_pressure_holdout` was made with,
+    and the tag its rows and report are saved under: ``(options, tag)``.
+
+    The tag is empty for the plain standing run (every option at its
+    default), so that its files keep their names; otherwise it carries
+    readably the cars fitted apart (``__split-<car>+<car>``), the holdout
+    by pace (``__fast<percent>``), the sensor's frame (``__sensor``), the
+    served rules (``__served_<rules>``) and several draws (``__draws``),
+    and then, where any other option differs from the plain run's (the
+    number of folds, the sessions per bucket, the least bucket, the draws
+    themselves, the arms, the served steps), ``__`` and the first eight
+    hex digits of the SHA-256 of those options: two runs that differ in
+    any of them do not write over each other. The options go whole into
+    the rows' file metadata and into the report."""
+    draws = tuple(draws) or ((0, n_per_bucket),)
+    options: dict[str, Any] = {
+        "n_folds": int(n_folds),
+        "n_per_bucket": int(n_per_bucket),
+        "min_bucket_size": int(min_bucket_size),
+        "split": list(split),
+        "fastest": float(fastest),
+        "heat_frame": heat_frame,
+        "served_rules": served_rules,
+        "served_steps": list(served_steps),
+        "arms": list(arms),
+        "draws": [[int(seed), int(size)] for seed, size in draws],
+    }
+    tag = (
+        ("__split-" + "+".join(split) if split else "")
+        + (f"__fast{round(100 * fastest)}" if fastest else "")
+        + ("__sensor" if heat_frame == "sensor" else "")
+        + ("" if served_rules == SERVED_RULES_DEFAULT else f"__served_{served_rules}")
+        + ("" if is_standing(draws, n_per_bucket) else "__draws")
+    )
+    rest = {
+        "n_folds": options["n_folds"],
+        "n_per_bucket": options["n_per_bucket"],
+        "min_bucket_size": options["min_bucket_size"],
+        "arms": sorted(options["arms"]),
+        "served_steps": options["served_steps"],
+        "draws": options["draws"],
+    }
+    plain = {
+        "n_folds": 20,
+        "n_per_bucket": 2,
+        "min_bucket_size": 10,
+        "arms": sorted(HOLDOUT_ARMS),
+        "served_steps": [],
+        "draws": [[0, 2]],
+    }
+    if rest != plain:
+        tag += "__" + hashlib.sha256(json.dumps(rest, sort_keys=True).encode()).hexdigest()[:8]
+    return options, tag
+
+
+def holdout_draws(specs: list[str] | tuple[str, ...], n_per_bucket: int) -> list[tuple[int, int]]:
+    """The draws of the folds ``check-pressure-holdout --draws`` asks for, in
+    order, as ``(seed, n_per_bucket)``: an item ``COUNT`` is the seeds 0 to
+    COUNT − 1 at the run's ``n_per_bucket``, ``COUNT:PER_BUCKET`` the same
+    at PER_BUCKET sessions a bucket. Seed 0 is the standing, time-sorted
+    order (``validate._pick_holdout_sessions``). No item: the standing draw
+    alone. A draw asked for twice is an error."""
+    out: list[tuple[int, int]] = []
+    for spec in specs:
+        count, _, per = str(spec).partition(":")
+        try:
+            n, size = int(count), int(per) if per else int(n_per_bucket)
+        except ValueError:
+            raise ValueError(f"a draw is COUNT or COUNT:PER_BUCKET; got {spec!r}") from None
+        if n < 1 or size < 1:
+            raise ValueError(f"a draw needs COUNT and PER_BUCKET of 1 or more; got {spec!r}")
+        for seed in range(n):
+            if (seed, size) in out:
+                raise ValueError(
+                    f"the draw of seed {seed} at {size} per bucket is asked for twice ({spec!r})"
+                )
+            out.append((seed, size))
+    return out or [(0, int(n_per_bucket))]
+
+
+def is_standing(draws: tuple[tuple[int, int], ...], n_per_bucket: int) -> bool:
+    """Whether ``draws`` are the standing holdout: one draw, seed 0 (the
+    time-sorted order), at the run's own ``n_per_bucket``. Any other run's
+    rows carry their draw and bucket size and go to the draws' files."""
+    return tuple(draws) == ((0, int(n_per_bucket)),)
+
+
+def _save_with_options(frame: pd.DataFrame, path: Path, options: dict[str, Any]) -> None:
+    """``frame`` as parquet at ``path`` with the run's options in its schema
+    metadata (``holdout.options``, JSON)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    table = pa.Table.from_pandas(frame)
+    meta = {**(table.schema.metadata or {}), b"holdout.options": json.dumps(options).encode()}
+    pq.write_table(table.replace_schema_metadata(meta), path)
+
+
 def check_pressure_holdout(
     root: Path,
     *,
@@ -3654,6 +4118,7 @@ def check_pressure_holdout(
     served_rules: str = SERVED_RULES_DEFAULT,
     served_steps: tuple[str, ...] = (),
     arms: tuple[str, ...] = HOLDOUT_ARMS,
+    draws: tuple[tuple[int, int], ...] = (),
 ) -> GateReport:
     """The calculator's own evaluation, MAE over folds of held-out
     sessions (``tire-predict-holdout``: the every-session holdout,
@@ -3670,20 +4135,41 @@ def check_pressure_holdout(
     ``split`` names raw cars to fit as a pooled car of their own
     (:func:`split_pooling`): the same folds, with those cars' pressure
     constants, shares and entries apart from the car they are pooled
-    with. The rows then go to ``holdout_rows__split.parquet``.
+    with. The rows then go to ``holdout_rows__split-<cars>.parquet``.
 
     ``fastest`` replaces the folds by a holdout by pace
     (:func:`fastest_sessions`): per raw car and track the fastest fraction
     of the dry sessions, one fold a cell, so that every model is asked for
     a lap time under what it was trained on there
-    (``holdout_rows__fast.parquet``).
+    (``holdout_rows__fast<percent>.parquet``).
 
     ``heat_frame`` is the frame every fold is fitted in, and the
     calculator's logged entries are built in (None: the frame in force,
     ``tyres`` outside any ``using``): ``tyres`` (#376) serves the simulated
     laps with no frame factor; ``sensor`` fits on the sensor
     verdict's series and brings the simulated laps to it by a frame factor
-    per kind of source (for comparison; ``holdout_rows__sensor.parquet``)."""
+    per kind of source (for comparison; ``holdout_rows__sensor.parquet``).
+
+    ``draws`` scores the holdout on several draws of the folds in one run
+    (:func:`holdout_draws`; ``(seed, n_per_bucket)`` each, seed 0 the
+    standing order, any other a shuffle of each bucket,
+    ``validate._pick_holdout_sessions``): the draws of a scheme (one
+    bucket size) hold out the same sessions in other company, so the
+    spread of the MAE over them is the noise floor a difference between
+    two configurations has to clear (:func:`noise_floor`, a section of the
+    report, which checks that and leaves out of the floor a session not
+    scored in every draw of its scheme). Unless the run is the standing
+    holdout (:func:`is_standing`: one draw, seed 0, at ``n_per_bucket``),
+    the rows carry ``draw``, ``seed`` and ``n_per_bucket`` beside ``fold``
+    (the fold within its draw) and go to ``holdout_rows__draws__<hash>.parquet``.
+    A fold whose sessions another draw also holds out is fitted and scored
+    once. None, or the standing draw alone: the folds of ``n_per_bucket``,
+    as before.
+
+    The rows, the sessions and the report are saved under the run's tag
+    (:func:`holdout_options`: empty for the plain standing run), the
+    options whole in the files' metadata (``holdout.options``) and in the
+    report."""
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
 
@@ -3693,57 +4179,76 @@ def check_pressure_holdout(
 
     heat_frame = resolve(heat_frame)  # concrete: the workers are other processes
     sensor = heat_frame == SENSOR
+    draws = tuple(draws) or ((0, n_per_bucket),)
+    standing = is_standing(draws, n_per_bucket)
+    several = len(draws) > 1
+    if fastest and not standing:
+        raise ValueError("--fastest replaces the folds: it takes no draws of them")
     pooling = split_pooling(tuple(split))
+    options, tag = holdout_options(
+        n_folds=n_folds,
+        n_per_bucket=n_per_bucket,
+        min_bucket_size=min_bucket_size,
+        split=tuple(split),
+        fastest=fastest,
+        heat_frame=heat_frame,
+        served_rules=served_rules,
+        served_steps=tuple(served_steps),
+        arms=tuple(arms),
+        draws=draws,
+    )
     rep = GateReport(
-        ("FHP" if fastest else "FHS" if split else "FH") + ("_sensor" if sensor else ""),
+        ("FHP" if fastest else "FHS" if split else "FH")
+        + ("" if standing else "_draws")
+        + ("_sensor" if sensor else ""),
         "the standing holdout on simulated heat (`lapsim check-pressure-holdout`)"
         + (f", with {', '.join(split)} fitted apart" if split else "")
         + (f", the fastest {fastest:.0%} of each cell's dry sessions held out" if fastest else "")
         + (", the heat in the sensor's frame and a frame factor" if sensor else ""),
     )
+    rep.tag = tag
     if split:
         rep.notes.append(f"The pooling of the cars in this run: {pooling}.")
+    rep.notes.append(
+        f"Options: `{json.dumps(options, sort_keys=True)}`; rows saved as "
+        f"`holdout_rows{tag}.parquet` and `holdout_sessions{tag}.parquet`."
+    )
     prod = load_production(root)
     labels = _inferred_compound_labels(root)
-    jobs = []
+    # (draw, fold, sessions held out): the folds of every draw, or the holdout by pace
+    specs: list[tuple[int, int, list[str]]] = []
     margins = pd.DataFrame()
     if fastest:
         by_pace, margins = fastest_sessions(prod, fastest, min_bucket_size)
-        jobs = [
-            (
-                root,
-                cache_dir,
-                tracks_dir,
-                folds_dir,
-                k,
-                ids,
-                labels,
-                tuple(split),
-                heat_frame,
-                served_rules,
-                tuple(served_steps),
-                tuple(arms),
+        specs = [(0, k, ids) for k, (_, ids) in enumerate(by_pace)]
+    for d, (seed, per_bucket) in enumerate(draws if not fastest else ()):
+        for fold in range(max(1, n_folds)):
+            ids = _pick_holdout_sessions(
+                prod.sessions,
+                prod.raw_laps,
+                n_per_bucket=per_bucket,
+                min_bucket_size=min_bucket_size,
+                fold=fold,
+                session_condition=prod.conditions,
+                seed=seed,
             )
-            for k, (_, ids) in enumerate(by_pace)
-        ]
-    for fold in range(max(1, n_folds) if not fastest else 0):
-        ids = _pick_holdout_sessions(
-            prod.sessions,
-            prod.raw_laps,
-            n_per_bucket=n_per_bucket,
-            min_bucket_size=min_bucket_size,
-            fold=fold,
-            session_condition=prod.conditions,
-        )
-        if not ids:
-            break
+            if not ids:
+                break
+            specs.append((d, fold, ids))
+    # a fold held out by several draws is one fit
+    distinct: dict[frozenset[str], int] = {}
+    jobs: list[tuple] = []
+    for _, _, ids in specs:
+        if frozenset(ids) in distinct:
+            continue
+        distinct[frozenset(ids)] = len(jobs)
         jobs.append(
             (
                 root,
                 cache_dir,
                 tracks_dir,
                 folds_dir,
-                fold,
+                len(jobs),
                 ids,
                 labels,
                 tuple(split),
@@ -3779,11 +4284,18 @@ def check_pressure_holdout(
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-    for fold, rows, notes in results:
+    by_fit = {k: (rows, notes) for k, rows, notes in results}
+    for d, fold, ids in specs:
+        rows, notes = by_fit[distinct[frozenset(ids)]]
         if len(rows):
-            all_rows.append(rows.assign(fold=fold))
-            all_notes.append(notes.assign(fold=fold))
-    logger.info("pressure holdout: %d folds scored on %d workers", len(results), workers)
+            where: dict[str, int] = {"fold": fold}
+            if not standing:
+                where.update(draw=d, seed=draws[d][0], n_per_bucket=draws[d][1])
+            all_rows.append(rows.assign(**where))
+            all_notes.append(notes.assign(**where))
+    logger.info(
+        "pressure holdout: %d folds (%d fits) scored on %d workers", len(specs), len(jobs), workers
+    )
     if not all_rows:
         rep.items.append(GateItem("Held-out sessions", False, "none", "at least one"))
         return rep
@@ -3803,21 +4315,36 @@ def check_pressure_holdout(
     if cache_dir is not None:
         out = Path(cache_dir) / "pressure_rows"
         out.mkdir(parents=True, exist_ok=True)
-        tag = (
-            ("__split" if split else "")
-            + (f"__fast{round(100 * fastest)}" if fastest else "")
-            + ("__sensor" if sensor else "")
-            + ("" if served_rules == SERVED_RULES_DEFAULT else f"__served_{served_rules}")
-        )
-        rows.to_parquet(out / f"holdout_rows{tag}.parquet")
-        notes.to_parquet(out / f"holdout_sessions{tag}.parquet")
+        _save_with_options(rows, out / f"holdout_rows{tag}.parquet", options)
+        _save_with_options(notes, out / f"holdout_sessions{tag}.parquet", options)
     own = rows[rows["arm"] == "calculator"]
+    if not standing:
+        schemes = sorted({per for _, per in draws})
+        kinds = ", ".join(
+            f"{sum(per == p for _, per in draws)} at {p} sessions per bucket" for p in schemes
+        )
+        head = (
+            f"{len(specs)} folds in {len(draws)} draws of the folds ({kinds}; seed 0 of each is "
+            "the standing, time-sorted order, every other seed shuffles each bucket before it is "
+            f"sliced; {len(jobs)} distinct fits, a fold another draw also holds out being fitted "
+            f"once), of {n_folds} asked for in a draw (the buckets run out), per (track, car, "
+            f"condition) bucket (dry buckets of {min_bucket_size} sessions or more, rain buckets "
+            f"of 3): {notes['session_id'].nunique()} sessions held out, "
+            f"{int(own['resid_bar'].notna().sum())} lap × tyre rows with a TPMS reading over the "
+            "draws. **Every section but the noise floor pools the draws**: a session is in it "
+            "once per draw, and a count of sessions or rows is over the draws. Calculator "
+        )
+    else:
+        head = (
+            f"{len(specs)} folds (of {n_folds} asked for: the buckets run out) of {n_per_bucket} "
+            f"sessions per (track, car, condition) bucket (dry buckets of {min_bucket_size} "
+            f"sessions or more, rain buckets of 3): {notes['session_id'].nunique()} sessions "
+            f"held out, {int(own['resid_bar'].notna().sum())} lap × tyre rows with a TPMS "
+            "reading. Calculator "
+        )
     rep.notes.append(
-        f"{len(results)} folds (of {n_folds} asked for: the buckets run out) of {n_per_bucket} "
-        f"sessions per (track, car, condition) bucket (dry buckets of {min_bucket_size} sessions "
-        f"or more, rain buckets of 3): {notes['session_id'].nunique()} sessions held out, "
-        f"{int(own['resid_bar'].notna().sum())} lap × tyre rows with a TPMS reading. Calculator "
-        "inputs: the pit-exit temperature, N laps of the session's 25th-percentile lap time, "
+        head
+        + "inputs: the pit-exit temperature, N laps of the session's 25th-percentile lap time, "
         "the compound a driver would have selected. Each fold is fitted once. `calculator` is "
         "that fit as it stands (the standing holdout, row for row). The simulation-based "
         "calculator is the same fit with the cell answered by the simulated stack, and **the "
@@ -3866,10 +4393,19 @@ def check_pressure_holdout(
         GateItem(
             "The calculator's rows are the standing holdout's",
             None,
-            f"{int(own['resid_bar'].notna().sum())} rows, pooled MAE {whole:.4f} bar",
-            "reported: `tire-predict-holdout --n-folds` prints the same",
+            f"{int(own['resid_bar'].notna().sum())} rows, pooled MAE {whole:.4f} bar"
+            + ("" if standing else f" over {len(draws)} draw{'s' if several else ''}"),
+            "reported: `tire-predict-holdout --n-folds` prints the same"
+            + ("" if standing else f" for the standing draw (seed 0 at {n_per_bucket} per bucket)"),
         )
     )
+    if several:
+        dates = dict(
+            zip(prod.sessions["session_id"].astype(str), prod.sessions["date"].astype(str))
+        )
+        report_noise_floor(
+            rep, rows, tuple(a for a in HOLDOUT_ARMS if (rows["arm"] == a).any()), dates
+        )
     sims = tuple(a for a in HOLDOUT_ARMS[1:] if a in arms)
     cover = {arm: int(notes[arm].sum()) for arm in sims if arm in notes.columns}
     missing = notes[~notes[[a for a in sims if a in notes.columns]].all(axis=1)]
@@ -3885,7 +4421,7 @@ def check_pressure_holdout(
                 else ""
             ),
             "reported: a replacement has to answer every session; the tables below are on "
-            "the rows every arm has",
+            "the rows every arm has" + ("" if standing else "; a session counts once per draw"),
             (
                 md_table(
                     missing[
