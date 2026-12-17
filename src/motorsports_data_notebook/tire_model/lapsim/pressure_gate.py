@@ -46,6 +46,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -3460,6 +3463,132 @@ def fastest_sessions(
     return folds, pd.DataFrame(rows)
 
 
+def usable_cpus(
+    cgroup_root: Path = Path("/sys/fs/cgroup"), own: Path = Path("/proc/self/cgroup")
+) -> int:
+    """The CPUs this process may really run on: those it is allowed to run
+    on (``os.process_cpu_count``, which also follows ``PYTHON_CPU_COUNT``;
+    before Python 3.13 its affinity), capped by the tightest CPU quota of
+    its cgroup and the cgroups above it, where one is set.
+
+    ``os.cpu_count`` counts the machine's CPUs, which in a container or a
+    batch job can be many more than the process is given; a pool that
+    shares those out puts more threads on the CPUs than there are CPUs.
+
+    Parameters
+    ----------
+    cgroup_root : Path
+        Where the cgroup file system is mounted.
+    own : Path
+        The process's cgroup membership (``/proc/self/cgroup``): its cgroup
+        v2 path (the ``0::`` line) and its v1 ``cpu`` controller's path.
+        Each cgroup from the process's own up to the mount's root that
+        exists under ``cgroup_root`` is read: ``cpu.max`` (v2) or
+        ``cpu.cfs_quota_us`` and ``cpu.cfs_period_us`` (v1, under the
+        controller's mount, e.g. ``cpu`` or ``cpu,cpuacct``). Where the file
+        cannot be read, or names a path not mounted here (a container sees
+        its own cgroup at the mount's root), the mount's root alone is read.
+
+    Returns
+    -------
+    int
+        At least 1.
+    """
+    count = getattr(os, "process_cpu_count", None)
+    if count is not None:
+        allowed = count()
+    else:  # before Python 3.13
+        try:
+            allowed = len(os.sched_getaffinity(0))
+        except AttributeError:
+            allowed = os.cpu_count()
+    cpus = allowed or 1
+    quota = _cgroup_quota(cgroup_root, own)
+    if quota is not None:
+        cpus = min(cpus, quota)
+    return max(1, cpus)
+
+
+def _cgroup_dirs(root: Path, own: Path) -> list[Path]:
+    """The cgroup directories whose CPU quota bind this process: its own
+    cgroup and every one above it, v2 and v1, that exists under ``root``;
+    the mount's roots always (where the process's own path is not mounted
+    here, they are its cgroup)."""
+    v1 = next(
+        (root / n for n in ("cpu", "cpu,cpuacct", "cpuacct,cpu") if (root / n).is_dir()), None
+    )
+    v1 = root / "cpu" if v1 is None else v1
+    dirs = [root, v1]
+    try:
+        lines = own.read_text().splitlines()
+    except OSError:
+        return dirs
+    for line in lines:
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _, controllers, path = parts
+        if controllers == "":
+            base = root
+        elif "cpu" in controllers.split(","):
+            base = v1
+        else:
+            continue
+        rel = Path(path.lstrip("/"))
+        for up in (rel, *rel.parents):
+            where = base / up
+            if where.is_dir() and where not in dirs:
+                dirs.append(where)
+    return dirs
+
+
+def _cgroup_quota(root: Path, own: Path = Path("/proc/self/cgroup")) -> int | None:
+    """The tightest CPU quota over :func:`_cgroup_dirs`, in whole CPUs
+    (rounded up), or None when none is set or none can be read."""
+    quotas = [q for q in (_quota_at(d) for d in _cgroup_dirs(root, own)) if q is not None]
+    return min(quotas) if quotas else None
+
+
+def _quota_at(where: Path) -> int | None:
+    """One cgroup's CPU quota in whole CPUs (rounded up): ``cpu.max`` (v2),
+    else ``cpu.cfs_quota_us`` over ``cpu.cfs_period_us`` (v1); None when no
+    quota is set or none can be read."""
+    try:
+        v2 = where / "cpu.max"
+        if v2.is_file():
+            quota_s, period_s = v2.read_text().split()[:2]
+            if quota_s == "max":
+                return None
+            quota, period = int(quota_s), int(period_s)
+        else:
+            quota = int((where / "cpu.cfs_quota_us").read_text())
+            period = int((where / "cpu.cfs_period_us").read_text())
+    except (OSError, ValueError):
+        return None
+    if quota <= 0 or period <= 0:
+        return None
+    return max(1, -(-quota // period))
+
+
+@contextmanager
+def one_blas_thread() -> Iterator[None]:
+    """Linear algebra on one thread for the block: what a fold's fit and its
+    scoring run in. A fold's least squares stops where its tolerance is met
+    on a flat valley (tau against K), and with BLAS on several threads its
+    sums, and so where it stops, moved with the number of threads, which was
+    the run's cores over its workers: a fold's numbers moved with
+    ``--workers``. On one thread they are the same whatever the workers and
+    the machine; the run's parallelism is the workers' and numba's."""
+    import numpy  # noqa: F401  (every BLAS loaded before it is limited)
+    import scipy.linalg  # type: ignore[import-untyped]  # noqa: F401
+    import scipy.optimize  # type: ignore[import-untyped]  # noqa: F401
+    import scipy.sparse.linalg  # type: ignore[import-untyped]  # noqa: F401
+    from threadpoolctl import threadpool_limits  # type: ignore[import-untyped]
+
+    with threadpool_limits(limits=1, user_api="blas"):
+        yield
+
+
 #: What a worker process of the holdout has loaded: the dataset and the
 #: lap simulation's side, once, however many folds it scores.
 _WORKER: dict = {}
@@ -3494,17 +3623,18 @@ def _fold_job(job: tuple) -> tuple[int, pd.DataFrame, pd.DataFrame]:
                 prod=load_production(root),
                 sim=load_sim(root, cache_dir=cache_dir, tracks_dir=tracks_dir, folds_dir=folds_dir),
             )
-        rows, notes = holdout_rows(
-            _WORKER["prod"],
-            _WORKER["sim"],
-            ids,
-            labels,
-            cache_dir,
-            heat_frame=heat_frame,
-            served_rules=rules,
-            served_steps=tuple(steps),
-            arms=tuple(arms),
-        )
+        with one_blas_thread():
+            rows, notes = holdout_rows(
+                _WORKER["prod"],
+                _WORKER["sim"],
+                ids,
+                labels,
+                cache_dir,
+                heat_frame=heat_frame,
+                served_rules=rules,
+                served_steps=tuple(steps),
+                arms=tuple(arms),
+            )
     return fold, rows, notes
 
 
@@ -3533,9 +3663,9 @@ def check_pressure_holdout(
     simulation-based model that replaces the current calculator).
 
     The folds are independent (a fit, then its scoring), so they run side
-    by side: ``workers`` processes (half the machine's cores by default,
-    a fit and the solver using about two each; one fold needs about 2.3
-    GB), each loading the dataset and the simulation's side once.
+    by side: ``workers`` processes (by default half the CPUs the process
+    may use, :func:`usable_cpus`; a fit and the solver use about two
+    each), each loading the dataset and the simulation's side once.
 
     ``split`` names raw cars to fit as a pooled car of their own
     (:func:`split_pooling`): the same folds, with those cars' pressure
@@ -3555,7 +3685,6 @@ def check_pressure_holdout(
     verdict's series and brings the simulated laps to it by a frame factor
     per kind of source (for comparison; ``holdout_rows__sensor.parquet``)."""
     import multiprocessing
-    import os
     from concurrent.futures import ProcessPoolExecutor
 
     from ..validate import _inferred_compound_labels, _pick_holdout_sessions
@@ -3624,19 +3753,21 @@ def check_pressure_holdout(
                 tuple(arms),
             )
         )
-    cores = os.cpu_count() or 2
-    workers = max(1, min(len(jobs), workers or cores // 2))
+    cores = usable_cpus()
+    workers = max(1, min(len(jobs), workers or max(1, cores // 2)))
     all_rows, all_notes = [], []
     if workers == 1:
         done = map(_fold_job, jobs)
         results = list(done)
     else:
         # fresh interpreters (the solver's compiled threads do not survive a fork),
-        # each given its share of the cores
+        # each given its share of the cores for numba; linear algebra is on one
+        # thread in every job whatever the share (one_blas_thread)
         threads = str(max(1, cores // workers))
         saved = {k: os.environ.get(k) for k in ("NUMBA_NUM_THREADS", "OMP_NUM_THREADS")}
         saved["OPENBLAS_NUM_THREADS"] = os.environ.get("OPENBLAS_NUM_THREADS")
         os.environ.update({k: threads for k in saved})
+        os.environ["OPENBLAS_NUM_THREADS"] = "1"
         try:
             with ProcessPoolExecutor(
                 max_workers=workers, mp_context=multiprocessing.get_context("spawn")

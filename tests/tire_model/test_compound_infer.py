@@ -226,3 +226,42 @@ def test_set_pressure_prior_resolves_a_thermally_ambiguous_session() -> None:
     amb_with = next(a for a in with_prior if a.session_id == "ambiguous")
     assert amb_without.compound == "HARD"
     assert amb_with.compound == "SOFT" and amb_with.responsibility > 0.9
+
+
+def test_the_fit_is_the_same_whatever_the_hash_seed(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """The pressure prior sums the pinned sessions' pressures in an order of
+    their own: the EM's numbers are bit for bit the same under any
+    ``PYTHONHASHSEED`` (a set iterated in hash order moved the last bit)."""
+    import os
+    import subprocess
+    import sys
+
+    script = (
+        "import pickle, sys\n"
+        "from tests.tire_model import test_compound_infer as t\n"
+        "import pandas as pd\n"
+        "def wp(df, p):\n"
+        "    df = df.copy(); df['stint_id'] = 1\n"
+        "    for c in t.CORNERS: df[f'p_start_{c}'] = p\n"
+        "    return df\n"
+        "ps = {'s1': (30.0, 1.1), 's2': (30.0, 1.7), 's3': (30.0, 1.3), 's4': (30.0, 1.23),\n"
+        "      'h1': (60.0, 1.91), 'h2': (60.0, 1.97), 'h3': (60.0, 2.03), 'x': (50.0, 1.3)}\n"
+        "laps = pd.concat([wp(t._session_laps(s, k, noise=5.0), p) for s, (k, p) in ps.items()],\n"
+        "                 ignore_index=True)\n"
+        "labels = t._labels({s: ('SOFT' if s[0] == 's' else 'HARD') for s in ps if s != 'x'})\n"
+        "out = t.fit_compounds_em(laps, labels, t.TAU)\n"
+        "sys.stdout.write(repr(out))\n"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    runs = {
+        subprocess.run(
+            [sys.executable, "-c", script],
+            check=True,
+            capture_output=True,
+            text=True,
+            cwd=root,
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+        ).stdout
+        for seed in (1, 2, 3, 4)
+    }
+    assert len(runs) == 1
