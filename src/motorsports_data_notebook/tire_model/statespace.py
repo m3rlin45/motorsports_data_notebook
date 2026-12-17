@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import logging
 import warnings
+from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -1257,19 +1259,353 @@ class _Design:
     def jac_sparsity(self) -> Any:
         """Residual-by-parameter sparsity: a car's parameters touch only its
         own residuals, so grouped finite differences need one evaluation per
-        parameter *slot* rather than per parameter."""
-        from scipy.sparse import lil_matrix
+        parameter *slot* rather than per parameter.
+
+        Returns
+        -------
+        scipy.sparse.csr_matrix
+            ``(residuals, parameters)`` of ``int8`` ones, its column indices
+            ascending in every row: a residual row holds the columns of its
+            own car's parameters and of every parameter that names no car.
+        """
+        from scipy.sparse import csr_matrix  # type: ignore[import-untyped]
 
         mask = self.fin & (self.cell >= 0)[:, None]
         row_car = np.repeat(self.car_idx[:, None], 4, axis=1)[mask]
         n_res, n_par = row_car.size, len(self.names)
-        S = lil_matrix((n_res, n_par), dtype=np.int8)
+        col_car = np.full(n_par, -1)
         for j, nme in enumerate(self.names):
             parts = nme.split("|")
-            car = parts[1] if len(parts) > 1 and parts[1] in self.cars else None
-            rows = np.flatnonzero(row_car == self.cars.index(car)) if car else np.arange(n_res)
-            S[rows, j] = 1
-        return S.tocsr()
+            if len(parts) > 1 and parts[1] in self.cars:
+                col_car[j] = self.cars.index(parts[1])
+        cols_of = [np.flatnonzero((col_car == ci) | (col_car < 0)) for ci in range(len(self.cars))]
+        width = np.array([len(c) for c in cols_of] or [0], dtype=np.int64)
+        per_row = width[row_car] if n_res else np.zeros(0, dtype=np.int64)
+        indptr = np.zeros(n_res + 1, dtype=np.int64)
+        np.cumsum(per_row, out=indptr[1:])
+        index_type = np.int32 if indptr[-1] < np.iinfo(np.int32).max else np.int64
+        indices = np.empty(int(indptr[-1]), dtype=index_type)
+        for ci, cols in enumerate(cols_of):
+            first = indptr[:-1][row_car == ci]
+            for k, col in enumerate(cols):
+                indices[first + k] = col
+        data = np.ones(indices.size, dtype=np.int8)
+        return csr_matrix(
+            (data, indices, indptr.astype(index_type)), shape=(n_res, n_par), dtype=np.int8
+        )
+
+
+class _Kept:
+    """The last few values made, by the bytes of what they were made from
+    (the most recently used kept longest)."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.items: OrderedDict[bytes, Any] = OrderedDict()
+
+    def get(self, key: bytes, make: Callable[[], Any]) -> Any:
+        """The value kept under ``key``, else ``make()`` kept under it."""
+        if key in self.items:
+            self.items.move_to_end(key)
+            return self.items[key]
+        value = make()
+        self.items[key] = value
+        if len(self.items) > self.size:
+            self.items.popitem(last=False)
+        return value
+
+
+class _StagedResiduals:
+    """:meth:`_Design.residuals` made in stages, each kept while the
+    parameters it reads are unchanged to the last bit.
+
+    A finite-difference sweep moves one or two kinds of parameter at a
+    time, so most of a residual evaluation is what the last one made. The
+    stages and what they read:
+
+    * the cooling rates' part of :meth:`_Design._integrate` (``b``,
+      ``exp(min(srel_next, 600))·(1 − exp(−b))`` and ``exp(−srel)``): the
+      ``b|`` parameters;
+    * the heat input (:meth:`_Design.heat_input`): the ``sh|`` parameters;
+    * the observations and the start temperatures read off them
+      (:meth:`_Design.observed`, :meth:`_Design._start_temperatures`): the
+      ``k|`` parameters;
+    * the summed heat (``CG_prev − cg_at``): the ``a|``, ``b|`` and ``sh|``
+      parameters.
+
+    Every stage is made by the statements of :meth:`_Design.simulate`,
+    :meth:`_Design._integrate` and :meth:`_Design.residuals` in their order
+    of arithmetic, on arrays of the same shape and layout, so every residual
+    vector is the same to the last bit. Only the designs :meth:`applies`
+    to are staged.
+
+    Parameters
+    ----------
+    d : _Design
+        The design whose residuals these are.
+    """
+
+    KINDS = ("a", "b", "k", "sh")
+
+    def __init__(self, d: _Design) -> None:
+        self.d = d
+        kinds = [nme.split("|")[0] for nme in d.names]
+        self.at = {
+            k: np.array([j for j, v in enumerate(kinds) if v == k], dtype=int) for k in self.KINDS
+        }
+        self.rows = d.cell >= 0
+        self.cell_rows = d.cell[self.rows]
+        self.teff = np.repeat(d.teff[:, None], 4, axis=1)  # _Design.sink without a sink parameter
+        self.mask = d.fin & (d.cell >= 0)[:, None]
+        # the point and the two axles' steps of a sweep
+        self.cooling = _Kept(3)
+        self.heat = _Kept(2)
+        self.observations = _Kept(2)
+        self.summed = _Kept(4)
+        self.last: tuple[bytes, np.ndarray] | None = None
+
+    @staticmethod
+    def applies(d: _Design) -> bool:
+        """Whether every stage reads only the parameters it is kept by: no
+        pressure exponent, no cooling or sink parameter, and no parameter
+        but gains, cooling rates, κ and the share model's."""
+        kinds = {nme.split("|")[0] for nme in d.names}
+        return (
+            d.logp is None
+            and d.cool_mode is None
+            and not d._sink_names()
+            and kinds <= set(_StagedResiduals.KINDS)
+        )
+
+    def _part(self, x: np.ndarray, kind: str) -> bytes:
+        return bytes(x[self.at[kind]].tobytes())
+
+    def _gains_and_rates(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        d = self.d
+        a_t, b_t = d.unpack(x)
+        a = np.zeros((len(d.g2), 4))
+        b = np.full((len(d.g2), 4), 1.0 / 600.0)
+        a[self.rows] = a_t[self.cell_rows]
+        b[self.rows] = b_t[self.cell_rows]
+        return a, b
+
+    def _cooling(self, b: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        S = _blockwise_cumsum(b, self.d.sum_blocks)
+        S_prev = S - b
+        decay = np.exp(-b)
+        s_at = np.take_along_axis(S_prev, self.d.seg_start, 0)
+        srel_next = S - s_at
+        srel = S_prev - s_at
+        return b, np.exp(np.minimum(srel_next, 600.0)) * (1 - decay), np.exp(-srel)
+
+    def _observations(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        d = self.d
+        obs = d.observed(x)
+        if not d.reanchors:
+            return obs, d.t0
+        t0 = d.t0.copy()
+        for rows, j, anchor_rows in d.reanchors:
+            t0[rows, j] = float(np.mean(obs[anchor_rows, j]))
+        return obs, t0
+
+    def _residuals(self, x: np.ndarray) -> np.ndarray:
+        made: list[tuple[np.ndarray, np.ndarray]] = []
+
+        def gains_and_rates() -> tuple[np.ndarray, np.ndarray]:
+            if not made:
+                made.append(self._gains_and_rates(x))
+            return made[0]
+
+        kb, kq = self._part(x, "b"), self._part(x, "sh")
+        b, e_next, e_rel = self.cooling.get(kb, lambda: self._cooling(gains_and_rates()[1]))
+        q = self.heat.get(kq, lambda: self.d.heat_input(x))
+        obs, t0 = self.observations.get(self._part(x, "k"), lambda: self._observations(x))
+
+        def summed() -> np.ndarray:
+            a = gains_and_rates()[0]
+            teq = self.teff + a * q / b
+            G = e_next * teq
+            CG = _blockwise_cumsum(G, self.d.sum_blocks)
+            CG_prev = CG - G
+            cg_at = np.take_along_axis(CG_prev, self.d.seg_start, 0)
+            return np.asarray(CG_prev - cg_at)
+
+        D = self.summed.get(self._part(x, "a") + kb + kq, summed)
+        T = e_rel * (t0 + D)
+        r: np.ndarray = (T - obs)[self.mask]
+        return r
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        """The residuals at ``x`` (a copy: the caller may write into it).
+
+        Parameters
+        ----------
+        x : numpy.ndarray
+            The solver's parameter vector.
+
+        Returns
+        -------
+        numpy.ndarray
+            :meth:`_Design.residuals` of ``x``.
+        """
+        key = bytes(np.asarray(x).tobytes())
+        if self.last is None or self.last[0] != key:
+            self.last = (key, self._residuals(x))
+        return self.last[1].copy()
+
+
+class _GroupedDifferences:
+    """The Jacobian :func:`scipy.optimize.least_squares` makes by grouped
+    two-point differences from ``jac_sparsity``, written straight into the
+    compressed rows scipy ends with.
+
+    The steps are scipy's (``_compute_absolute_step``, then
+    ``_adjust_scheme_to_bounds`` one-sided), the groups are scipy's
+    (``group_columns`` of the same pattern), the perturbed points, the
+    differences and the divisions are scipy's statements; what is left out
+    is scipy's search of the pattern and its assembly of the matrix at every
+    Jacobian. :meth:`of` gives None where scipy lacks these functions, and
+    the caller then lets scipy difference; a test compares the two to the
+    last bit.
+
+    Parameters
+    ----------
+    fun : callable
+        The residual function.
+    pattern : scipy.sparse.csr_matrix
+        The sparsity, its column indices ascending in every row.
+    lo, hi : numpy.ndarray
+        The bounds the solve is given.
+    steps : tuple of callable
+        scipy's ``_compute_absolute_step`` and ``_adjust_scheme_to_bounds``.
+    groups : numpy.ndarray
+        scipy's ``group_columns`` of ``pattern``.
+    """
+
+    def __init__(
+        self,
+        fun: Callable[[np.ndarray], np.ndarray],
+        pattern: Any,
+        lo: np.ndarray,
+        hi: np.ndarray,
+        steps: tuple[Callable[..., Any], Callable[..., Any]],
+        groups: np.ndarray,
+    ) -> None:
+        self.fun = fun
+        self.lo = np.asarray(lo, dtype=float)
+        self.hi = np.asarray(hi, dtype=float)
+        self.shape = pattern.shape
+        self.indptr = pattern.indptr
+        self.indices = pattern.indices
+        self.steps = steps
+        self.groups = np.asarray(groups)
+        row = np.repeat(np.arange(self.shape[0]), np.diff(self.indptr))
+        in_group = self.groups[self.indices]
+        self.entries = []
+        for g in range(int(self.groups.max()) + 1 if self.groups.size else 0):
+            at = np.flatnonzero(in_group == g)
+            self.entries.append((at, row[at], self.indices[at]))
+
+    @classmethod
+    def of(
+        cls, fun: Callable[[np.ndarray], np.ndarray], pattern: Any, lo: np.ndarray, hi: np.ndarray
+    ) -> _GroupedDifferences | None:
+        """The Jacobian of ``fun`` on ``pattern``; None where scipy lacks
+        the functions it is made with.
+
+        Parameters
+        ----------
+        fun : callable
+            The residual function.
+        pattern : scipy.sparse.csr_matrix
+            The sparsity (:meth:`_Design.jac_sparsity`).
+        lo, hi : numpy.ndarray
+            The bounds of the solve.
+
+        Returns
+        -------
+        _GroupedDifferences or None
+        """
+        try:
+            from scipy.optimize._numdiff import (  # type: ignore[import-untyped]
+                _adjust_scheme_to_bounds,
+                _compute_absolute_step,
+                group_columns,
+            )
+        except ImportError:
+            return None
+        if not pattern.has_sorted_indices:
+            return None
+        return cls(
+            fun,
+            pattern,
+            lo,
+            hi,
+            (_compute_absolute_step, _adjust_scheme_to_bounds),
+            group_columns(pattern),
+        )
+
+    def __call__(self, x: np.ndarray) -> Any:
+        """The Jacobian at ``x``.
+
+        Parameters
+        ----------
+        x : numpy.ndarray
+            The solver's parameter vector.
+
+        Returns
+        -------
+        scipy.sparse.csr_matrix
+            The differences on the pattern's entries.
+        """
+        from scipy.sparse import csr_matrix
+
+        absolute_step, to_bounds = self.steps
+        x0 = np.atleast_1d(np.asarray(x)).astype(np.float64)
+        f0 = np.atleast_1d(self.fun(x0))
+        h = absolute_step(None, x0, f0, "2-point")
+        h, _ = to_bounds(x0, h, 1, "1-sided", self.lo, self.hi)
+        data = np.empty(self.indices.size, dtype=np.result_type(x0, f0, np.float64))
+        for g, (at, row, col) in enumerate(self.entries):
+            e = np.equal(g, self.groups)
+            dx = (x0 + h * e) - x0
+            df = np.atleast_1d(self.fun(x0 + h * e)) - f0
+            data[at] = df[row] / dx[col]
+        return csr_matrix((data, self.indices.copy(), self.indptr.copy()), shape=self.shape)
+
+
+def _solve(d: _Design, x0: np.ndarray, lo: np.ndarray, hi: np.ndarray, max_nfev: int) -> Any:
+    """``least_squares`` of the design's residuals as :func:`fit_cells` has
+    always called it (trf, ``x_scale="jac"``, lsmr, grouped two-point
+    differences on :meth:`_Design.jac_sparsity`), with the residuals staged
+    (:class:`_StagedResiduals`) and the Jacobian written straight into its
+    compressed rows (:class:`_GroupedDifferences`): the same solve to the
+    last bit.
+
+    Parameters
+    ----------
+    d : _Design
+        The design.
+    x0, lo, hi : numpy.ndarray
+        The start and the bounds.
+    max_nfev : int
+        The solver's budget of residual evaluations.
+
+    Returns
+    -------
+    scipy.optimize.OptimizeResult
+    """
+    fun: Callable[[np.ndarray], np.ndarray] = (
+        _StagedResiduals(d) if _StagedResiduals.applies(d) else d.residuals
+    )
+    pattern = d.jac_sparsity()
+    common: dict[str, Any] = dict(
+        bounds=(lo, hi), method="trf", x_scale="jac", max_nfev=max_nfev, tr_solver="lsmr"
+    )
+    jac = _GroupedDifferences.of(fun, pattern, lo, hi)
+    if jac is None:
+        return least_squares(fun, x0, jac_sparsity=pattern, **common)
+    return least_squares(fun, x0, jac=jac, **common)
 
 
 def _laps_with_holes(s: StintSeries, lap_idx: np.ndarray, n_laps: int) -> np.ndarray:
@@ -1643,16 +1979,7 @@ def fit_cells(
         fixed_cool=fixed_cool,
     )
     x0, lo, hi = d1.bounds({}, warm)
-    res = least_squares(
-        d1.residuals,
-        x0,
-        bounds=(lo, hi),
-        method="trf",
-        x_scale="jac",
-        max_nfev=max_nfev,
-        jac_sparsity=d1.jac_sparsity(),
-        tr_solver="lsmr",
-    )
+    res = _solve(d1, x0, lo, hi, max_nfev)
     a, b = d1.unpack(res.x)
     x_by_name = dict(zip(d1.names, (float(v) for v in res.x)))
     n_p = d1.p_exp(res.x)
@@ -1703,16 +2030,7 @@ def fit_cells(
                 if dry is not None:
                     b_lower[(car, c, cond)] = dry[1]
         x0, lo, hi = d2.bounds(b_lower, warm)
-        res2 = least_squares(
-            d2.residuals,
-            x0,
-            bounds=(lo, hi),
-            method="trf",
-            x_scale="jac",
-            max_nfev=max_nfev,
-            jac_sparsity=d2.jac_sparsity(),
-            tr_solver="lsmr",
-        )
+        res2 = _solve(d2, x0, lo, hi, max_nfev)
         a2, b2 = d2.unpack(res2.x)
         for i, (car, cond) in enumerate(rain_cells):
             for j, c in enumerate(CORNERS):
