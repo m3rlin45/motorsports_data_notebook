@@ -79,7 +79,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         var link = new InvitationLink(made.Team, token);
         var key = new SoftAuthenticator();
         var opened = await site.OpenAsync(link);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
         return (made.Team, SoftAuthenticator.UserHandleOf(opened.Options), key);
     }
 

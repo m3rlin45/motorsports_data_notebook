@@ -19,7 +19,7 @@ internal sealed class EnrolmentSamples : SampleFile
             Reads(
                 SignInSql.InvitationToAccept,
                 new InvitationAt(a.Team, world.InvitationHash),
-                new AcceptableInvitation(world.Invitation, a.InvitedAddress, "driver", world.InvitedPerson, "Invited to alpha", "alpha")
+                new AcceptableInvitation(world.Invitation, a.InvitedAddress, "driver", world.InvitedPerson, "Invited to alpha", "alpha", false, false)
             ),
             Writes(SignInSql.BeginRegistration, new NewInvitationCeremony(a.Team, Guid.CreateVersion7(), "{}", world.Invitation, later), 1),
             Reads(
@@ -31,9 +31,9 @@ internal sealed class EnrolmentSamples : SampleFile
             Reads(
                 SignInSql.CloseInvitation,
                 new InvitationOf(a.Team, world.Invitation),
-                new ClosedInvitation(a.InvitedAddress, "driver", world.InvitedPerson)
+                new ClosedInvitation(a.InvitedAddress, "driver", world.InvitedPerson, false, null, world.OwnerPerson)
             ),
-            Reads(SignInSql.MakeAccount, new NewAccount(made, "new@charlie.example"), new AccountRow(made)),
+            Reads(SignInSql.MakeAccount, new NewAccount(made, "new@charlie.example", World.Adult.BirthDate, World.Adult.Country), new AccountRow(made)),
             // The first account has no passkey.
             Writes(
                 SignInSql.AddFirstPasskey,
@@ -41,8 +41,14 @@ internal sealed class EnrolmentSamples : SampleFile
                 1
             ),
             // A's joiner, as the person A's invitation names; B's twin of that person is in B. The
-            // joiner's account acts, as in an acceptance.
-            Writes(SignInSql.MakeMembership, new NewMembership(a.Team, Guid.CreateVersion7(), world.InvitedPerson, a.Joiner, "driver"), Actor.User(a.Joiner), 1),
+            // joiner's account acts, as in an acceptance; scoped, with a guardian's consent the
+            // owner confirmed.
+            Writes(
+                SignInSql.MakeMembership,
+                new NewMembership(a.Team, Guid.CreateVersion7(), world.InvitedPerson, a.Joiner, "driver", true, world.When, world.OwnerPerson),
+                Actor.User(a.Joiner),
+                1
+            ),
             Writes(SignInSql.RecordEnrolment, new SecurityEvent(Guid.CreateVersion7(), a.Owner, "{}"), 1),
         ];
     }

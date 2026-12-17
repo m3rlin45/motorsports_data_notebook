@@ -59,14 +59,14 @@ public sealed class MembersApiTests(TestCluster cluster)
     }
 
     /// <summary>An invitation planted in the team, pending unless told otherwise, made a second after the one before it.</summary>
-    private async Task<string> InvitationAsync(Guid team, string role, Guid? person, Guid? by, string state = "pending", bool scoped = false)
+    private async Task<string> InvitationAsync(Guid team, string role, Guid? person, Guid? by, string state = "pending", bool scoped = false, bool consent = false)
     {
         var address = $"invited-{Guid.NewGuid():N}@example.com";
         await HandAsync(
             $"""
-            insert into team.invitation (team_id, email, role, person_id, invited_by, scoped, token_hash, created_at, expires_at, accepted_at, revoked_at)
+            insert into team.invitation (team_id, email, role, person_id, invited_by, scoped, guardian_consent_at, token_hash, created_at, expires_at, accepted_at, revoked_at)
             values (
-                @team, {(state == "accepted" ? "null" : "@email")}, @role, @person, @by, @scoped, @hash,
+                @team, {(state == "accepted" ? "null" : "@email")}, @role, @person, @by, @scoped, case when @consent then now() end, @hash,
                 clock_timestamp(),
                 now() + {(state == "expired" ? "interval '-1 minute'" : "interval '7 days'")},
                 {(state == "accepted" ? "now()" : "null")},
@@ -79,6 +79,7 @@ public sealed class MembersApiTests(TestCluster cluster)
             ("person", person is { } named ? named : (object)DBNull.Value),
             ("by", by is { } inviter ? inviter : (object)DBNull.Value),
             ("scoped", scoped),
+            ("consent", consent),
             ("hash", World.MadeUp())
         );
         return address;
@@ -162,7 +163,7 @@ public sealed class MembersApiTests(TestCluster cluster)
 
         var adminPerson = await PersonOfAsync(admin.Membership);
         var engineerPerson = await PersonOfAsync(engineer.Membership);
-        var byTheAdmin = await InvitationAsync(alpha.Team, "driver", await PersonAsync(alpha.Team, "Pat Pending"), adminPerson, scoped: true);
+        var byTheAdmin = await InvitationAsync(alpha.Team, "driver", await PersonAsync(alpha.Team, "Pat Pending"), adminPerson, scoped: true, consent: true);
         var byTheEngineer = await InvitationAsync(alpha.Team, "viewer", null, engineerPerson);
         var byNobody = await InvitationAsync(alpha.Team, "engineer", null, Guid.CreateVersion7());
         string[] notPending =
@@ -205,11 +206,12 @@ public sealed class MembersApiTests(TestCluster cluster)
     /// account's address, a support membership's reason and end, the last activity in this team
     /// (the driver's in alpha, not the later one in bravo) and the last recovery; nobody whose
     /// person is removed or whose membership ended; one whose account is gone, with no address. And
-    /// every pending invitation, oldest first,
-    /// with its person and who invited, where there is one; none revoked, expired or accepted,
-    /// and none of the other team's. And the people who may be invited again: none removed, none
-    /// with a membership, ended or not, none invited, none of the other team's. Nothing of a birth
-    /// date, a country or a guardian's consent. An admin is shown the same.
+    /// every pending invitation, oldest first, with its two marks, its person and who invited,
+    /// where there is one; none revoked, expired or accepted, and none of the other team's. And the
+    /// people who may be invited again: none removed, none with a membership, ended or not, none
+    /// invited, none of the other team's. Nothing of a birth date or a country, nor of a member's
+    /// guardian's consent (of an invitation, the mark alone, never when or by whom). An admin is
+    /// shown the same.
     /// </summary>
     [Fact]
     public async Task TheOwnerAndAnAdminAreShownEveryLiveMemberAndEveryPendingInvitation()
@@ -276,21 +278,22 @@ public sealed class MembersApiTests(TestCluster cluster)
             invitations,
             invitation =>
                 Assert.Equal(
-                    ["invitation", "address", "role", "scoped", "person", "invitedBy", "expiresAt", "mayRevoke"],
+                    ["invitation", "address", "role", "scoped", "guardianConsent", "person", "invitedBy", "expiresAt", "mayRevoke"],
                     invitation.EnumerateObject().Select(each => each.Name)
                 )
         );
         Assert.Equal(
             [
-                (crew.ByTheAdmin, "driver", true, "Pat Pending", "Ada Admin"),
-                (crew.ByTheEngineer, "viewer", false, (string?)null, (string?)"Eve Engineer"),
-                (crew.ByNobody, "engineer", false, null, null),
+                (crew.ByTheAdmin, "driver", true, true, "Pat Pending", "Ada Admin"),
+                (crew.ByTheEngineer, "viewer", false, false, (string?)null, (string?)"Eve Engineer"),
+                (crew.ByNobody, "engineer", false, false, null, null),
             ],
             invitations.Select(invitation =>
                 (
                     invitation.GetProperty("address").GetString(),
                     invitation.GetProperty("role").GetString(),
                     invitation.GetProperty("scoped").GetBoolean(),
+                    invitation.GetProperty("guardianConsent").GetBoolean(),
                     Text(invitation.GetProperty("person")),
                     Text(invitation.GetProperty("invitedBy"))
                 )
@@ -302,7 +305,7 @@ public sealed class MembersApiTests(TestCluster cluster)
         Assert.All(people, person => Assert.Equal(["person", "name"], person.EnumerateObject().Select(each => each.Name)));
         Assert.Equal(["Fay Former"], people.Select(person => person.GetProperty("name").GetString()));
 
-        foreach (var hidden in crew.NotPending.Append(crew.Bravos).Concat(["Bo Bravo", "Rob Removed", "Ed Ended", "2001-02-03", "\"JP\"", "2026-11-30", "birth", "country", "guardian", "consent"]))
+        foreach (var hidden in crew.NotPending.Append(crew.Bravos).Concat(["Bo Bravo", "Rob Removed", "Ed Ended", "2001-02-03", "\"JP\"", "2026-11-30", "birth", "country", "consentAt", "consentBy"]))
         {
             Assert.DoesNotContain(hidden, read.Body, StringComparison.OrdinalIgnoreCase);
         }
@@ -316,8 +319,9 @@ public sealed class MembersApiTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// An engineer is shown the pending invitations they made and nothing else (#433, ruling 93):
-    /// the answer has no members at all, and none of another's invitations or addresses.
+    /// An engineer is shown the pending invitations they made and nothing else (#433, ruling 93),
+    /// with whether they are scoped (so that the page can say why their every invitation is): the
+    /// answer has no members at all, and none of another's invitations or addresses.
     /// </summary>
     [Fact]
     public async Task AnEngineerIsShownTheInvitationsTheyMadeAndNothingElse()
@@ -328,8 +332,8 @@ public sealed class MembersApiTests(TestCluster cluster)
         var read = await site.PostAsync(SignInApi.ReadMembersPath, PassBody(await PlantedPassAsync(crew.Engineer.User, crew.Alpha.Team)));
 
         Assert.Equal((HttpStatusCode.OK, true), (read.Status, read.NoStore));
-        Assert.Equal(["role", "invitations"], read.Json.EnumerateObject().Select(member => member.Name));
-        Assert.Equal("engineer", read.Json.GetProperty("role").GetString());
+        Assert.Equal(["role", "scoped", "invitations"], read.Json.EnumerateObject().Select(member => member.Name));
+        Assert.Equal(("engineer", false), (read.Json.GetProperty("role").GetString(), read.Json.GetProperty("scoped").GetBoolean()));
         var only = Assert.Single(read.Json.GetProperty("invitations").EnumerateArray());
         Assert.Equal(
             (crew.ByTheEngineer, "viewer", (string?)null, "Eve Engineer"),
@@ -430,7 +434,7 @@ public sealed class MembersApiTests(TestCluster cluster)
         var link = new InvitationLink(made.Team, token);
         var key = new SoftAuthenticator();
         var opened = await site.OpenAsync(link);
-        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.AcceptAsync(link, opened.Ceremony, key.Register(opened.Options, SignInSite.Origin), World.Adult)).Status);
         var begun = await site.BeginAsync();
         var finished = await site.FinishAsync(begun.Ceremony, key.Assert(begun.Options, SignInSite.Origin, 1));
         var pass = finished.Json.GetProperty("pass").GetString()!;

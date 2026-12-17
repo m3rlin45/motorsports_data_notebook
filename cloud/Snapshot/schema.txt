@@ -215,6 +215,7 @@ team.invitation
   column guardian_consent_at timestamp with time zone
   constraint invitation_accepted_clears_email CHECK (((accepted_at IS NULL) OR (email IS NULL)))
   constraint invitation_accepted_or_revoked CHECK (((accepted_at IS NULL) OR (revoked_at IS NULL)))
+  constraint invitation_admin_unscoped CHECK (((role <> 'admin'::text) OR (NOT scoped)))
   constraint invitation_email_lower CHECK ((email = lower(email)))
   constraint invitation_inviter CHECK (((role = 'owner'::text) OR (invited_by IS NOT NULL)))
   constraint invitation_owner_shape CHECK (((role <> 'owner'::text) OR ((NOT scoped) AND (guardian_consent_at IS NULL))))
@@ -240,6 +241,7 @@ team.membership
   column by_operator boolean not null default false
   column guardian_consent_at timestamp with time zone
   column guardian_consent_by uuid
+  constraint membership_admin_unscoped CHECK (((role <> 'admin'::text) OR (NOT scoped)))
   constraint membership_guardian_consent_shape CHECK (((guardian_consent_by IS NULL) OR (guardian_consent_at IS NOT NULL)))
   constraint membership_owner_consent CHECK (((role <> 'owner'::text) OR (guardian_consent_at IS NULL)))
   constraint membership_owner_shape CHECK (((role <> 'owner'::text) OR ((NOT scoped) AND (ends_at IS NULL))))

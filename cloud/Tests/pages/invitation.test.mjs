@@ -22,6 +22,11 @@ function elements(html) {
       disabled: false,
       textContent: "",
       href: /\bhref="([^"]*)"/.exec(attributes)?.[1] ?? "",
+      value: "",
+      children: [],
+      append(child) {
+        this.children.push(child);
+      },
       addEventListener(type, listener) {
         (listeners[type] ??= []).push(listener);
       },
@@ -52,8 +57,30 @@ function untouchable(name) {
 
 // The page loaded: its elements, the requests it sent, the addresses it went to, and what the
 // address bar was left with.
-function load({ hash = "", answers = {}, create = async () => credential, get = async () => assertion, signalled = [] } = {}) {
+function load({
+  hash = "",
+  answers = {},
+  create = async () => credential,
+  get = async () => assertion,
+  signalled = [],
+  birthDate = adult.birthDate,
+  country = adult.country,
+  now = Date.now(),
+} = {}) {
   const found = elements(read("invitation.html"));
+  // What the person declared, as a new account's fields hold it when the button is pressed.
+  found.get("birth-date").value = birthDate;
+  found.get("country").value = country;
+  // The page's clock: Date as it is, but for what now is.
+  class PageDate extends Date {
+    constructor(...given) {
+      super(...(given.length === 0 ? [now] : given));
+    }
+
+    static now() {
+      return now;
+    }
+  }
   const sent = [];
   const replaced = [];
   const went = [];
@@ -62,11 +89,13 @@ function load({ hash = "", answers = {}, create = async () => credential, get = 
     btoa,
     URLSearchParams,
     console,
-    Date,
+    Date: PageDate,
+    Intl,
     // Timers are not run: a ceremony's renewal is minutes away and not what is tested here.
     setTimeout: () => 0,
     clearTimeout: () => {},
     document: {
+      createElement: (tag) => ({ tag, value: "", textContent: "" }),
       getElementById(id) {
         const element = found.get(id);
         if (element === undefined) {
@@ -120,6 +149,7 @@ function load({ hash = "", answers = {}, create = async () => credential, get = 
     sent,
     replaced,
     went,
+    context,
     shown: (id) => !found.get(id).hidden,
     text: (id) => found.get(id).textContent,
     press: () => found.get("save").fire("click"),
@@ -143,8 +173,11 @@ const teamPass = "Q".repeat(42) + "A";
 const code = "K".repeat(42) + "A";
 const returnTo = "https://staging.inferno.racing/signed-in";
 
+// A made-up adult's declaration, living where the service is offered.
+const adult = { birthDate: "1985-07-21", country: "JP" };
+
 const options = { rp: { id: "auth.staging.inferno.racing" }, challenge: "AAAA", user: { id: "AAAA", name: "ada@example.com", displayName: "Ada Owner" } };
-const opened = { ceremony: "c-1", options, teamName: "Alpha Racing", role: "owner", address: "ada@example.com", personName: "Ada Owner" };
+const opened = { ceremony: "c-1", options, teamName: "Alpha Racing", role: "owner", address: "ada@example.com", personName: "Ada Owner", guardianConsent: false, hasAccount: false };
 
 // A credential as the browser's dialog hands one back.
 const credential = { id: "cred", toJSON: () => ({ id: "cred", rawId: "cred", type: "public-key", response: { clientDataJSON: "x", attestationObject: "y" }, clientExtensionResults: {} }) };
@@ -179,12 +212,15 @@ test("from the web app: enrolled, then signed in by the team's pass and the code
   assert.deepEqual(page.replaced, ["/invitation"]);
   assert.deepEqual(page.sent[0].body, { team, token });
   assert.equal(page.shown("invited"), true);
+  assert.equal(page.shown("declare"), true);
   assert.equal(page.text("team"), "Alpha Racing");
 
   page.press();
   await settle();
 
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/sign-in/team", "/api/sign-in/code"]);
+  // A new account's answer goes with what it declared.
+  assert.deepEqual(page.sent[1].body, { team, token, ceremony: "c-1", credential: credential.toJSON(), ...adult });
   assert.deepEqual(page.sent[2].body, { pass, team });
   assert.deepEqual(page.sent[3].body, { pass: teamPass, challenge });
   assert.deepEqual(page.went, [`${returnTo}#code=${code}&state=${state}`]);
@@ -318,6 +354,8 @@ test("an address that has an account: its passkey is asked for, and the person i
   assert.equal(page.shown("invited"), true);
   assert.equal(page.shown("to-sign-in"), true);
   assert.equal(page.shown("to-enrol"), false);
+  // An account that exists is not asked (#433, ruling 94).
+  assert.equal(page.shown("declare"), false);
   assert.equal(page.text("save"), "Use your passkey");
 
   page.press();
@@ -385,5 +423,145 @@ test("the address taken by an account between two openings: the next ceremony as
 
   assert.equal(page.shown("to-sign-in"), true);
   assert.equal(page.shown("to-enrol"), false);
+  assert.equal(page.shown("declare"), false);
   assert.equal(page.text("save"), "Use your passkey");
+});
+
+// --- A new account's birth date and country (#434 B7; #433, rulings 16, 94 and 95) ------------
+
+// The page's words for each rule, read from its own context.
+const declaring = (page) => vm.runInContext("declaring", page.context);
+
+// The service's answers to an invitation of the role, carrying a guardian's consent or not.
+const invitedAs = (role, guardianConsent) =>
+  service({
+    "/api/invitation/open": answer(200, { ...opened, role, guardianConsent }),
+  });
+
+// The page pressed with a declaration, at a time: what it said, and whether a passkey was asked.
+async function declared({ birthDate, country = "JP", role = "driver", guardianConsent = false, now = Date.UTC(2026, 6, 1, 12) }) {
+  let created = 0;
+  const page = load({
+    hash: fromTheApp(),
+    answers: invitedAs(role, guardianConsent),
+    birthDate,
+    country,
+    now,
+    create: async () => (created++, credential),
+  });
+  await settle();
+  page.press();
+  await settle();
+  return { page, created, accepted: paths(page).includes("/api/invitation/accept") };
+}
+
+// Refused by the page: no passkey asked, nothing sent, the rule in plain words, and the button
+// left to press again once the person has corrected a mistake.
+async function refusedFor(rule, given) {
+  const { page, created, accepted } = await declared(given);
+  assert.equal(created, 0, JSON.stringify(given) + ": a passkey was asked");
+  assert.equal(accepted, false);
+  assert.equal(page.text("problem"), declaring(page)[rule], JSON.stringify(given));
+  assert.equal(page.found.get("save").disabled, false);
+}
+
+async function taken(given) {
+  const { page, created, accepted } = await declared(given);
+  assert.equal(created, 1, JSON.stringify(given) + ": no passkey was asked (" + page.text("problem") + ")");
+  assert.equal(accepted, true);
+}
+
+test("the country list is every code, named in English and in their order, and the date can be no later than today (UTC)", async () => {
+  const page = load({ hash: fromTheApp(), answers: service(), now: Date.UTC(2026, 1, 28, 23, 30) });
+  await settle();
+
+  const listed = page.found.get("country").children;
+  assert.equal(listed.length, 249);
+  assert.equal(new Set(listed.map((option) => option.value)).size, 249);
+  assert.equal(listed.find((option) => option.value === "JP").textContent, "Japan");
+  const names = listed.map((option) => option.textContent);
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, "en")));
+  assert.equal(page.found.get("birth-date").max, "2026-02-28");
+});
+
+test("a date of birth that is missing, not a day, before 1900 or after today is asked for again", async () => {
+  const now = Date.UTC(2026, 6, 1, 12);
+  for (const birthDate of ["", "1985-02-30", "1985-13-01", "85-07-21", "1899-12-31", "2026-07-02"]) {
+    await refusedFor("noBirthDate", { birthDate, now });
+  }
+  await taken({ birthDate: "1900-01-01", now });
+});
+
+test("a country not chosen, or a code ISO 3166-1 does not assign, is asked for again", async () => {
+  for (const country of ["", "jp", "UK", "EU", "XK", "ZZ"]) {
+    await refusedFor("noCountry", { birthDate: adult.birthDate, country });
+  }
+});
+
+test("every country where the service is not offered is refused, and others are taken", async () => {
+  const page = load();
+  const notOffered = [...vm.runInContext("notOffered", page.context)];
+  assert.equal(notOffered.length, 68);
+  for (const country of notOffered) {
+    await refusedFor("notOffered", { birthDate: adult.birthDate, country });
+  }
+  for (const country of ["JP", "US", "CA", "AU", "NZ", "TR", "UA", "GU", "HK", "AD", "MC", "SM", "VA", "AQ"]) {
+    await taken({ birthDate: adult.birthDate, country });
+  }
+});
+
+// Each age on the day before and on the day, by the page's clock in UTC, the 29th of February too.
+const onTheDay = [
+  // 13, for any invitation (a guardian's consent given, so that 16 does not decide).
+  { rule: "underAccount", birthDate: "2013-07-01", guardianConsent: true, before: Date.UTC(2026, 5, 30, 23, 59), on: Date.UTC(2026, 6, 1, 0, 0) },
+  // Born on the 29th of February: 13 on the 1st of March of a year without one.
+  { rule: "underAccount", birthDate: "2012-02-29", guardianConsent: true, before: Date.UTC(2025, 1, 28, 12), on: Date.UTC(2025, 2, 1, 0, 0) },
+  // 16, by an invitation that carries no guardian's consent.
+  { rule: "underConsent", birthDate: "2010-07-01", before: Date.UTC(2026, 5, 30, 12), on: Date.UTC(2026, 6, 1, 0, 0) },
+  // Born on the 29th of February: 16 on the 29th in a year that has one.
+  { rule: "underConsent", birthDate: "2008-02-29", before: Date.UTC(2024, 1, 28, 12), on: Date.UTC(2024, 1, 29, 0, 0) },
+  // 18, by an owner's invitation.
+  { rule: "underOwner", birthDate: "2008-07-01", role: "owner", before: Date.UTC(2026, 5, 30, 12), on: Date.UTC(2026, 6, 1, 0, 0) },
+  // Born on the 29th of February: 18 on the 1st of March of a year without one.
+  { rule: "underOwner", birthDate: "2008-02-29", role: "owner", before: Date.UTC(2026, 1, 28, 23, 59), on: Date.UTC(2026, 2, 1, 0, 0) },
+];
+
+for (const { rule, birthDate, role = "driver", guardianConsent = false, before, on } of onTheDay) {
+  test(rule + ": born " + birthDate + ", refused the day before and taken on the day", async () => {
+    await refusedFor(rule, { birthDate, role, guardianConsent, now: before });
+    await taken({ birthDate, role, guardianConsent, now: on });
+  });
+}
+
+test("under 16, a guardian's consent lets a member join, and never an owner", async () => {
+  const now = Date.UTC(2026, 6, 1, 12);
+  await taken({ birthDate: "2012-01-01", guardianConsent: true, now });
+  await refusedFor("underConsent", { birthDate: "2012-01-01", guardianConsent: false, now });
+  await refusedFor("underOwner", { birthDate: "2009-01-01", role: "owner", guardianConsent: false, now });
+});
+
+test("corrected after a refusal, the declaration is taken by the next press", async () => {
+  const page = load({ hash: fromTheApp(), answers: service(), birthDate: "2020-01-01" });
+  await settle();
+  page.press();
+  await settle();
+  assert.equal(page.text("problem"), declaring(page).underAccount);
+
+  page.found.get("birth-date").value = adult.birthDate;
+  page.press();
+  await settle();
+
+  assert.equal(page.shown("problem"), false);
+  assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/sign-in/team", "/api/sign-in/code"]);
+  assert.deepEqual(page.sent[1].body, { team, token, ceremony: "c-1", credential: credential.toJSON(), ...adult });
+});
+
+test("an age's day is the service's (Ages.BornBy): the same day of the month, the 28th of February for the 29th in a year with none", () => {
+  const page = load();
+  const bornBy = (today, years) => vm.runInContext("bornBy", page.context)(today, years);
+  assert.equal(bornBy("2026-07-01", 13), "2013-07-01");
+  assert.equal(bornBy("2025-02-28", 13), "2012-02-28");
+  assert.equal(bornBy("2028-02-29", 13), "2015-02-28");
+  assert.equal(bornBy("2024-02-29", 16), "2008-02-29");
+  assert.equal(bornBy("2026-03-01", 18), "2008-03-01");
 });

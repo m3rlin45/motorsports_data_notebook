@@ -20,6 +20,8 @@ internal sealed class AcceptExistingSamples : SampleFile
                 1
             ),
             Reads(SignInSql.AccountHasAddress, new AccountAddress(a.Owner, a.OwnerAddress), new Taken(true)),
+            // The owner's account was born on the day asked.
+            Reads(SignInSql.AccountWasBornBy, new AccountBornBy(a.Owner, World.Adult.BirthDate), new Taken(true)),
             // The owner's person has a membership in A, and its twin in B: a statement that lost its
             // team would reach B's as well.
             Reads(SignInSql.MembershipOfAccountOrPerson, new Joining(a.Team, a.Joiner, world.OwnerPerson), new Taken(true)),
