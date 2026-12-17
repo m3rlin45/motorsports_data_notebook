@@ -6,8 +6,9 @@ namespace InfernoCloud.Tests;
 /// The order in which a step of the members page takes its locks (#434, slice 6;
 /// <see cref="SignInDatabase.HoldMembersStepAsync"/>), with real concurrency: two steps of one
 /// team run one after the other, and the page's read waits for neither; two actors who name each
-/// other's accounts both end, with no deadlock; a hand-over waits on a step, and a key's check
-/// does not; and a step that waited on a hand-over takes the new owner's row as the team's lock.
+/// other's accounts both end, with no deadlock; the hand-over waits on a step, and a key's
+/// check does not; and a step that waited on the hand-over takes the new owner's row as the team's
+/// lock.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class MembersLockTests(TestCluster cluster)
@@ -131,11 +132,19 @@ public sealed class MembersLockTests(TestCluster cluster)
         Assert.Equal([one.Membership, other.Membership], ended.Select(actor => actor!.Membership));
     }
 
+    /// <summary>The heir's account given a birth date of age to own a team (#433, ruling 94).</summary>
+    private async Task OfAgeAsync(Guid user)
+    {
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync("update account.user_account set birth_date = current_date - interval '30 years' where id = @user", Cancel, ("user", user));
+    }
+
     /// <summary>
-    /// A step holds the team's lock: a hand-over's update of the owner's role waits until the step
-    /// ends, as a second step would (the role's unique index is a partial one, which no key can
-    /// use, so the update takes no stronger lock than the step's), while what a row that points at
-    /// the owner's membership by a key takes (`for key share`) is let by at once.
+    /// A step holds the team's lock: the hand-over (<see cref="SignInDatabase.HandOverAsync(byte[], Guid, DateOnly, CancellationToken)"/>)
+    /// waits until the step ends, as a second step would (the role's unique index is a partial
+    /// one, which no key can use, so its update of the owner's role takes no stronger lock than the
+    /// step's), while what a row that points at the owner's membership by a key takes
+    /// (`for key share`) is let by at once.
     /// </summary>
     [Fact]
     public async Task AHandOverWaitsOnAStepAndAKeyDoesNot()
@@ -143,7 +152,8 @@ public sealed class MembersLockTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         var heir = await World.AddMemberAsync(cluster, alpha, "Hal Heir", "admin", Cancel);
-        var ownersPass = await TeamPassAsync(alpha.User, alpha.Team);
+        await OfAgeAsync(heir.User);
+        var (ownersPass, handersPass) = (await TeamPassAsync(alpha.User, alpha.Team), await TeamPassAsync(alpha.User, alpha.Team));
         var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var took = new TaskCompletionSource<ActingMember?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var step = StepAsync(ownersPass, [], letGo.Task, took);
@@ -154,26 +164,25 @@ public sealed class MembersLockTests(TestCluster cluster)
             .WaitAsync(Ends, Cancel);
         await keyed.DisposeAsync();
 
-        await using var superuser = cluster.AsSuperuser();
-        await using var connection = await superuser.OpenConnectionAsync(Cancel);
-        await using var handOver = await connection.BeginTransactionAsync(Cancel);
-        var demoted = connection.RunAsync("update team.membership set role = 'admin' where id = @id", Cancel, ("id", alpha.Membership));
-        await RecoveryLockTests.WaitingAsync(cluster, 1);
-        Assert.False(demoted.IsCompleted);
+        Task<SignInStep<HandOver>> handing;
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            handing = new SignInDatabase(database).HandOverAsync(handersPass, heir.Membership, DateOnly.FromDateTime(DateTime.UtcNow), Cancel);
+            await RecoveryLockTests.WaitingAsync(cluster, 1);
+            Assert.False(handing.IsCompleted);
 
-        letGo.SetResult();
-        await step.WaitAsync(Ends, Cancel);
-        await demoted.WaitAsync(Ends, Cancel);
-        await connection.RunAsync("update team.membership set role = 'owner' where id = @id", Cancel, ("id", heir.Membership));
-        await handOver.CommitAsync(Cancel);
+            letGo.SetResult();
+            await step.WaitAsync(Ends, Cancel);
+            Assert.IsType<SignInStep<HandOver>.Done>(await handing.WaitAsync(Ends, Cancel));
+        }
     }
 
     /// <summary>
-    /// A hand-over, by hand, holds the owner's row while a step waits on it as the team's lock. Once
-    /// the hand-over commits, the team's lock asked once finds no row (the row waited on is no
-    /// longer the owner's, and the new owner's was not one when the statement began); the step,
-    /// which asks once more, takes the new owner's. Its actor is the former owner, who goes on with
-    /// the role the hand-over left: admin.
+    /// The hand-over, held once made, holds the owner's row while a step waits on it as the team's
+    /// lock. Once the hand-over commits, the team's lock asked once finds no row (the row waited on
+    /// is no longer the owner's, and the new owner's was not one when the statement began); the
+    /// step, which asks once more, takes the new owner's. Its actor is the former owner, who goes
+    /// on with the role the hand-over left: admin.
     /// </summary>
     [Fact]
     public async Task AStepThatWaitedOnAHandOverTakesTheNewOwnersRow()
@@ -181,31 +190,40 @@ public sealed class MembersLockTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         var heir = await World.AddMemberAsync(cluster, alpha, "Hal Heir", "admin", Cancel);
-        var formerOwnersPass = await TeamPassAsync(alpha.User, alpha.Team);
+        await OfAgeAsync(heir.User);
+        var (handersPass, formerOwnersPass) = (await TeamPassAsync(alpha.User, alpha.Team), await TeamPassAsync(alpha.User, alpha.Team));
+        var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var made = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var handing = database.InTransactionAsync(
+            SignInDatabase.Role,
+            async transaction =>
+            {
+                var handed = await SignInDatabase.HandOverAsync(transaction, handersPass, heir.Membership, DateOnly.FromDateTime(DateTime.UtcNow));
+                made.TrySetResult();
+                await letGo.Task;
+                return handed;
+            },
+            Cancel
+        );
+        await made.Task.WaitAsync(Ends, Cancel);
+
+        var once = database.InTransactionAsync(
+            SignInDatabase.Role,
+            transaction => transaction.ReadOptionalAsync(SignInSql.HoldTeam, new TeamAt(alpha.Team)),
+            Cancel
+        );
+        var step = StepAsync(formerOwnersPass, []);
+        await RecoveryLockTests.WaitingAsync(cluster, 2);
+        letGo.SetResult();
+        Assert.IsType<SignInStep<HandOver>.Done>(await handing.WaitAsync(Ends, Cancel));
+
+        Assert.Null(await once.WaitAsync(Ends, Cancel));
+        var actor = await step.WaitAsync(Ends, Cancel);
+        Assert.Equal((alpha.Membership, "admin"), (actor!.Membership, actor.Role));
 
         await using var superuser = cluster.AsSuperuser();
-        await using var connection = await superuser.OpenConnectionAsync(Cancel);
-        await using var handOver = await connection.BeginTransactionAsync(Cancel);
-        await connection.RunAsync("update team.membership set role = 'admin' where id = @id", Cancel, ("id", alpha.Membership));
-        await connection.RunAsync("update team.membership set role = 'owner' where id = @id", Cancel, ("id", heir.Membership));
-
-        Task<RowId?> once;
-        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
-        {
-            once = database.InTransactionAsync(
-                SignInDatabase.Role,
-                transaction => transaction.ReadOptionalAsync(SignInSql.HoldTeam, new TeamAt(alpha.Team)),
-                Cancel
-            );
-            var step = StepAsync(formerOwnersPass, []);
-            await RecoveryLockTests.WaitingAsync(cluster, 2);
-            await handOver.CommitAsync(Cancel);
-
-            Assert.Null(await once.WaitAsync(Ends, Cancel));
-            var actor = await step.WaitAsync(Ends, Cancel);
-            Assert.Equal((alpha.Membership, "admin"), (actor!.Membership, actor.Role));
-        }
-
         Assert.Equal(heir.Membership, await superuser.ScalarAsync<Guid>("select id from team.membership where team_id = @team and role = 'owner'", Cancel, ("team", alpha.Team)));
     }
 }

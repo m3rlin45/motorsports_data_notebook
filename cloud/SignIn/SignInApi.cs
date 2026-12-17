@@ -91,6 +91,9 @@ public static class SignInApi
     /// <summary>An account deleted by its own fresh pass (#434 B8, slice 6).</summary>
     private const string DeleteAccountRoute = "/account/delete";
 
+    /// <inheritdoc cref="OpenRoute"/>
+    private const string HandOverRoute = "/members/hand-over";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -150,6 +153,9 @@ public static class SignInApi
 
     /// <summary>The word the account's page asks to be typed before an account is deleted, and the route asks for again.</summary>
     public const string AccountDeletionWord = "delete";
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string HandOverPath = ApiRoutes.PagesPrefix + HandOverRoute;
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -1045,6 +1051,62 @@ public static class SignInApi
             }
         );
 
+        // The team handed over by its owner (#434 B4; #433, rulings 92 and 94; slice 6), given a
+        // team's pass the owner's passkey made just before: the owner alone, as their role, read
+        // again here, says. The team is the pass's; the request names the membership alone. A
+        // member who may not own a team is answered so, and why goes nowhere: not into the answer,
+        // and not into the log.
+        api.MapPost(
+            HandOverRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.HandOverRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "hand-over", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "hand-over", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var handed = await signIn.HandOverAsync(pass, request.Membership, DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime), cancel);
+                    if (handed is SignInStep<HandOver>.Done { Made: var made })
+                    {
+                        if (made.Made)
+                        {
+                            logger.LogInformation(
+                                "Team {Team} was handed over from membership {From} to membership {To}, which was {Role}{Unscoped}; {Invitations} pending invitations of the former owner's were revoked.",
+                                made.Team,
+                                made.From,
+                                made.To,
+                                made.ToRole,
+                                made.Unscoped ? " and scoped" : "",
+                                made.Invitations
+                            );
+                        }
+                        else
+                        {
+                            logger.LogInformation("Team {Team} was not handed over to membership {To}: the member may not own a team.", made.Team, made.To);
+                        }
+                    }
+
+                    return Answered(
+                        handed,
+                        "hand-over",
+                        logger,
+                        made => Results.Json(new HandedOverAnswer(made.Made, !made.Made), SignInJson.Strict.HandedOverAnswer)
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
         // The web app's server redeems the code with the PKCE verifier: a sign-in, and its token once.
         server.MapPost(
             ApiRoutes.TokenRoute,
@@ -1807,6 +1869,12 @@ internal sealed record DeleteAccountRequest(string Pass, string Address, string 
 /// <summary>What came of it: deleted, or not, because the account owns a team (nothing was changed).</summary>
 internal sealed record AccountDeletedAnswer(bool Deleted, bool OwnsTeam);
 
+/// <summary>The team to hand over: a team's pass its owner's passkey made just before, and the membership of the member who is to own it.</summary>
+internal sealed record HandOverRequest(string Pass, Guid Membership);
+
+/// <summary>Whether the team was handed over, or the member cannot own a team yet (#433, ruling 94; never why).</summary>
+internal sealed record HandedOverAnswer(bool HandedOver, bool CannotOwnYet);
+
 /// <summary>An engineer's members page: the reader's role, and the pending invitations they made (#433, ruling 93).</summary>
 internal sealed record OwnInvitationsAnswer(string Role, InvitationAnswer[] Invitations);
 
@@ -1912,6 +1980,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(InvitedAnswer))]
 [JsonSerializable(typeof(DeleteAccountRequest))]
 [JsonSerializable(typeof(AccountDeletedAnswer))]
+[JsonSerializable(typeof(HandOverRequest))]
+[JsonSerializable(typeof(HandedOverAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>

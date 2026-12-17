@@ -743,8 +743,9 @@ address can be asked for.
   and whole only as it is deleted: held whole first, a sign-in under way and the deletion wait on
   each other. No team's lock is taken: every step that writes a membership of an existing
   account, or an invitation made by one, holds or shares the account first, and a revocation or
-  a removal by another member needs nothing the deletion holds. Owed: the hand-over of a team
-  (S11), by whichever of the two steps lands second.
+  a removal by another member needs nothing the deletion holds. A team's hand-over holds the
+  member's account and shares the owner's before anything else, so it runs in a line with the
+  deletion of either (below).
 - Not built: the sweep of used and expired changes (slice 7; a pending row holds an address);
   the web app's link to this page; the account's passkeys and sign-ins on it (slice 8). Not yet
   run on staging by a person.
@@ -766,6 +767,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 | `POST /api/members/invitation/revoke` | given a team's pass and a pending invitation's id: the members step's locks (below), the invitation read again under them, then one update that finds it pending sets its `revoked_at`, and the team's audit row is written in the same transaction (`invitation revoked`, by the acting member's person, naming the invitation and its role, and not its address). Answers `{"revoked":true}`. Refused alike, nothing written: anyone the read refuses, an invitation of another team, one accepted, revoked, expired or that does not exist, and one the actor may not revoke |
 | `POST /api/members/remove` | given a team's pass and a membership of its team: the membership removed, with every way in its account had to the team (below); `200 {"removed":true}`. Refused alike (`400`, the reason in the log): the owner's membership, the actor's own, an admin's or any by an admin but an engineer's, a driver's or a viewer's (ruling 91), any by an engineer, a driver or a viewer, a membership of another team or of none, a pass that is not a team's and unexpired, and an actor no longer a live member |
 | `POST /api/members/role` | given a team's pass, a membership of the pass's team and a role (admin, engineer, driver or viewer): the membership given that role, by the owner on any member but themself and a support membership, and by an admin on an engineer, a driver or a viewer alone (ruling 91), who may make one of them an admin and cannot take it back. A member made an admin is no longer scoped (ruling 103), and the pending invitations the member made that the new role could not make are revoked (ruling 104). Answers `{"changed":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any other reader, the owner's membership, the role the membership has, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass |
+| `POST /api/members/hand-over` | given a team's pass that the owner's passkey made within the last two minutes and a membership of the pass's team: the team handed over to that member, who owns it at once, and the owner made an admin (ruling 92). Answers `{"handedOver":true,"cannotOwnYet":false}`; for a member who is not 18 by the account's stored birth date, or whose account holds none (ruling 94), `{"handedOver":false,"cannotOwnYet":true}` and nothing changed, never saying why. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any reader but the owner, the owner's own membership, a support membership, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass, and one made more than two minutes ago |
 
 - **A member** is shown by the person's name, the role, whether scoped, the account's address
   (none where the account is gone), a support membership's reason, the end where there is one,
@@ -782,7 +784,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 - **The read takes no lock but the account's share**, so a role changed while it reads can be
   answered once as it was when the read began.
 - **A members step that changes something takes its locks in one order**
-  (`SignInDatabase.HoldMembersStepAsync`; a change of role takes them): every account the step names,
+  (`SignInDatabase.HoldMembersStepAsync`; a change of role and a hand-over take them): every account the step names,
   in the order of their ids, the pass's own shared and the others held (`for no key update`, or
   `for update` where the step changes an address) or shared, where the step only writes a row
   that points at the account (a change of role); the pass read again; **the team's lock**, the
@@ -968,7 +970,70 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   their own), that one the reader may not revoke keeps another from being sent, or that those
   they may are revoked when this one is sent. Not done now, the page says the invitation cannot be
   sent now, that the team's invitations for the day may be used up, and reads the team again.
-- Not built: handing the team over.
+- **Handing the team over** (`SignInDatabase.HandOverAsync`; rulings 92 and 94) is the owner's
+  step alone, one step in one transaction: the new owner does not accept, and the former owner
+  is an admin from then on. A plain read of the pass and of the membership names its account;
+  the step's locks, that account held `for no key update` (what it may do in the team changes,
+  so no step of signing in runs beside it) beside the pass's own shared; the pass, which must be
+  one the passkey made within two minutes (below); who acts, the owner; the membership read again,
+  still that account's, live, this team's and no support membership. Then whether the account may
+  own a team; the owner's person named as who acts (ruling 90); the owner's membership made an
+  admin's by an update that states it is the owner's, then the member's made the owner's, no
+  longer scoped and with no guardian's consent, by an update that states every rule again (live,
+  the person not removed, no support membership (which always has an end, so the end's clause
+  keeps it out as well), not the owner's, 18 by the birth date), each one
+  row or the step is rolled back; and a security event `team handed over` on each account, naming
+  the team by its name and the account's roles before and after, and not who acted. The trigger
+  writes both memberships' audit rows (`membership changed`), naming the owner's person. The
+  unique index of one owner a team refuses a second owner at once, and the deferred trigger a team
+  left with none at commit. No mail is sent.
+- **An owner is 18** (ruling 94), by the account's stored birth date, on today's date in UTC (one
+  born on the 29th of February is 18 on the 1st of March of a year without one). The step reads
+  only whether the date is on or before the day an 18-year-old was born, never the date: it is not
+  in any answer, log, event or audit row, and the page is told only that the member cannot own a
+  team yet, in the same answer and the same log line whether the account holds no birth date or
+  a later one. An account with no birth date cannot own a team. No page asks an existing account for
+  its birth date yet, so that is nearly every account on staging, and a hand-over there is refused
+  as "cannot own a team yet" unless the member's birth date was set by hand.
+- **A step that cannot be undone takes the passkey again**: `SignInSql.PassIsFresh` takes a pass
+  with more than three minutes of its five left. Every pass lasts five minutes from the passkey
+  that made it (`SignInApi.PassLifetime`), and a team's pass ends when its account's does, so a
+  team's pass picked from an account's pass four minutes old is refused, whenever it was picked.
+- **The former owner's invitations stay** (ruling 104): an admin may invite whatever an owner
+  may (`RolesInvitedBy`), so the step revokes none; it asks the same rule as a change of role,
+  so that it would revoke what the rule took away.
+- **The hand-over moves the team's lock**: the owner's row it holds is an admin's when it commits.
+  A step of the team that waited on it takes the new owner's row and reads its actor as the
+  hand-over left it (above); a former owner's step that waited is taken as an admin's.
+- **Its races**, tested with real concurrency in both orders: two hand-overs at once (the second
+  waits on the team's lock, reads its actor an admin and is refused); against the member's
+  removal (a removal that waited finds the member the owner and is refused; a hand-over that
+  waited finds the membership gone and is refused); against a change of the member's role (a
+  change that waited finds the owner and is refused; a hand-over that waited hands the team to
+  the role the member now has); against the member's recovery and a change of the member's
+  address (both hold the account's row, so they run in a line, and both are made; a confirmation
+  of an address would wait even on a hand-over that held nothing of the account's, on the key of
+  the member's security event, so with the confirmation first it is the team's lock, free while
+  the hand-over waits, that shows the account is taken first); and a step of
+  the former owner's that waited (a change of an admin's role, refused once they are an admin; an
+  invitation to an address another admin's invitation of an admin is pending to, which the owner
+  would replace and an admin may not, so it is not made now, while with the invitation first it
+  replaces that one and the hand-over waits on the team's lock and is then made);
+  against the deletion of the member's account (a deletion that waited finds the member the owner
+  and is answered so, nothing written; a hand-over that waited finds the account gone and is
+  refused) and of the owner's (a deletion that waited finds an admin and deletes the account, its
+  event of the hand-over with it; with the deletion first, it finds the owner and writes nothing,
+  and the hand-over is made); and against an invitation into the team accepted by an account
+  that exists (both wait on the team's lock; an acceptance that waited asks for it once more, takes
+  the new owner's row and joins). The member's pick of the team waits for a hand-over to them.
+- **The page** offers "Hand over the team" to the owner alone, in the entry of every member but a
+  support membership and one whose account is gone. It asks twice, as every step does, naming the
+  person and the address and saying that they will own the team at once, that the reader will be
+  an admin, that only they can give it back, the limit taken away for a scoped member, and that
+  the passkey is asked for again. The second press opens the passkey's dialog with nothing awaited
+  before it (its ceremony opened when the question was), then makes the team's pass afresh from
+  the new account pass, hands the team over with it, and reads the team again, where the reader
+  is an admin, and the invite block offers what an admin invites. A member who cannot own a team yet is said so, as a refusal, and nothing changed.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,

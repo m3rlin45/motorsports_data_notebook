@@ -97,6 +97,7 @@ public sealed class SignInApiTests(TestCluster cluster)
                 SignInApi.ReadAccountPath,
                 SignInApi.AcceptPath,
                 SignInApi.OpenPath,
+                SignInApi.HandOverPath,
                 SignInApi.RevokeInvitationPath,
                 SignInApi.InviteMemberPath,
                 SignInApi.ReadMembersPath,
@@ -141,6 +142,7 @@ public sealed class SignInApiTests(TestCluster cluster)
         SignInApi.ChangeRolePath,
         SignInApi.InviteMemberPath,
         SignInApi.DeleteAccountPath,
+        SignInApi.HandOverPath,
     ];
 
     public static readonly TheoryData<string, string?> NotTheSignInHost = new()

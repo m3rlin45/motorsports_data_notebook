@@ -39,6 +39,7 @@ const kinds = {
   "address changed": "Email address changed",
   "removed from team": "Removed from a team",
   "role changed": "Your role in a team changed",
+  "team handed over": "A team was handed over",
 };
 
 // The service takes a pass for five minutes; the page holds it for a little less.

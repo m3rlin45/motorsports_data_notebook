@@ -1055,6 +1055,61 @@ internal static class SignInSql
         "delete from account.user_account where id = @Id"
     );
 
+    // --- Handing the team over (#434 B4; #433, rulings 92 and 94; slice 6) ------------------------
+
+    /// <summary>
+    /// Whether an account may own a team (#433, ruling 94): its stored birth date is on or before
+    /// the day the step's caller says a person of 18 today was born (UTC). An account with no
+    /// birth date may not. Only the answer leaves the database, never the date.
+    /// </summary>
+    internal static readonly Statement<AccountOfAge, Taken> AccountMayOwn = Statement<AccountOfAge, Taken>.Of(
+        "select exists (select from account.user_account where id = @Id and birth_date <= @BornBy) as is_taken"
+    );
+
+    /// <summary>
+    /// The owner's membership made an admin's, as a hand-over makes it (#433, ruling 92): of that
+    /// account, and the owner's when it is changed, one row or none. The trigger writes the audit
+    /// row, naming who acts.
+    /// </summary>
+    internal static readonly MembershipWrite<OwnerChange> DemoteOwner = new(
+        Statement<OwnerChange, None>.Of(
+            """
+            update team.membership set role = 'admin'
+            where team_id = @team and id = @Id and user_id = @User and role = 'owner'
+            """
+        )
+    );
+
+    /// <summary>
+    /// A member made the team's owner, after the owner's membership was made an admin's in the same
+    /// transaction (<see cref="DemoteOwner"/>): of that account, live, its person not removed, no
+    /// support membership, not the owner's already, and the account 18 by its stored birth date
+    /// (#433, ruling 94; <see cref="AccountMayOwn"/>), one row or none (a support membership always
+    /// has an end, so the end's clause keeps it out as well). An owner is never scoped and
+    /// carries no guardian's consent (0006), so both are cleared in the same update. The trigger
+    /// writes the audit row, naming who acts.
+    /// </summary>
+    internal static readonly MembershipWrite<HeirOfAge> PromoteToOwner = new(
+        Statement<HeirOfAge, None>.Of(
+            """
+            update team.membership m
+            set role = 'owner', scoped = false, guardian_consent_at = null, guardian_consent_by = null
+            where m.team_id = @team and m.id = @Id and m.user_id = @User
+                and m.role <> 'owner' and m.support_reason is null and m.ends_at is null
+                and exists (select from team.person p where p.team_id = @team and p.id = m.person_id and p.removed_at is null)
+                and exists (
+                    select from account.user_account a
+                    where a.id = @User and a.birth_date <= @BornBy
+                )
+            """
+        )
+    );
+
+    /// <summary>The security event of each account of a hand-over: the team, by its name, and the account's roles before and after; nobody who acted.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordHandOver = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team handed over', @Detail)"
+    );
+
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
 
     /// <summary>Whether an account has the id.</summary>
@@ -1399,3 +1454,12 @@ internal sealed record PassFreshness(byte[] PassHash, int LeftSeconds)
     /// <summary>The pass, with what is left of <see cref="PassTimes.Lifetime"/> after <see cref="PassTimes.FreshFor"/>, in whole seconds.</summary>
     public static PassFreshness Of(byte[] pass) => new(pass, (int)(PassTimes.Lifetime - PassTimes.FreshFor).TotalSeconds);
 }
+
+/// <summary>A membership a hand-over changes: the team, the membership, and its account as read under the step's locks.</summary>
+internal sealed record OwnerChange(Guid Team, Guid Id, Guid User);
+
+/// <summary>An account, and the day a person of 18 today was born: who was born on it or before may own a team.</summary>
+internal sealed record AccountOfAge(Guid Id, DateOnly BornBy);
+
+/// <summary>The membership a hand-over makes the owner's, its account as read under the step's locks, and the day a person of 18 today was born.</summary>
+internal sealed record HeirOfAge(Guid Team, Guid Id, Guid User, DateOnly BornBy);

@@ -303,7 +303,9 @@ public sealed class StatementCheckTests(TestCluster cluster)
             [
                 $"{nameof(SignInAcrossTeamsSql)}.{nameof(SignInAcrossTeamsSql.DeleteMembershipsOfAccount)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.ChangeRole)}",
+                $"{nameof(SignInSql)}.{nameof(SignInSql.DemoteOwner)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.MakeMembership)}",
+                $"{nameof(SignInSql)}.{nameof(SignInSql.PromoteToOwner)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.RemoveMembership)}",
             ],
             StatementScan.OfTheBuild().Statements.Where(found => found.IsMembershipWrite).Select(found => found.Name).Order()
@@ -445,6 +447,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
             await SentAsync(1L),
             await SentAsync(DateTimeOffset.UtcNow),
             await SentAsync(DateTime.UtcNow),
+            await SentAsync(DateOnly.FromDateTime(DateTime.UtcNow)),
             await SentAsync(new[] { "a" }),
             await SentAsync(new[] { Guid.NewGuid() }),
         };

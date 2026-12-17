@@ -329,6 +329,9 @@ function memberItem(member, role) {
   if (mayChangeRole(role, member)) {
     item.append(roleButton(item, member, role));
   }
+  if (mayHandOver(role, member)) {
+    item.append(handOverButton(item, member));
+  }
   return item;
 }
 
@@ -653,6 +656,123 @@ function inviteWords(reader, who, given) {
     "An email with a link goes to that address now. The link works once, within 7 days: they open it, then use a passkey to join the team." +
     (reader === "admin" && given.role === "admin" ? " You cannot take this back once they join: only the owner can change an admin's role." : "")
   );
+}
+
+// --- Handing the team over (S11) ---
+
+const handOverSays = {
+  cancelled: "The team was not handed over: the passkey was cancelled, or took too long. Nothing changed.",
+  cannotOwnYet: (name) => name + " cannot own a team yet. Nothing changed: you are still the owner.",
+  done: (name) => name + " owns the team now, and you are an admin.",
+};
+
+// Whether the reader may hand the team to the member, as the service holds it (#433, ruling 92):
+// the owner, to any live member but a support membership. The service decides, and also refuses a
+// member who cannot own a team yet (ruling 94), which the page cannot know. A member whose account
+// is gone has no address to name, and is not offered.
+function mayHandOver(reader, member) {
+  return reader === "owner" && member.role !== "owner" && member.supportReason === null && member.address !== null;
+}
+
+// The button that begins a hand-over, in the member's own entry. Its press gets a passkey's
+// ceremony ready, then asks once more, naming the person and the address and what will happen:
+// they own the team at once, the reader becomes an admin, and only the new owner can give it back.
+// The second press asks for the passkey again (the service hands the team over only with a pass the
+// passkey made in the last two minutes), with nothing awaited before the browser's dialog; then
+// the team's pass is made afresh from it, the hand-over sent with that pass, and the team read
+// again, where the reader is now an admin. A member who cannot own a team yet is said so, and not
+// why: the service does not say.
+function handOverButton(item, member) {
+  const actions = document.createElement("span");
+  actions.className = "actions hand-over";
+  const begin = stepButton("Hand over the team", async () => {
+    begin.disabled = true;
+    problem(null);
+    let ceremony;
+    try {
+      ceremony = await open();
+    } catch {
+      begin.disabled = false;
+      problem(messages.unavailable);
+      return;
+    }
+    begin.disabled = false;
+    const openedAt = Date.now();
+    const words =
+      member.name + " (" + member.address + ") will be the owner of this team at once, and you will be an admin. " +
+      "Only they can give it back to you." +
+      (member.scoped ? " They will see all of the team's data: the limit on what they see is taken away." : "") +
+      " Your passkey is asked for again.";
+    ask(item, words, "Hand over the team", () => {
+      // Four minutes, as the page holds a sign-in's ceremony: past them it is not used.
+      if (Date.now() - openedAt >= 4 * 60 * 1000) {
+        problem(messages.pressAgain);
+        return reread();
+      }
+      let asking;
+      try {
+        asking = navigator.credentials.get({ publicKey: requestOptions(ceremony.options) });
+      } catch (error) {
+        asking = Promise.reject(error);
+      }
+      return handOver(member, ceremony, asking);
+    });
+  });
+  actions.append(begin);
+  return actions;
+}
+
+// The passkey's answer: the account's pass, the team's from it, then the hand-over with that pass.
+async function handOver(member, ceremony, asking) {
+  let credential = null;
+  try {
+    credential = await asking;
+  } catch {
+    credential = null;
+  }
+  if (credential === null) {
+    note(null);
+    await reread();
+    problem(handOverSays.cancelled);
+    return undefined;
+  }
+  note(null);
+  const unanswered = async () => {
+    await reread();
+    problem(messages.unavailable);
+  };
+  const sent = async (path, body) => {
+    try {
+      return await post(path, body);
+    } catch {
+      return null;
+    }
+  };
+  const signed = await sent("/api/sign-in/finish", { ceremony: ceremony.id, credential: credentialJson(credential) });
+  if (signed === null || signed.status !== 200) {
+    return signed?.status === 400 ? lost(messages.notDone) : unanswered();
+  }
+  const picked = await sent("/api/sign-in/team", { pass: signed.body.pass, team: opened.team.id });
+  if (picked === null || picked.status !== 200) {
+    return picked?.status === 400 ? lost(messages.notDone) : unanswered();
+  }
+  keep(picked.body.pass, opened.team);
+  const handed = await sent("/api/members/hand-over", { pass: opened.pass, membership: member.membership });
+  if (handed !== null && handed.status === 400) {
+    return lost(messages.notDone);
+  }
+  if (handed === null || handed.status !== 200) {
+    return unanswered();
+  }
+  if (await reread()) {
+    // A refusal for age is said as a problem, and a hand-over made as done.
+    if (handed.body.handedOver === true) {
+      note(handOverSays.done(member.name));
+    } else {
+      problem(handOverSays.cannotOwnYet(member.name));
+    }
+  }
+  return undefined;
 }
 
 // The team as the service answered: an owner's or an admin's page has members; an engineer's has
