@@ -7,7 +7,10 @@ cover the pure pandas logic in ``_pick_holdout_sessions``.
 
 from __future__ import annotations
 
+import random
+
 import pandas as pd
+import pytest
 
 from motorsports_data_notebook.tire_model.validate import (
     FoldLaps,
@@ -188,6 +191,73 @@ def test_picker_stratifies_by_condition_with_a_smaller_rain_threshold() -> None:
     # Without conditions the legacy (track, car) behaviour is unchanged.
     legacy = _pick_holdout_sessions(sessions, laps, n_per_bucket=2, min_bucket_size=10)
     assert legacy == sorted(sids)[:2]
+
+
+def _seeded_case() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str]]:
+    """Two dry buckets (two tracks) and a wet one, as the production path sees them."""
+    dry_a = [f"a_{i:02d}" for i in range(13)]
+    dry_b = [f"b_{i:02d}" for i in range(11)]
+    wet = [f"w_{i:02d}" for i in range(5)]
+    rows = [{"session_id": s, "track_canonical": "tsukuba_2000", "car": "CarA"} for s in dry_a]
+    rows += [{"session_id": s, "track_canonical": "fuji", "car": "CarA"} for s in dry_b]
+    rows += [{"session_id": s, "track_canonical": "fuji", "car": "CarA"} for s in wet]
+    sessions = _make_sessions(rows)
+    laps = _make_laps_with_usable_per_session({s: 8 for s in dry_a + dry_b + wet})
+    cond = {**{s: "dry" for s in dry_a + dry_b}, **{s: "wet" for s in wet}}
+    return sessions, laps, cond
+
+
+def _folds(seed: int | None, n_per_bucket: int = 2) -> list[list[str]]:
+    sessions, laps, cond = _seeded_case()
+    out = []
+    for fold in range(20):
+        ids = _pick_holdout_sessions(
+            sessions, laps, n_per_bucket, 10, fold, session_condition=cond, seed=seed
+        )
+        if not ids:
+            break
+        out.append(ids)
+    return out
+
+
+class TestSeededPicker:
+    """``seed`` draws the folds another way (``check-pressure-holdout --draws``)."""
+
+    def test_no_seed_and_seed_zero_are_the_time_sorted_folds(self) -> None:
+        sessions, laps, cond = _seeded_case()
+        for fold in range(8):
+            plain = _pick_holdout_sessions(sessions, laps, 2, 10, fold, session_condition=cond)
+            assert (
+                _pick_holdout_sessions(
+                    sessions, laps, 2, 10, fold, session_condition=cond, seed=None
+                )
+                == plain
+            )
+            assert (
+                _pick_holdout_sessions(sessions, laps, 2, 10, fold, session_condition=cond, seed=0)
+                == plain
+            )
+        assert _folds(None)[0] == ["b_00", "b_01", "w_00", "w_01", "a_00", "a_01"]
+
+    @pytest.mark.parametrize("n_per_bucket", [2, 3])
+    def test_a_seed_gives_disjoint_folds_over_the_same_sessions(self, n_per_bucket: int) -> None:
+        plain = _folds(None, n_per_bucket)
+        for seed in (1, 2, 7):
+            folds = _folds(seed, n_per_bucket)
+            held = [s for ids in folds for s in ids]
+            assert len(held) == len(set(held))  # disjoint
+            assert set(held) == {s for ids in plain for s in ids}
+            assert len(folds) == len(plain)
+            assert folds != plain
+
+    def test_a_seed_is_the_documented_shuffle_and_deterministic(self) -> None:
+        sessions, laps, cond = _seeded_case()
+        ordered = sorted(f"a_{i:02d}" for i in range(13))
+        random.Random("3|('tsukuba_2000', 'CarA', 'dry')").shuffle(ordered)
+        got = _pick_holdout_sessions(sessions, laps, 2, 10, 1, session_condition=cond, seed=3)
+        assert [s for s in got if s.startswith("a_")] == ordered[2:4]
+        assert _folds(3) == _folds(3)
+        assert _folds(3) != _folds(4)
 
 
 def test_calculator_lap_inputs_use_bucket_g2_pace_scaled_and_lap_clock() -> None:

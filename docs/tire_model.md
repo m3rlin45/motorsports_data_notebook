@@ -7783,8 +7783,12 @@ removes.
 - **Session picking.** Within each eligible bucket the session_ids are
   sorted and `--n-folds` disjoint slices of `--n-per-bucket` are swept
   through them, so k-fold CV evaluates every session once until a bucket
-  runs out. Deterministic, reproducible. The per-fold line prints how many
-  dry / wet sessions are held out (dry / damp / wet before 2026-12-12).
+  runs out. Deterministic, reproducible. `lapsim check-pressure-holdout
+  --draws` also scores other draws: a seed other than 0 shuffles each
+  bucket's sorted sessions (`random.Random(f"{seed}|{bucket}")`) before
+  the slices are taken (docs/calculator_evaluation.md, the noise floor).
+  The per-fold line prints how many dry / wet sessions are held out
+  (dry / damp / wet before 2026-12-12).
 - **Lap filtering.** The first full lap of each stint
   (`lap_within_stint == 0`) is not scored, so numbers stay comparable with
   the v0 reports; the stint's first finite TPMS reading is the initial

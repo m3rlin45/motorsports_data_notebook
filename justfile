@@ -144,12 +144,11 @@ tire-sim-compare:
     run check-pressure                                   # F: a track the car has not run, and beside
     run check-pressure-holdout                           # FH: the standing holdout, MAE over folds
     run check-pressure-holdout --split KK-F KK-F-V2      # FHS: the KK-F fitted apart
-    run compare-pressure-holdouts --a "" --b __split     # FHC: pooled against split, row for row
+    run compare-pressure-holdouts --a "" --b __split-KK-F+KK-F-V2  # FHC: pooled against split
     run pressure-pace-margins                            # FHM: what a holdout by pace asks for
     for f in 0.25 0.5 0.8 0.9; do
         run check-pressure-holdout --fastest "$f"        # FHP: a lap time under the training pace
-        cp workspace/lapsim/reports/FHP_pressure_holdout_pace.md \
-           "workspace/lapsim/reports/FHP_pressure_holdout_pace_$f.md"
+        # each fraction its own report, FHP_pressure_holdout_pace__fast<percent>.md
     done
     ls -1 workspace/lapsim/reports/F*.md
 
