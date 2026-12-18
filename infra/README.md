@@ -241,6 +241,35 @@ null with no default, a default computed for every row, or a check that refuses 
 writes; the additive gate refuses the schema changes among these that it can read. What neither gate
 sees is a trigger, a function or a policy on an existing table: those stay with review.
 
+**The text gate** (#443 K10.5; `MigrationTextTests`): a migration file makes and alters tables and
+changes no row; a change to data runs as a job after the deploy, team by team. The test splits each
+shipped file into statements as PostgreSQL's lexer does, at semicolons outside strings, quoted
+names, dollar quotes and comments, and refuses a statement that does not begin `create table`,
+`create index`, `create unique index`, `alter table` or `comment on` (a `do` block, a `select`,
+`set`, `lock`, `truncate` or `analyze`, which start no command PostgreSQL's event triggers see,
+among them). It refuses what it does not read rather than learning it: a carriage return or another
+control character but a line feed and a tab, anywhere (PostgreSQL ends a line comment at a carriage
+return); a character beyond ASCII outside a string, a quoted name and a comment (PostgreSQL reads it
+as part of a name, and a dollar sign after it as more of the name); an `E''` string, a `U&''` string
+or a `U&""` name, which take escapes; a backslash in any other string, an escape where
+`standard_conforming_strings` is off; a line of psql's beginning with a backslash; and a string, a
+comment or a dollar quote left open. It then runs the file as the runner runs it, as the migrator's
+login and role inside a block, under event triggers and functions of the superuser's that the file
+cannot reach, on the database the files before it made, with rows in every table they made (the test
+writes them: a file that makes a table adds its rows to the test's `Seeds`, or the test stops), in a
+transaction it rolls back. It refuses a file whose statements and the commands an event trigger sees
+start differ in number, order or kind, each allowed statement starting exactly one; any command but
+`CREATE TABLE`, `ALTER TABLE`, `CREATE INDEX` and `COMMENT` (a drop, a function, a view, a grant, a
+policy, a type, a table made from a query); a table PostgreSQL writes again whole, as a default
+computed per row or a changed type does; a change to a table's rows, by a hash of every table's rows
+over the columns it had before the file, which a dropped column changes too; rows left in a table
+the file makes; and any row the file inserted, updated or deleted, as PostgreSQL counts them for the
+transaction, which an insert undone by a delete does not escape. Row-level security un-forced and a
+trigger switched off carry the tag `ALTER TABLE`: the policy script forces row-level security again
+on each pass of `migrate`, and the catalog test refuses a trigger switched off. A file can tell that
+it runs under the gate (by its schema, say) and act otherwise in a deploy: what such a file does is
+caught only by the reading of its text, which is why that reading refuses what it is not sure of.
+
 **The first tables** (`cloud/Schema/migrations/0001_people_and_access.sql`; #443 K3.1 to K3.3):
 what the guard reads to admit a request to a team, and what a way in rests on.
 
