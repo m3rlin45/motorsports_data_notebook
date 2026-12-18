@@ -20,6 +20,7 @@
     <ProjectReference Include="..\Check\InfernoCloud.Check.csproj" />
     <ProjectReference Include="..\Data\InfernoCloud.Data.csproj" />
     <ProjectReference Include="..\Jobs\InfernoCloud.Jobs.csproj" />
+    <ProjectReference Include="..\Master\InfernoCloud.Master.csproj" />
     <ProjectReference Include="..\Schema\InfernoCloud.Schema.csproj" />
     <ProjectReference Include="..\Server\InfernoCloud.Server.csproj" />
     <ProjectReference Include="..\SignIn\InfernoCloud.SignIn.csproj" />
@@ -35,6 +36,7 @@
     <None Include="..\firebase.json" Link="cloud\firebase.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\signin_web\**" Link="cloud\signin_web\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\web\**" Link="cloud\web\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Master\pages\**" Link="cloud\Master\pages\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
