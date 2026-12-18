@@ -348,6 +348,7 @@ cloud-infra-check:
     infra/bootstrap/make_team_test.sh
     infra/bootstrap/prove_mail_test.sh
     infra/bootstrap/mail_key_test.sh
+    infra/bootstrap/trigger_rights_test.sh
     cloud/deploy/tests/deploy_test.sh
     cloud/deploy/tests/no_edit_test.sh
     cloud/deploy/tests/additive_test.sh
