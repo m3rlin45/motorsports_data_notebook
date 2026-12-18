@@ -2,8 +2,9 @@ namespace InfernoCloud.Data;
 
 /// <summary>
 /// The statements of the job runner (#434 B8), sent as its role (<see cref="SystemDatabase.Role"/>).
-/// None acts for a team or an account: each crosses every account by design, and reads or writes
-/// no team table.
+/// None acts for a team or an account: the sweep crosses every account by design and reads or
+/// writes no team table; the clearing of closed invitations' addresses goes through the teams one
+/// at a time, each statement bound to its team.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,11 +19,15 @@ namespace InfernoCloud.Data;
 /// </para>
 /// <para>
 /// A transaction of the sweep's holds at most one row, the one its statement deletes, and that
-/// row's own ceremonies, which a recovery's deletion takes with it by the key's cascade. The role
-/// reads only the columns these statements test (Policies.cs). A runner taken over could delete
-/// rows that are still live, which signs people out and starts the counts of recoveries and
-/// changes of address again; it can make or change nothing, and only the runner's own account, or
-/// the pipeline that builds its image, reaches it.
+/// row's own ceremonies, which a recovery's deletion takes with it by the key's cascade; one of the
+/// clearing's holds the closed invitations of one team whose address it clears (the table has no
+/// trigger, and an address is in no key). The role reads only the columns these statements test,
+/// and no address (Policies.cs). A runner taken over could
+/// delete rows that are still live, which signs people out and starts the counts of recoveries
+/// and changes of address again, and clear the address of an invitation closed a day ago, which
+/// this does anyway; it can make nothing, change nothing else, read no address and see no open
+/// invitation, and only the runner's own account, or the pipeline that builds its image, reaches
+/// it.
 /// </para>
 /// <para>
 /// Picking rows under <c>for update skip locked</c> would keep the sweep from waiting, but
@@ -165,7 +170,47 @@ internal static class SystemSql
         select (select sign_in_id from picked) as picked, (select sign_in_id from gone) as gone
         """
     );
+
+    // --- Clearing the address of a closed invitation (#434 B8, K3.3) -----------------------------
+
+    /// <summary>
+    /// The registry's next team after the one given, by id: what the clearing goes through, one
+    /// team at a time; none after the last. Its id alone. A team that leaves the registry meanwhile
+    /// has nothing left to clear, and one that comes into it has no invitation old enough.
+    /// </summary>
+    internal static readonly Statement<TeamAfter, RegistryTeam> NextTeam = Statement<TeamAfter, RegistryTeam>.Of(
+        "select id from operator.team where id > @After order by id limit 1"
+    );
+
+    /// <summary>
+    /// The team's invitations not accepted, revoked or expired, and made over 25 hours ago: their
+    /// address cleared, in one update. An address's invitations are counted over the last 24 hours
+    /// (Invitations.cs), the team's and the environment's by their rows whatever their address,
+    /// and nothing else reads the address of an invitation that is not pending, so one this old is
+    /// read by nothing. The role cannot read an address (Policies.cs): its policy on the update
+    /// leaves out the invitations whose address is cleared already, which are not written again,
+    /// and its policies let it see only such invitations and write nothing but a null address.
+    /// The condition is written here as well, as the policies have it, so that the statement says
+    /// on its own what it clears: an invitation accepted while the update waited for it is left as
+    /// the acceptance left it (an acceptance clears the address itself) by either.
+    /// It answers how many it cleared. A team makes at most ten invitations a day
+    /// (Invitations.cs), so what one update holds is at most what that allows since the last run,
+    /// and at the first run since invitations began.
+    /// </summary>
+    internal static readonly Statement<None, None> ClearInvitationAddresses = Statement<None, None>.Of(
+        """
+        update team.invitation set email = null
+        where team_id = @team and accepted_at is null
+            and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'
+        """
+    );
 }
+
+/// <summary>Where the clearing has gone through the registry to: the last team's id, or none at the start (<see cref="SystemSql.NextTeam"/>).</summary>
+internal sealed record TeamAfter(Guid After);
+
+/// <summary>A team of the registry, by id (<see cref="SystemSql.NextTeam"/>).</summary>
+internal sealed record RegistryTeam(Guid Id);
 
 /// <summary>What a statement of the sweep did (<see cref="SystemSql"/>).</summary>
 /// <param name="Picked">The row it picked as due; null where nothing of its kind is due.</param>
