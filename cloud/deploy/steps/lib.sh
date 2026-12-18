@@ -140,8 +140,10 @@ serves() {
 # run_job JOB: one of the run's steps on the database (#434 B10): the job is given this run's
 # image and its command, started, and waited for. The step fails unless the job's one task
 # succeeded, which it reads from the execution itself. What the job printed is copied here, so
-# that the build's log says what a failed step found.
+# that the build's log says what a failed step found. SETTINGS (NAME=value,...), if given, are told
+# to this execution alone, over what OpenTofu gave the job: the rehearsal's database (rehearse.sh).
 # In an environment with no database there is no job, and the step passes having done nothing.
+#   run_job JOB [SETTINGS]
 run_job() {
   # Taken into a variable first: a run with no word of a database stops here, and is not read
   # as "no database".
@@ -154,7 +156,7 @@ run_job() {
   gcloud run jobs update "$1" --project="$PROJECT_ID" --region="$REGION" --quiet \
     --image="$(cat "$RUN_DIR/image")" --args="$(command_of "$1")"
   execution="$(gcloud run jobs execute "$1" --project="$PROJECT_ID" --region="$REGION" --async \
-    --format='value(metadata.name)')"
+    ${2:+"--update-env-vars=$2"} --format='value(metadata.name)')"
   if [ -z "$execution" ]; then
     echo "$1: no execution was started"
     return 1
