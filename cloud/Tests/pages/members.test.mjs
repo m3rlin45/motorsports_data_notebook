@@ -1544,6 +1544,11 @@ const auditEntries = [
     ],
   }),
   auditEntry("a-1", "account recovered", "user", { actorName: markup, target: markup, details: [] }),
+  auditEntry("a-0", "membership removed", "person", {
+    actorName: "Hana Mori",
+    target: "Kenji Sato",
+    details: [part("member", { name: "Kenji Sato" }), part("role", { text: "driver" })],
+  }),
 ];
 
 // A line's pieces as text, a time as the instant it holds.
@@ -1599,6 +1604,7 @@ test("Show what was done reads the newest page with the team's pass, newest firs
       "As a driver; a guardian's consent confirmed <2026-12-01T10:00:00+00:00>; confirmed by a former member; also recorded: a kind the page does not know what it says",
     ],
     ["Account recovered by email: " + markup, "By " + markup, null],
+    ["Member removed: Kenji Sato", "By Hana Mori", "As a driver"],
   ]);
   const time = page.found.get("audit").children[0].children.find((each) => each.className === "detail").children.find((each) => each.tag === "time");
   assert.equal(time.dateTime, "2026-12-17T09:00:00+00:00");

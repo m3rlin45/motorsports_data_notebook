@@ -661,6 +661,8 @@ public sealed class MembersTablesTests(TestCluster cluster)
     {
         var a = await OneTeam();
         var (membership, user) = await World.AddMemberAsync(cluster, a, "A young driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        var person = await look.ScalarAsync<Guid>("select person_id from team.membership where id = @id", Cancel, ("id", membership));
         await SignIn(connection =>
             connection.RunAsync(
                 "update team.membership set guardian_consent_at = timestamptz '2026-12-01 09:30:00+00', guardian_consent_by = @by where id = @id",
@@ -671,12 +673,11 @@ public sealed class MembersTablesTests(TestCluster cluster)
         );
         await SignIn(connection => connection.RunAsync("update team.membership set guardian_consent_at = null, guardian_consent_by = null where id = @id", Cancel, ("id", membership)));
 
-        await using var look = cluster.AsSuperuser();
         Assert.Equal(
             $"""
-            membership made | user {user}, role driver
-            membership changed | user {user}, role driver, guardian's consent {await look.ScalarAsync<string>("select timestamptz '2026-12-01 09:30:00+00'::text", Cancel)}, confirmed by {a.Person}
-            membership changed | user {user}, role driver
+            membership made | user {user}, person {person}, role driver
+            membership changed | user {user}, person {person}, role driver, guardian's consent {await look.ScalarAsync<string>("select timestamptz '2026-12-01 09:30:00+00'::text", Cancel)}, confirmed by {a.Person}
+            membership changed | user {user}, person {person}, role driver
             """.ReplaceLineEndings("\n"),
             await look.ScalarAsync<string>(
                 "select string_agg(concat_ws(' | ', action, detail), E'\n' order by id) from team.audit_outbox where target_id = @id",
