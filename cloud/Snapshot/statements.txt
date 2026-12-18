@@ -1679,6 +1679,14 @@ SystemSql.ClearInvitationAddresses
     | where team_id = @team and accepted_at is null
     |     and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'
 
+SystemSql.DeleteAgedAuditEntries
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from team.audit_outbox where team_id = @team and now() - at > interval '180 days'
+
 SystemSql.NextTeam
   file Data/SystemSql.cs
   arguments TeamAfter

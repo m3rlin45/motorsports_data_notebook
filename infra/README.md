@@ -109,7 +109,7 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables, and `guard_owner`, which owns the guard's functions; cannot make a role or a membership. One connection |
 | `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
 | `signin@…` | the sign-in service | takes `signin_role`: the accounts, and what a way in rests on. Eight connections |
-| `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, going through every team's id. One connection |
+| `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, and deletes the audit entries written over 180 days ago, the only entries it sees, going through every team's id. One connection |
 
 | the support reader's | a person, by hand (below) | takes `support_role`: reads one team's rows after an entry, writes nothing. One connection. Not made by OpenTofu: it is a database user of the owner's own Google account, made by `bootstrap/support_reader.sh`, and its address is in no file |
 
@@ -209,6 +209,20 @@ execution's log, one line a kind.
   by how they ended (finished, given up, failed) and names none, and a team that failed fails the
   run. A run sends one update a team and no more, and none counts to the sweep's 5,000: a team
   makes at most ten invitations a day, so what one update holds is bounded by that.
+- **The deletion of audit entries past their 180 days**, after the clearing: an entry of
+  `team.audit_outbox` written over 180 days ago, by the database's own clock, is deleted, so that
+  the audit log keeps its 180 days (#433, ruling 39) and an address a change of address wrote
+  (ruling 100) goes with its entry, after its account is deleted too (#643). Team by team as the
+  clearing goes, one delete a team in a transaction of its own, with the same wait, counts and
+  failure. The runner reads of an entry its team and its time and nothing it says, and its own
+  policies on the table (`system_read`, `system_delete`) show it and let it delete only the
+  entries past their 180 days: the delete's policy is all that keeps a younger entry from a
+  delete that names no column, and a test sends one. No step updates or deletes an entry, and an
+  entry being added is no row the delete takes, so the delete and any step that writes an entry
+  never wait for each other; only another delete of the same entries does. The runner runs every
+  hour, so a delete takes the entries that passed their 180 days since the run before, and it
+  finds the team's entries by the key's team, at most 180 days and an hour of them: no index on
+  the time is kept, and none is counted to the sweep's 5,000.
 - **What it costs**, from Google's pages as read on 2026-12-16, per environment: 720 runs a month
   of a minute each (Cloud Run bills a job's task by the 100 ms with a minimum of one minute) is
   43,200 vCPU-seconds and 21,600 GiB-seconds, inside the free tier of 240,000 vCPU-seconds and
@@ -217,7 +231,9 @@ execution's log, one line a kind.
   `https://cloud.google.com/run/pricing`). Cloud Scheduler is $0.10 a job a month, with three
   jobs free per billing account (`https://cloud.google.com/scheduler/pricing`).
 - **Not yet**: the purge of what a team or an account leaves when it is deleted, and the ledger
-  of replays; each comes with its own piece and its own grants.
+  of replays; each comes with its own piece and its own grants. Nor the export of the audit log
+  to long-term storage, each team's BigQuery dataset (#434 B10; #443 K4): until it is built the
+  outbox is the log's only copy, no page shows it, and an entry is gone for good at 180 days.
 
 **Two scripts and a test.** A script is a list of rules, each a query that answers the statements
 that would make it hold, so a run changes only what differs and lists each change. The roles
@@ -355,7 +371,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
 | `team.person` | the team's record of someone, with the name the team wrote |
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it. An admin's is never scoped (`0007`; #433, ruling 103) |
-| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log |
+| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log. Kept 180 days: the job runner deletes an entry written before that (below), and nothing copies one anywhere yet |
 | `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day, until the job runner clears it 25 hours after the invitation was made). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent; both are carried to the membership ("Who may join" below). An owner's is never scoped and carries no consent, and an admin's is never scoped (`0007`). Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
 | `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists |
@@ -410,7 +426,7 @@ makes can be run by nobody until the script says who.
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
 | `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in three steps only: a recovery, the account's passkeys and passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
-| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or function of the guard's |
+| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `team` too: delete an audit entry written over 180 days ago, and see only those, by its own policies (`system_read`, `system_delete`), reading of each its team and when it was written and nothing it says, who acted or on what. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or function of the guard's |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -947,7 +963,7 @@ address can be asked for.
   ceremonies) and changes of address. The two statements that cross teams are in
   `SignInAcrossTeamsSql.cs`, with their reasons. No mail is sent.
 - **What stays**: each team's person rows and their names (#434 B8), the team's data, its audit
-  rows (with an address, under ruling 100, for their 180 days), invitations to the account's
+  rows (with an address, under ruling 100, for their 180 days, when the job runner deletes them), invitations to the account's
   address and invitations its person made that were not pending (the job runner clears their
   address 25 hours after each was made). Those to the account's address
   or naming its person stay because invitations by mail make none for a live member or their
