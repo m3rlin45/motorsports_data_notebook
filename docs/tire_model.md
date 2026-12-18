@@ -1688,9 +1688,11 @@ Fitted tables:
     times of the car's logged range of use at the layout, or of its range
     over its layouts where it has not run this one. A wet row's slow end is
     the wet laps'.
-  - **Wet:** a wet cell carries a simulated row only where
-    the model has a logged lap time for that exact condition (rule (c),
-    §2.12 "The cutover"). Elsewhere it reads the logged chain.
+  - **Wet:** every cell with a committed track and a car model carries a
+    simulated wet row for the heat, the curve and the lap time, read at
+    the raw car's wet fed use (§2.12 "The wet cells from the wet car").
+    Until 2026-12-17 only a cell where the model had a logged lap time for
+    that exact condition did (rule (c), §2.12 "The cutover").
   - **How they are read** (schema §9 of the cutover; `predict._entry_row`,
     `_answering_rows`, mirrored in both ports):
     - A simulated row answers only its own exact condition, chosen by its
@@ -7580,6 +7582,10 @@ direct solve.
     chain's 1 s bins (`TableExport`);
   - the raw car's fed use, the layout's own where it has run the layout,
     else the median over its layouts;
+  - its wet fed use (`fed.wet`, since 2026-12-17, below): the same reading
+    of its wet sessions, the layout's own where it has run the layout in
+    the wet, else the median over its layouts with wet sessions, else its
+    car model's;
   - the table's support (dry and wet ranges of use);
   - what it assumes, and the commit, date and dataset it was made at;
   - an index with GSI's attribution.
@@ -7615,11 +7621,13 @@ direct solve.
 - **What a cell is served** (`lapsim/served.py`, the shipping rules):
   - **dry:** the table read log-log at the fed use's lap time, with the
     knots as its curve (`method: "sim"`, `support`);
-  - **wet:** served only where the model has a logged typical lap
-    time for exactly that condition. The dry table is read there (#208's
-    ruling), and the lap-time row stays the logged one. Elsewhere the cell
-    keeps its logged answer (the lead, 2026-11-27: a dry pace must not
-    become a wet prefill);
+  - **wet:** the wet car run on the track (the owner, #547; since
+    2026-12-17, below): the same table read at the raw car's wet fed use,
+    so the heat, the curve and the lap time are all the simulation's and
+    no logged wet lap time is needed. Until then a wet cell was served
+    only where the model had a logged typical lap time for exactly that
+    condition, the table read there and the lap-time row left the logged
+    one (the lead, 2026-11-27: a dry pace must not become a wet prefill);
   - **out-lap:** the car's own logged out-lap wherever the condition chain
     reaches one at the track. Only where none does is it the simulated
     out-lap, which is driven at the flying knob (#377).
@@ -7711,6 +7719,85 @@ paired per lap and tyre, ± session / date-clustered SE:
   lap the fit's filters keep, so that cell has no logged entry and is
   sim-only. The refresh enters as training data, and as the simulation's
   fed uses at those two cells.
+
+**The wet cells from the wet car (#547; 2026-12-17).** The owner's
+decision: a wet cell is the wet car run on the track, and needs no
+logged wet lap. The car model's wet side is the same car at a lower use
+on the same track (gate D2), so what was missing was the use.
+
+- **The wet fed use** (`pressure_gate.fed_uses`) is made as the dry one
+  (`car_gate.fed_use`), on the wet sessions: the use at which the car's
+  lap of the layout takes a wet session's median flying lap time, the
+  median over the sessions at a layout, then over the raw car's layouts
+  with wet sessions. A layout the raw car has run in the wet takes its
+  own, any other layout the median over those, and a raw car with no wet
+  session takes the median of its car model's raw cars that have one. It
+  is a fitted input of the car model like the dry one: a fold makes it
+  from the sessions left, and the export carries it in each file
+  (`fed.wet`, with where it is from).
+- **On all data:**
+
+  | raw car | wet fed use at its wet layouts (sessions) | elsewhere | dry fed use |
+  |---|---|---|---|
+  | Inferno 86 | Sodegaura 0.503 (6), Tsukuba 0.612 (10) | 0.558 | 0.77–0.93 |
+  | KK-SII | Fuji 0.502 (4), Tsukuba 0.650 (5) | 0.576 | 0.79–0.85 |
+  | KK-F | Tsukuba 0.685 (5) | 0.685 | 0.87–0.88 |
+  | KK-F-V2 | none | 0.685 (the KK-F's) | 0.86 |
+
+  One car's wet layouts differ by 0.11 and 0.15 of use, far more than its
+  dry ones: the days were not equally wet. A carried wet fed use is
+  therefore a weaker reading than a carried dry one. The KK-F's rests on
+  Tsukuba alone, so its wet lap at Fuji is 124.5 s where the KK-SII's,
+  from its own wet Fuji sessions, is 138.3 s.
+- **What a wet cell reads** (`served.sim_entry`): the heat, the curve and
+  the typical lap time, all from the table at the wet fed use, written
+  beside the logged rows as in the dry. A wet cell has no simulated entry
+  only where the raw car has no wet fed use (no raw car of its car model
+  has a wet session) or the table has no lap of it; `entry_coverage`
+  gives the reason. The out-lap is not changed here.
+- **Coverage** (`entry_coverage`, the 20 offered wet cells; the 20 dry
+  ones are unchanged):
+
+  | lookup | before | after |
+  |---|---|---|
+  | heat, curve | 7 sim, 6 logged, 7 averaged | 20 sim |
+  | lap time | 13 logged, 7 averaged | 20 sim |
+  | out-lap | 13 logged, 7 averaged | 13 logged, 7 sim |
+
+  Of the 13 cells that were not simulated, 6 answered with the cell's dry
+  entry (the wet falling back to the dry) and 7 with a track average. Of
+  the 13 logged out-laps, 6 are the cell's dry out-lap by the same
+  fallback.
+- **The prefilled wet lap time** is now the simulation's. Where the raw
+  car has logged wet laps of its own it moved by −1.1 to +1.3 s (the
+  Inferno 86, the KK-F and the KK-SII at Tsukuba, the KK-SII at Fuji).
+  Where it was the pooled car's, another condition's or a track average
+  it moved by much more: the KK-F at Fuji from 139.3 s (the pooled formula
+  cars', which are the KK-SII's sessions) to 124.5 s, the Inferno 86 at
+  Fuji from 130.1 s (its dry lap) to 146.8 s, at Sodegaura from 79.9 s
+  (dry) to 98.9 s, at Suzuka from 143.7 s (the formula cars' lap) to
+  181.5 s. Four of the
+  Inferno 86's five wet laps (all but Tsukuba) are slower than the slow
+  end of the wet support of their own curve by 2 to 7 s, so the
+  calculators flag the prefilled pace there.
+- **The standing holdout** (strict, the standing draw, 16 folds, 131
+  sessions, 5,912 rows; mbar) before and after, on the same folds and the
+  same rows:
+
+  | | calculator | served before | served after | after − before, per session |
+  |---|---|---|---|---|
+  | all | 35.47 | 35.58 | 35.58 | +0.000 ± 0.001 |
+  | dry (111 sessions) | 35.43 | 35.63 | 35.63 | 0 (no row moved) |
+  | wet (20) | 35.74 | 35.28 | 35.29 | +0.001 ± 0.008 |
+
+  The calculator's rows are the same row for row. No wet prediction moved
+  by more than 0.27 mbar: a held-out session is asked at its own lap
+  time, and the heat at a typed lap time is the table's whatever lap the
+  entry stands for. **The holdout scores none of the newly simulated
+  cells.** All 20 held-out wet sessions are in the four buckets with
+  logged wet laps (the Inferno 86, the KK-F and the KK-SII at Tsukuba, the
+  KK-SII at Fuji), which were served from the simulation before. What the
+  change adds is coverage, and it is not scored.
 
 **Batches, and speed.** The solver works on a batch of laps of one
 track, each with its own car and its own u (`solver.solve_laps`,

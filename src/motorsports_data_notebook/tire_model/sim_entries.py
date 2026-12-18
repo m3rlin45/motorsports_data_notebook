@@ -17,8 +17,9 @@ code the standing holdout's ``served`` arm is scored with.
   (``simulation.placed`` false, with the reason).
 - **The cells.** A raw car's export at a layout serves the track the
   layout is the main layout of (its venue's ``default_layout``), in each of
-  :data:`SIM_CONDITIONS`, the dry first (a wet row is read at the
-  lap time the chain then gives it).
+  :data:`SIM_CONDITIONS`: the dry at the export's fed use, the wet at its
+  wet fed use (``fed.wet``), the wet car run on the same track. Every cell
+  with a committed track and a car model so has a dry and a wet row.
 - **What it says it did.** ``simulation`` records the export's making, the
   conditions, the rules and GSI's attribution; ``entry_coverage`` is, per
   cell the calculators offer, which kind of row each lookup answers with
@@ -243,7 +244,18 @@ def place_simulated(
             notes[(track, raw)] = "no fed use"
             continue
         src = SimSource.of(exp, shares[raw])
-        out, why = srv.serve_cell(out, src, ones, track, raw, use, conditions, srv.SHIPPING)
+        wet = (exp.fed.get("wet") or {}).get("use")
+        out, why = srv.serve_cell(
+            out,
+            src,
+            ones,
+            track,
+            raw,
+            use,
+            conditions,
+            srv.SHIPPING,
+            wet_use=None if wet is None else float(wet),
+        )
         for cond, how in why.items():
             if how != srv.SIM:
                 notes[(track, raw, cond)] = how

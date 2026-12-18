@@ -6,7 +6,9 @@ import copy
 
 import numpy as np
 import pandas as pd
+import pytest
 
+from motorsports_data_notebook.tire_model.lapsim import pace
 from motorsports_data_notebook.tire_model.lapsim import pressure as pr
 from motorsports_data_notebook.tire_model.lapsim import served as srv
 from motorsports_data_notebook.tire_model.predict import (
@@ -15,6 +17,9 @@ from motorsports_data_notebook.tire_model.predict import (
     _lookup_outlap,
 )
 
+from .test_car_gate import _model, _oval_track
+from .test_holdout import SHARE
+from .test_pace import _ranged
 from .test_pressure import TYRES, _fold_model
 
 HEAT = "g2_typ_by_track_car_cond"
@@ -158,24 +163,66 @@ class TestWetOutLap:
         assert not srv.logged_outlap(model, "b", "c", "wet")
 
 
-class TestWetLapTime:
-    def test_the_wet_keeps_the_models_lap_time_row(self) -> None:
+@pytest.fixture(scope="module")
+def source() -> pr.SimSource:
+    track = _oval_track()
+    track.meta["pit"] = {"s_join_m": 400.0, "v_join_ms": 15.0, "rolling_s": 20.0, "n": 12}
+    table = pace.build_table(_ranged(_model(), oval=(0.80, 0.97)), track)
+    return pr.SimSource.of(table.laps_export(), SHARE)
+
+
+class TestWetFedUse:
+    """A wet cell is the wet car run on the track: the table at the wet
+    fed use, with no logged wet lap time."""
+
+    RULES = srv.RULES["shipping_unrounded"]
+
+    def test_the_wet_entry_is_the_table_at_the_wet_fed_use(self, source) -> None:
+        ones = np.ones(4)
+        dry, how = srv.sim_entry(source, ones, "dry", 0.9, self.RULES, 0.6)
+        wet, how_wet = srv.sim_entry(source, ones, "wet", 0.9, self.RULES, 0.6)
+        assert how == how_wet == srv.SIM and dry is not None and wet is not None
+        assert dry.lap_time_s == source.export.lap_time_at(0.9)
+        assert wet.lap_time_s == source.export.lap_time_at(0.6) > dry.lap_time_s
+        assert (wet.q < dry.q).all()  # the same car at a lower use
+        want = source.entry(ones, use=0.6)
+        assert want is not None and list(wet.q) == list(want.q)
+        # the committee read the dry fed use in every condition
+        committee, _ = srv.sim_entry(source, ones, "wet", 0.9, srv.COMMITTEE, 0.6)
+        assert committee is not None and committee.lap_time_s == dry.lap_time_s
+
+    def test_no_wet_fed_use_or_no_lap_of_it_no_wet_entry(self, source) -> None:
+        ones = np.ones(4)
+        got, why = srv.sim_entry(source, ones, "wet", 0.9, self.RULES, None)
+        assert got is None and "no wet fed use" in why
+        got, why = srv.sim_entry(source, ones, "wet", 0.9, self.RULES, 0.2)  # under the knots
+        assert got is None and "outside the pace table" in why
+
+    def test_a_wet_cell_is_served_with_no_logged_wet_lap_time(self, source) -> None:
         model = _fold_model()
-        model[LAP].append(
-            {
-                "track_canonical": "a",
-                "car": "c",
-                "condition": "wet",
-                "lap_time_typ_s": 66.0,
-                "n_laps_used": 9,
-            }
+        assert not [r for r in model[LAP] if r["condition"] == "wet"]
+        got, how = srv.serve_cell(
+            model, source, np.ones(4), "b", "c", 0.9, ("dry", "wet"), self.RULES, wet_use=0.6
         )
-        got = srv.serve(model, "a", "c", "wet", _entry(), srv.SHIPPING, keep_lap_row=True)
-        assert _cell(got, LAP, "a", "c") == _cell(model, LAP, "a", "c")
-        assert _lookup_lap_time(got, "a", "c", "wet")[0] == 66.0
-        assert [r["source"] for r in _cell(got, HEAT, "a", "c") if r["condition"] == "wet"] == [
-            "sim"
-        ]
+        assert how == {"dry": srv.SIM, "wet": srv.SIM}
+        assert _lookup_lap_time(got, "b", "c", "wet")[0] == source.export.lap_time_at(0.6)
+        assert _lookup_lap_time(got, "b", "c", "dry")[0] == source.export.lap_time_at(0.9)
+        wet = [r for r in _sims(got, LAP, "b", "c") if r["condition"] == "wet"]
+        assert len(wet) == 1  # a simulated lap-time row of the wet's own
+        assert _lookup_g2(got, "b", "c", "wet", "fl")[0] < _lookup_g2(got, "b", "c", "dry", "fl")[0]
+
+    def test_without_a_wet_fed_use_the_wet_is_not_served_and_says_why(self, source) -> None:
+        model = _fold_model()
+        got, how = srv.serve_cell(
+            model, source, np.ones(4), "b", "c", 0.9, ("dry", "wet"), self.RULES
+        )
+        assert how["dry"] == srv.SIM and "no wet fed use" in how["wet"]
+        assert [r["condition"] for r in _sims(got, HEAT, "b", "c")] == ["dry"]
+
+    def test_the_shipping_rules_read_the_uses_to_the_exports_digits(self, source) -> None:
+        src, use, wet = srv.as_served(source, 0.123456789, srv.SHIPPING, 0.987654321)
+        assert (use, wet) == (0.1234568, 0.9876543)
+        assert srv.as_served(source, 0.5, srv.SHIPPING)[2] is None
 
 
 class TestScored:
@@ -229,19 +276,3 @@ class TestBesideTheLoggedRows:
         assert _lookup_g2(model, "a", "s", "dry", "fl")[0] == 4.0
         # a raw car with no row of its own reads the pooled sim row before the pooled logged one
         assert _lookup_g2(model, "a", "r", "dry", "fl")[0] == 9.0
-
-
-class TestRuleC:
-    def test_no_logged_lap_time_in_the_condition_no_wet_entry(self) -> None:
-        from motorsports_data_notebook.tire_model.lapsim.export import TableExport
-
-        model = _fold_model()
-        assert srv.logged_lap_time(model, "a", "c", "wet") is None
-        assert srv.logged_lap_time(model, "a", "c", "dry") == 60.0
-        src = pr.SimSource(export=TableExport.__new__(TableExport), heat=np.ones((2, 4)))
-        got = srv.sim_entry(src, np.ones(4), model, "a", "c", "wet", 0.9, srv.SHIPPING)
-        assert got == (None, False)
-
-    def test_a_simulated_lap_time_is_not_a_logged_one(self) -> None:
-        model = srv.serve(_fold_model(), "b", "c", "dry", _entry(), srv.SHIPPING)
-        assert srv.logged_lap_time(model, "b", "c", "dry") is None

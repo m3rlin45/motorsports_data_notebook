@@ -59,7 +59,7 @@ docs/weather_sources.md) moves sessions between buckets and so between
 folds: a before/after comparison of a label change is on different folds
 unless the folds are held fixed, and says which it is.
 
-Each fold is fitted once and scored by four calculators on the same rows:
+Each fold is fitted once and scored by five calculators on the same rows:
 
 | arm | what answers for the session's cell |
 |---|---|
@@ -67,13 +67,14 @@ Each fold is fitted once and scored by four calculators on the same rows:
 | `table` | the simulation, as a precomputed pace table read at the typed lap time |
 | `direct` | the simulation, the lap of the typed lap time driven for the asking, in the session's air |
 | `direct_setup` | the same with the day's logged shift point and gears |
+| `served` | the simulation as it ships (`lapsim/served.py`): the fold's cell placed as the committed export's is, the table at the fold's fed use, the dry one in the dry and the wet one in the wet |
 
 **The holdout is strict** (the owner's ruling of 2026-12-15, #448). A
 fold's held-out sessions, and only those, are out of everything the
 prediction for them rests on but what the driver types:
 
 - the pressure model's fit (K, τ, κ, the force shares, the compound
-  multipliers), the frame factor and the fed use;
+  multipliers), the frame factor and the fed uses, dry and wet;
 - the tracks: every layout where the fold holds sessions out has a track
   of the fold's own, built as gate B2 builds one from the sessions left
   (the lap index's build verdicts without the held-out sessions; line,
