@@ -4,7 +4,9 @@
 #
 #   Cloud Scheduler (jobs-hourly)  --POST, as jobs-scheduler-->  Cloud Run job "jobs"  --as jobrunner-->  the database
 #
-# Today a run is the sweep of the account tables (cloud/Data/SystemSql.cs). The job runs the code
+# A run is the sweep of the account tables, then the purge of the teams whose 14 days are over,
+# whose every team purged has its entry in the ledger first (ledger.tf; cloud/Data/SystemSql.cs,
+# Ledger.cs). The job runs the code
 # the environment serves: a run's scheduled step gives it the run's image once the services serve
 # it (cloud/deploy/steps/scheduled.sh), after the migrate step has given its role its grants.
 # Until a run has done that the job is Google's sample job, which prints and ends and opens no
@@ -50,7 +52,7 @@ resource "google_service_account" "jobrunner" {
 
   project      = var.project_id
   account_id   = "jobrunner"
-  display_name = "The job runner: sweeps the account tables"
+  display_name = "The job runner: sweeps the account tables, purges deleted teams"
 }
 
 # The account Cloud Scheduler starts the job as: it may start that one job and do nothing else.
@@ -96,7 +98,7 @@ resource "google_cloud_run_v2_job" "jobs" {
           }
         }
 
-        # The database, the job runner's login and the environment's name, and nothing else.
+        # The database, the job runner's login and the environment's name.
         dynamic "env" {
           for_each = local.program_settings["jobs"]
 
@@ -104,6 +106,20 @@ resource "google_cloud_run_v2_job" "jobs" {
             name  = env.key
             value = env.value
           }
+        }
+
+        # The ledger's bucket, which the purge writes a team's entry to before it deletes the team
+        # (cloud/Data/Ledger.cs); and nothing else.
+        env {
+          name  = "INFERNO_LEDGER"
+          value = google_storage_bucket.ledger[0].name
+        }
+
+        # The operator's log (operator_log.tf), where the purge writes the ending of a break-glass
+        # still live in a team it purges, as the operator's own end does; and nothing else.
+        env {
+          name  = "INFERNO_OPERATOR_LOG"
+          value = google_storage_bucket.operator_log[0].name
         }
 
         volume_mounts {
@@ -136,7 +152,31 @@ resource "google_cloud_run_v2_job" "jobs" {
     google_project_service.api,
     google_project_iam_member.database_access,
     google_sql_user.login,
+    google_storage_bucket_iam_member.jobrunner_writes_ledger,
+    google_storage_bucket_iam_member.jobrunner_writes_operator_log,
   ]
+}
+
+# The job runner's account may add an entry to the ledger, on that bucket alone, and do nothing
+# else there: it neither reads, replaces nor deletes one (an upload of a name that is there already
+# is answered 412, which the purge reads as written by an earlier run).
+resource "google_storage_bucket_iam_member" "jobrunner_writes_ledger" {
+  count = var.identity ? 1 : 0
+
+  bucket = google_storage_bucket.ledger[0].name
+  role   = "roles/storage.objectCreator"
+  member = google_service_account.jobrunner[0].member
+}
+
+# The job runner's account may add an entry to the operator's log, on that bucket alone, as the
+# sign-in service's may: the ending of a break-glass its purge ends. It neither reads, replaces nor
+# deletes one.
+resource "google_storage_bucket_iam_member" "jobrunner_writes_operator_log" {
+  count = var.identity ? 1 : 0
+
+  bucket = google_storage_bucket.operator_log[0].name
+  role   = "roles/storage.objectCreator"
+  member = google_service_account.jobrunner[0].member
 }
 
 # The scheduler's account may start the job, on that job alone.

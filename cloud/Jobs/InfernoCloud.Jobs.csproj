@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The job runner (#434 B8): what the service does on its own, by the hour, as a Cloud Run job
-       under a login of its own. Today the sweep of the account tables. -->
+       under a login of its own: the sweep of the account tables, and the purge of a team whose 14
+       days are over. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>InfernoCloud.Jobs</RootNamespace>

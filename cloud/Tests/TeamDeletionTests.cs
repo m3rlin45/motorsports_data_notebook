@@ -112,9 +112,10 @@ public sealed class TeamDeletionTests(TestCluster cluster)
     /// Each change of the registry's row, from each start, by each role that can write it: what
     /// the trigger (or the rights) say. The sign-in service alone moves a mark, and only by the
     /// three moves (marked now for 14 days; restored while they run; brought to now while they
-    /// run); nobody, the superuser included, moves one otherwise, or writes a marked row's other
-    /// columns; a row is never marked half, nor made marked; and a status that is not a mark is
-    /// changed as before.
+    /// run), but the job runner's claim (deleted to purging once they are over), which is all the
+    /// runner may change of the row; nobody, the superuser included, moves one otherwise, or writes
+    /// a marked row's other columns; a row is never marked half, nor made marked; and a status that
+    /// is not a mark is changed as before, but by the job runner.
     /// </summary>
     private static readonly (string Role, From From, string Change, string Expected)[] Moves =
     [
@@ -154,6 +155,18 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         (Roles.Team, From.Active, "status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "no right"),
         (Roles.Support, From.Deleted, "status = 'active', deleted_at = null, purge_after = null, deleted_by = null", "no right"),
         (Roles.Migrator, From.Deleted, "purge_after = now()", "not a move"),
+        // The job runner's one move, the purge's claim, once the 14 days are over, and nothing else.
+        (Roles.System, From.DeletedOver, "status = 'purging'", "moved"),
+        (Roles.System, From.Deleted, "status = 'purging'", "not a move"),
+        (Roles.System, From.Active, "status = 'purging'", "half marked"),
+        (Roles.System, From.Active, "status = 'suspended'", "not a move"),
+        (Roles.System, From.Suspended, "status = 'active'", "not a move"),
+        (Roles.System, From.DeletedOver, "status = 'active'", "half marked"),
+        (Roles.System, From.DeletedOver, "status = 'deleted'", "not a move"),
+        (Roles.System, From.Purging, "status = 'deleted'", "not a move"),
+        (Roles.System, From.Purging, "status = 'purging'", "not a move"),
+        (Roles.System, From.DeletedOver, "status = 'purging', purge_after = now()", "no right"),
+        (Roles.System, From.Deleted, "deleted_by = null", "no right"),
     ];
 
     /// <summary>The change, in a transaction rolled back, from the start given: what came of it.</summary>
@@ -191,7 +204,7 @@ public sealed class TeamDeletionTests(TestCluster cluster)
     }
 
     [Fact]
-    public async Task OnlyTheSignInServiceMovesAMarkAndOnlyByItsThreeMoves()
+    public async Task OnlyTheSignInServiceMovesAMarkByItsThreeMovesAndTheJobRunnerClaimsOne()
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
