@@ -51,7 +51,7 @@ internal static class Snapshot
     private static readonly string[] Schemas = [.. Roles.Schemas.Select(schema => schema.Schema), Roles.SetupSchema];
 
     /// <summary>Settings under which the server writes a definition, a type and a constant the same way anywhere.</summary>
-    private const string Settings = """
+    internal const string Settings = """
         set local search_path = '';
         set local datestyle = 'ISO, YMD';
         set local intervalstyle = 'postgres';
@@ -177,29 +177,21 @@ internal static class Snapshot
         )
         {
             var arguments = StatementCheck.ArgumentsOf(statement);
-            await using var command = new NpgsqlCommand(statement.Text, connection);
-            foreach (var (name, type) in arguments)
-            {
-                command.Parameters.Add(
-                    new NpgsqlParameter
-                    {
-                        ParameterName = name,
-                        DataTypeName = StatementCheck.SentAs.TryGetValue(type, out var sent)
-                            ? sent
-                            : throw new InvalidOperationException(
-                                $"{statement}: its argument {name} is a {type.Name}, which the statement check does not know how the driver sends."
-                            ),
-                    }
-                );
-            }
+            var sent = arguments.Select(argument =>
+                (
+                    argument.Name,
+                    StatementCheck.SentAs.TryGetValue(argument.Type, out var type)
+                        ? type
+                        : throw new InvalidOperationException(
+                            $"{statement}: its argument {argument.Name} is a {argument.Type.Name}, which the statement check does not know how the driver sends."
+                        )
+                )
+            );
 
-            // Each column as the server describes it, its type named as the driver names it with its
-            // modifier (character varying(80), numeric(10, 2)).
-            var columns = new List<(string Name, string Type)>();
+            IReadOnlyList<(string Name, string Type)> columns;
             try
             {
-                await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancel);
-                columns.AddRange(Enumerable.Range(0, reader.FieldCount).Select(at => (reader.GetName(at), reader.GetDataTypeName(at))));
+                columns = await DescribeAsync(connection, statement.Text, sent, cancel);
             }
             catch (PostgresException refused)
             {
@@ -235,33 +227,82 @@ internal static class Snapshot
         return text.ToString();
     }
 
-    /// <summary>A statement as the snapshot of the statements holds it: what planning it needs.</summary>
+    /// <summary>
+    /// The columns of the row a statement answers, each as the server describes it, its type named
+    /// as the driver names it with its modifier (character varying(80), numeric(10, 2)): the
+    /// statement is parsed and described with each argument typed as given, and not run.
+    /// </summary>
+    /// <exception cref="PostgresException">The database refuses to prepare it.</exception>
+    internal static async Task<IReadOnlyList<(string Name, string Type)>> DescribeAsync(
+        NpgsqlConnection connection,
+        string text,
+        IEnumerable<(string Name, string Type)> arguments,
+        CancellationToken cancel
+    )
+    {
+        await using var command = new NpgsqlCommand(text, connection);
+        foreach (var (name, type) in arguments)
+        {
+            command.Parameters.Add(new NpgsqlParameter { ParameterName = name, DataTypeName = type });
+        }
+
+        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SchemaOnly, cancel);
+        return [.. Enumerable.Range(0, reader.FieldCount).Select(at => (reader.GetName(at), reader.GetDataTypeName(at)))];
+    }
+
+    /// <summary>A statement as the snapshot of the statements holds it: what planning it needs, and the row it answered.</summary>
     /// <param name="Arguments">Each argument's name and the type it is sent as.</param>
-    internal sealed record Held(string Name, string File, string Text, IReadOnlyList<(string Name, string Type)> Arguments);
+    /// <param name="RowName">The record its row was read into.</param>
+    /// <param name="Row">Each column of its row in order, with the type the database described.</param>
+    internal sealed record Held(
+        string Name,
+        string File,
+        string Text,
+        IReadOnlyList<(string Name, string Type)> Arguments,
+        string RowName,
+        IReadOnlyList<(string Name, string Type)> Row
+    );
 
     /// <summary>
     /// The statements read back from the snapshot's text: the shape a later check plans them by,
     /// against a schema newer than theirs, with no build of the commit that sent them. Each is
-    /// prepared with its arguments typed as written, as the statement check prepares one.
+    /// prepared with its arguments typed as written, as the statement check prepares one, and its
+    /// row set beside the one it answered.
     /// </summary>
+    /// <exception cref="FormatException">
+    /// A line is not one the snapshot writes, or a statement lacks a part: a file read wrongly would
+    /// plan less than it holds.
+    /// </exception>
     public static IReadOnlyList<Held> ReadStatements(string snapshot)
     {
+        string[] parts = ["file", "arguments", "row", "text"];
         var held = new List<Held>();
+        var number = 0;
         string? name = null;
-        string? file = null;
+        var said = new Dictionary<string, string>();
         List<(string, string)> arguments = [];
-        List<string>? lines = null;
-        var part = "";
+        List<(string, string)> row = [];
+        List<string> lines = [];
+        var part = -1;
+        FormatException Wrong(string why) => new($"Line {number} of the statements' snapshot {why}.");
         void Close()
         {
-            if (name is not null)
+            if (name is null)
             {
-                held.Add(new Held(name, file!, string.Join('\n', lines!), arguments));
+                return;
             }
+
+            if (part != parts.Length - 1 || lines.Count == 0)
+            {
+                throw Wrong($"follows {name}, which is not whole: a statement has its {string.Join(", ", parts)}, each once and in that order");
+            }
+
+            held.Add(new Held(name, said["file"], string.Join('\n', lines), arguments, said["row"], row));
         }
 
         foreach (var line in snapshot.ReplaceLineEndings("\n").Split('\n'))
         {
+            number++;
             if (line.Length == 0 || line.StartsWith('#'))
             {
                 continue;
@@ -270,27 +311,55 @@ internal static class Snapshot
             if (Heads(line))
             {
                 Close();
-                (name, file, arguments, lines, part) = (line, null, [], [], "");
+                (name, said, arguments, row, lines, part) = (line, [], [], [], [], -1);
+            }
+            else if (name is null)
+            {
+                throw Wrong("comes before any statement");
             }
             else if (line.StartsWith(TextLine, StringComparison.Ordinal))
             {
-                lines!.Add(line.Length == TextLine.Length ? "" : line[(TextLine.Length + 1)..]);
+                if (parts[Math.Max(part, 0)] != "text" || (line.Length > TextLine.Length && line[TextLine.Length] != ' '))
+                {
+                    throw Wrong("is not a line of a statement's text");
+                }
+
+                lines.Add(line.Length == TextLine.Length ? "" : line[(TextLine.Length + 1)..]);
             }
             else if (line.StartsWith("    ", StringComparison.Ordinal))
             {
-                if (part == "arguments")
+                var words = line[4..].Split(' ', 2);
+                if (words.Length != 2 || words[0].Length == 0 || words[1].Length == 0 || part < 0)
                 {
-                    var (argument, type) = (line[4..].Split(' ', 2)[0], line[4..].Split(' ', 2)[1]);
-                    arguments.Add((argument.TrimStart('@'), type));
+                    throw Wrong("is not a name and a type");
                 }
+
+                switch (parts[part])
+                {
+                    case "arguments" when words[0].StartsWith('@') && words[0].Length > 1:
+                        arguments.Add((words[0][1..], words[1]));
+                        break;
+                    case "row":
+                        row.Add((words[0], words[1]));
+                        break;
+                    default:
+                        throw Wrong($"is not one of the {parts[part]}'s lines");
+                }
+            }
+            else if (line.StartsWith("  ", StringComparison.Ordinal) && !line.StartsWith("   ", StringComparison.Ordinal))
+            {
+                var words = line[2..].Split(' ', 2);
+                part++;
+                if (part >= parts.Length || words[0] != parts[part] || (words.Length == 2) != (parts[part] != "text") || words is [_, ""])
+                {
+                    throw Wrong($"is not the {(part < parts.Length ? parts[part] : "next statement")} of {name}");
+                }
+
+                said[parts[part]] = words.Length == 2 ? words[1] : "";
             }
             else
             {
-                part = line[2..].Split(' ', 2)[0];
-                if (part == "file")
-                {
-                    file = line["  file ".Length..];
-                }
+                throw Wrong("is not one the snapshot writes");
             }
         }
 

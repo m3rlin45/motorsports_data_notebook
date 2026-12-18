@@ -43,6 +43,47 @@ jobs:
         working-directory: cloud
         run: dotnet format InfernoCloud.slnx --verify-no-changes
 
+      # The releases before this one, whose statements must still plan on this schema
+      # (LastReleaseStatementsTests; #443 K10.4, K10.5): a pull request's base, which staging's old
+      # server runs while a deploy rolls out, and GitHub's latest published release, which
+      # production runs (cloud-deploy-production.yml). Each is its snapshot alone.
+      - name: Find the newest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(cloud/deploy/github/latest_release.sh)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "The newest release is ${tag:-none}."
+
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.base_ref }}
+          path: released/base
+          sparse-checkout: cloud/Snapshot
+
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.tag != ''
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          path: released/release
+          sparse-checkout: cloud/Snapshot
+
+      - name: Name them to the tests
+        env:
+          BASE: ${{ github.base_ref }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          named=""
+          if [ -d released/base ]; then named="$BASE=$PWD/released/base"; fi
+          if [ -n "$TAG" ]; then named="${named:+$named;}$TAG=$PWD/released/release"; fi
+          for release in released/*; do
+            [ -d "$release" ] || continue
+            if [ -f "$release/cloud/Snapshot/statements.txt" ]; then echo "$release has a snapshot of its statements."; else echo "$release has none: it is passed."; fi
+          done
+          echo "INFERNO_RELEASED_STATEMENTS=$named" >> "$GITHUB_ENV"
+
       - name: Run tests
         working-directory: cloud
         run: dotnet test InfernoCloud.slnx --verbosity normal
