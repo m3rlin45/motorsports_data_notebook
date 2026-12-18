@@ -7685,7 +7685,8 @@ direct solve.
     rows, the rounding. Two more are what ships but for its out-lap
     (#377): `logged_outlap` (the logged out-lap wherever the chain reaches
     one) and `flying_outlap` (the simulated out-lap at the flying lap's
-    use).
+    use). Since #547 the holdout scores the shipped arm alone ("The
+    holdout scores what ships", below), and these options are gone.
   - `SIM_CONDITIONS` was dry, damp and wet, on the re-evaluation below;
     dry and wet since damp was removed (2026-12-12, §2.9).
 - **Two commits** (the lead's ruling (B)):
@@ -8052,6 +8053,55 @@ simulated entry rows (schema 6, `sim_entries.ship_entries`).
   `warmup_table._write_warmup_table_parquet` flattens the pooled tables,
   which now hold the Inferno 86's simulated rows only; nothing reads the
   parquet.
+
+**The holdout scores what ships (#547; 2026-12-17).** `check-pressure-holdout`
+scores one model, the shipped one: each fold's cell placed by the shipping
+rules (`served.SHIPPING`) and each lap's inputs read through the
+calculators' one lookup (`validate.shipped_lap_inputs` on
+`predict.cell_row`). The rows keep `arm` = `served`, so a run pairs row
+for row with the served arm of runs before.
+
+- **What goes:** the `calculator` arm (the fold's logged entries through
+  the chain), the `table`, `direct` and `direct_setup` arms with their
+  shootout, `--arms`, `--served-rules` and `--served-steps`, and the
+  serving rules that left an entry or its out-lap to the logged chain
+  (`committee`, `sim_outlap`, `raw_rows`, `logged_outlap` and
+  `served.logged_outlap`). `flying_outlap` and `shipping_unrounded` stay
+  in `served.RULES` as data; nothing runs them. The per-session
+  differences against the calculator go from the report and the noise
+  floor; `compare-pressure-holdouts`, `--split`, `--fastest` and
+  `--draws` score the one model.
+- **A session the shipped model does not answer** (no simulated row for
+  its cell) has no rows and is listed with the reason; no fallback scores
+  it.
+- **The per-session difference, with its SE by date,** is between two
+  runs: `compare-pressure-holdouts` gives each session's change in its
+  MAE over every car, per condition and per raw car, ± its standard error
+  by session and by date (`paired_by_session`), and the sessions on which
+  the second run is nearer the TPMS. On the runs the out-lap commit was
+  measured on it reads as that commit's report did: the layout's own
+  out-lap use less the one carried from other layouts −0.32 ± 0.12 / 0.11
+  mbar (nearer on 75 of 131 sessions, 48 dates), and less the logged
+  out-lap +0.04 ± 0.07 / 0.07 (49 of 131).
+- **Before and after**, the standing holdout (strict, the standing draw,
+  16 folds, 131 sessions, 5,912 rows; mbar), on the same folds and rows,
+  every fold refitted after the commits before this one:
+
+  | | served before (B) | shipped model (after) |
+  |---|---|---|
+  | all | 35.64 | 35.64 |
+  | dry (111 sessions) | 35.68 | 35.68 |
+  | wet (20) | 35.42 | 35.42 |
+
+  Every row's predicted hot pressure is the same to the bit: the refitted
+  folds are the cached ones', every held-out session's cell was served
+  from the simulation before, and at its exact cell the chain read the
+  simulated row the one lookup reads. All 131 sessions are answered.
+- **What is not measured any more:** the logged entries' own holdout
+  figure (the `calculator` arm, 35.47 / 35.43 / 35.74 on these folds).
+  `tire-predict-holdout` still scores a fold's logged entries through the
+  chain (`entry_chain`), and gate F still sets the simulation against
+  logged entries; both are research harnesses, not what ships.
 
 **Batches, and speed.** The solver works on a batch of laps of one
 track, each with its own car and its own u (`solver.solve_laps`,
