@@ -152,7 +152,10 @@ resource "google_cloud_run_v2_job_iam_member" "scheduler_starts_jobs" {
 
 # Every hour, at seven minutes past (Tokyo; the hour is the same everywhere but for the name):
 # the Cloud Run Admin API's :run, with a token of the scheduler's account. Not tried again: the
-# next hour is the retry, and a run that failed says why in the job's log.
+# next hour is the retry, and a run that failed says why in the job's log. That is Cloud
+# Scheduler's own default (a retry count and a longest retry time of 0), so no retry_config is
+# written: the API keeps none that is all defaults, and one written here was a change in every
+# plan after the apply.
 resource "google_cloud_scheduler_job" "jobs_hourly" {
   count = var.identity ? 1 : 0
 
@@ -162,10 +165,6 @@ resource "google_cloud_scheduler_job" "jobs_hourly" {
   description = "Starts the job runner (the Cloud Run job \"jobs\")."
   schedule    = "7 * * * *"
   time_zone   = "Asia/Tokyo"
-
-  retry_config {
-    retry_count = 0
-  }
 
   http_target {
     http_method = "POST"
