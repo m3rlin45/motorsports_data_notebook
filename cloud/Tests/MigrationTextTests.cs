@@ -993,7 +993,9 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             ["rewrites the rows of account.sign_in_use", "changes the rows of account.sign_in_use"]
         ),
         ["a dropped column"] = (
-            "alter table team.person drop column removed_at;",
+            // A column nothing else depends on: removed_at has the break-glass's trigger on it
+            // (team.person_break_glass_kept), which would refuse the drop before the gate saw it.
+            "alter table team.person drop column name;",
             ["drops a column of team.person, and its values"]
         ),
     };
