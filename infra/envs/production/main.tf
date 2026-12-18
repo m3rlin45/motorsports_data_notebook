@@ -107,3 +107,7 @@ output "commands" {
 output "scheduled" {
   value = module.platform.scheduled
 }
+
+output "iap" {
+  value = module.platform.iap
+}

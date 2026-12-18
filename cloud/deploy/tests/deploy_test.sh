@@ -74,10 +74,52 @@ fi
 if [[ "$1 $2" == "logging read" ]]; then
   echo "what the job printed"
 fi
+# The pipeline's account, and a JWT it signs: the claims are written to the calls, the token is
+# "stand-in-jwt", and with $SIGN_FAILS set it signs nothing.
+if [[ "$1 $2 $3" == "config get-value account" ]]; then
+  echo "${ACCOUNT-pipeline@inferno-racing-staging.iam.gserviceaccount.com}"
+fi
+if [[ "$1 $2 $3" == "iam service-accounts sign-jwt" ]]; then
+  [[ -z "${SIGN_FAILS:-}" ]] || exit 1
+  echo "claims $(cat "$4")" >> "$CALLS"
+  echo -n "stand-in-jwt" > "$5"
+fi
 STUB
 cat > "$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 url="${*: -1}"
+# The master tool is behind IAP: asked with a header file that holds the stand-in JWT it answers
+# as itself (with no database); asked with none, a request that writes out its code is answered
+# $UNASKED (IAP's 401 by default), redirected to $UNASKED_TO, and with IAP's header where
+# $UNASKED_IAP is set (into the file of --dump-header); any other fails.
+if [[ "$url" == *master* ]]; then
+  authorized=""
+  dumped=""
+  previous=""
+  for argument in "$@"; do
+    if [[ "$previous" == --header && "$argument" == @* ]] && grep --quiet "^Authorization: Bearer stand-in-jwt$" "${argument#@}"; then
+      authorized=yes
+    fi
+    if [[ "$previous" == --dump-header ]]; then dumped="$argument"; fi
+    previous="$argument"
+  done
+  if [[ -z "$authorized" ]]; then
+    if [[ "$*" == *--write-out* ]]; then
+      if [[ -n "$dumped" ]]; then
+        printf 'HTTP/2 %s\r\n' "${UNASKED:-401}" > "$dumped"
+        if [[ -n "${UNASKED_IAP:-}" ]]; then printf 'x-goog-iap-generated-response: true\r\n' >> "$dumped"; fi
+      fi
+      printf '%s %s' "${UNASKED:-401}" "${UNASKED_TO:-}"
+      exit 0
+    fi
+    exit 22
+  fi
+  case "$url" in
+    */version) printf '{"commit":"%s"}' "$SERVING" ;;
+    */health) [[ "$*" == *--write-out* ]] || printf '{"status":"ok","service":"master"}' ;;
+  esac
+  exit 0
+fi
 case "$url" in
   */version)
     if [[ -n "${STALE_AT:-}" && "$url" == *"$STALE_AT"* ]]; then
@@ -121,6 +163,7 @@ case "$*" in
   "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging" ;;
   "output -raw commands") echo -n "break-glass make-team prove-mail support-person" ;;
   "output -raw scheduled") echo -n "jobs" ;;
+  "output -raw iap") echo -n "master" ;;
 esac
 STUB
 # The Firebase CLI: the call, and the sites it would find each target to mean.
@@ -169,7 +212,7 @@ fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
-  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON
+  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON UNASKED UNASKED_TO UNASKED_IAP SIGN_FAILS ACCOUNT
   case "$1" in
     staging)
       echo -n "inferno-racing-staging:asia-northeast1:main" > "$work/workspace/run/database"
@@ -179,6 +222,7 @@ fresh() {
       echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
       echo -n "break-glass make-team prove-mail support-person" > "$work/workspace/run/commands"
       echo -n "jobs" > "$work/workspace/run/scheduled"
+      echo -n "" > "$work/workspace/run/iap"
       echo "signin-00007 https://candidate.signin.example https://signin.example" > "$work/workspace/run/revision.signin"
       ;;
     production)
@@ -188,10 +232,21 @@ fresh() {
       echo -n "server=inferno-racing-prod" > "$work/workspace/run/sites"
       echo -n "" > "$work/workspace/run/commands"
       echo -n "" > "$work/workspace/run/scheduled"
+      echo -n "" > "$work/workspace/run/iap"
       ;;
   esac
   echo "server-00007 https://candidate.server.example https://server.example" > "$work/workspace/run/revision.server"
   echo "asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234" > "$work/workspace/run/image"
+}
+
+# with_master: staging as fresh leaves it, with the master tool too, behind IAP: told its environment
+# alone, as OpenTofu's `settings` has it.
+readonly SETTINGS_MASTER="INFERNO_ENVIRONMENT=staging"
+with_master() {
+  echo -n "server signin master" > "$work/workspace/run/services"
+  echo -n "server=$SETTINGS_SERVER signin=$SETTINGS_SIGNIN master=$SETTINGS_MASTER" > "$work/workspace/run/settings"
+  echo -n "master" > "$work/workspace/run/iap"
+  echo "master-00007 https://candidate.master.example https://master.example" > "$work/workspace/run/revision.master"
 }
 
 # --- A revision that fails its check ---------------------------------------------------------------
@@ -232,10 +287,80 @@ fresh production
 export SERVING="$COMMIT_A"
 expect "check passes in production, where no service has a database to sign in to" step check
 
+# --- The master tool, behind IAP -------------------------------------------------------------------
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A"
+expect "check passes with the master tool behind IAP" step check
+expect "  having found that IAP refuses it a request with no token" said "master: asked with no token: 401"
+expect "  by IAP's 401" said "master: the refusal is IAP's (401)"
+expect "  having asked it through IAP, with a JWT the pipeline signs for that address" called 'claims {"iss":"pipeline@inferno-racing-staging.iam.gserviceaccount.com","sub":"pipeline@inferno-racing-staging.iam.gserviceaccount.com","aud":"https://candidate.master.example/*"'
+expect "  as the pipeline's own account" called "iam service-accounts sign-jwt"
+expect "  answering this commit" said "https://candidate.master.example/version answers $COMMIT_A"
+expect "  as the master tool, with no database" said "https://candidate.master.example/health answers as master"
+expect "  the others as before, with theirs" said "https://candidate.signin.example/health answers as signin"
+expect_not "  never printing the token" said "stand-in-jwt"
+expect_not "  nor leaving it behind" test -e "$work/workspace/run/authorization.master"
+expect_not "  and moves no traffic itself" called "update-traffic"
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A" UNASKED=200
+expect_not "check fails when the master tool answers a request with no token" step check
+expect "  saying that IAP does not hold it" said "https://candidate.master.example/health is not refused by IAP when asked with no token: IAP does not hold it"
+expect_not "  and moves no traffic" called "update-traffic"
+expect_not "  leaving no answer's headers behind" test -e "$work/workspace/run/unasked.master"
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A" UNASKED=403
+expect_not "check fails when only Cloud Run's invoker check refuses a request with no token" step check
+expect "  saying that IAP does not hold it" said "https://candidate.master.example/health is not refused by IAP when asked with no token: IAP does not hold it"
+expect_not "  and moves no traffic" called "update-traffic"
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A" UNASKED=403 UNASKED_IAP=1
+expect "check passes when the refusal of a request with no token carries IAP's header" step check
+expect "  saying so" said "master: the refusal is IAP's (its header)"
+expect_not "  leaving no answer's headers behind" test -e "$work/workspace/run/unasked.master"
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A" UNASKED=302 UNASKED_TO="https://accounts.google.com/o/oauth2/v2/auth?client_id=stand-in"
+expect "check passes when IAP sends a request with no token to Google's sign-in" step check
+expect "  saying so" said "master: the refusal is IAP's (to Google's sign-in)"
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A" UNASKED=302 UNASKED_TO="https://elsewhere.example/sign-in"
+expect_not "check fails when a request with no token is sent anywhere but Google's sign-in" step check
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A" SIGN_FAILS=1
+expect_not "check fails when the pipeline cannot sign a token for IAP" step check
+expect "  saying so" said "master: the pipeline's account could not sign a token for IAP"
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A" ACCOUNT=""
+expect_not "check fails when the run is signed in as no service account" step check
+expect "  saying so" said "master: the run is signed in as no service account"
+expect_not "  and signs nothing" called "sign-jwt"
+
+fresh staging
+with_master
+rm "$work/workspace/run/iap"
+export SERVING="$COMMIT_A"
+expect_not "check fails when the infra step left no word of the services behind IAP" step check
+expect_not "  and asks nothing of any service's address" said "answers"
+
 # --- What the environment has ---------------------------------------------------------------------
 
 fresh staging
-rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands" "$work/workspace/run/scheduled"
+rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands" "$work/workspace/run/scheduled" "$work/workspace/run/iap"
 expect "infra applies the environment's infrastructure" step infra
 expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
@@ -244,6 +369,7 @@ expect "  and its database" test "$(cat "$work/workspace/run/database")" = "proj
 expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging"
 expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "break-glass make-team prove-mail support-person"
 expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
+expect "  and its services behind IAP" test "$(cat "$work/workspace/run/iap")" = "master"
 
 # --- The database's two steps ----------------------------------------------------------------------
 
@@ -287,6 +413,13 @@ expect "  the web server, from the image, by its command, with no traffic, with 
 expect "  the sign-in service, from the same image, by its own command, told where the mail key is kept too" called "run deploy signin --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SIGNIN"
 expect "  and leaves each revision where the later steps read it" grep --quiet "^signin-00007 https://candidate.signin.example https://signin.example$" "$work/workspace/run/revision.signin"
 
+fresh staging
+with_master
+expect "deploy runs in staging with the master tool" step deploy
+expect "  the master tool, from the same image, by its own command, told its environment alone and given no socket" called "run deploy master --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll --no-traffic --tag=candidate --update-env-vars=$SETTINGS_MASTER"
+expect_not "  (no socket)" grep --quiet "run deploy master .*cloudsql" "$CALLS"
+expect "  the web server as before" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SERVER"
+
 fresh production
 expect "deploy runs in production, which is held back" step deploy
 expect "  the web server" called "run deploy server --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate"
@@ -322,6 +455,15 @@ expect "traffic moves all of it to the checked revisions" step traffic
 expect "  the web server's, by name" called "update-traffic server --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=server-00007=100"
 expect "  and the sign-in service's" called "update-traffic signin --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=signin-00007=100"
 expect_not "  and does not mark the image: a later step can still fail" called "tags add"
+
+fresh staging
+with_master
+export SERVING="$COMMIT_A"
+expect "traffic moves the master tool's too" step traffic
+expect "  by name" called "update-traffic master --project=inferno-racing-staging --region=asia-northeast1 --quiet --to-revisions=master-00007=100"
+expect "  and waits for its address to answer this commit, through IAP" said "https://master.example/version answers $COMMIT_A"
+expect "  with a JWT for that address" called '"aud":"https://master.example/*"'
+expect_not "  leaving no token behind" test -e "$work/workspace/run/authorization.master"
 
 fresh production
 expect "traffic runs in production" step traffic
