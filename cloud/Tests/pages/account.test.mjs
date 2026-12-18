@@ -309,6 +309,20 @@ test("a pass the service no longer takes when the account is read asks for the p
   assert.equal(page.shown("ready"), true);
 });
 
+test("a begin the service turned away as busy says so, and one that failed says it went wrong; each offers the retry", async () => {
+  for (const [status, said] of [
+    [503, /Too many people are signing in right now/],
+    [500, /Something went wrong on our side/],
+  ]) {
+    const page = load("account", { answers: { "/api/sign-in/begin": answer(status, { error: "busy" }) } });
+    await settle();
+    assert.deepEqual(page.paths(), ["/api/sign-in/begin"]);
+    assert.match(page.text("problem"), said);
+    assert.equal(page.shown("retry"), true);
+    assert.equal(page.found.get("sign-in").disabled, true);
+  }
+});
+
 test("an account with no events says so", async () => {
   const page = await signedIn({ "/api/account/read": answer(200, { address: "ada@example.com", events: [] }) });
 
