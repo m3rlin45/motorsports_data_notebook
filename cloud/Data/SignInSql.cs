@@ -1484,6 +1484,132 @@ internal static class SignInSql
         from account.credential where user_id = @Account and credential_id = @CredentialId
         """
     );
+
+    // --- A team deleted by its owner (#433, rulings 107 to 109; #434 B8; #443 K8; 0010) -----------
+    // The registry's mark, the restore and purge now on the account's page, and what the other
+    // steps read of a mark. Each move of the mark is one the trigger operator.team_status_moves
+    // allows, and each statement that makes one finds the team as the move needs it or changes
+    // nothing.
+
+    /// <summary>
+    /// The team's row in the registry, held (for update) until the transaction ends: its name, its
+    /// status and whether its 14 days still run. What a step that moves the mark takes after the
+    /// account and before the team's lock (<see cref="HoldTeam"/>), so that the restore, purge now,
+    /// the mark and the job runner's claim of a team for the purge run one at a time, and an
+    /// acceptance of an invitation (<see cref="ShareRegistryRow"/>) runs before or after each.
+    /// </summary>
+    internal static readonly Statement<TeamAt, RegistryHold> HoldRegistryRow = Statement<TeamAt, RegistryHold>.Of(
+        "select name, status, coalesce(purge_after > now(), false) as is_restorable from operator.team where id = @team for update"
+    );
+
+    /// <summary>
+    /// The registry's row of the team shared (for share) until the transaction ends, and whether
+    /// the team is active as it is then: what an acceptance of an invitation takes before it closes
+    /// the invitation and takes the team's lock. It waits for any change of the row under way, a
+    /// step that holds it (<see cref="HoldRegistryRow"/>) or a plain update of its status, and reads
+    /// the status that change left; a mark, or any other change of the row, after it waits for it.
+    /// No lock is taken in a cycle: every step that takes the row takes it before the team's lock,
+    /// and nothing that holds the team's lock changes the row. No row where the registry has no
+    /// such team.
+    /// </summary>
+    internal static readonly Statement<TeamAt, Taken> ShareRegistryRow = Statement<TeamAt, Taken>.Of(
+        "select status = 'active' as is_taken from operator.team where id = @team for share"
+    );
+
+    /// <summary>
+    /// The account's owner membership of the team, shared until the transaction ends, whatever the
+    /// team's status: who may restore a marked team, or purge it now, is its owner (ruling 107).
+    /// The step holds the team's lock first (<see cref="HoldTeam"/>), the owner's membership, so
+    /// that a hand-over cannot run beside it. No row where the account is not the team's owner.
+    /// </summary>
+    internal static readonly Statement<MemberAt, RowId> HoldOwnerOfMarkedTeam = Statement<MemberAt, RowId>.Of(
+        "select id from team.membership where team_id = @team and user_id = @User and role = 'owner' for share"
+    );
+
+    /// <summary>
+    /// The team restored: active again, its mark emptied, while its 14 days run. One row, or none
+    /// where the team is not marked or its 14 days are over.
+    /// </summary>
+    internal static readonly Statement<TeamAt, None> RestoreTeam = Statement<TeamAt, None>.Of(
+        """
+        update operator.team set status = 'active', deleted_at = null, purge_after = null, deleted_by = null
+        where id = @team and status = 'deleted' and purge_after > now()
+        """
+    );
+
+    /// <summary>
+    /// The team's purge brought to now: it is purged at the job runner's next run. One row, or none
+    /// where the team is not marked or its 14 days are over. Nothing else of the mark changes.
+    /// </summary>
+    internal static readonly Statement<TeamAt, None> PurgeTeamNow = Statement<TeamAt, None>.Of(
+        "update operator.team set purge_after = now() where id = @team and status = 'deleted' and purge_after > now()"
+    );
+
+    /// <summary>The account's security event for a team it restored; its detail names the team by id.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordTeamRestored = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team restored', @Detail)"
+    );
+
+    /// <summary>The account's security event for a team whose purge it brought to now; its detail names the team by id.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordTeamPurgeNow = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team to be purged', @Detail)"
+    );
+
+    /// <summary>
+    /// Whether the team has any membership at all, ended, removed or a support one included. A team
+    /// with no owner has none (the trigger `team.membership_one_owner`); the operator's mark reads
+    /// it so that "nobody in the team is told" is found, not assumed.
+    /// </summary>
+    internal static readonly Statement<TeamAt, Taken> AnyMembershipOfTeam = Statement<TeamAt, Taken>.Of(
+        "select exists (select from team.membership where team_id = @team) as is_taken"
+    );
+
+    /// <summary>
+    /// A marked team's mark: when it was marked, when it is purged, and by which account (none
+    /// where the operator marked it, #433, ruling 108). No row where the team is not marked
+    /// `deleted`. Read by a step that holds the registry's row.
+    /// </summary>
+    internal static readonly Statement<TeamAt, TeamMarkRow> MarkOfTeam = Statement<TeamAt, TeamMarkRow>.Of(
+        "select deleted_at, purge_after, deleted_by from operator.team where id = @team and status = 'deleted'"
+    );
+
+    /// <summary>
+    /// Whether the link names an invitation that could be accepted but for its team's mark: pending
+    /// and unexpired, not revoked, with its address, of a team that is deleted or being purged. Its
+    /// page then says the team cannot be joined now, where an invitation that cannot be accepted
+    /// for any other reason says nothing of why.
+    /// </summary>
+    internal static readonly Statement<InvitationAt, Taken> InvitationOfMarkedTeam = Statement<InvitationAt, Taken>.Of(
+        """
+        select exists (
+            select from team.invitation i
+            join operator.team o on o.id = @team and o.status in ('deleted', 'purging')
+            where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
+                and i.revoked_at is null and i.email is not null
+        ) as is_taken
+        """
+    );
+
+    /// <summary>
+    /// A team marked for deletion: `deleted`, marked now, purged 14 days on, as the trigger's first
+    /// move has it, by the owner's account (ruling 107), or by nobody's for the operator's mark of a
+    /// team with no owner (ruling 108), which shares this statement. One row, or none where the team
+    /// is not active. The caller holds the registry's row, found active, so one row is what it
+    /// finds. The 14 days are counted in UTC, as the trigger counts them, so that the mark is the
+    /// same in a session of any time zone, and by functions the statement check takes.
+    /// </summary>
+    internal static readonly Statement<TeamMark, None> MarkTeam = Statement<TeamMark, None>.Of(
+        """
+        update operator.team set status = 'deleted', deleted_at = now(),
+            purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @User
+        where id = @team and status = 'active'
+        """
+    );
+
+    /// <summary>The owner's account's security event for a team it marked for deletion; its detail names the team by id.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordTeamDeleted = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team deleted', @Detail)"
+    );
 }
 
 /// <summary>An email address, lower-case.</summary>
@@ -1491,6 +1617,9 @@ internal sealed record Address(string Email);
 
 /// <summary>Whether something is already there.</summary>
 internal sealed record Taken(bool IsTaken);
+
+/// <summary>A marked team's mark: when it was marked, when it is purged, and by which account; none for the operator.</summary>
+internal sealed record TeamMarkRow(DateTime DeletedAt, DateTime PurgeAfter, Guid? DeletedBy);
 
 /// <summary>A team's row in the registry.</summary>
 internal sealed record RegistryRow(Guid Team, string Name);
@@ -1916,3 +2045,12 @@ internal sealed record OperatorMembershipRow(Guid Id, bool ByOperator, bool IsLi
 
 /// <summary>An owner or admin to mail of a break-glass: the account and its address.</summary>
 internal sealed record NoticeRecipientRow(Guid UserId, string Email);
+
+/// <summary>A team's row in the registry, held.</summary>
+/// <param name="Name">The team's name.</param>
+/// <param name="Status">Its status.</param>
+/// <param name="IsRestorable">Whether it is marked and its 14 days still run: false for a team that is not marked.</param>
+internal sealed record RegistryHold(string Name, string Status, bool IsRestorable);
+
+/// <summary>A team's mark: the team, and the account of its owner, who marks it; none for the operator's mark of a team with no owner.</summary>
+internal sealed record TeamMark(Guid Team, Guid? User);
