@@ -1,9 +1,10 @@
 # The ledger (#434 B8, K8), behind production's switch like the rest of what #434 adds
 # (var.identity): a bucket that keeps, for a year, what was deleted for good and when, so that
 # after the database is restored from a backup the deletions made since are made again. Its
-# entries hold ids and times, never a name or an address. Nothing writes to it yet: the job runner
-# is given its own rights on it when it comes, adding an object and reading one, and never
-# replacing or deleting one.
+# entries hold ids and times, never a name or an address. The job runner writes a team's entry
+# before it purges the team (jobs.tf, jobrunner_writes_ledger): it may add an object and do nothing
+# else, never reading, replacing or deleting one. Reading the entries back, to make the deletions
+# again after a recovery of the database, is not built yet.
 #
 # Storage's API is on in every project: the bootstrap turns it on, for the state bucket.
 

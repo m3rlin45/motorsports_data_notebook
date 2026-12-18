@@ -104,7 +104,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a table renamed",
         "alter table account.page_pass rename to pass",
-        "SignInSql.MakePass|SignInSql.PassIsFresh|SignInSql.PassOf|SignInSql.RemovePasses|SignInSql.RemoveTeamPasses|SystemSql.SweepPass",
+        "SignInSql.MakePass|SignInSql.PassIsFresh|SignInSql.PassOf|SignInSql.RemovePasses|SignInSql.RemoveTeamPasses|SystemSql.PurgePasses|SystemSql.SweepPass",
         "(42P01 relation \"account.page_pass\" does not exist)"
     )]
     [InlineData(

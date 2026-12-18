@@ -1906,6 +1906,110 @@ SignInSql.UseRecovery
     | where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
     | returning id
 
+SystemSql.ClaimTeam
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | update operator.team set status = 'purging' where id = @team and status = 'deleted' and purge_after <= now()
+
+SystemSql.DueTeams
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row DueTeam
+    id uuid
+    status text
+  text
+    | select id, status from operator.team
+    | where status = 'purging' or (status = 'deleted' and purge_after <= now())
+    | order by purge_after, id
+
+SystemSql.HoldMark
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row HeldMark
+    status text
+    deleted_at timestamp with time zone
+    purge_after timestamp with time zone
+    deleted_by uuid
+    is_due boolean
+  text
+    | select status, deleted_at, purge_after, deleted_by, purge_after <= now() as is_due
+    | from operator.team where id = @team
+    | for update
+
+SystemSql.PurgeAnchor
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from team.team where team_id = @team
+
+SystemSql.PurgeCeremonies
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from account.webauthn_ceremony where team_id = @team
+
+SystemSql.PurgeCodes
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from account.auth_code where team_id = @team
+
+SystemSql.PurgePasses
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from account.page_pass where team_id = @team
+
+SystemSql.PurgeRegistryRow
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from operator.team where id = @team and status = 'purging'
+
+SystemSql.PurgeSignInUses
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from account.sign_in_use u using account.sign_in s where s.id = u.sign_in_id and s.team_id = @team
+
+SystemSql.PurgeSignIns
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from account.sign_in where team_id = @team
+
+SystemSql.RecordTeamPurged
+  file Data/SystemSql.cs
+  arguments RowId
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail)
+    | select @Id, o.deleted_by, 'team purged', 'team ' || o.id::text
+    | from operator.team o
+    | where o.id = @team and o.status = 'purging'
+    |     and exists (select from account.user_account u where u.id = o.deleted_by)
+
 SystemSql.SweepAddressChange
   file Data/SystemSql.cs
   arguments None
@@ -2012,6 +2116,27 @@ SystemSql.SweepRecovery
     |         and (used_at is not null or ended_at is not null or expires_at < now())
     |         and now() - created_at > interval '48 hours'
     |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
+SystemSql.SweepSignInOfGoneTeam
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select s.id from account.sign_in s
+    |     where not exists (select from operator.team o where o.id = s.team_id)
+    |     order by s.id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.sign_in s
+    |     where s.id = (select id from picked)
+    |         and not exists (select from operator.team o where o.id = s.team_id)
+    |     returning s.id
     | )
     | select (select id from picked) as picked, (select id from gone) as gone
 

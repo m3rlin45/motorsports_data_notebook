@@ -7,7 +7,11 @@ namespace InfernoCloud.Schema;
 /// <param name="Role">The one role it is for.</param>
 /// <param name="Using">Which rows the role sees, as written; null where the command has none.</param>
 /// <param name="Check">Which rows the role may leave, as written; null where the command has none.</param>
-public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check);
+/// <param name="Reads">
+/// A table outside the team schema that it reads, where it reads one: it is made once that table
+/// is there, as the files make the registry with the anchor.
+/// </param>
+public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check, string? Reads = null);
 
 /// <summary>A right on a table, as the policy script gives it.</summary>
 /// <param name="Schema">The table's schema.</param>
@@ -78,12 +82,16 @@ public static class Policies
         // The support reader names the team tables and the guard's two functions of its own, and
         // nothing in account or operator: its entries are the guard's to write and read.
         (Roles.TeamSchema, Roles.Support),
+        (Roles.TeamSchema, Roles.System),
         (Roles.AccountSchema, Roles.SignIn),
         (Roles.AccountSchema, Roles.GuardOwner),
-        // The job runner sweeps the account tables and names nothing in team or operator.
+        // The job runner sweeps the account tables, and purges a team whose 14 days are over: the
+        // account rows that name the team, its anchor row (and with it the team's rows) and its
+        // registry row.
         (Roles.AccountSchema, Roles.System),
         (Roles.OperatorSchema, Roles.SignIn),
         (Roles.OperatorSchema, Roles.GuardOwner),
+        (Roles.OperatorSchema, Roles.System),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Support),
         // The tables' owner writes the policies, which name the guard's function; it is given
@@ -153,7 +161,31 @@ public static class Policies
         new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
         // The guard writes the audit entry of the reader's entry, with the entry.
         new("audit_outbox", "guard_insert", "insert", Roles.GuardOwner, null, "true"),
+        // The job runner's purge (#434 B8) sees and deletes a team's anchor row only while the
+        // team's registry row is purging, which only its claim makes it: a mistake in its
+        // statements cannot reach a live team, nor one that can still be restored. The anchor's
+        // cascade takes the team's rows as the tables' owner, under no policy of the runner's.
+        new("team", "system_read", "select", Roles.System, PurgingTeam, null, Registry),
+        new("team", "system_delete", "delete", Roles.System, PurgingTeam, null, Registry),
+        // Its claim's audit entry, which the registry's trigger writes as the runner: that one
+        // action, for a team being purged, and no other row.
+        new("audit_outbox", "system_insert", "insert", Roles.System, null, ClaimEntry, Registry),
     ];
+
+    /// <summary>The registry, which the job runner's policies read.</summary>
+    private const string Registry = "operator.team";
+
+    /// <summary>A row of a team whose registry row is purging: the job runner's purge alone moves a team there.</summary>
+    internal const string PurgingTeam = "exists (select from operator.team o where o.id = team_id and o.status = 'purging')";
+
+    /// <summary>The same as PostgreSQL prints it, on the anchor's table, which is the one it is on.</summary>
+    private const string PurgingTeamPrinted = "(EXISTS ( SELECT\n   FROM operator.team o\n  WHERE ((o.id = team.team_id) AND (o.status = 'purging'::text))))";
+
+    /// <summary>The claim's audit entry, of a team being purged.</summary>
+    internal const string ClaimEntry = $"action = 'team taken for the purge' and {PurgingTeam}";
+
+    /// <summary>The same as PostgreSQL prints it, on the audit outbox.</summary>
+    private const string ClaimEntryPrinted = "((action = 'team taken for the purge'::text) AND (EXISTS ( SELECT\n   FROM operator.team o\n  WHERE ((o.id = audit_outbox.team_id) AND (o.status = 'purging'::text)))))";
 
     /// <summary>Every right on a table: the exact list.</summary>
     public static readonly TableGrant[] TableGrants =
@@ -270,10 +302,10 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.Support, "select", AllBut("token_hash")),
         // The job runner's sweep (#434 B8): of the account tables, what has expired or been used
         // and is past its age is found and deleted; a sign-in's last use is deleted where no
-        // sign-in has its id, which is all the runner reads of a sign-in. It reads only the columns
-        // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
-        // runner taken over learns nothing of whose a row is. Nothing is updated or added, and no
-        // account, passkey, event, team table or record of the operator's is read.
+        // sign-in has its id. It reads only the columns its statements test (SystemSql.cs): no
+        // hash, address or account of a row, so a runner taken over learns nothing of whose a row
+        // is; of a row's team, only by the purge below. No passkey, team row or record of the
+        // operator's is read, and nothing is updated or added but by the purge.
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),
@@ -300,6 +332,37 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "select", "sign_in_id"),
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.System, "select", "id"),
+        // The job runner's purge of a team (#434 B8; SystemSql.cs): the registry's row read, held,
+        // claimed (deleted to purging, the one move the trigger operator.team_status_moves allows
+        // the runner, and a lock on the row needs the right to update a column of it) and, once
+        // the team's anchor row is gone, deleted (operator.team_registry_delete holds that); never
+        // the team's name or why it was suspended. The anchor row, under its policies above: its
+        // id, to find it, and its deletion, whose cascade takes every team row of the team's; the
+        // claim's audit entry. The account rows that name the team, found by it and deleted, a
+        // sign-in's last use with its sign-in; the account that marked the team, found by its id
+        // alone, told by an event. A sign-in whose team is gone is found by its team too, by the
+        // sweep. Nothing is read of a team's rows, and no account is read or written but that one
+        // event.
+        new(Roles.OperatorSchema, "team", Roles.System, "select", "id"),
+        new(Roles.OperatorSchema, "team", Roles.System, "select", "status"),
+        new(Roles.OperatorSchema, "team", Roles.System, "select", "deleted_at"),
+        new(Roles.OperatorSchema, "team", Roles.System, "select", "purge_after"),
+        new(Roles.OperatorSchema, "team", Roles.System, "select", "deleted_by"),
+        new(Roles.OperatorSchema, "team", Roles.System, "update", "status"),
+        new(Roles.OperatorSchema, "team", Roles.System, "delete"),
+        new(Roles.TeamSchema, "team", Roles.System, "select", "team_id"),
+        new(Roles.TeamSchema, "team", Roles.System, "delete"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "insert"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "team_id"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "delete"),
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "team_id"),
+        new(Roles.AccountSchema, "page_pass", Roles.System, "select", "team_id"),
+        new(Roles.AccountSchema, "auth_code", Roles.System, "select", "team_id"),
+        new(Roles.AccountSchema, "user_account", Roles.System, "select", "id"),
+        new(Roles.AccountSchema, "user_security_event", Roles.System, "insert", "id"),
+        new(Roles.AccountSchema, "user_security_event", Roles.System, "insert", "user_id"),
+        new(Roles.AccountSchema, "user_security_event", Roles.System, "insert", "kind"),
+        new(Roles.AccountSchema, "user_security_event", Roles.System, "insert", "detail"),
     ];
 
     /// <summary>
@@ -562,6 +625,9 @@ public static class Policies
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
                 where n.nspname = @team and c.relkind in ('r', 'p') and (@table = '*' or c.relname = @table)
+                    and (@reads::text is null or exists (
+                        select from pg_class r join pg_namespace s on s.oid = r.relnamespace
+                        where s.nspname::text || '.' || r.relname::text = @reads::text))
             ),
             written as (
                 select p.polrelid
@@ -596,7 +662,8 @@ public static class Policies
             ("using", (object?)policy.Using ?? DBNull.Value),
             ("check", (object?)policy.Check ?? DBNull.Value),
             ("using_printed", (object?)Printed(policy.Using) ?? DBNull.Value),
-            ("check_printed", (object?)Printed(policy.Check) ?? DBNull.Value)
+            ("check_printed", (object?)Printed(policy.Check) ?? DBNull.Value),
+            ("reads", (object?)policy.Reads ?? DBNull.Value)
         )
         {
             As = Roles.Migrator,
@@ -622,6 +689,8 @@ public static class Policies
             "true" => "true",
             OwnTeam => OwnTeamPrinted,
             SupportTeam => SupportTeamPrinted,
+            PurgingTeam => PurgingTeamPrinted,
+            ClaimEntry => ClaimEntryPrinted,
             _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
         };
 
