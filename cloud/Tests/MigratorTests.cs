@@ -123,6 +123,46 @@ public sealed class MigratorTests(TestCluster cluster)
         Assert.Equal("", await Tables());
     }
 
+    /// <summary>
+    /// The runner wraps a file in its own two dollar quotes: a file holding the outer one,
+    /// even in a comment, is refused by name, and not by PostgreSQL's "unterminated
+    /// dollar-quoted string" (#625).
+    /// </summary>
+    [Theory]
+    [InlineData("create table team.quoted (id integer); select $run$ text $run$;")]
+    [InlineData("-- the runner's $run$\ncreate table team.quoted (id integer);")]
+    public async Task AFileHoldingTheRunnersOuterQuoteIsRefusedByName(string text)
+    {
+        await SetUp();
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(new MigrationFile(1, "quotes", text)));
+
+        Assert.Equal("File 0001_quotes contains $run$, which the runner wraps it in.", failure.Message);
+        Assert.Null(failure.InnerException);
+        Assert.Equal("", await Tables());
+    }
+
+    /// <summary>
+    /// The outer quote can also be made where the file meets the runner's inner quote: a file
+    /// that begins "run$", or ends "$run" (a last comment with no newline after it).
+    /// </summary>
+    [Theory]
+    [InlineData("run$ create table team.quoted (id integer);")]
+    [InlineData("create table team.quoted (id integer); -- $run")]
+    public async Task AFileMakingTheRunnersOuterQuoteAtItsEdgesIsRefusedByName(string text)
+    {
+        await SetUp();
+
+        var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(new MigrationFile(1, "edges", text)));
+
+        Assert.Equal(
+            "File 0001_edges begins or ends so that, between the runner's quotes, it makes $run$, which the runner wraps it in.",
+            failure.Message
+        );
+        Assert.Null(failure.InnerException);
+        Assert.Equal("", await Tables());
+    }
+
     [Theory]
     [InlineData("set local role none;", "role")]
     [InlineData("set local search_path = operator;", "search path")]
