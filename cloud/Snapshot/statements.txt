@@ -2031,6 +2031,27 @@ SystemSql.SweepRecovery
     | )
     | select (select id from picked) as picked, (select id from gone) as gone
 
+SystemSql.SweepSignIn
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from account.sign_in
+    |     where now() - revoked_at > interval '30 days' or now() - expires_at > interval '30 days'
+    |     order by id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.sign_in
+    |     where id = (select id from picked)
+    |         and (now() - revoked_at > interval '30 days' or now() - expires_at > interval '30 days')
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
 SystemSql.SweepSignInUse
   file Data/SystemSql.cs
   arguments None

@@ -1,3 +1,5 @@
+using InfernoCloud.Data;
+
 namespace InfernoCloud.Schema;
 
 /// <summary>
@@ -43,7 +45,8 @@ public sealed record Function(
         + $"security {(Definer ? "definer" : "invoker")} set search_path = pg_catalog, pg_temp as $function${Body}$function$";
 
     /// <summary>
-    /// The guard's functions (#443 K10.3) and the two triggers' on memberships (#434 B4, B9).
+    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9) and the
+    /// one that bounds the job runner's deletion of sign-ins (#615).
     /// </summary>
     public static readonly Function[] All =
     [
@@ -428,6 +431,34 @@ public sealed record Function(
 
             """
         ),
+        // Which sign-ins the job runner may delete, an arm a rule, each letting the row through
+        // where its test is true; any other is refused it, one whose test is null among them. The runner's delete right on sign-ins is held by this alone, as
+        // the table has no row-level security. Any other role is as it was, and reads nothing here.
+        // A sign-in ended over 30 days ago, signed out or ended by a step (revoked) or past its
+        // end (#615); one that only went unused waits for its end.
+        new(
+            Roles.AccountSchema,
+            "sign_in_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}' then
+                    if now() - old.revoked_at > interval '{SystemDatabase.SignInKept}'
+                       or now() - old.expires_at > interval '{SystemDatabase.SignInKept}' then
+                        return old;
+                    end if;
+                    raise exception 'sign-in %: no rule lets % delete it', old.id, current_user
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
     ];
 }
 
@@ -436,11 +467,12 @@ public sealed record Function(
 /// <param name="Name">Its name.</param>
 /// <param name="Create">The statement that makes it.</param>
 /// <param name="Printed">The trigger as PostgreSQL prints it (<c>pg_get_triggerdef</c>).</param>
-public sealed record Trigger(string Table, string Name, string Create, string Printed)
+public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
 {
     public static readonly Trigger[] All =
     [
         new(
+            Roles.TeamSchema,
             "membership",
             "membership_one_owner",
             "create constraint trigger membership_one_owner after insert or update or delete on team.membership "
@@ -449,12 +481,20 @@ public sealed record Trigger(string Table, string Name, string Create, string Pr
                 + "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION team.membership_one_owner()"
         ),
         new(
+            Roles.TeamSchema,
             "membership",
             "membership_audit",
             "create trigger membership_audit after insert or update or delete on team.membership "
                 + "for each row execute function team.membership_audit()",
             "CREATE TRIGGER membership_audit AFTER INSERT OR DELETE OR UPDATE ON team.membership "
                 + "FOR EACH ROW EXECUTE FUNCTION team.membership_audit()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "sign_in",
+            "sign_in_delete",
+            "create trigger sign_in_delete before delete on account.sign_in for each row execute function account.sign_in_delete()",
+            "CREATE TRIGGER sign_in_delete BEFORE DELETE ON account.sign_in FOR EACH ROW EXECUTE FUNCTION account.sign_in_delete()"
         ),
     ];
 }

@@ -166,8 +166,9 @@ execution's log, one line a kind.
 - **The sweep of the account tables** (`cloud/Data/SystemSql.cs`): a ceremony or a code an hour
   after it expired or was used; a pass an hour after it expired (an expired pass is refused as an
   unknown one is); a recovery or a change of address used, ended or expired, 48 hours after it was
-  made, when neither the account's last 24 hours nor the environment's day counts it; a sign-in's
-  last use whose sign-in is gone. One row a statement, each in a transaction of its own, the
+  made, when neither the account's last 24 hours nor the environment's day counts it; a sign-in
+  revoked or past its end over 30 days ago (#615), and then, in the same run, a sign-in's last use
+  whose sign-in is gone. One row a statement, each in a transaction of its own, the
   oldest first, at most 5,000 statements of a kind a run (the next run takes the rest, and the log
   says so); the condition is written on the delete too, so that a row that stopped being due
   while the sweep waited for it stays, and a kind is said to be empty only when a statement finds
@@ -185,6 +186,31 @@ execution's log, one line a kind.
   it. (Picking rows with
   `for update skip locked` would need an update right, and one on `used_at` or `expires_at`
   would let a runner taken over make a used or expired row good again; the role is given none.)
+- **Sign-ins ended over 30 days ago** (#615), a kind of the sweep: a sign-in revoked (signed out, or
+  ended by a recovery or a removal) or past its end, 30 days of 24 hours before, whatever the
+  session's time zone. One that only went unused, which the guard refuses 30 days after its last
+  use, waits for its end, at most 90 days after it was made, so the runner reads no last use. Its
+  last use goes by the next kind in the same run: deleted with the sign-in, the statement would hold
+  the sign-in and then wait for the use, where an account's deletion holds the uses and then waits
+  for the sign-ins. Nothing holds a key to a sign-in, and a pass is the account's, going by its own
+  age. The account's security events still say when it signed in and out. No step clears a
+  revocation or moves an end later, so a sign-in due stays due. The runner's delete is on the whole
+  table, which has no row-level security; a trigger (`sign_in_delete`, before each row's delete, an
+  arm a rule of what the runner may delete) refuses the role any sign-in not ended 30 days ago,
+  whatever it sends, and leaves every other role as it was: a runner taken over signs nobody out. A
+  sign-out or an account's deletion that holds a sign-in makes the kind give up after its 200 ms;
+  one that comes while the runner holds it waits for it, and finds it gone. The 30 days are one
+  constant (`SystemDatabase.SignInKept`) that the statement and the trigger are written with. The
+  members page's "Last active" is read from the member's sign-ins to the team, so of a member none
+  of whose is left it says "Not active in the last 30 days" (`members.js`, which
+  `MembersPageRulesTests` holds to the constant): true of one whose sign-ins the runner deleted,
+  each ended that long ago, and of one never signed in, which the page cannot tell apart without the
+  rows.
+  - **Built without a ruling**, the shorter choice, to be put to the owner: the 30 days, which are
+    the logs' (#442 J3); and with them, the members page's words above, which say less than a
+    date. The two other ways: keep each account's latest sign-in to each team and delete only the
+    others, one dead row a membership, at a harder condition and trigger; or a column on the
+    membership for its last activity, written when a sign-in is made, which is a migration.
 - **When it stops, the owner is mailed** (`infra/modules/platform/runner_alert.tf`, behind the
   switch): once when an execution fails, and once when none has finished for three and a half
   hours. The mail's channel is made by hand, once ("Made once by hand", step 6).
@@ -401,7 +427,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | Table | Holds |
 |---|---|
 | `account.user_account` | a user: one account per address, kept lower-case. Its birth date, from which 13, 16 and 18 are worked out, and its country of residence, two upper-case letters of ISO 3166-1 (`0006`): asked when an invitation is accepted. A birth date is 1900-01-01 or later. An account made before the column has none until it is given one |
-| `account.sign_in` | one user signed in to one team, found by the SHA-256 of its token; the token itself is never in the database |
+| `account.sign_in` | one user signed in to one team, found by the SHA-256 of its token; the token itself is never in the database. Kept until 30 days after it ended, revoked or past its end: the job runner deletes it then (below), and a trigger (`sign_in_delete`) refuses the runner any other |
 | `account.sign_in_use` | a sign-in's last use, in a row of its own with no key to the sign-in, so that a request held open does not keep the sign-in from being ended |
 | `operator.team` | the registry of teams, with the status the guard reads: it admits a request only to an `active` one |
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
@@ -462,7 +488,7 @@ makes can be run by nobody until the script says who.
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox, every column but when an entry was written. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
 | `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries, every column but when one was written. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
-| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `team` too: delete an audit entry written over 180 days ago, and see only those, by its own policies (`system_read`, `system_delete`), reading of each its team, its id and when it was written and nothing it says, who acted or on what. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. In `guard`: run `guard.support_forget`, which deletes the support reader's entries whose hour ended over 180 days ago; nothing on the entries themselves, not even to read one. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or other function of the guard's |
+| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). Delete a sign-in revoked or past its end over 30 days ago, reading of it its id, when it was revoked and when it ends: the right is on the whole table, and a trigger (`sign_in_delete`) refuses the role any other sign-in, as the table has no row-level security; never its account, team, hash or last use. In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `team` too: delete an audit entry written over 180 days ago, and see only those, by its own policies (`system_read`, `system_delete`), reading of each its team, its id and when it was written and nothing it says, who acted or on what. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. In `guard`: run `guard.support_forget`, which deletes the support reader's entries whose hour ended over 180 days ago; nothing on the entries themselves, not even to read one. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or other function of the guard's |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row); adds and reads the support reader's entries, and deletes those past their 180 days; adds a team's audit entry when the reader enters, every column but when it was written (`guard.support_forget`, the one function of its own that deletes: the right is on the whole table) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 

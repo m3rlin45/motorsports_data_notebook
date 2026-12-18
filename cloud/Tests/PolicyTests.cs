@@ -151,7 +151,7 @@ public sealed class PolicyTests(TestCluster cluster)
             second
         );
         Assert.Equal(
-            Trigger.All.Select(trigger => $"{Roles.TeamSchema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"),
+            Trigger.All.Select(trigger => $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"),
             second.Where(line => line.Contains(" has the trigger ", StringComparison.Ordinal))
         );
     }
@@ -178,6 +178,14 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>The guard's right to delete the support reader's entries, which only that function uses.</summary>
     private const string GuardDeletesEntries =
         "guard_owner may delete on operator.support_entry: grant delete on operator.support_entry to guard_owner";
+
+    /// <summary>The job runner's deletion of sign-ins ended over 30 days ago (#615): the two times it tests, and the delete, which the trigger on the table bounds.</summary>
+    private static readonly string[] SystemDeletesSignIns =
+    [
+        "system_role may select the column revoked_at on account.sign_in: grant select (revoked_at) on account.sign_in to system_role",
+        "system_role may select the column expires_at on account.sign_in: grant select (expires_at) on account.sign_in to system_role",
+        "system_role may delete on account.sign_in: grant delete on account.sign_in to system_role",
+    ];
 
     /// <summary>The functions as the first pass makes them, and the rights to run them.</summary>
     private static readonly string[] FunctionsMade =
@@ -1214,6 +1222,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     .Append($"system_role may delete on account.{read.Table}: grant delete on account.{read.Table} to system_role")
             ),
             "system_role may select the column id on account.sign_in: grant select (id) on account.sign_in to system_role",
+            .. SystemDeletesSignIns,
             .. new[] { "team_id", "created_at", "expires_at", "accepted_at", "revoked_at" }.Select(column =>
                 $"system_role may select the column {column} on team.invitation: grant select ({column}) on team.invitation to system_role"
             ),
@@ -1525,6 +1534,65 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(rows, await EveryRowAsync(look));
         Assert.Equal(rights, await RightsOfOthersOn(look, found, "nobody"));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// The deletion of sign-ins ended over 30 days ago (#615): an instance as the audit entry's
+    /// time left it, with an account signed in, takes the trigger's function, the trigger, and the
+    /// job runner's right to read a sign-in's two times and to delete one, in one deploy that
+    /// changes no row and no right of any role on a table but the runner's, and the next deploy
+    /// changes nothing. That state is made by a deploy of this release, less what the deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheOutboxsTimeTakesTheDeletionOfOldSignInsInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop trigger sign_in_delete on account.sign_in;
+            drop function account.sign_in_delete();
+            revoke select (revoked_at, expires_at), delete on account.sign_in from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.System);
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("account.sign_in: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        var trigger = Trigger.All.Single(trigger => trigger.Name == "sign_in_delete");
+        string[] given =
+        [
+            $"the function account.sign_in_delete is as written: {Function.All.Single(function => function.Name == "sign_in_delete").Create}",
+            .. SystemDeletesSignIns,
+            $"account.sign_in has the trigger sign_in_delete, as written: {trigger.Create}",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 9, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
         await NothingToChange();
     }
 
