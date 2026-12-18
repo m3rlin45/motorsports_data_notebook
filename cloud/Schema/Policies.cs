@@ -218,6 +218,11 @@ public static class Policies
         new(Roles.AccountSchema, "address_change", Roles.SignIn, "update", "ended_at"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
+        // The support list (#434 B9): the operator's command adds to it and removes from it, and
+        // a team's grant reads it; a row is never deleted.
+        new(Roles.OperatorSchema, "support_person", Roles.SignIn, "select"),
+        new(Roles.OperatorSchema, "support_person", Roles.SignIn, "insert"),
+        new(Roles.OperatorSchema, "support_person", Roles.SignIn, "update", "removed_at"),
         new(Roles.TeamSchema, "team", Roles.SignIn, "select"),
         new(Roles.TeamSchema, "team", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "person", Roles.SignIn, "select"),

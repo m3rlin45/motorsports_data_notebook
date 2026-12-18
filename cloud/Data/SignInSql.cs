@@ -662,7 +662,13 @@ internal static class SignInSql
             ) as last_seen_at,
             (
                 select max(e.at) from account.user_security_event e where e.user_id = m.user_id and e.kind = 'recovered'
-            ) as recovered_at
+            ) as recovered_at,
+            m.by_operator,
+            (
+                select s.name from operator.support_person s
+                where m.support_reason is not null and s.user_id = m.user_id
+                order by s.added_at desc, s.id desc limit 1
+            ) as support_name
         from team.membership m
         join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
         left join account.user_account u on u.id = m.user_id
@@ -940,14 +946,15 @@ internal static class SignInSql
     );
 
     /// <summary>
-    /// A person of the team who may be invited, by id, with their name: not removed, with no
-    /// membership (an ended one's row would refuse the acceptance's, by the key on a team and a
-    /// person) and no pending invitation that names them.
+    /// A person of the team who may be invited, by id, with their name: not removed, not a support
+    /// person's (#434 B9: that name is support's alone), with no membership (an ended one's row
+    /// would refuse the acceptance's, by the key on a team and a person) and no pending invitation
+    /// that names them.
     /// </summary>
     internal static readonly Statement<PersonOf, PersonNameRow> InvitablePerson = Statement<PersonOf, PersonNameRow>.Of(
         """
         select p.name from team.person p
-        where p.team_id = @team and p.id = @Person and p.removed_at is null
+        where p.team_id = @team and p.id = @Person and p.removed_at is null and p.support_person_id is null
             and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
             and not exists (
                 select from team.invitation i
@@ -964,7 +971,7 @@ internal static class SignInSql
     internal static readonly Statement<TeamAt, InvitablePersonRow> InvitablePeople = Statement<TeamAt, InvitablePersonRow>.Of(
         """
         select p.id, p.name from team.person p
-        where p.team_id = @team and p.removed_at is null
+        where p.team_id = @team and p.removed_at is null and p.support_person_id is null
             and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
             and not exists (
                 select from team.invitation i
@@ -1116,6 +1123,164 @@ internal static class SignInSql
     /// <summary>The security event of each account of a hand-over: the team, by its name, and the account's roles before and after; nobody who acted.</summary>
     internal static readonly Statement<SecurityEvent, None> RecordHandOver = Statement<SecurityEvent, None>.Of(
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team handed over', @Detail)"
+    );
+
+    // --- Support let in by a team, and the support list (#434 B9) ------------------------------
+
+    /// <summary>
+    /// The support list as a team's owner or admin is shown it on the members page: every person on
+    /// it now whose account still exists, by name. It is the operator's list, the same for every
+    /// team, and names no account's address.
+    /// </summary>
+    internal static readonly Statement<None, SupportPersonRow> SupportPeople = Statement<None, SupportPersonRow>.Of(
+        """
+        select s.id, s.name from operator.support_person s
+        join account.user_account u on u.id = s.user_id
+        where s.removed_at is null
+        order by s.name, s.id
+        """
+    );
+
+    /// <summary>
+    /// A person on the support list now, by id, read with no lock: the account a grant holds first.
+    /// The grant reads it again, shared, once the account is held (<see cref="HoldSupportPerson"/>).
+    /// </summary>
+    internal static readonly Statement<SupportPersonId, SupportPersonOfRow> SupportPerson = Statement<SupportPersonId, SupportPersonOfRow>.Of(
+        "select user_id, name from operator.support_person where id = @Id and removed_at is null"
+    );
+
+    /// <summary>
+    /// The same person, still on the list and still of that account, shared until the transaction
+    /// ends: a removal from the list, which takes the row for update, waits for the grant, or the
+    /// grant for it, and then finds the row gone from the list.
+    /// </summary>
+    internal static readonly Statement<SupportPersonOf, SupportPersonOfRow> HoldSupportPerson = Statement<SupportPersonOf, SupportPersonOfRow>.Of(
+        "select user_id, name from operator.support_person where id = @Id and user_id = @User and removed_at is null for share"
+    );
+
+    /// <summary>
+    /// The account's membership of the team, live or ended, held for update: whether it is a
+    /// support membership that has ended, which a grant replaces.
+    /// </summary>
+    internal static readonly Statement<MemberAt, AccountMembershipRow> MembershipOfAccountInTeam = Statement<MemberAt, AccountMembershipRow>.Of(
+        """
+        select m.id, m.support_reason is not null and m.ends_at <= now() as is_ended_support
+        from team.membership m
+        where m.team_id = @team and m.user_id = @User
+        for update
+        """
+    );
+
+    /// <summary>
+    /// The team's person of a support person, not removed: the one a grant made, found by the list's
+    /// id it keeps (0008). The grant reads it under the team's lock, which every grant takes, once
+    /// the account's ended membership is gone, so a team has one such person at a time. Never one
+    /// that an invitation names, of any state, or that a membership names: the web server writes
+    /// the column, and could set it on a person invited or a member's; the grant makes another.
+    /// </summary>
+    internal static readonly Statement<SupportPersonAt, TeamPersonRow> SupportTeamPerson = Statement<SupportPersonAt, TeamPersonRow>.Of(
+        """
+        select p.id from team.person p
+        where p.team_id = @team and p.support_person_id = @SupportPerson and p.removed_at is null
+            and not exists (select from team.invitation i where i.team_id = @team and i.person_id = p.id)
+            and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
+        order by p.id
+        limit 1
+        """
+    );
+
+    /// <summary>The team's person of a support person, named from the list, keeping the list's id.</summary>
+    internal static readonly Statement<NewSupportTeamPerson, None> MakeSupportTeamPerson = Statement<NewSupportTeamPerson, None>.Of(
+        "insert into team.person (team_id, id, name, support_person_id) values (@team, @Id, @Name, @SupportPerson)"
+    );
+
+    /// <summary>
+    /// A support membership that has ended, removed so that a new grant can take its keys: of that
+    /// account, and ended. The trigger writes its audit row, naming who acts.
+    /// </summary>
+    internal static readonly MembershipWrite<MembershipGoneOf> DeleteEndedSupportMembership = new(
+        Statement<MembershipGoneOf, None>.Of(
+            """
+            delete from team.membership
+            where team_id = @team and id = @Membership and user_id = @User and support_reason is not null and ends_at <= now()
+            """
+        )
+    );
+
+    /// <summary>
+    /// Support let in by the team: a viewer, never scoped, with the reason, ending the hours given
+    /// after the transaction's start, by the database's own arithmetic, which the table's check holds
+    /// to 72 hours at most. The sum is taken in UTC, where every function it calls is immutable
+    /// (a timestamptz plus an interval is only stable, as it reads the session's time zone). The trigger writes its audit row, naming who acts, with the reason and
+    /// the end.
+    /// </summary>
+    internal static readonly MembershipWrite<NewSupportMembership> InsertSupportMembership = new(
+        Statement<NewSupportMembership, None>.Of(
+            """
+            insert into team.membership (team_id, id, person_id, user_id, role, scoped, support_reason, ends_at)
+            values (@team, @Id, @Person, @User, 'viewer', false, @Reason, (now() at time zone 'UTC' + make_interval(hours => @Hours)) at time zone 'UTC')
+            """
+        )
+    );
+
+    /// <summary>When a membership of the team ends; no row where it has gone, null where it does not end.</summary>
+    internal static readonly Statement<MembershipOf, EndsRow> MembershipEnds = Statement<MembershipOf, EndsRow>.Of(
+        "select ends_at from team.membership where team_id = @team and id = @Membership"
+    );
+
+    /// <summary>The support account's security event for a grant: the team, by its name, and the end; nobody who acted.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordSupportGranted = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'let in as support', @Detail)"
+    );
+
+    /// <summary>Whether the account is on the support list now.</summary>
+    internal static readonly Statement<AccountId, Taken> OnSupportList = Statement<AccountId, Taken>.Of(
+        "select exists (select from operator.support_person where user_id = @Id and removed_at is null) as is_taken"
+    );
+
+    /// <summary>An account put on the support list, with the name teams are shown.</summary>
+    internal static readonly Statement<NewSupportPerson, None> AddSupportPerson = Statement<NewSupportPerson, None>.Of(
+        "insert into operator.support_person (id, user_id, name) values (@Id, @User, @Name)"
+    );
+
+    /// <summary>
+    /// A person on the support list, by id, held for update until the transaction ends: what a
+    /// removal from the list takes once the account is held, before any team.
+    /// </summary>
+    internal static readonly Statement<SupportPersonId, SupportPersonOfRow> HoldSupportPersonWhole = Statement<SupportPersonId, SupportPersonOfRow>.Of(
+        "select user_id, name from operator.support_person where id = @Id and removed_at is null for update"
+    );
+
+    /// <summary>A person taken off the support list; the row stays.</summary>
+    internal static readonly Statement<SupportPersonId, None> RemoveSupportPerson = Statement<SupportPersonId, None>.Of(
+        "update operator.support_person set removed_at = now() where id = @Id and removed_at is null"
+    );
+
+    /// <summary>The whole support list, those removed included, oldest first: what the command lists, with no address.</summary>
+    internal static readonly Statement<None, SupportListRow> SupportList = Statement<None, SupportListRow>.Of(
+        """
+        select s.id, s.name, s.added_at, s.removed_at, exists (select from account.user_account u where u.id = s.user_id) as has_account
+        from operator.support_person s
+        order by s.added_at, s.id
+        """
+    );
+
+    /// <summary>
+    /// A support membership of the account in the team, removed, live or ended, as a removal from
+    /// the list removes each. The trigger writes its audit row, naming the operator.
+    /// </summary>
+    internal static readonly MembershipWrite<MembershipGoneOf> EndSupportMembership = new(
+        Statement<MembershipGoneOf, None>.Of(
+            """
+            delete from team.membership
+            where team_id = @team and id = @Membership and user_id = @User and support_reason is not null
+            """
+        )
+    );
+
+    /// <summary>The account's security event for its support memberships ended by a removal from the list: the teams, by their names.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordSupportEnded = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'support ended', @Detail)"
     );
 
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
@@ -1380,7 +1545,9 @@ internal sealed record MemberRow(
     string? SupportReason,
     DateTime? EndsAt,
     DateTime? LastSeenAt,
-    DateTime? RecoveredAt
+    DateTime? RecoveredAt,
+    bool ByOperator,
+    string? SupportName
 );
 
 /// <summary>The pending invitations one person of a team made.</summary>
@@ -1490,3 +1657,42 @@ internal sealed record OwnerChange(Guid Team, Guid Id, Guid User);
 
 /// <summary>The membership a hand-over makes the owner's, its account as read under the step's locks, and the day a person of 18 today was born.</summary>
 internal sealed record HeirOfAge(Guid Team, Guid Id, Guid User, DateOnly BornBy);
+
+/// <summary>A person on the support list, by id.</summary>
+internal sealed record SupportPersonId(Guid Id);
+
+/// <summary>A person on the support list, by id, and the account it must still be.</summary>
+internal sealed record SupportPersonOf(Guid Id, Guid User);
+
+/// <summary>A person on the support list as a team is shown it: the id and the name.</summary>
+internal sealed record SupportPersonRow(Guid Id, string Name);
+
+/// <summary>A person on the support list: the account and the name.</summary>
+internal sealed record SupportPersonOfRow(Guid UserId, string Name);
+
+/// <summary>A person on the support list as the command lists it, with whether the account still exists.</summary>
+/// <param name="AddedAt">When it was put on the list (UTC).</param>
+/// <param name="RemovedAt">When it was taken off (UTC); null while it is on.</param>
+internal sealed record SupportListRow(Guid Id, string Name, DateTime AddedAt, DateTime? RemovedAt, bool HasAccount);
+
+/// <summary>An account put on the support list.</summary>
+internal sealed record NewSupportPerson(Guid Id, Guid User, string Name);
+
+/// <summary>An account's membership of a team, live or ended, as a grant reads it under its locks.</summary>
+/// <param name="IsEndedSupport">Whether it is a support membership that has ended.</param>
+internal sealed record AccountMembershipRow(Guid Id, bool IsEndedSupport);
+
+internal sealed record SupportPersonAt(Guid Team, Guid SupportPerson);
+
+internal sealed record TeamPersonRow(Guid Id);
+
+internal sealed record NewSupportTeamPerson(Guid Team, Guid Id, string Name, Guid SupportPerson);
+
+/// <summary>A membership of a team to remove, of that account.</summary>
+internal sealed record MembershipGoneOf(Guid Team, Guid Membership, Guid User);
+
+/// <summary>Support to let in: the membership, its person and account, the reason, and how many hours it lasts.</summary>
+internal sealed record NewSupportMembership(Guid Team, Guid Id, Guid Person, Guid User, string Reason, int Hours);
+
+/// <summary>When a membership ends (UTC); null where it does not.</summary>
+internal sealed record EndsRow(DateTime? EndsAt);

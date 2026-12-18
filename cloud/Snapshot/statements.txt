@@ -78,6 +78,22 @@ SignInAcrossTeamsSql.PendingInvitationOfAddress
     |     where email = @Email and accepted_at is null and expires_at > now() and revoked_at is null
     | ) as is_taken
 
+SignInAcrossTeamsSql.SupportMembershipsOfAccount
+  file Data/SignInAcrossTeamsSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row SupportMembershipOfAccount
+    team_id uuid
+    id uuid
+    team_name text
+  text
+    | select m.team_id, m.id, o.name as team_name
+    | from team.membership m
+    | join operator.team o on o.id = m.team_id
+    | where m.user_id = @Id and m.support_reason is not null
+    | order by m.team_id, m.id
+
 SignInAcrossTeamsSql.TeamsOfAccount
   file Data/SignInAcrossTeamsSql.cs
   arguments AccountId
@@ -189,6 +205,17 @@ SignInSql.AddFirstPasskey
   text
     | insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
     | values (@Id, @User, 1, @CredentialId, @PublicKey, @SignCount, @IsBackupEligible, @Transports)
+
+SignInSql.AddSupportPerson
+  file Data/SignInSql.cs
+  arguments NewSupportPerson
+    @Id uuid
+    @Name text
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into operator.support_person (id, user_id, name) values (@Id, @User, @Name)
 
 SignInSql.AddressChangeToUse
   file Data/SignInSql.cs
@@ -418,6 +445,17 @@ SignInSql.DeleteAccount
   text
     | delete from account.user_account where id = @Id
 
+SignInSql.DeleteEndedSupportMembership
+  file Data/SignInSql.cs
+  arguments MembershipGoneOf
+    @Membership uuid
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | delete from team.membership
+    | where team_id = @team and id = @Membership and user_id = @User and support_reason is not null and ends_at <= now()
+
 SignInSql.DeleteSignInUsesOfAccount
   file Data/SignInSql.cs
   arguments AccountId
@@ -498,6 +536,17 @@ SignInSql.EndSignIns
     id uuid
   text
     | update account.sign_in set revoked_at = now() where user_id = @Id and revoked_at is null returning id
+
+SignInSql.EndSupportMembership
+  file Data/SignInSql.cs
+  arguments MembershipGoneOf
+    @Membership uuid
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | delete from team.membership
+    | where team_id = @team and id = @Membership and user_id = @User and support_reason is not null
 
 SignInSql.EndTeamCodes
   file Data/SignInSql.cs
@@ -580,6 +629,29 @@ SignInSql.HoldPasskeysOfAccount
   text
     | select id from account.credential where user_id = @Id order by id for update
 
+SignInSql.HoldSupportPerson
+  file Data/SignInSql.cs
+  arguments SupportPersonOf
+    @Id uuid
+    @team uuid
+    @User uuid
+  row SupportPersonOfRow
+    user_id uuid
+    name text
+  text
+    | select user_id, name from operator.support_person where id = @Id and user_id = @User and removed_at is null for share
+
+SignInSql.HoldSupportPersonWhole
+  file Data/SignInSql.cs
+  arguments SupportPersonId
+    @Id uuid
+    @team uuid
+  row SupportPersonOfRow
+    user_id uuid
+    name text
+  text
+    | select user_id, name from operator.support_person where id = @Id and removed_at is null for update
+
 SignInSql.HoldTeam
   file Data/SignInSql.cs
   arguments TeamAt
@@ -588,6 +660,20 @@ SignInSql.HoldTeam
     id uuid
   text
     | select id from team.membership where team_id = @team and role = 'owner' for no key update
+
+SignInSql.InsertSupportMembership
+  file Data/SignInSql.cs
+  arguments NewSupportMembership
+    @Hours integer
+    @Id uuid
+    @Person uuid
+    @Reason text
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | insert into team.membership (team_id, id, person_id, user_id, role, scoped, support_reason, ends_at)
+    | values (@team, @Id, @Person, @User, 'viewer', false, @Reason, (now() at time zone 'UTC' + make_interval(hours => @Hours)) at time zone 'UTC')
 
 SignInSql.InvitablePeople
   file Data/SignInSql.cs
@@ -598,7 +684,7 @@ SignInSql.InvitablePeople
     name text
   text
     | select p.id, p.name from team.person p
-    | where p.team_id = @team and p.removed_at is null
+    | where p.team_id = @team and p.removed_at is null and p.support_person_id is null
     |     and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
     |     and not exists (
     |         select from team.invitation i
@@ -616,7 +702,7 @@ SignInSql.InvitablePerson
     name text
   text
     | select p.name from team.person p
-    | where p.team_id = @team and p.id = @Person and p.removed_at is null
+    | where p.team_id = @team and p.id = @Person and p.removed_at is null and p.support_person_id is null
     |     and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
     |     and not exists (
     |         select from team.invitation i
@@ -864,6 +950,17 @@ SignInSql.MakeSignInUse
   text
     | insert into account.sign_in_use (sign_in_id, last_seen_at) values (@SignIn, now())
 
+SignInSql.MakeSupportTeamPerson
+  file Data/SignInSql.cs
+  arguments NewSupportTeamPerson
+    @Id uuid
+    @Name text
+    @SupportPerson uuid
+    @Team uuid
+  row None
+  text
+    | insert into team.person (team_id, id, name, support_person_id) values (@team, @Id, @Name, @SupportPerson)
+
 SignInSql.MemberOfTeam
   file Data/SignInSql.cs
   arguments MembershipOf
@@ -898,6 +995,8 @@ SignInSql.MembersOfTeam
     ends_at timestamp with time zone
     last_seen_at timestamp with time zone
     recovered_at timestamp with time zone
+    by_operator boolean
+    support_name text
   text
     | select m.id, p.name, m.role, m.scoped, u.email, m.support_reason, m.ends_at,
     |     (
@@ -908,12 +1007,42 @@ SignInSql.MembersOfTeam
     |     ) as last_seen_at,
     |     (
     |         select max(e.at) from account.user_security_event e where e.user_id = m.user_id and e.kind = 'recovered'
-    |     ) as recovered_at
+    |     ) as recovered_at,
+    |     m.by_operator,
+    |     (
+    |         select s.name from operator.support_person s
+    |         where m.support_reason is not null and s.user_id = m.user_id
+    |         order by s.added_at desc, s.id desc limit 1
+    |     ) as support_name
     | from team.membership m
     | join team.person p on p.team_id = @team and p.id = m.person_id and p.removed_at is null
     | left join account.user_account u on u.id = m.user_id
     | where m.team_id = @team and (m.ends_at is null or m.ends_at > now())
     | order by m.created_at, m.id
+
+SignInSql.MembershipEnds
+  file Data/SignInSql.cs
+  arguments MembershipOf
+    @Membership uuid
+    @Team uuid
+  row EndsRow
+    ends_at timestamp with time zone
+  text
+    | select ends_at from team.membership where team_id = @team and id = @Membership
+
+SignInSql.MembershipOfAccountInTeam
+  file Data/SignInSql.cs
+  arguments MemberAt
+    @Team uuid
+    @User uuid
+  row AccountMembershipRow
+    id uuid
+    is_ended_support boolean
+  text
+    | select m.id, m.support_reason is not null and m.ends_at <= now() as is_ended_support
+    | from team.membership m
+    | where m.team_id = @team and m.user_id = @User
+    | for update
 
 SignInSql.MembershipOfAccountOrPerson
   file Data/SignInSql.cs
@@ -968,6 +1097,16 @@ SignInSql.NamesOf
     | from team.person p
     | join operator.team o on o.id = @team
     | where p.team_id = @team and p.id = @Person
+
+SignInSql.OnSupportList
+  file Data/SignInSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from operator.support_person where user_id = @Id and removed_at is null) as is_taken
 
 SignInSql.PassIsFresh
   file Data/SignInSql.cs
@@ -1200,6 +1339,28 @@ SignInSql.RecordSignOut
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'signed out', @Detail)
 
+SignInSql.RecordSupportEnded
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'support ended', @Detail)
+
+SignInSql.RecordSupportGranted
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'let in as support', @Detail)
+
 SignInSql.RecoverableAccount
   file Data/SignInSql.cs
   arguments Address
@@ -1277,6 +1438,15 @@ SignInSql.RemovePasskeys
     id uuid
   text
     | delete from account.credential where user_id = @Id returning id
+
+SignInSql.RemoveSupportPerson
+  file Data/SignInSql.cs
+  arguments SupportPersonId
+    @Id uuid
+    @team uuid
+  row None
+  text
+    | update operator.support_person set removed_at = now() where id = @Id and removed_at is null
 
 SignInSql.RemoveTeamPasses
   file Data/SignInSql.cs
@@ -1402,6 +1572,60 @@ SignInSql.SpendRecoveryCeremony
     | where id = @Ceremony and kind = 'recovery' and recovery_id is not null
     |     and used_at is null and expires_at > now()
     | returning state, recovery_id
+
+SignInSql.SupportList
+  file Data/SignInSql.cs
+  arguments None
+    @team uuid
+  row SupportListRow
+    id uuid
+    name text
+    added_at timestamp with time zone
+    removed_at timestamp with time zone
+    has_account boolean
+  text
+    | select s.id, s.name, s.added_at, s.removed_at, exists (select from account.user_account u where u.id = s.user_id) as has_account
+    | from operator.support_person s
+    | order by s.added_at, s.id
+
+SignInSql.SupportPeople
+  file Data/SignInSql.cs
+  arguments None
+    @team uuid
+  row SupportPersonRow
+    id uuid
+    name text
+  text
+    | select s.id, s.name from operator.support_person s
+    | join account.user_account u on u.id = s.user_id
+    | where s.removed_at is null
+    | order by s.name, s.id
+
+SignInSql.SupportPerson
+  file Data/SignInSql.cs
+  arguments SupportPersonId
+    @Id uuid
+    @team uuid
+  row SupportPersonOfRow
+    user_id uuid
+    name text
+  text
+    | select user_id, name from operator.support_person where id = @Id and removed_at is null
+
+SignInSql.SupportTeamPerson
+  file Data/SignInSql.cs
+  arguments SupportPersonAt
+    @SupportPerson uuid
+    @Team uuid
+  row TeamPersonRow
+    id uuid
+  text
+    | select p.id from team.person p
+    | where p.team_id = @team and p.support_person_id = @SupportPerson and p.removed_at is null
+    |     and not exists (select from team.invitation i where i.team_id = @team and i.person_id = p.id)
+    |     and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
+    | order by p.id
+    | limit 1
 
 SignInSql.TargetMembership
   file Data/SignInSql.cs

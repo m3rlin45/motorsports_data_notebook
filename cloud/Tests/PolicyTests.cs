@@ -136,7 +136,7 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Contains(
             "team_role may update every column but a row's team on every table of team the web server writes: "
-                + "grant update (id, name, removed_at, created_at) on team.person to team_role",
+                + "grant update (id, name, removed_at, created_at, support_person_id) on team.person to team_role",
             second
         );
         Assert.Contains("team.membership has the policy signin_p, as written: create policy signin_p on team.membership for all to signin_role using (true) with check (true)", second);
@@ -533,6 +533,17 @@ public sealed class PolicyTests(TestCluster cluster)
     /// Every right on a table of ours, and on each of its columns, as one line each: to see that a
     /// release changes none on the tables it found.
     /// </summary>
+    /// <summary>
+    /// Rights as <see cref="RightsOn"/> reads them, less the column a person's support person (0008)
+    /// adds, which the policy script gives the web server to write as the rest of a person: to hold
+    /// the rights after a deploy that takes 0008 to those before it.
+    /// </summary>
+    private static string BeforeTheSupportPerson(string rights) =>
+        string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.person (support_person_id): ", StringComparison.Ordinal)));
+
+    /// <summary>The columns of existing tables that 0008 adds, by table: none of a row's from before it.</summary>
+    private static readonly Dictionary<string, string[]> SupportFileAdds = new() { ["team.person"] = ["support_person_id"] };
+
     private async Task<string> RightsOn(NpgsqlDataSource look, string[] tables) =>
         await look.ScalarAsync<string>(
             """
@@ -784,7 +795,7 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>
     /// Staging's path to slice 6's tables (#434 B1, B4, B7, B8): the instance as master
     /// 154c2d23bb7d left it (version 5, its policy script recorded, which gave the sign-in service
-    /// the update of an account's every column) takes 0006 and 0007 in one deploy, holding what staging
+    /// the update of an account's every column) takes 0006, 0007 and the support list (0008) in one deploy, holding what staging
     /// holds: an account in a team, a team with no member, and a pending invitation. The policy
     /// script's first pass writes the membership audit trigger's new body, takes the update of the
     /// whole account back and gives the two columns that master's statements write; its second gives the new columns their rights; the other
@@ -847,22 +858,29 @@ public sealed class PolicyTests(TestCluster cluster)
                     + "grant update (email_verified_at) on account.user_account to signin_role",
                 "Applying 0006_members.",
                 "Applying 0007_admin_unscoped.",
+                "Applying 0008_support_person.",
                 "team_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to team_role",
+                "team_role may update every column but a row's team on every table of team the web server writes: "
+                    + "grant update (support_person_id) on team.person to team_role",
+                "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
+                "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
+                "signin_role may update the column removed_at on operator.support_person: "
+                    + "grant update (removed_at) on operator.support_person to signin_role",
                 "signin_role may update the column revoked_at on team.invitation: grant update (revoked_at) on team.invitation to signin_role",
                 "support_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
                 .. new[] { ("invitation", "invited_by"), ("invitation", "revoked_at"), ("invitation", "scoped"), ("invitation", "guardian_consent_at"),
-                    ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by") }.Select(column =>
+                    ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 13 change(s).",
+                "The policy script made 18 change(s).",
                 "The catalog test passed.",
-                "The database is at version 7.",
+                "The database is at version 8.",
             ],
             lines
         );
-        Assert.Equal(rightsBefore, await RightsOn(look, untouched));
+        Assert.Equal(rightsBefore, BeforeTheSupportPerson(await RightsOn(look, untouched)));
         Assert.Equal(rowsBefore, await RowsOf(look, held));
         Assert.Equal(
             "accounts 1 of 1, invitations 3 of 3, memberships 1 of 1",
@@ -929,8 +947,12 @@ public sealed class PolicyTests(TestCluster cluster)
         return (alpha, admin);
     }
 
-    /// <summary>Every row of the team's, the accounts' and the operator's tables, as JSON, but for the migration's own records.</summary>
-    private async Task<string> EveryRowAsync(NpgsqlDataSource look)
+    /// <summary>
+    /// Every row of the team's, the accounts' and the operator's tables, as JSON, but for the
+    /// migration's own records and the tables given (which a later file makes, so that the rows
+    /// before a deploy can be held to the rows after it).
+    /// </summary>
+    private async Task<string> EveryRowAsync(NpgsqlDataSource look, params string[] made)
     {
         var tables = await look.ScalarAsync<string[]>(
             """
@@ -941,9 +963,15 @@ public sealed class PolicyTests(TestCluster cluster)
             Cancel
         );
         var rows = new List<string>();
-        foreach (var table in tables.Except([Migrator.VersionTable, Migrator.PolicyTable]))
+        foreach (var table in tables.Except([Migrator.VersionTable, Migrator.PolicyTable, .. made]))
         {
-            rows.Add(await look.ScalarAsync<string>($"select format('{table}: %s', coalesce(string_agg(t::text, E'\n' order by t::text), '')) from {table} t", Cancel));
+            rows.Add(
+                await look.ScalarAsync<string>(
+                    $"select format('{table}: %s', coalesce(string_agg(row::text, E'\n' order by row::text), '')) from (select to_jsonb(t) - @added as row from {table} t) rows",
+                    Cancel,
+                    ("added", SupportFileAdds.GetValueOrDefault(table, []))
+                )
+            );
         }
 
         return string.Join("\n", rows);
@@ -951,8 +979,8 @@ public sealed class PolicyTests(TestCluster cluster)
 
     /// <summary>
     /// An admin is never scoped (0007; #433, ruling 103): an instance at the members tables,
-    /// holding rows of the release before, takes it in one deploy that changes no row and no
-    /// right on a team table (of the account's, see the test after this one), after which a scoped admin is refused on either table and the next deploy changes
+    /// holding rows of the release before, takes it (and the support list after it, which it
+    /// leaves empty) in one deploy that changes no row and no right on a team table (of the account's, see the test after this one), after which a scoped admin is refused on either table and the next deploy changes
     /// nothing. The release before writes no scoped admin: its change of role unscopes the member
     /// it makes an admin, and it makes no scoped invitation.
     /// </summary>
@@ -978,9 +1006,16 @@ public sealed class PolicyTests(TestCluster cluster)
 
         var lines = await Migrate(MigrationFile.Shipped());
 
-        Assert.Equal([.. BirthDateAndCountryTakenBack, "Applying 0007_admin_unscoped.", "The policy script made 2 change(s).", "The catalog test passed.", "The database is at version 7."], lines);
-        Assert.Equal(rows, await EveryRowAsync(look));
-        Assert.Equal(rights, await RightsOn(look, tables));
+        Assert.Equal([.. BirthDateAndCountryTakenBack, .. TheSupportListTaken], lines);
+        Assert.Equal(rows, await EveryRowAsync(look, "operator.support_person"));
+        Assert.Equal(
+            "0 on the list, 0 people of one",
+            await look.ScalarAsync<string>(
+                "select format('%s on the list, %s people of one', (select count(*) from operator.support_person), (select count(*) from team.person where support_person_id is not null))",
+                Cancel
+            )
+        );
+        Assert.Equal(rights, BeforeTheSupportPerson(await RightsOn(look, tables)));
         foreach (
             var (statement, constraint) in new[]
             {
@@ -995,6 +1030,26 @@ public sealed class PolicyTests(TestCluster cluster)
 
         await NothingToChange();
     }
+
+    /// <summary>
+    /// What a deploy from the members tables says once it has taken back the release before's
+    /// update of a birth date and of a country: 0007, then the support list (#434 B9) and its rights,
+    /// and a person's support person (0008), the web server's to write as the rest of a person.
+    /// </summary>
+    private static readonly string[] TheSupportListTaken =
+    [
+        "Applying 0007_admin_unscoped.",
+        "Applying 0008_support_person.",
+        "team_role may update every column but a row's team on every table of team the web server writes: "
+            + "grant update (support_person_id) on team.person to team_role",
+        "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
+        "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
+        "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
+        "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
+        "The policy script made 7 change(s).",
+        "The catalog test passed.",
+        "The database is at version 8.",
+    ];
 
     /// <summary>What a deploy says as it takes back the release before's update of a birth date and of a country.</summary>
     private static readonly string[] BirthDateAndCountryTakenBack =
@@ -1031,7 +1086,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
         var lines = await Migrate(MigrationFile.Shipped());
 
-        Assert.Equal([.. BirthDateAndCountryTakenBack, "Applying 0007_admin_unscoped.", "The policy script made 2 change(s).", "The catalog test passed.", "The database is at version 7."], lines);
+        Assert.Equal([.. BirthDateAndCountryTakenBack, .. TheSupportListTaken], lines);
         Assert.Equal("email, email_verified_at", await ChangedBySignIn(look));
         await NothingToChange();
     }
@@ -1106,7 +1161,7 @@ public sealed class PolicyTests(TestCluster cluster)
             first = connection.RunAsync(SignInSql.HoldTeam.Text, Cancel, ("team", alpha.Team));
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding!.RollbackAsync(Cancel);
-            Assert.Equal("The database is at version 7.", (await migrating)[^1]);
+            Assert.Equal("The database is at version 8.", (await migrating)[^1]);
         }
 
         string ended;
@@ -1149,21 +1204,21 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (changeFirst)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 7.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 8.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 7."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 8."), (ended, migrated));
         }
 
         Assert.Equal(
             ended == "committed" ? "engineer" : "viewer",
             await look.ScalarAsync<string>("select role from team.membership where id = @id", Cancel, ("id", viewer))
         );
-        if (migrated != "The database is at version 7.")
+        if (migrated != "The database is at version 8.")
         {
             Assert.Equal(6, await look.ScalarAsync<int>($"select max(version) from {Migrator.VersionTable}", Cancel));
-            Assert.Equal("The database is at version 7.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 8.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -1196,8 +1251,9 @@ public sealed class PolicyTests(TestCluster cluster)
     /// team (alpha), a team whose one member has gone, with its person (bravo), and a team made
     /// and its owner's invitation pending (charlie, with its link's hash). Made by a deploy of this
     /// release, whose flows write none of 0006's columns, less what master never made: 0006's
-    /// columns, their checks and its indexes, its record, the narrowing, and the audit trigger's
-    /// body as master writes it; under the recorded hash of master's script.
+    /// columns, their checks and its indexes, its record, the narrowing, the support list and a
+    /// person's support person of a later file, and the audit trigger's body as master writes it; under the recorded hash of
+    /// master's script.
     /// </summary>
     private async Task<(TeamOf Alpha, TeamOf Bravo, TeamMaking.Made Charlie, byte[] CharlieLink)> AtTheChangeOfAddressAsync()
     {
@@ -1232,6 +1288,8 @@ public sealed class PolicyTests(TestCluster cluster)
             alter table team.invitation drop column invited_by, drop column revoked_at, drop column scoped, drop column guardian_consent_at;
             alter table team.membership drop column guardian_consent_at, drop column guardian_consent_by, drop constraint membership_admin_unscoped;
             drop index team.invitation_team_id_created_at_idx, team.invitation_email_created_at_idx;
+            drop table operator.support_person;
+            alter table team.person drop column support_person_id;
             delete from {Migrator.VersionTable} where version >= 6;
             {(audit with { Body = MastersMembershipAudit }).Create};
             revoke update on account.user_account from {Roles.SignIn};
@@ -1383,11 +1441,11 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (deadlock)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 7.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 8.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 7."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 8."), (ended, migrated));
         }
 
         await using var look = cluster.AsSuperuser();
@@ -1399,7 +1457,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
         }
 
-        if (migrated != "The database is at version 7.")
+        if (migrated != "The database is at version 8.")
         {
             Assert.Equal(
                 "version 5, no birth date",
@@ -1412,7 +1470,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     Cancel
                 )
             );
-            Assert.Equal("The database is at version 7.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 8.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -1445,7 +1503,7 @@ public sealed class PolicyTests(TestCluster cluster)
         await RecoveryLockTests.WaitingAsync(cluster, 2);
         await holding.RollbackAsync(Cancel);
 
-        Assert.Equal("The database is at version 7.", (await migrating)[^1]);
+        Assert.Equal("The database is at version 8.", (await migrating)[^1]);
         await first;
         foreach (var statement in statements.Skip(1))
         {
@@ -1520,6 +1578,8 @@ public sealed class PolicyTests(TestCluster cluster)
         ["account.user_account"] = ["birth_date", "country"],
         ["team.invitation"] = ["invited_by", "revoked_at", "scoped", "guardian_consent_at"],
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
+        // 0008's, which the same path takes.
+        ["team.person"] = ["support_person_id"],
     };
 
     /// <summary>

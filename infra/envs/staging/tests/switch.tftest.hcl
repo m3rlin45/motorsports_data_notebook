@@ -46,8 +46,8 @@ run "staging_has_the_sign_in_host" {
   }
 
   assert {
-    condition     = output.commands == "make-team prove-mail"
-    error_message = "Staging's run would not give the operator's commands make-team and prove-mail (TEMPORARY) their image."
+    condition     = output.commands == "make-team prove-mail support-person"
+    error_message = "Staging's run would not give the operator's commands make-team, support-person and prove-mail (TEMPORARY) their image."
   }
 }
 
@@ -67,8 +67,8 @@ run "the_operators_commands_are_the_sign_in_services" {
   }
 
   assert {
-    condition     = keys(google_cloud_run_v2_job.command) == ["make-team", "prove-mail"]
-    error_message = "The operator's commands are not make-team and prove-mail (TEMPORARY)."
+    condition     = keys(google_cloud_run_v2_job.command) == ["make-team", "prove-mail", "support-person"]
+    error_message = "The operator's commands are not make-team, support-person and prove-mail (TEMPORARY)."
   }
 
   assert {

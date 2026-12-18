@@ -116,6 +116,21 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                     decode(repeat('0b', 32), 'hex'), '2026-01-13 00:00+00', '00000000-0000-7000-8000-0000000000b1',
                     '2026-01-07 00:00+00');
             """,
+        [8] = """
+            insert into account.user_account (id, email, email_verified_at, name, birth_date, country)
+                values ('00000000-0000-7000-8000-0000000000a3', 'seeded-support@example.com', '2026-01-08 00:00+00',
+                    'Seeded Support', '1990-03-01', 'JP');
+            insert into operator.support_person (id, user_id, name, added_at)
+                values ('00000000-0000-7000-8000-0000000000f3', '00000000-0000-7000-8000-0000000000a3', 'Seeded Support',
+                    '2026-01-08 00:00+00');
+            insert into team.person (team_id, id, name, support_person_id)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000b3',
+                    'Inferno Racing support (Seeded Support)', '00000000-0000-7000-8000-0000000000f3');
+            insert into team.membership (team_id, person_id, user_id, role, created_at, support_reason, ends_at)
+                values ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000b3',
+                    '00000000-0000-7000-8000-0000000000a3', 'viewer', '2026-01-08 00:00+00',
+                    'A seeded look at the lap times.', '2026-01-09 00:00+00');
+            """,
     };
 
     /// <summary>
