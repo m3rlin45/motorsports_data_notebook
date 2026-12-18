@@ -175,7 +175,7 @@ public static class MakeTeamCommand
                 return 0;
             case TeamMaking.AtACount { Environment: true }:
                 output.WriteLine(
-                    $"{Name}: refused: this environment has made {MailDay.Of(here).Invitations} invitations in the UTC day, the most it mails. Nothing is made; run it again tomorrow."
+                    $"{Name}: refused: this environment has made {MailDay.Of(here).Invitations} invitations and break-glass notices in the UTC day, the most it mails. Nothing is made; run it again tomorrow."
                 );
                 return 1;
             case TeamMaking.AtACount { Environment: false }:

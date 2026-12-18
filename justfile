@@ -347,6 +347,7 @@ cloud-infra-check:
     infra/bootstrap/support_reader_test.sh
     infra/bootstrap/make_team_test.sh
     infra/bootstrap/support_person_test.sh
+    infra/bootstrap/break_glass_test.sh
     infra/bootstrap/prove_mail_test.sh
     infra/bootstrap/mail_key_test.sh
     cloud/deploy/tests/deploy_test.sh

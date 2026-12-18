@@ -50,8 +50,9 @@ internal sealed class InviteMemberSamples : SampleFile
                 1
             ),
             Reads(SignInSql.NamesOf, new PersonOf(a.Team, world.OwnerPerson), new NamesRow(a.Name, $"Owner of {a.Name}")),
-            // Across teams by design: both teams' invitations, and the one to A's invited address.
-            Reads(SignInAcrossTeamsSql.Invitations, new Since(dayBefore), new Counted(2)),
+            // Across teams by design: both teams' invitations, with each side's joiner told of a
+            // break-glass, which share the day; and the one to A's invited address.
+            Reads(SignInAcrossTeamsSql.Invitations, new Since(dayBefore), new Counted(4)),
             Reads(SignInAcrossTeamsSql.InvitationsToAddress, new AddressSince(a.InvitedAddress, dayBefore), new Counted(1)),
         ];
     }

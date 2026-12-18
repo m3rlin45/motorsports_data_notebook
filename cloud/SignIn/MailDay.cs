@@ -8,7 +8,10 @@ namespace InfernoCloud.SignIn;
 /// together. Production: 40 recoveries, 5 changes of address (with their 5 notices) and 30
 /// invitations, 80 at every ceiling; staging: 10, 2 (and 2) and 6, 20. The two at every ceiling
 /// send 100 a day, the mail service's day. A month at that rate is more than the 3,000: the
-/// ceilings bound a day that someone spends, not the usual month.
+/// ceilings bound a day that someone spends, not the usual month. The owners and admins mailed of
+/// a break-glass (#433, ruling 110) are counted inside the invitations' ceiling, as no ruling gives
+/// them one of their own: a day full of invitations refuses a break-glass until the next UTC day,
+/// and a break-glass takes room from invitations.
 /// </summary>
 /// <param name="Recoveries">
 /// How many recovery mails the environment may have sent in the day and still send an address its
@@ -21,7 +24,10 @@ namespace InfernoCloud.SignIn;
 /// one link.
 /// </param>
 /// <param name="AddressChanges">How many changes of address every account of the environment may ask for in the day, each with its notice.</param>
-/// <param name="Invitations">How many invitations every team of the environment may make in the day, make-team's among them.</param>
+/// <param name="Invitations">
+/// How many invitations every team of the environment may make in the day, make-team's among them,
+/// with the owners and admins mailed of a break-glass counted among them.
+/// </param>
 public sealed record MailDay(int Recoveries, int RecoveriesAtMost, int AddressChanges, int Invitations)
 {
     /// <summary>Production's.</summary>

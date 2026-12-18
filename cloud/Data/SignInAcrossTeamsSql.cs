@@ -25,12 +25,17 @@ internal static class SignInAcrossTeamsSql
     );
 
     /// <summary>
-    /// How many invitations of every team were made from a time on, make-team's among them: the
+    /// How many invitations of every team were made from a time on, make-team's among them, and how
+    /// many owners and admins were mailed of a break-glass, which share the invitations' ceiling: the
     /// environment's day of invitations (#433, ruling 98). It crosses teams because the day is the
-    /// mail plan's, which every team's invitations share: it counts rows and reads nothing of them.
+    /// mail plan's, which every team's invitations and every break-glass share: it counts rows and
+    /// reads nothing of them.
     /// </summary>
     internal static readonly Statement<Since, Counted> Invitations = Statement<Since, Counted>.Of(
-        "select count(*) as count from team.invitation where created_at >= @From"
+        """
+        select (select count(*) from team.invitation where created_at >= @From)
+            + (select count(*) from account.user_security_event where kind = 'told of a break-glass' and at >= @From) as count
+        """
     );
 
     /// <summary>

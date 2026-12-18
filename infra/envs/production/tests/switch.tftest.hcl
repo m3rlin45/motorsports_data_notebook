@@ -100,6 +100,11 @@ run "off_means_absent" {
   }
 
   assert {
+    condition     = length(google_storage_bucket.operator_log) == 0 && length(google_storage_bucket_iam_member.sign_in_writes_operator_log) == 0
+    error_message = "With the switch off, the operator's log is still in the plan."
+  }
+
+  assert {
     condition = (
       length(google_project_service.mail_key) == 0
       && length(google_secret_manager_secret.mail_key) == 0
@@ -204,6 +209,11 @@ run "the_mail_keys_slot_alone" {
   assert {
     condition     = length(google_storage_bucket.ledger) == 0
     error_message = "With the slot asked for, the ledger's bucket is in the plan."
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.operator_log) == 0
+    error_message = "With the slot asked for, the operator's log is in the plan."
   }
 
   assert {
