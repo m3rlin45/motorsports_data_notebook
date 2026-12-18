@@ -255,6 +255,118 @@ public sealed class MembersTablesTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// Of a membership the sign-in service changes its role, its scope and a guardian's consent
+    /// (a change of role, a hand-over), and of a sign-in when it was ended; every other column of
+    /// either it is refused, whoever's row it is (the review before production, P3-1): a
+    /// membership is never moved to another account, team or person, nor made a support
+    /// membership or given another end, and a sign-in is never given to another account or team,
+    /// nor its token or times changed. The columns named are every column of the two tables, so
+    /// that a column a later file adds is named here too.
+    /// </summary>
+    [Fact]
+    public async Task TheSignInServiceChangesAMembershipsRoleScopeAndConsentAndASignInsEndAlone()
+    {
+        var team = await OneTeam();
+        string[] membershipWritten = ["role", "scoped", "guardian_consent_at", "guardian_consent_by"];
+        string[] membershipRefused = ["team_id", "id", "person_id", "user_id", "created_at", "ends_at", "support_reason", "by_operator"];
+        string[] signInWritten = ["revoked_at"];
+        string[] signInRefused = ["id", "user_id", "team_id", "kind", "credential_hash", "device_name", "asserted_at", "created_at", "expires_at"];
+        await using var look = cluster.AsSuperuser();
+        string[] membershipColumns = [.. membershipWritten.Concat(membershipRefused).Order(StringComparer.Ordinal)];
+        string[] signInColumns = [.. signInWritten.Concat(signInRefused).Order(StringComparer.Ordinal)];
+        Assert.Equal(membershipColumns, await look.ScalarAsync<string[]>(ColumnsOf, Cancel, ("table", "team.membership")));
+        Assert.Equal(signInColumns, await look.ScalarAsync<string[]>(ColumnsOf, Cancel, ("table", "account.sign_in")));
+
+        await SignIn(async connection =>
+        {
+            foreach (var column in membershipWritten)
+            {
+                Assert.Equal(1, await connection.RunAsync($"update team.membership set {column} = {column} where id = @id", Cancel, ("id", team.Membership)));
+            }
+
+            Assert.Equal(1, await connection.RunAsync("update account.sign_in set revoked_at = revoked_at where id = @id", Cancel, ("id", team.SignIn)));
+        });
+
+        foreach (
+            var (table, column, id) in membershipRefused
+                .Select(column => ("team.membership", column, team.Membership))
+                .Concat(signInRefused.Select(column => ("account.sign_in", column, team.SignIn)))
+        )
+        {
+            var statement = $"update {table} set {column} = {column} where id = @id";
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => SignIn(connection => connection.RunAsync(statement, Cancel, ("id", id))));
+            Assert.True(
+                (refused.SqlState, refused.MessageText) == (PostgresErrorCodes.InsufficientPrivilege, $"permission denied for table {table.Split('.')[1]}"),
+                $"{statement}: {refused.SqlState} {refused.MessageText}"
+            );
+        }
+    }
+
+    /// <summary>The columns of a table, by name, in order of name.</summary>
+    private const string ColumnsOf = """
+        select array_agg(attname::text order by attname::text collate "C") from pg_attribute
+        where attrelid = @table::regclass and attnum > 0 and not attisdropped
+        """;
+
+    /// <summary>
+    /// Each column of a membership and of a sign-in the sign-in service may change is one a
+    /// statement of it writes: taken back by hand, the statements that write it are refused, and
+    /// no other. Taken back all four of a membership's, the statements that hold a membership's
+    /// row are refused too, which holding needs one of them for.
+    /// </summary>
+    [Fact]
+    public async Task EachColumnOfAMembershipAndASignInTheServiceChangesIsWrittenByAStatement()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        Assert.Empty(await RefusedToTheSignInServiceAsync(cluster, Cancel));
+
+        async Task<string[]> RefusedWithout(string columns, string table)
+        {
+            await using (var hand = cluster.AsSuperuser())
+            {
+                await hand.RunAsync($"revoke update ({columns}) on {table} from {Roles.SignIn}", Cancel);
+            }
+
+            var refused = await RefusedToTheSignInServiceAsync(cluster, Cancel);
+            await using (var hand = cluster.AsSuperuser())
+            {
+                await hand.RunAsync($"grant update ({columns}) on {table} to {Roles.SignIn}", Cancel);
+            }
+
+            return [.. refused.Order(StringComparer.Ordinal)];
+        }
+
+        static string[] Named(string table, params string[] names) =>
+            [.. names.Select(name => $"{nameof(SignInSql)}.{name}: {PostgresErrorCodes.InsufficientPrivilege} permission denied for table {table}")];
+
+        Assert.Equal(
+            Named("membership", nameof(SignInSql.ChangeRole), nameof(SignInSql.DemoteOwner), nameof(SignInSql.PromoteToOwner)),
+            await RefusedWithout("role", "team.membership")
+        );
+        Assert.Equal(Named("membership", nameof(SignInSql.ChangeRole), nameof(SignInSql.PromoteToOwner)), await RefusedWithout("scoped", "team.membership"));
+        Assert.Equal(Named("membership", nameof(SignInSql.PromoteToOwner)), await RefusedWithout("guardian_consent_at", "team.membership"));
+        Assert.Equal(Named("membership", nameof(SignInSql.PromoteToOwner)), await RefusedWithout("guardian_consent_by", "team.membership"));
+        Assert.Equal(
+            Named("sign_in", nameof(SignInSql.EndSignIn), nameof(SignInSql.EndSignIns), nameof(SignInSql.EndTeamSignIns)),
+            await RefusedWithout("revoked_at", "account.sign_in")
+        );
+        Assert.Equal(
+            Named(
+                "membership",
+                nameof(SignInSql.ChangeRole),
+                nameof(SignInSql.DemoteOwner),
+                nameof(SignInSql.HoldActingMember),
+                nameof(SignInSql.HoldTeam),
+                nameof(SignInSql.MembershipOfAccountInTeam),
+                nameof(SignInSql.OperatorMembershipOfAccountInTeam),
+                nameof(SignInSql.PromoteToOwner)
+            ),
+            await RefusedWithout("role, scoped, guardian_consent_at, guardian_consent_by", "team.membership")
+        );
+        Assert.Empty(await RefusedToTheSignInServiceAsync(cluster, Cancel));
+    }
+
+    /// <summary>
     /// An invitation, a membership and an account of a shape that means nothing are refused by
     /// the tables: an owner's invitation or membership scoped or carrying a guardian's consent
     /// (the owner is 18 at least), a member's invitation that names no inviter (only the

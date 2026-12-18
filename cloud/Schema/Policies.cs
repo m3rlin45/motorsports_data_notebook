@@ -230,7 +230,10 @@ public static class Policies
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "insert"),
-        new(Roles.AccountSchema, "sign_in", Roles.SignIn, "update"),
+        // A sign-in is ended, and nothing else of it changed (Withdrawn): its account, team, kind,
+        // token and times are written when it is made. Its last use is a row of its own, which
+        // the guard moves.
+        new(Roles.AccountSchema, "sign_in", Roles.SignIn, "update", "revoked_at"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "delete"),
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "sign_in_use", Roles.SignIn, "insert"),
@@ -286,7 +289,15 @@ public static class Policies
         new(Roles.TeamSchema, "person", Roles.SignIn, "insert"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "select"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "insert"),
-        new(Roles.TeamSchema, "membership", Roles.SignIn, "update"),
+        // A membership's role, its scope and a guardian's consent are changed (a change of role, a
+        // hand-over), and no other column (Withdrawn): whose it is, its team, its person, and a
+        // support membership's reason, mark and end are written when it is made, so that no
+        // statement can move a membership to another account or make one a support membership.
+        // Holding a membership's row needs one of these.
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "role"),
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "scoped"),
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "guardian_consent_at"),
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "update", "guardian_consent_by"),
         new(Roles.TeamSchema, "membership", Roles.SignIn, "delete"),
         // make-team writes the owner's invitation; enrolling finds one by its hash, and accepts it
         // and clears its address; the members tool revokes one (#434, slice 6).
@@ -378,6 +389,11 @@ public static class Policies
         // step.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "birth_date"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "update", "country"),
+        // The release before let the sign-in service change every column of a membership, where
+        // it writes four, and every column of a sign-in, where it writes one: an update of a
+        // membership's account would have given the team to another account (review P3-1).
+        new(Roles.TeamSchema, "membership", Roles.SignIn, "update"),
+        new(Roles.AccountSchema, "sign_in", Roles.SignIn, "update"),
     ];
 
     /// <summary>The rules, in the order they are put right.</summary>
