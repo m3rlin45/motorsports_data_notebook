@@ -18,6 +18,17 @@ readonly ENVIRONMENT="$1" PROJECT_ID="$2" COMMIT="$3" TAG="${4:-}"
 : "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" "${GITHUB_OUTPUT:?}"
 
 readonly TOPIC="deploy-requests"
+# How long the commit's pipeline may run once it has started: its file's own timeout
+# (cloud/deploy/<environment>.yaml) and ten minutes more, so that a run is never given up on while
+# Cloud Build still lets it run. cloud/deploy/tests/deploy_test.sh holds the two together.
+case "$ENVIRONMENT" in
+  staging) readonly PIPELINE_WAIT=2400 ;;
+  production) readonly PIPELINE_WAIT=4200 ;;
+  *)
+    echo "run.sh: no environment '${ENVIRONMENT}'" >&2
+    exit 2
+    ;;
+esac
 # Unique to this attempt of this workflow run: the two builds it starts carry it as a tag.
 readonly RUN="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
@@ -99,7 +110,7 @@ if [[ "$build_status" != SUCCESS ]]; then
 fi
 
 # The commit's own pipeline, which the frame started.
-if ! wait_for pipeline 300 2400; then
+if ! wait_for pipeline 300 "$PIPELINE_WAIT"; then
   finish failed "pipeline ($(overdue))" "$build_id"
 fi
 if [[ "$build_status" != SUCCESS ]]; then

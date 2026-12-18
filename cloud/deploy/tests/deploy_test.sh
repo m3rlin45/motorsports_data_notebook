@@ -476,5 +476,31 @@ export OPEN_ISSUE=""
 expect "a pass with no issue open runs" report passed
 expect_not "  and does nothing" test -s "$CALLS"
 
+# --- How long a run may take, and how long its workflow waits for it ------------------------------
+
+# The seconds of an environment's own timeout, of the wait run.sh gives its pipeline, and of the
+# production workflow's job.
+build_timeout() { sed -n 's/^timeout: \([0-9]*\)s$/\1/p' "$ROOT/cloud/deploy/$1.yaml"; }
+pipeline_wait() { sed -n "s/^  $1) readonly PIPELINE_WAIT=\([0-9]*\) ;;$/\1/p" "$ROOT/cloud/deploy/github/run.sh"; }
+job_limit() { sed -n 's/^    timeout-minutes: \([0-9]*\)$/\1/p' "$ROOT/.github/workflows/cloud-deploy-production.yml"; }
+
+waits_for() {
+  local timeout wait
+  timeout="$(build_timeout "$1")"
+  wait="$(pipeline_wait "$1")"
+  [[ -n "$timeout" && -n "$wait" && "$wait" -eq $((timeout + 600)) ]]
+}
+expect "staging's workflow waits for its run's whole timeout and ten minutes more" waits_for staging
+expect "production's likewise" waits_for production
+production_has_an_hour() { [[ "$(build_timeout production)" -ge 3600 ]]; }
+expect "  and production's run has an hour, for the switch's first apply (#644)" production_has_an_hour
+# The frame: 300 s to appear and 900 to end; the pipeline: 300 to appear and its wait.
+job_outlasts() {
+  local minutes
+  minutes="$(job_limit)"
+  [[ -n "$minutes" && $((minutes * 60)) -gt $((300 + 900 + 300 + $(pipeline_wait production))) ]]
+}
+expect "  and its workflow's job outlasts both waits" job_outlasts
+
 [[ "$failures" -eq 0 ]] || { echo "$failures failed"; exit 1; }
 echo "the steps and the issue script ask for what they should"

@@ -869,7 +869,9 @@ it is in, which is a stated limit.
   floor, whatever its address, until a later request brings the CPU back, and that request may
   be turned away busy; a send still in flight then ends or is cut by the budget.
 - **The service does not start** where it was told its environment and its database and no mail
-  key: turning production's switch on needs production's key stored first.
+  key: turning production's switch on needs production's key stored first. A plan of the sign-in
+  service without the key's slot, or without being told that slot, is refused (a precondition in
+  `sign_in.tf`), and production's tests hold its `main.tf` to keeping the slot ahead of the switch.
 - The mail is plain text with no name in it: what it is, the link, 30 minutes, that opening it
   removes every passkey and ends every sign-in, and that it can be ignored.
 - Not built: a notice mailed after a recovery (the next sign-in shows it, as ruled); linked
@@ -2064,6 +2066,14 @@ on GitHub. A failure that needs a change to the code needs a new version.
 A new project's first run does fail that way, once: production's (v1.4.1) was refused at `infra`
 when it made the off switch's trigger, minutes after the identities it needs, and the same run
 started again passed.
+
+A run in production has an hour (`timeout` in `cloud/deploy/production.yaml`), staging's half
+an hour. The run that turns production's switch on makes the database instance, 14 minutes on
+staging, in the same apply as the rest of the switch. A build that runs out of time inside an
+apply is stopped with it: the state's lock can stay held and what the apply was making can exist
+outside the state, and no re-run puts that right (the next one waits two minutes for the lock and
+fails); it takes `tofu force-unlock` and `tofu import` under the owner's login (#644). The deploy
+workflow waits for a run as long as its file allows and ten minutes more (`cloud/deploy/github/run.sh`).
 
 ### 3. Release tags
 
