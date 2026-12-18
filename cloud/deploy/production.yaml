@@ -103,7 +103,12 @@ tags:
   - pipeline
   - run-$_RUN
 
-timeout: 1800s
+# An hour, where staging's run has half: the run that turns production's switch on makes the
+# database instance (14 minutes on staging) in the same apply as everything else of it, and a
+# build stopped inside an apply can leave the state's lock held and what it was making outside
+# the state, which no re-run puts right (infra/README.md, step 2a; #644). The deploy workflow waits as
+# long, and ten minutes more (cloud/deploy/github/run.sh).
+timeout: 3600s
 
 options:
   # The log is kept in Cloud Logging, in the project, and nowhere else.
