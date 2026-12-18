@@ -306,6 +306,15 @@ SignInSql.AddressOfAccount
   text
     | select email from account.user_account where id = @Id
 
+SignInSql.AnyMembershipOfTeam
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from team.membership where team_id = @team) as is_taken
+
 SignInSql.AuditAddressChange
   file Data/SignInSql.cs
   arguments AddressAudit
@@ -1067,6 +1076,17 @@ SignInSql.MakeSupportTeamPerson
   row None
   text
     | insert into team.person (team_id, id, name, support_person_id) values (@team, @Id, @Name, @SupportPerson)
+
+SignInSql.MarkOfTeam
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row TeamMarkRow
+    deleted_at timestamp with time zone
+    purge_after timestamp with time zone
+    deleted_by uuid
+  text
+    | select deleted_at, purge_after, deleted_by from operator.team where id = @team and status = 'deleted'
 
 SignInSql.MarkTeam
   file Data/SignInSql.cs
