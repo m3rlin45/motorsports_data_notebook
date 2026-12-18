@@ -1401,14 +1401,18 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   What the job prints holds no address and no reason.
 - **Open** (`SignInDatabase.OpenBreakGlassAsync`), in one transaction named as the operator: plain
   read of the list's row (naming its account); the support account held (`for no key update`);
-  the list's row read again, shared; the team in the registry (active, or refused); the team's
+  the list's row read again, shared; the team in the registry, read unlocked (active, or
+  refused; not yet held: a team's deletion mark that commits between this read and the team's
+  lock is not seen, and a hold of the registry row comes with the mark's own guard on status
+  moves); the team's
   lock (`HoldTeam`: a team with no owner has none and is refused, as it could take no member);
   the account's membership of the team `for update`: live refuses (the account is in already, by
   the team's grant or a break-glass), an ended support membership is removed. Then the team's
   live owner and admins with a verified address are read, and the day's count checked (below),
   before anything is written. Then the account's passes, codes and sign-ins for the team ended (as
-  a grant ends them); the team's person for that support person found or made as a grant finds it
-  (one per team, whichever made the membership); the membership (`viewer`, not scoped,
+  a grant ends them); a new team person for that support person, never one found as a grant
+  finds it (a person the web server can see, it could remove while the opening is under way,
+  before the trigger below can see the membership); the membership (`viewer`, not scoped,
   `by_operator`, `ends_at` the transaction's start plus the hours, by the database); the support
   account's event `let in by the operator`, and an event `told of a break-glass` for each owner
   and admin mailed. Last, before the commit, **the log's entry and then the mail**: what fails
@@ -1451,17 +1455,24 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   log's entry before the commit. Pending invitations to the account are not revoked, as a removal
   revokes them: a support person's team person is never invited.
 - **The team cannot end it**: the removal (`/api/members/remove`) refuses a `by_operator`
-  membership, for the owner and an admin alike, and the page offers no button. Taking the person
-  off the support list still ends it, with every other support membership of theirs, and writes
-  no entry in the operator's log. **Stated**: the guard, the chooser and the pick refuse a
-  membership whose person is removed, and the web server may set a person's `removed_at` (it
-  writes every column of `team.person` but the team), so a taken-over web server, or a later page
-  of the web app, could end a break-glass that way. Nothing of today's web app writes a person.
+  membership, for the owner and an admin alike, and the page offers no button. Nor can the web
+  server shut it out: the guard, the chooser and the pick refuse a membership whose person is
+  removed, and the web server may set a person's `removed_at` (it writes every column of
+  `team.person` but the team), so a trigger on `team.person` (`person_break_glass_kept`, in the
+  policy script) refuses `team_role` a `removed_at` on a person that a live break-glass names
+  (`42501`). An ordinary member's person and a team's own grant's are removed as before; once the
+  break-glass has ended, its person may be too. Taking the person off the support list still ends
+  it, with every other support membership of theirs, and `support-person remove` gives the
+  operator's log an entry of each live break-glass it ends (`-ending-<attempt>.json`, as `break-glass end`
+  does) before the commit: without a log, or with one that takes no entry, nothing is changed;
+  a removal that ends no break-glass needs no log.
 - **Races, tested with real concurrency** (`BreakGlassLockTests`): an opening and a team's grant of
   the same account, both orders (the second finds the first live and is refused); an opening
   while the team removes that account's ended membership (it opens after); an end while the
   support account picks the team (the pick then finds nothing, and a pass taken before the end
-  ends with it). Every one takes the support account first and the team's lock after.
+  ends with it); the web server removing an earlier break-glass's person while an opening is
+  under way (the opening's own person is untouched, and its removal refused once committed).
+  Every one takes the support account first and the team's lock after.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
@@ -1815,12 +1826,13 @@ rule grants.
 
 A bucket, `<project>-operator-log` in Tokyo (`modules/platform/operator_log.tf`, behind the switch;
 #434 B9, #443 K2), for what the operator did to a team by command: today the break-glass's
-opening and end, one JSON object each (`break-glass/<membership>-opening.json`, `-ending.json`)
+opening and end (by `break-glass end`, or by `support-person remove`), one JSON object each (`break-glass/<membership>-opening.json`, `-ending-<attempt>.json`: an end
+rolled back after its entry was written is run again under a new name, as an entry is never replaced)
 with the action, the team, the support person, the account, the membership, when, the end and
 the job's execution: ids and times, never a reason, a name or an address. An entry is written
 before its transaction commits, so it names an act begun: the team's audit row (the membership
-made or removed "by the operator") says whether it was made, as the run's last line does. Reached by IAM alone,
-never public.
+made or removed "by the operator") says whether it was made, as the run's last line does.
+Reached by IAM alone, never public.
 
 - **The sign-in service's account may create objects and nothing more**
   (`roles/storage.objectCreator` on this bucket): it neither reads, replaces nor deletes an entry.
