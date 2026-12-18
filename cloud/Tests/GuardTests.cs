@@ -268,6 +268,128 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.NotEqual("an earlier script", await superuser.ScalarAsync<string>("select hash from setup.script", Cancel));
     }
 
+    /// <summary>The settings stored on the logins, as PostgreSQL keeps them, one login a line: in which database, and what.</summary>
+    private static async Task<string> StoredSettingsAsync(NpgsqlDataSource look) =>
+        await look.ScalarAsync<string>(
+            """
+            select coalesce(string_agg(format('%s in %s: %s', r.rolname, coalesce(d.datname, 'every database'), s.setconfig), '; '
+                order by r.rolname, s.setdatabase), 'none')
+            from pg_db_role_setting s
+            join pg_roles r on r.oid = s.setrole
+            left join pg_database d on d.oid = s.setdatabase
+            """,
+            Cancel
+        );
+
+    /// <summary>The job runner's settings as the roles script stores them (#650).</summary>
+    private static readonly string RunnersSettings =
+        $"{Logins.Jobs} in every database: {{idle_in_transaction_session_timeout=10s,statement_timeout=30s}}";
+
+    /// <summary>
+    /// The job runner's login has its two timeouts stored on it, in every database, and no other
+    /// login has any setting (#650): what its sessions start with.
+    /// </summary>
+    [Fact]
+    public async Task TheJobRunnersLoginHasItsTimeoutsAndNoOtherLoginHasASetting()
+    {
+        await cluster.ResetAsync(Cancel);
+
+        var result = await RunGuard();
+
+        Assert.True(result.Passed);
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(RunnersSettings, await StoredSettingsAsync(look));
+        await using var jobs = cluster.As(Logins.Jobs);
+        Assert.Equal("30s 10s", await jobs.ScalarAsync<string>("select current_setting('statement_timeout') || ' ' || current_setting('idle_in_transaction_session_timeout')", Cancel));
+    }
+
+    /// <summary>
+    /// A setting changed by hand between two deploys of one script: a timeout of the runner's
+    /// taken away or changed, a setting given to another login, or one given to the runner's in
+    /// this database alone. The next run puts the stored settings back as listed, says what it did,
+    /// and fails; the run after it passes.
+    /// </summary>
+    [Theory]
+    [InlineData(
+        "alter role \"jobrunner@example.iam\" reset statement_timeout",
+        new[]
+        {
+            "each login has exactly its listed settings: alter role \"jobrunner@example.iam\" reset all",
+            "each login has exactly its listed settings: alter role \"jobrunner@example.iam\" set idle_in_transaction_session_timeout = '10s'",
+            "each login has exactly its listed settings: alter role \"jobrunner@example.iam\" set statement_timeout = '30s'",
+        }
+    )]
+    [InlineData(
+        "alter role \"jobrunner@example.iam\" set statement_timeout = '1h'",
+        new[]
+        {
+            "each login has exactly its listed settings: alter role \"jobrunner@example.iam\" reset all",
+            "each login has exactly its listed settings: alter role \"jobrunner@example.iam\" set idle_in_transaction_session_timeout = '10s'",
+            "each login has exactly its listed settings: alter role \"jobrunner@example.iam\" set statement_timeout = '30s'",
+        }
+    )]
+    [InlineData(
+        "alter role \"server@example.iam\" set statement_timeout = '30s'",
+        new[] { "each login has exactly its listed settings: alter role \"server@example.iam\" reset all" }
+    )]
+    [InlineData(
+        "alter role \"jobrunner@example.iam\" in database inferno_test set statement_timeout = 0",
+        new[] { "each login has exactly its listed settings: alter role \"jobrunner@example.iam\" in database inferno_test reset all" }
+    )]
+    public async Task ASettingChangedByHandIsPutBackAndFailsTheRunAndTheNextRunPasses(string planted, string[] putBack)
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await using var superuser = cluster.AsSuperuser();
+        await superuser.RunAsync($"set role {TestCluster.Admin}; {planted}", Cancel);
+        Assert.NotEqual(RunnersSettings, await StoredSettingsAsync(superuser));
+
+        var result = await RunGuard();
+
+        Assert.False(result.Passed);
+        Assert.Equal(putBack, result.Lines.Take(putBack.Length));
+        Assert.Equal(
+            $"The roles were not as the last run left them, and the script has not changed: {putBack.Length} change(s) made by hand are put back. "
+                + "This run stops; start it again.",
+            result.Lines[^2]
+        );
+        Assert.Equal(RunnersSettings, await StoredSettingsAsync(superuser));
+
+        var again = await RunGuard();
+
+        Assert.True(again.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesNotYetRun], again.Lines);
+    }
+
+    /// <summary>
+    /// The runner's timeouts hold its sessions (#650): a statement that sleeps past 30 seconds is
+    /// cancelled, and a transaction left idle past 10 ends with its session, letting go of what it
+    /// held. The login has one connection, so the two are tried one after the other.
+    /// </summary>
+    [Fact]
+    public async Task AStatementOfTheRunnersPastItsLimitIsCancelledAndAnIdleTransactionEnded()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+
+        await using (var idle = cluster.As(Logins.Jobs, TimeSpan.FromMinutes(2)))
+        {
+            await using var connection = await idle.OpenConnectionAsync(Cancel);
+            await connection.RunAsync("begin; select 1", Cancel);
+            await Task.Delay(TimeSpan.FromSeconds(12), Cancel);
+            var ended = await Assert.ThrowsAnyAsync<NpgsqlException>(() => connection.RunAsync("select 1", Cancel));
+            // 25P03: idle_in_transaction_session_timeout, which Npgsql has no name for.
+            Assert.Equal("25P03", (ended as PostgresException ?? ended.InnerException as PostgresException)?.SqlState);
+        }
+
+        await using var jobs = cluster.As(Logins.Jobs, TimeSpan.FromMinutes(2));
+        var started = DateTime.UtcNow;
+        var cancelled = await Assert.ThrowsAsync<PostgresException>(() => jobs.RunAsync("select pg_sleep(40)", Cancel));
+        Assert.Equal(PostgresErrorCodes.QueryCanceled, cancelled.SqlState);
+        Assert.Contains("statement timeout", cancelled.MessageText, StringComparison.Ordinal);
+        Assert.InRange(DateTime.UtcNow - started, TimeSpan.FromSeconds(29), TimeSpan.FromSeconds(39));
+    }
+
     [Fact]
     public async Task EveryRoleOfOursIsMadeWithItsSchemasAndHeldOnlyByItsLogin()
     {
