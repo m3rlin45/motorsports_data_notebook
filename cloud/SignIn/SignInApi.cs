@@ -219,6 +219,7 @@ public static class SignInApi
         var passkeys = new Passkeys(deployment, logger);
         var signIn = new SignInDatabase(database);
         var asks = new InHand(Asks.AtOnce);
+        var begins = new BeginBucket(clock, Begins.PerSecond, Begins.Burst);
 
         // The pages' writes come from the sign-in host's own origin.
         app.UseApiChecks(deployment.SignInOrigin);
@@ -358,10 +359,29 @@ public static class SignInApi
         );
 
         // The sign-in page, opened: an assertion ceremony for a discoverable passkey, for nobody.
+        // Anyone may ask, with nothing, so the instance's bucket (Begins) is taken from first,
+        // before the body is read or the database touched; past it, the one answer that says the
+        // service is busy, and the log says how many, a line a minute at most, and nothing else.
         api.MapPost(
             BeginRoute,
             async (HttpContext http, CancellationToken cancel) =>
             {
+                var take = begins.Take();
+                if (!take.Taken)
+                {
+                    if (take.TurnedAwayToLog is { } turnedAway)
+                    {
+                        logger.LogWarning(
+                            "Begins were turned away unread: {TurnedAway} since the last such line; an instance starts {PerSecond} a second, {Burst} at once.",
+                            turnedAway,
+                            Begins.PerSecond,
+                            Begins.Burst
+                        );
+                    }
+
+                    return Busy;
+                }
+
                 if (await StrictJson.ReadAsync(http.Request, ApiJson.Strict.Nothing, cancel) is null)
                 {
                     return RefusedFor(logger, "begin", NotTheRoutes);
@@ -2008,7 +2028,7 @@ public static class SignInApi
         public void Give() => Interlocked.Decrement(ref count);
     }
 
-    /// <summary>The answer to an ask an instance has no room for: the same whatever the ask holds, since it is not read.</summary>
+    /// <summary>The answer to an ask an instance has no room for, and to a begin past its bucket: the same whatever the request holds, since it is not read.</summary>
     private static IResult Busy { get; } = Results.Json(Refusal.Busy, ApiJson.Strict.Refusal, statusCode: 503);
 
     private static IResult Refused { get; } = Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 400);
