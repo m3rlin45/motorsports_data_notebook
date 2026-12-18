@@ -39,20 +39,14 @@ function readHint() {
   return team !== null && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(team) ? team : null;
 }
 
-// An assertion's ceremony; begin names no account and is never refused but by the checks every
-// route has.
-async function open() {
-  const answer = await post("/api/sign-in/begin", {});
-  if (answer.status !== 200) {
-    throw new Error("begin answered " + answer.status);
-  }
-  return { id: answer.body.ceremony, options: answer.body.options };
-}
+// An assertion's ceremony (openSignIn, common.js): busy where the instance's limit on begins
+// turned it away.
+const open = openSignIn;
 
-function failed() {
+function failed(error) {
   show("opening", false);
   show("ready", false);
-  problem(messages.unavailable);
+  problem(beginFailure(error, messages.unavailable));
   show("retry", true);
 }
 
@@ -903,9 +897,9 @@ function handOverButton(item, member) {
     let ceremony;
     try {
       ceremony = await open();
-    } catch {
+    } catch (error) {
       begin.disabled = false;
-      problem(messages.unavailable);
+      problem(beginFailure(error, messages.unavailable));
       return;
     }
     begin.disabled = false;
