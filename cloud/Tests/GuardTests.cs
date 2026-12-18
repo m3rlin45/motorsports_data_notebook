@@ -496,6 +496,7 @@ public sealed class GuardTests(TestCluster cluster)
     public async Task ARunSaysWhatItFoundBeforeItChangesAnything()
     {
         await cluster.ResetAsync(Cancel);
+        var superuser = await cluster.SuperuserAsync(Cancel);
 
         var (_, _, found) = await RunGuard();
 
@@ -507,7 +508,7 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Contains(
             found,
             line => line.StartsWith("found: memberships: ")
-                && line.Contains($"{Logins.Setup} in {TestCluster.Admin} by postgres (admin false, inherit false, set true)")
+                && line.Contains($"{Logins.Setup} in {TestCluster.Admin} by {superuser} (admin false, inherit false, set true)")
         );
         Assert.Contains("found: stored settings: none", found);
         Assert.Contains("found: tables: none", found);
