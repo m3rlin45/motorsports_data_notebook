@@ -125,15 +125,15 @@ tire-predict-holdout *ARGS:
 # about 1 GB);
 # `check-pressure` (F: the first run refits the pressure model seventeen times, about
 # twenty minutes; later runs read the fits from workspace/lapsim/cache/pressure_folds/).
-# `check-pressure-holdout`: the calculator's standing holdout (MAE over folds of held-out
-# sessions) for the simulation-based calculator beside the current one, folds side by side.
+# `check-pressure-holdout`: the standing holdout of the shipped model (MAE over folds of
+# held-out sessions, each session's cell read as the calculators read it), folds side by side.
 # Reports, caches and gate C2's car JSON go to workspace/lapsim/; the tracks are committed in
 # data/lapsim/tracks/ (with attribution to GSI for the bank), and `export-entries` writes the
 # committed export and the car models it is made from (data/lapsim/exports/, data/lapsim/cars/).
 tire-lapsim *ARGS:
     uv run python -m motorsports_data_notebook.tire_model.lapsim.cli {{ARGS}}
 
-# Every comparison of the simulation-based calculator with the current one, in order
+# Gate F and the standing holdout of the shipped model with its variants, in order
 # (docs/calculator_evaluation.md says what each measures). The first run fits about fifty
 # folds of the pressure model (an hour or so); later runs read them from
 # workspace/lapsim/cache/pressure_folds/. Reports: workspace/lapsim/reports/F*.md
@@ -142,7 +142,7 @@ tire-sim-compare:
     set -euo pipefail
     run() { uv run python -m motorsports_data_notebook.tire_model.lapsim.cli "$@" > /dev/null; }
     run check-pressure                                   # F: a track the car has not run, and beside
-    run check-pressure-holdout                           # FH: the standing holdout, MAE over folds
+    run check-pressure-holdout                           # FH: the shipped model's holdout, MAE over folds
     run check-pressure-holdout --split KK-F KK-F-V2      # FHS: the KK-F fitted apart
     run compare-pressure-holdouts --a "" --b __split-KK-F+KK-F-V2  # FHC: pooled against split
     run pressure-pace-margins                            # FHM: what a holdout by pace asks for
