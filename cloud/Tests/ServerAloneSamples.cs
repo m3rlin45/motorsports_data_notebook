@@ -42,16 +42,22 @@ internal sealed class Sample<TArguments, TRow>(Statement<TArguments, TRow> state
         if (statement is Statement<TArguments, None> writes)
         {
             return Answered.OfWritten(
-                sender == Sender.Server
-                    ? await senders.AsServerAsync(request => request.RunAsync(writes, arguments))
-                    : await senders.AsSignInAsync(transaction => transaction.RunAsync(writes, arguments))
+                sender switch
+                {
+                    Sender.Server => await senders.AsServerAsync(request => request.RunAsync(writes, arguments)),
+                    Sender.SignIn => await senders.AsSignInAsync(transaction => transaction.RunAsync(writes, arguments)),
+                    _ => await senders.AsSystemAsync(transaction => transaction.RunAsync(writes, arguments)),
+                }
             );
         }
 
         return Answered.OfRows(
-            sender == Sender.Server
-                ? await senders.AsServerAsync(request => request.ReadAsync(statement, arguments))
-                : await senders.AsSignInAsync(transaction => transaction.ReadAsync(statement, arguments))
+            sender switch
+            {
+                Sender.Server => await senders.AsServerAsync(request => request.ReadAsync(statement, arguments)),
+                Sender.SignIn => await senders.AsSignInAsync(transaction => transaction.ReadAsync(statement, arguments)),
+                _ => await senders.AsSystemAsync(transaction => transaction.ReadAsync(statement, arguments)),
+            }
         );
     }
 }

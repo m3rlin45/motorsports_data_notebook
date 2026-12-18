@@ -46,6 +46,7 @@ public sealed class ReferenceCheckTests
         var findings = References.Check(Folder, Listed, Manifest).Where(finding => !finding.EndsWith(References.DeskOnly, StringComparison.Ordinal));
 
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Data ", StringComparison.Ordinal));
+        Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Jobs ", StringComparison.Ordinal));
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Schema ", StringComparison.Ordinal));
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Service ", StringComparison.Ordinal));
         Assert.DoesNotContain(findings, finding => finding.StartsWith("InfernoCloud.Server ", StringComparison.Ordinal));
@@ -60,7 +61,7 @@ public sealed class ReferenceCheckTests
     /// </summary>
     private static IEnumerable<string> DeskFindingsOfThePrograms()
     {
-        string[] programs = ["InfernoCloud.Data ", "InfernoCloud.Service ", "InfernoCloud.SignIn ", "InfernoCloud.Server ", "InfernoCloud.Schema "];
+        string[] programs = ["InfernoCloud.Data ", "InfernoCloud.Jobs ", "InfernoCloud.Service ", "InfernoCloud.SignIn ", "InfernoCloud.Server ", "InfernoCloud.Schema "];
         return References
             .Check(Folder, Listed, Manifest)
             .Where(finding => finding.EndsWith(References.DeskOnly, StringComparison.Ordinal))
