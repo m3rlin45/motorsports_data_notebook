@@ -89,8 +89,9 @@ public static class Policies
         // The support reader names the team tables and the guard's two functions of its own, and
         // nothing in account or operator: its entries are the guard's to write and read.
         (Roles.TeamSchema, Roles.Support),
-        // The job runner sweeps the account tables, clears the address of a closed invitation in
-        // team, and reads the registry's ids in operator to go through the teams one by one.
+        // The job runner sweeps the account tables, clears the address of a closed invitation and
+        // deletes the audit entries past their 180 days in team, and reads the registry's ids in
+        // operator to go through the teams one by one.
         (Roles.TeamSchema, Roles.System),
         (Roles.AccountSchema, Roles.SignIn),
         (Roles.AccountSchema, Roles.GuardOwner),
@@ -166,6 +167,16 @@ public static class Policies
     /// <summary>The same as PostgreSQL prints it.</summary>
     private const string ClearedPrinted = "(email IS NULL)";
 
+    /// <summary>
+    /// An audit entry written over 180 days ago, which the audit log keeps no longer (#433, ruling
+    /// 39), by the database's own clock, which wrote it: all the job runner sees of the audit
+    /// outbox, and all it may delete.
+    /// </summary>
+    private const string Aged = "now() - at > interval '180 days'";
+
+    /// <summary>The same as PostgreSQL prints it.</summary>
+    private const string AgedPrinted = "((now() - at) > '180 days'::interval)";
+
     /// <summary>Every policy: the exact list.</summary>
     public static readonly TablePolicy[] TablePolicies =
     [
@@ -206,6 +217,12 @@ public static class Policies
         // no right to read it, and the select policy does not apply to it.
         new("invitation", "system_read", "select", Roles.System, Closed, null, new(6, "revoked_at")),
         new("invitation", "system_clear", "update", Roles.System, ClosedWithAddress, Cleared, new(6, "revoked_at")),
+        // It sees, of every team's audit entries, those written over 180 days ago, and only
+        // deletes them. Its delete's policy is all that keeps a younger entry from a delete that
+        // names no column, which needs no right to read one, and to which the select policy does
+        // not apply.
+        new("audit_outbox", "system_read", "select", Roles.System, Aged, null),
+        new("audit_outbox", "system_delete", "delete", Roles.System, Aged, null),
     ];
 
     /// <summary>Every right on a table: the exact list.</summary>
@@ -319,7 +336,7 @@ public static class Policies
         // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
         // runner taken over learns nothing of whose a row is. Nothing is updated or added here,
         // and no account, passkey or event is read; of the team tables and the operator's
-        // records, only what the clearing below reads.
+        // records, only what the clearing and the deletion of old audit entries below read.
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),
@@ -357,6 +374,12 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.System, "select", "revoked_at"),
         new(Roles.TeamSchema, "invitation", Roles.System, "update", "email"),
         new(Roles.OperatorSchema, "team", Roles.System, "select", "id"),
+        // Its deletion of the audit entries past their 180 days (its policies above): of an entry
+        // its team and when it was written, which its statement tests; nothing of what it says,
+        // who acted or on what, and no entry added.
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "team_id"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "at"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "delete"),
     ];
 
     /// <summary>
@@ -689,6 +712,7 @@ public static class Policies
             Closed => ClosedPrinted,
             Cleared => ClearedPrinted,
             ClosedWithAddress => ClosedWithAddressPrinted,
+            Aged => AgedPrinted,
             _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
         };
 
