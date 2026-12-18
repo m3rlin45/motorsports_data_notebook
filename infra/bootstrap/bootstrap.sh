@@ -7,7 +7,8 @@
 #
 # It makes, in this order: the project, on the billing account; the first APIs; the state bucket;
 # the pipeline's identity (owner of the project); the link by which GitHub Actions proves itself
-# and the two rights it carries; the topic and the trigger that start a run; a budget alert.
+# and the two rights it carries; the topic and the trigger that start a run; the one right of the
+# account the trigger starts its builds as (trigger_rights.sh); a budget alert.
 # It ends by showing the Organization's policies in effect on the project, which it does not change.
 #
 # It can be run again: every step looks before it makes, and a step already done is left alone
@@ -249,6 +250,14 @@ patiently g builds triggers create pubsub --name="$TRIGGER" --project="$PROJECT_
   --substitutions="_ENVIRONMENT=${ENVIRONMENT},_REPOSITORY=https://github.com/${REPOSITORY},_PIPELINE_ACCOUNT=${PIPELINE_ACCOUNT},_COMMIT=\$(body.message.data.commit),_TAG=\$(body.message.data.tag),_RUN=\$(body.message.data.run)" \
   --subscription-filter='_COMMIT.matches("^[0-9a-f]{40}$")' >/dev/null
 echo "made"
+
+# --- 7a. The trigger's one right ------------------------------------------------------------------
+
+# A trigger starts each build as Google's old Cloud Build account, which Google gave a broad role on
+# the whole project when step 2 turned Cloud Build on: objects of every bucket among it. It is left
+# the one right to start a build (#602).
+say "The trigger's one right"
+patiently "${HERE}/trigger_rights.sh" make "$ENVIRONMENT"
 
 # --- 8. A budget alert. It tells and does not stop anything. -------------------------------------
 
