@@ -259,6 +259,19 @@ async function signedIn(teams, answers = {}, hash = "") {
   return page;
 }
 
+test("a begin the service turned away as busy says so, and one that failed says it went wrong; each offers the retry", async () => {
+  for (const [status, said] of [
+    [503, /Too many people are signing in right now/],
+    [500, /Something went wrong on our side/],
+  ]) {
+    const page = load("members", { answers: { "/api/sign-in/begin": answer(status, { error: "busy" }) } });
+    await settle();
+    assert.deepEqual(page.paths(), ["/api/sign-in/begin"]);
+    assert.match(page.text("problem"), said);
+    assert.equal(page.shown("retry"), true);
+  }
+});
+
 test("an owner's one team is read with its pass, and every member and invitation is put in as text", async () => {
   const page = await signedIn([
     { id: alpha, name: "Alpha Racing", role: "owner" },
