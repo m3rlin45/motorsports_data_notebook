@@ -74,6 +74,7 @@ internal sealed class MasterSamples : SampleFile
             // The operator's actions (part C): the support list is the tool's to read whole, as the registry is.
             Reads(MasterSql.NameOnList, new SupportPersonOnList(world.SupportPerson), new ListedName("Support of the list")),
             Reads(MasterSql.SupportList, None.Value, new ListedPerson(world.SupportPerson, "Support of the list")),
+            Reads(MasterSql.TeamOnRegistry, new TeamAt(world.A.Team), new ListedName("alpha")),
             Writes(
                 MasterSql.AskAction,
                 new NewAction(Guid.CreateVersion7(), one.Account, one.Session, "make team", null, null, "Team three", null, null, "a new state"),
@@ -83,13 +84,13 @@ internal sealed class MasterSamples : SampleFile
             Reads(
                 MasterSql.HoldActionToApprove,
                 new ActionToApprove(one.Action, one.Account, one.Session),
-                new ActionHeld("make team", one.State, one.TeamName, null, one.Address, "Owner of the team", null)
+                new ActionHeld("make team", one.State, one.TeamName, null, one.Address, "Owner of the team", null, null, null, null, null)
             ),
             Writes(MasterSql.ApproveAction, new ActionApproval(one.Action, one.Key), 1),
             Reads(
                 MasterSql.Actions,
                 account,
-                new ActionRow(one.Action, "make team", one.Name, one.TeamName, null, null, null, null, world.Later.AddMinutes(-5), true, null, null, null, null),
+                new ActionRow(one.Action, "make team", one.Name, one.TeamName, null, null, null, null, world.Later.AddMinutes(-5), true, null, null, null, null, null),
                 new ActionRow(
                     one.Waiting,
                     "support person remove",
@@ -102,6 +103,7 @@ internal sealed class MasterSamples : SampleFile
                     world.When.AddMinutes(-1),
                     false,
                     world.When,
+                    null,
                     null,
                     null,
                     null
@@ -119,6 +121,7 @@ internal sealed class MasterSamples : SampleFile
                     false,
                     world.When.AddMinutes(-2),
                     world.When.AddMinutes(-1),
+                    null,
                     null,
                     null
                 )
