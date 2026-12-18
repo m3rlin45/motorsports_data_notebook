@@ -2,7 +2,8 @@
 // picks one of the teams where they are the owner, an admin or an engineer, and the team's pass
 // shows the team's live members and pending invitations to an owner or an admin, and to an
 // engineer the pending invitations they made; and each of them invites someone by mail, as their
-// role lets them. Which of these the page shows is the service's answer, never the page's choice.
+// role lets them. An owner or an admin is shown the team's audit log too, when they ask for it.
+// Which of these the page shows is the service's answer, never the page's choice.
 // Loaded after common.js.
 //
 // The web app links here with a team's id in the fragment: a hint of which team to offer first,
@@ -159,6 +160,7 @@ let closeQuestion = null;
 
 function keep(pass, team) {
   opened = { pass, takenAt: Date.now(), team };
+  audit = null;
 }
 
 // Whether the team's pass is at its end, or past it: no step is sent with it then.
@@ -272,6 +274,7 @@ async function reread() {
 function lost(message) {
   opened = null;
   closeQuestion = null;
+  audit = null;
   show("team", false);
   note(null);
   problem(message);
@@ -981,6 +984,189 @@ async function handOver(member, ceremony, asking) {
   return undefined;
 }
 
+// --- The team's audit log (#434 B9): shown to an owner and an admin alone, whose page has the
+// members; who may see it was built without a ruling. Closed until asked for; once open, read
+// again from its newest entry whenever the team is shown afresh. ---
+
+// What each action the log is written with is called here. An action not in the table is shown
+// as it was written, never left out.
+const auditWords = {
+  "team made": "The team was made",
+  "membership made": "Member added",
+  "membership changed": "Membership changed",
+  "membership removed": "Member removed",
+  "invitation made": "Invitation sent",
+  "invitation revoked": "Invitation revoked",
+  "account recovered": "Account recovered by email",
+  "address changed": "Email address changed",
+  "support reader entered": "Support read the team's data",
+  "team deleted": "Team deleted",
+  "team marked for deletion": "Team marked for deletion",
+  "team restored": "Team restored",
+  "team to be purged now": "Team to be deleted for good now",
+  "team mark changed": "Team's deletion changed",
+};
+
+// Who acted, in words: a person of the team by their name; the operator and the support reader
+// as Inferno Racing support, never which person; the database's own roles (a job, a change made
+// outside the services) as the service. A kind not known is shown as it was written.
+function auditWho(entry) {
+  if (entry.actorKind === "person" || entry.actorKind === "user") {
+    return entry.actorName ?? "someone no longer in the team";
+  }
+  if (entry.actorKind === "operator" || entry.actorKind === "support reader") {
+    return "Inferno Racing support";
+  }
+  if (entry.actorKind === "database role") {
+    return "the service";
+  }
+  return entry.actorKind;
+}
+
+// A part of what an entry says besides, in the page's words, as pieces of a line; null for one that
+// would only say again whom the entry names. The service answers the parts with every id put as the
+// name of the team's person it is: one the team has no more is a former member. A role is said as
+// the members list says it, a time in the reader's own clock, a reason or a free text as it was
+// written (an address of a change of address included: an owner and an admin see members'
+// addresses already). A part the page has no words for is shown labelled, never left out.
+function auditPart(part, entry) {
+  const who = part.name ?? "a former member";
+  switch (part.kind) {
+    case "member":
+      return part.name !== null && part.name === entry.target ? null : ["member: ", who];
+    case "person":
+      return part.name !== null && part.name === entry.target ? null : ["for ", who];
+    case "owner":
+      return ["owner: ", who];
+    case "by invitation":
+      return ["invited by email"];
+    case "role":
+      return ["as ", roles[part.text] ?? part.text];
+    case "scoped":
+      return ["scoped"];
+    case "until":
+      return ["until ", time(part.at)];
+    case "support":
+      return ["why: ", part.text];
+    case "by the operator":
+      return ["let in by Inferno Racing"];
+    case "guardian's consent":
+      return part.at === null ? ["with a guardian's consent"] : ["a guardian's consent confirmed ", time(part.at)];
+    case "confirmed by":
+      return ["confirmed by ", who];
+    case "text":
+      return [part.text];
+    case "why":
+      return ["why: ", part.text];
+    case "other":
+      return ["also recorded: ", part.text];
+    default:
+      return ["also recorded: ", [part.kind, part.text ?? part.name].filter((each) => each !== null && each !== undefined).join(" ")];
+  }
+}
+
+// An entry's parts as one line, "; " between them, its first letter a capital.
+function auditDetails(entry) {
+  const pieces = [];
+  for (const part of entry.details.map((each) => auditPart(each, entry))) {
+    if (part === null) {
+      continue;
+    }
+    if (pieces.length > 0) {
+      pieces.push("; ");
+    }
+    pieces.push(...part);
+  }
+  if (typeof pieces[0] === "string") {
+    pieces[0] = pieces[0].charAt(0).toUpperCase() + pieces[0].slice(1);
+  }
+  return pieces;
+}
+
+// An entry, put in as text: what was done and to whom, then by whom and when, then what it says
+// besides, in the page's words.
+function auditItem(entry) {
+  const what = document.createElement("strong");
+  what.textContent = auditWords[entry.action] ?? entry.action;
+  const item = document.createElement("li");
+  item.append(what);
+  if (entry.target !== null) {
+    item.append(": ", entry.target);
+  }
+  item.append(line("By ", auditWho(entry), ", ", time(entry.at)));
+  const details = auditDetails(entry);
+  if (details.length > 0) {
+    item.append(line(...details));
+  }
+  return item;
+}
+
+// The log while it is open: the id of the last entry shown, which the older page is asked for
+// with. Null while it is closed.
+let audit = null;
+
+function closeAudit() {
+  audit = null;
+  document.getElementById("audit").replaceChildren();
+  show("audit-show", true);
+  show("audit-none", false);
+  show("audit-more", false);
+}
+
+// A page of the log read with the kept pass: the newest, which replaces what is shown, or, with
+// `older`, the one after the last entry shown, added below it. A refusal takes the team off the
+// page as a refused read of the team does; an answer the service could not give says so and leaves
+// the log as it was.
+async function readAudit(older) {
+  if (timedOut()) {
+    return lost(messages.notShown);
+  }
+  const buttons = [document.getElementById("audit-show"), document.getElementById("audit-more")];
+  for (const button of buttons) {
+    button.disabled = true;
+  }
+  let answered;
+  try {
+    answered = await post("/api/members/audit", { pass: opened.pass, before: older && audit !== null ? audit.last : null });
+  } catch {
+    answered = null;
+  }
+  for (const button of buttons) {
+    button.disabled = false;
+  }
+  if (opened === null) {
+    return undefined;
+  }
+  if (answered !== null && answered.status === 400) {
+    return lost(messages.notShown);
+  }
+  if (answered === null || answered.status !== 200) {
+    problem(messages.unavailable);
+    return undefined;
+  }
+  const entries = answered.body.entries;
+  const list = document.getElementById("audit");
+  if (older) {
+    list.append(...entries.map(auditItem));
+  } else {
+    list.replaceChildren(...entries.map(auditItem));
+  }
+  audit = { last: entries.length > 0 ? entries.at(-1).id : (audit?.last ?? null) };
+  show("audit-show", false);
+  show("audit-none", !older && entries.length === 0);
+  show("audit-more", answered.body.more);
+  return undefined;
+}
+
+document.getElementById("audit-show").addEventListener("click", () => {
+  problem(null);
+  readAudit(false);
+});
+document.getElementById("audit-more").addEventListener("click", () => {
+  problem(null);
+  readAudit(true);
+});
+
 // The team as the service answered: an owner's or an admin's page has members; an engineer's has
 // only the invitations they made.
 function showTeam(name, page) {
@@ -994,6 +1180,12 @@ function showTeam(name, page) {
   show("no-invitations", page.invitations.length === 0);
   showInvite(page);
   showSupport(page);
+  show("audit-part", hasMembers);
+  if (hasMembers && audit !== null) {
+    readAudit(false);
+  } else {
+    closeAudit();
+  }
   show("team", true);
 }
 
