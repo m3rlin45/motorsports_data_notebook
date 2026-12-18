@@ -115,6 +115,28 @@ internal static class SignInAcrossTeamsSql
     internal static readonly MembershipWrite<AccountId> DeleteMembershipsOfAccount = new(
         Statement<AccountId, None>.Of("delete from team.membership where user_id = @Id and role <> 'owner'")
     );
+
+    /// <summary>
+    /// Every support membership of an account, in every team, live or ended, by team, with the
+    /// team's name: what a removal from the support list reads under the account's hold and the
+    /// list row's (#434 B9). It crosses teams because a person taken off the list is let out of
+    /// every team that let them in, at once, the operator naming no team: it reads the account's
+    /// own support memberships and nothing of any other account. Each is then removed one team at a
+    /// time, under that team's lock, by a statement bound to the team
+    /// (<see cref="SignInSql.EndSupportMembership"/>).
+    /// </summary>
+    internal static readonly Statement<AccountId, SupportMembershipOfAccount> SupportMembershipsOfAccount = Statement<
+        AccountId,
+        SupportMembershipOfAccount
+    >.Of(
+        """
+        select m.team_id, m.id, o.name as team_name
+        from team.membership m
+        join operator.team o on o.id = m.team_id
+        where m.user_id = @Id and m.support_reason is not null
+        order by m.team_id, m.id
+        """
+    );
 }
 
 /// <summary>An address's rows from a time on.</summary>
@@ -128,3 +150,6 @@ public sealed record TeamOfAccount(Guid Id, string Name, string Role);
 
 /// <summary>A membership of an account's, and its team.</summary>
 internal sealed record MembershipOfAccount(Guid TeamId, Guid Id);
+
+/// <summary>A support membership of an account's, its team and the team's name.</summary>
+internal sealed record SupportMembershipOfAccount(Guid TeamId, Guid Id, string TeamName);

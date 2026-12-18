@@ -95,6 +95,8 @@ public static class SignInApi
     /// <inheritdoc cref="OpenRoute"/>
     private const string HandOverRoute = "/members/hand-over";
 
+    private const string GrantSupportRoute = "/members/support/grant";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -157,6 +159,9 @@ public static class SignInApi
 
     /// <inheritdoc cref="OpenPath"/>
     public const string HandOverPath = ApiRoutes.PagesPrefix + HandOverRoute;
+
+    /// <summary>Support let in to the team by its owner or an admin (#434 B9), from the members page.</summary>
+    public const string GrantSupportPath = ApiRoutes.PagesPrefix + GrantSupportRoute;
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -802,6 +807,55 @@ public static class SignInApi
                         logger,
                         _ => Results.Json(new MemberRemovedAnswer(true), SignInJson.Strict.MemberRemovedAnswer)
                     );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // Support let in to the team from the members page (#434 B9), given the team's pass: by the
+        // owner or an admin, as their role, read again under the step's locks, lets them, picking a
+        // person on the operator's support list by the list's id, with a reason and the hours. The
+        // team is the pass's. Every refusal is the one answer, the reason in the log alone; the
+        // reason the team wrote goes in neither the log nor the answer.
+        api.MapPost(
+            GrantSupportRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.GrantSupportRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "support grant", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "support grant", "the pass is not 32 bytes in base64url");
+                }
+
+                if (SupportGrants.Refusal(request.Reason, request.Hours) is { } refused)
+                {
+                    return RefusedFor(logger, "support grant", refused);
+                }
+
+                try
+                {
+                    var granted = await signIn.GrantSupportAsync(pass, request.SupportPerson, request.Reason, request.Hours, cancel);
+                    if (granted is SignInStep<SupportGranted>.Done { Made: var made })
+                    {
+                        logger.LogInformation(
+                            "Support person {SupportPerson} was let in to team {Team} as membership {Membership} until {EndsAt:O}{Replaced}{WaysIn}.",
+                            made.SupportPerson,
+                            made.Team,
+                            made.Membership,
+                            made.EndsAt,
+                            made.Replaced ? ", replacing an ended support membership" : "",
+                            made.EarlierWaysInEnded > 0 ? $", ending {made.EarlierWaysInEnded} earlier ways in" : ""
+                        );
+                    }
+
+                    return Answered(granted, "support grant", logger, _ => Results.Json(new SupportGrantedAnswer(true), SignInJson.Strict.SupportGrantedAnswer));
                 }
                 catch (DatabaseException failed)
                 {
@@ -1756,7 +1810,8 @@ public static class SignInApi
                     whole.Role,
                     [.. whole.Members.Select(MemberAnswer.Of)],
                     [.. whole.Invitations.Select(InvitationAnswer.Of)],
-                    [.. whole.People.Select(each => new PersonAnswer(each.Person, each.Name))]
+                    [.. whole.People.Select(each => new PersonAnswer(each.Person, each.Name))],
+                    [.. whole.SupportPeople.Select(each => new SupportPersonAnswer(each.Id, each.Name))]
                 ),
                 SignInJson.Strict.MembersAnswer
             ),
@@ -1897,8 +1952,17 @@ internal sealed record ChangeRoleRequest(string Pass, Guid Membership, string Ro
 /// <summary>A member's role was changed.</summary>
 internal sealed record RoleChangedAnswer(bool Changed);
 
-/// <summary>An owner's or an admin's members page: the reader's role, every live member, every pending invitation, and the people who may be invited again.</summary>
-internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations, PersonAnswer[] People);
+/// <summary>An owner's or an admin's members page: the reader's role, every live member, every pending invitation, the people who may be invited again, and the support list (#434 B9).</summary>
+internal sealed record MembersAnswer(string Role, MemberAnswer[] Members, InvitationAnswer[] Invitations, PersonAnswer[] People, SupportPersonAnswer[] SupportPeople);
+
+/// <summary>A person on the support list a team may let in: the list's id and the name teams are shown.</summary>
+internal sealed record SupportPersonAnswer(Guid Id, string Name);
+
+/// <summary>Support to let in: the team's pass, the person on the support list, why, and for how many hours (1 to 72).</summary>
+internal sealed record GrantSupportRequest(string Pass, Guid SupportPerson, string Reason, int Hours);
+
+/// <summary>Support was let in.</summary>
+internal sealed record SupportGrantedAnswer(bool Granted);
 
 /// <summary>A person of the team who may be invited again: not removed, with no membership and no pending invitation.</summary>
 internal sealed record PersonAnswer(Guid Person, string Name);
@@ -1938,7 +2002,8 @@ internal sealed record RevokedAnswer(bool Revoked);
 /// <summary>
 /// A live member: the membership, the person's name, the role, whether it is scoped, the account's
 /// address, a support membership's reason, when it ends, the last activity in the team and the
-/// account's last recovery (each null where there is none).
+/// account's last recovery (each null where there is none); whether the operator let a support
+/// membership in rather than the team, and its name on the support list (null where it has none).
 /// </summary>
 internal sealed record MemberAnswer(
     Guid Membership,
@@ -1949,7 +2014,9 @@ internal sealed record MemberAnswer(
     string? SupportReason,
     DateTimeOffset? EndsAt,
     DateTimeOffset? LastActive,
-    DateTimeOffset? LastRecovered
+    DateTimeOffset? LastRecovered,
+    bool ByOperator,
+    string? SupportName
 )
 {
     public static MemberAnswer Of(Member member) =>
@@ -1962,7 +2029,9 @@ internal sealed record MemberAnswer(
             member.SupportReason,
             member.EndsAt,
             member.LastActive,
-            member.LastRecovered
+            member.LastRecovered,
+            member.ByOperator,
+            member.SupportName
         );
 }
 
@@ -2036,6 +2105,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(AccountDeletedAnswer))]
 [JsonSerializable(typeof(HandOverRequest))]
 [JsonSerializable(typeof(HandedOverAnswer))]
+[JsonSerializable(typeof(GrantSupportRequest))]
+[JsonSerializable(typeof(SupportGrantedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>

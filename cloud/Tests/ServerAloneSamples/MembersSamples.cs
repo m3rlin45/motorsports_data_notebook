@@ -18,8 +18,8 @@ internal sealed class MembersSamples : SampleFile
         [
             .. new[]
             {
-                new MemberRow(world.OwnerMembership, "Owner of alpha", "owner", false, a.OwnerAddress, null, null, world.When, null),
-                new MemberRow(world.FirstMembership, "First member of alpha", "driver", false, "first@members.example", null, null, null, null),
+                new MemberRow(world.OwnerMembership, "Owner of alpha", "owner", false, a.OwnerAddress, null, null, world.When, null, false, null),
+                new MemberRow(world.FirstMembership, "First member of alpha", "driver", false, "first@members.example", null, null, null, null, false, null),
             }.OrderBy(row => row.Id),
         ];
         var invited = new PendingInvitationRow(world.Invitation, a.InvitedAddress, "driver", false, false, "Invited to alpha", world.OwnerPerson, "Owner of alpha", world.Later);

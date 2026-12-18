@@ -50,6 +50,7 @@ public static class Catalog
         $"{Roles.AccountSchema}.address_change",
         $"{Roles.OperatorSchema}.team",
         $"{Roles.OperatorSchema}.support_entry",
+        $"{Roles.OperatorSchema}.support_person",
         Migrator.VersionTable,
         Migrator.PolicyTable,
         $"{Roles.SetupSchema}.script",

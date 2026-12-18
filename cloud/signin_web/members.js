@@ -221,7 +221,10 @@ function ask(entry, words, doIt, act) {
 // pass is at its end (the step is not sent then), the team is taken off the page and the person
 // asked to sign in again, without saying which: the service does not say why it refuses. An
 // answer the step has words of its own for (`said`, by status) is said, and the team read again.
-async function change(path, body, done, said = {}) {
+// With `refusedRereads`, a refusal reads the team again instead, saying nothing done: for a step
+// whose refusal can mean it was done already (support whose time ran out, or that someone else
+// ended), the team as it is now is the answer; a pass at its end is then found by that read.
+async function change(path, body, done, said = {}, refusedRereads = false) {
   problem(null);
   note(null);
   if (timedOut()) {
@@ -234,6 +237,10 @@ async function change(path, body, done, said = {}) {
     answered = null;
   }
   if (answered !== null && answered.status === 400) {
+    if (refusedRereads) {
+      await reread();
+      return undefined;
+    }
     return lost(messages.notDone);
   }
   if (answered === null || answered.status !== 200) {
@@ -303,6 +310,9 @@ function line(...parts) {
 }
 
 function memberItem(member, role) {
+  if (member.supportReason !== null) {
+    return supportItem(member, role);
+  }
   const name = document.createElement("strong");
   name.textContent = member.name;
   const item = document.createElement("li");
@@ -312,9 +322,6 @@ function memberItem(member, role) {
   }
   if (member.address !== null) {
     item.append(line(member.address));
-  }
-  if (member.supportReason !== null) {
-    item.append(line("Support: " + member.supportReason));
   }
   if (member.endsAt !== null) {
     item.append(line("Ends ", time(member.endsAt)));
@@ -358,6 +365,165 @@ function invitationItem(invitation) {
     item.append(revokeButton(item, invitation));
   }
   return item;
+}
+
+// --- Inferno Racing support (#434 B9) ---
+
+// What a grant is held to, as the service holds it (SupportGrants; MembersPageRulesTests holds the
+// two equal): a reason of 10 to 500 characters, and 1 to 72 hours, 24 offered first.
+const supportRules = { reasonLeast: 10, reasonMost: 500, hoursMost: 72, hoursUsual: 24 };
+
+// A support membership, labelled from the membership itself (its reason, and whether the operator
+// opened it), never from its person's name, which the web server can write; and named by the
+// support list, or by that person's name only where the list has no row for the account:
+// "Inferno Racing support: <name>. Why: <reason>. Ends <time>." A support membership the operator
+// opened, not the team, says so. The button ends it now, as a removal.
+function supportItem(member, role) {
+  const who = member.supportName ?? member.name;
+  const label = document.createElement("strong");
+  label.textContent = member.byOperator
+    ? "Inferno Racing support, let in by Inferno Racing and not by your team: " + who + "."
+    : "Inferno Racing support: " + who + ".";
+  const item = document.createElement("li");
+  item.className = "support";
+  // The reason as the team wrote it, with a full stop unless it ends in one of its own.
+  item.append(label, " Why: " + member.supportReason + (/[.!?]$/.test(member.supportReason) ? "" : "."));
+  if (member.endsAt !== null) {
+    item.append(" Ends ", time(member.endsAt), ".");
+  }
+  if (member.address !== null) {
+    item.append(line(member.address));
+  }
+  item.append(member.lastActive === null ? line("Not yet active in this team") : line("Last active ", time(member.lastActive)));
+  if (mayRemove(role, member)) {
+    item.append(endSupportButton(item, member, who));
+  }
+  return item;
+}
+
+// The button that ends support now, in its own entry: the removal, asked once more. Support that
+// has ended already, or that someone else ended, is no error for whoever pressed it: the team is
+// read again and shown as it is.
+function endSupportButton(item, member, who) {
+  const team = opened?.team.name ?? "the team";
+  const words = "End " + who + "'s access to " + team + " now? Their sign-ins to the team end at once.";
+  const actions = document.createElement("span");
+  actions.className = "actions";
+  actions.append(
+    stepButton("End now", () =>
+      ask(item, words, "End it now", () =>
+        change("/api/members/remove", { membership: member.membership }, who + " can no longer see " + team + ".", {}, true)
+      )
+    )
+  );
+  return actions;
+}
+
+// Letting Inferno Racing support in, for an owner or an admin, whose page has the support list: a
+// person picked from it, what they are to look at, and for how long; then a question that names
+// them, the team and the end, before anything is sent.
+function showSupport(page) {
+  const entry = document.getElementById("support-entry");
+  const listed = Array.isArray(page.supportPeople) ? page.supportPeople : null;
+  show("support-part", listed !== null);
+  if (listed === null) {
+    entry.replaceChildren();
+    return;
+  }
+  const begin = () => {
+    if (listed.length === 0) {
+      const none = document.createElement("p");
+      none.textContent = "Nobody from Inferno Racing can be let in now.";
+      entry.replaceChildren(none);
+      return;
+    }
+    const actions = document.createElement("span");
+    actions.className = "actions";
+    actions.append(stepButton("Let Inferno Racing support in", form));
+    entry.replaceChildren(actions);
+  };
+  const field = (label, control) => {
+    const element = document.createElement("label");
+    element.append(label, control);
+    return element;
+  };
+  const form = () => {
+    problem(null);
+    note(null);
+    const who = document.createElement("select");
+    who.id = "support-who";
+    who.append(
+      ...listed.map((each) => {
+        const option = document.createElement("option");
+        option.textContent = each.name;
+        option.value = each.id;
+        return option;
+      })
+    );
+    const reason = document.createElement("textarea");
+    reason.id = "support-reason";
+    reason.rows = 3;
+    const hours = document.createElement("input");
+    hours.type = "number";
+    hours.id = "support-hours";
+    hours.min = "1";
+    hours.max = String(supportRules.hoursMost);
+    hours.step = "1";
+    hours.value = String(supportRules.hoursUsual);
+    const missing = document.createElement("p");
+    missing.className = "problem";
+    missing.hidden = true;
+    const asking = document.createElement("div");
+    asking.className = "asking";
+    asking.append(
+      field("Who", who),
+      field("What they are to look at", reason),
+      field("For how long (hours)", hours),
+      missing
+    );
+    const actions = document.createElement("span");
+    actions.className = "actions";
+    actions.append(
+      stepButton("Go on", () => {
+        const said = reason.value.trim();
+        const given = Number(hours.value);
+        // Counted in characters, as the service and the table count them (a UTF-16 length counts
+        // some characters twice); and none a reader cannot see, which the service refuses.
+        const length = [...said].length;
+        if (length < supportRules.reasonLeast || length > supportRules.reasonMost) {
+          missing.textContent =
+            "Say what they are to look at, in " + supportRules.reasonLeast + " to " + supportRules.reasonMost + " characters.";
+          missing.hidden = false;
+          return;
+        }
+        if (/[\p{Cc}\p{Cf}]/u.test(said)) {
+          missing.textContent = "Write it in plain words: it holds a character that cannot be seen.";
+          missing.hidden = false;
+          return;
+        }
+        if (!Number.isInteger(given) || given < 1 || given > supportRules.hoursMost) {
+          missing.textContent = "Give a whole number of hours, from 1 to " + supportRules.hoursMost + ".";
+          missing.hidden = false;
+          return;
+        }
+        missing.hidden = true;
+        const person = listed.find((each) => each.id === who.value);
+        const team = opened?.team.name ?? "the team";
+        const until = new Date(Date.now() + given * 60 * 60 * 1000).toLocaleString();
+        ask(entry, "Let " + person.name + " see " + team + " until " + until + "?", "Let them in", () =>
+          change(
+            "/api/members/support/grant",
+            { supportPerson: person.id, reason: said, hours: given },
+            person.name + " can see " + team + " until the time shown below. Nobody was mailed: tell them yourself."
+          )
+        );
+      }),
+      stepButton("Leave it", begin, true)
+    );
+    entry.replaceChildren(asking, actions);
+    who.focus();
+  };
+  begin();
 }
 
 // --- Revoking an invitation ---
@@ -830,6 +996,7 @@ function showTeam(name, page) {
   document.getElementById("invitations").replaceChildren(...page.invitations.map(invitationItem));
   show("no-invitations", page.invitations.length === 0);
   showInvite(page);
+  showSupport(page);
   show("team", true);
 }
 
