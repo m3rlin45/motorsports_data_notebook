@@ -114,6 +114,8 @@ run "off_means_absent" {
       && length(google_cloud_run_v2_job.jobs) == 0
       && length(google_cloud_run_v2_job_iam_member.scheduler_starts_jobs) == 0
       && length(google_cloud_scheduler_job.jobs_hourly) == 0
+      && length(google_monitoring_alert_policy.jobs_failed) == 0
+      && length(google_monitoring_alert_policy.jobs_absent) == 0
     )
     error_message = "With the switch off, something of the job runner is in the plan."
   }
@@ -235,6 +237,8 @@ run "the_mail_keys_slot_alone" {
       && length(google_cloud_run_v2_job.jobs) == 0
       && length(google_cloud_run_v2_job_iam_member.scheduler_starts_jobs) == 0
       && length(google_cloud_scheduler_job.jobs_hourly) == 0
+      && length(google_monitoring_alert_policy.jobs_failed) == 0
+      && length(google_monitoring_alert_policy.jobs_absent) == 0
     )
     error_message = "With the slot asked for, something of the job runner is in the plan."
   }
