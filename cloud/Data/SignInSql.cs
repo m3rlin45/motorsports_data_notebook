@@ -1503,6 +1503,39 @@ internal static class SignInSql
         ) as is_taken
         """
     );
+
+    /// <summary>
+    /// The team marked for deletion by its owner (#433, ruling 107): `deleted`, marked now, purged
+    /// 14 days on, by the owner's account, as the trigger's first move has it. One row, or none
+    /// where the team is not active. The caller holds the registry's row, found active, so one row
+    /// is what it finds. The 14 days are added in UTC, by functions the statement check takes
+    /// (as a support membership's end is). The trigger adds them in the session's time zone: the
+    /// same time in UTC, Cloud SQL's default, which nothing the services do changes; in a session
+    /// whose zone changes its clocks within the 14 days, the trigger refuses the mark.
+    /// </summary>
+    internal static readonly Statement<TeamMark, None> MarkTeam = Statement<TeamMark, None>.Of(
+        """
+        update operator.team set status = 'deleted', deleted_at = now(),
+            purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @User
+        where id = @team and status = 'active'
+        """
+    );
+
+    /// <summary>
+    /// The team's audit row for its mark, naming its owner by their person in the team, as every
+    /// step of the members page names who acted.
+    /// </summary>
+    internal static readonly Statement<TeamMarkAudit, None> AuditTeamDeleted = Statement<TeamMarkAudit, None>.Of(
+        $"""
+        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind)
+        values (@team, @Id, @Person, '{Actor.PersonKind}', 'team deleted', @team, 'team')
+        """
+    );
+
+    /// <summary>The owner's account's security event for a team it marked for deletion; its detail names the team by id.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordTeamDeleted = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team deleted', @Detail)"
+    );
 }
 
 /// <summary>An email address, lower-case.</summary>
@@ -1934,3 +1967,9 @@ internal sealed record RegistryHold(string Name, string Status, bool IsRestorabl
 
 /// <summary>A team's audit row for a move of its mark: the team, the row's id and the account that acts.</summary>
 internal sealed record TeamDeletionAudit(Guid Team, Guid Id, Guid User);
+
+/// <summary>A team's mark: the team, and the account of its owner, who marks it.</summary>
+internal sealed record TeamMark(Guid Team, Guid User);
+
+/// <summary>A team's audit row for its mark: the team, the row's id and the owner's person in the team, who acts.</summary>
+internal sealed record TeamMarkAudit(Guid Team, Guid Id, Guid Person);
