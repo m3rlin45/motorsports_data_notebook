@@ -1680,7 +1680,7 @@ SignInSql.RevokeInvitationsMadeBy
   text
     | update team.invitation set revoked_at = now()
     | where team_id = @team and invited_by = @Person and role <> 'owner' and not (role = any(@Kept))
-    |     and accepted_at is null and revoked_at is null and expires_at > now()
+    |     and accepted_at is null and revoked_at is null and expires_at > now() and email is not null
     | returning id, role
 
 SignInSql.RevokeInvitationsOfMember
@@ -1700,7 +1700,7 @@ SignInSql.RevokeInvitationsOfMember
     |         or invited_by = @Person
     |         or email = (select a.email from account.user_account a where a.id = @User)
     |     )
-    |     and role <> 'owner' and accepted_at is null and revoked_at is null and expires_at > now()
+    |     and role <> 'owner' and accepted_at is null and revoked_at is null and expires_at > now() and email is not null
     | returning id, role
 
 SignInSql.ShareAccount
@@ -1890,6 +1890,26 @@ SignInSql.UseRecovery
     | update account.recovery set used_at = now()
     | where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
     | returning id
+
+SystemSql.ClearInvitationAddresses
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | update team.invitation set email = null
+    | where team_id = @team and accepted_at is null
+    |     and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'
+
+SystemSql.NextTeam
+  file Data/SystemSql.cs
+  arguments TeamAfter
+    @After uuid
+    @team uuid
+  row RegistryTeam
+    id uuid
+  text
+    | select id from operator.team where id > @After order by id limit 1
 
 SystemSql.SweepAddressChange
   file Data/SystemSql.cs
