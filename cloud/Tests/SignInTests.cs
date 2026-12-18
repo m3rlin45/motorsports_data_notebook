@@ -489,6 +489,29 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal((HttpStatusCode.OK, "[]"), (finished.Status, finished.Json.GetProperty("teams").GetRawText()));
     }
 
+    /// <summary>
+    /// An account whose one team is being deleted (#433, ruling 107) signs in on the host and is
+    /// listed no team to pick, and the team apart, as its owner's: the page says it is being deleted
+    /// and where to restore it, and a pick of it is refused.
+    /// </summary>
+    [Fact]
+    public async Task ATeamBeingDeletedIsListedApartAndCannotBePicked()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        var who = await EnrolAsync(site, team: "Zulu Racing");
+        await TeamDeletionTests.MarkAsync(cluster, who.Team, who.Account, Cancel);
+
+        var begun = await site.BeginAsync();
+        var finished = await site.FinishAsync(begun.Ceremony, who.Key.Assert(begun.Options, SignInSite.Origin));
+
+        Assert.Equal(
+            (HttpStatusCode.OK, "[]", """[{"name":"Zulu Racing","own":true}]"""),
+            (finished.Status, finished.Json.GetProperty("teams").GetRawText(), finished.Json.GetProperty("deleting").GetRawText())
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, (await site.TeamAsync(finished.Json.GetProperty("pass").GetString()!, who.Team)).Status);
+    }
+
     public static readonly TheoryData<string, uint, Func<Enrolled, JsonElement, string>, string> WrongAnswers = new()
     {
         {

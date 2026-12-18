@@ -133,6 +133,7 @@ async function read() {
     return false;
   }
   showAccount(answered.body);
+  await readTeamsDeleting(current);
   return true;
 }
 
@@ -355,7 +356,7 @@ async function leave(used, credential) {
     return;
   }
   if (deleted !== null && deleted.status === 200 && deleted.body.ownsTeam === true) {
-    done(messages.ownsTeam, false);
+    done(ownsTeamMessage(), false);
     closeQuestion();
     return;
   }
@@ -835,6 +836,214 @@ async function made(used, creating) {
   // A refusal is read again, for the list, and for a sitting that may have ended meanwhile.
   const going = finished !== null && finished.status === 400 ? await read() : true;
   problem(going ? messages.notSaved : `${messages.notSaved} ${messages.ended}`);
+}
+
+// --- Teams being deleted (#433, rulings 107 and 108) ------------------------------------------
+//
+// The teams this account owns that are marked for deletion, each with when its 14 days end. Until
+// then the owner can restore one, or bring its purge to now with its name typed. Either asks for
+// the passkey again, as deleting the account does, and the page reads the account with the fresh
+// pass, to know it is this one, before it sends the step.
+
+Object.assign(kinds, {
+  "team restored": "A team you were deleting was restored",
+  "team to be purged": "A team you were deleting was set to be purged within the hour",
+});
+
+const teamMessages = {
+  otherAccount:
+    "Nothing changed: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
+  notMoved:
+    "Nothing changed: the team can no longer be restored, or your sitting ended. The list shows it as it is now.",
+};
+
+let teamsDeleting = []; // the teams as last read: { team, name, status, deletedAt, purgeAfter }
+let chosen = null; // { team, name, purge }: the team the open question is about
+
+const teamName = document.getElementById("team-name");
+const teamDo = document.getElementById("team-do");
+const teamKeep = document.getElementById("team-keep");
+
+const shownTime = (iso) => new Date(iso).toLocaleString();
+const shownDay = (iso) => new Date(iso).toLocaleDateString();
+
+// Whether the team can still be restored by this browser's clock; the service decides by its own.
+function restorable(team) {
+  return team.status === "deleted" && Date.parse(team.purgeAfter) > Date.now();
+}
+
+// The list, read with the pass; left as it was when the service does not answer.
+async function readTeamsDeleting(current) {
+  const answered = await posted("/api/account/teams-deleting", { pass: current });
+  if (answered === null || answered.status !== 200) {
+    return;
+  }
+  teamsDeleting = answered.body.teams;
+  showTeamsDeleting();
+}
+
+function showTeamsDeleting() {
+  const list = document.getElementById("deleting-list");
+  list.replaceChildren();
+  for (const team of teamsDeleting) {
+    const name = document.createElement("strong");
+    name.textContent = team.name;
+    const item = document.createElement("li");
+    if (!restorable(team)) {
+      item.append(name, " is being purged, with everything in it. It can no longer be restored.");
+      list.append(item);
+      continue;
+    }
+    const said = document.createElement("span");
+    said.className = "when";
+    said.textContent =
+      "You deleted it on " +
+      shownDay(team.deletedAt) +
+      ". Nobody can use it now. You can restore it until " +
+      shownTime(team.purgeAfter) +
+      "; after that it is purged with everything in it.";
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.textContent = "Restore the team";
+    restore.addEventListener("click", () => askTeam(team, false));
+    const purge = document.createElement("button");
+    purge.type = "button";
+    purge.className = "second";
+    purge.textContent = "Purge it now…";
+    purge.addEventListener("click", () => askTeam(team, true));
+    item.append(name, ". ", said, restore, purge);
+    list.append(item);
+  }
+  show("teams-deleting", teamsDeleting.length > 0);
+}
+
+// The deletion's answer for an account that owns a team: where it owns one being deleted, what to
+// do about that one.
+function ownsTeamMessage() {
+  const marked = teamsDeleting[0];
+  if (marked === undefined) {
+    return messages.ownsTeam;
+  }
+  const after = shownTime(new Date(Date.parse(marked.purgeAfter) + 60 * 60 * 1000).toISOString());
+  return (
+    "You own " +
+    marked.name +
+    ", which is being deleted. Your account can be deleted once " +
+    marked.name +
+    " is purged: purge it now on this page, then come back after " +
+    after +
+    ". Or restore it and hand it over."
+  );
+}
+
+// The question's ceremony is kept only while the question is open, as the deletion's is.
+let teamQuestionOpen = false;
+
+const mover = keepCeremony({
+  button: teamDo,
+  open: () => (teamQuestionOpen ? open() : Promise.resolve(null)),
+  ready() {},
+  refused() {
+    if (teamQuestionOpen) {
+      problem(messages.unavailable);
+    }
+  },
+  failed() {
+    if (teamQuestionOpen) {
+      problem(messages.unavailable);
+    }
+  },
+  ask(options) {
+    return navigator.credentials.get({ publicKey: requestOptions(options) });
+  },
+  answer: moveTeam,
+  messages,
+});
+
+function askTeam(team, purge) {
+  chosen = { team: team.team, name: team.name, purge };
+  problem(null);
+  show("team-moved", false);
+  teamName.value = "";
+  document.getElementById("team-question-text").textContent = purge
+    ? "Purge " + team.name + " now? This cannot be undone: it is purged with everything in it within the hour, and nobody can bring it back."
+    : "Restore " + team.name + "? Everyone in it can use it again at once. Your passkey is asked for once more.";
+  teamDo.textContent = purge ? "Purge " + team.name + " now" : "Restore " + team.name;
+  show("team-name-label", purge);
+  show("team-name", purge);
+  show("team-do", !purge);
+  show("deleting-list", false);
+  show("team-question", true);
+  teamKeep.disabled = false;
+  teamQuestionOpen = true;
+  mover.renew();
+}
+
+function closeTeamQuestion() {
+  teamQuestionOpen = false;
+  mover.renew();
+  teamName.value = "";
+  chosen = null;
+  show("team-question", false);
+  show("team-do", false);
+  show("deleting-list", true);
+}
+
+teamKeep.addEventListener("click", closeTeamQuestion);
+teamName.addEventListener("input", () => {
+  show("team-do", chosen !== null && teamName.value === chosen.name);
+});
+
+// The passkey's answer: a fresh pass, the account read with it to know it is this one, then the
+// restore, or purge now with the name typed.
+async function moveTeam(used, credential) {
+  const target = chosen;
+  if (target === null) {
+    return;
+  }
+  const typed = teamName.value;
+  const shown = document.getElementById("address").textContent;
+  teamKeep.disabled = true;
+  show("team-moving", true);
+  const stop = (message) => {
+    show("team-moving", false);
+    teamKeep.disabled = false;
+    problem(message);
+    mover.renew();
+  };
+
+  const signed = await posted("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
+  if (signed === null || signed.status !== 200) {
+    return stop(signed?.status === 400 ? messages.notSignedIn : messages.unavailable);
+  }
+  const fresh = signed.body.pass;
+  const own = await posted("/api/account/read", { pass: fresh });
+  if (own === null || own.status !== 200) {
+    return stop(messages.unavailable);
+  }
+  if (own.body.address !== shown) {
+    return stop(teamMessages.otherAccount);
+  }
+  held = { pass: fresh, at: Date.now() };
+
+  const moved = target.purge
+    ? await posted("/api/account/purge-team-now", { pass: fresh, team: target.team, name: typed })
+    : await posted("/api/account/restore-team", { pass: fresh, team: target.team });
+  if (moved !== null && (moved.status === 200 || moved.status === 400)) {
+    show("team-moving", false);
+    closeTeamQuestion();
+    await read();
+    if (moved.status === 200) {
+      document.getElementById("team-moved").textContent = target.purge
+        ? target.name + " is purged within the hour."
+        : target.name + " is restored. Everyone in it can use it again.";
+      show("team-moved", true);
+    } else {
+      problem(teamMessages.notMoved);
+    }
+    return;
+  }
+  stop(messages.unavailable);
 }
 
 function start() {

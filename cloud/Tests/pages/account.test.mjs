@@ -193,6 +193,7 @@ async function signedIn(answers, more = {}) {
       "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
       "/api/sign-in/finish": answer(200, { pass, teams: [{ id: "t", name: "Alpha Racing", role: "owner" }] }),
       "/api/account/read": answer(200, account),
+      "/api/account/teams-deleting": answer(200, { teams: [] }),
       ...answers,
     },
     get: async () => credential,
@@ -208,8 +209,10 @@ test("the account page signs in, reads the account with the pass, and lists its 
   const page = await signedIn({});
 
   assert.deepEqual(JSON.parse(JSON.stringify(page.asked)), [{ publicKey: { parsed: options } }]);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/account/read"]);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/account/read", "/api/account/teams-deleting"]);
   assert.deepEqual(page.sent[2].body, { pass });
+  assert.deepEqual(page.sent[3].body, { pass });
+  assert.equal(page.shown("teams-deleting"), false);
   assert.equal(page.shown("ready"), false);
   assert.equal(page.shown("account"), true);
   assert.equal(page.text("address"), "ada@example.com");
@@ -237,9 +240,9 @@ test("a new address is asked for with the pass, and the page says one thing what
   assert.equal(page.found.get("ask").disabled, true);
   await settle();
 
-  assert.deepEqual(page.sent[3].path, "/api/account/address/ask");
-  assert.deepEqual(page.sent[3].body, { pass, address: "Grace@Example.com" });
-  assert.equal(page.sent[3].init.headers["X-Inferno"], "1");
+  assert.deepEqual(page.sent[4].path, "/api/account/address/ask");
+  assert.deepEqual(page.sent[4].body, { pass, address: "Grace@Example.com" });
+  assert.equal(page.sent[4].init.headers["X-Inferno"], "1");
   assert.equal(page.shown("sending"), false);
   assert.equal(page.shown("asked"), true);
   assert.equal(page.found.get("new-address").value, "");
@@ -658,14 +661,16 @@ test("a passkey is added: the passkey once more, the account read with the fresh
   assert.deepEqual(JSON.parse(JSON.stringify(page.created)), [{ publicKey: { made: { challenge: "BBBB" } } }]);
   await settle();
 
-  // The answer saved, then the account read again with the same pass, for its events.
-  assert.deepEqual(page.paths().slice(-2), ["/api/account/passkeys/finish", "/api/account/read"]);
-  assert.deepEqual(page.sent.at(-2).body, {
+  // The answer saved, then the account read again with the same pass, for its events, and the
+  // teams it is deleting with it.
+  assert.deepEqual(page.paths().slice(-3), ["/api/account/passkeys/finish", "/api/account/read", "/api/account/teams-deleting"]);
+  assert.deepEqual(page.sent.at(-3).body, {
     pass: freshPass,
     ceremony: "n-1",
     credential: made.toJSON(),
     name: "Spare key",
   });
+  assert.deepEqual(page.sent.at(-2).body, { pass: freshPass });
   assert.deepEqual(page.sent.at(-1).body, { pass: freshPass });
   assert.equal(page.found.get("events").children[0].children[0].textContent, "A passkey was added");
   assert.equal(page.found.get("passkeys").children.length, 3);
@@ -937,4 +942,147 @@ test("an answer the service does not take after the browser made the new passkey
     assert.equal(page.shown("add-question"), false);
     assert.equal(page.shown("passkey-done"), false);
   }
+});
+
+// --- Teams being deleted -------------------------------------------------------------------------
+
+const marked = { team: "t-1", name: "Alpha Racing", status: "deleted", deletedAt: "2026-12-10T10:00:00+00:00", purgeAfter: "2026-12-24T10:00:00+00:00" };
+
+// The account page signed in with a team it is deleting, listed until a step moves it; each finish
+// after the first gives the fresh pass.
+async function deleting(answers = {}) {
+  let finished = 0;
+  let moved = false;
+  const page = await signedIn({
+    "/api/sign-in/finish": () => answer(200, { pass: finished++ === 0 ? pass : freshPass, teams: [], deleting: [] }),
+    "/api/account/teams-deleting": () => answer(200, { teams: moved ? [] : [marked] }),
+    "/api/account/restore-team": () => ((moved = true), answer(200, { done: true })),
+    "/api/account/purge-team-now": () => ((moved = true), answer(200, { done: true })),
+    ...answers,
+  });
+  return page;
+}
+
+const teamItem = (page, at = 0) => page.found.get("deleting-list").children[at];
+
+test("the teams the account is deleting are listed with when their 14 days end, as text; one being purged has no button", async () => {
+  const page = await signedIn({
+    "/api/account/teams-deleting": answer(200, {
+      teams: [marked, { team: "t-2", name: "<b>Bravo</b>", status: "purging", deletedAt: marked.deletedAt, purgeAfter: marked.deletedAt }],
+    }),
+  });
+
+  assert.equal(page.shown("teams-deleting"), true);
+  assert.equal(page.found.get("deleting-list").children.length, 2);
+  assert.match(
+    textOf(teamItem(page)),
+    /^Alpha Racing\. You deleted it on .+\. Nobody can use it now\. You can restore it until .+; after that it is purged with everything in it\.Restore the teamPurge it now…$/,
+  );
+  assert.equal(textOf(teamItem(page, 1)), "<b>Bravo</b> is being purged, with everything in it. It can no longer be restored.");
+  assert.equal(teamItem(page, 1).children[0].textContent, "<b>Bravo</b>");
+  assert.equal(page.shown("team-question"), false);
+});
+
+test("restoring asks for the passkey again, checks the fresh pass is this account's, restores with it, and reads the list again", async () => {
+  const page = await deleting();
+  const before = page.sent.length;
+
+  teamItem(page).children[3].fire("click");
+  await settle();
+  assert.equal(page.shown("team-question"), true);
+  assert.match(page.text("team-question-text"), /^Restore Alpha Racing\? Everyone in it can use it again at once\./);
+  assert.equal(page.shown("team-name"), false);
+  assert.equal(page.shown("team-do"), true);
+  assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
+
+  page.found.get("team-do").fire("click");
+  await settle();
+
+  const after = page.paths().slice(before);
+  assert.deepEqual(after.slice(0, 4), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/account/read", "/api/account/restore-team"]);
+  assert.ok(after.slice(4).includes("/api/account/teams-deleting"));
+  const restore = page.sent.find((request) => request.path === "/api/account/restore-team");
+  assert.deepEqual(restore.body, { pass: freshPass, team: "t-1" });
+  assert.equal(restore.init.headers["X-Inferno"], "1");
+  assert.equal(page.shown("team-moved"), true);
+  assert.equal(page.text("team-moved"), "Alpha Racing is restored. Everyone in it can use it again.");
+  assert.equal(page.shown("teams-deleting"), false);
+  assert.equal(page.shown("team-question"), false);
+  assert.equal(page.shown("problem"), false);
+});
+
+test("purging now shows its button only for the team's name as it is, and sends the name typed", async () => {
+  const page = await deleting();
+
+  teamItem(page).children[4].fire("click");
+  await settle();
+  assert.match(page.text("team-question-text"), /^Purge Alpha Racing now\? This cannot be undone/);
+  assert.equal(page.shown("team-name"), true);
+  for (const typed of ["", "alpha racing", "Alpha Racing ", "Alpha"]) {
+    page.found.get("team-name").value = typed;
+    page.found.get("team-name").fire("input");
+    assert.equal(page.shown("team-do"), false, typed);
+  }
+  page.found.get("team-name").value = "Alpha Racing";
+  page.found.get("team-name").fire("input");
+  assert.equal(page.shown("team-do"), true);
+
+  page.found.get("team-do").fire("click");
+  await settle();
+
+  assert.deepEqual(page.sent.find((request) => request.path === "/api/account/purge-team-now").body, { pass: freshPass, team: "t-1", name: "Alpha Racing" });
+  assert.equal(page.paths().includes("/api/account/restore-team"), false);
+  assert.equal(page.text("team-moved"), "Alpha Racing is purged within the hour.");
+});
+
+test("a refused step says the team can no longer be restored and shows the list as it is; leaving it as it is sends nothing", async () => {
+  const page = await deleting({ "/api/account/restore-team": answer(400) });
+
+  teamItem(page).children[3].fire("click");
+  await settle();
+  page.found.get("team-keep").fire("click");
+  await settle();
+  assert.equal(page.shown("team-question"), false);
+  assert.equal(page.shown("deleting-list"), true);
+  assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, 1);
+
+  teamItem(page).children[3].fire("click");
+  await settle();
+  page.found.get("team-do").fire("click");
+  await settle();
+  assert.match(page.text("problem"), /the team can no longer be restored, or your sitting ended/);
+  assert.equal(page.shown("team-moved"), false);
+  assert.equal(page.shown("teams-deleting"), true);
+});
+
+test("a passkey of another account restores nothing", async () => {
+  let reads = 0;
+  const page = await deleting({
+    "/api/account/read": () => answer(200, reads++ === 0 ? account : { address: "grace@example.com", events: [] }),
+  });
+
+  teamItem(page).children[3].fire("click");
+  await settle();
+  page.found.get("team-do").fire("click");
+  await settle();
+
+  assert.equal(page.paths().includes("/api/account/restore-team"), false);
+  assert.match(page.text("problem"), /that passkey is another account's/);
+  assert.equal(page.shown("team-question"), true);
+});
+
+test("an account that owns a team it is deleting is told to purge it and come back, or restore it and hand it over", async () => {
+  const page = await leaving({
+    "/api/account/teams-deleting": answer(200, { teams: [marked] }),
+    "/api/account/delete": answer(200, { deleted: false, ownsTeam: true }),
+  });
+
+  page.found.get("leave-do").fire("click");
+  await settle();
+
+  assert.match(
+    page.text("problem"),
+    /^You own Alpha Racing, which is being deleted\. Your account can be deleted once Alpha Racing is purged: purge it now on this page, then come back after .+\. Or restore it and hand it over\.$/,
+  );
+  assert.equal(page.shown("account"), true);
 });

@@ -176,7 +176,11 @@ public sealed partial class SignInDatabase(MainDatabase database)
                 var at = new InvitationAt(invitation.Team, invitation.TokenHash);
                 if (await transaction.ReadOptionalAsync(SignInSql.InvitationToAccept, at) is not { } found)
                 {
-                    return InvitationOpening.Refused.Instance;
+                    // Of a team marked for deletion (#433, ruling 107), the page says that it
+                    // cannot be joined now; of anything else, nothing of why.
+                    return (await transaction.ReadOneAsync(SignInSql.InvitationOfMarkedTeam, at)).IsTaken
+                        ? InvitationOpening.TeamDeleting.Instance
+                        : InvitationOpening.Refused.Instance;
                 }
 
                 var id = Guid.CreateVersion7();
@@ -317,6 +321,15 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     return InvitationAcceptance.Refused.Instance;
                 }
 
+                // The team's row in the registry, shared, and the team active as it is then: a
+                // mark of the team (#433, ruling 107) waits for this acceptance, or this waits for
+                // the mark and is refused. Taken before the invitation is held, as every step that
+                // holds both takes the registry's row first.
+                if (await transaction.ReadOptionalAsync(SignInSql.ShareRegistryRow, new TeamAt(invitation.Team)) is not { IsTaken: true })
+                {
+                    return InvitationAcceptance.Refused.Instance;
+                }
+
                 // The account acts for itself, and is known from here: the passkey is its.
                 await transaction.ActAsAsync(Actor.User(passkey.Account));
                 var closing = new InvitationOf(invitation.Team, found.Id);
@@ -423,6 +436,14 @@ public sealed partial class SignInDatabase(MainDatabase database)
             await transaction.ReadOptionalAsync(SignInSql.ShareAccount, new AccountId(passkey.Account)) is null
             || !(await transaction.ReadOneAsync(SignInSql.AccountHasAddress, new AccountAddress(passkey.Account, found.Email))).IsTaken
         )
+        {
+            return InvitationAcceptance.Refused.Instance;
+        }
+
+        // The team's row in the registry, shared, and the team active as it is then, before the
+        // team's lock: a mark of the team (#433, ruling 107), which holds the row and then the
+        // team's lock, waits for this acceptance, or this waits for the mark and is refused.
+        if (await transaction.ReadOptionalAsync(SignInSql.ShareRegistryRow, new TeamAt(team)) is not { IsTaken: true })
         {
             return InvitationAcceptance.Refused.Instance;
         }
@@ -574,7 +595,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
                     new NewPass(Guid.CreateVersion7(), passkey.Account, null, pass.Hash, pass.ExpiresAt.UtcDateTime)
                 );
                 var teams = await transaction.ReadAsync(SignInAcrossTeamsSql.TeamsOfAccount, new AccountId(passkey.Account));
-                return new SignInStep<SignedIn>.Done(new SignedIn(passkey.Account, teams));
+                var deleting = await transaction.ReadAsync(SignInAcrossTeamsSql.MarkedTeamsOfAccount, new AccountId(passkey.Account));
+                return new SignInStep<SignedIn>.Done(new SignedIn(passkey.Account, teams, deleting));
             },
             cancel
         );
@@ -1456,7 +1478,8 @@ public sealed record CodeToMake(byte[] Hash, byte[] Challenge, DateTimeOffset Ex
 public sealed record SessionToMake(byte[] Hash, DateTimeOffset ExpiresAt);
 
 /// <summary>An account signed in on the sign-in host, and the teams it may pick.</summary>
-public sealed record SignedIn(Guid Account, IReadOnlyList<TeamOfAccount> Teams);
+/// <param name="Deleting">The teams the account is a live member of that are marked for deletion (#433, ruling 107), which cannot be picked.</param>
+public sealed record SignedIn(Guid Account, IReadOnlyList<TeamOfAccount> Teams, IReadOnlyList<MarkedTeamOfAccount> Deleting);
 
 /// <summary>A pass's account and team.</summary>
 public sealed record PassOfTeam(Guid Account, Guid Team);
@@ -1522,6 +1545,18 @@ public abstract record InvitationOpening
 
         /// <summary>The refusal.</summary>
         public static Refused Instance { get; } = new();
+    }
+
+    /// <summary>
+    /// It could be accepted but for its team, which is marked for deletion (#433, ruling 107):
+    /// the team cannot be joined now. Nothing is written.
+    /// </summary>
+    public sealed record TeamDeleting : InvitationOpening
+    {
+        private TeamDeleting() { }
+
+        /// <summary>The answer.</summary>
+        public static TeamDeleting Instance { get; } = new();
     }
 }
 
