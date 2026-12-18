@@ -763,12 +763,13 @@ internal static class SignInSql
 
     /// <summary>
     /// A membership of the team, by its id, whatever its state: its account, its person, its role,
-    /// and the team's name. Read once with no lock, to name the account a removal holds, and again
+    /// whether the operator opened it (a break-glass, which only the operator ends), and the team's
+    /// name. Read once with no lock, to name the account a removal holds, and again
     /// under the step's locks (<see cref="SignInDatabase.HoldMembersStepAsync"/>).
     /// </summary>
     internal static readonly Statement<MembershipOf, TargetRow> TargetMembership = Statement<MembershipOf, TargetRow>.Of(
         """
-        select m.user_id, m.person_id, m.role, o.name as team_name
+        select m.user_id, m.person_id, m.role, m.by_operator, o.name as team_name
         from team.membership m
         join operator.team o on o.id = @team
         where m.team_id = @team and m.id = @Membership
@@ -1283,6 +1284,84 @@ internal static class SignInSql
         "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'support ended', @Detail)"
     );
 
+    // --- The break-glass (#434 B9; #433, rulings 72 and 110) --------------------------------------
+
+    /// <summary>
+    /// The team in the registry, by its id: its name and status. A break-glass is opened on an
+    /// active team only; a suspended or deleted one is for a later piece.
+    /// </summary>
+    internal static readonly Statement<TeamAt, RegisteredTeamRow> TeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
+        "select name, status from operator.team where id = @team"
+    );
+
+    /// <summary>
+    /// The account's membership of the team, live or ended, held for update, with what an end of a
+    /// break-glass asks of it: whether the operator opened it, and whether it is still live.
+    /// </summary>
+    internal static readonly Statement<MemberAt, OperatorMembershipRow> OperatorMembershipOfAccountInTeam = Statement<MemberAt, OperatorMembershipRow>.Of(
+        """
+        select m.id, m.by_operator, m.ends_at is null or m.ends_at > now() as is_live
+        from team.membership m
+        where m.team_id = @team and m.user_id = @User
+        for update
+        """
+    );
+
+    /// <summary>
+    /// The team's live owner and admins, with their accounts' addresses, verified: whom a break-glass
+    /// is mailed to (#433, ruling 110). Read under the team's lock, which every step of the members
+    /// page takes first, so none of them changes meanwhile.
+    /// </summary>
+    internal static readonly Statement<TeamAt, NoticeRecipientRow> BreakGlassRecipients = Statement<TeamAt, NoticeRecipientRow>.Of(
+        """
+        select u.id as user_id, u.email
+        from team.membership m
+        join account.user_account u on u.id = m.user_id
+        where m.team_id = @team and m.role in ('owner', 'admin') and (m.ends_at is null or m.ends_at > now())
+            and u.email_verified_at is not null
+        order by u.id
+        """
+    );
+
+    /// <summary>
+    /// A break-glass: the support account let in as a viewer by the operator, never scoped, with the
+    /// reason, ending the hours given after the transaction's start by the database's arithmetic
+    /// (<see cref="InsertSupportMembership"/>'s), which the table's check holds to 72 hours. The
+    /// trigger writes its audit row, "by the operator", with the reason and the end.
+    /// </summary>
+    internal static readonly MembershipWrite<NewSupportMembership> InsertOperatorMembership = new(
+        Statement<NewSupportMembership, None>.Of(
+            """
+            insert into team.membership (team_id, id, person_id, user_id, role, scoped, support_reason, by_operator, ends_at)
+            values (@team, @Id, @Person, @User, 'viewer', false, @Reason, true, (now() at time zone 'UTC' + make_interval(hours => @Hours)) at time zone 'UTC')
+            """
+        )
+    );
+
+    /// <summary>The support account's security event for a break-glass: the team, by its name, and the end; nobody who acted.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordBreakGlassOpened = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'let in by the operator', @Detail)"
+    );
+
+    /// <summary>The security event of an owner or admin mailed of a break-glass: the team and the end. What the day's count of that mail reads.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordBreakGlassTold = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'told of a break-glass', @Detail)"
+    );
+
+    /// <summary>
+    /// A break-glass ended by the operator: the account's membership of the team, the operator's,
+    /// removed, as it was read under the account's hold (live, which the caller checks). The
+    /// trigger writes its audit row.
+    /// </summary>
+    internal static readonly MembershipWrite<MembershipGoneOf> EndOperatorMembership = new(
+        Statement<MembershipGoneOf, None>.Of(
+            """
+            delete from team.membership
+            where team_id = @team and id = @Membership and user_id = @User and by_operator
+            """
+        )
+    );
+
     // --- What the passkey library asks of the database (PasskeyLookups) -------------------------
 
     /// <summary>Whether an account has the id.</summary>
@@ -1581,7 +1660,7 @@ internal sealed record RevocationAudit(Guid Team, Guid Id, Guid Person, Guid Inv
 internal sealed record MembershipOf(Guid Team, Guid Membership);
 
 /// <summary>A membership as a removal reads it: its account, its person, its role, and the team's name.</summary>
-internal sealed record TargetRow(Guid UserId, Guid PersonId, string Role, string TeamName);
+internal sealed record TargetRow(Guid UserId, Guid PersonId, string Role, bool ByOperator, string TeamName);
 
 /// <summary>A membership to remove, as it was read under the step's locks.</summary>
 internal sealed record MembershipGone(Guid Team, Guid Membership, Guid User, string Role);
@@ -1696,3 +1775,12 @@ internal sealed record NewSupportMembership(Guid Team, Guid Id, Guid Person, Gui
 
 /// <summary>When a membership ends (UTC); null where it does not.</summary>
 internal sealed record EndsRow(DateTime? EndsAt);
+
+/// <summary>A team in the registry: its name and status.</summary>
+internal sealed record RegisteredTeamRow(string Name, string Status);
+
+/// <summary>An account's membership of a team, for the end of a break-glass: whether the operator opened it, and whether it is live.</summary>
+internal sealed record OperatorMembershipRow(Guid Id, bool ByOperator, bool IsLive);
+
+/// <summary>An owner or admin to mail of a break-glass: the account and its address.</summary>
+internal sealed record NoticeRecipientRow(Guid UserId, string Email);

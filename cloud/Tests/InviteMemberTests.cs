@@ -128,7 +128,7 @@ public sealed class InviteMemberTests(TestCluster cluster)
         Assert.IsType<Inviting.Made>(await InviteAsync(alphas, "a1@example.com", perEnvironment: 4));
         Assert.IsType<Inviting.Made>(await InviteAsync(bravos, "b1@example.com", perEnvironment: 4));
         Assert.Equal(
-            new Inviting.NotNow("this environment has made 4 invitations in the UTC day"),
+            new Inviting.NotNow("this environment has made 4 invitations and break-glass notices in the UTC day"),
             await InviteAsync(alphas, "a2@example.com", perEnvironment: 4)
         );
 
