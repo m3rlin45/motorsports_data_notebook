@@ -9,9 +9,11 @@ namespace InfernoCloud.SignIn;
 /// </summary>
 /// <remarks>
 /// What they bound: with the instances' most (two) and the sweep, which removes a ceremony an hour
-/// after its five minutes, the ceremonies of begin are at most 2 x 2 a second x 3,900 seconds,
-/// about 15,600 rows, and a burst. What they cost: while a flood lasts, every begin on its instance
-/// is answered "busy", a real person's among them, since begin names nobody to count apart.
+/// after its five minutes at its next hourly run, up to 20,000 a run
+/// (SystemDatabase.MostCeremonies, held above these numbers' hour by SweepTests), the ceremonies of
+/// begin are at most 2 x 2 a second x 7,500 seconds, about 30,000 rows, and a burst. What they
+/// cost: while a flood lasts, every begin on its instance is answered "busy", a real person's among
+/// them, since begin names nobody to count apart.
 /// </remarks>
 public static class Begins
 {

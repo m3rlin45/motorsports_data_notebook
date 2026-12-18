@@ -1,5 +1,6 @@
 using InfernoCloud.Data;
 using InfernoCloud.Schema;
+using InfernoCloud.SignIn;
 using Npgsql;
 
 namespace InfernoCloud.Tests;
@@ -222,6 +223,47 @@ public sealed class SweepTests(TestCluster cluster)
             first.Single(kind => kind.Kind == "passes").ToString()
         );
         Assert.Equal("passes: 1 deleted, none left", (await SweepAsync()).Single(kind => kind.Kind == "passes").ToString());
+    }
+
+    /// <summary>
+    /// Ceremonies, which anyone may make by begin, are taken up to their own most in a run, past
+    /// every other kind's, and the next run takes the rest.
+    /// </summary>
+    [Fact]
+    public async Task ARunTakesCeremoniesUpToTheirOwnMost()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                """
+                insert into account.webauthn_ceremony (kind, state, expires_at)
+                select 'authentication', 'a test''s state', now() - interval '2 hours' from generate_series(1, @count) n
+                """,
+                Cancel,
+                ("count", SystemDatabase.MostCeremonies + 1)
+            );
+        }
+
+        Assert.True(SystemDatabase.MostCeremonies > SystemDatabase.MostOfAKind);
+        Assert.Equal(
+            $"ceremonies: {SystemDatabase.MostCeremonies} deleted, the most a run tries; the next run goes on",
+            (await SweepAsync()).Single(kind => kind.Kind == "ceremonies").ToString()
+        );
+        Assert.Equal("ceremonies: 1 deleted, none left", (await SweepAsync()).Single(kind => kind.Kind == "ceremonies").ToString());
+    }
+
+    /// <summary>
+    /// What one run may delete of ceremonies is more than begin lets the sign-in service make in
+    /// the hour between two runs: its two instances (infra/modules/platform/sign_in.tf, whose most
+    /// is written here), each at its rate for the hour and its burst once, by begin's own numbers.
+    /// </summary>
+    [Fact]
+    public void ARunTakesMoreCeremoniesThanBeginMakesInAnHour()
+    {
+        const int Instances = 2;
+        const int BeginsInAnHour = Instances * ((Begins.PerSecond * 3600) + Begins.Burst);
+        Assert.True(SystemDatabase.MostCeremonies > BeginsInAnHour, $"a run deletes at most {SystemDatabase.MostCeremonies} ceremonies, and begin makes {BeginsInAnHour} an hour");
     }
 
     /// <summary>
