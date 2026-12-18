@@ -259,7 +259,7 @@ CASES: list[tuple[str, dict]] = [
         },
     ),
     # Simulated entries (the cutover): a raw car's simulated dry cell with
-    # the logged out-lap beside it, read at a target and with none; the
+    # its simulated out-lap (#377), read at a target and with none; the
     # pace flags under the fastest knot and outside the logged pace; cells
     # only the simulation covers (the Inferno 86 at Suzuka, a formula car at
     # Motegi); a raw car's wet, simulated at its wet fed use whether or not
@@ -392,7 +392,7 @@ TARGETS: dict[str, Callable[[dict], float]] = {
 EXPECT: dict[str, dict] = {
     "tsukuba_FJ_pooled_dry_lap5": {"uses_simulation": False, "pace_status": None},
     "unknown_track_FJ_dry_target_exponent_fallback": {"uses_simulation": False},
-    "tsukuba_KKSII_dry_sim_lap5": {"uses_simulation": True, "outlap": "logged"},
+    "tsukuba_KKSII_dry_sim_lap5": {"uses_simulation": True, "outlap": "sim"},
     "tsukuba_KKSII_dry_sim_target_in_support": {"uses_simulation": True, "pace_status": "ok"},
     "tsukuba_KKSII_dry_sim_target_under_fastest_knot": {"pace_status": "no_solution"},
     "tsukuba_KKSII_dry_sim_target_slower_than_support": {"pace_status": "outside_support"},

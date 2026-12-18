@@ -133,6 +133,7 @@ class TestCars:
         export and with its ``made``."""
         model = _car()
         track = _oval_track()
+        track.meta["pit"] = {"s_join_m": 400.0, "v_join_ms": 15.0, "rolling_s": 20.0, "n": 12}
         tracks_dir = tmp_path / "tracks"
         tracks_dir.mkdir()
         (tracks_dir / "oval.json").write_text("{}")
@@ -141,14 +142,19 @@ class TestCars:
         own = {"use": 0.9, "layouts": {"oval": {"use": 0.9, "sessions": 4}}}
         wet = {"use": 0.6, "layouts": {"oval": {"use": 0.62, "sessions": 2}}}
         carried = {"use": 0.6, "layouts": {}, "from": ["KK-F"]}
-        fed = {"KK-F": {**own, "wet": wet}, "KK-F-V2": {**own, "wet": carried}}
+        # the KK-F's logged out-laps: dry at this layout and another, none in the wet
+        outs = {"dry": {"oval": {"use": 0.7, "sessions": 5}, "long": {"use": 0.74, "sessions": 3}}}
+        fed = {
+            "KK-F": {**own, "wet": wet, "outlap": outs},
+            "KK-F-V2": {**own, "wet": carried, "outlap": {}},
+        }
         monkeypatch.setattr(pg, "load_sim", lambda *a, **k: sim)
         monkeypatch.setattr(
             pg, "held_out_drive", lambda *a: (SimpleNamespace(model=model), fed, None)
         )
         monkeypatch.setattr(cg, "use_range", lambda *a, **k: {})
         monkeypatch.setattr(sx, "_made", lambda root: made)
-        sx.export_entries(
+        rep = sx.export_entries(
             tmp_path, cache_dir=None, tracks_dir=tracks_dir, folds_dir=None,
             out_dir=tmp_path / "exports",
         )  # fmt: skip
@@ -171,6 +177,21 @@ class TestCars:
         by_car = {exp.raw_car: exp.fed["wet"] for exp in exports}
         assert by_car["KK-F"]["use"] == 0.62 and by_car["KK-F"]["sessions"] == 2
         assert by_car["KK-F-V2"]["use"] == 0.6 and "KK-F" in by_car["KK-F-V2"]["from"]
+        # and its out-lap use per condition, the layout's own where it has out-laps there
+        # (#377), with the out-lap driven at it
+        own_car, other = (next(e for e in exports if e.raw_car == c) for c in ("KK-F", "KK-F-V2"))
+        assert own_car.fed["outlap"]["dry"]["use"] == 0.7
+        assert own_car.fed["outlap"]["dry"]["layouts"] == ["oval"]
+        assert own_car.fed["outlap"]["dry"]["kind"] == "layout"
+        assert own_car.fed["outlap"]["wet"] == {"from": sx.NO_OUT_USE}
+        assert sorted(own_car.warm_up) == ["dry"] and own_car.warm_up["dry"][0] == 0.7
+        assert other.fed["outlap"]["dry"]["use"] == 0.7 and "KK-F" in (
+            other.fed["outlap"]["dry"]["from"]
+        )
+        assert other.fed["outlap"]["dry"]["kind"] == "model"
+        assert other.fed["outlap"]["wet"] == {"from": sx.NO_OUT_USE}
+        (rep_rows,) = [n for n in rep.notes if n.startswith("**Made.**")]
+        assert "out_use_dry" in rep_rows and "out_part_dry_s" in rep_rows
 
 
 class TestWetFed:

@@ -196,11 +196,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_holdout.add_argument(
         "--served-rules",
-        choices=("committee", "sim_outlap", "raw_rows", "shipping_unrounded", "shipping"),
+        choices=(
+            "committee",
+            "sim_outlap",
+            "raw_rows",
+            "logged_outlap",
+            "flying_outlap",
+            "shipping_unrounded",
+            "shipping",
+        ),
         default="shipping",
         help="How the `served` arm reads and places its entry (lapsim/served.py): committee "
         "(the table's heat at the fed use in the pooled row, the model's own out-lap chain), "
-        "the steps sim_outlap and raw_rows, or shipping (what tire_model.json gets).",
+        "the steps sim_outlap and raw_rows, shipping (what tire_model.json gets), or shipping "
+        "but for its out-lap: logged_outlap (the logged out-lap wherever the chain reaches "
+        "one, as shipped before #377) and flying_outlap (the simulated out-lap at the flying "
+        "lap's use).",
     )
     p_holdout.add_argument(
         "--arms",
@@ -214,10 +225,19 @@ def main(argv: list[str] | None = None) -> int:
         "--served-steps",
         nargs="*",
         default=[],
-        choices=("committee", "sim_outlap", "raw_rows", "shipping_unrounded", "shipping"),
+        choices=(
+            "committee",
+            "sim_outlap",
+            "raw_rows",
+            "logged_outlap",
+            "flying_outlap",
+            "shipping_unrounded",
+            "shipping",
+        ),
         help="More rules scored beside `served` in the same run, as arms served:<name> (kept "
         "out of the reports' common rows): the steps from the committee's rules to the "
-        "shipping ones.",
+        "shipping ones, and the two out-laps the shipped one is held against (logged_outlap, "
+        "flying_outlap).",
     )
     p_margins = sub.add_parser(
         "pressure-pace-margins",

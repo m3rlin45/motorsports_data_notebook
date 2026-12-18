@@ -61,7 +61,9 @@ lap from the join to the line, begun at the join speed and driven at the
 knot's use: :meth:`PaceTable.out_lap`, its time and its heat. The car is
 driven on round the lap past the line, so that it arrives at the line as
 a lap that goes on, not one that ends there. The rolling time before the
-join is the track's and carries no heat here.
+join is the track's and carries no heat here. A real out-lap is driven
+below the flying lap's use; :meth:`PaceTable.warm_up` drives the same
+part at an out-lap use read from logged out-laps (#377, :mod:`.outlap`).
 
 Dry only: the wet entry is gate D2's.
 """
@@ -174,6 +176,23 @@ class PaceTable:
             return None
         part = _out_profile(self.profile, _join_node(self.profile, self.pit), whole=False)
         return sv.lap_from_nodes(part, self.driven, self.v_out_ms[knot], float(self.use[knot]))
+
+    def warm_up(self, uses: dict[str, float]) -> dict[str, tuple[float, sv.SimLap]]:
+        """The out-lap driven at an out-lap use (#377, :mod:`.outlap`)
+        instead of a knot's: per key of ``uses`` (a condition) ``(use,
+        lap)``, the part from the pit exit's join to the line begun at the
+        join speed and driven at that use by the table's car. Empty
+        without a pit exit."""
+        if self.v_out_ms is None or not uses:
+            return {}
+        v = out_laps(self.profile, self.driven, np.array(list(uses.values()), float), self.pit)
+        if v is None:
+            return {}
+        part = _out_profile(self.profile, _join_node(self.profile, self.pit), whole=False)
+        return {
+            key: (float(use), sv.lap_from_nodes(part, self.driven, v[i], float(use)))
+            for i, (key, use) in enumerate(uses.items())
+        }
 
     def out_knots(
         self, share: ShareParams, chain: Chain = sim_heat
@@ -322,13 +341,16 @@ class PaceTable:
             "pit": self.pit,
         }
 
-    def laps_export(self, made: dict | None = None) -> TableExport:
+    def laps_export(
+        self, made: dict | None = None, warm_up: dict[str, float] | None = None
+    ) -> TableExport:
         """The table as the laps production's chain reads (#208): every
         knot's flying lap and out-lap binned as :func:`~.heat.sim_heat`
         bins them, so that :meth:`~.export.TableExport.heat_knots` of any
         shares is :meth:`heat_knots` of the same shares to the last bit,
         with no solver and no track. ``made`` says when and at which
-        commit."""
+        commit. ``warm_up`` (a condition's out-lap use each) adds the
+        out-lap driven at those uses (:meth:`warm_up`), binned the same."""
 
         def _bins(lap: sv.SimLap):  # type: ignore[no-untyped-def]
             return bin_1s(*sim_series(lap), 0.0, lap.lap_time_s)
@@ -350,6 +372,9 @@ class PaceTable:
             fastest_lap_s=self.fastest_lap_s,
             max_driver_lap_s=float(self.max_driver_lap_s),
             made=dict(made or {}),
+            warm_up={
+                key: (use, _bins(lap)) for key, (use, lap) in self.warm_up(warm_up or {}).items()
+            },
         )
 
     def to_dict(self) -> dict:
