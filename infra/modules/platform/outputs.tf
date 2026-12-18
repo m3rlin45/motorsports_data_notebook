@@ -19,7 +19,16 @@ output "hosting_url" {
 
 output "services" {
   description = "The Cloud Run services a run deploys, checks and moves traffic to, in that order."
-  value       = join(" ", concat(["server"], [for service in google_cloud_run_v2_service.sign_in : service.name]))
+  value = join(" ", concat(
+    ["server"],
+    [for service in google_cloud_run_v2_service.sign_in : service.name],
+    [for service in google_cloud_run_v2_service.master : service.name],
+  ))
+}
+
+output "iap" {
+  description = "The services behind Identity-Aware Proxy (master.tf), whose check a run makes with a token IAP takes; empty where the switch is off."
+  value       = join(" ", [for service in google_cloud_run_v2_service.master : service.name])
 }
 
 output "sites" {
@@ -33,11 +42,11 @@ output "database" {
 }
 
 output "settings" {
-  description = "What each service's revisions are told of the database, of the environment and (the sign-in service's) of where the mail key is kept, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
+  description = "What each service's revisions are told of the database, of the environment and (the sign-in service's) of where the mail key is kept, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off. The master tool has no database yet, and is told its environment alone."
   value = join(" ", [
-    for service in ["server", "signin"] :
-    "${service}=${join(",", [for name, value in local.program_settings[service] : "${name}=${value}"])}"
-    if contains(keys(local.program_settings), service)
+    for service in ["server", "signin", "master"] :
+    "${service}=${join(",", [for name, value in local.service_settings[service] : "${name}=${value}"])}"
+    if contains(keys(local.service_settings), service)
   ])
 }
 

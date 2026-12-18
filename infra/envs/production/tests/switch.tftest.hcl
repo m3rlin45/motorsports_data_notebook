@@ -13,8 +13,22 @@ mock_provider "google" {
       member = "serviceAccount:account@project.iam.gserviceaccount.com"
     }
   }
+  # The runs with the switch on plan the master tool, whose grants name the project's number.
+  mock_data "google_project" {
+    defaults = {
+      number = "123456789012"
+    }
+  }
 }
-mock_provider "google-beta" {}
+# The same runs plan IAP's agent for the master tool, whose member a grant names (as staging's).
+mock_provider "google-beta" {
+  mock_resource "google_project_service_identity" {
+    defaults = {
+      email  = "service-123456789012@gcp-sa-example.iam.gserviceaccount.com"
+      member = "serviceAccount:service-123456789012@gcp-sa-example.iam.gserviceaccount.com"
+    }
+  }
+}
 mock_provider "time" {}
 
 # Production as it is declared (main.tf). The two outputs are what the run's steps read, and each
@@ -50,6 +64,11 @@ run "production_is_held_back" {
   assert {
     condition     = output.scheduled == ""
     error_message = "Production's run would find a scheduled job."
+  }
+
+  assert {
+    condition     = output.iap == ""
+    error_message = "Production's run would find a service behind IAP."
   }
 
   # The one thing production keeps ahead of its switch (#433, ruling 85): main.tf's `mail_key`.
@@ -195,6 +214,22 @@ run "off_means_absent" {
 
   assert {
     condition = (
+      length(google_project_service.iap) == 0
+      && length(google_project_service_identity.iap) == 0
+      && length(time_sleep.iap_identity_settles) == 0
+      && length(data.google_project.master) == 0
+      && length(google_service_account.master) == 0
+      && length(google_cloud_run_v2_service.master) == 0
+      && length(google_cloud_run_v2_service_iam_member.iap_invokes_master) == 0
+      && length(google_iap_web_cloud_run_service_iam_member.pipeline_through_iap) == 0
+      && length(google_service_account_iam_member.pipeline_signs_as_itself) == 0
+      && output.iap == ""
+    )
+    error_message = "With the switch off, something of the master tool is in the plan."
+  }
+
+  assert {
+    condition = (
       length(google_project_service.mail_key) == 0
       && length(google_secret_manager_secret.mail_key) == 0
       && length(google_secret_manager_secret_iam_member.sign_in_reads_mail_key) == 0
@@ -329,6 +364,8 @@ run "the_mail_keys_slot_alone" {
       && output.settings == ""
       && output.commands == ""
       && output.scheduled == ""
+      && output.iap == ""
+      && length(google_cloud_run_v2_service.master) == 0
     )
     error_message = "With the slot asked for, the run would deploy, release, find or tell more than with the switch off."
   }

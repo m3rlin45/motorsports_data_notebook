@@ -2,6 +2,7 @@
   <Project Path="Check/InfernoCloud.Check.csproj" />
   <Project Path="Data/InfernoCloud.Data.csproj" />
   <Project Path="Jobs/InfernoCloud.Jobs.csproj" />
+  <Project Path="Master/InfernoCloud.Master.csproj" />
   <Project Path="Schema/InfernoCloud.Schema.csproj" />
   <Project Path="Server/InfernoCloud.Server.csproj" />
   <Project Path="Service/InfernoCloud.Service.csproj" />
