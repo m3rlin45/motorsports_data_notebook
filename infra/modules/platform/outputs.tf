@@ -41,6 +41,11 @@ output "settings" {
   ])
 }
 
+output "mail_key_secret" {
+  description = "Where the mail key is kept (sign_in.tf), as the secret's resource name, where the environment has its slot: with the switch on, or asked for by `mail_key` ahead of it. Empty where it has none. Read by the environments' tests, never by a run."
+  value       = local.mail_key_secret
+}
+
 output "ledger_bucket" {
   description = "The ledger's bucket (ledger.tf); empty where the switch is off."
   value       = join("", google_storage_bucket.ledger[*].name)

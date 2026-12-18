@@ -79,11 +79,15 @@ resource "google_secret_manager_secret_iam_member" "sign_in_reads_mail_key" {
 }
 
 locals {
+  # Where the mail key is kept, the secret's resource name, where the environment has the slot;
+  # nothing where it has none. Made of what is known before an apply, so that a plan shows it
+  # whole (the module's `mail_key_secret` output; envs/*/tests hold each environment to it).
+  mail_key_secret = join("", [for secret in google_secret_manager_secret.mail_key : "projects/${var.project_id}/secrets/${secret.secret_id}"])
+
   # What the sign-in service's program is told of mail (cloud/SignIn/MailKeySecret.cs): where the
-  # key is kept, made of what is known before an apply so that a plan shows it whole. A service's
-  # revisions by the deploy step, a command by its job, as the database's settings are
-  # (database.tf, program_settings).
-  mail_settings = var.identity ? { MAIL_KEY_SECRET = "projects/${var.project_id}/secrets/${google_secret_manager_secret.mail_key[0].secret_id}" } : {}
+  # key is kept. A service's revisions by the deploy step, a command by its job, as the database's
+  # settings are (database.tf, program_settings).
+  mail_settings = var.identity ? { MAIL_KEY_SECRET = local.mail_key_secret } : {}
 }
 
 resource "google_cloud_run_v2_service" "sign_in" {
@@ -126,6 +130,14 @@ resource "google_cloud_run_v2_service" "sign_in" {
   }
 
   lifecycle {
+    # The service does not start where it is told its environment and its database and not where
+    # the mail key is kept (#434, slice 5): it is never planned without the key's slot and the
+    # reference to it, whatever a later change to this file does to either.
+    precondition {
+      condition     = length(google_secret_manager_secret.mail_key) == 1 && local.mail_key_secret != "" && lookup(local.mail_settings, "MAIL_KEY_SECRET", "") == local.mail_key_secret
+      error_message = "The sign-in service is planned without the mail key's slot, or without being told where it is kept: it would not start."
+    }
+
     ignore_changes = [
       client,
       client_version,
