@@ -91,6 +91,81 @@ public sealed class SystemDatabase(MainDatabase database)
         }
     }
 
+    /// <summary>
+    /// The clearing of closed invitations' addresses (<see cref="SystemSql.ClearInvitationAddress"/>):
+    /// team by team through the registry, by id, a statement a transaction, each clearing at most one
+    /// invitation's address, until a statement finds none of the team's left to clear. A team whose
+    /// invitation another transaction holds past <see cref="LongestWait"/> is given up and left to
+    /// the next run, and the next team is still cleared. A team with nothing to clear costs one
+    /// statement that finds none; the statements that find an invitation, of every team together,
+    /// count to <see cref="MostOfAKind"/>, so that every team is reached however many there are.
+    /// </summary>
+    /// <param name="cancel">Stops the clearing between two statements.</param>
+    /// <returns>How many addresses were cleared, and how the clearing ended: given up where any team was.</returns>
+    public async Task<Swept> ClearAddressesAsync(CancellationToken cancel)
+    {
+        const string kind = "addresses of closed invitations";
+        var rows = 0;
+        string? gaveUp = null;
+        try
+        {
+            var found = 0;
+            for (var after = Guid.Empty; ;)
+            {
+                var team = await database.InTransactionAsync(Role, transaction => transaction.ReadOptionalAsync(SystemSql.NextTeam, new TeamAfter(after)), cancel);
+                if (team is null)
+                {
+                    break;
+                }
+
+                after = team.Id;
+                try
+                {
+                    while (true)
+                    {
+                        if (found == MostOfAKind)
+                        {
+                            return new Swept(kind, rows, SweepEnd.Most, null, Cleared);
+                        }
+
+                        var one = await database.InTransactionAsync(
+                            Role,
+                            async transaction =>
+                            {
+                                await transaction.WaitAtMostAsync(LongestWait);
+                                return await transaction.ReadOneAsync(SystemSql.ClearInvitationAddress, None.Value, team.Id);
+                            },
+                            cancel
+                        );
+                        if (one.Picked is null)
+                        {
+                            break;
+                        }
+
+                        found++;
+                        if (one.Gone is not null)
+                        {
+                            rows++;
+                        }
+                    }
+                }
+                catch (DatabaseException waited) when (waited.SqlState is LockNotAvailable or DeadlockDetected)
+                {
+                    gaveUp ??= waited.Message;
+                }
+            }
+
+            return new Swept(kind, rows, gaveUp is null ? SweepEnd.NoneLeft : SweepEnd.GaveUp, gaveUp, Cleared);
+        }
+        catch (DatabaseException failed)
+        {
+            return new Swept(kind, rows, SweepEnd.Failed, failed.Message, Cleared);
+        }
+    }
+
+    /// <summary>What the clearing does to a row, in the run's log.</summary>
+    private const string Cleared = "cleared";
+
     /// <summary>A statement waited past <see cref="LongestWait"/> for a row another transaction held.</summary>
     private const string LockNotAvailable = "55P03";
 
@@ -117,20 +192,21 @@ public enum SweepEnd
     Failed,
 }
 
-/// <summary>One kind of row the sweep deletes, as a run left it.</summary>
+/// <summary>One kind of row the sweep deletes, or whose address the clearing clears, as a run left it.</summary>
 /// <param name="Kind">What the rows are, in words for the run's log.</param>
-/// <param name="Rows">How many went.</param>
+/// <param name="Rows">How many went, or were cleared.</param>
 /// <param name="End">How the kind ended.</param>
 /// <param name="Why">Why it gave up or failed, as the data layer says it (<see cref="DatabaseException"/>); null where it did neither.</param>
-public sealed record Swept(string Kind, int Rows, SweepEnd End, string? Why)
+/// <param name="Done">What was done to each row, in the run's log.</param>
+public sealed record Swept(string Kind, int Rows, SweepEnd End, string? Why, string Done = "deleted")
 {
     /// <summary>The kind as a line of the run's log.</summary>
     public override string ToString() =>
         End switch
         {
-            SweepEnd.NoneLeft => $"{Kind}: {Rows} deleted, none left",
-            SweepEnd.Most => $"{Kind}: {Rows} deleted, the most a run tries; the next run goes on",
-            SweepEnd.GaveUp => $"{Kind}: {Rows} deleted, then gave up on a row another transaction held ({Why}); the next run goes on",
-            _ => $"{Kind}: {Rows} deleted, then failed: {Why}",
+            SweepEnd.NoneLeft => $"{Kind}: {Rows} {Done}, none left",
+            SweepEnd.Most => $"{Kind}: {Rows} {Done}, the most a run tries; the next run goes on",
+            SweepEnd.GaveUp => $"{Kind}: {Rows} {Done}, then gave up on a row another transaction held ({Why}); the next run goes on",
+            _ => $"{Kind}: {Rows} {Done}, then failed: {Why}",
         };
 }
