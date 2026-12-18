@@ -30,6 +30,7 @@ const messages = {
     "This browser cannot save a passkey. Open the link on a recent phone or computer, in its usual browser.",
   unusable:
     "This invitation link has already been used or has expired. Ask your team for a new invitation.",
+  teamDeleting: "This team cannot be joined now.",
   cancelled:
     "The passkey was not saved: it was cancelled, or took too long. Press the button to try again.",
   notSaved: "The passkey could not be saved. Press the button to try again.",
@@ -210,10 +211,19 @@ function readLink() {
   };
 }
 
+// Whether the service said the invitation's team is being deleted (#433, ruling 107): it cannot be
+// joined now, which the page says in place of its usual refusal.
+let teamDeleting = false;
+
 // A ceremony for the invitation, and what the page shows of it; null when it is refused.
 async function open() {
+  teamDeleting = false;
   const answer = await post("/api/invitation/open", { team: link.team, token: link.token });
   if (answer.status === 400) {
+    return null;
+  }
+  if (answer.status === 200 && answer.body.teamDeleting === true) {
+    teamDeleting = true;
     return null;
   }
   if (answer.status !== 200) {
@@ -252,7 +262,7 @@ const keeper = keepCeremony({
   refused() {
     show("opening", false);
     show("invited", false);
-    problem(messages.unusable);
+    problem(teamDeleting ? messages.teamDeleting : messages.unusable);
   },
   failed() {
     show("opening", false);

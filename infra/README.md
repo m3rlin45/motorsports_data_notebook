@@ -326,7 +326,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `account.user_account` | a user: one account per address, kept lower-case. Its birth date, from which 13, 16 and 18 are worked out, and its country of residence, two upper-case letters of ISO 3166-1 (`0006`): asked when an invitation is accepted. A birth date is 1900-01-01 or later. An account made before the column has none until it is given one |
 | `account.sign_in` | one user signed in to one team, found by the SHA-256 of its token; the token itself is never in the database |
 | `account.sign_in_use` | a sign-in's last use, in a row of its own with no key to the sign-in, so that a request held open does not keep the sign-in from being ended |
-| `operator.team` | the registry of teams, with the status the guard reads: it admits a request only to an `active` one |
+| `operator.team` | the registry of teams, with the status the guard reads, which names each status it admits: `active`, to every member; `deleted` with its 14 days running, to a support membership alone, read-only (ruling 109); no other. A team its owner deletes is `deleted`, with its mark (`0010`): when, when its 14 days end (`purge_after`, after which it cannot be restored) and by whom, a plain id; `purging` once it is taken for the purge. The three are set together with either status and empty with any other, and how a mark moves is held by a trigger ("A team being deleted" below) |
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
 | `team.person` | the team's record of someone, with the name the team wrote |
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it. An admin's is never scoped (`0007`; #433, ruling 103) |
@@ -342,7 +342,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 
 A released file is never edited, so what it freezes is the keys and the checks. A value whose
 list may still grow (a status, a kind) has no check, and the guard admits one value of it. Held
-back until something uses them: a team's plan and limits, deletion marks, a person's `minor`
+back until something uses them: a team's plan and limits, a person's `minor`
 flag; and of slice 4's tables (`0003`) a passkey's attestation data (which cannot be had later
 for a passkey enrolled before it is kept; attestation is deferred by ruling) and a code's return
 address. A birth date's floor is a constant; no check holds it to
@@ -555,7 +555,7 @@ to the web app, in three steps:
 |---|---|
 | The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s five headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
 | The sign-in host's `/invitation` | reads the team and the token from the fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again); the same for the web app's challenge and state, carried on only where the challenge is 32 bytes in base64url and the state is not empty. A fragment of the invitation alone (`<team id>.<token>`, a link that names this page directly) enrols as well. Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else (no service worker), and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
-| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s |
+| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s. An invitation of a team being deleted opens nothing and answers `{"teamDeleting":true}`, which the page shows as "This team cannot be joined now." (#433, ruling 107) |
 | `POST /api/invitation/accept` | given the browser's answer to the ceremony, and to a registration's the birth date and the country the person declared ("Who may join" below): in one transaction the ceremony is used, the invitation closed and its address cleared, and, to a registration's, the account (its address the invitation's, verified by the link, with what it declared), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; to an assertion's, what "Accepting with an account" says. Answers the pass and the team. A refusal makes no pass |
 
 - **What the person sees where it does not sign in.** Enrolling stands whatever comes after it:
@@ -759,7 +759,7 @@ and links to the app.
 |---|---|---|
 | `POST /api/web-app` | the pages | the web app's origin, from the service's compiled table (a static page must not derive it from its own address) |
 | `POST /api/sign-in/begin` | the page | an assertion ceremony (five minutes, single use): any discoverable passkey, user verification required, nothing about any account |
-| `POST /api/sign-in/finish` | the page | in one transaction: the ceremony used, the answer verified against the stored passkey, the passkey's counter and last use moved, the account's event `passkey used`, a pass (five minutes, no team); answers the pass and the account's teams with a live membership |
+| `POST /api/sign-in/finish` | the page | in one transaction: the ceremony used, the answer verified against the stored passkey, the passkey's counter and last use moved, the account's event `passkey used`, a pass (five minutes, no team); answers the pass and the account's teams with a live membership, and apart from them (`deleting`) the teams of a live membership that are being deleted, each with its name and whether the account is its owner: the page lists them under the teams it can pick, with no button, saying the team is being deleted by its owner, or to its owner, to restore it on the account page |
 | `POST /api/sign-in/team` | the page | given the account's pass (`finish`'s, or `accept`'s on the invitation's page) and a team the account has a live membership of: a second pass, for that team, that ends when the first does |
 | `POST /api/sign-in/code` | the page | given a team pass and the PKCE challenge (exactly 32 bytes): a code good for 60 seconds, and the address to return to, which is the web app's origin and `/signed-in` from the compiled table, never the request's. The page adds the code and the app's state to that address's fragment; the service never sees the state |
 | `POST /server/token` | the web app's server | given the code and the verifier: the code is used by its one update, then the verifier's SHA-256 is compared with the stored challenge in constant time, the membership is checked again, and the sign-in is made (`browser`, 90 days at most) with the event `signed in`; answers the token, once |
@@ -887,6 +887,9 @@ them, a new address can be asked for.
 | `/address#<token>` | where the mailed link opens. Opening it sends nothing and changes nothing. One press: the sign-in ceremony again, for a new pass, then the confirmation |
 | `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, **the pass made after the change was asked for** (by the database's own times; the pass the ask was made with, or any older one, gets the usual refusal and leaves the change to be confirmed), and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written, holding neither address, and **each team the account is a live member of is given one audit entry** (`address changed`, by the account as `user`, naming its membership there, with the old address and the new: #433, ruling 100, under which an address stays in those logs for their 180 days, after its account is deleted too); and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. Once the notice is begun, an asker who goes away cuts neither its send nor the commit, so that an old address told of a change has it made; before, the asker's going away rolls the whole back. An address taken by another transaction at that instant fails on the unique key; a second short transaction, which the asker's going away does not cut, then ends the change and the answer is the usual refusal (cut at 5 seconds, it answers 503 and leaves the change pending) |
 | `POST /api/account/delete` | given a pass, the address the page showed and the word typed on the page (`delete`): the account deleted, all of it or nothing, in one transaction (below). The pass must be the account's own, unexpired, and **made by its passkey within the last two minutes** by the database's clock (a pass lasts five minutes from its passkey, and a team's pass ends with its account's, so the check reads the time left, which holds for both kinds): the page asks for the passkey again and sends the pass that touch gave. The address must be the account's as it is now, read under its hold, so that another account's passkey, offered on a shared device, deletes nothing. Answers `{"deleted":true,"ownsTeam":false}`; an account that is the owner of a team gets `{"deleted":false,"ownsTeam":true}` and nothing changes. Everything else is the one refusal (`400`, the reason in the log): another word, an older pass, a team's pass, an expired one, an address that is not the account's (the log names none), a malformed body, an account already gone |
+| `POST /api/account/teams-deleting` | given the pass: the teams the account owns that are being deleted, each with its id, name, status, when it was marked and when its 14 days end |
+| `POST /api/account/restore-team` | given a pass made by the passkey within the last two minutes and a team: the team restored, by its owner alone, while its 14 days run ("A team being deleted" below). Answers `{"done":true}`; everything else is the one refusal, the reason in the log |
+| `POST /api/account/purge-team-now` | given such a pass, a team and its name as typed on the page, which must be the registry's: the team's 14 days brought to an end now, by its owner alone, so that the job runner's next run purges it. Answers `{"done":true}`; everything else is the one refusal |
 
 - **Confirming needs the passkey again, not the link alone**: a mistyped new address mails the
   link to a stranger, and whoever holds an account's address can recover the account. The pass
@@ -927,6 +930,65 @@ them, a new address can be asked for.
   person, and another team's invitation to the address is that team's. **Owed to slice 7**, which have
   no key to the account: a passkey ceremony whose state holds the address, and the ledger's
   entry.
+
+**A team being deleted** (#433, rulings 107 to 109; #434 B8; #443 K8; `0010`). The owner of a
+team deletes it and restores it; the operator may delete a team with no owner, with the same 14
+days; support may look at it, read-only and recorded, during them. A team is deleted by a mark on
+its registry row (`status` `deleted`, `deleted_at`, `purge_after` 14 days on, `deleted_by`): the
+guard admits no member to it from then on, the owner included, and a support membership alone
+while the 14 days run (below). Its rows stay until the purge.
+
+- **The moves of a mark** are held by a trigger on `operator.team`
+  (`operator.team_status_moves`, in the policy script): a mark is whole or absent, a team is
+  made unmarked, and a move into, within or out of a mark is one of three, by the sign-in
+  service's role and no other (the superuser's and the migrator's included): `active` to
+  `deleted` (now, purged 14 days on); `deleted` to `active` while the 14 days run (the restore,
+  the mark emptied); `deleted` kept while they run with `purge_after` brought to now (purge now).
+  The sign-in service's role writes the row by these alone (its `update` is on the four columns);
+  a status that is not a mark (a team suspended by hand) moves as before. The moves to `purging`
+  come with the purge.
+- **The account's page** lists the teams the account owns that are being deleted ("Teams you
+  are deleting"): when each was deleted and until when it can be restored, with two buttons.
+  "Restore the team" and "Purge it now" (which shows its button once the team's name is typed
+  as it is) each ask for the passkey again, read the account with the fresh pass and send the
+  step only when it is the account shown, as deleting the account does.
+- **The restore and purge now** (`cloud/Data/SignInDatabase.TeamDeletion.cs`), one transaction
+  each, in this order: the pass read, the account shared, the pass read again (the account's
+  own, made by its passkey within the last two minutes); the team's registry row held
+  (`for update`), which must be `deleted` with its 14 days running; the team's lock (the owner's
+  membership, as every members step takes it, asked again where the owner changed while it
+  waited); the account's own owner membership of the team (`for share`): an admin or anyone else
+  is refused; for purge now, the name typed; then the move, the team's audit row (`team
+  restored`, `team to be purged now`, by the account as `user`) and the account's event.
+  Every step that takes the registry row and the team's lock takes the row first, so none waits
+  on another in a cycle; the members page's steps take the team's lock and never the row.
+- **An acceptance of an invitation** shares the registry row (`for key share`) before the
+  invitation and the team's lock, and accepts only into an `active` team: a mark, which holds
+  the row, waits for an acceptance under way, or the acceptance waits for the mark and is
+  refused. A plain change of the row (a status by hand) does not wait on the share.
+- **Deleting an owner's account** is refused while it owns a team, marked or not: the page says,
+  for a team being deleted, to purge it now and come back after the purge, or to restore it and
+  hand it over.
+- **Support during the 14 days** (ruling 109): the guard's status rule (`guard.resolve`) names
+  the statuses it admits: `active` to every live membership, and `deleted` while `purge_after`
+  is ahead to a live support membership alone (a viewer's, made with its reason and recorded as
+  every membership is); every other status (`suspended`, `purging`, a team whose purge was
+  brought to now) admits nobody. `guard.enter` makes the transaction of a request to a team that
+  is not `active` read-only before anything is done in it, so such a request reads and never
+  writes, the sign-in's last use included. The team chooser and the pick still take an
+  `active` team alone, so the way in is a sign-in made before the mark. And
+  `guard.support_enter` admits a team in any state, so the support reader enters a team being
+  deleted as any other, the entry and the team's audit row written first; the reader has no
+  write anywhere. It admits too a team whose purge was brought
+  to now, until the purge takes it: the 14 days are a floor for the reader, not a limit.
+- Tested on a real PostgreSQL 18: every move of the trigger by each role; the restore and purge
+  now with every row of every table before and after; every refusal, changing nothing; with
+  real concurrency in both orders, the restore against purge now, against the account's deletion
+  and against its recovery, and a mark against an acceptance; and an instance of the release
+  before, with its rows, taking `0010` in one deploy that changes none of them.
+- **Not built here**: the mark itself (the owner's, on the members page, and the operator's
+  command for a team with no owner), the purge and its job, and the ledger's entry for a purged
+  team.
 - **Proved over every table**: `DeleteAccountApiTests` reads every row of every table before and
   after and holds the difference to exactly the rows above, beside a second account that is a
   member of the same teams and whose every row is unchanged; the owner's refusal and every other
@@ -1547,8 +1609,8 @@ and 81): a read-only role that depends on neither the sign-in service nor the we
   `gcloud`'s database login token as the password (`cloud-sql-proxy` and `psql` on the PATH; the sign-in lasts an
   hour, as an entry does). Inside: `set role support_role`, then
   `select guard.support_enter('<team>', '<the reason>')` **in a transaction of its own,
-  committed**, then read. An entry names one team, in any state, with a reason of 10 to 500
-  characters; it writes the team's audit row (which says a support reader, never who), lasts an
+  committed**, then read. An entry names one team, in any state (a team being deleted among
+  them, until it is purged: #433, ruling 109), with a reason of 10 to 500 characters; it writes the team's audit row (which says a support reader, never who), lasts an
   hour, and is ended by a later one. Nothing is read in the transaction that enters, so the
   audit row cannot be rolled back after reading. Every team table carries the reader's policy
   with no line written for it; the reader has `select` on the team tables, without a token's
