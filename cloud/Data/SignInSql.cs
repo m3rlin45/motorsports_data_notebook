@@ -1584,6 +1584,48 @@ internal static class SignInSql
         ) as is_taken
         """
     );
+
+    // --- The operator's actions (#434 B9; slice 8, part C) -----------------------------------------
+
+    /// <summary>
+    /// The oldest approved action no execution has started, held for the rest of the transaction
+    /// and passed over by another that holds it (two executions at once take two actions): what it
+    /// is, its address where it has one, whether it was approved within the hour
+    /// (<see cref="OperatorActions.StartWithin"/>), and whether the key that approved it is still a
+    /// live key of a live operator. No row when none waits.
+    /// </summary>
+    internal static readonly Statement<None, ActionWaiting> TakeAction = Statement<None, ActionWaiting>.Of(
+        """
+        select a.id, a.kind, a.name, a.team_id, a.support_person_id, a.reason, a.hours, d.email, d.owner_name,
+            now() - a.approved_at <= interval '1 hour' as is_fresh,
+            exists (
+                select from operator.operator_credential c
+                join operator.operator_account o on o.id = c.operator_id
+                where c.id = a.approved_with and c.operator_id = a.operator_id and o.removed_at is null
+            ) as is_live
+        from operator.operator_action a
+        left join operator.operator_action_address d on d.action_id = a.id
+        where a.approved_at is not null and a.started_at is null
+        order by a.approved_at, a.id
+        limit 1
+        for update of a skip locked
+        """
+    );
+
+    /// <summary>An action, started by the execution named: the one update that finds it unstarted.</summary>
+    internal static readonly Statement<ActionStart, None> StartAction = Statement<ActionStart, None>.Of(
+        "update operator.operator_action set execution = @Execution, started_at = now() where id = @Action and started_at is null"
+    );
+
+    /// <summary>A started action, ended with its outcome: the one update that finds it unended.</summary>
+    internal static readonly Statement<ActionEnd, None> EndAction = Statement<ActionEnd, None>.Of(
+        "update operator.operator_action set ended_at = now(), outcome = @Outcome where id = @Action and started_at is not null and ended_at is null"
+    );
+
+    /// <summary>An action's address, deleted: as it ends, the address and the owner's name go.</summary>
+    internal static readonly Statement<ActionKey, None> ClearActionAddress = Statement<ActionKey, None>.Of(
+        "delete from operator.operator_action_address where action_id = @Action"
+    );
 }
 
 /// <summary>An email address, lower-case.</summary>
@@ -2025,3 +2067,27 @@ internal sealed record RegistryHold(string Name, string Status, bool IsRestorabl
 
 /// <summary>A team's audit row for a move of its mark: the team, the row's id and the account that acts.</summary>
 internal sealed record TeamDeletionAudit(Guid Team, Guid Id, Guid User);
+
+/// <summary>An approved action waiting for the command, as it takes it.</summary>
+internal sealed record ActionWaiting(
+    Guid Id,
+    string Kind,
+    string? Name,
+    Guid? TeamId,
+    Guid? SupportPersonId,
+    string? Reason,
+    short? Hours,
+    string? Email,
+    string? OwnerName,
+    bool IsFresh,
+    bool IsLive
+);
+
+/// <summary>An action to start, by the execution that does it.</summary>
+internal sealed record ActionStart(Guid Action, string Execution);
+
+/// <summary>A started action to end, with how it ended.</summary>
+internal sealed record ActionEnd(Guid Action, string Outcome);
+
+/// <summary>An action, by its id.</summary>
+internal sealed record ActionKey(Guid Action);

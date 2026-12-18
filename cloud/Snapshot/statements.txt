@@ -23,6 +23,76 @@ MasterSql.AccountOfKey
   text
     | select operator_id from operator.operator_credential where credential_id = @CredentialId
 
+MasterSql.Actions
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row ActionRow
+    id uuid
+    kind text
+    operator_name text
+    name text
+    team_id uuid
+    listed_name text
+    reason text
+    hours smallint
+    asked_at timestamp with time zone
+    is_waiting boolean
+    approved_at timestamp with time zone
+    started_at timestamp with time zone
+    ended_at timestamp with time zone
+    outcome text
+  text
+    | select a.id, a.kind, o.name as operator_name, a.name, a.team_id, p.name as listed_name, a.reason, a.hours,
+    |     a.asked_at, a.approved_at is null and now() - a.asked_at < interval '5 minutes' as is_waiting, a.approved_at, a.started_at, a.ended_at, a.outcome
+    | from operator.operator_action a
+    | join operator.operator_account o on o.id = a.operator_id
+    | left join operator.support_person p on p.id = a.support_person_id
+    | where a.operator_id = @Operator
+    | order by a.asked_at desc, a.id desc
+    | limit 50
+
+MasterSql.ApproveAction
+  file Data/MasterSql.cs
+  arguments ActionApproval
+    @Action uuid
+    @Key uuid
+    @team uuid
+  row None
+  text
+    | update operator.operator_action set approved_at = now(), approved_with = @Key where id = @Action and approved_at is null
+
+MasterSql.AskAction
+  file Data/MasterSql.cs
+  arguments NewAction
+    @Hours smallint
+    @Id uuid
+    @Kind text
+    @Name text
+    @Operator uuid
+    @Reason text
+    @Session uuid
+    @State text
+    @SupportPerson uuid
+    @Team uuid
+  row None
+  text
+    | insert into operator.operator_action
+    |     (id, operator_id, session_id, kind, team_id, support_person_id, name, reason, hours, state)
+    | values (@Id, @Operator, @Session, @Kind, @Team, @SupportPerson, @Name, @Reason, @Hours, @State)
+
+MasterSql.AskAddress
+  file Data/MasterSql.cs
+  arguments NewActionAddress
+    @Action uuid
+    @Email text
+    @OwnerName text
+    @team uuid
+  row None
+  text
+    | insert into operator.operator_action_address (action_id, email, owner_name) values (@Action, @Email, @OwnerName)
+
 MasterSql.BeginCeremony
   file Data/MasterSql.cs
   arguments NewCeremony
@@ -128,6 +198,30 @@ MasterSql.HoldAccountOfSession
     | from operator.operator_session s
     | join operator.operator_account a on a.id = s.operator_id
     | where s.token_hash = @Hash and a.removed_at is null
+    | for update of a
+
+MasterSql.HoldActionToApprove
+  file Data/MasterSql.cs
+  arguments ActionToApprove
+    @Action uuid
+    @Operator uuid
+    @Session uuid
+    @team uuid
+  row ActionHeld
+    kind text
+    state text
+    name text
+    support_person_id uuid
+    email text
+    owner_name text
+    listed_name text
+  text
+    | select a.kind, a.state, a.name, a.support_person_id, d.email, d.owner_name, p.name as listed_name
+    | from operator.operator_action a
+    | left join operator.operator_action_address d on d.action_id = a.id
+    | left join operator.support_person p on p.id = a.support_person_id and p.removed_at is null
+    | where a.id = @Action and a.operator_id = @Operator and a.session_id = @Session
+    |     and a.approved_at is null and now() - a.asked_at < interval '5 minutes'
     | for update of a
 
 MasterSql.HoldEnrolment
@@ -249,6 +343,16 @@ MasterSql.MoveKeyCount
     |     and (sign_count < @SignCount or (sign_count = 0 and @SignCount = 0))
     | returning id
 
+MasterSql.NameOnList
+  file Data/MasterSql.cs
+  arguments SupportPersonOnList
+    @Person uuid
+    @team uuid
+  row ListedName
+    name text
+  text
+    | select name from operator.support_person where id = @Person and removed_at is null
+
 MasterSql.RemoveKeys
   file Data/MasterSql.cs
   arguments OperatorId
@@ -307,6 +411,16 @@ MasterSql.SpendCeremony
     | where id = @Ceremony and kind = @Kind and session_id is not distinct from @Session
     |     and used_at is null and expires_at > now()
     | returning state, operator_id, enrolment_id
+
+MasterSql.SupportList
+  file Data/MasterSql.cs
+  arguments None
+    @team uuid
+  row ListedPerson
+    id uuid
+    name text
+  text
+    | select id, name from operator.support_person where removed_at is null order by name, id
 
 MasterSql.Teams
   file Data/MasterSql.cs
@@ -829,6 +943,15 @@ SignInSql.ChangeRole
     |     and role <> 'owner' and role <> @Role and @Role in ('admin', 'engineer', 'driver', 'viewer')
     |     and (@ActorRole = 'owner' or (@ActorRole = 'admin' and role in ('engineer', 'driver', 'viewer')))
 
+SignInSql.ClearActionAddress
+  file Data/SignInSql.cs
+  arguments ActionKey
+    @Action uuid
+    @team uuid
+  row None
+  text
+    | delete from operator.operator_action_address where action_id = @Action
+
 SignInSql.CloseInvitation
   file Data/SignInSql.cs
   arguments InvitationOf
@@ -901,6 +1024,16 @@ SignInSql.DemoteOwner
   text
     | update team.membership set role = 'admin'
     | where team_id = @team and id = @Id and user_id = @User and role = 'owner'
+
+SignInSql.EndAction
+  file Data/SignInSql.cs
+  arguments ActionEnd
+    @Action uuid
+    @Outcome text
+    @team uuid
+  row None
+  text
+    | update operator.operator_action set ended_at = now(), outcome = @Outcome where id = @Action and started_at is not null and ended_at is null
 
 SignInSql.EndAddressChange
   file Data/SignInSql.cs
@@ -2227,6 +2360,16 @@ SignInSql.SpendRecoveryCeremony
     |     and used_at is null and expires_at > now()
     | returning state, recovery_id
 
+SignInSql.StartAction
+  file Data/SignInSql.cs
+  arguments ActionStart
+    @Action uuid
+    @Execution text
+    @team uuid
+  row None
+  text
+    | update operator.operator_action set execution = @Execution, started_at = now() where id = @Action and started_at is null
+
 SignInSql.SupportList
   file Data/SignInSql.cs
   arguments None
@@ -2280,6 +2423,37 @@ SignInSql.SupportTeamPerson
     |     and not exists (select from team.membership m where m.team_id = @team and m.person_id = p.id)
     | order by p.id
     | limit 1
+
+SignInSql.TakeAction
+  file Data/SignInSql.cs
+  arguments None
+    @team uuid
+  row ActionWaiting
+    id uuid
+    kind text
+    name text
+    team_id uuid
+    support_person_id uuid
+    reason text
+    hours smallint
+    email text
+    owner_name text
+    is_fresh boolean
+    is_live boolean
+  text
+    | select a.id, a.kind, a.name, a.team_id, a.support_person_id, a.reason, a.hours, d.email, d.owner_name,
+    |     now() - a.approved_at <= interval '1 hour' as is_fresh,
+    |     exists (
+    |         select from operator.operator_credential c
+    |         join operator.operator_account o on o.id = c.operator_id
+    |         where c.id = a.approved_with and c.operator_id = a.operator_id and o.removed_at is null
+    |     ) as is_live
+    | from operator.operator_action a
+    | left join operator.operator_action_address d on d.action_id = a.id
+    | where a.approved_at is not null and a.started_at is null
+    | order by a.approved_at, a.id
+    | limit 1
+    | for update of a skip locked
 
 SignInSql.TargetMembership
   file Data/SignInSql.cs

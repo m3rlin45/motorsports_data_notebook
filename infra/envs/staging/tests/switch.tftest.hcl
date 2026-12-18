@@ -74,8 +74,8 @@ run "staging_has_the_sign_in_host" {
   }
 
   assert {
-    condition     = output.commands == "break-glass make-team prove-mail support-person master-enrol"
-    error_message = "Staging's run would not give the operator's commands break-glass, make-team, support-person, prove-mail (TEMPORARY) and master-enrol their image."
+    condition     = output.commands == "break-glass make-team operator-action prove-mail support-person master-enrol"
+    error_message = "Staging's run would not give the operator's commands break-glass, make-team, operator-action, support-person, prove-mail (TEMPORARY) and master-enrol their image."
   }
 
   assert {
@@ -300,8 +300,8 @@ run "the_operators_commands_are_the_sign_in_services" {
   }
 
   assert {
-    condition     = keys(google_cloud_run_v2_job.command) == ["break-glass", "make-team", "prove-mail", "support-person"]
-    error_message = "The operator's commands are not break-glass, make-team, support-person and prove-mail (TEMPORARY)."
+    condition     = keys(google_cloud_run_v2_job.command) == ["break-glass", "make-team", "operator-action", "prove-mail", "support-person"]
+    error_message = "The operator's commands are not break-glass, make-team, operator-action, support-person and prove-mail (TEMPORARY)."
   }
 
   assert {
@@ -616,7 +616,7 @@ run "the_database_is_as_declared" {
     condition = output.settings == join(" ", [
       "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
       "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
-      "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
+      "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,OPERATOR_ACTION_JOB=projects/example/locations/asia-northeast1/jobs/operator-action",
     ])
     error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, and the sign-in service's where the mail key is kept."
   }
@@ -910,8 +910,24 @@ run "the_master_tool_is_behind_iap" {
       DATABASE_NAME       = "inferno"
       DATABASE_USER       = "master@example.iam"
       INFERNO_ENVIRONMENT = "staging"
+      OPERATOR_ACTION_JOB = "projects/example/locations/asia-northeast1/jobs/operator-action"
     }
-    error_message = "The master tool is not told the database, its own login and the environment, and nothing else."
+    error_message = "The master tool is not told the database, its own login, the environment and the job it starts, and nothing else."
+  }
+
+  # The master tool's account may start operator-action and no other job (#434 B9; slice 8,
+  # part C): the one Cloud Run right it holds, on that one job, with no override of its program
+  # or arguments (run.invoker has run.jobs.run, not run.jobs.runWithOverrides).
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job_iam_member.master_starts_operator_action) == 1
+      && google_cloud_run_v2_job_iam_member.master_starts_operator_action[0].name == "operator-action"
+      && google_cloud_run_v2_job_iam_member.master_starts_operator_action[0].location == "asia-northeast1"
+      && google_cloud_run_v2_job_iam_member.master_starts_operator_action[0].role == "roles/run.invoker"
+      && google_cloud_run_v2_job_iam_member.master_starts_operator_action[0].member == "serviceAccount:master@example.iam.gserviceaccount.com"
+      && length([for rule in google_project_iam_member.database_access : rule if strcontains(rule.member, "master@") && startswith(rule.role, "roles/run.")]) == 0
+    )
+    error_message = "The master tool's account may not start operator-action alone, or holds another Cloud Run right."
   }
 
   # master-enrol (#434 B9; slice 8, piece B2): a job of the master tool's code under its account
@@ -924,9 +940,9 @@ run "the_master_tool_is_behind_iap" {
       && google_cloud_run_v2_job.master_enrol[0].template[0].template[0].max_retries == 0
       && {
         for variable in google_cloud_run_v2_job.master_enrol[0].template[0].template[0].containers[0].env : variable.name => variable.value
-      } == local.service_settings["master"]
+      } == local.program_settings["master"]
       && one(google_cloud_run_v2_job.master_enrol[0].template[0].template[0].volumes[*].cloud_sql_instance[0].instances[0]) == google_sql_database_instance.main[0].connection_name
     )
-    error_message = "master-enrol is not one job under the master tool's account and login, told what the service is told, on the database's socket, run once."
+    error_message = "master-enrol is not one job under the master tool's account and login, told the database, its login and the environment, on the database's socket, run once."
   }
 }

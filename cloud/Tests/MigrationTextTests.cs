@@ -165,6 +165,21 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                 values ('key registration', '{}', '00000000-0000-7000-8000-0000000000a3', '00000000-0000-7000-8000-0000000000f4',
                     '00000000-0000-7000-8000-0000000000f6', '2026-01-11 00:03+00', '2026-01-11 00:08+00');
             """,
+        [12] = """
+            insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at,
+                    approved_at, approved_with, execution, started_at, ended_at, outcome)
+                values ('00000000-0000-7000-8000-0000000000f7', '00000000-0000-7000-8000-0000000000a3', '00000000-0000-7000-8000-0000000000f4',
+                    'make team', 'Seeded Team', '{}', '2026-01-12 00:00+00', '2026-01-12 00:01+00',
+                    uuidv7(), 'seeded-execution', '2026-01-12 00:02+00', '2026-01-12 00:03+00', 'make-team: made team.');
+            insert into operator.operator_action (id, operator_id, session_id, kind, support_person_id, state, asked_at)
+                values ('00000000-0000-7000-8000-0000000000f8', '00000000-0000-7000-8000-0000000000a3', '00000000-0000-7000-8000-0000000000f4',
+                    'support person remove', '00000000-0000-7000-8000-0000000000f3', '{}', '2026-01-12 00:04+00');
+            insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at)
+                values ('00000000-0000-7000-8000-0000000000f9', '00000000-0000-7000-8000-0000000000a3', '00000000-0000-7000-8000-0000000000f4',
+                    'support person add', 'Seeded Support', '{}', '2026-01-12 00:05+00');
+            insert into operator.operator_action_address (action_id, email)
+                values ('00000000-0000-7000-8000-0000000000f9', 'seeded-support@example.com');
+            """,
     };
 
     /// <summary>
