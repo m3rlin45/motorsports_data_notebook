@@ -4,6 +4,7 @@
 # Ours.
 InfernoCloud.Data       # how a program reaches the main database: the data layer
 InfernoCloud.Jobs       # the job runner: what the service does on its own, by the hour
+InfernoCloud.Master     # the master tool, the operator's service behind Identity-Aware Proxy
 InfernoCloud.Schema     # the run's two steps on the database, guard and migrate
 InfernoCloud.Server     # the web server
 InfernoCloud.Service    # what every service shares
