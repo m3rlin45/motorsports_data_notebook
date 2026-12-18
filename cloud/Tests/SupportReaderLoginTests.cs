@@ -308,7 +308,7 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         {
             // Every session would start as another role.
             $"alter role \"{TestCluster.Reader}\" set role = '{Roles.Support}'",
-            [$"no login has a stored setting: alter role \"{TestCluster.Reader}\" reset all"]
+            [$"each login has exactly its listed settings: alter role \"{TestCluster.Reader}\" reset all"]
         },
         {
             // A right of its own: Cloud SQL could no longer drop the login.
@@ -377,7 +377,7 @@ public sealed class SupportReaderLoginTests(TestCluster cluster)
         Assert.False(guard.Passed);
         Assert.Equal(
             [
-                $"no login has a stored setting: alter role \"{TestCluster.Reader}\" reset all",
+                $"each login has exactly its listed settings: alter role \"{TestCluster.Reader}\" reset all",
                 $"{ByHand}1 change(s) made by hand are put back. This run stops; start it again.",
                 PoliciesUnchanged,
             ],
