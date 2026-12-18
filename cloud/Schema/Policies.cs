@@ -102,6 +102,9 @@ public static class Policies
         (Roles.OperatorSchema, Roles.Master),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Support),
+        // The job runner names one function of the guard's, which deletes the operator's records
+        // past their ages (#674); it is given nothing on them.
+        (Roles.GuardSchema, Roles.System),
         // The tables' owner writes the policies, which name the guard's function; it is given
         // no right to run one.
         (Roles.GuardSchema, Roles.Migrator),
@@ -209,6 +212,12 @@ public static class Policies
         new("invitation", "system_read", "select", Roles.System, Closed, null, new(6, "revoked_at")),
         new("invitation", "system_clear", "update", Roles.System, ClosedWithAddress, Cleared, new(6, "revoked_at")),
     ];
+
+    /// <summary>
+    /// The columns of an action the guard's deletion of the operator's records reads (#674,
+    /// <see cref="TableGrants"/>): its id and the times that make it due; nothing it says.
+    /// </summary>
+    public static readonly string[] ForgetsBy = ["id", "asked_at", "approved_at", "started_at", "ended_at"];
 
     /// <summary>
     /// The columns of an action the master tool writes as it asks for the action
@@ -441,6 +450,19 @@ public static class Policies
         new(Roles.OperatorSchema, "operator_account", Roles.SignIn, "select", "removed_at"),
         new(Roles.OperatorSchema, "operator_credential", Roles.SignIn, "select", "id"),
         new(Roles.OperatorSchema, "operator_credential", Roles.SignIn, "select", "operator_id"),
+        // The guard's deletion of the operator's records past their ages, which the job runner
+        // runs (#674): it reads of each table only the times that make a row due (and of an
+        // address, its action), and deletes on the whole table: the ages are the function's alone.
+        .. ForgetsBy.Select(column => new TableGrant(Roles.OperatorSchema, "operator_action", Roles.GuardOwner, "select", column)),
+        new(Roles.OperatorSchema, "operator_action", Roles.GuardOwner, "delete"),
+        new(Roles.OperatorSchema, "operator_action_address", Roles.GuardOwner, "select", "action_id"),
+        new(Roles.OperatorSchema, "operator_action_address", Roles.GuardOwner, "delete"),
+        new(Roles.OperatorSchema, "operator_ceremony", Roles.GuardOwner, "select", "expires_at"),
+        new(Roles.OperatorSchema, "operator_ceremony", Roles.GuardOwner, "delete"),
+        new(Roles.OperatorSchema, "operator_session", Roles.GuardOwner, "select", "expires_at"),
+        new(Roles.OperatorSchema, "operator_session", Roles.GuardOwner, "delete"),
+        new(Roles.OperatorSchema, "operator_enrolment", Roles.GuardOwner, "select", "expires_at"),
+        new(Roles.OperatorSchema, "operator_enrolment", Roles.GuardOwner, "delete"),
     ];
 
     /// <summary>

@@ -94,6 +94,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to master_role",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to support_role",
+                "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to system_role",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 "a function migrator makes can be run by nobody until it says who: "
                     + "alter default privileges revoke execute on functions from public",
@@ -107,7 +108,8 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.support_enter(team uuid, reason text) to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
-                "The policy script made 34 change(s).",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role",
+                "The policy script made 37 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],

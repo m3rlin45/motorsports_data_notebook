@@ -41,7 +41,7 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
     /// A transaction under a login become its role, held open until it is committed or let go
     /// (rolled back). Its clock is its start: what it does later, it does as of then.
     /// </summary>
-    private sealed class Holding(NpgsqlDataSource source, NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
+    internal sealed class Holding(NpgsqlDataSource source, NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
     {
         private bool ended;
 

@@ -110,7 +110,7 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables, and `guard_owner`, which owns the guard's functions; cannot make a role or a membership. One connection |
 | `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
 | `signin@…` | the sign-in service, and the operator's commands, `operator-action` among them | takes `signin_role`: the accounts, and what a way in rests on; of the operator's actions, how each ended ("The operator's actions" below). Eight connections |
-| `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, going through every team's id. One connection |
+| `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, going through every team's id; deletes the operator's records past their ages by the guard's function, and sees none of them. One connection |
 | `master@…` | the master tool and its command `master-enrol` (below) | takes `master_role`: the operator's own accounts, keys, enrolments, sessions and ceremonies in `operator`, the actions it asks for and their approval, and reads the registry and the support list. Its account may start the job `operator-action` and no other. Two connections (one instance, a pool of one, and a command) |
 
 | the support reader's | a person, by hand (below) | takes `support_role`: reads one team's rows after an entry, writes nothing. One connection. Not made by OpenTofu: it is a database user of the owner's own Google account, made by `bootstrap/support_reader.sh`, and its address is in no file |
@@ -214,6 +214,40 @@ execution's log, one line a kind.
   by how they ended (finished, given up, failed) and names none, and a team that failed fails the
   run. A run sends one update a team and no more, and none counts to the sweep's 5,000: a team
   makes at most ten invitations a day, so what one update holds is bounded by that.
+- **The deletion of the operator's records past their ages** (#674), after the clearing: in
+  `operator`, by the database's own clock, a day being 24 hours whatever the session's time zone,
+  an action's address and owner's name go a day after its approval, or, never approved, a day
+  after its touch expired (an approved action starts within the hour or is ended refused, and
+  one that started cleared its address as it ended); an action never approved goes 180 days after
+  its touch expired, and any other 180 days after its latest time (approved, started or ended);
+  a ceremony and an enrolment go a day after they expired, used or not; a session 180 days after
+  it expired, which is never more than ten minutes after it ended. Of every operator, a removed one's among them. The ages are
+  choices made here ("The operator's actions", "Built without a ruling"). The runner is given
+  nothing on these tables: it runs one function of the guard's, `guard.operator_forget()`, which
+  runs as the guard's owner, deletes in one call, and answers how many rows went; the ages are
+  fixed in its body, it takes no argument, and its search path is fixed like every function of
+  ours. The runner calls it as the web server enters the guard, by the way in
+  (`Transaction.WayInAsync`), whose texts are listed and held exactly by the statement check's
+  test of the data layer's doors: the check refuses a function of ours in a statement, and makes
+  no exception for this one. A test runs it in zones of both hemispheres, a row half an hour
+  either side of its age. In one transaction with the same wait, count and failure as the other
+  kinds. Two steps write rows it deletes, and it takes the tables in their order, so that neither
+  waits for it crosswise: the operator-action command, which takes an approved action past its
+  hour, ends it and deletes its address, so the actions go before the addresses (those of the
+  actions deleted go with them by the cascade, counted); the master tool's enrolment that
+  replaces an operator's keys, which ends the operator's sessions and closes its enrolments, so
+  the sessions go before the enrolments. A step holding a row first, the run gives up at its
+  200 ms and the next run takes what is due; the run holding it first, the step waits for its
+  commit and finds it gone (`OperatorAgeLockTests`). The ceremonies go before the sessions,
+  enrolments and approving ceremonies they hang on; one that comes due a few minutes after the
+  row it hangs on goes with it by the cascade, early and uncounted. For it `guard_owner` may read the times that make
+  a row due (and an address's action) and delete, on the whole of the five tables: the ages are
+  the function's alone. A held guard login gains nothing by those rights: the one login that
+  takes `guard_owner` is the `migrate` step's, which takes `migrator` too, the tables' owner.
+  What they do change is what the guard's functions can do as their owner: a test holds that no
+  other function `guard_owner` owns deletes from those tables, and none of them runs a statement
+  it builds, so the deletion is the only way in, and the web server, the support reader, the
+  sign-in service and the master tool cannot run it.
 - **What it costs**, from Google's pages as read on 2026-12-16, per environment: 720 runs a month
   of a minute each (Cloud Run bills a job's task by the 100 ms with a minimum of one minute) is
   43,200 vCPU-seconds and 21,600 GiB-seconds, inside the free tier of 240,000 vCPU-seconds and
@@ -415,9 +449,9 @@ makes can be run by nobody until the script says who.
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
 | `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
-| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or function of the guard's |
+| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. In `guard`: run `guard.operator_forget`, which deletes the operator's records past their ages; nothing on the records themselves, not even to read one. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or other function of the guard's |
 | `master_role` (the master tool) | in `operator` alone: its own five tables (`operator_account`, `operator_credential`, `operator_enrolment`, `operator_session`, `operator_ceremony`), adding rows; of an account, the update right on `removed_at` alone, which no statement uses yet but which a row lock asks for (a step holds the account first); of a key, moving its counter and last use, and deleting it (an enrolment that replaces the keys); of an enrolment, a session and a ceremony, marking it used or ended and nothing else. Reads the registry (`operator.team`). Nothing in `account` or `team`, no function of the guard's |
-| `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
+| `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row); reads the times of the operator's actions, ceremonies, enrolments and sessions (and an address's action) and deletes those past their ages (`guard.operator_forget`, the one function of its own that deletes: the right is on the whole tables) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
 **Who acted** (#433, ruling 90). A membership's audit row, which the trigger writes, names the
@@ -2157,10 +2191,9 @@ users' but the passkey library:
     `master-enrol` and the keys' ceremonies. Accepted by the lead for the lock.
   - *The connection limits.* The master tool's two take the sum to 22 against the 19 that are ours
     (the table of logins above): over on purpose, as ruling 82 allows.
-- **Not yet.** Used and ended ceremonies, enrolments and sessions are never deleted, nor are the
-  operator's actions never approved (part C below), whose address and owner's name stay with them,
-  or approved and never started; the job runner's sweep does not reach `operator` yet (#674, a
-  commit of its own above part C).
+- **What is deleted, and when.** Ceremonies and enrolments a day after they expired, sessions
+  180 days after, by the job runner ("The job runner", #674); the operator's actions and their
+  addresses likewise (part C below).
 
 **The operator's actions** (slice 8, part C; #434 B9). With two keys, an operator asks the tool
 for an action, reads the one sentence the service made of it, and approves it with a touch of a
@@ -2183,6 +2216,7 @@ replacing the check of the kinds.
   | `signin_role` | update `execution`, `started_at`, `ended_at` and `outcome` alone; read an action and its address, and delete the address; read whether an operator and a key are live (`id`, `removed_at`, `operator_id`), nothing else of them | column grants |
   | the master tool's account (`master@…`) | start the job `operator-action`, and no other job: `roles/run.invoker` on that job alone (`master.tf`), which carries `run.jobs.run` and not `run.jobs.runWithOverrides`; the service is told the job's name (`OPERATOR_ACTION_JOB`) | OpenTofu; the staging test asserts the grant, on that job alone, and no Cloud Run role among the account's roles of the project |
   | the job `operator-action` | run under the sign-in service's account and login, with no arguments | `sign_in.tf` |
+  | `system_role` (the job runner) | nothing on the actions; run `guard.operator_forget()`, which deletes an action's address a day after its approval or its touch's expiry, an action never approved 180 days after its touch expired, and any other 180 days after its latest time (#674) | the function's one grant (`Functions.cs`); `OperatorAgeTests` |
 
 - **What the sentence is made of cannot change before the touch.** The tool renders it, when the
   action is asked for and again on the record, from the action's own row (kind, name, team, support
@@ -2210,7 +2244,8 @@ replacing the check of the kinds.
   first, `for update skip locked`) and writes its start and the execution's name; the step runs in
   the command's own transaction, as it does by hand; the outcome is written in a third, and the
   address deleted with it. An execution that stops between leaves the action started with no
-  outcome, shown as running, and never taken again: the job's log says how far it went. This is
+  outcome, shown as running, and never taken again: the job's log says how far it went; its
+  address goes a day after its approval, by the job runner. This is
   not one transaction with the step, as the plan had it: the step's command keeps its own, as
   reviewed, and a team's owner is not mailed twice. Two executions at once take an action each.
 - **The approval starts the job.** The tool asks Cloud Run's API (`POST …/jobs/operator-action:run`,
@@ -2248,6 +2283,13 @@ replacing the check of the kinds.
     it wrote as the action was asked (`asked_at`'s default). An action keeps no time it expires at.
   - *Entries of the master tool's own in the operator's log* (asked, approved): not built; the
     record is the action's row.
+  - *The ages of the operator's records* (#674): an action's address a day after its approval or
+    its touch's expiry; an action never approved 180 days after its touch expired, so that an ask
+    made with no touch (the trace a held master session would leave) stays as long as the rest of
+    the record, ruled by the lead; any other 180 days after its latest time, the audit log's age
+    (#433, ruling 39); ceremonies and enrolments a
+    day after they expired; sessions 180 days after, the audit log's age too. No ruling gives the
+    operator's records a time.
 
 ## Where things are
 
