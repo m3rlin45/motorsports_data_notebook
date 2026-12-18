@@ -1785,6 +1785,14 @@ A new project's first run does fail that way, once: production's (v1.4.1) was re
 when it made the off switch's trigger, minutes after the identities it needs, and the same run
 started again passed.
 
+A run in production has an hour (`timeout` in `cloud/deploy/production.yaml`), staging's half
+an hour. The run that turns production's switch on makes the database instance, 14 minutes on
+staging, in the same apply as the rest of the switch. A build that runs out of time inside an
+apply is stopped with it: the state's lock can stay held and what the apply was making can exist
+outside the state, and no re-run puts that right (the next one waits two minutes for the lock and
+fails); it takes `tofu force-unlock` and `tofu import` under the owner's login (#644). The deploy
+workflow waits for a run as long as its file allows and ten minutes more (`cloud/deploy/github/run.sh`).
+
 ### 3. Release tags
 
 The ruleset on master does not cover tags. A second ruleset makes `v*` tags immovable, so that a
