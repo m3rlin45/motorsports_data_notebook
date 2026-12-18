@@ -18,8 +18,8 @@ namespace InfernoCloud.Data;
 /// (<see cref="OperatorActions.Sentence"/>), and nothing it is made from can change between the
 /// asking and the approval: the tool may update an action's approval alone, the command may update
 /// only the columns it writes as it runs one and may delete an address but not change it, and
-/// nobody may change a support person's name (Policies.cs). An approval whose address is gone, or
-/// whose support person has left the list, is refused.
+/// nobody may change a support person's name or a team's (Policies.cs). An approval whose address is gone, or
+/// whose support person has left the list, or whose team has left the registry, is refused.
 /// </para>
 /// <para>
 /// Lock order, as every step of the tool's: the operator's account first, through the session, then
@@ -33,7 +33,8 @@ public sealed partial class MasterDatabase
     /// Asks for an action, in a live session of an operator with <see cref="KeysBeforeAnything"/>
     /// keys: <paramref name="begin"/> (the passkey library) makes the options of an assertion by one
     /// of the operator's keys, and the action is written with its state, waiting for the touch,
-    /// with its address in a row of its own. A support person named must be on the list now.
+    /// with its address in a row of its own. A support person named must be on the list now, and a
+    /// team named in the registry.
     /// </summary>
     /// <param name="sessionHash">The session's token's hash.</param>
     /// <param name="asked">The action, its values already held to the command's own rules by the caller.</param>
@@ -68,6 +69,11 @@ public sealed partial class MasterDatabase
                 if (asked.SupportPersonId is { } person && await transaction.ReadOptionalAsync(MasterSql.NameOnList, new SupportPersonOnList(person)) is null)
                 {
                     return Refuse<ActionOpened>("the support person is not on the list");
+                }
+
+                if (asked.TeamId is { } team && await transaction.ReadOptionalAsync(MasterSql.TeamOnRegistry, new TeamAt(team)) is null)
+                {
+                    return Refuse<ActionOpened>("the team is not in the registry");
                 }
 
                 var made = await begin(session.OperatorId, new OperatorKeyLookups(transaction));
@@ -105,10 +111,10 @@ public sealed partial class MasterDatabase
     /// Approves an action, in order: the session's account is held, and the session must be live,
     /// of an operator with <see cref="KeysBeforeAnything"/> keys; the action is held, and must be
     /// that operator's, asked in that session, unapproved and unexpired, with its address where its
-    /// kind has one and its support person still on the list; <paramref name="verify"/> must accept
-    /// the answer against the action's own state, by a key of the operator's, whose counter must
-    /// rise; then the action is approved with that key. A refusal writes nothing: the action waits
-    /// for another touch until it expires.
+    /// kind has one, its support person still on the list and its team still in the registry;
+    /// <paramref name="verify"/> must accept the answer against the action's own state, by a key of
+    /// the operator's, whose counter must rise; then the action is approved with that key. A refusal
+    /// writes nothing: the action waits for another touch until it expires.
     /// </summary>
     /// <returns>The sentence approved.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
@@ -148,6 +154,11 @@ public sealed partial class MasterDatabase
                 if (held.SupportPersonId is not null && held.ListedName is null)
                 {
                     return Refuse<string>("the support person has left the list since the action was asked for");
+                }
+
+                if (held.TeamId is not null && held.TeamName is null)
+                {
+                    return Refuse<string>("the team has left the registry since the action was asked for");
                 }
 
                 if (await verify(held.State, new OperatorKeyLookups(transaction)) is not { } key || key.Account != session.OperatorId)
@@ -197,7 +208,21 @@ public sealed partial class MasterDatabase
             cancel
         );
 
-    private static string SentenceOf(ActionHeld held) => OperatorActions.Sentence(held.Kind, held.Name, held.OwnerName, held.Email, held.ListedName);
+    private static string SentenceOf(ActionHeld held) =>
+        OperatorActions.Sentence(
+            new OperatorActions.Stored(
+                held.Kind,
+                held.Name,
+                held.OwnerName,
+                held.Email,
+                held.SupportPersonId,
+                held.ListedName,
+                held.TeamId,
+                held.TeamName,
+                held.Hours,
+                held.Reason
+            )
+        );
 }
 
 /// <summary>
@@ -227,7 +252,8 @@ public sealed record ActionRow(
     DateTime? ApprovedAt,
     DateTime? StartedAt,
     DateTime? EndedAt,
-    string? Outcome
+    string? Outcome,
+    string? TeamName
 );
 
 /// <summary>The record: the latest actions and the support list now.</summary>
