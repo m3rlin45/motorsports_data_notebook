@@ -26,18 +26,18 @@ public sealed class PolicyTests(TestCluster cluster)
     private static readonly IReadOnlyList<Rule> Script = Policies.Script();
 
     /// <summary>A run of the guard: whether it passed, and what it said after what it found.</summary>
-    private async Task<(bool Passed, List<string> Lines)> RunGuard()
+    private async Task<(bool Passed, List<string> Lines)> RunGuard(string database = TestCluster.Database)
     {
         var said = new List<string>();
-        await using var setup = cluster.As(Logins.Setup, errorDetail: true);
+        await using var setup = cluster.As(Logins.Setup, errorDetail: true, database: database);
         var passed = await Guard.RunAsync(setup, Logins, TestCluster.Admin, said.Add, Cancel);
         return (passed, [.. said.Where(line => !line.StartsWith("found: ", StringComparison.Ordinal))]);
     }
 
-    private async Task<List<string>> Migrate(IReadOnlyList<MigrationFile> files)
+    private async Task<List<string>> Migrate(IReadOnlyList<MigrationFile> files, string database = TestCluster.Database)
     {
         var said = new List<string>();
-        await using var migrator = cluster.As(Logins.Migrator, TimeSpan.Zero, errorDetail: true);
+        await using var migrator = cluster.As(Logins.Migrator, TimeSpan.Zero, errorDetail: true, database: database);
         await Migrator.RunAsync(migrator, files, Logins, TestCluster.Admin, said.Add, Cancel);
         return said;
     }
@@ -282,6 +282,65 @@ public sealed class PolicyTests(TestCluster cluster)
                 Cancel
             )
         );
+    }
+
+    /// <summary>
+    /// A rehearsal of a release from empty in a second database of the same instance, as
+    /// staging's run makes one (#645): the guard and the migration on a database made empty for
+    /// them, beside the real one, which is then dropped. Roles, their memberships and the logins'
+    /// limits belong to the instance, so the rehearsal makes only what lives in a database (the
+    /// schemas, who may connect) and migrates as a new instance does, line for line; and the real
+    /// database's next deploy finds nothing to change, while the rehearsal's is there and after
+    /// it is gone.
+    /// </summary>
+    [Fact]
+    public async Task ARehearsalFromEmptyInASecondDatabaseLeavesTheRealOneAsItWas()
+    {
+        const string rehearsal = "inferno_rehearsal";
+        await cluster.ResetAsync(Cancel);
+        await cluster.AddReaderAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        var first = await Migrate(MigrationFile.Shipped());
+        await World.MakeTeamAsync(cluster, "alpha", Cancel);
+
+        await cluster.MakeDatabaseAsync(rehearsal, Cancel);
+        try
+        {
+            var guard = await RunGuard(rehearsal);
+            Assert.True(guard.Passed);
+            const string connect = "each login may connect to the database: grant connect on database";
+            Assert.Equal(
+                [
+                    "each schema exists and is its role's: create schema account authorization migrator",
+                    "each schema exists and is its role's: create schema guard authorization guard_owner",
+                    "each schema exists and is its role's: create schema operator authorization migrator",
+                    "each schema exists and is its role's: create schema team authorization migrator",
+                    "nobody uses the schema public without being named: revoke all on schema public from public",
+                    "nobody connects to the database, or makes a temporary table in it, without being named: "
+                        + $"revoke all on database {rehearsal} from public",
+                    $"{connect} {rehearsal} to {Catalog.PersonLogins}",
+                    $"{connect} {rehearsal} to \"{Logins.Migrator}\"",
+                    $"{connect} {rehearsal} to \"{Logins.Server}\"",
+                    $"{connect} {rehearsal} to \"{Logins.Setup}\"",
+                    $"{connect} {rehearsal} to \"{Logins.SignIn}\"",
+                    "The roles script is new to this database: 11 change(s) made.",
+                    "The policy script is new to this database: the migrate step applies it.",
+                ],
+                guard.Lines
+            );
+            Assert.Equal(
+                [.. first.Select(line => line.Replace(TestCluster.Database, rehearsal, StringComparison.Ordinal))],
+                await Migrate(MigrationFile.Shipped(), rehearsal)
+            );
+
+            await NothingToChange();
+        }
+        finally
+        {
+            await cluster.DropDatabaseAsync(rehearsal, Cancel);
+        }
+
+        await NothingToChange();
     }
 
     /// <summary>
@@ -2309,7 +2368,7 @@ public sealed class PolicyTests(TestCluster cluster)
             Cancel
         );
 
-        var failure = await Assert.ThrowsAsync<GuardException>(RunGuard);
+        var failure = await Assert.ThrowsAsync<GuardException>(() => RunGuard());
 
         Assert.StartsWith(
             "The policy script does not settle. After it ran, \"every team table has the policy team_p, as written\" "
@@ -2423,7 +2482,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
         }
 
-        var failure = await Assert.ThrowsAsync<GuardException>(RunGuard);
+        var failure = await Assert.ThrowsAsync<GuardException>(() => RunGuard());
 
         Assert.StartsWith(
             "Refused (42501 must be owner of function touch) while putting right \"the function guard.touch is as written\": create or replace function guard.touch(",
