@@ -24,7 +24,7 @@ public sealed record Logins(string Setup, string Migrator, string Server, string
 
 /// <summary>
 /// The roles script (#443 K10.1; #433, ruling 73): the roles, who may take each, the schemas and
-/// whose they are, the logins' limits and who may connect. It is the one place a role, a
+/// whose they are, the logins' limits and stored settings, and who may connect. It is the one place a role, a
 /// membership or a schema is written, and the <c>guard</c> step holds the database to it at every
 /// deploy (<see cref="Guard"/>).
 /// </summary>
@@ -120,6 +120,19 @@ public static class Roles
             (logins.Server, ConnectionBudget.ServiceLogin),
             (logins.SignIn, ConnectionBudget.ServiceLogin),
             (logins.Jobs, ConnectionBudget.Job),
+        ];
+
+    /// <summary>
+    /// The settings each login has stored on it, as PostgreSQL keeps them (<c>name=value</c>), in
+    /// every database: the job runner's timeouts (#650), so that a runner that hangs, or holds a
+    /// transaction open, lets go of the rows it locked. Every other login, a person's among them,
+    /// has none. They are its sessions' defaults, which a session of it may still change for
+    /// itself: they bound an accident, not whoever holds the login.
+    /// </summary>
+    public static (string Login, string Name, string Value)[] Settings(Logins logins) =>
+        [
+            (logins.Jobs, "idle_in_transaction_session_timeout", "10s"),
+            (logins.Jobs, "statement_timeout", "30s"),
         ];
 
     /// <summary>
@@ -402,19 +415,56 @@ public static class Roles
                 [("logins", logins.Others), .. reader]
             ),
             new(
-                "no login has a stored setting",
+                // Settings (Settings) are stored for every database, and none for one database
+                // alone. Where a login's stored ones differ from its list in any way, all are reset
+                // and the listed ones set again: a setting's name is never written into a
+                // statement from what was found.
+                "each login has exactly its listed settings",
                 $"""
-                select case
-                    when s.setdatabase = 0 then format('alter role %I reset all', r.rolname)
-                    else format('alter role %I in database %I reset all', r.rolname, d.datname)
-                end
-                from pg_db_role_setting s
-                join pg_roles r on r.oid = s.setrole
-                left join pg_database d on d.oid = s.setdatabase
-                where r.rolname = any (@logins) or r.rolname in (select person.login from ({PersonLogins}) person)
-                order by r.rolname, s.setdatabase
+                with login as (
+                    select r.oid, r.rolname from pg_roles r
+                    where r.rolname = any (@logins) or r.rolname in (select person.login from ({PersonLogins}) person)
+                ),
+                want as (
+                    select listed.login, listed.name, listed.value
+                    from unnest(@setting_logins, @setting_names, @setting_values) as listed (login, name, value)
+                ),
+                differs as (
+                    select l.rolname,
+                        exists (select from pg_db_role_setting s where s.setrole = l.oid and s.setdatabase = 0) as stored
+                    from login l
+                    where array(
+                        select stored.setting
+                        from pg_db_role_setting s, unnest(s.setconfig) as stored (setting)
+                        where s.setrole = l.oid and s.setdatabase = 0
+                        order by stored.setting
+                    ) is distinct from array(
+                        select w.name || '=' || w.value from want w where w.login = l.rolname order by w.name || '=' || w.value
+                    )
+                )
+                select fix from (
+                    select l.rolname, 0 as step, d.datname as name, format('alter role %I in database %I reset all', l.rolname, d.datname) as fix
+                    from pg_db_role_setting s
+                    join login l on l.oid = s.setrole
+                    join pg_database d on d.oid = s.setdatabase
+                    union all
+                    select x.rolname, 1, '', format('alter role %I reset all', x.rolname)
+                    from differs x
+                    where x.stored
+                    union all
+                    select x.rolname, 2, w.name, format('alter role %I set %I = %L', x.rolname, w.name, w.value)
+                    from differs x
+                    join want w on w.login = x.rolname
+                ) fixes
+                order by rolname, step, name
                 """,
-                [("logins", logins.All), .. reader]
+                [
+                    ("logins", logins.All),
+                    ("setting_logins", Settings(logins).Select(setting => setting.Login).ToArray()),
+                    ("setting_names", Settings(logins).Select(setting => setting.Name).ToArray()),
+                    ("setting_values", Settings(logins).Select(setting => setting.Value).ToArray()),
+                    .. reader,
+                ]
             ),
             new(
                 "no login but the setup's can make a role or a database, or pass row-level security",
