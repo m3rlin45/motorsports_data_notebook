@@ -246,6 +246,9 @@ jobs:
       - name: Test the support-person script against stand-ins
         run: infra/bootstrap/support_person_test.sh
 
+      - name: Test the break-glass script against stand-ins
+        run: infra/bootstrap/break_glass_test.sh
+
       - name: Test the prove-mail script (TEMPORARY) against stand-ins
         run: infra/bootstrap/prove_mail_test.sh
 

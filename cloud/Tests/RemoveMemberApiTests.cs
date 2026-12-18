@@ -391,8 +391,8 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// An admin removes an engineer, a driver, a viewer and a support membership (#433, ruling 91),
-    /// each audit row naming the admin's person; and a membership whose account is gone is removed
+    /// An admin removes an engineer, a driver, a viewer and a support membership the team let in
+    /// (#433, ruling 91), each audit row naming the admin's person; and a membership whose account is gone is removed
     /// all the same, with no account to tell.
     /// </summary>
     [Fact]
@@ -407,7 +407,7 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         var viewer = await World.AddMemberAsync(cluster, alpha, "Val Viewer", "viewer", Cancel);
         var support = await World.AddMemberAsync(cluster, alpha, "Sam Support", "viewer", Cancel);
         await HandAsync(
-            "update team.membership set support_reason = 'Looking into a report from the team', by_operator = true, ends_at = created_at + interval '24 hours' where id = @id",
+            "update team.membership set support_reason = 'Looking into a report from the team', by_operator = false, ends_at = created_at + interval '24 hours' where id = @id",
             ("id", support.Membership)
         );
         var gone = await World.AddMemberAsync(cluster, alpha, "Gus Gone", "viewer", Cancel);
@@ -439,7 +439,8 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
     /// <summary>
     /// Nobody removes the owner, nor their own membership; an admin removes no admin; an engineer,
     /// a driver and a viewer remove nobody, refused on a plain read before anything is held,
-    /// whatever membership they name; a membership of another team, or none, is not found
+    /// whatever membership they name; neither the owner nor an admin removes a break-glass, which
+    /// only the operator ends (#434 B9); a membership of another team, or none, is not found
     /// by its id; a pass that is not a team's and unexpired is refused, and so is a body that is
     /// not the route's. Each is the one refusal, its reason in the log alone, and nothing is
     /// removed.
@@ -457,6 +458,11 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         var driver = await World.AddMemberAsync(cluster, alpha, "Dan Driver", "driver", Cancel);
         var viewer = await World.AddMemberAsync(cluster, alpha, "Val Viewer", "viewer", Cancel);
         var bravos = await World.AddMemberAsync(cluster, bravo, "Bob Bravo", "driver", Cancel);
+        var glass = await World.AddMemberAsync(cluster, alpha, "Inferno Racing support (Sam)", "viewer", Cancel);
+        await HandAsync(
+            "update team.membership set support_reason = 'Looking into a report of abuse', by_operator = true, ends_at = created_at + interval '24 hours' where id = @id",
+            ("id", glass.Membership)
+        );
         var (owner, admins, engineers, drivers) = (
             await PlantedPassAsync(alpha.User, alpha.Team),
             await PlantedPassAsync(admin.User, alpha.Team),
@@ -479,12 +485,15 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         const string NoRemover = "the pass's account is no live owner or admin of its team";
         const string NotFound = "the pass's team has no membership of the id";
         const string NotATeamPass = "the pass is not a team's pass that is unexpired";
+        const string BreakGlass = "the membership is a break-glass, which only the operator ends";
         Answer[] refused =
         [
             await RefusedAsync(Body(admins, alpha.Membership), May("admin", "owner")),
             await RefusedAsync(Body(admins, other.Membership), May("admin", "admin")),
             await RefusedAsync(Body(owner, alpha.Membership), Own),
             await RefusedAsync(Body(admins, admin.Membership), Own),
+            await RefusedAsync(Body(owner, glass.Membership), BreakGlass),
+            await RefusedAsync(Body(admins, glass.Membership), BreakGlass),
             await RefusedAsync(Body(engineers, driver.Membership), NoRemover),
             await RefusedAsync(Body(drivers, viewer.Membership), NoRemover),
             await RefusedAsync(Body(drivers, Guid.CreateVersion7()), NoRemover),

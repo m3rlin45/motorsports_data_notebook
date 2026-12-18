@@ -366,7 +366,8 @@ public sealed class MakeTeamTests(TestCluster cluster)
 
     /// <summary>
     /// The owner's invitation counts as a member's does (#433, ruling 98): at the environment's day
-    /// (staging's 6, every team's invitations together) and at the address's 3 in 24 hours (one
+    /// (staging's 6, every team's invitations and the owners and admins mailed of a break-glass
+    /// together) and at the address's 3 in 24 hours (one
     /// revoked, which keeps its address, among them), the command says so, makes and mails
     /// nothing, and prints no address. Past them, it makes the team.
     /// </summary>
@@ -390,19 +391,30 @@ public sealed class MakeTeamTests(TestCluster cluster)
                 ("made", made),
                 ("revoked", revoked)
             );
-        for (var i = 1; i < MailDay.Staging.Invitations; i++)
+        // Two of the day's are owners and admins mailed of a break-glass, which take room from invitations.
+        for (var i = 1; i < MailDay.Staging.Invitations - 2; i++)
         {
             await PlantAsync($"other{i}@example.com", "0 hours");
+        }
+
+        for (var i = 0; i < 2; i++)
+        {
+            await hand.RunAsync(
+                "insert into account.user_security_event (user_id, kind, detail) values (@user, 'told of a break-glass', 'planted')",
+                Cancel,
+                ("user", alpha.User)
+            );
         }
 
         var before = await Rows();
         var mail = new RecordingMail();
         var day = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", Address], Cancel);
         Assert.Equal(1, day.Code);
-        Assert.StartsWith("make-team: refused: this environment has made 6 invitations in the UTC day, the most it mails. Nothing is made", day.Said, StringComparison.Ordinal);
+        Assert.StartsWith("make-team: refused: this environment has made 6 invitations and break-glass notices in the UTC day, the most it mails. Nothing is made", day.Said, StringComparison.Ordinal);
         Assert.Equal(before, await Rows());
 
         await hand.RunAsync("update team.invitation set created_at = created_at - interval '25 hours'", Cancel);
+        await hand.RunAsync("update account.user_security_event set at = at - interval '25 hours' where detail = 'planted'", Cancel);
         await PlantAsync(Address, "23 hours", revoked: true);
         await PlantAsync(Address, "1 hour", revoked: true);
         await PlantAsync(Address, "0 hours", revoked: true);
