@@ -1098,8 +1098,11 @@ support membership alone while the 14 days run (below). Its rows stay until the 
   lock changes the row.
 - **The operator's mark of a team with no owner** (ruling 108; `cloud/Data/SignInDatabase.OperatorMark.cs`,
   `cloud/SignIn/DeleteTeamCommand.cs`): `delete-team mark TEAM NAME` and `delete-team restore TEAM`, a
-  command of the sign-in service's code, run under its login as make-team is, since the trigger lets
-  that role alone move a mark. A team has no owner while no membership of it has the role `owner`;
+  command of the sign-in service's code, a job of the set in `modules/platform/sign_in.tf` run under
+  its login as make-team is, since the trigger lets that role alone move a mark, and told the
+  operator's log's bucket as break-glass is. The owner starts it under their Google login with
+  `infra/bootstrap/delete_team.sh staging mark TEAM "NAME"` or `... staging restore TEAM`, which
+  refuses production, as the other commands' scripts do. A team has no owner while no membership of it has the role `owner`;
   one whose owner's person is removed still has one. The mark, in one transaction: the registry
   row held, which must be `active`; the team's lock, which must find no owner; no membership of
   the team at all; the name given, which must be the registry's as it is; the mark, by no account
@@ -1122,9 +1125,6 @@ support membership alone while the 14 days run (below). Its rows stay until the 
   refuses a team with any membership at all, which the trigger already makes impossible, so that
   nobody in the team goes untold, and the restore does not look, since a restore refused would
   leave the team to its purge.
-- **Not yet** (the operator's mark): the program does not start `delete-team`, no job or script
-  runs it, and its log is the tests' stand-in (`IOperatorMarkLog`); the operator's log in its
-  bucket, the job's command and its script come with the break-glass command's log.
 - **Deleting an owner's account** is refused while it owns a team, marked or not: the page says,
   for a team being deleted, to purge it now and come back after the purge, or to restore it and
   hand it over.
@@ -2058,9 +2058,13 @@ A bucket, `<project>-operator-log` in Tokyo (`modules/platform/operator_log.tf`,
 opening and end (by `break-glass end`, or by `support-person remove`), one JSON object each (`break-glass/<membership>-opening.json`, `-ending-<attempt>.json`: an end
 rolled back after its entry was written is run again under a new name, as an entry is never replaced)
 with the action, the team, the support person, the account, the membership, when, the end and
-the job's execution: ids and times, never a reason, a name or an address. An entry is written
+the job's execution; and `delete-team`'s mark and restore of a team with no owner
+(`team-delete/<team>-mark-<attempt>.json`, `-restore-<attempt>.json`, every run under a name of
+its own) with the action, the team, when it was marked, when its 14 days end, the attempt and the
+job's execution: ids and times, never a reason, a name or an address. An entry is written
 before its transaction commits, so it names an act begun: the team's audit row (the membership
-made or removed "by the operator") says whether it was made, as the run's last line does.
+made or removed, or the team marked or restored, "by the operator") says whether it was made, as
+the run's last line does.
 Reached by IAM alone, never public.
 
 - **The sign-in service's account may create objects and nothing more**

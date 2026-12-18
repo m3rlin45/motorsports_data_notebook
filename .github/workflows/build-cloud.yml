@@ -278,6 +278,9 @@ jobs:
       - name: Test the break-glass script against stand-ins
         run: infra/bootstrap/break_glass_test.sh
 
+      - name: Test the delete-team script against stand-ins
+        run: infra/bootstrap/delete_team_test.sh
+
       - name: Test the prove-mail script (TEMPORARY) against stand-ins
         run: infra/bootstrap/prove_mail_test.sh
 

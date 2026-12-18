@@ -1,7 +1,9 @@
 # The operator's log (#434 B9; #443 K2), behind production's switch like the rest of what #434
 # adds (var.identity): a bucket that keeps what the operator did to a team by command, one entry
 # per act, each written once and never replaced. The break-glass writes one when it opens and one
-# when it ends (cloud/SignIn/BreakGlassCommand.cs), before its transaction commits. An entry holds
+# when it ends (cloud/SignIn/BreakGlassCommand.cs), and delete-team one when it marks a team with
+# no owner and one when it restores it (cloud/SignIn/DeleteTeamCommand.cs), each before its
+# transaction commits. An entry holds
 # ids and times, never a reason, a name or an address: the reason is in the team's audit row and in
 # the mail to its owner and admins.
 #

@@ -15,13 +15,20 @@ namespace InfernoCloud.SignIn;
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
 /// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>),
-/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), <c>break-glass</c> (<see cref="BreakGlassCommand"/>), and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
-/// the service.
+/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), <c>break-glass</c> (<see cref="BreakGlassCommand"/>), <c>delete-team</c> (<see cref="DeleteTeamCommand"/>), and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
+/// the service; started with a word it holds no command for, it refuses (<see cref="NoSuchCommand"/>).
 /// </para>
 /// </summary>
 public sealed class SignInService
 {
     private SignInService() { }
+
+    /// <summary>
+    /// What the program ends with when its first argument is a word that names none of its
+    /// commands: refused at once, never served as the service, so that a job whose command the
+    /// program does not hold fails rather than waits (EX_USAGE).
+    /// </summary>
+    public const int NoSuchCommand = 64;
 
     /// <summary>The entry point, in a named class so that the tests can host the service in-process.</summary>
     public static int Main(string[] args)
@@ -80,12 +87,37 @@ public sealed class SignInService
             }
         }
 
+        if (args is [DeleteTeamCommand.Name, .. var deleting])
+        {
+            // The operator's log, made from what the job was told; nobody is mailed.
+            using var log = StorageOperatorLog.FromEnvironment();
+            return Command(cancel =>
+                DeleteTeamCommand.RunAsync(
+                    deleting,
+                    CommandDatabase,
+                    log,
+                    Environment.GetEnvironmentVariable(BreakGlassCommand.ExecutionVariable),
+                    Console.Out,
+                    Guid.CreateVersion7,
+                    cancel
+                )
+            );
+        }
+
         // TEMPORARY, with the command (#434, slice 5).
         if (args is [ProveMailCommand.Name, .. var proof])
         {
             return Command(cancel =>
                 ProveMailCommand.RunAsync(proof, Deployment.FromEnvironment(), MailKeySecret.FromEnvironment(), key => new ResendMail(key), Console.Out, cancel)
             );
+        }
+
+        // The service is started with no argument, or with options alone (a test's host); a word
+        // first is a command's name, and none above is it.
+        if (args is [var named, ..] && !named.StartsWith('-'))
+        {
+            Console.Error.WriteLine($"signin: no command named \"{named}\": the program holds make-team, support-person, break-glass, delete-team and prove-mail. Nothing is run.");
+            return NoSuchCommand;
         }
 
         var app = ServiceApp.CreateBuilder(args).Build();

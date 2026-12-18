@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.Json;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 
@@ -8,8 +6,9 @@ namespace InfernoCloud.SignIn;
 /// <summary>
 /// <c>delete-team</c> (#433, ruling 108): the operator's command that marks for deletion a team with
 /// no owner, which nobody in it can delete, and restores one it marked within its 14 days. A
-/// program of the sign-in service's code, run under the service's own login as make-team is
-/// (<see cref="MakeTeamCommand"/>), since the registry's trigger lets that login alone move a mark:
+/// program of the sign-in service's code, run as a Cloud Run job under the service's own login as
+/// make-team is (<see cref="MakeTeamCommand"/>), since the registry's trigger lets that login alone
+/// move a mark. Started by hand (<c>infra/bootstrap/delete_team.sh</c>) until the master tool exists:
 /// <code>
 /// signin/InfernoCloud.SignIn.dll delete-team mark TEAM NAME
 /// signin/InfernoCloud.SignIn.dll delete-team restore TEAM
@@ -18,15 +17,12 @@ namespace InfernoCloud.SignIn;
 /// active and has no owner (<see cref="SignInDatabase.MarkTeamByOperatorAsync"/>); the job runner
 /// purges it 14 days on, as a team its owner marked. <c>restore</c> takes the mark away, where the
 /// operator made it and the 14 days still run (<see cref="SignInDatabase.RestoreTeamByOperatorAsync"/>).
-/// Each writes its entry in the operator's log (<see cref="IOperatorMarkLog"/>) before its
-/// transaction commits: an entry that cannot be written leaves the team as it was. Nobody is
-/// mailed: a team with no owner has no member. What it prints is the job's log, in plain lines, the
-/// last of which begins with the command's name and says how it ended. It ends with 0 when done, 1
-/// when it is refused or fails, 2 when it is not given its arguments.
-/// <para>
-/// Not yet run for real: the program does not start it, and its log is the tests'. The operator's
-/// log and the script that starts the job come with them.
-/// </para>
+/// Each writes its entry in the operator's log (<see cref="IOperatorLog"/>,
+/// <see cref="TeamDeletionLogEntry"/>) before its transaction commits: an entry that cannot be
+/// written leaves the team as it was. Nobody is mailed: a team with no owner has no member. What it
+/// prints is the job's log, in plain lines, the last of which begins with the command's name and
+/// says how it ended. It ends with 0 when done, 1 when it is refused or fails, 2 when it is not
+/// given its arguments.
 /// </summary>
 public static class DeleteTeamCommand
 {
@@ -42,7 +38,7 @@ public static class DeleteTeamCommand
     /// <summary>Runs the command.</summary>
     /// <param name="arguments">What follows the command's name.</param>
     /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
-    /// <param name="log">The operator's log, or null where the environment keeps none.</param>
+    /// <param name="log">The operator's log (<see cref="StorageOperatorLog.FromEnvironment"/>), or null where the environment names none.</param>
     /// <param name="execution">The job's execution, which the entry names, or null where it was told none.</param>
     /// <param name="output">Where it says what it did: the job's log.</param>
     /// <param name="newAttempt">Makes the id of the run's entry, so that a run again writes an entry of its own.</param>
@@ -51,7 +47,7 @@ public static class DeleteTeamCommand
     public static async Task<int> RunAsync(
         IReadOnlyList<string> arguments,
         Func<MainDatabase?> open,
-        IOperatorMarkLog? log,
+        IOperatorLog? log,
         string? execution,
         TextWriter output,
         Func<Guid> newAttempt,
@@ -80,7 +76,9 @@ public static class DeleteTeamCommand
 
         if (log is null)
         {
-            output.WriteLine($"{Name}: refused: this environment keeps no operator's log, so the {asked.Action} could not be recorded. Nothing is changed.");
+            output.WriteLine(
+                $"{Name}: refused: this environment names no operator's log ({StorageOperatorLog.Variable}), so the {asked.Action} could not be recorded. Nothing is changed."
+            );
             return 1;
         }
 
@@ -92,20 +90,25 @@ public static class DeleteTeamCommand
         }
 
         var attempt = newAttempt();
-        var entry = $"{Folder}/{team:D}-{asked.Action}-{attempt:D}.json";
+        var entry = TeamDeletionLogEntry.NameOf(asked.Action, team, attempt);
         var written = false;
         SignInStep<OperatorMarkMoved> step;
         try
         {
-            Task Record(OperatorMarkMoved moved) =>
-                RecordAsync(log, entry, Entry(asked.Action, moved, attempt, execution), () => written = true, cancel);
+            async Task Record(OperatorMarkMoved moved)
+            {
+                // Before the commit: what this throws rolls the move back.
+                var (name, bytes) = TeamDeletionLogEntry.Of(asked.Action, moved.Team, moved.MarkedAt, moved.PurgeAfter, attempt, execution);
+                await log.WriteAsync(name, bytes, cancel);
+                written = true;
+            }
 
             var signIn = new SignInDatabase(database);
             step = asked.Name is { } name
                 ? await signIn.MarkTeamByOperatorAsync(team, name, Record, cancel)
                 : await signIn.RestoreTeamByOperatorAsync(team, Record, cancel);
         }
-        catch (OperatorMarkLogFailed failed)
+        catch (OperatorLogFailed failed)
         {
             output.WriteLine($"{Name}: failed: the operator's log's entry was not written ({failed.Message}). Nothing is changed.");
             return 1;
@@ -148,64 +151,4 @@ public static class DeleteTeamCommand
                 throw new InvalidOperationException($"{Name}: no answer for {step}.");
         }
     }
-
-    /// <summary>The entry written, and then said to be.</summary>
-    private static async Task RecordAsync(IOperatorMarkLog log, string name, string entry, Action written, CancellationToken cancel)
-    {
-        await log.WriteAsync(name, entry, cancel);
-        written();
-    }
-
-    /// <summary>
-    /// The operator's log's entry for a mark or a restore: ids and times alone, no name, so that
-    /// the log holds nothing of a person's.
-    /// </summary>
-    internal static string Entry(string action, OperatorMarkMoved moved, Guid attempt, string? execution)
-    {
-        using var buffer = new MemoryStream();
-        using (var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
-        {
-            json.WriteStartObject();
-            json.WriteString("command", Name);
-            json.WriteString("action", action);
-            json.WriteString("team", moved.Team);
-            json.WriteString("markedAt", moved.MarkedAt);
-            json.WriteString("purgeAfter", moved.PurgeAfter);
-            json.WriteString("attempt", attempt);
-            if (execution is null)
-            {
-                json.WriteNull("execution");
-            }
-            else
-            {
-                json.WriteString("execution", execution);
-            }
-
-            json.WriteEndObject();
-        }
-
-        return Encoding.UTF8.GetString(buffer.ToArray());
-    }
-}
-
-/// <summary>
-/// The operator's log, which keeps an entry for each of the operator's moves of a team's mark
-/// (<see cref="DeleteTeamCommand"/>). An entry is never overwritten: each run names its own.
-/// </summary>
-public interface IOperatorMarkLog
-{
-    /// <summary>Writes an entry.</summary>
-    /// <param name="name">The entry's name, which no entry has yet.</param>
-    /// <param name="entry">The entry, JSON.</param>
-    /// <param name="cancel">Cancels the write.</param>
-    /// <exception cref="OperatorMarkLogFailed">The entry was not written.</exception>
-    Task WriteAsync(string name, string entry, CancellationToken cancel);
-}
-
-/// <summary>An entry of the operator's log not written.</summary>
-public sealed class OperatorMarkLogFailed : Exception
-{
-    /// <param name="message">Why, without the entry.</param>
-    public OperatorMarkLogFailed(string message)
-        : base(message) { }
 }
