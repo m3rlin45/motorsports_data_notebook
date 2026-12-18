@@ -1079,6 +1079,106 @@ internal static class SignInSql
         "delete from account.user_account where id = @Id"
     );
 
+    // --- Several passkeys for one account (#434 B2) ----------------------------------------------
+
+    /// <summary>
+    /// The kind of a ceremony that adds a passkey to an account that has one: bound to that account
+    /// (its <c>user_id</c>, 0009), and used by <see cref="SpendNewPasskeyCeremony"/> alone. Every
+    /// other step's use of a ceremony asks for its own kind or binding, and so finds none of these.
+    /// </summary>
+    internal const string NewPasskeyKind = "new passkey";
+
+    /// <summary>
+    /// An account's passkeys, as its page lists them, in the order of their places: the id, the
+    /// name its user gave it (none where none was given), when it was saved and when it was last
+    /// used. Never the credential's id or its key.
+    /// </summary>
+    internal static readonly Statement<AccountId, PasskeyListed> PasskeysOfAccount = Statement<AccountId, PasskeyListed>.Of(
+        "select id, label, created_at, last_used_at from account.credential where user_id = @Id order by place"
+    );
+
+    /// <summary>
+    /// An account's passkeys as the passkey library reads them to make a new one's options: each
+    /// is named there, by its credential's id, as one the browser must not make again on an
+    /// authenticator that holds it. Its transports, a hint the browser does without, are not read.
+    /// </summary>
+    internal static readonly Statement<AccountId, KeptPasskey> CredentialsOfAccount = Statement<AccountId, KeptPasskey>.Of(
+        """
+        select credential_id, public_key, sign_count, is_backup_eligible, created_at
+        from account.credential where user_id = @Id order by place
+        """
+    );
+
+    /// <summary>How many passkeys an account has: what is held to the ten places before a ceremony to add one begins, and again as it is finished.</summary>
+    internal static readonly Statement<AccountId, Counted> PasskeysCount = Statement<AccountId, Counted>.Of(
+        "select count(*) as count from account.credential where user_id = @Id"
+    );
+
+    /// <summary>A registration ceremony bound to an account that has a passkey, holding the passkey library's state: a passkey to add to it.</summary>
+    internal static readonly Statement<NewPasskeyCeremony, None> BeginNewPasskey = Statement<NewPasskeyCeremony, None>.Of(
+        $"""
+        insert into account.webauthn_ceremony (id, kind, state, user_id, expires_at)
+        values (@Id, '{NewPasskeyKind}', @State, @User, @ExpiresAt)
+        """
+    );
+
+    /// <summary>
+    /// A ceremony to add a passkey, used: the one update that finds it of that kind, bound to the
+    /// pass's account, unused and unexpired, so that of two answers one has it. Another kind's
+    /// ceremony, or another account's, is not found and is left as it was.
+    /// </summary>
+    internal static readonly Statement<CeremonyOf, SpentAssertion> SpendNewPasskeyCeremony = Statement<CeremonyOf, SpentAssertion>.Of(
+        $"""
+        update account.webauthn_ceremony set used_at = now()
+        where id = @Ceremony and kind = '{NewPasskeyKind}' and user_id = @User
+            and used_at is null and expires_at > now()
+        returning state
+        """
+    );
+
+    /// <summary>
+    /// A passkey added to an account, with the name its user gave it, in the lowest of the ten
+    /// places that is free; no row where none is. The caller holds the account, so that two adds
+    /// do not find the same place; the place's key on the account holds the ten all the same. No
+    /// row either where the credential's id is saved already, by any account: the passkey library
+    /// refuses one saved before it looks, so this is one another step saved since or is saving;
+    /// the insert waits for that step, and adds nothing where it saved the id.
+    /// </summary>
+    internal static readonly Statement<NewPasskey, PlaceRow> AddPasskey = Statement<NewPasskey, PlaceRow>.Of(
+        """
+        insert into account.credential (id, user_id, place, label, credential_id, public_key, sign_count, is_backup_eligible, transports)
+        select @Id, @User, min(free.place), @Label, @CredentialId, @PublicKey, @SignCount, @IsBackupEligible, @Transports
+        from (values (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)) as free (place)
+        where not exists (select from account.credential c where c.user_id = @User and c.place = free.place)
+        having min(free.place) is not null
+        on conflict (credential_id) do nothing
+        returning place
+        """
+    );
+
+    /// <summary>A passkey of the account given another name: one row, or none where the account has no such passkey.</summary>
+    internal static readonly Statement<PasskeyName, RowId> RenamePasskey = Statement<PasskeyName, RowId>.Of(
+        "update account.credential set label = @Label where id = @Passkey and user_id = @User returning id"
+    );
+
+    /// <summary>
+    /// A passkey of the account removed: one row, or none where the account has no such passkey.
+    /// The caller holds the account and its passkeys, and has counted them: never the last.
+    /// </summary>
+    internal static readonly Statement<PasskeyOf, RowId> RemovePasskey = Statement<PasskeyOf, RowId>.Of(
+        "delete from account.credential where id = @Passkey and user_id = @User returning id"
+    );
+
+    /// <summary>The account's security event for a passkey added: its id, never its name or its credential's id.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordPasskeyAdded = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey added', @Detail)"
+    );
+
+    /// <summary>The account's security event for a passkey removed: its id and what was ended with it, never its name or its credential's id.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordPasskeyRemoved = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey removed', @Detail)"
+    );
+
     // --- Handing the team over (#434 B4; #433, rulings 92 and 94; slice 6) ------------------------
 
     /// <summary>
@@ -1696,3 +1796,33 @@ internal sealed record NewSupportMembership(Guid Team, Guid Id, Guid Person, Gui
 
 /// <summary>When a membership ends (UTC); null where it does not.</summary>
 internal sealed record EndsRow(DateTime? EndsAt);
+
+/// <summary>A ceremony, and the account it must be bound to.</summary>
+internal sealed record CeremonyOf(Guid Ceremony, Guid User);
+
+/// <summary>A ceremony to add a passkey to an account, holding the passkey library's state.</summary>
+internal sealed record NewPasskeyCeremony(Guid Id, string State, Guid User, DateTimeOffset ExpiresAt);
+
+/// <summary>A passkey to add to an account, with the name its user gave it (none where none was given).</summary>
+internal sealed record NewPasskey(
+    Guid Id,
+    Guid User,
+    string? Label,
+    byte[] CredentialId,
+    byte[] PublicKey,
+    long SignCount,
+    bool IsBackupEligible,
+    string[]? Transports
+);
+
+/// <summary>The place a passkey was saved in, 1 to 10.</summary>
+internal sealed record PlaceRow(short Place);
+
+/// <summary>A passkey of an account, and the name to give it.</summary>
+internal sealed record PasskeyName(Guid User, Guid Passkey, string Label);
+
+/// <summary>A passkey of an account, by its row's id.</summary>
+internal sealed record PasskeyOf(Guid User, Guid Passkey);
+
+/// <summary>A passkey as an account's page lists it: its row's id, its name, when it was saved and when it was last used (UTC).</summary>
+internal sealed record PasskeyListed(Guid Id, string? Label, DateTime CreatedAt, DateTime? LastUsedAt);

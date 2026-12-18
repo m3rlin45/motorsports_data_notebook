@@ -206,6 +206,29 @@ SignInSql.AddFirstPasskey
     | insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
     | values (@Id, @User, 1, @CredentialId, @PublicKey, @SignCount, @IsBackupEligible, @Transports)
 
+SignInSql.AddPasskey
+  file Data/SignInSql.cs
+  arguments NewPasskey
+    @CredentialId bytea
+    @Id uuid
+    @IsBackupEligible boolean
+    @Label text
+    @PublicKey bytea
+    @SignCount bigint
+    @team uuid
+    @Transports text[]
+    @User uuid
+  row PlaceRow
+    place smallint
+  text
+    | insert into account.credential (id, user_id, place, label, credential_id, public_key, sign_count, is_backup_eligible, transports)
+    | select @Id, @User, min(free.place), @Label, @CredentialId, @PublicKey, @SignCount, @IsBackupEligible, @Transports
+    | from (values (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)) as free (place)
+    | where not exists (select from account.credential c where c.user_id = @User and c.place = free.place)
+    | having min(free.place) is not null
+    | on conflict (credential_id) do nothing
+    | returning place
+
 SignInSql.AddSupportPerson
   file Data/SignInSql.cs
   arguments NewSupportPerson
@@ -366,6 +389,19 @@ SignInSql.BeginInvitationSignIn
     | insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, expires_at)
     | values (@Id, 'invitation sign-in', @State, @team, @Invitation, @ExpiresAt)
 
+SignInSql.BeginNewPasskey
+  file Data/SignInSql.cs
+  arguments NewPasskeyCeremony
+    @ExpiresAt timestamptz
+    @Id uuid
+    @State text
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.webauthn_ceremony (id, kind, state, user_id, expires_at)
+    | values (@Id, 'new passkey', @State, @User, @ExpiresAt)
+
 SignInSql.BeginRecovery
   file Data/SignInSql.cs
   arguments NewRecoveryCeremony
@@ -435,6 +471,21 @@ SignInSql.CloseInvitation
     | where team_id = @team and id = @Invitation and accepted_at is null and expires_at > now()
     |     and revoked_at is null and email is not null and person_id is not null
     | returning old.email, role, person_id, scoped, guardian_consent_at, invited_by
+
+SignInSql.CredentialsOfAccount
+  file Data/SignInSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row KeptPasskey
+    credential_id bytea
+    public_key bytea
+    sign_count bigint
+    is_backup_eligible boolean
+    created_at timestamp with time zone
+  text
+    | select credential_id, public_key, sign_count, is_backup_eligible, created_at
+    | from account.credential where user_id = @Id order by place
 
 SignInSql.DeleteAccount
   file Data/SignInSql.cs
@@ -1148,6 +1199,29 @@ SignInSql.PasskeyOfAccount
     | select public_key, sign_count, is_backup_eligible, created_at
     | from account.credential where user_id = @Account and credential_id = @CredentialId
 
+SignInSql.PasskeysCount
+  file Data/SignInSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row Counted
+    count bigint
+  text
+    | select count(*) as count from account.credential where user_id = @Id
+
+SignInSql.PasskeysOfAccount
+  file Data/SignInSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row PasskeyListed
+    id uuid
+    label text
+    created_at timestamp with time zone
+    last_used_at timestamp with time zone
+  text
+    | select id, label, created_at, last_used_at from account.credential where user_id = @Id order by place
+
 SignInSql.PendingInvitations
   file Data/SignInSql.cs
   arguments TeamAt
@@ -1272,6 +1346,28 @@ SignInSql.RecordJoin
   row None
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'joined', @Detail)
+
+SignInSql.RecordPasskeyAdded
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey added', @Detail)
+
+SignInSql.RecordPasskeyRemoved
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'passkey removed', @Detail)
 
 SignInSql.RecordPasskeyUse
   file Data/SignInSql.cs
@@ -1429,6 +1525,17 @@ SignInSql.RemovePasses
   text
     | delete from account.page_pass where user_id = @Id returning id
 
+SignInSql.RemovePasskey
+  file Data/SignInSql.cs
+  arguments PasskeyOf
+    @Passkey uuid
+    @team uuid
+    @User uuid
+  row RowId
+    id uuid
+  text
+    | delete from account.credential where id = @Passkey and user_id = @User returning id
+
 SignInSql.RemovePasskeys
   file Data/SignInSql.cs
   arguments AccountId
@@ -1457,6 +1564,18 @@ SignInSql.RemoveTeamPasses
     id uuid
   text
     | delete from account.page_pass where team_id = @team and user_id = @User returning id
+
+SignInSql.RenamePasskey
+  file Data/SignInSql.cs
+  arguments PasskeyName
+    @Label text
+    @Passkey uuid
+    @team uuid
+    @User uuid
+  row RowId
+    id uuid
+  text
+    | update account.credential set label = @Label where id = @Passkey and user_id = @User returning id
 
 SignInSql.RevokeInvitation
   file Data/SignInSql.cs
@@ -1558,6 +1677,20 @@ SignInSql.SpendInvitationCeremony
     | where id = @Ceremony and kind in ('registration', 'invitation sign-in') and invitation_id is not null
     |     and used_at is null and expires_at > now()
     | returning kind, state, team_id, invitation_id
+
+SignInSql.SpendNewPasskeyCeremony
+  file Data/SignInSql.cs
+  arguments CeremonyOf
+    @Ceremony uuid
+    @team uuid
+    @User uuid
+  row SpentAssertion
+    state text
+  text
+    | update account.webauthn_ceremony set used_at = now()
+    | where id = @Ceremony and kind = 'new passkey' and user_id = @User
+    |     and used_at is null and expires_at > now()
+    | returning state
 
 SignInSql.SpendRecoveryCeremony
   file Data/SignInSql.cs

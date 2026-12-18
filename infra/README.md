@@ -284,8 +284,8 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it. An admin's is never scoped (`0007`; #433, ruling 103) |
 | `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log |
 | `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent; both are carried to the membership ("Who may join" below). An owner's is never scoped and carries no consent, and an admin's is never scoped (`0007`). Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
-| `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
-| `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists |
+| `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's. The name its user gave it, or none (`label`, `0009`): trimmed, 1 to 60 characters, no control or format character |
+| `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists; bound to an account, and to nothing else, where it adds a passkey to it (`user_id`, `0009`) |
 | `account.page_pass` | the sign-in host's pass, by its hash: for an account, and for a team if it names one. A row is never changed: picking a team makes a second pass, which ends when the first does |
 | `account.auth_code` | the one-time code of the redirect from the sign-in host, by its hash, with the PKCE challenge as its 32 bytes (so the one method is S256) |
 | `account.user_security_event` | what happened to an account, shown to its user |
@@ -295,9 +295,9 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 A released file is never edited, so what it freezes is the keys and the checks. A value whose
 list may still grow (a status, a kind) has no check, and the guard admits one value of it. Held
 back until something uses them: a team's plan and limits, deletion marks, a person's `minor`
-flag; and of slice 4's tables (`0003`) a passkey's label and its attestation data (which cannot
-be had later for a passkey enrolled before it is kept; attestation is deferred by ruling), a
-ceremony's user, a code's return address. A birth date's floor is a constant; no check holds it to
+flag; and of slice 4's tables (`0003`) a passkey's attestation data (which cannot be had later
+for a passkey enrolled before it is kept; attestation is deferred by ruling) and a code's return
+address. A birth date's floor is a constant; no check holds it to
 the past: that depends on the clock and its time zone, and the sign-in service's own 13 years is
 the stricter rule. Owed: nothing removes a used or expired ceremony, pass or code yet, nor clears
 the address of an invitation revoked or expired; that comes with the job runner (slice 7).
@@ -335,7 +335,7 @@ makes can be run by nobody until the script says who.
 | Role | May |
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in three steps only: a recovery, the account's passkeys and passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -827,13 +827,13 @@ it is in, which is a stated limit.
 
 **The account's page, and a change of address** (#434, "The email address, and recovery"; slice 5).
 `/account` on the sign-in host asks for one key touch (the sign-in ceremony, which gives an
-account's pass and names no team) and shows the account's address and its last 50 security
-events, as text; a detail holds ids only (a sign-in's names its team by id). Below them, a new
-address can be asked for.
+account's pass and names no team) and shows the account's address, its passkeys and its last 50
+security events, as text; a detail holds ids only (a sign-in's names its team by id). Below
+them, a new address can be asked for.
 
 | | |
 |---|---|
-| `POST /api/account/read` | given the pass: the address and the events |
+| `POST /api/account/read` | given the pass: the address, the passkeys and the events |
 | `POST /api/account/address/ask` | given the pass and an address. Refused at once: what is not an address, and a pass that is not a live account's pass (which tells the asker of their own pass alone). Every other ask gets the same `200 {}` at the floor, by the machinery of a recovery's ask (`cloud/SignIn/Asks.cs`: the floor, the budget, the count of asks in hand, which the two kinds share): the address free, another account's, the asker's own, one with a pending invitation, a cap met, the send or the database failed. Every ask within the caps writes a row and ends the account's earlier ones; only a free address's row holds the address, and only it is mailed a link |
 | `/address#<token>` | where the mailed link opens. Opening it sends nothing and changes nothing. One press: the sign-in ceremony again, for a new pass, then the confirmation |
 | `POST /api/account/address/confirm` | given a pass and the link's token: in one transaction the account's row is taken, the change must be this account's, unused, not ended, not expired, **the pass made after the change was asked for** (by the database's own times; the pass the ask was made with, or any older one, gets the usual refusal and leaves the change to be confirmed), and its address still free (no account's and no pending invitation's); the account gets the address, verified now; the change is used and the account's others ended; **every open recovery of the account is ended** (their links are in the old mailbox); the account's event is written, holding neither address, and **each team the account is a live member of is given one audit entry** (`address changed`, by the account as `user`, naming its membership there, with the old address and the new: #433, ruling 100, under which an address stays in those logs for their 180 days, after its account is deleted too); and **the notice is mailed to the old address before the commit** (5 seconds at most): a notice that cannot be sent rolls the change back and answers 503, so no change commits unannounced. Once the notice is begun, an asker who goes away cuts neither its send nor the commit, so that an old address told of a change has it made; before, the asker's going away rolls the whole back. An address taken by another transaction at that instant fails on the unique key; a second short transaction, which the asker's going away does not cut, then ends the change and the answer is the usual refusal (cut at 5 seconds, it answers 503 and leaves the change pending) |
@@ -895,9 +895,59 @@ address can be asked for.
   a removal by another member needs nothing the deletion holds. A team's hand-over holds the
   member's account and shares the owner's before anything else, so it runs in a line with the
   deletion of either (below).
+- **Several passkeys** (#434 B2). "Your passkeys" lists each by its name ("Unnamed passkey"
+  where none), when it was added and when it was last used; "10 of 10" shows only at ten, and
+  adding is not offered then. Adding asks for an optional name, then the account's passkey once
+  more, then the browser's own window; no link is mailed and no code is made. The page says how
+  to add one elsewhere: for a phone, choose the phone in that window and scan the code; for
+  another computer, sign in there with the phone first and add one there. The passkey is asked
+  for again just before the ceremony opens, so that its pass has nearly its five minutes for the
+  browser's window; where anything fails after the browser made the new passkey, the page says it
+  was not added, that the one just saved on that device does not sign in and can be deleted
+  there, and to try again. Renaming takes the
+  name alone. Removing asks once more, naming the passkey, and says that it signs the account
+  out on every device; the last passkey is not offered for removal, and the page says to add
+  another first (`cloud/Data/SignInDatabase.Passkeys.cs`).
+
+  | | |
+  |---|---|
+  | `POST /api/account/passkeys/begin` | given a pass its passkey made within the last two minutes, the address the page showed and the name typed (or none): in one transaction the account held (`for no key update`) and the pass read again under it, the address the account's as it is now, fewer than ten passkeys; then a ceremony of its own kind (`new passkey`) bound to the account, five minutes, single use, whose options exclude the account's passkeys |
+  | `POST /api/account/passkeys/finish` | given the pass (live), the ceremony, the browser's answer and the name: the account held, fewer than ten passkeys counted under the hold, the ceremony spent by the one update that finds it of this kind, this account's, unused and unexpired; the answer verified by the passkey library and its user handle the account's; the passkey saved in the lowest free place with its name, and the account's event `passkey added` naming the passkey's id. Answers the passkeys. Nothing else is ended. A credential's id saved already, by another step since the library looked, is refused (the insert stands aside on the id's key), the ceremony spent |
+  | `POST /api/account/passkeys/rename` | given a live pass of the account (shared, as the page's read shares it), a passkey of the account and the name: the name, and nothing else; no event |
+  | `POST /api/account/passkeys/remove` | given a pass its passkey made within the last two minutes and a passkey of the account: the account held, then its passkeys (`for update`), counted under that hold. The last is not removed: `{"removed":false,"last":true,…}`, and nothing changes. Otherwise the passkey deleted and, as a recovery ends them, every pass of the account deleted (the page's own among them), every code not yet redeemed used and every sign-in revoked, since no sign-in says which passkey made it; the account's event `passkey removed` naming the passkey's id. Answers `{"removed":true,"last":false,…}` with the passkeys that remain and the account's newest events, which the page has no pass left to read |
+
+  - **The name** is trimmed and held to 1 to 60 characters with no control (Cc) or format (Cf)
+    character, such as a zero-width space, a mark that turns text round or a tag, by the page
+    (`/[\p{Cc}\p{Cf}]/u`), the service (`Rune.IsControl`, `UnicodeCategory.Format`) and the
+    table's check, which names the code points by range, each end made by `chr()` so that the
+    migration writes no backslash (Unicode 17's: U+0001–001F, U+007F–009F,
+    U+00AD, U+0600–0605, U+061C, U+06DD, U+070F, U+0890–0891, U+08E2, U+180E, U+200B–200F,
+    U+202A–202E, U+2060–2064, U+2066–206F, U+FEFF, U+FFF9–FFFB, U+110BD, U+110CD, U+13430–1343F,
+    U+1BCA0–1BCA3, U+1D173–1D17A, U+E0001, U+E0020–E007F); a test holds the service and the check
+    to the same set over every code point, so a .NET whose Unicode adds format characters fails
+    it until a migration adds them to the check. The page puts the name in as text. It is in no line of the log,
+    no event and no audit row.
+  - **A ceremony is spent by its own route alone**: every spend names its kind and its binding,
+    so a ceremony to add a passkey is refused at a sign-in, a recovery and an invitation's
+    acceptance, and theirs at this finish, with nothing written. A refusal before the ceremony is
+    spent writes nothing; an answer the library refuses spends the ceremony and nothing else.
+  - **Proved over every table** (`PasskeyApiTests`): what an add, a name and a removal change,
+    and every refusal changing no row. An added passkey signs in; a removed one does not, and a
+    session made before the removal is refused by the guard at the web server's next request.
+  - **Races, both orders, with real concurrency** (`PasskeyLockTests`): an add against a
+    recovery and against the account's deletion, two adds at nine (one is the tenth, the other is
+    refused), two removals at two (one remains), a removal against a sign-in with that passkey
+    under way (its pass ends with the rest; the removal first, its counter update finds no row and
+    no pass is made), a removal against a sign-in with the passkey kept under way (the removal
+    waits for that passkey, then ends the sign-in's pass with the rest; the removal first, the
+    sign-in waits and makes its pass after it), an add against its credential's id saved by
+    another step (refused, not failed), a removal against a code redeemed meanwhile (codes are ended before
+    sign-ins, as a recovery ends them: the code is used, or its sign-in is ended), and a removal
+    against a recovery. The account is held
+    first, then its passkeys, as a recovery and a deletion hold them.
 - Not built: the sweep of used and expired changes (slice 7; a pending row holds an address);
-  the web app's link to this page; the account's passkeys and sign-ins on it (slice 8). Not yet
-  run on staging by a person.
+  the web app's link to this page; the account's sign-ins on it (slice 8). Not yet run on
+  staging by a person.
 
 **The members page** (#434 B1, B4, B9; #433, rulings 89, 93, 98, 101 and 102; slice 6). `/members`
 on the sign-in host asks for one key touch (the sign-in ceremony, as `/account`), then for a team

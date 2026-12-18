@@ -33,7 +33,8 @@ public sealed class PasskeysTests
     /// The lookups, each call written down: answered as for a new account, unless told whose a
     /// credential is, that the account exists, and the passkey it holds.
     /// </summary>
-    private sealed class Recorded(Guid? owner = null, bool exists = false, StoredPasskey? passkey = null) : IPasskeyLookups
+    private sealed class Recorded(Guid? owner = null, bool exists = false, StoredPasskey? passkey = null, IReadOnlyList<KeptPasskey>? kept = null)
+        : IPasskeyLookups
     {
         public List<string> Calls { get; } = [];
 
@@ -53,6 +54,12 @@ public sealed class PasskeysTests
         {
             Calls.Add($"passkey of {account} {Convert.ToHexStringLower(credentialId)}");
             return Task.FromResult(passkey);
+        }
+
+        public Task<IReadOnlyList<KeptPasskey>> PasskeysOfAsync(Guid account)
+        {
+            Calls.Add($"passkeys of {account}");
+            return Task.FromResult(kept ?? []);
         }
     }
 
@@ -356,6 +363,8 @@ public sealed class PasskeysTests
         public Task<Guid?> AccountOfCredentialAsync(byte[] credentialId) => throw failure;
 
         public Task<StoredPasskey?> PasskeyOfAsync(Guid account, byte[] credentialId) => throw failure;
+
+        public Task<IReadOnlyList<KeptPasskey>> PasskeysOfAsync(Guid account) => throw failure;
     }
 
     /// <summary>
@@ -474,6 +483,6 @@ public sealed class PasskeysTests
         Assert.False(result.Succeeded);
         var swallowed = Assert.IsType<NotSupportedException>(result.Failure.InnerException);
         Assert.Same(swallowed, Assert.Throws<NotSupportedException>(faults.ThrowIfAny));
-        Assert.Equal("The passkey library asked the store for GetUserNameAsync, which neither enrolment, a recovery nor sign-in answers.", swallowed.Message);
+        Assert.Equal("The passkey library asked the store for GetUserNameAsync, which neither enrolment, a recovery, a passkey added nor sign-in answers.", swallowed.Message);
     }
 }
