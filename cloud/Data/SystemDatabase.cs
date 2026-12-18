@@ -19,6 +19,18 @@ public sealed class SystemDatabase(MainDatabase database)
     public const int MostOfAKind = 5000;
 
     /// <summary>
+    /// The most statements of ceremonies a run sends, where every other kind's is
+    /// <see cref="MostOfAKind"/>: anyone may make a ceremony by begin, and the most begin lets the
+    /// sign-in service's instances make in an hour, between two runs, is 2 x (2 a second x 3,600 +
+    /// a burst of 20) = 14,440 (#661), well over the others' most. This is above it with room, so
+    /// that a flood held at that rate is taken every hour and the table stays bounded, about
+    /// 30,000 rows: a ceremony lives 5 minutes, then the hour after it expired, then up to an hour
+    /// to the next run. Its transactions are each one row still, and the run longer only while a
+    /// flood lasts.
+    /// </summary>
+    public const int MostCeremonies = 20_000;
+
+    /// <summary>
     /// The longest a statement of the sweep waits for a row another transaction holds before the
     /// kind gives up, well under the database's wait before it looks for a deadlock (one second,
     /// PostgreSQL's default; the instance's flags leave it so, database.tf). The sweep holds a row
@@ -38,12 +50,12 @@ public sealed class SystemDatabase(MainDatabase database)
     public async Task<IReadOnlyList<Swept>> SweepAsync(CancellationToken cancel)
     {
         var swept = new List<Swept>();
-        swept.Add(await SweepAsync("ceremonies", SystemSql.SweepCeremony, cancel));
-        swept.Add(await SweepAsync("passes", SystemSql.SweepPass, cancel));
-        swept.Add(await SweepAsync("codes", SystemSql.SweepCode, cancel));
-        swept.Add(await SweepAsync("recoveries", SystemSql.SweepRecovery, cancel));
-        swept.Add(await SweepAsync("changes of address", SystemSql.SweepAddressChange, cancel));
-        swept.Add(await SweepAsync("uses of a sign-in that is gone", SystemSql.SweepSignInUse, cancel));
+        swept.Add(await SweepAsync("ceremonies", SystemSql.SweepCeremony, MostCeremonies, cancel));
+        swept.Add(await SweepAsync("passes", SystemSql.SweepPass, MostOfAKind, cancel));
+        swept.Add(await SweepAsync("codes", SystemSql.SweepCode, MostOfAKind, cancel));
+        swept.Add(await SweepAsync("recoveries", SystemSql.SweepRecovery, MostOfAKind, cancel));
+        swept.Add(await SweepAsync("changes of address", SystemSql.SweepAddressChange, MostOfAKind, cancel));
+        swept.Add(await SweepAsync("uses of a sign-in that is gone", SystemSql.SweepSignInUse, MostOfAKind, cancel));
         return swept;
     }
 
@@ -52,12 +64,13 @@ public sealed class SystemDatabase(MainDatabase database)
     /// row and deleted none found it gone, or no longer due, once the transaction it waited for let
     /// it go; the kind goes on, and only a statement that picks nothing says that none is left.
     /// </summary>
-    private async Task<Swept> SweepAsync(string kind, Statement<None, SweptRow> statement, CancellationToken cancel)
+    /// <param name="most">The most statements of the kind the run sends.</param>
+    private async Task<Swept> SweepAsync(string kind, Statement<None, SweptRow> statement, int most, CancellationToken cancel)
     {
         var rows = 0;
         try
         {
-            for (var sent = 0; sent < MostOfAKind; sent++)
+            for (var sent = 0; sent < most; sent++)
             {
                 var one = await database.InTransactionAsync(
                     Role,
@@ -179,7 +192,7 @@ public enum SweepEnd
     /// <summary>A statement found nothing of the kind due.</summary>
     NoneLeft,
 
-    /// <summary>The run sent the most statements of a kind it sends (<see cref="SystemDatabase.MostOfAKind"/>); the next run goes on.</summary>
+    /// <summary>The run sent the most statements of the kind it sends (<see cref="SystemDatabase.MostOfAKind"/>; of ceremonies <see cref="SystemDatabase.MostCeremonies"/>); the next run goes on.</summary>
     Most,
 
     /// <summary>
