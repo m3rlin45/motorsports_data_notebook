@@ -73,23 +73,26 @@ async function finish(used, credential) {
     problem(answered.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
-  const { pass, teams } = answered.body;
+  const { pass, teams, deleting } = answered.body;
   show("ready", false);
-  if (teams.length === 0) {
+  if (teams.length === 0 && deleting.length === 0) {
     show("no-team", true);
     return undefined;
   }
-  if (teams.length === 1) {
+  if (teams.length === 1 && deleting.length === 0) {
     return pick(pass, teams[0].id);
   }
-  list(pass, teams);
+  list(pass, teams, deleting);
   return undefined;
 }
 
-// The account's teams, one button each; a press picks one.
-function list(pass, teams) {
+// The account's teams, one button each; a press picks one. A team being deleted is shown under
+// them with what is happening to it, and cannot be picked: its owner is sent to the account page,
+// where it can be restored.
+function list(pass, teams, deleting) {
   const items = document.getElementById("team-list");
   items.replaceChildren();
+  document.getElementById("teams-question").hidden = teams.length === 0;
   for (const team of teams) {
     const name = document.createElement("strong");
     name.textContent = team.name;
@@ -107,6 +110,21 @@ function list(pass, teams) {
     });
     const item = document.createElement("li");
     item.append(button);
+    items.append(item);
+  }
+  for (const team of deleting) {
+    const name = document.createElement("strong");
+    name.textContent = team.name;
+    const item = document.createElement("li");
+    item.className = "deleting";
+    if (team.own) {
+      const link = document.createElement("a");
+      link.href = "/account";
+      link.textContent = "Restore it on your account page.";
+      item.append(name, ": you are deleting it. ", link);
+    } else {
+      item.append(name, ": being deleted by its owner.");
+    }
     items.append(item);
   }
   show("teams", true);
