@@ -129,10 +129,11 @@ public class CompoundAndPrefillTests : IDisposable
         }
     }
 
-    // ---------- The raw cars in the picker (#383) ----------
+    // ---------- The cars in the picker (#383, #547) ----------
 
-    // The bundled artifact with its raw-car rows taken out: a pooled-only
-    // artifact, as every one before #383's retrain was.
+    // The bundled artifact with its raw-car tables taken out: the FJ's raw
+    // cars then have no entry of their own (the pooled FJ's rows are not
+    // theirs).
     private static TireModel PooledOnly() => new(Model.Dto with
     {
         G2TypByTrackRawCarCond = null,
@@ -140,54 +141,24 @@ public class CompoundAndPrefillTests : IDisposable
         OutlapTypByTrackRawCarCond = null,
     });
 
-    // The bundled artifact with a KK-SII entry of its own at Tsukuba (dry):
-    // the pooled FJ row's heat x 0.8 and lap time + 1 s.
-    private static TireModel WithKKSIIEntry()
-    {
-        var dto = Model.Dto;
-        var g2 = dto.G2TypByTrackCarCond.Single(
-            r => r.TrackCanonical == "tsukuba_2000" && r.Car == "FJ" && r.Condition == "dry");
-        var lap = dto.LapTimeTypByTrackCarCond.Single(
-            r => r.TrackCanonical == "tsukuba_2000" && r.Car == "FJ" && r.Condition == "dry");
-        var own = g2 with
-        {
-            Car = "KK-SII",
-            G2Typ = g2.G2Typ * 0.8,
-            QTypByCorner = g2.QTypByCorner?.ToDictionary(kv => kv.Key, kv => kv.Value * 0.8),
-        };
-        return new TireModel(dto with
-        {
-            G2TypByTrackRawCarCond = new[] { own },
-            LapTimeTypByTrackRawCarCond = new[] { lap with { Car = "KK-SII", LapTimeTypS = lap.LapTimeTypS + 1.0 } },
-            OutlapTypByTrackRawCarCond = Array.Empty<OutlapEntryDto>(),
-        });
-    }
-
     [Fact]
-    public void Picker_ListsTheRawCarsInPlaceOfTheirPooledCar_OnlyWithRawCarRows()
+    public void Picker_OffersTheCarsWithASimulatedEntry_RawCarsByTheirOwnName()
     {
-        // the bundled artifact lists the raw cars exactly when it has raw-car rows
-        var hasRaw = (Model.Dto.G2TypByTrackRawCarCond?.Count ?? 0) > 0;
-        Assert.Equal(!hasRaw, Model.AvailableCars.Contains("FJ"));
-
-        var today = PooledOnly();
-        Assert.Equal(today.FittedCars, today.AvailableCars);
-        Assert.Contains("FJ", today.AvailableCars);
-        Assert.Equal("FJ", today.SelectableCar("KK-SII"));
-
-        var split = WithKKSIIEntry();
-        Assert.Equal(new[] { "Inferno 86", "KK-F", "KK-F-V2", "KK-SII" }, split.AvailableCars);
-        Assert.Equal("KK-SII", split.SelectableCar("KK-SII"));
-        Assert.Equal("FJ", split.SelectableCar("FJ"));
-        Assert.Null(split.SelectableCar("Nobody"));
+        Assert.Equal(new[] { "Inferno 86", "KK-F", "KK-F-V2", "KK-SII" }, Model.AvailableCars);
+        Assert.Equal("KK-SII", Model.SelectableCar("KK-SII"));
+        Assert.Null(Model.SelectableCar("FJ"));
+        Assert.Null(Model.SelectableCar("Nobody"));
         // the constants and the prefills resolve a raw name to the pooled car
-        Assert.Equal(split.AvailableCompounds("FJ"), split.AvailableCompounds("KK-F"));
-        Assert.Equal(split.LookupCornerDefaults("FJ", "fl", "dry"), split.LookupCornerDefaults("KK-SII", "fl", "dry"));
-        Assert.Equal(split.LookupTargetHotPressure("FJ", "DRY"), split.LookupTargetHotPressure("KK-SII", "DRY"));
-        Assert.Equal(split.LookupK("FJ", "fl", "dry"), split.LookupK("KK-SII", "fl", "dry"));
+        Assert.Equal(Model.AvailableCompounds("FJ"), Model.AvailableCompounds("KK-F"));
+        Assert.Equal(Model.LookupCornerDefaults("FJ", "fl", "dry"), Model.LookupCornerDefaults("KK-SII", "fl", "dry"));
+        Assert.Equal(Model.LookupTargetHotPressure("FJ", "DRY"), Model.LookupTargetHotPressure("KK-SII", "DRY"));
+        Assert.Equal(Model.LookupK("FJ", "fl", "dry"), Model.LookupK("KK-SII", "fl", "dry"));
+        // without the raw-car tables, a raw car is not offered
+        Assert.DoesNotContain("KK-SII", PooledOnly().AvailableCars);
+        Assert.Null(PooledOnly().SelectableCar("KK-SII"));
     }
 
-    private void SaveSettings(string car)
+    private void SaveSettings(string car, string condition = "dry")
     {
         var settings = new AppSettings
         {
@@ -196,7 +167,7 @@ public class CompoundAndPrefillTests : IDisposable
             {
                 Track = "tsukuba_2000",
                 Car = car,
-                Condition = "dry",
+                Condition = condition,
                 TargetLapTimeS = 60.0,
                 Compound = "DRY",
             },
@@ -205,97 +176,102 @@ public class CompoundAndPrefillTests : IDisposable
     }
 
     [Fact]
-    public void SavedKKSII_PredictsFromItsOwnRows_WhenTheArtifactHasThem()
+    public void SavedKKSII_PredictsFromItsOwnRows_WithTheAttribution()
     {
-        var split = WithKKSIIEntry();
         SaveSettings("KK-SII");
-        var vm = new MainViewModel(split);
+        var vm = new MainViewModel(Model);
         Assert.Equal("KK-SII", vm.SelectedCar);
         Assert.DoesNotContain("FJ", vm.AvailableCars);
-        var own = new CircuitPredictor(split).Predict(
+        var own = new CircuitPredictor(Model).Predict(
             track: "tsukuba_2000", car: "KK-SII", condition: "dry", lapWithinStint: vm.LapWithinStint,
             ambientTempC: vm.AmbientTempC, trackTempC: vm.TrackTempC, cloudCoverPct: vm.CloudCoverPct,
             corner: "fl", targetHotPressureBar: vm.FrontLeft.TargetHotPressure,
             coldTireTempC: vm.FrontLeft.CurrentTemp, targetLapTimeS: 60.0, compound: "DRY");
-        var pooled = new CircuitPredictor(split).Predict(
-            track: "tsukuba_2000", car: "FJ", condition: "dry", lapWithinStint: vm.LapWithinStint,
-            ambientTempC: vm.AmbientTempC, trackTempC: vm.TrackTempC, cloudCoverPct: vm.CloudCoverPct,
-            corner: "fl", targetHotPressureBar: vm.FrontLeft.TargetHotPressure,
-            coldTireTempC: vm.FrontLeft.CurrentTemp, targetLapTimeS: 60.0, compound: "DRY");
         Assert.Equal(own.PredictedHotTempC, vm.FrontLeft.PredictedHotTempC);
-        Assert.True(own.PredictedHotTempC < pooled.PredictedHotTempC, "its own, cooler entry");
-        Assert.Equal(pooled.KKelvinPerG2, own.KKelvinPerG2);
-
-        // with a pooled-only artifact the same saved KK-SII is the FJ, as before
-        SaveSettings("KK-SII");
-        Assert.Equal("FJ", new MainViewModel(PooledOnly()).SelectedCar);
-    }
-
-    [Fact]
-    public void SavedFJ_KeepsWorking_ButIsNotOfferedBesideTheRawCars()
-    {
-        SaveSettings("FJ");
-        var vm = new MainViewModel(WithKKSIIEntry());
-        Assert.Equal("FJ", vm.SelectedCar);
-        Assert.Equal(new[] { "Inferno 86", "KK-F", "KK-F-V2", "KK-SII", "FJ" }, vm.AvailableCars);
-        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
-        // a fresh start lists the raw cars only
-        _storage.Contents = null;
-        Assert.DoesNotContain("FJ", new MainViewModel(WithKKSIIEntry()).AvailableCars);
-    }
-
-    [Fact]
-    public void SavedFJ_ShowsTheHintToPickTheRawCar_AndALoggedEntryNoAttribution()
-    {
-        SaveSettings("FJ");
-        var vm = new MainViewModel(WithKKSIIEntry());
-        Assert.True(vm.ShowCarHint);
-        Assert.False(vm.ShowGsiAttribution);
-        Assert.False(vm.ShowPaceFlag);
-        vm.SelectedCar = "KK-SII";
-        Assert.False(vm.ShowCarHint);
-        // a pooled-only artifact (every one before #383's retrain) offers FJ
-        // itself: no hint
-        SaveSettings("FJ");
-        Assert.False(new MainViewModel(PooledOnly()).ShowCarHint);
-    }
-
-    // WithKKSIIEntry with the KK-SII's rows simulated, its curve supported
-    // from 61 s to 70 s.
-    private static TireModel WithSimulatedKKSII()
-    {
-        var dto = WithKKSIIEntry().Dto;
-        var g2 = dto.G2TypByTrackRawCarCond!.Single();
-        return new TireModel(dto with
-        {
-            G2TypByTrackRawCarCond = new[]
-            {
-                g2 with
-                {
-                    Source = "sim",
-                    G2VsLapTime = g2.G2VsLapTime! with { Support = new PaceSupportDto(61.0, 70.0) },
-                },
-            },
-            LapTimeTypByTrackRawCarCond = dto.LapTimeTypByTrackRawCarCond!.Select(r => r with { Source = "sim" }).ToList(),
-        });
-    }
-
-    [Fact]
-    public void SimulatedEntry_ShowsTheAttributionAndThePaceFlag_InPredictionModeOnly()
-    {
-        SaveSettings("KK-SII");
-        var vm = new MainViewModel(WithSimulatedKKSII());
         Assert.True(vm.ShowGsiAttribution);
         Assert.Equal(Localization.Localizer.Instance["GsiAttribution"], vm.GsiAttributionText);
-        // 60 s is under the support's 61 s: answered, flagged
+        Assert.False(vm.ShowNoPrediction);
+    }
+
+    [Fact]
+    public void SavedFJ_IsNotSelectable_TheFirstOfferedCarIs()
+    {
+        // a pooled FJ saved before its raw cars were listed has no entry of
+        // its own (#547): the first offered car is selected, and FJ is not
+        // added to the list
+        SaveSettings("FJ");
+        var vm = new MainViewModel(Model);
+        Assert.Equal(Model.AvailableCars[0], vm.SelectedCar);
+        Assert.Equal(Model.AvailableCars, vm.AvailableCars);
+        Assert.DoesNotContain("FJ", vm.AvailableCars);
         Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
-        Assert.True(vm.ShowPaceFlag);
-        Assert.Equal(Localization.Localizer.Instance["PaceOutsideSupport"], vm.PaceFlagText);
-        // the pooled FJ reads its logged entry
-        vm.SelectedCar = "KK-F";
+        Assert.False(vm.ShowNoPrediction);
+    }
+
+    [Fact]
+    public void ACellWithoutAPrediction_ShowsTheNote_AndNoNumbers()
+    {
+        SaveSettings("KK-SII");
+        var vm = new MainViewModel(Model);
+        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
+        vm.TargetLapTimeS = 61.3;
+        // a car the model has no simulated row for (set past the picker)
+        vm.SelectedCar = "FJ";
+        Assert.True(vm.ShowNoPrediction);
+        Assert.Equal(Localization.Localizer.Instance["NoPrediction"], vm.NoPredictionText);
+        Assert.All(new[] { vm.FrontLeft, vm.FrontRight, vm.RearLeft, vm.RearRight },
+            c => Assert.Null(c.PredictedHotTempC));
         Assert.False(vm.ShowGsiAttribution);
         Assert.False(vm.ShowPaceFlag);
+        // the lap-time prefill keeps its value where the cell has no row
+        Assert.Equal(61.3, vm.TargetLapTimeS);
+        vm.LapWithinStint = 7; // and the inputs keep working, no exception
+        Assert.True(vm.ShowNoPrediction);
+        // back to a simulated cell: numbers, no note
         vm.SelectedCar = "KK-SII";
+        Assert.False(vm.ShowNoPrediction);
+        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
+        Assert.True(vm.ShowGsiAttribution);
+        // no note in the manual mode
+        vm.SelectedCar = "FJ";
+        vm.Mode = AppMode.Manual;
+        Assert.False(vm.ShowNoPrediction);
+    }
+
+    [Fact]
+    public void AnOfferedCellWithoutAllThreeRows_IsNoPrediction()
+    {
+        // the KK-SII's wet out-lap row taken out: Tsukuba and the KK-SII are
+        // still offered, the wet cell is no prediction
+        var dto = Model.Dto;
+        var model = new TireModel(dto with
+        {
+            OutlapTypByTrackRawCarCond = dto.OutlapTypByTrackRawCarCond!.Where(r =>
+                !(r.TrackCanonical == "tsukuba_2000" && r.Car == "KK-SII" && r.Condition == "wet")).ToList(),
+        });
+        SaveSettings("KK-SII", condition: "wet");
+        var vm = new MainViewModel(model);
+        Assert.Equal(("tsukuba_2000", "KK-SII", "wet"), (vm.SelectedTrack, vm.SelectedCar, vm.SelectedCondition));
+        Assert.True(vm.ShowNoPrediction);
+        Assert.Null(vm.FrontLeft.PredictedHotTempC);
+        Assert.False(vm.ShowGsiAttribution);
+        vm.SelectedCondition = "dry";
+        Assert.False(vm.ShowNoPrediction);
+        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
+    }
+
+    [Fact]
+    public void SimulatedEntry_ShowsThePaceFlag_InPredictionModeOnly()
+    {
+        SaveSettings("KK-SII");
+        var vm = new MainViewModel(Model);
+        var curve = Model.HeatRow("tsukuba_2000", "KK-SII", "dry")!.G2VsLapTime!;
+        // faster than the fastest knot: answered, flagged
+        vm.TargetLapTimeS = curve.LapTimeS[0] - 1.0;
+        Assert.NotNull(vm.FrontLeft.PredictedHotTempC);
+        Assert.True(vm.ShowPaceFlag);
+        Assert.Equal(Localization.Localizer.Instance["PaceNoSolution"], vm.PaceFlagText);
+        Assert.True(vm.ShowGsiAttribution);
         vm.Mode = AppMode.Manual;
         Assert.False(vm.ShowGsiAttribution);
         Assert.False(vm.ShowPaceFlag);
@@ -314,7 +290,7 @@ public class CompoundAndPrefillTests : IDisposable
         Assert.Equal(vm.AvailableCompounds[0], vm.SelectedCompound);
 
         vm.SelectedCompound = "RE-71RS";
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         // Foreign compound snaps to the new car's first compound. (Thermal
         // parameters are fitted on dry laps only, so the FJ's rain tire has
         // no fitted compound K and is not enumerated — rain inherits dry.)
@@ -342,7 +318,7 @@ public class CompoundAndPrefillTests : IDisposable
     public void HotPressureTarget_FollowsCarAndCompound_TeamTable()
     {
         var vm = new MainViewModel(Model);
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.SelectedCompound = "DRY";
         Assert.Equal(1.5, vm.FrontLeft.TargetHotPressure);
         Assert.Equal(1.5, vm.RearRight.TargetHotPressure);
@@ -373,7 +349,7 @@ public class CompoundAndPrefillTests : IDisposable
         vm.FrontLeft.TargetHotPressure = 2.0;
         vm.FrontLeft.TargetHotTemp = 95.0;
 
-        vm.SelectedCar = "FJ"; // first open of FJ / DRY / dry: defaults
+        vm.SelectedCar = "KK-SII"; // first open of KK-SII / DRY / dry: defaults
         Assert.Equal(1.5, vm.FrontLeft.TargetHotPressure);
 
         vm.SelectedCar = "Inferno 86";
@@ -396,7 +372,7 @@ public class CompoundAndPrefillTests : IDisposable
         vm1.SelectedCar = "Inferno 86";
         vm1.SelectedCompound = "RE-71RS";
         vm1.RearRight.TargetHotPressure = 2.3;
-        vm1.SelectedCar = "FJ";
+        vm1.SelectedCar = "KK-SII";
 
         var vm2 = new MainViewModel(Model); // same in-memory storage
         vm2.SelectedCar = "Inferno 86";
@@ -484,7 +460,7 @@ public class CompoundAndPrefillTests : IDisposable
         var vm2 = new MainViewModel(Model);
         Assert.Equal(95.0, vm2.FrontLeft.TargetHotTemp); // no snap on load
 
-        vm2.SelectedCar = vm2.SelectedCar == "FJ" ? "Inferno 86" : "FJ";
+        vm2.SelectedCar = vm2.SelectedCar == "KK-SII" ? "Inferno 86" : "KK-SII";
         var d = Model.LookupCornerDefaults(vm2.SelectedCar!, "fl", vm2.SelectedCondition);
         Assert.Equal(Math.Round(d!.Value.HotTempC, 1), vm2.FrontLeft.TargetHotTemp);
     }
@@ -493,9 +469,9 @@ public class CompoundAndPrefillTests : IDisposable
     public void ConditionChange_ResnapsCornerTargets()
     {
         var vm = new MainViewModel(Model);
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.SelectedCondition = "wet";
-        var wet = Model.LookupCornerDefaults("FJ", "fl", "wet");
+        var wet = Model.LookupCornerDefaults("KK-SII", "fl", "wet");
         Assert.Equal(Math.Round(wet!.Value.HotTempC, 1), vm.FrontLeft.TargetHotTemp);
     }
 
@@ -506,7 +482,7 @@ public class CompoundAndPrefillTests : IDisposable
     {
         var vm = new MainViewModel(Model);
         var typ = Model.LookupLapTime(vm.SelectedTrack!, vm.SelectedCar!, vm.SelectedCondition);
-        Assert.Equal(Math.Round(typ.ValueSeconds, 1), vm.TargetLapTimeS);
+        Assert.Equal(Math.Round(typ!.Value.ValueSeconds, 1), vm.TargetLapTimeS);
         Assert.Equal(50.0, vm.CloudCoverPct);
     }
 
@@ -534,7 +510,7 @@ public class CompoundAndPrefillTests : IDisposable
 
         vm.TargetLapTimeText = "";
         var typ = Model.LookupLapTime(vm.SelectedTrack!, vm.SelectedCar!, vm.SelectedCondition);
-        Assert.Equal(Math.Round(typ.ValueSeconds, 1), vm.TargetLapTimeS);
+        Assert.Equal(Math.Round(typ!.Value.ValueSeconds, 1), vm.TargetLapTimeS);
     }
 
     // ---------- Model lookups ----------

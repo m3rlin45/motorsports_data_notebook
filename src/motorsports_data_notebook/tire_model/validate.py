@@ -34,14 +34,9 @@ from .energy_balance import (
     warmup_curve_c,
     warmup_two_stage_c,
 )
-from .predict import (
-    CORNERS,
-    _g2_pace_scale,
-    _lookup_g2,
-    _lookup_lap_time,
-    _lookup_outlap,
-    predict_cold_pressure,
-)
+from .entry_chain import g2_pace_scale, lookup_g2, lookup_lap_time, lookup_outlap
+from .predict import CORNERS, predict_cold_pressure
+from . import predict as _predict
 from .cleaning import clean_laps
 from .wetness import load_condition_overrides
 from .warmup_table import (
@@ -413,19 +408,52 @@ def _calculator_lap_inputs(
     the stint's anchor was not a pit exit, so the clock starts at the
     reading and ``flying_lap_n`` counts the laps from it). ``car`` is the
     car the driver selects: a raw car reads its own entries where the model
-    has them (``predict._entry_row``).
+    has them. The entries are read through the lookup chain the calculators
+    had before #547 (:mod:`.entry_chain`): a fold's model holds logged rows,
+    and the gates score entries placed in it.
     """
-    lap_time_typ_s, _n, _src = _lookup_lap_time(model, track, car, condition)
-    g2_typ, _n2, _src2 = _lookup_g2(model, track, car, condition, corner)
-    scale, _pace_src = _g2_pace_scale(
+    lap_time_typ_s, _n, _src = lookup_lap_time(model, track, car, condition)
+    g2_typ, _n2, _src2 = lookup_g2(model, track, car, condition, corner)
+    scale, _pace_src = g2_pace_scale(
         model, track, car, condition, lap_time_typ_s, session_lap_time_s, corner
     )
     t_flying_s = float(flying_lap_n) * float(session_lap_time_s)
     out_s, out_g2 = 0.0, 0.0
     if with_outlap:
-        hit = _lookup_outlap(model, track, car, condition, corner)
+        hit = lookup_outlap(model, track, car, condition, corner)
         if hit is not None:
             out_s, out_g2 = hit[0], hit[1]
+    return g2_typ * scale, t_flying_s, scale, out_s, out_g2
+
+
+def shipped_lap_inputs(
+    model: dict,
+    track: str,
+    car: str,
+    condition: str,
+    flying_lap_n: int,
+    session_lap_time_s: float,
+    *,
+    with_outlap: bool,
+    corner: str | None = None,
+) -> tuple[float, float, float, float, float]:
+    """What the shipped calculators feed the warmup curve for this lap: as
+    :func:`_calculator_lap_inputs` (the same signature and return, a
+    :data:`LapInputsFn`), but every entry read through the calculators' one
+    lookup (#547, :func:`.predict.cell_row`): the simulated row of the exact
+    cell (track, ``car``, condition), its heat, pace curve, lap time and,
+    with ``with_outlap``, its out-lap. No logged row and no fallback is
+    read: a cell without a simulated row raises
+    :class:`~.predict.NoPrediction`."""
+    lap_time_typ_s = _predict._lookup_lap_time(model, track, car, condition)
+    g2_typ = _predict._lookup_g2(model, track, car, condition, corner)
+    scale, _pace_src = _predict._g2_pace_scale(
+        model, track, car, condition, lap_time_typ_s, session_lap_time_s, corner
+    )
+    t_flying_s = float(flying_lap_n) * float(session_lap_time_s)
+    out_s, out_g2 = 0.0, 0.0
+    if with_outlap:
+        out_s, out_g2 = _predict._lookup_outlap(model, track, car, condition, corner)
     return g2_typ * scale, t_flying_s, scale, out_s, out_g2
 
 

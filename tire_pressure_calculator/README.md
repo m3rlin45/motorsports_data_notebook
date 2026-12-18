@@ -8,7 +8,7 @@ In that mode a Preview button beside the mode toggle (Setup while previewing) sw
 
 Corner targets are remembered per configuration (car + compound + condition, `TargetMemory` in the settings JSON): a configuration is prefilled the first time it is opened and after Reset, otherwise the targets the user left for it come back.
 
-Where the prediction reads a simulated entry (`source: "sim"`, the cutover; the reading rules are docs/tire_model.md §2.7), both show GSI's attribution line under the model-data footer and flag a target lap time outside the car's logged pace or faster than its limit (answered either way); a saved pooled FJ reads the pooled logged entries, with a hint to pick its raw car.
+A prediction reads only the simulated entry of the exact track, car and condition (`source: "sim"`; the reading rule is docs/tire_model.md §2.7, #547). Both show GSI's attribution line under the model-data footer with every prediction and flag a target lap time outside the car's logged pace or faster than its limit (answered either way). A cell the simulation does not cover gets no prediction, with a plain message; the car picker lists the cars with a simulated entry (the raw cars, not the pooled FJ).
 
 Two implementations share the same behavior, strings, and settings JSON shape: the C# Avalonia app (`Core/`, with the `Desktop/` and `Android/` heads) and the static web app (`web/`, deployed to tires.inferno.racing).
 

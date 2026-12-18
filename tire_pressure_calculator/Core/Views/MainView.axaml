@@ -401,13 +401,13 @@
           </StackPanel>
         </WrapPanel>
         <!-- What the condition label means (wet: raining or just stopped);
-             a saved pooled car (FJ) reads the pooled entry; a simulated pace
+             a cell the simulation does not answer is no prediction; a simulated pace
              curve flags a lap time outside the car's logged pace, or faster
              than its limit (answered either way). Mirrors the web app. -->
         <TextBlock Text="{Binding T_ConditionHint}"
                    FontSize="12" Opacity="0.7" TextWrapping="Wrap"
                    HorizontalAlignment="Center" TextAlignment="Center" Margin="6,2" />
-        <TextBlock Text="{Binding CarHintText}" IsVisible="{Binding ShowCarHint}"
+        <TextBlock Text="{Binding NoPredictionText}" IsVisible="{Binding ShowNoPrediction}"
                    FontSize="12" Opacity="0.7" TextWrapping="Wrap"
                    HorizontalAlignment="Center" TextAlignment="Center" Margin="6,2" />
         <TextBlock Text="{Binding PaceFlagText}" IsVisible="{Binding ShowPaceFlag}"
@@ -417,7 +417,7 @@
       </Border>
 
       <!-- ROW 6: provenance line — model fit date + build id (see LastUpdatedText),
-           and GSI's attribution while the prediction reads a simulated entry -->
+           and GSI's attribution with every prediction (each reads simulated rows) -->
       <StackPanel Grid.Row="6" Grid.ColumnSpan="2" Margin="0,2,0,6">
         <TextBlock Text="{Binding LastUpdatedText}"
                    FontSize="10" Opacity="0.6"

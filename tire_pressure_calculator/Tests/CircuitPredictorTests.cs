@@ -31,6 +31,32 @@ public class CircuitPredictorTests
         var predictor = LoadPredictor();
         foreach (var c in cases)
         {
+            if (c.NoPrediction)
+            {
+                // a cell the simulation does not answer: refused, as the
+                // predictor refuses it (#547)
+                Assert.False(predictor.Model.HasPrediction(
+                    c.Inputs.Track, c.Inputs.Car, c.Inputs.TrackCondition.ToLowerInvariant()), c.Label);
+                foreach (var corner in Corners)
+                {
+                    var e = Assert.Throws<NoPredictionException>(() => predictor.Predict(
+                        track: c.Inputs.Track,
+                        car: c.Inputs.Car,
+                        condition: c.Inputs.TrackCondition,
+                        lapWithinStint: c.Inputs.LapWithinStint,
+                        ambientTempC: c.Inputs.AmbientTempC,
+                        trackTempC: c.Inputs.TrackTempC,
+                        cloudCoverPct: c.Inputs.CloudCoverPct,
+                        corner: corner,
+                        targetHotPressureBar: c.Inputs.TargetHotPressureBar,
+                        coldTireTempC: c.Inputs.ColdTireTempC,
+                        targetLapTimeS: c.Inputs.TargetLapTimeS,
+                        compound: c.Inputs.Compound));
+                    Assert.Equal((c.Inputs.Track, c.Inputs.Car), (e.Track, e.Car));
+                }
+                continue;
+            }
+            Assert.True(c.Corners is not null, $"[{c.Label}] a prediction case without corners");
             foreach (var corner in Corners)
             {
                 var prediction = predictor.Predict(
@@ -46,7 +72,7 @@ public class CircuitPredictorTests
                     coldTireTempC: c.Inputs.ColdTireTempC,
                     targetLapTimeS: c.Inputs.TargetLapTimeS,
                     compound: c.Inputs.Compound);
-                var py = c.Corners[corner];
+                var py = c.Corners![corner];
                 Assert.True(
                     Math.Abs(prediction.ColdPressureBar - py.ColdPressureBar) < 1e-3,
                     $"[{c.Label}/{corner}] cold pressure C#={prediction.ColdPressureBar:F6} " +
@@ -64,16 +90,12 @@ public class CircuitPredictorTests
                         $"vs Python={expectedScale:F6}");
                     Assert.Equal(c.G2PaceSource, prediction.G2PaceSource);
                 }
-                if (c.UsesSimulation is bool usesSimulation)
-                {
-                    Assert.Equal(c.Provenance?.Heat, prediction.HeatProvenance);
-                    Assert.Equal(c.Provenance?.LapTime, prediction.LapTimeProvenance);
-                    Assert.Equal(c.Provenance?.Outlap, prediction.OutlapProvenance);
-                    Assert.Equal(usesSimulation, prediction.UsesSimulation);
-                    Assert.Equal(c.PaceStatus, prediction.PaceStatus);
-                }
+                Assert.Equal(c.PaceStatus, prediction.PaceStatus);
             }
         }
+        // the fixture pins both kinds of case
+        Assert.Contains(cases, c => c.NoPrediction);
+        Assert.Contains(cases, c => !c.NoPrediction);
     }
 
     private static string StripParens(string bucket) =>
@@ -189,7 +211,8 @@ public class CircuitPredictorTests
 
     // Tiny synthetic v5 artifact: one car, one track, every corner sharing
     // the same K/tau so any hot-temp difference comes from q_typ_by_corner /
-    // outlap_q_by_corner alone.
+    // outlap_q_by_corner alone. Its entry rows are simulated (the only rows
+    // a prediction reads, #547).
     private static TireModel SyntheticV5Model(bool withPerCorner, bool withCornerPace = false)
     {
         var corners = new[] { "fl", "fr", "rl", "rr" };
@@ -216,15 +239,17 @@ public class CircuitPredictorTests
                             : null),
                     QTypByCorner: withPerCorner
                         ? new Dictionary<string, double> { ["fl"] = 1.3, ["fr"] = 0.9, ["rl"] = 1.1, ["rr"] = 0.7 }
-                        : null),
+                        : null,
+                    Source: "sim"),
             },
-            LapTimeTypByTrackCarCond: new[] { new LapTimeEntryDto("synth", "Car", "dry", 60.0, 10) },
+            LapTimeTypByTrackCarCond: new[] { new LapTimeEntryDto("synth", "Car", "dry", 60.0, 10, Source: "sim") },
             OutlapTypByTrackCarCond: new[]
             {
                 new OutlapEntryDto("synth", "Car", "dry", 90.0, 0.4, 10,
                     OutlapQByCorner: withPerCorner
                         ? new Dictionary<string, double> { ["fl"] = 0.6, ["fr"] = 0.3, ["rl"] = 0.5, ["rr"] = 0.2 }
-                        : null),
+                        : null,
+                    Source: "sim"),
             },
             G2LapTimeModel: new G2LapTimeModelDto("sector_curve", "x", 3.0, new MultiplierClampDto(0.4, 2.5)));
         return new TireModel(dto);
@@ -290,22 +315,25 @@ public class CircuitPredictorTests
         Assert.Equal(fl.ColdPressureBar, rr.ColdPressureBar);
     }
 
-    // ---------- Logged entries per raw car (#383) ----------
+    // ---------- Entries per raw car (#383) and the one lookup (#547) ----------
 
     // SyntheticV5Model's "Car" pooling two raw cars, RawA and RawB: RawA has
     // its own dry entry at "synth" (heat, lap time, pace curve, out-lap),
     // RawB has none; the pooled car also has a wet entry (heat and lap time,
-    // no out-lap). Same numbers as the Python and web tests.
-    private static TireModel RawCarModel(bool withRawTables = true)
+    // no out-lap). Its rows are logged ones (no source), as a fold's model
+    // holds them; Simulated marks them simulated. Same numbers as the
+    // Python tests.
+    private static TireModelDto RawCarDto(bool withRawTables = true)
     {
         var dto = SyntheticV5Model(withPerCorner: false).Dto;
-        dto = dto with
+        return dto with
         {
             CarAliases = new Dictionary<string, string> { ["RawA"] = "Car", ["RawB"] = "Car" },
-            G2TypByTrackCarCond = dto.G2TypByTrackCarCond
+            G2TypByTrackCarCond = dto.G2TypByTrackCarCond.Select(r => r with { Source = null })
                 .Append(new G2EntryDto("synth", "Car", "wet", 0.6, 10)).ToList(),
-            LapTimeTypByTrackCarCond = dto.LapTimeTypByTrackCarCond
+            LapTimeTypByTrackCarCond = dto.LapTimeTypByTrackCarCond.Select(r => r with { Source = null })
                 .Append(new LapTimeEntryDto("synth", "Car", "wet", 65.0, 10)).ToList(),
+            OutlapTypByTrackCarCond = dto.OutlapTypByTrackCarCond!.Select(r => r with { Source = null }).ToList(),
             G2TypByTrackRawCarCond = withRawTables
                 ? new[]
                 {
@@ -320,77 +348,133 @@ public class CircuitPredictorTests
                 ? new[] { new OutlapEntryDto("synth", "RawA", "dry", 80.0, 0.5, 2) }
                 : null,
         };
-        return new TireModel(dto);
     }
 
+    // dto with every entry row marked simulated.
+    private static TireModelDto Simulated(TireModelDto d) => d with
+    {
+        G2TypByTrackCarCond = d.G2TypByTrackCarCond.Select(r => r with { Source = "sim" }).ToList(),
+        G2TypByTrackRawCarCond = d.G2TypByTrackRawCarCond?.Select(r => r with { Source = "sim" }).ToList(),
+        LapTimeTypByTrackCarCond = d.LapTimeTypByTrackCarCond.Select(r => r with { Source = "sim" }).ToList(),
+        LapTimeTypByTrackRawCarCond = d.LapTimeTypByTrackRawCarCond?.Select(r => r with { Source = "sim" }).ToList(),
+        OutlapTypByTrackCarCond = d.OutlapTypByTrackCarCond?.Select(r => r with { Source = "sim" }).ToList(),
+        OutlapTypByTrackRawCarCond = d.OutlapTypByTrackRawCarCond?.Select(r => r with { Source = "sim" }).ToList(),
+    };
+
     private static CornerPrediction PredictRaw(
-        CircuitPredictor p, string car, string condition = "dry", string track = "synth") => p.Predict(
+        CircuitPredictor p, string car, string condition = "dry", string track = "synth",
+        bool includeOutlap = true) => p.Predict(
             track: track, car: car, condition: condition,
             lapWithinStint: 5, ambientTempC: 20.0,
             trackTempC: null, cloudCoverPct: 100.0,
             corner: "fl", targetHotPressureBar: 1.8,
-            targetLapTimeS: 60.0);
+            targetLapTimeS: 60.0, includeOutlap: includeOutlap);
 
     [Fact]
-    public void Predict_RawCar_ReadsItsOwnEntryAndThePooledConstants()
+    public void Predict_RawCar_ReadsItsOwnSimulatedRowsAndThePooledConstants()
     {
-        var p = new CircuitPredictor(RawCarModel());
+        var p = new CircuitPredictor(new TireModel(Simulated(RawCarDto())));
         var own = PredictRaw(p, "RawA");
         var pooled = PredictRaw(p, "Car");
         // its own heat along its own curve, anchored at its own lap time (1.6 at 58 s)
         Assert.Equal(1.2 * 1.5 / 1.6, own.G2Typ, precision: 12);
         Assert.Equal(58.0, own.LapTimeTypS);
         Assert.Equal("curve", own.G2PaceSource);
-        Assert.Equal(80.0, own.OutlapTimeS);
-        Assert.Equal(0.5, own.OutlapG2);
+        Assert.Equal((80.0, 0.5, "sim"), (own.OutlapTimeS, own.OutlapG2, own.OutlapSource));
+        Assert.Equal(1.0, pooled.G2Typ, precision: 12);
         Assert.Equal(60.0, pooled.LapTimeTypS);
         Assert.Equal(90.0, pooled.OutlapTimeS);
         // the constants are the pooled car's whichever name is given
         Assert.Equal(pooled.KSourceBucket, own.KSourceBucket);
         Assert.Equal(pooled.KKelvinPerG2, own.KKelvinPerG2);
         Assert.Equal(pooled.TauSec, own.TauSec);
-        // a raw car without its own entry reads the pooled one
-        Assert.Equal(pooled, PredictRaw(p, "RawB"));
-        // the condition chain comes first: RawA's wet is the pooled wet entry
-        // (wet's exact step), not its own dry one ...
-        var wet = PredictRaw(p, "RawA", "wet");
-        var pooledWet = PredictRaw(p, "Car", "wet");
-        Assert.Equal(65.0, wet.LapTimeTypS);
-        Assert.Equal(pooledWet.LapTimeTypS, wet.LapTimeTypS);
-        Assert.Equal(pooledWet.G2Typ, wet.G2Typ);
-        // ... and each table walks the chain alone: no wet out-lap anywhere,
-        // so the dry step reads RawA's own out-lap before the pooled one
-        Assert.Equal("fallback(dry)", wet.OutlapSource);
-        Assert.Equal(80.0, wet.OutlapTimeS);
-        Assert.Equal(90.0, pooledWet.OutlapTimeS);
+    }
+
+    [Theory]
+    [InlineData("RawB", "dry", "synth")]          // a raw car with no row of its own: not the pooled car's
+    [InlineData("RawA", "wet", "synth")]          // no wet row: not its dry one, nor the pooled wet
+    [InlineData("Car", "wet", "synth")]           // a heat and lap-time row but no out-lap row
+    [InlineData("RawB", "wet", "synth")]          // a raw car without its own row, where the pooled car has heat and lap time
+    [InlineData("Nobody", "dry", "synth")]        // a car with no rows
+    [InlineData("Car", "dry", "unknown_track")]   // a track with no rows
+    public void Predict_ACellWithoutItsOwnSimulatedRows_IsNoPrediction(string car, string condition, string track)
+    {
+        var model = new TireModel(Simulated(RawCarDto()));
+        Assert.False(model.HasPrediction(track, car, condition));
+        foreach (var includeOutlap in new[] { true, false })
+        {
+            var e = Assert.Throws<NoPredictionException>(
+                () => PredictRaw(new CircuitPredictor(model), car, condition, track, includeOutlap));
+            Assert.Equal((track, car, condition), (e.Track, e.Car, e.Condition));
+            Assert.StartsWith("no prediction", e.Message);
+            Assert.IsAssignableFrom<InvalidOperationException>(e);
+        }
     }
 
     [Fact]
-    public void Predict_RawCar_WithoutTheTablesIsItsPooledCar()
+    public void Predict_TheConditionIsCheckedBeforeTheCell()
     {
-        var without = new CircuitPredictor(RawCarModel(withRawTables: false));
-        foreach (var cond in new[] { "dry", "wet" })
-            Assert.Equal(PredictRaw(without, "Car", cond), PredictRaw(without, "RawA", cond));
-        // a car with no entry at the track averages the pooled rows only
-        var withRaw = RawCarModel();
-        var bare = RawCarModel(withRawTables: false);
-        Assert.Equal(bare.LookupG2("synth", "Nobody", "dry"), withRaw.LookupG2("synth", "Nobody", "dry"));
-        Assert.Equal("track_pooled", withRaw.LookupLapTime("synth", "Nobody", "dry").Source);
+        var p = new CircuitPredictor(new TireModel(Simulated(RawCarDto())));
+        Assert.Throws<ArgumentException>(() => PredictRaw(p, "Nobody", "damp"));
+        // a condition in any case names the same cell
+        Assert.Equal(PredictRaw(p, "RawA", "dry"), PredictRaw(p, "RawA", "DRY"));
     }
 
-    // ---------- Simulated entries (the cutover) ----------
+    [Fact]
+    public void ALoggedRow_IsNeverRead()
+    {
+        // logged rows (no source, or "logged") answer nothing, at the exact
+        // cell or anywhere else
+        var logged = new TireModel(RawCarDto());
+        foreach (var car in new[] { "RawA", "Car" })
+        {
+            Assert.Throws<NoPredictionException>(() => PredictRaw(new CircuitPredictor(logged), car));
+            Assert.False(logged.HasPrediction("synth", car, "dry"));
+            Assert.Null(logged.LookupG2("synth", car, "dry"));
+            Assert.Null(logged.LookupLapTime("synth", car, "dry"));
+            Assert.Null(logged.LookupOutlap("synth", car, "dry"));
+            Assert.Null(logged.PaceStatus("synth", car, "dry", 60.0));
+        }
+        var explicitlyLogged = Simulated(RawCarDto());
+        explicitlyLogged = explicitlyLogged with
+        {
+            OutlapTypByTrackRawCarCond = explicitlyLogged.OutlapTypByTrackRawCarCond!
+                .Select(r => r with { Source = "logged" }).ToList(),
+        };
+        // a cell needs all three rows: heat, lap time and out-lap, even when
+        // the out-lap is not integrated
+        var model = new TireModel(explicitlyLogged);
+        Assert.NotNull(model.LookupG2("synth", "RawA", "dry"));
+        Assert.False(model.HasPrediction("synth", "RawA", "dry"));
+        Assert.Throws<NoPredictionException>(
+            () => PredictRaw(new CircuitPredictor(model), "RawA", includeOutlap: false));
+    }
 
-    // RawCarModel with RawA's dry entry simulated (schema §9: beside the
-    // logged rows, which stay): 14 knots from 50 s to 76 s, supported from
-    // 54 s to 70 s, at a fed-use lap time of 57 s; its out-lap stays logged.
-    // Same numbers as the web and Python tests.
+    [Fact]
+    public void Predict_RawCar_WithoutTheRawCarTablesIsNoPrediction()
+    {
+        // a raw car's entries are in its own table only: an artifact without
+        // the raw-car tables has none for it, and the pooled car's rows are
+        // not its own
+        var model = new TireModel(Simulated(RawCarDto(withRawTables: false)));
+        Assert.True(model.HasPrediction("synth", "Car", "dry"));
+        Assert.False(model.HasPrediction("synth", "RawA", "dry"));
+        Assert.Throws<NoPredictionException>(() => PredictRaw(new CircuitPredictor(model), "RawA"));
+    }
+
+    // ---------- Simulated entries ----------
+
+    // RawCarDto (its rows logged) with RawA's dry cell simulated beside them,
+    // first or last in its tables: 14 knots from 50 s to 76 s, supported
+    // from 54 s to 70 s, at a fed-use lap time of 57 s, with a simulated
+    // out-lap of 70 s. Same numbers as the Python tests.
     private static readonly double[] SimKnots = Enumerable.Range(0, 14).Select(i => 50.0 + 2 * i).ToArray();
     private const double SimTyp = 57.0;
     private static double[] SimSeries(double k) => SimKnots.Select((_, i) => k / (1 + 0.07 * i)).ToArray();
 
     private static TireModelDto SimModelDto(bool withSupport = true, bool simFirst = false)
     {
-        var dto = RawCarModel().Dto;
+        var dto = RawCarDto();
         var byCorner = new Dictionary<string, double[]>
         {
             ["fl"] = SimSeries(2.6),
@@ -405,6 +489,7 @@ public class CircuitPredictorTests
             new Dictionary<string, double> { ["fl"] = 2.3, ["fr"] = 1.7, ["rl"] = 2.0, ["rr"] = 1.5 },
             Source: "sim");
         var lap = new LapTimeEntryDto("synth", "RawA", "dry", SimTyp, 0, Source: "sim");
+        var out_ = new OutlapEntryDto("synth", "RawA", "dry", 70.0, 0.4, 0, Source: "sim");
         IReadOnlyList<T> Beside<T>(IReadOnlyList<T>? rows, T row) =>
             simFirst ? new[] { row }.Concat(rows ?? Array.Empty<T>()).ToList()
                      : (rows ?? Array.Empty<T>()).Append(row).ToList();
@@ -412,6 +497,7 @@ public class CircuitPredictorTests
         {
             G2TypByTrackRawCarCond = Beside(dto.G2TypByTrackRawCarCond, heat),
             LapTimeTypByTrackRawCarCond = Beside(dto.LapTimeTypByTrackRawCarCond, lap),
+            OutlapTypByTrackRawCarCond = Beside(dto.OutlapTypByTrackRawCarCond, out_),
         };
     }
 
@@ -424,26 +510,23 @@ public class CircuitPredictorTests
 
     private static CornerPrediction PredictSim(
         CircuitPredictor p, string car, double? targetLapTimeS, string condition = "dry",
-        string corner = "fl", bool includeOutlap = true) => p.Predict(
+        string corner = "fl", bool includeOutlap = true, double? outlapTimeS = null) => p.Predict(
             track: "synth", car: car, condition: condition,
             lapWithinStint: 5, ambientTempC: 20.0,
             trackTempC: null, cloudCoverPct: 100.0,
             corner: corner, targetHotPressureBar: 1.8,
-            targetLapTimeS: targetLapTimeS, includeOutlap: includeOutlap);
+            targetLapTimeS: targetLapTimeS, includeOutlap: includeOutlap, outlapTimeS: outlapTimeS);
 
     [Fact]
-    public void Predict_SimulatedEntry_ProvenanceKnotsAndPaceFlag()
+    public void Predict_SimulatedEntry_KnotsOutlapAndPaceFlag()
     {
         var model = new TireModel(SimModelDto());
         var p = new CircuitPredictor(model);
         var hit = PredictSim(p, "RawA", 61.0);
-        Assert.Equal("sim", hit.HeatProvenance);
-        Assert.Equal("sim", hit.LapTimeProvenance);
-        Assert.Equal("logged", hit.OutlapProvenance);
-        Assert.True(hit.UsesSimulation);
         Assert.Equal("ok", hit.PaceStatus);
+        Assert.Equal((70.0, 0.4, "sim"), (hit.OutlapTimeS, hit.OutlapG2, hit.OutlapSource));
         // the fed-use lap time is the prefill, and the 14 knots are read linearly
-        Assert.Equal(SimTyp, model.LookupLapTime("synth", "RawA", "dry").ValueSeconds);
+        Assert.Equal(new LapTimeLookup(SimTyp), model.LookupLapTime("synth", "RawA", "dry"));
         var fl = SimSeries(2.6);
         Assert.Equal(2.3 * Linear(61.0, SimKnots, fl) / Linear(SimTyp, SimKnots, fl), hit.G2Typ, precision: 12);
         // no target: the typical lap time's status
@@ -463,184 +546,61 @@ public class CircuitPredictorTests
         // a sim curve without its support is outside it
         var bare = new CircuitPredictor(new TireModel(SimModelDto(withSupport: false)));
         Assert.Equal("outside_support", PredictSim(bare, "RawA", 61.0).PaceStatus);
-        // no out-lap asked for: none read
-        Assert.Null(PredictSim(p, "RawA", null, includeOutlap: false).OutlapProvenance);
+        // no out-lap asked for: none integrated; an override replaces the duration
+        var none = PredictSim(p, "RawA", null, includeOutlap: false);
+        Assert.Equal((0.0, (string?)null), (none.OutlapTimeS, none.OutlapSource));
+        var over = PredictSim(p, "RawA", null, outlapTimeS: 100.0);
+        Assert.Equal((100.0, 0.4, "sim+override"), (over.OutlapTimeS, over.OutlapG2, over.OutlapSource));
     }
 
     [Fact]
-    public void Predict_ASimRowAnswersItsExactConditionOnly_WhateverItsPlaceInTheTable()
+    public void Predict_TheSourceDecides_NotThePlace()
     {
-        foreach (var simFirst in new[] { false, true })
-        {
-            var model = new TireModel(SimModelDto(simFirst: simFirst));
-            Assert.Equal("sim", PredictSim(new CircuitPredictor(model), "RawA", 61.0).HeatProvenance);
-            Assert.Equal(SimTyp, model.LookupLapTime("synth", "RawA", "dry").ValueSeconds);
-        }
-        // with the pooled wet rows gone, RawA's wet falls back to its own dry
-        // rows: the logged ones, as today, not the simulated one beside them
-        TireModelDto Strip(TireModelDto d) => d with
-        {
-            G2TypByTrackCarCond = d.G2TypByTrackCarCond.Where(r => r.Condition != "wet").ToList(),
-            LapTimeTypByTrackCarCond = d.LapTimeTypByTrackCarCond.Where(r => r.Condition != "wet").ToList(),
-        };
-        var todayDry = new CircuitPredictor(new TireModel(Strip(RawCarModel().Dto)));
-        var simDry = new TireModel(Strip(SimModelDto()));
-        var q = PredictSim(new CircuitPredictor(simDry), "RawA", 61.0, condition: "wet");
-        Assert.Equal(PredictSim(todayDry, "RawA", 61.0, condition: "wet"), q);
-        Assert.Equal("curve", q.G2PaceSource);
-        Assert.False(q.UsesSimulation);
-        Assert.Equal("fallback(dry)", simDry.LookupG2("synth", "RawA", "wet").Source);
-        // with them, the pooled wet entry, as today; and a saved pooled car
-        // reads the pooled logged rows
-        var today = new CircuitPredictor(RawCarModel());
-        var sim = new CircuitPredictor(new TireModel(SimModelDto()));
-        Assert.Equal(PredictSim(today, "RawA", 61.0, condition: "wet"), PredictSim(sim, "RawA", 61.0, condition: "wet"));
-        foreach (var cond in new[] { "dry", "wet" })
-            Assert.Equal(PredictSim(today, "Car", 61.0, condition: cond), PredictSim(sim, "Car", 61.0, condition: cond));
-        // the exact step's order is raw sim, raw logged, pooled sim, pooled
-        // logged: a pooled sim row does not beat the raw car's own logged
-        // row, and a raw car with no row of its own reads the pooled sim row first
-        var simDto = SimModelDto();
-        var simRow = simDto.G2TypByTrackRawCarCond!.Single(r => r.Source == "sim");
-        var ordered = new TireModel(simDto with
-        {
-            G2TypByTrackRawCarCond = simDto.G2TypByTrackRawCarCond!.Where(r => r.Source != "sim").ToList(),
-            G2TypByTrackCarCond = simDto.G2TypByTrackCarCond.Prepend(simRow with { Car = "Car" }).ToList(),
-        });
-        Assert.Equal(new G2Lookup(1.2, 4, "exact"), ordered.LookupG2("synth", "RawA", "dry"));
-        Assert.Equal("sim", TireModel.RowProvenance(ordered.HeatRows("synth", "RawB", "dry").Rows));
-        Assert.Equal("logged", TireModel.RowProvenance(ordered.HeatRows("synth", "RawB", "wet").Rows));
+        // a simulated row beside a logged one at the same cell answers,
+        // first or last in its table; the logged one is never read
+        var last = PredictSim(new CircuitPredictor(new TireModel(SimModelDto())), "RawA", 61.0);
+        var first = PredictSim(new CircuitPredictor(new TireModel(SimModelDto(simFirst: true))), "RawA", 61.0);
+        Assert.Equal(last, first);
+        Assert.Equal((SimTyp, 70.0), (first.LapTimeTypS, first.OutlapTimeS));
+        // the cell's other condition and the pooled car have logged rows only:
+        // no answer (no fallback wet -> dry, no pooled row)
+        var p = new CircuitPredictor(new TireModel(SimModelDto()));
+        foreach (var (car, cond) in new[] { ("RawA", "wet"), ("Car", "dry"), ("Car", "wet") })
+            Assert.Throws<NoPredictionException>(() => PredictSim(p, car, 61.0, condition: cond));
     }
 
     [Fact]
-    public void Predict_LoggedRowsCarryNoAttribution_AndAveragesReadLoggedRowsOnly()
+    public void Pickers_OfferTheTracksAndCarsOfTheSimulatedHeatRows()
     {
+        // a logged-only artifact offers nothing
+        var logged = new TireModel(RawCarDto());
+        Assert.Empty(logged.AvailableCars);
+        Assert.Empty(logged.AvailableTracks);
+        // RawA's simulated cell: RawA at synth; the pooled car is not offered
+        var model = new TireModel(SimModelDto());
+        Assert.Equal(new[] { "RawA" }, model.AvailableCars);
+        Assert.Equal(new[] { "synth" }, model.AvailableTracks);
+        Assert.Equal("RawA", model.SelectableCar("RawA"));
+        Assert.Null(model.SelectableCar("Car"));
+        Assert.Null(model.SelectableCar("Nobody"));
+        Assert.Null(model.SelectableCar(null));
+        // a pooled and a raw table both count, ordinal order
+        var all = new TireModel(Simulated(RawCarDto()));
+        Assert.Equal(new[] { "Car", "RawA" }, all.AvailableCars);
+        // a track only a raw car's simulated rows cover is offered, and predicted
         var dto = SimModelDto();
-        var p = new CircuitPredictor(new TireModel(dto));
-        foreach (var car in new[] { "Car", "RawB" })
+        var simOnly = new TireModel(dto with
         {
-            var q = PredictSim(p, car, 61.0, corner: "rr");
-            Assert.Equal(("logged", "logged", "logged", false, (string?)null),
-                (q.HeatProvenance, q.LapTimeProvenance, q.OutlapProvenance!, q.UsesSimulation, q.PaceStatus));
-        }
-        // a simulated out-lap alone carries the attribution
-        var raw = RawCarModel().Dto;
-        var outSim = raw with
-        {
-            OutlapTypByTrackRawCarCond = raw.OutlapTypByTrackRawCarCond!
-                .Append(raw.OutlapTypByTrackRawCarCond!.Single() with { Source = "sim", OutlapMovingS = 70.0 }).ToList(),
-        };
-        var o = PredictSim(new CircuitPredictor(new TireModel(outSim)), "RawA", 61.0);
-        Assert.Equal(("logged", "sim", 70.0, true, (string?)null),
-            (o.HeatProvenance, o.OutlapProvenance!, o.OutlapTimeS, o.UsesSimulation, o.PaceStatus));
-        // an averaged fallback reads logged rows only (the lead's ruling of
-        // 2026-11-27): the simulated wet row is not counted ...
-        Assert.Equal((1.0 + 0.6) / 2, new TireModel(dto).LookupG2("synth", "Nobody", "dry").Value, precision: 12);
-        var pooledSim = dto with
-        {
-            G2TypByTrackCarCond = dto.G2TypByTrackCarCond
-                .Select(r => r.Condition == "wet" ? r with { Source = "sim" } : r).ToList(),
-        };
-        var pooled = new TireModel(pooledSim);
-        var nobody = PredictSim(new CircuitPredictor(pooled), "Nobody", 61.0);
-        Assert.Equal(new G2Lookup(1.0, 10, "track_pooled"), pooled.LookupG2("synth", "Nobody", "dry"));
-        Assert.Equal("logged", nobody.HeatProvenance);
-        Assert.Null(nobody.PaceStatus);
-        // ... a car whose rows at the track are all simulated skips to the
-        // track's logged rows, and a track with none to the global logged mean
-        var onlySim = pooledSim with
-        {
-            G2TypByTrackCarCond = pooledSim.G2TypByTrackCarCond.Where(r => r.Condition != "dry")
-                .Append(new G2EntryDto("other", "Car", "dry", 0.5, 3)).ToList(),
-        };
-        var skip = new TireModel(onlySim);
-        Assert.Equal(new G2Lookup(0.5, 0, "global"), skip.LookupG2("synth", "Car", "dry"));
-        Assert.Equal(new G2Lookup(0.5, 0, "global"), skip.LookupG2("synth", "Nobody", "dry"));
-        var lapsSim = onlySim with
-        {
-            LapTimeTypByTrackCarCond = onlySim.LapTimeTypByTrackCarCond.Select(r => r with { Source = "sim" }).ToList(),
-        };
-        Assert.Equal(new LapTimeLookup(90.0, 0, "global"), new TireModel(lapsSim).LookupLapTime("synth", "Nobody", "dry"));
-    }
-
-    [Fact]
-    public void AvailableTracks_IncludesATrackOnlyARawCarsRowsCover()
-    {
-        var dto = SimModelDto();
-        Assert.Equal(new[] { "synth" }, new TireModel(dto).AvailableTracks);
-        var own = dto.G2TypByTrackRawCarCond!.Single(r => r.Source == "sim");
-        var model = new TireModel(dto with
-        {
-            G2TypByTrackRawCarCond = dto.G2TypByTrackRawCarCond!.Append(own with { TrackCanonical = "simonly" }).ToList(),
+            G2TypByTrackRawCarCond = dto.G2TypByTrackRawCarCond!
+                .Append(dto.G2TypByTrackRawCarCond!.Single(r => r.Source == "sim") with { TrackCanonical = "simonly" }).ToList(),
+            LapTimeTypByTrackRawCarCond = dto.LapTimeTypByTrackRawCarCond!
+                .Append(dto.LapTimeTypByTrackRawCarCond!.Single(r => r.Source == "sim") with { TrackCanonical = "simonly" }).ToList(),
+            OutlapTypByTrackRawCarCond = dto.OutlapTypByTrackRawCarCond!
+                .Append(dto.OutlapTypByTrackRawCarCond!.Single(r => r.Source == "sim") with { TrackCanonical = "simonly" }).ToList(),
         });
-        Assert.Equal(new[] { "simonly", "synth" }, model.AvailableTracks);
-        var q = new CircuitPredictor(model).Predict("simonly", "RawA", "dry", 5, 20.0, null, null, "fl", 1.8);
-        Assert.Equal("sim", q.HeatProvenance);
+        Assert.Equal(new[] { "simonly", "synth" }, simOnly.AvailableTracks);
+        var q = new CircuitPredictor(simOnly).Predict("simonly", "RawA", "dry", 5, 20.0, null, null, "fl", 1.8);
         Assert.Equal(2.3, q.G2Typ);
-    }
-
-    // The bundled artifact as it was before the cutover: its simulated rows
-    // taken out and no row carrying a source.
-    private static TireModel WithoutSimulation(TireModel model)
-    {
-        static List<T>? Logged<T>(IReadOnlyList<T>? rows, Func<T, T> unflag) where T : class, IEntryRow =>
-            rows?.Where(r => r.Source != TireModel.Sim).Select(unflag).ToList();
-        var d = model.Dto;
-        return new TireModel(d with
-        {
-            G2TypByTrackCarCond = Logged(d.G2TypByTrackCarCond, r => r with { Source = null })!,
-            G2TypByTrackRawCarCond = Logged(d.G2TypByTrackRawCarCond, r => r with { Source = null }),
-            LapTimeTypByTrackCarCond = Logged(d.LapTimeTypByTrackCarCond, r => r with { Source = null })!,
-            LapTimeTypByTrackRawCarCond = Logged(d.LapTimeTypByTrackRawCarCond, r => r with { Source = null }),
-            OutlapTypByTrackCarCond = Logged(d.OutlapTypByTrackCarCond, r => r with { Source = null }),
-            OutlapTypByTrackRawCarCond = Logged(d.OutlapTypByTrackRawCarCond, r => r with { Source = null }),
-        });
-    }
-
-    [Fact]
-    public void Predict_AnArtifactWithoutSourceFlags_ReadsAsLoggedEverywhere()
-    {
-        var p = new CircuitPredictor(WithoutSimulation(LoadPredictor().Model));
-        foreach (var track in p.Model.AvailableTracks)
-            foreach (var car in p.Model.AvailableCars)
-                foreach (var cond in p.Model.AvailableConditions)
-                {
-                    var q = p.Predict(track, car, cond, 5, 18.0, null, null, "fl", 1.7);
-                    Assert.False(q.UsesSimulation, $"{track}/{car}/{cond}");
-                    Assert.Null(q.PaceStatus);
-                }
-    }
-
-    [Fact]
-    public void Predict_TheBundledArtifactsLoggedCells_ReadAsTheyWouldWithoutTheSimulatedRows()
-    {
-        // the simulated rows sit beside the logged ones and answer only their
-        // own cell: wherever the bundled artifact answers from logged rows, it
-        // is the artifact without them, to the last field (schema §9)
-        var bundled = LoadPredictor();
-        var legacy = new CircuitPredictor(WithoutSimulation(bundled.Model));
-        foreach (var track in bundled.Model.AvailableTracks.Intersect(legacy.Model.AvailableTracks))
-            foreach (var car in bundled.Model.AvailableCars)
-                foreach (var cond in bundled.Model.AvailableConditions)
-                {
-                    var q = bundled.Predict(track, car, cond, 5, 18.0, null, null, "rl", 1.7);
-                    if (q.UsesSimulation) continue;
-                    Assert.Equal(legacy.Predict(track, car, cond, 5, 18.0, null, null, "rl", 1.7), q);
-                }
-    }
-
-    // The kind of row a lookup answers a cell with, as the artifact's
-    // entry_coverage states it (sim_entries.answer): the first row the
-    // condition chain finds ("sim" / "logged"; a curve-less one is "none"
-    // for the curve), else "averaged" (a track or global mean), else "none".
-    // Mirrors the web test.
-    private static string AnswerKind<T>((List<T> Rows, string Step) found, bool curve = false)
-        where T : class, IEntryRow
-    {
-        if (found.Rows.Count == 0) return "none";
-        if (found.Step is "track_car_pooled" or "track_pooled" or "global") return "averaged";
-        if (curve && found.Rows[0] is G2EntryDto { G2VsLapTime: null }) return "none";
-        return found.Rows[0].Source ?? TireModel.Logged;
     }
 
     private static JsonDocument EmbeddedModelJson()
@@ -651,10 +611,10 @@ public class CircuitPredictorTests
     }
 
     [Fact]
-    public void EntryCoverage_IsWhatTheLookupsAnswer()
+    public void EntryCoverage_IsWhatThePredictorAnswers()
     {
         using var doc = EmbeddedModelJson();
-        // An artifact from before the cutover has no coverage to check.
+        // An artifact without the coverage has none to check.
         if (!doc.RootElement.TryGetProperty("entry_coverage", out var cells)) return;
         var p = LoadPredictor();
         var model = p.Model;
@@ -669,16 +629,26 @@ public class CircuitPredictorTests
             var (track, car, cond) = (Get("track_canonical"), Get("car"), Get("condition"));
             var label = $"{track}/{car}/{cond}";
             listed.Add($"{track}|{car}|{cond}");
-            var heat = model.HeatRows(track, car, cond);
-            Assert.True(Get("heat") == AnswerKind(heat), $"{label}: heat");
-            Assert.True(Get("curve") == AnswerKind(heat, curve: true), $"{label}: curve");
-            Assert.True(Get("lap_time") == AnswerKind(model.LapTimeRows(track, car, cond)), $"{label}: lap time");
-            Assert.True(Get("outlap") == AnswerKind(model.OutlapRows(track, car, cond)), $"{label}: out-lap");
-            var q = p.Predict(track, car, cond, 5, 18.0, null, null, "fl", 1.7);
-            Assert.True(q.UsesSimulation == new[] { Get("heat"), Get("lap_time"), Get("outlap") }.Contains("sim"),
-                $"{label}: attribution");
+            // a cell is a prediction exactly when its heat, lap time and
+            // out-lap are simulated (the regeneration script's check)
+            bool simulated = new[] { Get("heat"), Get("lap_time"), Get("outlap") }.All(k => k == "sim");
+            Assert.True(simulated == model.HasPrediction(track, car, cond), $"{label}: prediction");
+            // a cell with no answer says why (#547)
+            Assert.True(simulated != cell.TryGetProperty("reason", out _), $"{label}: reason");
+            if (simulated)
+                Assert.True(double.IsFinite(p.Predict(track, car, cond, 5, 18.0, null, null, "fl", 1.7).ColdPressureBar),
+                    label);
+            else
+                Assert.Throws<NoPredictionException>(() => p.Predict(track, car, cond, 5, 18.0, null, null, "fl", 1.7));
         }
-        Assert.True(offered.SetEquals(listed), "entry_coverage lists every offered cell, and only those");
+        // every offered cell is listed and answered; the others listed are
+        // the cells with no answer (a pooled car, a car not simulated)
+        Assert.True(offered.IsSubsetOf(listed), "entry_coverage lists every offered cell");
+        foreach (var key in offered)
+        {
+            var parts = key.Split('|');
+            Assert.True(model.HasPrediction(parts[0], parts[1], parts[2]), $"{key}: offered and answered");
+        }
     }
 
     [Fact]
@@ -701,16 +671,11 @@ public class CircuitPredictorTests
     private sealed record FixtureCase(
         [property: System.Text.Json.Serialization.JsonPropertyName("label")] string Label,
         [property: System.Text.Json.Serialization.JsonPropertyName("inputs")] FixtureInputs Inputs,
-        [property: System.Text.Json.Serialization.JsonPropertyName("corners")] Dictionary<string, FixtureCornerOutput> Corners,
+        // a no_prediction case has no corners, pace status or pace source
+        [property: System.Text.Json.Serialization.JsonPropertyName("no_prediction")] bool NoPrediction,
+        [property: System.Text.Json.Serialization.JsonPropertyName("corners")] Dictionary<string, FixtureCornerOutput>? Corners = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("g2_pace_source")] string? G2PaceSource = null,
-        [property: System.Text.Json.Serialization.JsonPropertyName("provenance")] FixtureProvenance? Provenance = null,
-        [property: System.Text.Json.Serialization.JsonPropertyName("uses_simulation")] bool? UsesSimulation = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("pace_status")] string? PaceStatus = null);
-
-    private sealed record FixtureProvenance(
-        [property: System.Text.Json.Serialization.JsonPropertyName("heat")] string Heat,
-        [property: System.Text.Json.Serialization.JsonPropertyName("lap_time")] string LapTime,
-        [property: System.Text.Json.Serialization.JsonPropertyName("outlap")] string? Outlap);
 
     private sealed record FixtureInputs(
         [property: System.Text.Json.Serialization.JsonPropertyName("track")] string Track,

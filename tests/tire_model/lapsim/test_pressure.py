@@ -138,11 +138,11 @@ class TestEntries:
         assert [r["track_canonical"] for r in third["g2_typ_by_track_car_cond"]] == ["a", "aa", "b"]
 
     def test_without_an_entry_the_fallback_answers(self):
-        from motorsports_data_notebook.tire_model.predict import _lookup_lap_time
+        from motorsports_data_notebook.tire_model.entry_chain import lookup_lap_time
 
         bare = pr.without_entry(_fold_model(), "a", "c", "dry")
         assert pr.entry_of(bare, "a", "c", "dry") is None
-        assert _lookup_lap_time(bare, "a", "c", "dry")[2] == "global"
+        assert lookup_lap_time(bare, "a", "c", "dry")[2] == "global"
 
     def test_a_placed_entry_answers_the_cell_for_the_raw_cars_too(self):
         """The raw cars' own rows at the cell (#383) are taken out with the
@@ -484,6 +484,26 @@ class TestSimSource:
         assert entry.out_s == pytest.approx(20.0 + part)
         # no heat is counted before the join: the part's heat over the whole rolling time
         assert entry.out_q == pytest.approx(hot * self.FACTOR * part / (20.0 + part))
+
+    def test_the_out_lap_at_the_out_lap_use_where_the_export_has_one(self):
+        """#377: the part from the join driven at the condition's out-lap
+        use, not read at the flying lap's."""
+        track = _oval_track()
+        track.meta["pit"] = {"s_join_m": 400.0, "v_join_ms": 15.0, "rolling_s": 20.0, "n": 12}
+        table = pace.build_table(_ranged(_model(), oval=(0.80, 0.97)), track)
+        src = pr.SimSource.of(table.laps_export(warm_up={"dry": 0.6}), SHARE)
+        flying = src.entry(self.FACTOR, use=0.9)
+        warm = src.entry(self.FACTOR, use=0.9, warm_up="dry")
+        lap = table.warm_up({"dry": 0.6})["dry"][1]
+        assert warm.out_s == pytest.approx(20.0 + lap.lap_time_s)
+        want = heat.sim_heat(lap, SHARE) * self.FACTOR * lap.lap_time_s / warm.out_s
+        assert warm.out_q == pytest.approx(want, rel=1e-12)
+        assert warm.out_s > flying.out_s and (warm.out_q < flying.out_q).all()
+        # nothing else of the entry moves
+        assert warm.lap_time_s == flying.lap_time_s and (warm.q == flying.q).all()
+        # a condition with no out-lap use is read at the flying lap's
+        wet = src.entry(self.FACTOR, use=0.9, warm_up="wet")
+        assert wet.out_s == flying.out_s and (wet.out_q == flying.out_q).all()
 
     def test_placed_and_read_as_the_calculators_read_it(self, source):
         """Fed at its own lap time the entry gives its own heat; at

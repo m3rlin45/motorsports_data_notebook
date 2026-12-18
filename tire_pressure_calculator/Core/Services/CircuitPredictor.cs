@@ -22,7 +22,9 @@ public sealed class CircuitPredictor
 
     /// <summary>
     /// Predict a single corner. Returns the recommended cold pressure (bar
-    /// gauge) plus the intermediate quantities the UI displays.
+    /// gauge) plus the intermediate quantities the UI displays. The entries
+    /// are the simulated rows of the exact cell (track, car, condition); a
+    /// cell without them throws <see cref="NoPredictionException"/> (#547).
     /// </summary>
     public CornerPrediction Predict(
         string track,
@@ -51,10 +53,12 @@ public sealed class CircuitPredictor
                 $"track_condition must be dry or wet; got '{condition}'", nameof(condition));
 
         // The constants are the car the model was fitted as; the entries
-        // (heat, pace curve, lap time, out-lap) are a raw car's own where the
-        // artifact has them (#383).
+        // (heat, pace curve, lap time, out-lap) are the simulated rows of the
+        // car asked for, at the exact cell, and nothing else (#547).
         var entryCar = car;
         car = _model.ResolveCar(car);
+        if (!_model.HasPrediction(track, entryCar, cond))
+            throw new NoPredictionException(track, entryCar, cond);
 
         // One tire on all four corners — the compound applies to every corner.
         var k = _model.LookupK(car, corner, cond);
@@ -62,9 +66,11 @@ public sealed class CircuitPredictor
             k = ck;
         var tau = _model.LookupTau(car, corner, cond);
         // The circuit enters only through its per-corner heat input (v5 has
-        // no track constant); entries without the map fall back to the mean.
-        var g2 = _model.LookupG2(track, entryCar, cond, corner);
-        var lap = _model.LookupLapTime(track, entryCar, cond);
+        // no track constant); a row without the map gives its mean.
+        var g2 = _model.LookupG2(track, entryCar, cond, corner)
+            ?? throw new NoPredictionException(track, entryCar, cond);
+        var lap = _model.LookupLapTime(track, entryCar, cond)
+            ?? throw new NoPredictionException(track, entryCar, cond);
 
         // T_road: user-supplied → sun-cover proxy → fall back to T_air.
         double tRoadC = trackTempC ?? EnergyBalance.TRoadProxyC(
@@ -103,28 +109,19 @@ public sealed class CircuitPredictor
         string? outlapSource = null;
         if (includeOutlap)
         {
-            if (_model.LookupOutlap(track, entryCar, cond, corner) is OutlapLookup o)
-            {
-                outlapS = o.MovingSeconds;
-                outlapG2 = o.G2;
-                outlapSource = o.Source;
-            }
+            var o = _model.LookupOutlap(track, entryCar, cond, corner)
+                ?? throw new NoPredictionException(track, entryCar, cond);
+            outlapS = o.MovingSeconds;
+            outlapG2 = o.G2;
+            outlapSource = TireModel.Sim;
             if (outlapTimeS is double ov)
             {
                 if (ov < 0)
                     throw new ArgumentOutOfRangeException(nameof(outlapTimeS), ov, "outlap time must be >= 0");
                 outlapS = ov;
-                outlapSource = (outlapSource ?? "none") + "+override";
+                outlapSource = TireModel.Sim + "+override";
             }
         }
-        // Where the entry rows read come from: a simulated one carries GSI's
-        // attribution (mirrors predict.py).
-        var heatProvenance = TireModel.RowProvenance(_model.HeatRows(track, entryCar, cond).Rows);
-        var lapTimeProvenance = TireModel.RowProvenance(_model.LapTimeRows(track, entryCar, cond).Rows);
-        var outRows = includeOutlap ? _model.OutlapRows(track, entryCar, cond).Rows : new List<OutlapEntryDto>();
-        string? outlapProvenance = outRows.Count > 0 ? TireModel.RowProvenance(outRows) : null;
-        bool usesSimulation = heatProvenance == TireModel.Sim || lapTimeProvenance == TireModel.Sim
-            || outlapProvenance == TireModel.Sim;
         var paceStatus = _model.PaceStatus(track, entryCar, cond, lapTimeForClockS);
 
         double warmupFrac = tau.ValueSeconds > 0
@@ -174,10 +171,6 @@ public sealed class CircuitPredictor
             OutlapG2: outlapG2,
             OutlapSource: outlapSource,
             TAfterOutlapC: tAfterOutlapC,
-            HeatProvenance: heatProvenance,
-            LapTimeProvenance: lapTimeProvenance,
-            OutlapProvenance: outlapProvenance,
-            UsesSimulation: usesSimulation,
             PaceStatus: paceStatus);
     }
 }
@@ -209,12 +202,7 @@ public sealed record CornerPrediction(
     double OutlapG2 = 0.0,
     string? OutlapSource = null,
     double? TAfterOutlapC = null,
-    // Provenance of the entry rows read: "sim" | "logged" (out-lap: null when
-    // none was read); UsesSimulation shows GSI's attribution; PaceStatus is a
-    // simulated curve's status at the lap time ("ok", "outside_support",
-    // "no_solution"), else null.
-    string HeatProvenance = TireModel.Logged,
-    string LapTimeProvenance = TireModel.Logged,
-    string? OutlapProvenance = null,
-    bool UsesSimulation = false,
+    // The simulated pace curve's status at the lap time ("ok",
+    // "outside_support", "no_solution"); null for a row without a curve.
+    // OutlapSource is "sim" or "sim+override" (null: no out-lap integrated).
     string? PaceStatus = null);

@@ -91,7 +91,9 @@ class TableExport:
     ``assumes`` are the table's; ``made`` says when and at which commit
     the laps were driven. A committed export (:mod:`.sim_export`) also
     names its ``raw_car`` and holds its ``fed`` use (``{"use", ...}``: the
-    lap an entry stands for)."""
+    lap an entry stands for). ``warm_up`` is, per condition that has one,
+    the out-lap driven at the cell's out-lap use (#377, :mod:`.outlap`):
+    ``(use, bins)`` of the same part from the join to the line."""
 
     layout_id: str
     car: str
@@ -107,6 +109,7 @@ class TableExport:
     made: dict = field(default_factory=dict)
     raw_car: str = ""
     fed: dict = field(default_factory=dict)
+    warm_up: dict[str, tuple[float, LapBins]] = field(default_factory=dict)
 
     def rounded(self, digits: int = 7) -> "TableExport":
         """The export with every number to ``digits`` significant digits:
@@ -128,6 +131,10 @@ class TableExport:
             made=dict(self.made),
             raw_car=self.raw_car,
             fed=_sig_dict(self.fed, digits),
+            warm_up={
+                key: (sig(use, digits), _sig_bins(bins, digits))
+                for key, (use, bins) in self.warm_up.items()
+            },
         )
 
     def heat_knots(self, share: ShareParams) -> np.ndarray:
@@ -142,6 +149,15 @@ class TableExport:
             return None
         part = np.array([bins.lap_time_s for bins in self.out])
         return part, np.vstack([lap_heat(bins, share) for bins in self.out])
+
+    def warm_up_heat(self, share: ShareParams) -> dict[str, tuple[float, np.ndarray]]:
+        """``(part_s, heat)`` of the out-lap driven at the out-lap use,
+        per condition that has one: how long the part from the join to
+        the line takes and its mean heat rate per tyre over that time."""
+        return {
+            key: (float(bins.lap_time_s), np.asarray(lap_heat(bins, share)))
+            for key, (_use, bins) in self.warm_up.items()
+        }
 
     def at(self, lap_time_s: float, values: np.ndarray) -> np.ndarray:
         """``values`` (one row per knot, positive) at a lap time: log-log
@@ -200,6 +216,16 @@ class TableExport:
             "made": self.made,
             **({"raw_car": self.raw_car} if self.raw_car else {}),
             **({"fed": self.fed} if self.fed else {}),
+            **(
+                {
+                    "warm_up": {
+                        key: {"use": float(use), "out": _bins_to_dict(bins)}
+                        for key, (use, bins) in self.warm_up.items()
+                    }
+                }
+                if self.warm_up
+                else {}
+            ),
         }
 
     @classmethod
@@ -221,6 +247,10 @@ class TableExport:
             made=dict(data.get("made") or {}),
             raw_car=str(data.get("raw_car") or ""),
             fed=dict(data.get("fed") or {}),
+            warm_up={
+                str(key): (float(own["use"]), _bins_from_dict(own["out"]))
+                for key, own in (data.get("warm_up") or {}).items()
+            },
         )
 
     def save(self, path: Path) -> None:

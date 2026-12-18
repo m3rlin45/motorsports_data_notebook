@@ -1311,7 +1311,8 @@ tables again per raw car (`*_by_track_raw_car_cond`, §2.7), from the pooled
 entries' own builders on each raw car's laps alone (the pace curve through
 the pooled car's shares). A raw car has a row only where it has its own heat
 at the cell; its lap time, curve and out-lap come with it. The lookups
-(`predict._entry_row`, the web and C# ports alike) walk the condition chain
+(then `predict._entry_row`, the web and C# ports alike; since #547 the
+research harness's `entry_chain.entry_row` only, §2.12 "One lookup") walk the condition chain
 and at each step read the raw car's own row before the pooled car's, so the
 condition comes first: a KK-F wet session with no KK-F wet entry reads the
 FJ wet entry, not the KK-F dry one. Each table walks the chain alone, so an
@@ -1387,7 +1388,8 @@ CLI, the web and C# ports, the parity fixture's KK-SII cases), and the
 calculators' car picker lists the raw cars (Inferno 86, KK-F, KK-F-V2,
 KK-SII) in place of the FJ; a saved FJ keeps working on the pooled entries
 and stays in the list while it is selected; an artifact without the tables
-lists the pooled cars as before. The constants and the prefills (compounds,
+lists the pooled cars as before. (Since #547 a saved FJ is not offered: it
+has no simulated entry, and the picker falls to the first offered car.) The constants and the prefills (compounds,
 corner defaults, hot-pressure targets) resolve a raw name to the FJ.
 
 **The guard** (rule (b), chosen 2026-11-26): a raw car's own entry is
@@ -1638,7 +1640,9 @@ drawing conclusions about the tread constants.
 ### 2.7 Artifact: `tire_model.json`
 
 The model serializes to a versioned JSON committed under
-`data/tire_dataset/tire_model.json` (`schema_version: 5`). Top-level keys:
+`data/tire_dataset/tire_model.json` (`schema_version: 6`; 6 since #547,
+when the logged entries left it: the calculators read 5 and 6). Top-level
+keys:
 
 Fitted tables:
 
@@ -1652,6 +1656,12 @@ Fitted tables:
   (§2.11)
 - `heat_input` — the schema-v5 heat input: form, `v_ref_ms`, `force_exp`,
   `speed_exp`, `geometry_by_car`, `drive_by_car`, `brake_by_car`
+- **The entry tables** (the next four bullets and the raw-car tables) hold
+  simulated rows only since schema 6 (#547; `sim_entries.ship_entries`).
+  The fit makes logged entries of the same shape and keeps them in memory,
+  where the folds, the gates and the holdout read them; they are not
+  written. Pooled tables hold the Inferno 86's rows, raw-car tables the FJ
+  raw cars'; there is no pooled FJ row.
 - `g2_typ_by_track_car_cond` — ⟨q⟩ lookup; each entry carries the
   per-corner `q_typ_by_corner` (schema v5) and may carry a
   `g2_vs_lap_time` piecewise-linear curve with per-corner series
@@ -1669,8 +1679,7 @@ Fitted tables:
   `car` the car the session names. A raw car has a row only where it has
   its own heat at the (track, condition) on at least two training sessions
   with a pace curve (the guard), and its lap time and pace curve come with
-  it. Consumers that do not know the tables read the pooled
-  entries as before
+  it (the fit's logged rows; the artifact's are simulated)
 - **Simulated rows** (the cutover; additive in schema 5;
   `sim_entries.place_simulated`): rows of the three entry tables and their
   raw-car siblings that carry `source: "sim"`. A row without `source` is
@@ -1678,9 +1687,8 @@ Fitted tables:
   (`data/lapsim/tracks/`, whose road bank is processed from GSI's elevation
   tiles), and any prediction that reads one shows GSI's attribution.
   - **Where they sit:** the FJ's raw cars' rows go in the raw-car tables;
-    the Inferno 86's go in the pooled tables. The pooled FJ rows stay
-    logged. A simulated row is added beside the logged row of the same
-    key, never in its place.
+    the Inferno 86's go in the pooled tables. They were added beside the
+    logged rows of the same key until schema 6 took the logged rows out.
   - **Shape:** the row shape is unchanged. `n_laps_used` is 0. A simulated
     heat row's `g2_vs_lap_time` is the pace table's knots: any number of
     them, rising lap times, `method: "sim"`, read linearly as every curve
@@ -1688,39 +1696,45 @@ Fitted tables:
     times of the car's logged range of use at the layout, or of its range
     over its layouts where it has not run this one. A wet row's slow end is
     the wet laps'.
-  - **Wet:** a wet cell carries a simulated row only where
-    the model has a logged lap time for that exact condition (rule (c),
-    §2.12 "The cutover"). Elsewhere it reads the logged chain.
-  - **How they are read** (schema §9 of the cutover; `predict._entry_row`,
-    `_answering_rows`, mirrored in both ports):
-    - A simulated row answers only its own exact condition, chosen by its
-      `source`, never by its place in the table. The order at the exact
-      step is raw sim, raw logged, pooled sim, pooled logged.
-    - A condition fallback (wet → dry) reads logged rows only, the
-      raw car's before the pooled car's.
-    - The averaged steps (`track_car_pooled`, `track_pooled`, `global`)
-      average logged rows only, and a step with none is skipped. So a car
-      with no simulated entry of its own reads what it read before.
-  - **What a prediction reports:** `predict_cold_pressure` (and both ports)
-    reports `heat_provenance`, `lap_time_provenance`, `outlap_provenance`
-    (`sim` / `logged`) and `uses_simulation`. It also reports
-    `pace_status` for the lap time, read from a simulated curve only:
+  - **Wet:** every cell with a committed track and a car model carries a
+    simulated wet row for the heat, the curve and the lap time, read at
+    the raw car's wet fed use (§2.12 "The wet cells from the wet car").
+    Until 2026-12-17 only a cell where the model had a logged lap time for
+    that exact condition did (rule (c), §2.12 "The cutover").
+  - **How they are read** (#547, §2.12 "One lookup"; `predict.cell_row`,
+    mirrored in both ports): a prediction reads the simulated row of the
+    exact cell (track, car, condition) in each of the three tables: a raw
+    car's in the raw-car tables, any other car's in the pooled ones. A
+    row's `source` decides, never its place in the table. A logged row is
+    never read, and there is no condition fallback and no averaged step: a
+    cell without a simulated heat, lap-time and out-lap row is no
+    prediction (`NoPrediction` in Python and the CLI, a plain message in
+    the calculators). The pickers list the tracks and cars that have a
+    simulated heat row.
+  - **What a prediction reports:** every prediction reads simulated rows,
+    so the calculators show GSI's attribution with every one. The out-lap's
+    `outlap_source` is `sim`, or `sim+override` for a typed out-lap
+    time. `predict_cold_pressure` (and both ports) also reports
+    `pace_status` for the lap time, read from the cell's curve:
     - `no_solution` under its fastest knot (answered there, by the clamp);
     - `outside_support` outside `support`, or past the slowest knot;
     - `ok` otherwise.
 
-    Both are display only: the calculators show the GSI line and a short
-    flag. No number depends on them.
-- `entry_coverage` — one row per cell the calculators offer (every track
-  with a row × every car the picker lists × dry, wet), with
-  `layout_id`. For each of `heat`, `lap_time`, `outlap` and `curve` it gives
-  the kind of row the lookup answers with: `sim`, `logged`, `averaged` (a
-  track or global mean) or `none`. It also carries `sim_only`, and a
-  `reason` where nothing answers `sim`. The ports ignore it at run time,
-  and their tests hold their own lookups to it.
+    It is display only: the calculators show a short flag. No number
+    depends on it.
+- `entry_coverage` — the cells the simulation answers and those it does
+  not (`sim_entries.coverage`): every track with a simulated row × every
+  car the picker lists, every fitted car, every raw car `car_aliases`
+  names and every car the export notes × dry, wet, with `layout_id`. For
+  each of `heat`, `lap_time`, `outlap` and `curve` it gives whether the
+  cell has its simulated row: `sim` or `none`. A cell with no prediction
+  carries a `reason` (a pooled car, no simulated laps for the car at the
+  track, no wet fed use, ...). The ports ignore it at run time, and their
+  tests hold their own lookup to it: every offered cell is listed and
+  answered, and a cell has a reason exactly when it has no prediction.
 - `simulation` — the cutover's provenance: `placed`, `export` (when, from
-  which commit and dataset), `conditions`, `rules`, `cells`,
-  `logged_cells_moved` (empty by construction) and `attribution`. The last
+  which commit and dataset), `conditions`, `rules`, `cells` and
+  `attribution` (`logged_cells_moved` went with schema 6). The last
   is GSI's wording in `ja` and `en`, which the tests hold equal to the
   calculators' `GsiAttribution` string.
 - `rain_thermal` — how rain τ/K are fitted (τ bound, session minimum; §2.9)
@@ -1731,16 +1745,15 @@ Config + provenance:
   / `KK-SII` → `FJ`: near-identical FJ-series machines on the same tires
   train one car; the KK-F-V2 is the KK-F with a new intake). Every
   constant is looked up by the pooled label, so raw names keep working;
-  the entries (heat, pace curve, lap time, out-lap) are read for a raw car
-  from its own rows first, at each step of the condition chain, then from
-  the pooled car's (§2.5a). The track and global fallbacks average the
-  pooled tables' logged rows only.
+  the entries (heat, pace curve, lap time, out-lap) are a raw car's own
+  simulated rows, never the pooled car's (#547).
 - `g2_lap_time_model` — pace-scaling method (`uniform_scaled_lap_shares`), physics fallback exponent, multiplier clamp
 - `energy_balance` — the `w_road` config + T_road proxy formula
 - `gay_lussac`, `conditions`, `corners`, `priors_when_no_fit`,
   `min_samples_per_bucket` — constants the consumers sanity-check against
-- `fallback_order_for_K`, `fallback_order_for_condition_lookups` —
-  declarative fallback chains
+- `fallback_order_for_K` — the declarative fallback chain of K
+  (`fallback_order_for_condition_lookups` went with schema 6: the entries
+  have no fallback)
 - `sensor_blacklist_applied` — audit trail of masked (session, corner) pairs
 - `schema_version`, `fit_at_utc`, `model_form`
 
@@ -5995,7 +6008,9 @@ from the table #206 first specified in the four ways its note of
 *The out-lap.* Each knot also has the part of a lap from the pit exit's
 join to the line, begun at the speed the logged out-laps have at the
 join and driven at the knot's use; the car is driven on round the lap,
-so it reaches the line as a lap that goes on. Gate B2 now keeps the join
+so it reaches the line as a lap that goes on. (A served entry's out-lap
+is the same part driven at an out-lap use of its own since 2026-12-18,
+#377: "The out-lap at an out-lap use" below.) Gate B2 now keeps the join
 speed beside the join's place and the rolling time (`meta.pit`):
 
 | layout | join (m) | speed at the join (m/s; 10th–90th) | rolling before it (s) | out-laps |
@@ -7580,6 +7595,14 @@ direct solve.
     chain's 1 s bins (`TableExport`);
   - the raw car's fed use, the layout's own where it has run the layout,
     else the median over its layouts;
+  - its wet fed use (`fed.wet`, since 2026-12-17, below): the same reading
+    of its wet sessions, the layout's own where it has run the layout in
+    the wet, else the median over its layouts with wet sessions, else its
+    car model's;
+  - its out-lap use per condition (`fed.outlap`, #377, since 2026-12-18,
+    below), read from its logged out-laps: the layout's own where it has
+    them there, else the median over its layouts, else its car model's;
+    and the out-lap driven at it (`warm_up`);
   - the table's support (dry and wet ranges of use);
   - what it assumes, and the commit, date and dataset it was made at;
   - an index with GSI's attribution.
@@ -7615,14 +7638,20 @@ direct solve.
 - **What a cell is served** (`lapsim/served.py`, the shipping rules):
   - **dry:** the table read log-log at the fed use's lap time, with the
     knots as its curve (`method: "sim"`, `support`);
-  - **wet:** served only where the model has a logged typical lap
-    time for exactly that condition. The dry table is read there (#208's
-    ruling), and the lap-time row stays the logged one. Elsewhere the cell
-    keeps its logged answer (the lead, 2026-11-27: a dry pace must not
-    become a wet prefill);
-  - **out-lap:** the car's own logged out-lap wherever the condition chain
-    reaches one at the track. Only where none does is it the simulated
-    out-lap, which is driven at the flying knob (#377).
+  - **wet:** the wet car run on the track (the owner, #547; since
+    2026-12-17, below): the same table read at the raw car's wet fed use,
+    so the heat, the curve and the lap time are all the simulation's and
+    no logged wet lap time is needed. Until then a wet cell was served
+    only where the model had a logged typical lap time for exactly that
+    condition, the table read there and the lap-time row left the logged
+    one (the lead, 2026-11-27: a dry pace must not become a wet prefill);
+  - **out-lap:** the simulated one in every simulated cell (the owner,
+    #547; since 2026-12-18, below): the track's rolling time to the pit
+    exit's join, then the part from the join to the line driven at the
+    cell's out-lap use (#377), or at the flying lap's use where the car
+    model has no out-lap in the condition. Until then it was the car's own logged out-lap
+    wherever the condition chain reached one at the track, and the
+    simulated out-lap, driven at the flying knob, only where none did.
 - **Beside, not in place of** (schema §9, `predict._entry_row`):
   - A simulated row is added beside the logged rows at its key and answers
     only its own exact condition.
@@ -7633,6 +7662,7 @@ direct solve.
   - So every cell the simulation does not serve reads exactly what it read
     before. `place_simulated` refuses to write if any moved
     (`logged_cells_moved`).
+  - Since #547 no logged row is read at all ("One lookup", below).
   - The FJ raw cars' rows go in #383's raw tables, so a saved FJ reads the
     pooled rows, which stay logged.
 - **What the artifact says** (recorded as `simulation` and `entry_coverage`):
@@ -7652,7 +7682,11 @@ direct solve.
   - `--served-steps` scores the committee's rules (simfix's `table_logout`)
     and each step from them to the shipping ones in the same run, as side
     arms kept out of the common rows: the simulated out-lap, the raw-car
-    rows, the rounding.
+    rows, the rounding. Two more are what ships but for its out-lap
+    (#377): `logged_outlap` (the logged out-lap wherever the chain reaches
+    one) and `flying_outlap` (the simulated out-lap at the flying lap's
+    use). Since #547 the holdout scores the shipped arm alone ("The
+    holdout scores what ships", below), and these options are gone.
   - `SIM_CONDITIONS` was dry, damp and wet, on the re-evaluation below;
     dry and wet since damp was removed (2026-12-12, §2.9).
 - **Two commits** (the lead's ruling (B)):
@@ -7711,6 +7745,363 @@ paired per lap and tyre, ± session / date-clustered SE:
   lap the fit's filters keep, so that cell has no logged entry and is
   sim-only. The refresh enters as training data, and as the simulation's
   fed uses at those two cells.
+
+**The wet cells from the wet car (#547; 2026-12-17).** The owner's
+decision: a wet cell is the wet car run on the track, and needs no
+logged wet lap. The car model's wet side is the same car at a lower use
+on the same track (gate D2), so what was missing was the use.
+
+- **The wet fed use** (`pressure_gate.fed_uses`) is made as the dry one
+  (`car_gate.fed_use`), on the wet sessions: the use at which the car's
+  lap of the layout takes a wet session's median flying lap time, the
+  median over the sessions at a layout, then over the raw car's layouts
+  with wet sessions. A layout the raw car has run in the wet takes its
+  own, any other layout the median over those, and a raw car with no wet
+  session takes the median of its car model's raw cars that have one. It
+  is a fitted input of the car model like the dry one: a fold makes it
+  from the sessions left, and the export carries it in each file
+  (`fed.wet`, with where it is from).
+- **On all data:**
+
+  | raw car | wet fed use at its wet layouts (sessions) | elsewhere | dry fed use |
+  |---|---|---|---|
+  | Inferno 86 | Sodegaura 0.503 (6), Tsukuba 0.612 (10) | 0.558 | 0.77–0.93 |
+  | KK-SII | Fuji 0.502 (4), Tsukuba 0.650 (5) | 0.576 | 0.79–0.85 |
+  | KK-F | Tsukuba 0.685 (5) | 0.685 | 0.87–0.88 |
+  | KK-F-V2 | none | 0.685 (the KK-F's) | 0.86 |
+
+  One car's wet layouts differ by 0.11 and 0.15 of use, far more than its
+  dry ones: the days were not equally wet. A carried wet fed use is
+  therefore a weaker reading than a carried dry one. The KK-F's rests on
+  Tsukuba alone, so its wet lap at Fuji is 124.5 s where the KK-SII's,
+  from its own wet Fuji sessions, is 138.3 s.
+- **What a wet cell reads** (`served.sim_entry`): the heat, the curve and
+  the typical lap time, all from the table at the wet fed use, written
+  beside the logged rows as in the dry. A wet cell has no simulated entry
+  only where the raw car has no wet fed use (no raw car of its car model
+  has a wet session) or the table has no lap of it; `entry_coverage`
+  gives the reason. The out-lap is not changed here.
+- **Coverage** (`entry_coverage`, the 20 offered wet cells; the 20 dry
+  ones are unchanged):
+
+  | lookup | before | after |
+  |---|---|---|
+  | heat, curve | 7 sim, 6 logged, 7 averaged | 20 sim |
+  | lap time | 13 logged, 7 averaged | 20 sim |
+  | out-lap | 13 logged, 7 averaged | 13 logged, 7 sim |
+
+  Of the 13 cells that were not simulated, 6 answered with the cell's dry
+  entry (the wet falling back to the dry) and 7 with a track average. Of
+  the 13 logged out-laps, 6 are the cell's dry out-lap by the same
+  fallback.
+- **The prefilled wet lap time** is now the simulation's. Where the raw
+  car has logged wet laps of its own it moved by −1.1 to +1.3 s (the
+  Inferno 86, the KK-F and the KK-SII at Tsukuba, the KK-SII at Fuji).
+  Where it was the pooled car's, another condition's or a track average
+  it moved by much more: the KK-F at Fuji from 139.3 s (the pooled formula
+  cars', which are the KK-SII's sessions) to 124.5 s, the Inferno 86 at
+  Fuji from 130.1 s (its dry lap) to 146.8 s, at Sodegaura from 79.9 s
+  (dry) to 98.9 s, at Suzuka from 143.7 s (the formula cars' lap) to
+  181.5 s. Four of the
+  Inferno 86's five wet laps (all but Tsukuba) are slower than the slow
+  end of the wet support of their own curve by 2 to 7 s, so the
+  calculators flag the prefilled pace there.
+- **The standing holdout** (strict, the standing draw, 16 folds, 131
+  sessions, 5,912 rows; mbar) before and after, on the same folds and the
+  same rows:
+
+  | | calculator | served before | served after | after − before, per session |
+  |---|---|---|---|---|
+  | all | 35.47 | 35.58 | 35.58 | +0.000 ± 0.001 |
+  | dry (111 sessions) | 35.43 | 35.63 | 35.63 | 0 (no row moved) |
+  | wet (20) | 35.74 | 35.28 | 35.29 | +0.001 ± 0.008 |
+
+  The calculator's rows are the same row for row. No wet prediction moved
+  by more than 0.27 mbar: a held-out session is asked at its own lap
+  time, and the heat at a typed lap time is the table's whatever lap the
+  entry stands for. **The holdout scores none of the newly simulated
+  cells.** All 20 held-out wet sessions are in the four buckets with
+  logged wet laps (the Inferno 86, the KK-F and the KK-SII at Tsukuba, the
+  KK-SII at Fuji), which were served from the simulation before. What the
+  change adds is coverage, and it is not scored.
+
+**The out-lap at an out-lap use (#377; 2026-12-18).** The owner's
+decision (#547): the out-lap of every simulated cell comes from the
+simulation, with #377's model of a warm-up out-lap in place of the
+flying lap's use. The logged out-lap no longer answers a simulated cell.
+
+- **The out-lap use** (`lapsim/outlap.py`) is the use at which the car's
+  simulated part from the pit exit's join to the line takes as long as a
+  logged out-lap took over the same distance.
+  - *Measured* per out-lap from the pit: the time over its last D metres
+    before the line, by the distance driven, D being the track's length
+    less the join (`meta.pit`). The time before the join is not read (the
+    pit lane, where an out-lap may stand): in an entry it is the track's
+    rolling time, as before.
+  - *Solved* with the session's own car (its day's powertrain, shift
+    point, gears and air, as the fed use is): the part is driven from the
+    join speed at seventeen uses from 0.2 to 1 and the logged time read
+    log-log between them. A part slower than the slowest is 0.2, one
+    faster than a use of 1 is 1.
+  - *Read* per raw car and condition, as the fed use is
+    (`outlap.cell_use`): a session's is the median of its out-laps, a
+    layout's the median of its sessions, and a cell reads
+    1. the raw car's own at the layout, where it has out-laps from the
+       pit there in the condition;
+    2. else the median over the raw car's layouts that have;
+    3. else its car model's other raw cars', read the same way (theirs at
+       the layout, else the median over their layouts);
+    4. else none, and the out-lap stays at the flying lap's use.
+  - A fold reads it from the out-laps of the sessions left, with the
+    fold's car, on the fold's own tracks and their pit exits.
+  - #377 asked for the raw car's *other* layouts only (what is specific
+    to a cell must not come from the cell's logged laps, #375). That
+    reading was built and measured first, and the owner chose the
+    layout's own on its result (below). The cell's out-laps give one
+    number, a use; the out-lap's heat, and its time before the join, are
+    the simulation's.
+- **Driven, not read off the knots:** the export holds, per condition, the
+  part from the join driven at the cell's out-lap use (`warm_up`, binned
+  as every lap is; `fed.outlap` says the use and where it is from), so a
+  use under the table's slowest knot needs no extrapolation.
+  `SimSource.entry` takes it for the entry's out-lap; the heat, the curve
+  and the lap time are untouched.
+- **On all data** (198 out-laps from the pit, in 175 sessions), the
+  out-lap use of each cell. A figure with sessions in brackets is the raw
+  car's own at the layout; *c* is the median over the raw car's layouts,
+  *m* the car model's other raw car's.
+
+  | raw car | | Fuji | Motegi | Sodegaura | Suzuka | Tsukuba |
+  |---|---|---|---|---|---|---|
+  | Inferno 86 | dry | 0.73 (24) | 0.80 (3) | 0.63 (42) | 0.68 *c* | 0.50 (3) |
+  | | wet | 0.37 *c* | 0.37 *c* | 0.33 (3) | 0.37 *c* | 0.42 (7) |
+  | KK-SII | dry | 0.61 (4) | 0.68 (4) | 0.65 *c* | 0.73 (17) | 0.62 (27) |
+  | | wet | 0.46 (4) | 0.50 *c* | 0.50 *c* | 0.50 *c* | 0.54 (5) |
+  | KK-F | dry | 0.73 (7) | 0.73 *c* | 0.73 *c* | 0.71 (6) | 0.74 (12) |
+  | | wet | 0.62 *c* | 0.62 *c* | 0.62 *c* | 0.62 *c* | 0.62 (4) |
+  | KK-F-V2 | dry | 0.79 (2) | 0.74 *c* | 0.74 *c* | 0.74 *c* | 0.69 (1) |
+  | | wet | 0.62 *m* | 0.62 *m* | 0.62 *m* | 0.62 *m* | 0.62 *m* |
+
+  - 18 cells read the layout's own (13 dry, 5 wet), 17 the raw car's
+    other layouts (7 dry, 10 wet) and 5 the car model's: the KK-F-V2 has
+    no wet session, and reads the KK-F's (its own at Tsukuba, the same
+    figure elsewhere, the KK-F's only wet out-laps being Tsukuba's). **No
+    cell is without an out-lap use.**
+  - The out-lap use is 0.65 to 0.92 of the fed use at the same layout.
+  - **It differs between one car's layouts by up to 0.29** (the Inferno
+    86 in the dry), several times what the fed use does. A value carried
+    from the other layouts is therefore often not near the layout's own,
+    which is what the comparison below measures.
+  - Several rest on few sessions: the KK-F-V2's dry ones on 1 and 2, the
+    Inferno 86's at Motegi and Tsukuba on 3.
+- **Against the logged out-lap of the same cell** (the 13 dry and 7 wet
+  cells that have one; the out-lap's energy, time × mean heat, simulated
+  over logged): at the flying use 1.07 in the median dry cell (1.00–1.31)
+  and 1.09 in the wet (1.04–1.32); at the out-lap use 0.95 in the dry
+  (0.88–1.08) and 0.99 in the wet (0.89–1.23). With the other layouts
+  only it was 0.95 (0.86–1.26) and 1.09 (0.70–1.23).
+- **Coverage** (`entry_coverage`): every one of the 40 offered cells
+  (five tracks, four raw cars, dry and wet) now answers `sim` for the
+  heat, the lap time, the out-lap and the curve. Before, the out-lap was
+  logged in 13 dry and 13 wet cells, 6 of the wet ones by the fallback to
+  the cell's dry out-lap; a cell no longer reads another condition's
+  out-lap.
+- **The standing holdout** (strict, the standing draw, 16 folds, 131
+  sessions, 5,912 rows on 48 dates; mbar). The run scores what ships
+  beside the two out-laps it replaces, as side arms on the same rows
+  (`--served-steps logged_outlap flying_outlap`): the logged out-lap
+  wherever the chain reaches one (what shipped before), and the simulated
+  out-lap in every cell at the flying lap's use. The reading from the
+  other layouts only is the run before it, on the same folds and rows
+  (the calculator's rows and both side arms the same row for row).
+
+  | | calculator | logged out-lap (before) | flying use | out-lap use, other layouts only (not adopted) | out-lap use (ships) |
+  |---|---|---|---|---|---|
+  | all | 35.47 | 35.58 | 35.93 | 35.89 | 35.64 |
+  | dry (111 sessions) | 35.43 | 35.63 | 36.06 | 35.96 | 35.68 |
+  | wet (20) | 35.74 | 35.29 | 35.14 | 35.45 | 35.42 |
+  | lap 1 bias, stints from the pit exit (539 rows) | +5.55 | +5.49 | +10.66 | +4.01 | +4.26 |
+  | the same, dry (454) | +7.06 | +6.90 | +12.24 | +5.50 | +5.70 |
+  | the same, wet (85) | −2.51 | −2.08 | +2.22 | −3.93 | −3.41 |
+
+  Per session, ± session / date-clustered SE (nearer the TPMS on):
+
+  | | all | dry | wet |
+  |---|---|---|---|
+  | ships − logged out-lap | **+0.04 ± 0.07 / 0.07** (49 of 131) | +0.02 ± 0.07 / 0.08 (41 of 111) | +0.11 ± 0.21 / 0.25 (8 of 20) |
+  | ships − flying use | −0.29 ± 0.19 / 0.18 (67) | −0.45 ± 0.20 / 0.20 (59) | +0.58 ± 0.48 / 0.22 (8) |
+  | ships − calculator | +0.19 ± 0.13 / 0.15 (53) | +0.24 ± 0.14 / 0.16 (43) | −0.08 ± 0.39 / 0.50 (10) |
+  | before − calculator | +0.16 ± 0.11 / 0.13 (55) | +0.22 ± 0.12 / 0.14 (45) | −0.19 ± 0.29 / 0.35 (10) |
+  | other layouts only − logged out-lap | +0.36 ± 0.15 / 0.14 (45) | +0.39 ± 0.17 / 0.15 (38) | +0.18 ± 0.37 / 0.41 (7) |
+  | ships − other layouts only | −0.32 ± 0.12 / 0.11 (75) | −0.37 ± 0.14 / 0.12 (67) | −0.07 ± 0.23 / 0.21 (8) |
+
+- **#377's gate.**
+  - *Against the borrowed logged out-lap:* the shipped arm is 0.06 mbar
+    above it pooled and +0.04 ± 0.07 per session, not told apart from it.
+    Against the flying use it gains 0.29 ± 0.18 (#377 measured 0.25 for
+    the logged out-lap; here the logged out-lap gains 0.35).
+  - *The first lap's bias* falls from +10.7 at the flying use to +4.3,
+    1.3 below the calculator's; in the dry +5.7 against +7.1. In the wet
+    it is −3.4 against the calculator's −2.5 and the logged out-lap's
+    −2.1: further from zero than either.
+  - *The wet* gains nothing from any warm-up out-lap: the flying use has
+    the lowest wet MAE of the three (35.14; the logged out-lap 35.29,
+    what ships 35.42, +0.58 ± 0.22 date-clustered on 20 sessions of 8
+    dates). The logged out-lap had the same sign.
+  - *The emptied cells* (#377's +2.4 mbar, a cell with no logged out-lap
+    reading another condition's) were not measured again: that figure is
+    from a one-off date-left-out run and no committed command gives it
+    (gate F, `check-pressure`, has no such row, and its simulated entries
+    are not placed by the serving rules). What stands in its place is the
+    provenance above: no cell's out-lap lookup leaves the cell's own
+    simulated row.
+- **The reading from the other layouts only, and why it was not
+  adopted.** Its first-lap bias was as good (+4.0), but its MAE was 0.36
+  mbar worse than the logged out-lap's (2.5 date-clustered SE) and no
+  better than the flying use's (+0.03 ± 0.22): of the 0.35 the logged
+  out-lap is worth it recovered 0.04. It was too cold in some cells and
+  too hot in others. The Inferno 86 at Fuji (22 sessions) was given 0.63
+  where its own out-laps are at 0.73, and its first lap went from −5.0 to
+  −12.4 (MAE +1.07 against the logged out-lap; with its own, −6.7 and
+  +0.27). The KK-SII at Tsukuba in the dry (31) was given 0.68 where its
+  own are at 0.62, +16.4 to +21.1 (MAE +0.54; with its own, +18.9 and
+  +0.28). So the part driven from the join at an out-lap use stands in
+  for the logged out-lap, and what cost the 0.36 was carrying the use
+  between layouts.
+- The holdout scores nine cells (a raw car at a track in a condition).
+  Each had a logged out-lap of the car's before, and each reads its
+  layout's own out-lap use in every fold. The 17 cells that read the raw
+  car's other layouts and the 5 that read the car model's are not scored;
+  the comparison above is the measure of what a carried use costs.
+
+**One lookup (#547; 2026-12-17).** The owner's decision: the calculators
+are all in on the simulation. A prediction reads the simulated rows of the
+exact cell and nothing else; where the simulation has no answer there is no
+prediction, said plainly.
+
+- **The lookup** (`predict.cell_row`, `TireModel.cellRow` in the web app,
+  `TireModel.CellRow` in C#): for the heat (and its pace curve), the
+  typical lap time and the out-lap, the row of the three tables at
+  (track, car, condition) whose `source` is `sim`. A raw car (one
+  `car_aliases` names) reads the raw-car tables, any other car the pooled
+  ones. Gone: the condition chain (wet → dry), the averaged steps
+  (`track_car_pooled`, `track_pooled`, `global`), a raw car reading its
+  pooled car's rows, and every read of a logged row.
+- **What stays:** the constants (K, tau, kappa, the force shares, the
+  compound multipliers, the corner defaults) are looked up as before, by
+  the fitted car, with their own fallback orders. They are the fit on
+  logged heat and TPMS, not an entry.
+- **No prediction:** a cell without a simulated heat, lap-time and out-lap
+  row raises `predict.NoPrediction` (a `LookupError` naming the cell);
+  `tire-predict` prints "No prediction: ..." and exits 1. The web app's
+  `NoPredictionError` and C#'s `NoPredictionException` are the same, and
+  both calculators show a plain line instead of the numbers (`NoPrediction`
+  in the strings, English and Japanese).
+- **The pickers** list the tracks and the cars that have a simulated heat
+  row: the five committed tracks and the four raw cars. A saved pooled FJ
+  is not offered (it has no simulated row of its own) and falls to the
+  first offered car; the hint to pick its raw car is gone.
+- **What a prediction reports:** the provenance fields
+  (`heat_provenance`, `lap_time_provenance`, `outlap_provenance`,
+  `uses_simulation`) are gone, since every prediction is simulated;
+  GSI's attribution shows with every prediction. `outlap_source` is
+  `sim`, or `sim+override` for a typed out-lap time; `pace_status` stays.
+- **Coverage:** every one of the 40 offered cells answers, as after the
+  out-lap above, so no calculator prediction changes: the parity fixture's
+  prediction cases are bit for bit those before. The cells that can still
+  be asked for and have no answer are the pooled FJ at each of the five
+  tracks, dry and wet (10 cells, from the CLI or the Python API only), and
+  any track without a committed track model.
+- **The research harness** keeps the old chain, moved out of the predictor
+  to `tire_model/entry_chain.py`: the gates' calculator inputs
+  (`validate._calculator_lap_inputs`), `pressure.recommend` and the
+  holdout's side arms read logged entries by it. No predictor reads it.
+
+**The logged entries leave the artifact (#547; 2026-12-17).** With one
+lookup nothing reads them, so the shipped `tire_model.json` holds only
+simulated entry rows (schema 6, `sim_entries.ship_entries`).
+
+- **What goes:** every logged row of the three entry tables and their
+  raw-car twins: the pooled Inferno 86 and FJ rows (10 heat, 10 lap-time,
+  10 out-lap rows) and the raw cars' own (9 of each), and the pooled FJ
+  with them. `fallback_order_for_condition_lookups` goes; the tables keep
+  their names and their rows' shape. The artifact is 195 KB, from 236 KB.
+- **What stays:** the fit makes the logged entries as before and keeps
+  them in memory, where the folds, the gates and the holdout read them
+  (a fold's model is not written and is unchanged). The logged heat stays
+  the fit's training data.
+- **The fit is unchanged:** retrained on the same data, every fitted
+  constant (K, tau, kappa, the force shares, the compound multipliers and
+  K, the corner defaults, the hot-pressure targets) and every simulated
+  row equals the artifact before, to the last digit; the parity fixture is
+  unchanged byte for byte.
+- **`entry_coverage`** lists 50 cells: the 40 offered (5 tracks × 4 raw
+  cars × dry, wet), each `sim` for the heat, the curve, the lap time and
+  the out-lap, and the pooled FJ at the 5 tracks, dry and wet, `none`
+  with the reason "a pooled car: the simulation answers its raw cars".
+  `sim_only` and `simulation.logged_cells_moved` go with the check that
+  made them (`unmoved`, `LoggedCellMoved`): a cell can no longer read a
+  logged row.
+- **Readers of the artifact's entries** (#412): the calculators and the
+  CLI read simulated rows only. `tire-predict-validate` predicts from the
+  artifact: on the committed dataset all 12 of its sessions are in cells
+  the simulation answers, and are scored; a session in another cell would
+  be skipped with a warning.
+  Gate F's "as shipped" arm (`check-pressure`) reads the artifact's
+  pooled rows by key (`pressure.entry_of`): it now finds the Inferno 86's
+  simulated row and no FJ row, where it found their logged rows.
+  `warmup_table._write_warmup_table_parquet` flattens the pooled tables,
+  which now hold the Inferno 86's simulated rows only; nothing reads the
+  parquet.
+
+**The holdout scores what ships (#547; 2026-12-17).** `check-pressure-holdout`
+scores one model, the shipped one: each fold's cell placed by the shipping
+rules (`served.SHIPPING`) and each lap's inputs read through the
+calculators' one lookup (`validate.shipped_lap_inputs` on
+`predict.cell_row`). The rows keep `arm` = `served`, so a run pairs row
+for row with the served arm of runs before.
+
+- **What goes:** the `calculator` arm (the fold's logged entries through
+  the chain), the `table`, `direct` and `direct_setup` arms with their
+  shootout, `--arms`, `--served-rules` and `--served-steps`, and the
+  serving rules that left an entry or its out-lap to the logged chain
+  (`committee`, `sim_outlap`, `raw_rows`, `logged_outlap` and
+  `served.logged_outlap`). `flying_outlap` and `shipping_unrounded` stay
+  in `served.RULES` as data; nothing runs them. The per-session
+  differences against the calculator go from the report and the noise
+  floor; `compare-pressure-holdouts`, `--split`, `--fastest` and
+  `--draws` score the one model.
+- **A session the shipped model does not answer** (no simulated row for
+  its cell) has no rows and is listed with the reason; no fallback scores
+  it.
+- **The per-session difference, with its SE by date,** is between two
+  runs: `compare-pressure-holdouts` gives each session's change in its
+  MAE over every car, per condition and per raw car, ± its standard error
+  by session and by date (`paired_by_session`), and the sessions on which
+  the second run is nearer the TPMS. On the runs the out-lap commit was
+  measured on it reads as that commit's report did: the layout's own
+  out-lap use less the one carried from other layouts −0.32 ± 0.12 / 0.11
+  mbar (nearer on 75 of 131 sessions, 48 dates), and less the logged
+  out-lap +0.04 ± 0.07 / 0.07 (49 of 131).
+- **Before and after**, the standing holdout (strict, the standing draw,
+  16 folds, 131 sessions, 5,912 rows; mbar), on the same folds and rows,
+  every fold refitted after the commits before this one:
+
+  | | served before (B) | shipped model (after) |
+  |---|---|---|
+  | all | 35.64 | 35.64 |
+  | dry (111 sessions) | 35.68 | 35.68 |
+  | wet (20) | 35.42 | 35.42 |
+
+  Every row's predicted hot pressure is the same to the bit: the refitted
+  folds are the cached ones', every held-out session's cell was served
+  from the simulation before, and at its exact cell the chain read the
+  simulated row the one lookup reads. All 131 sessions are answered.
+- **What is not measured any more:** the logged entries' own holdout
+  figure (the `calculator` arm, 35.47 / 35.43 / 35.74 on these folds).
+  `tire-predict-holdout` still scores a fold's logged entries through the
+  chain (`entry_chain`), and gate F still sets the simulation against
+  logged entries; both are research harnesses, not what ships.
 
 **Batches, and speed.** The solver works on a batch of laps of one
 track, each with its own car and its own u (`solver.solve_laps`,

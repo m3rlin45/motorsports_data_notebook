@@ -123,9 +123,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_holdout = sub.add_parser(
         "check-pressure-holdout",
-        help="The calculator's own holdout (MAE over folds of held-out sessions, hot pressure "
-        "against the TPMS) for a calculator whose entries are simulated laps, beside the "
-        "calculator as it is on the same folds and rows.",
+        help="The standing holdout of the shipped model (MAE over folds of held-out sessions, "
+        "hot pressure against the TPMS): each fold's fit with the held-out session's cell "
+        "served by the shipping rules from the simulated stack and read through the "
+        "calculators' one lookup; a session it does not answer is listed with why.",
     )
     p_holdout.add_argument("--n-folds", type=int, default=20)
     p_holdout.add_argument("--n-per-bucket", type=int, default=2)
@@ -154,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         help="For measurement only: put back a leak the strict holdout closes, to measure what "
         "it was worth. These exist for nothing else; the holdout is the run without them. "
         "`tracks`: lay the heat on the committed tracks (built from every session's laps, the "
-        "held-out ones among them) and drive the simulated arms on the old fold track; "
+        "held-out ones among them) and drive the simulated entry on the old fold track; "
         "`cars`: make the car with the held-out sessions in its lap verdicts, sample tables "
         "and shift points; `compounds`: give a held-out session without a label the compound "
         "the production EM inferred from its own temperatures; `cleaning`: read the threshold "
@@ -189,35 +190,10 @@ def main(argv: list[str] | None = None) -> int:
         "--heat-frame",
         choices=("tyres", "sensor"),
         default="tyres",
-        help="tyres (default): every fold fitted, and the calculator's entries built, on heat "
-        "rebuilt from GPS and the committed track, the simulated laps served with no frame "
-        "factor (#376). sensor: the pressure model fitted on the sensor verdict's series, the "
-        "simulated laps brought to it by a frame factor (for comparison).",
-    )
-    p_holdout.add_argument(
-        "--served-rules",
-        choices=("committee", "sim_outlap", "raw_rows", "shipping_unrounded", "shipping"),
-        default="shipping",
-        help="How the `served` arm reads and places its entry (lapsim/served.py): committee "
-        "(the table's heat at the fed use in the pooled row, the model's own out-lap chain), "
-        "the steps sim_outlap and raw_rows, or shipping (what tire_model.json gets).",
-    )
-    p_holdout.add_argument(
-        "--arms",
-        nargs="+",
-        default=["calculator", "table", "direct", "direct_setup", "served"],
-        choices=("calculator", "table", "direct", "direct_setup", "served"),
-        help="The arms to score (the calculator always): e.g. `--arms calculator served` for "
-        "the shipped arm alone, with no lap driven directly.",
-    )
-    p_holdout.add_argument(
-        "--served-steps",
-        nargs="*",
-        default=[],
-        choices=("committee", "sim_outlap", "raw_rows", "shipping_unrounded", "shipping"),
-        help="More rules scored beside `served` in the same run, as arms served:<name> (kept "
-        "out of the reports' common rows): the steps from the committee's rules to the "
-        "shipping ones.",
+        help="tyres (default): every fold fitted on heat rebuilt from GPS and the committed "
+        "track, the simulated laps served with no frame factor (#376). sensor: the pressure "
+        "model fitted on the sensor verdict's series, the simulated laps brought to it by a "
+        "frame factor (for comparison).",
     )
     p_margins = sub.add_parser(
         "pressure-pace-margins",
@@ -336,7 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     p_tum.add_argument("--every", type=int, default=1, help="Keep every n-th station.")
     p_compare = sub.add_parser(
         "compare-pressure-holdouts",
-        help="Two saved runs of check-pressure-holdout on the same folds, row for row "
+        help="Two saved runs of check-pressure-holdout on the same folds, row for row, on the "
+        "shipped model's (served) rows, with the change session by session and its standard "
+        "error by session and by date "
         "(workspace/lapsim/cache/pressure_rows/holdout_rows<tag>.parquet; each run's report "
         "names its tag). A run of several draws pairs only with another of several draws.",
     )
@@ -492,9 +470,6 @@ def _run(
             split=tuple(args.split),
             fastest=args.fastest,
             heat_frame=args.heat_frame,
-            served_rules=args.served_rules,
-            served_steps=tuple(args.served_steps),
-            arms=tuple(dict.fromkeys(["calculator", *args.arms])),
             draws=tuple(pressure_gate.holdout_draws(args.draws, args.n_per_bucket)),
             leaks=tuple(args.held_out_leak),
             ground_dir=workspace / "gsi",

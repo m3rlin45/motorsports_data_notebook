@@ -142,7 +142,7 @@ const els = {
   compoundLabel: $('compoundLabel'), compoundSelect: $('compoundSelect'),
   lastUpdated: $('lastUpdated'),
   gsiAttribution: $('gsiAttribution'),
-  conditionHint: $('conditionHint'), carHint: $('carHint'),
+  conditionHint: $('conditionHint'), noPrediction: $('noPrediction'),
   paceFlag: $('paceFlag'),
 };
 
@@ -284,12 +284,13 @@ function cornerInputs(c) {
 }
 
 // What the current prediction says about its entry, shared by the corners:
-// whether it reads a simulated row (GSI's attribution) and the simulated
-// pace curve's status at the lap time (a flag unless 'ok').
-let entryNotes = { usesSimulation: false, paceStatus: null };
+// whether there is one (every prediction reads simulated rows, so GSI's
+// attribution shows with it; none: the cell is not simulated, #547) and the
+// simulated pace curve's status at the lap time (a flag unless 'ok').
+let entryNotes = { predicted: false, paceStatus: null };
 
 function refreshPredictions() {
-  entryNotes = { usesSimulation: false, paceStatus: null };
+  entryNotes = { predicted: false, paceStatus: null };
   for (const c of CORNERS) {
     predictions[c.id] = null;
     const inputs = cornerInputs(c);
@@ -297,7 +298,7 @@ function refreshPredictions() {
     try {
       const result = predictCorner(model, inputs);
       predictions[c.id] = result.predictedHotTempC;
-      entryNotes.usesSimulation ||= result.usesSimulation;
+      entryNotes.predicted = true;
       entryNotes.paceStatus ??= result.paceStatus;
     } catch {
       predictions[c.id] = null;
@@ -372,7 +373,7 @@ function applyStrings() {
   els.compoundLabel.textContent = t('Compound');
   els.gsiAttribution.textContent = t('GsiAttribution');
   els.conditionHint.textContent = t('ConditionHint');
-  els.carHint.textContent = t('PickRawCarHint');
+  els.noPrediction.textContent = t('NoPrediction');
   fillCompoundSelects();
   renderLastUpdated();
 
@@ -414,7 +415,7 @@ function parseLapTime(raw) {
 function snapTargetLap() {
   const p = settings.Prediction;
   if (!model || !p.Track || !p.Car) return;
-  const typ = model.lookupLapTime(p.Track, p.Car, p.Condition).valueSeconds;
+  const typ = model.lookupLapTime(p.Track, p.Car, p.Condition)?.valueSeconds;
   if (Number.isFinite(typ) && typ > 0) p.TargetLapTimeS = Math.round(typ * 10) / 10;
 }
 
@@ -546,11 +547,13 @@ function render() {
     els.targetLapInput.value = formatLapTime(p.TargetLapTimeS);
   }
   els.compoundSelect.value = p.Compound ?? '';
-  els.carHint.hidden = !(prediction && model?.isPooledSelection(p.Car));
+  // A cell the simulation does not answer is no prediction, said plainly.
+  els.noPrediction.hidden = !(prediction && model && p.Track && p.Car
+    && !model.hasPrediction(p.Track, p.Car, p.Condition));
   const flag = prediction ? paceFlagKey(entryNotes.paceStatus) : null;
   els.paceFlag.hidden = flag === null;
   els.paceFlag.textContent = flag === null ? '' : t(flag);
-  els.gsiAttribution.hidden = !(prediction && entryNotes.usesSimulation);
+  els.gsiAttribution.hidden = !(prediction && entryNotes.predicted);
 
   // Corner cards.
   for (const c of CORNERS) {
@@ -738,17 +741,13 @@ async function init() {
   if (model !== null) {
     const p = settings.Prediction;
     if (!p.Track || !model.availableTracks.includes(p.Track)) p.Track = model.availableTracks[0] ?? null;
-    // A saved car is kept where the model offers it; a pooled name saved
-    // before its raw cars were listed (FJ) keeps working and stays in the
-    // list while selected; a raw name the model does not list resolves to
-    // its pooled car (e.g. "KK-SII" -> "FJ" on an artifact without raw-car
-    // entries).
+    // A saved car is kept where the model offers it (a car with a simulated
+    // entry), else the first offered: a pooled FJ saved before its raw cars
+    // were listed has no entry of its own (#547).
     p.Car = model.selectableCar(p.Car) ?? model.availableCars[0] ?? null;
-    const cars = p.Car && !model.availableCars.includes(p.Car)
-      ? [...model.availableCars, p.Car] : model.availableCars;
     fillSelect(els.trackSelect,
       model.availableTracks.map((v) => ({ value: v, label: v })), p.Track);
-    fillSelect(els.carSelect, cars.map((v) => ({ value: v, label: v })), p.Car);
+    fillSelect(els.carSelect, model.availableCars.map((v) => ({ value: v, label: v })), p.Car);
     fillCompoundSelects();
     if (p.TargetLapTimeS === null) snapTargetLap();
     if (p.CloudCoverPct === null) p.CloudCoverPct = 50;
