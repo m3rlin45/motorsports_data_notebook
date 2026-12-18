@@ -383,6 +383,37 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
     }
 
+    /// <summary>The hours and reasons break-glass open refuses: out of 1 to 72, too short or too long once trimmed, a link, an address.</summary>
+    public static TheoryData<int, string> BreakGlassesRefused =>
+        new()
+        {
+            { 0, "Looking into a report of abuse" },
+            { 73, "Looking into a report of abuse" },
+            { 4, "  Too short  " },
+            { 4, string.Concat(Enumerable.Repeat("Looking into a report of abuse. ", 16)) + "Still looking." },
+            { 4, "A report of abuse, see www.example.com" },
+            { 4, "A report of abuse from someone@example.com" },
+        };
+
+    /// <summary>
+    /// A break-glass's reason and hours are held to break-glass open's rules (BreakGlassReason)
+    /// before anything is written, for a team in the registry and a person on the list, which the
+    /// route would otherwise take: the hours 1 to 72, the reason 10 to 500 characters once trimmed,
+    /// and nothing in it a mail program could read as an address or a link.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BreakGlassesRefused))]
+    public async Task ABreakGlassReasonOrHoursTheCommandWouldRefuseIsNotAskedFor(int hours, string reason)
+    {
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        await using var site = new MasterSite(cluster, new InProcessActionJob(cluster));
+        var ada = await OperatorAsync(site);
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, 4, BreakGlassTests.Reason), ada.Session)).Status);
+
+        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, hours, reason), ada.Session)));
+        Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
+    }
+
     /// <summary>
     /// A break-glass's reason and hours are held to break-glass open's rules (BreakGlassReason)
     /// before anything is written, for a team in the registry and a person on the list, which the
