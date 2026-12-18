@@ -106,7 +106,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.support_enter(team uuid, reason text) to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
-                "The policy script made 31 change(s).",
+                "The policy script made 34 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -877,7 +877,7 @@ public sealed class CatalogTests(TestCluster cluster)
 
         var lines = await Migrate(ShippedAnd("extra", TestFiles.TeamTable("extra")));
 
-        foreach (var trigger in Trigger.All)
+        foreach (var trigger in Trigger.All.Where(trigger => trigger.Schema == Roles.TeamSchema))
         {
             Assert.Contains($"team.membership has the trigger {trigger.Name}, as written: drop trigger {trigger.Name} on team.membership", lines);
             Assert.Contains($"team.membership has the trigger {trigger.Name}, as written: {trigger.Create}", lines);

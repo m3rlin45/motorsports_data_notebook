@@ -43,7 +43,8 @@ public sealed record Function(
         + $"security {(Definer ? "definer" : "invoker")} set search_path = pg_catalog, pg_temp as $function${Body}$function$";
 
     /// <summary>
-    /// The guard's functions (#443 K10.3) and the two triggers' on memberships (#434 B4, B9).
+    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9) and the
+    /// three that bound the job runner's deletion of ceremonies, passes and codes (#702).
     /// </summary>
     public static readonly Function[] All =
     [
@@ -400,19 +401,94 @@ public sealed record Function(
 
             """
         ),
+        // Which ceremonies the job runner deletes: those its sweep takes (SystemSql.SweepCeremony),
+        // expired over an hour ago or used over an hour ago, and no other, so that a runner taken
+        // over cannot end a sign-in, a registration or a recovery under way (#702). The runner's
+        // delete right on ceremonies is held by this alone, as the table has no row-level security;
+        // the condition is the sweep's own, column for column, and a null admits nothing. A
+        // recovery's deletion takes its ceremonies by the key's cascade, which runs as the tables'
+        // owner. Any other role is as it was.
+        new(
+            Roles.AccountSchema,
+            "webauthn_ceremony_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour' or now() - old.used_at > interval '1 hour', false) then
+                    raise exception 'ceremony %: not expired or used over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which passes the job runner deletes: those its sweep takes (SystemSql.SweepPass), expired
+        // over an hour ago, and no other, so that a runner taken over cannot end every sitting on
+        // the sign-in host (#702). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "page_pass_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour', false) then
+                    raise exception 'pass %: not expired over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which codes the job runner deletes: those its sweep takes (SystemSql.SweepCode), expired over
+        // an hour ago or used over an hour ago, and no other, so that a runner taken over cannot
+        // break a sign-in on its way to the web app (#702). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "auth_code_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour' or now() - old.used_at > interval '1 hour', false) then
+                    raise exception 'code %: not expired or used over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
     ];
 }
 
 /// <summary>A trigger of ours, as the policy script writes it.</summary>
-/// <param name="Table">The team table it is on.</param>
+/// <param name="Schema">The schema of its table.</param>
+/// <param name="Table">The table it is on.</param>
 /// <param name="Name">Its name.</param>
 /// <param name="Create">The statement that makes it.</param>
 /// <param name="Printed">The trigger as PostgreSQL prints it (<c>pg_get_triggerdef</c>).</param>
-public sealed record Trigger(string Table, string Name, string Create, string Printed)
+public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
 {
     public static readonly Trigger[] All =
     [
         new(
+            Roles.TeamSchema,
             "membership",
             "membership_one_owner",
             "create constraint trigger membership_one_owner after insert or update or delete on team.membership "
@@ -421,12 +497,34 @@ public sealed record Trigger(string Table, string Name, string Create, string Pr
                 + "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION team.membership_one_owner()"
         ),
         new(
+            Roles.TeamSchema,
             "membership",
             "membership_audit",
             "create trigger membership_audit after insert or update or delete on team.membership "
                 + "for each row execute function team.membership_audit()",
             "CREATE TRIGGER membership_audit AFTER INSERT OR DELETE OR UPDATE ON team.membership "
                 + "FOR EACH ROW EXECUTE FUNCTION team.membership_audit()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "webauthn_ceremony",
+            "webauthn_ceremony_delete",
+            "create trigger webauthn_ceremony_delete before delete on account.webauthn_ceremony for each row execute function account.webauthn_ceremony_delete()",
+            "CREATE TRIGGER webauthn_ceremony_delete BEFORE DELETE ON account.webauthn_ceremony FOR EACH ROW EXECUTE FUNCTION account.webauthn_ceremony_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "page_pass",
+            "page_pass_delete",
+            "create trigger page_pass_delete before delete on account.page_pass for each row execute function account.page_pass_delete()",
+            "CREATE TRIGGER page_pass_delete BEFORE DELETE ON account.page_pass FOR EACH ROW EXECUTE FUNCTION account.page_pass_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "auth_code",
+            "auth_code_delete",
+            "create trigger auth_code_delete before delete on account.auth_code for each row execute function account.auth_code_delete()",
+            "CREATE TRIGGER auth_code_delete BEFORE DELETE ON account.auth_code FOR EACH ROW EXECUTE FUNCTION account.auth_code_delete()"
         ),
     ];
 }

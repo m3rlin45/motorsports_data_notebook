@@ -317,9 +317,11 @@ public static class Policies
         // and is past its age is found and deleted; a sign-in's last use is deleted where no
         // sign-in has its id, which is all the runner reads of a sign-in. It reads only the columns
         // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
-        // runner taken over learns nothing of whose a row is. Nothing is updated or added here,
-        // and no account, passkey or event is read; of the team tables and the operator's
-        // records, only what the clearing below reads.
+        // runner taken over learns nothing of whose a row is. Its delete of ceremonies, passes and
+        // codes is on the whole table, and a trigger on each (Functions.cs, #702) refuses it any
+        // row the sweep would not take; its delete of recoveries and changes of address is not
+        // bounded so. Nothing is updated or added here, and no account, passkey or event is read;
+        // of the team tables and the operator's records, only what the clearing below reads.
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),
@@ -892,13 +894,13 @@ public static class Policies
     /// </summary>
     private static Rule TriggerOf(Trigger trigger) =>
         new(
-            $"{Roles.TeamSchema}.{trigger.Table} has the trigger {trigger.Name}, as written",
+            $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written",
             """
             with at as (
                 select c.oid
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
-                where n.nspname = @team and c.relname = @table and c.relkind in ('r', 'p')
+                where n.nspname = @schema and c.relname = @table and c.relkind in ('r', 'p')
             ),
             written as (
                 select t.tgrelid
@@ -907,7 +909,7 @@ public static class Policies
             )
             select statement
             from (
-                select 1 as step, format('drop trigger %I on %I.%I', @name, @team, @table) as statement
+                select 1 as step, format('drop trigger %I on %I.%I', @name, @schema, @table) as statement
                 from at
                 join pg_trigger t on t.tgrelid = at.oid and t.tgname = @name
                 where at.oid not in (select tgrelid from written)
@@ -918,7 +920,7 @@ public static class Policies
             ) made
             order by step
             """,
-            ("team", Roles.TeamSchema),
+            ("schema", trigger.Schema),
             ("table", trigger.Table),
             ("name", trigger.Name),
             ("create", trigger.Create),
