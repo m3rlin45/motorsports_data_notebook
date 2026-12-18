@@ -78,6 +78,9 @@ public static class SignInApi
     private const string ReadMembersRoute = "/members/read";
 
     /// <inheritdoc cref="OpenRoute"/>
+    private const string ReadAuditLogRoute = "/members/audit";
+
+    /// <inheritdoc cref="OpenRoute"/>
     private const string RevokeInvitationRoute = "/members/invitation/revoke";
 
     /// <inheritdoc cref="OpenRoute"/>
@@ -138,6 +141,9 @@ public static class SignInApi
 
     /// <inheritdoc cref="OpenPath"/>
     public const string ReadMembersPath = ApiRoutes.PagesPrefix + ReadMembersRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string ReadAuditLogPath = ApiRoutes.PagesPrefix + ReadAuditLogRoute;
 
     /// <inheritdoc cref="OpenPath"/>
     public const string RevokeInvitationPath = ApiRoutes.PagesPrefix + RevokeInvitationRoute;
@@ -728,6 +734,41 @@ public static class SignInApi
                 {
                     var page = await signIn.ReadMembersAsync(pass, cancel);
                     return Answered(page, "members read", logger, MembersAnswered);
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // The team's audit log on the members page (#434 B9): a page of it, newest first, given
+        // the team's pass and the id of the last entry of the page before (null for the first), to
+        // an owner or an admin, the role read again here; built without a ruling. The team is the
+        // pass's; no request names one.
+        api.MapPost(
+            ReadAuditLogRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.AuditLogRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "audit log read", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "audit log read", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var page = await signIn.ReadAuditLogAsync(pass, request.Before, cancel);
+                    return Answered(
+                        page,
+                        "audit log read",
+                        logger,
+                        log => Results.Json(new AuditLogAnswer([.. log.Entries.Select(AuditEntryAnswer.Of)], log.More), SignInJson.Strict.AuditLogAnswer)
+                    );
                 }
                 catch (DatabaseException failed)
                 {
@@ -1940,6 +1981,23 @@ internal sealed record AddressChangedAnswer(bool Changed);
 /// <summary>A team's pass.</summary>
 internal sealed record MembersRequest(string Pass);
 
+/// <summary>A team's pass, and the id of the last entry of the audit log's page before (null for the first page).</summary>
+internal sealed record AuditLogRequest(string Pass, Guid? Before);
+
+/// <summary>A page of the team's audit log: its entries, newest first, and whether there are older ones.</summary>
+internal sealed record AuditLogAnswer(AuditEntryAnswer[] Entries, bool More);
+
+/// <summary>
+/// An entry of the team's audit log, as written: who acted by kind, and by the name of the team's
+/// person where that is who acted; what was done; the person it was done to, where there is one;
+/// and what the entry says besides. The page puts the words to it.
+/// </summary>
+internal sealed record AuditEntryAnswer(Guid Id, DateTimeOffset At, string ActorKind, string? ActorName, string Action, string? Target, string? Detail)
+{
+    public static AuditEntryAnswer Of(AuditEntry entry) =>
+        new(entry.Id, entry.At, entry.ActorKind, entry.ActorName, entry.Action, entry.Target, entry.Detail);
+}
+
 /// <summary>A team's pass, and the membership of its team to remove.</summary>
 internal sealed record RemoveMemberRequest(string Pass, Guid Membership);
 
@@ -2093,6 +2151,8 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(MembersRequest))]
 [JsonSerializable(typeof(MembersAnswer))]
 [JsonSerializable(typeof(OwnInvitationsAnswer))]
+[JsonSerializable(typeof(AuditLogRequest))]
+[JsonSerializable(typeof(AuditLogAnswer))]
 [JsonSerializable(typeof(RevokeInvitationRequest))]
 [JsonSerializable(typeof(RevokedAnswer))]
 [JsonSerializable(typeof(RemoveMemberRequest))]

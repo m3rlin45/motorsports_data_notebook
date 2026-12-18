@@ -759,6 +759,69 @@ internal static class SignInSql
         """
     );
 
+    // --- The team's audit log (#434 B9) ------------------------------------------------------------
+
+    /// <summary>
+    /// A page of the team's audit log, newest first, for the members page of an owner or an admin
+    /// (built without a ruling: who may read it is the owner's to rule). The reader's role is
+    /// checked here as well as by the step (<see cref="ActingMember"/>): an account that is no live
+    /// owner or admin of the active team is answered no row. A page holds
+    /// <see cref="SignInDatabase.AuditPageSize"/> entries and this asks for one more, which says
+    /// that there are older ones; the page after it is asked for with the id of its last entry
+    /// (<c>@Before</c>, null for the first). An entry's id is a version 7 UUID, so its order is the
+    /// order the entries were written in, and the table's key reads them so. Who acted is named
+    /// where they are a person of the team: by that person (<c>person</c>), or by the person of
+    /// the account's membership (<c>user</c>), ended or not; the target, by the person of the
+    /// membership or the invitation it names, where it still has one. Nothing else is looked up:
+    /// the operator, the support reader and a database role are named by their kind alone, and the
+    /// reader's login is never read.
+    /// </summary>
+    internal static readonly Statement<AuditPageAt, AuditEntryRow> AuditLog = Statement<AuditPageAt, AuditEntryRow>.Of(
+        $"""
+        select a.id, a.at, a.actor_kind,
+            case
+                when a.actor_kind = '{Actor.PersonKind}' then (
+                    select p.name from team.person p where p.team_id = @team and p.id = a.actor_id
+                )
+                when a.actor_kind = '{Actor.UserKind}' then (
+                    select p.name
+                    from team.membership m
+                    join team.person p on p.team_id = @team and p.id = m.person_id
+                    where m.team_id = @team and m.user_id = a.actor_id
+                )
+            end as actor_name,
+            a.action,
+            case
+                when a.target_kind = 'membership' then (
+                    select p.name
+                    from team.membership m
+                    join team.person p on p.team_id = @team and p.id = m.person_id
+                    where m.team_id = @team and m.id = a.target_id
+                )
+                when a.target_kind = 'invitation' then (
+                    select p.name
+                    from team.invitation i
+                    join team.person p on p.team_id = @team and p.id = i.person_id
+                    where i.team_id = @team and i.id = a.target_id
+                )
+            end as target_name,
+            a.detail
+        from team.audit_outbox a
+        where a.team_id = @team
+            and exists (
+                select
+                from team.membership r
+                join team.person rp on rp.team_id = @team and rp.id = r.person_id and rp.removed_at is null
+                join operator.team o on o.id = @team and o.status = 'active'
+                where r.team_id = @team and r.user_id = @User and r.role in ('owner', 'admin')
+                    and (r.ends_at is null or r.ends_at > now())
+            )
+            and (@Before is null or a.id < @Before)
+        order by a.id desc
+        limit 51
+        """
+    );
+
     // --- Removing a member (#434 B4, B8; #443 K8; slice 6) -------------------------------------
 
     /// <summary>
@@ -1527,6 +1590,17 @@ internal sealed record AddressAudit(Guid Team, Guid Id, Guid User, Guid Membersh
 
 /// <summary>A team, by its id.</summary>
 internal sealed record TeamAt(Guid Team);
+
+/// <summary>A page of a team's audit log asked for by an account: the entries older than <paramref name="Before"/>, or the newest where it is null.</summary>
+internal sealed record AuditPageAt(Guid Team, Guid User, Guid? Before);
+
+/// <summary>An entry of a team's audit log as the members page shows it.</summary>
+/// <param name="At">When it was written (UTC).</param>
+/// <param name="ActorKind">Who acted, by kind (<see cref="Actor"/>): <c>person</c>, <c>user</c>, <c>operator</c>, <c>support reader</c>, or <c>database role …</c>.</param>
+/// <param name="ActorName">The name of the team's person who acted; null where the kind names no person of the team, or none is found.</param>
+/// <param name="TargetName">The name of the person of the membership or invitation it names; null where it names neither, or that has no person now.</param>
+/// <param name="Detail">What the entry says besides, as written; null where it says nothing.</param>
+internal sealed record AuditEntryRow(Guid Id, DateTime At, string ActorKind, string? ActorName, string Action, string? TargetName, string? Detail);
 
 /// <summary>A membership of the account that acts, its person and its role.</summary>
 internal sealed record ActingMemberRow(Guid Id, Guid PersonId, string Role, bool Scoped);

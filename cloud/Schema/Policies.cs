@@ -148,6 +148,10 @@ public static class Policies
         new("team", "signin_insert", "insert", Roles.SignIn, null, "true"),
         // The audit entry of a membership's write is written with it.
         new("audit_outbox", "signin_insert", "insert", Roles.SignIn, null, "true"),
+        // The members page shows a team's audit log to its owner and admins (#434 B9), read by the
+        // sign-in service as it reads memberships, in every team: the statement binds the team
+        // and holds the reader's role (SignInSql.AuditLog).
+        new("audit_outbox", "signin_read", "select", Roles.SignIn, "true", null),
         // The support reader reads the rows of the team it has entered, in every table, and
         // writes none (#434 B9).
         new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
@@ -241,6 +245,18 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "email"),
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "revoked_at"),
         new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert"),
+        // The audit log on the members page (#434 B9): the columns the page shows or the statement
+        // reads to show them (who acted and the person it was done to, by id, to find their names),
+        // each by name, so that a column added to the table is not read until it is listed here.
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "team_id"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "id"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "at"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "actor_id"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "actor_kind"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "action"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "target_id"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "target_kind"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "select", "detail"),
         // The guard's functions run as their owner, which reads what an entry rests on and moves
         // a sign-in's last use.
         new(Roles.AccountSchema, "sign_in", Roles.GuardOwner, "select"),

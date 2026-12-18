@@ -98,7 +98,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a column dropped",
         "alter table team.person drop column name",
-        "SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.PersonName",
+        "SignInSql.AuditLog|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MakePerson|SignInSql.MakeSupportTeamPerson|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.PersonName",
         "42703"
     )]
     [InlineData(
@@ -128,7 +128,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a type narrowed on a column a row answers, and missed where it is only written (SignInSql.MakePerson)",
         "alter table team.person alter column name type character varying(80)",
-        "SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.PersonName",
+        "SignInSql.AuditLog|SignInSql.InvitablePeople|SignInSql.InvitablePerson|SignInSql.InvitationToAccept|SignInSql.MembersOfTeam|SignInSql.NamesOf|SignInSql.PendingInvitations|SignInSql.PendingInvitationsBy|TeamSql.PersonName",
         "TeamSql.PersonName (Data/TeamSql.cs): its row was (name text) and is (name character varying(80))"
     )]
     public async Task AChangeTheReleaseBeforeCannotRunOnIsFound(string what, string change, string broken, string said)
