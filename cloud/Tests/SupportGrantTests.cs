@@ -560,7 +560,15 @@ public sealed class SupportGrantTests(TestCluster cluster)
     private async Task<(int Code, string Said)> CommandAsync(params string[] arguments)
     {
         using var output = new StringWriter();
-        var code = await SupportPersonCommand.RunAsync(arguments, () => cluster.Service(TestCluster.Logins.SignIn), output, Cancel);
+        var code = await SupportPersonCommand.RunAsync(
+            arguments,
+            () => cluster.Service(TestCluster.Logins.SignIn),
+            new BreakGlassTests.RecordingLog(),
+            null,
+            output,
+            TimeProvider.System,
+            Cancel
+        );
         return (code, output.ToString());
     }
 

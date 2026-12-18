@@ -30,7 +30,7 @@ public sealed class SupportLockTests(TestCluster cluster)
     private async Task<SupportRemoval> TakeOffAsync(Guid supportPerson)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
-        return await new SignInDatabase(database).RemoveSupportPersonAsync(supportPerson, Cancel);
+        return await new SignInDatabase(database).RemoveSupportPersonAsync(supportPerson, _ => Task.CompletedTask, Cancel);
     }
 
     /// <summary>The account's support memberships of the team that are live.</summary>

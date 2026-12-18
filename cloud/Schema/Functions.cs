@@ -43,7 +43,8 @@ public sealed record Function(
         + $"security {(Definer ? "definer" : "invoker")} set search_path = pg_catalog, pg_temp as $function${Body}$function$";
 
     /// <summary>
-    /// The guard's functions (#443 K10.3) and the two triggers' on memberships (#434 B4, B9).
+    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9), and the
+    /// one on a person that a break-glass names (#434 B9).
     /// </summary>
     public static readonly Function[] All =
     [
@@ -336,6 +337,41 @@ public sealed record Function(
 
             """
         ),
+        // A break-glass is the operator's to end (#434 B9): the web server, which may remove a
+        // person of its own team (ruling 65), may not remove one that a live break-glass names, as
+        // that would shut the break-glass out of the guard and hide it from the members page while
+        // its membership stayed live. Ordinary members and a team's own grant of support keep the
+        // removal as it is; once the break-glass has ended (by the operator, by its time, or with
+        // its person taken off the support list) the person may be removed. It reads with the
+        // writer's rights: the web server reads its own team's memberships.
+        new(
+            Roles.TeamSchema,
+            "person_break_glass_kept",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.Team}'
+                   and new.removed_at is not null
+                   and old.removed_at is null
+                   and exists (
+                        select from team.membership m
+                         where m.team_id = new.team_id
+                           and m.person_id = new.id
+                           and m.by_operator
+                           and (m.ends_at is null or m.ends_at > clock_timestamp())
+                   ) then
+                    raise exception 'person % is let in by a break-glass, which only the operator ends', new.id
+                        using errcode = '42501';
+                end if;
+                return new;
+            end
+
+            """
+        ),
         // Every write to a membership leaves an audit entry in the same transaction (#434 B9).
         // Who acted is what the sign-in service says of itself for the transaction (the settings
         // audit.actor_kind and audit.actor_id); without that, the database role that wrote. For any
@@ -427,6 +463,14 @@ public sealed record Trigger(string Table, string Name, string Create, string Pr
                 + "for each row execute function team.membership_audit()",
             "CREATE TRIGGER membership_audit AFTER INSERT OR DELETE OR UPDATE ON team.membership "
                 + "FOR EACH ROW EXECUTE FUNCTION team.membership_audit()"
+        ),
+        new(
+            "person",
+            "person_break_glass_kept",
+            "create trigger person_break_glass_kept before update of removed_at on team.person "
+                + "for each row execute function team.person_break_glass_kept()",
+            "CREATE TRIGGER person_break_glass_kept BEFORE UPDATE OF removed_at ON team.person "
+                + "FOR EACH ROW EXECUTE FUNCTION team.person_break_glass_kept()"
         ),
     ];
 }

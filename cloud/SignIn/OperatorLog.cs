@@ -153,7 +153,9 @@ public static class OperatorLogEntry
 {
     /// <summary>
     /// The entry, as JSON, of a break-glass being opened or ended, and its name: the membership's
-    /// id, which is time-ordered, and the action. It is written before the transaction commits, so
+    /// id, which is time-ordered, and the action; an ending's name carries a fresh id of the attempt
+    /// too, as an end rolled back after its entry was written ends the same membership when run
+    /// again, and the log never replaces an entry (an opening makes a new membership each time). It is written before the transaction commits, so
     /// it names an act begun, not one made: the team's audit row (the membership made or removed,
     /// by the operator) says whether it was, and the run's last line says so too.
     /// </summary>
@@ -205,7 +207,8 @@ public static class OperatorLogEntry
             "break-glass ending" => "ending",
             _ => throw new ArgumentException("The action is not a break-glass's opening or ending.", nameof(action)),
         };
-        return ($"break-glass/{membership:D}-{suffix}.json", buffer.ToArray());
+        var name = suffix == "ending" ? $"break-glass/{membership:D}-ending-{Guid.CreateVersion7():D}.json" : $"break-glass/{membership:D}-opening.json";
+        return (name, buffer.ToArray());
     }
 }
 
