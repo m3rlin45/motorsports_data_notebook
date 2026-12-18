@@ -42,7 +42,8 @@ public sealed class TestCluster
         Setup: "setup@example.iam",
         Migrator: "migrator@example.iam",
         Server: "server@example.iam",
-        SignIn: "signin@example.iam"
+        SignIn: "signin@example.iam",
+        Jobs: "jobrunner@example.iam"
     );
 
     private readonly NpgsqlConnectionStringBuilder superuser;

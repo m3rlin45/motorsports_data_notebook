@@ -49,6 +49,211 @@ run "staging_has_the_sign_in_host" {
     condition     = output.commands == "make-team prove-mail"
     error_message = "Staging's run would not give the operator's commands make-team and prove-mail (TEMPORARY) their image."
   }
+
+  assert {
+    condition     = output.scheduled == "jobs"
+    error_message = "Staging's run would not give the job runner its image."
+  }
+}
+
+# The module with the switch on: the job runner (#434 B8), a job under its own account and login,
+# told the database and the environment, started every hour by Cloud Scheduler as an account that
+# may start that one job and do nothing else.
+run "the_job_runner_runs_hourly_as_itself" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  override_resource {
+    target = google_service_account.jobrunner
+    values = {
+      email  = "jobrunner@example.iam.gserviceaccount.com"
+      member = "serviceAccount:jobrunner@example.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target = google_service_account.jobs_scheduler
+    values = {
+      email  = "jobs-scheduler@example.iam.gserviceaccount.com"
+      member = "serviceAccount:jobs-scheduler@example.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job.jobs) == 1
+      && google_cloud_run_v2_job.jobs[0].name == "jobs"
+      && google_cloud_run_v2_job.jobs[0].template[0].template[0].service_account == "jobrunner@example.iam.gserviceaccount.com"
+    )
+    error_message = "The job runner is not one job, \"jobs\", under the runner's account."
+  }
+
+  assert {
+    condition = {
+      for variable in google_cloud_run_v2_job.jobs[0].template[0].template[0].containers[0].env : variable.name => variable.value
+      } == {
+      DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
+      DATABASE_NAME       = "inferno"
+      DATABASE_USER       = "jobrunner@example.iam"
+      INFERNO_ENVIRONMENT = "staging"
+    }
+    error_message = "The job runner is not told the database, its own login and the environment, and nothing else."
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_v2_job.jobs[0].template[0].template[0].volumes[*].cloud_sql_instance[0].instances[0]) == google_sql_database_instance.main[0].connection_name
+      && google_cloud_run_v2_job.jobs[0].template[0].template[0].containers[0].volume_mounts[0].mount_path == "/cloudsql"
+    )
+    error_message = "The job runner does not reach the database by Cloud Run's Cloud SQL socket."
+  }
+
+  # Until a run gives it the image, the job is Google's sample, which opens no database.
+  assert {
+    condition = (
+      google_cloud_run_v2_job.jobs[0].template[0].template[0].containers[0].image == "us-docker.pkg.dev/cloudrun/container/job"
+      && google_cloud_run_v2_job.jobs[0].template[0].template[0].containers[0].args == null
+    )
+    error_message = "Before a run gives it its image, the job runner would run something other than Google's sample job."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.jobs[0].template[0].template[0].max_retries == 0
+      && google_cloud_run_v2_job.jobs[0].template[0].task_count == 1
+      && google_cloud_run_v2_job.jobs[0].template[0].parallelism == 1
+    )
+    error_message = "The job runner would run as several tasks, or a failed run would be run again by itself."
+  }
+
+  # Its account holds the database's two rules, project-wide, and nothing else.
+  assert {
+    condition = toset([
+      for rule in google_project_iam_member.database_access : rule.role if rule.member == "serviceAccount:jobrunner@example.iam.gserviceaccount.com"
+    ]) == toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser"])
+    error_message = "The job runner's account does not hold the database's two rules, or holds another project-wide role."
+  }
+
+  # The scheduler's account may start the job, on that job alone, and holds no project-wide role.
+  assert {
+    condition = (
+      google_cloud_run_v2_job_iam_member.scheduler_starts_jobs[0].name == "jobs"
+      && google_cloud_run_v2_job_iam_member.scheduler_starts_jobs[0].role == "roles/run.invoker"
+      && google_cloud_run_v2_job_iam_member.scheduler_starts_jobs[0].member == "serviceAccount:jobs-scheduler@example.iam.gserviceaccount.com"
+      && length([for rule in google_project_iam_member.database_access : rule if strcontains(rule.member, "jobs-scheduler@")]) == 0
+    )
+    error_message = "The scheduler's account may not start the job runner on that job alone, or holds a project-wide role."
+  }
+
+  assert {
+    condition = (
+      google_project_service.scheduler[0].service == "cloudscheduler.googleapis.com"
+      && !google_project_service.scheduler[0].disable_on_destroy
+      && google_project_service_identity.scheduler[0].service == "cloudscheduler.googleapis.com"
+    )
+    error_message = "Cloud Scheduler's API is not turned on, or its identity is not asked for, or the API would be turned off with the switch."
+  }
+
+  assert {
+    condition = (
+      google_cloud_scheduler_job.jobs_hourly[0].schedule == "7 * * * *"
+      && google_cloud_scheduler_job.jobs_hourly[0].time_zone == "Asia/Tokyo"
+      && google_cloud_scheduler_job.jobs_hourly[0].retry_config[0].retry_count == 0
+      && google_cloud_scheduler_job.jobs_hourly[0].http_target[0].http_method == "POST"
+      && google_cloud_scheduler_job.jobs_hourly[0].http_target[0].uri == "https://run.googleapis.com/v2/projects/example/locations/asia-northeast1/jobs/jobs:run"
+      && google_cloud_scheduler_job.jobs_hourly[0].http_target[0].oauth_token[0].service_account_email == "jobs-scheduler@example.iam.gserviceaccount.com"
+    )
+    error_message = "The job runner is not started every hour, once, by the Cloud Run Admin API as the scheduler's account."
+  }
+}
+
+# The owner hears when the job runner stops (#433, ruling 111; runner_alert.tf): one mail when an
+# execution fails, one when none has finished for three and a half hours, each once an incident,
+# and no channel declared, so that the owner's address is in no file, plan or state.
+run "the_owner_hears_when_the_job_runner_stops" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.jobs_failed) == 1
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].filter) == "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"jobs\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\" AND metric.labels.result = \"failed\""
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].comparison) == "COMPARISON_GT"
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].threshold_value) == 0
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].duration) == "0s"
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[0].aggregations[*].alignment_period) == "7200s"
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[0].aggregations[*].per_series_aligner) == "ALIGN_SUM"
+    )
+    error_message = "The job runner's failure alert does not open at the first failed execution of the job \"jobs\", counted over two hours."
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.jobs_absent) == 1
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[*].filter) == "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"jobs\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\""
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[*].duration) == "12600s"
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[0].aggregations[*].cross_series_reducer) == "REDUCE_SUM"
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[0].aggregations[*].alignment_period) == "300s"
+    )
+    error_message = "The job runner's absence alert does not open when no execution of \"jobs\", of either result together, has finished for three and a half hours."
+  }
+
+  assert {
+    condition = (
+      one(google_monitoring_alert_policy.jobs_failed[0].alert_strategy[*].notification_prompts) == tolist(["OPENED"])
+      && one(google_monitoring_alert_policy.jobs_absent[0].alert_strategy[*].notification_prompts) == tolist(["OPENED"])
+    )
+    error_message = "An alert of the job runner mails more than once an incident."
+  }
+
+  assert {
+    condition     = one(google_monitoring_alert_policy.jobs_failed[0].alert_strategy[*].auto_close) == "1800s"
+    error_message = "The job runner's failure alert does not close half an hour after its series stops, so a second failure could mail nobody."
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.jobs_failed[0].notification_channels) == 0
+      && length(google_monitoring_alert_policy.jobs_absent[0].notification_channels) == 0
+    )
+    error_message = "An alert of the job runner declares a channel: the owner's address would be in the plan and the state."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.jobs_failed[0].user_labels == tomap({ mails = "owner" })
+      && google_monitoring_alert_policy.jobs_absent[0].user_labels == tomap({ mails = "owner" })
+    )
+    error_message = "An alert of the job runner lacks the label infra/bootstrap/owner_alerts.sh finds it by."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(google_monitoring_alert_policy.jobs_failed[0].documentation[*].content), "gcloud run jobs executions list --job=jobs --region=asia-northeast1 --project=example")
+      && strcontains(one(google_monitoring_alert_policy.jobs_absent[0].documentation[*].content), "gcloud scheduler jobs describe jobs-hourly --location=asia-northeast1 --project=example")
+      && one(google_monitoring_alert_policy.jobs_failed[0].documentation[*].subject) == "staging: the job runner failed"
+      && one(google_monitoring_alert_policy.jobs_absent[0].documentation[*].subject) == "staging: the job runner has not run"
+    )
+    error_message = "A mail of the job runner's alerts does not say the environment and where to look."
+  }
 }
 
 # The module with the switch on: the operator's commands (#434 B9, B10), each a job of the
@@ -332,11 +537,11 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = (
-      toset(keys(google_sql_user.login)) == toset(["setup", "migrator", "server", "signin"])
+      toset(keys(google_sql_user.login)) == toset(["setup", "migrator", "server", "signin", "jobs"])
       && [for program, login in google_sql_user.login : program if length(login.database_roles) > 0] == ["setup"]
       && tolist(google_sql_user.login["setup"].database_roles) == tolist(["cloudsqlsuperuser"])
     )
-    error_message = "The logins are not the four of this slice, with the setup login alone able to make roles."
+    error_message = "The logins are not the five of #434 so far, with the setup login alone able to make roles."
   }
 
   assert {
@@ -364,7 +569,7 @@ run "the_database_is_as_declared" {
   assert {
     condition = alltrue([
       for job in google_cloud_run_v2_job.database_step : length(setsubtract(
-        ["DATABASE_ADMIN_ROLE", "DATABASE_LOGIN_SETUP", "DATABASE_LOGIN_MIGRATOR", "DATABASE_LOGIN_SERVER", "DATABASE_LOGIN_SIGNIN"],
+        ["DATABASE_ADMIN_ROLE", "DATABASE_LOGIN_SETUP", "DATABASE_LOGIN_MIGRATOR", "DATABASE_LOGIN_SERVER", "DATABASE_LOGIN_SIGNIN", "DATABASE_LOGIN_JOBS"],
         [for variable in job.template[0].template[0].containers[0].env : variable.name],
       )) == 0
     ])

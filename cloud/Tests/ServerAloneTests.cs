@@ -116,7 +116,8 @@ public sealed class ServerAloneTests(TestCluster cluster)
 
         await using var server = cluster.Service(TestCluster.Logins.Server, pool: 1);
         await using var signIn = cluster.Service(TestCluster.Logins.SignIn, pool: 1);
-        var senders = new Senders(server, signIn, world.A.SignInHash, Cancel);
+        await using var system = cluster.Service(TestCluster.Logins.Jobs, pool: 1);
+        var senders = new Senders(server, signIn, system, superuser, world.A.SignInHash, Cancel);
         var clock = Stopwatch.StartNew();
 
         var on = new List<string>();

@@ -12,13 +12,14 @@ namespace InfernoCloud.Schema;
 /// <param name="Migrator">The login of the <c>migrate</c> step.</param>
 /// <param name="Server">The web server's login.</param>
 /// <param name="SignIn">The sign-in service's login.</param>
-public sealed record Logins(string Setup, string Migrator, string Server, string SignIn)
+/// <param name="Jobs">The job runner's login (#434 B8).</param>
+public sealed record Logins(string Setup, string Migrator, string Server, string SignIn, string Jobs)
 {
     /// <summary>Every login that is not the setup login.</summary>
-    public string[] Others => [Migrator, Server, SignIn];
+    public string[] Others => [Migrator, Server, SignIn, Jobs];
 
     /// <summary>Every login.</summary>
-    public string[] All => [Setup, Migrator, Server, SignIn];
+    public string[] All => [Setup, Migrator, Server, SignIn, Jobs];
 }
 
 /// <summary>
@@ -61,8 +62,17 @@ public static class Roles
     /// </summary>
     public const string Support = "support_role";
 
+    /// <summary>
+    /// The role of the job runner (#434 B8): it deletes what has expired or been used in the
+    /// account tables, past its age, and reads of them only the columns that say so: no hash,
+    /// address or owner of a row. It clears the address of an invitation closed over 25 hours ago,
+    /// the only invitations it sees, and reads the registry's ids to go through the teams. The
+    /// runner's login takes it.
+    /// </summary>
+    public const string System = "system_role";
+
     /// <summary>Every role of ours. None can sign in.</summary>
-    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support];
+    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System];
 
     /// <summary>The roles that own something, which the setup's role must be able to become.</summary>
     public static readonly string[] Owners = [Migrator, GuardOwner];
@@ -98,6 +108,20 @@ public static class Roles
             (GuardOwner, logins.Migrator),
             (Team, logins.Server),
             (SignIn, logins.SignIn),
+            (System, logins.Jobs),
+        ];
+
+    /// <summary>
+    /// Each login's connection limit (<see cref="ConnectionBudget"/>), by login: one for every login
+    /// there is (<see cref="Logins.All"/>), which a test holds.
+    /// </summary>
+    public static (string Login, int Connections)[] Limits(Logins logins) =>
+        [
+            (logins.Setup, ConnectionBudget.Step),
+            (logins.Migrator, ConnectionBudget.Step),
+            (logins.Server, ConnectionBudget.ServiceLogin),
+            (logins.SignIn, ConnectionBudget.ServiceLogin),
+            (logins.Jobs, ConnectionBudget.Job),
         ];
 
     /// <summary>
@@ -358,17 +382,8 @@ public static class Roles
                 order by r.rolname
                 """,
                 [
-                    ("logins", logins.All),
-                    (
-                        "limits",
-                        new[]
-                        {
-                            ConnectionBudget.Step,
-                            ConnectionBudget.Step,
-                            ConnectionBudget.ServiceLogin,
-                            ConnectionBudget.ServiceLogin,
-                        }
-                    ),
+                    ("logins", Limits(logins).Select(limit => limit.Login).ToArray()),
+                    ("limits", Limits(logins).Select(limit => limit.Connections).ToArray()),
                     ("person_limit", ConnectionBudget.SupportReader),
                     .. reader,
                 ]

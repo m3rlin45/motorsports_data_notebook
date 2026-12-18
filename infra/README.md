@@ -109,6 +109,7 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables, and `guard_owner`, which owns the guard's functions; cannot make a role or a membership. One connection |
 | `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
 | `signin@…` | the sign-in service | takes `signin_role`: the accounts, and what a way in rests on. Eight connections |
+| `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees. One connection |
 
 | the support reader's | a person, by hand (below) | takes `support_role`: reads one team's rows after an entry, writes nothing. One connection. Not made by OpenTofu: it is a database user of the owner's own Google account, made by `bootstrap/support_reader.sh`, and its address is in no file |
 
@@ -117,7 +118,8 @@ connection. The limits are ceilings and not connections held: a pool opens one w
 needs it and closes it idle, and staging's services held none in most minutes of the day this
 was measured. **Their sum is not held to what the instance has** (#433, ruling 82): with no
 traffic the instance is overcommitted on purpose, and a shortage is put right when use shows
-one. The other logins of #434 B4 come with what uses them.
+one. With the job runner's one the limits add up to 20 against the 19 that are ours, over by one.
+The other logins of #434 B4 come with what uses them.
 
 **What a login may do is its role's.** A role of ours cannot sign in; a login takes its role
 inside a transaction and inherits from nothing it is given. The schemas are `account` (the users),
@@ -145,6 +147,73 @@ log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time
   All of a release or none. A file that alters tables can meet a transaction in flight, an
   acceptance or a make-team for instance, in a deadlock: the database ends one of the two whole,
   so the person tries again or the deploy is run again.
+
+**The job runner** (#434 B8; slice 7): what the service does on its own, by the hour. A Cloud Run
+job, `jobs`, of the run's own image (`jobs/InfernoCloud.Jobs.dll run`), under the account
+`jobrunner` and its login, one task, 10 minutes at most, 1 CPU and 512 MiB, never run a second
+time by itself (`infra/modules/platform/jobs.tf`). Cloud Scheduler's `jobs-hourly` starts it at
+seven minutes past every hour (Asia/Tokyo), by the Cloud Run Admin API's `:run`, as the account
+`jobs-scheduler`, which may start that one job and nothing else; a start that fails is not tried
+again, the next hour being the retry. Both are behind production's switch. The job is given its
+image by the run's `scheduled` step, after the services serve it and after `migrate` has given
+its role its grants; until a run has done that it is Google's sample job, which prints and ends and
+opens no database, so the hours between the first apply and the first image touch nothing. Run it
+by hand with `gcloud run jobs execute jobs --region=asia-northeast1`; what it did is in its
+execution's log, one line a kind.
+
+- **The sweep of the account tables** (`cloud/Data/SystemSql.cs`): a ceremony or a code an hour
+  after it expired or was used; a pass an hour after it expired (an expired pass is refused as an
+  unknown one is); a recovery or a change of address used, ended or expired, 48 hours after it was
+  made, when neither the account's last 24 hours nor the environment's day counts it; a sign-in's
+  last use whose sign-in is gone. One row a statement, each in a transaction of its own, the
+  oldest first, at most 5,000 statements of a kind a run (the next run takes the rest, and the log
+  says so); the condition is written on the delete too, so that a row that stopped being due
+  while the sweep waited for it stays, and a kind is said to be empty only when a statement finds
+  nothing due. A statement waits at most 200 ms for a row another transaction holds, against the
+  database's one second before it looks for a deadlock: the sweep holds a row only inside the
+  statement that deletes it, so in a deadlock with a person's step it is always the sweep that
+  gives up. A kind that gives up is logged and left to the next run and does not fail the run (no
+  count is kept across runs: the role can write nothing to keep it in); a kind that fails is
+  logged, the next kind still runs, and the execution fails. A transaction of the sweep's holds at
+  most one row and that row's own ceremonies (a recovery's, by the key's cascade). A runner taken
+  over could delete live rows too, which signs people out and starts the counts of recoveries and
+  changes of address again; it can make nothing, change nothing but the address of an invitation
+  closed a day ago (below), which the clearing does anyway, read no hash, open invitation's
+  address or owner of a row, and only the runner's own account or its image's pipeline reaches
+  it. (Picking rows with
+  `for update skip locked` would need an update right, and one on `used_at` or `expires_at`
+  would let a runner taken over make a used or expired row good again; the role is given none.)
+- **When it stops, the owner is mailed** (`infra/modules/platform/runner_alert.tf`, behind the
+  switch): once when an execution fails, and once when none has finished for three and a half
+  hours. The mail's channel is made by hand, once ("Made once by hand", step 6).
+- **The clearing of closed invitations' addresses**, after the sweep: an invitation not accepted,
+  revoked or expired, and made over 25 hours ago, loses its address (#443 K3.3). Nothing reads
+  the address of one that is not pending but the address's count, which is of the last 24 hours
+  (`Invitations.cs`; the hour more allows for the sign-in service's clock against the
+  database's); the team's and the environment's days count rows whatever their address, the
+  members page lists pending ones alone, and an invitation's audit rows never held its address.
+  The statement check holds a statement on a team table to its team, so the clearing goes
+  through the registry's ids and clears team by team, one invitation a statement in a
+  transaction of its own, oldest first; the condition is written on the update too (two
+  clearings at once would clear an invitation once and count it once, though the login's one
+  connection keeps two runs apart), and
+  `system_role`'s own policies on `team.invitation` show it only such invitations and let it
+  set nothing but a null address, so a runner taken over sees no open invitation's address and
+  can do nothing to one. A transaction holds the one invitation (the table has no trigger, and an
+  address is in no key) and waits at most 200 ms for it: a revocation, an acceptance or the
+  deletion of the person it names that holds it, begun while it was open, decides, and a team
+  given up is logged, its next team still cleared, and left to the next run. A team with nothing
+  to clear costs one statement that finds none; the statements that find an invitation count to
+  the 5,000 a run, every team's together.
+- **What it costs**, from Google's pages as read on 2026-12-16, per environment: 720 runs a month
+  of a minute each (Cloud Run bills a job's task by the 100 ms with a minimum of one minute) is
+  43,200 vCPU-seconds and 21,600 GiB-seconds, inside the free tier of 240,000 vCPU-seconds and
+  450,000 GiB-seconds a month per billing account, and about $0.82 a month beyond it at Tier 1
+  ($0.000018 a vCPU-second, $0.000002 a GiB-second;
+  `https://cloud.google.com/run/pricing`). Cloud Scheduler is $0.10 a job a month, with three
+  jobs free per billing account (`https://cloud.google.com/scheduler/pricing`).
+- **Not yet**: the purge of what a team or an account leaves when it is deleted, and the ledger
+  of replays; each comes with its own piece and its own grants.
 
 **Two scripts and a test.** A script is a list of rules, each a query that answers the statements
 that would make it hold, so a run changes only what differs and lists each change. The roles
@@ -283,7 +352,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `team.person` | the team's record of someone, with the name the team wrote |
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it. An admin's is never scoped (`0007`; #433, ruling 103) |
 | `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log |
-| `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent; both are carried to the membership ("Who may join" below). An owner's is never scoped and carries no consent, and an admin's is never scoped (`0007`). Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
+| `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day, until the job runner clears it 25 hours after the invitation was made). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent; both are carried to the membership ("Who may join" below). An owner's is never scoped and carries no consent, and an admin's is never scoped (`0007`). Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's |
 | `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists |
 | `account.page_pass` | the sign-in host's pass, by its hash: for an account, and for a team if it names one. A row is never changed: picking a team makes a second pass, which ends when the first does |
@@ -299,8 +368,9 @@ flag; and of slice 4's tables (`0003`) a passkey's label and its attestation dat
 be had later for a passkey enrolled before it is kept; attestation is deferred by ruling), a
 ceremony's user, a code's return address. A birth date's floor is a constant; no check holds it to
 the past: that depends on the clock and its time zone, and the sign-in service's own 13 years is
-the stricter rule. Owed: nothing removes a used or expired ceremony, pass or code yet, nor clears
-the address of an invitation revoked or expired; that comes with the job runner (slice 7).
+the stricter rule. A used or expired ceremony, pass or code is removed by the job runner's sweep
+(below), and the address of an invitation revoked or expired is cleared by its clearing 25 hours
+after the invitation was made.
 
 Who invited and who confirmed a guardian's consent are plain ids with no key, as the audit log's
 actor and target are: with a key, the web server's deletion of the person would rewrite the row,
@@ -335,7 +405,8 @@ makes can be run by nobody until the script says who.
 | Role | May |
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third); read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in three steps only: a recovery, the account's passkeys and passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in three steps only: a recovery, the account's passkeys and passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
+| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so, the id, the team and the address, and never the token's hash, the role, the person or who invited. In `operator`: read the registry's ids, to go through the teams. No hash, address of an open invitation, or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or function of the guard's |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -687,8 +758,8 @@ equal, so that it can say which rule before a passkey is made.
 - **No service holds a key ring**: the Data Protection provider of both services refuses
   (`Service/NoKeyRing.cs`), so anything that would sign or encrypt with a key of the
   container's own fails in a test.
-- **Owed, with the job runner (slice 7), before production's switch**: nothing removes used or
-  expired ceremonies, so an address stays in those rows after the invitation's own is cleared.
+- **A used or expired ceremony goes an hour after**, by the job runner's sweep (below), and with
+  it the address it holds.
 - **At a desk** (`just cloud-run-signin` and `just cloud-run`, then `just cloud-local-make-team
   TEAM OWNER ADDRESS`): the service on `http://localhost:8081` with the throwaway PostgreSQL of the
   tests and the web server on `http://localhost:8080`, each serving its site's pages itself with the
@@ -735,9 +806,9 @@ and links to the app.
 - **The pages share one script** (`common.js`: the requests, WebAuthn's JSON form, and the
   keeper of the ceremony a press uses); a press calls the browser's passkey dialog with nothing
   awaited before it.
-- **Owed**: `begin` lets anyone write a ceremony row per request, with no sweep and no limit
-  (with the ceremony sweep, before production's switch); the fresh assertion (`asserted_at`
-  stays empty).
+- **Owed**: `begin` lets anyone write a ceremony row per request, with no limit (the sweep
+  removes each an hour after it expires; a limit is owed before production's switch); the fresh
+  assertion (`asserted_at` stays empty).
 
 Sign-in on staging, 2026-12-11 (a throwaway team, its owner enrolled and then signed in, in a
 headless Chromium 151 with a virtual authenticator; the web app stood in for by the driver; no
@@ -821,9 +892,9 @@ it is in, which is a stated limit.
   key: turning production's switch on needs production's key stored first.
 - The mail is plain text with no name in it: what it is, the link, 30 minutes, that opening it
   removes every passkey and ends every sign-in, and that it can be ignored.
-- Not built: a notice mailed after a recovery (the next sign-in shows it, as ruled); the sweep
-  of used and expired recoveries (slice 7); linked analyzers, which end with a recovery when
-  #439 makes them.
+- Not built: a notice mailed after a recovery (the next sign-in shows it, as ruled); linked
+  analyzers, which end with a recovery when #439 makes them. A recovery used, ended or expired is
+  removed by the job runner's sweep 48 hours after it was made, once no count reads it (below).
 
 **The account's page, and a change of address** (#434, "The email address, and recovery"; slice 5).
 `/account` on the sign-in host asks for one key touch (the sign-in ceremony, which gives an
@@ -873,7 +944,8 @@ address can be asked for.
   `SignInAcrossTeamsSql.cs`, with their reasons. No mail is sent.
 - **What stays**: each team's person rows and their names (#434 B8), the team's data, its audit
   rows (with an address, under ruling 100, for their 180 days), invitations to the account's
-  address and invitations its person made that were not pending. Those to the account's address
+  address and invitations its person made that were not pending (the job runner clears their
+  address 25 hours after each was made). Those to the account's address
   or naming its person stay because invitations by mail make none for a live member or their
   person, and another team's invitation to the address is that team's. **Owed to slice 7**, which have
   no key to the account: a passkey ceremony whose state holds the address, and the ledger's
@@ -895,8 +967,8 @@ address can be asked for.
   a removal by another member needs nothing the deletion holds. A team's hand-over holds the
   member's account and shares the owner's before anything else, so it runs in a line with the
   deletion of either (below).
-- Not built: the sweep of used and expired changes (slice 7; a pending row holds an address);
-  the web app's link to this page; the account's passkeys and sign-ins on it (slice 8). Not yet
+- A change used, ended or expired is removed by the job runner's sweep 48 hours after it was
+  asked for, and its address with it (below). Not built: the web app's link to this page; the account's passkeys and sign-ins on it (slice 8). Not yet
   run on staging by a person.
 
 **The members page** (#434 B1, B4, B9; #433, rulings 89, 93, 98, 101 and 102; slice 6). `/members`
@@ -967,7 +1039,8 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   off the page with the one message and the way to sign in again, since the service does not say
   which.
 - **A revoked invitation keeps its address**, which still counts against the address's day
-  (`0006`). Nothing clears it yet: that is owed to slice 7's sweep.
+  (`0006`), until the job runner clears it 25 hours after the invitation was made, once no count
+  reads it.
 - **A revocation against an acceptance** of one invitation: the invitation's row decides, and
   whichever commits second finds it no longer pending, is refused and leaves nothing (an
   acceptance refused so has spent only its ceremony). Tested with real concurrency in both orders.
@@ -1052,7 +1125,8 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   and 6), every team's and `make-team`'s together; and the address's 3 in 24 hours, every team's
   invitations to it. Every invitation made counts whatever came of it but an acceptance, which
   clears the address: a revoked one keeps its address and still counts, so an address replaced
-  three times is not invited a fourth. The two counts that cross teams read invitations of every
+  three times is not invited a fourth (the job runner clears it once it is 25 hours old, past
+  the count). The two counts that cross teams read invitations of every
   team (`SignInAcrossTeamsSql`) and take no lock: steps of several teams at once can pass them
   together, by as many as run. Then **an earlier pending invitation of the team to the address**
   is revoked, each with its audit row, where the actor may revoke every one (as "Who may revoke
@@ -1552,6 +1626,7 @@ reached by IAM alone, and is never public whatever a rule grants.
 cloud/                  the services, their tests, their image, the sites' pages
   Service/                what every service shares: how it starts, /health and /version
   Server/, SignIn/        the web server; the sign-in service
+  Jobs/                   the job runner: what the service does on its own, by the hour
   web/, signin_web/       the main site's page; the sign-in host's
   firebase.json           each site's page and its rule, by the service it is in front of
   Snapshot/               the schema and the statements as committed text, which the tests hold
@@ -1608,6 +1683,9 @@ infra/
    - `commands`: give each of the operator's commands (below) the run's image, so that a command
      run by hand is the code that serves. It runs none. With no commands it passes having done
      nothing;
+   - `scheduled`: give each scheduled job (the job runner, below) the run's image, so that the
+     next hour runs the code that serves, after this run's grants. It starts none. With none it
+     passes having done nothing;
    - `hosting`: release every site in one release, and ask each for every page it has (each
      `*.html` at its address without `.html`, by its title, so a page Hosting passed on to the
      service fails the run) and for its own service behind it;
@@ -1811,12 +1889,101 @@ in 22 s):
   turn a site back on only once the traffic has gone, and know that nothing stops a second flood
   until the day's sum has fallen back under the limit. Arming it again sooner is not built.
 
+### 6. The owner's mail when the job runner stops
+
+Two alerts of Cloud Monitoring watch the job runner's finished executions
+(`run.googleapis.com/job/completed_execution_count`, by result), declared in OpenTofu behind the
+switch (`modules/platform/runner_alert.tf`):
+
+- **"The job runner failed"** opens at the first failed execution, and mails then. Failures every
+  hour keep it open, as one incident; it closes two to three hours after the last failure (its
+  two-hour count is 0 again, or its series has stopped for half an hour, `auto_close`), and a
+  failure after that mails again.
+- **"The job runner has not run"** opens when no execution has finished, succeeded or failed, for
+  three and a half hours: the scheduler stopped or paused, or its start refused. The job
+  starts at seven past every hour, so that is three starts in a row with nothing finished, and a
+  half hour for the run and the metric's delay; a deploy, or one start lost, mails nobody. A job
+  that keeps failing keeps finishing, so it mails by the first alert alone. It closes at the next
+  finished execution.
+
+Each mails when its incident opens and not again while it stays open, nor when it closes. The mail
+comes from `alerting-noreply@google.com`; its subject is the environment and the alert's name
+("staging: the job runner failed"), and its text says what happened, the command that lists the
+job's executions (and, for the second, the scheduler's), and what closes it. An execution's log is
+at the address `gcloud run jobs executions describe EXECUTION --region=asia-northeast1` gives.
+
+**What the absence alert cannot see.** Monitoring judges absence only on a series that has written
+a point since the alert was made or last changed: an apply that changes it, or the script below
+adding the channel, starts that again. A job that has not finished once since then never opens it:
+one whose every start has been refused from the first apply, for instance. Nor does a job that has
+been deleted: Monitoring leaves out the series of a deleted resource. `check` below says when the
+job last finished, and fails when it never has, or not within the three and a half hours, or when
+the job is not there.
+
+**The owner's address is in no file, plan, state, log or test of this repository**, which is
+public. OpenTofu declares both alerts with no channel and ignores their channels, so an apply
+passes while there is none and never takes the owner's away; it does not read the channel either,
+since a data source would copy its address into the state. Signed in as the owner, once an apply
+has made the alerts:
+
+```bash
+infra/bootstrap/owner_alerts.sh make   staging     # asks for the address
+infra/bootstrap/owner_alerts.sh check  staging
+infra/bootstrap/owner_alerts.sh remove staging     # takes the address out of Google Cloud
+```
+
+- `make` asks for the address, sends it to Google in a file only the user can read (never on a
+  command line) and prints it nowhere. It makes an email channel, "The owner", labelled
+  `mails=owner`, and adds it to each alert that lacks it, keeping any other channel an alert has.
+  Run again, with the same address or another, it puts the address in that channel and makes no
+  second one. An email channel needs no verification: Google sends nothing to confirm the address
+  and there is nothing to click, so the first mail the owner sees is an alert. An address that is
+  a group's must let the group take mail from `alerting-noreply@google.com`.
+- `check` fails, loudly, when an alert is missing, carries no channel or lacks the owner's, when
+  the channel is turned off or unverified, and when the job has not finished as above.
+  Whoever may edit Monitoring in the project can change where the alerts mail, and `check` does
+  not see it: it never reads the address.
+- `remove` deletes the channel, which takes it off both alerts; `check` then fails until `make`
+  is run again.
+- A change to an alert that OpenTofu must make by replacing it (a new alert, too) leaves it with no
+  channel: run `make` and `check` after any apply that changes `runner_alert.tf`.
+- Production has no job runner while its switch is off: `make production` stops before asking for
+  anything, and `check production` fails.
+
+**What it costs**, from Google's page as read on 2026-12-17
+(`https://cloud.google.com/stackdriver/pricing`): nothing before September 2027, when alerting
+starts to be charged ("Starting no sooner than September 1, 2027"). From then, $0.35 a month for
+each metric reference in an alert's condition (one each here, $0.70 a month an environment), and
+$0.50 a million points returned by the conditions' queries, run every 30 seconds: at one point a
+query, some 173,000 points a month for the two, about $0.09. The page charges nothing for a mail.
+
+**To try it on staging** (the owner's word first; nothing here is run by anyone else). It mails
+the owner twice, and changes nothing but the scheduler's pause, which step 4 undoes:
+
+1. `make staging`, then wait for the next hourly execution to finish, and run `check staging`: it
+   passes and names that finish.
+2. The failure:
+   `gcloud run jobs execute jobs --region=asia-northeast1 --args=jobs/InfernoCloud.Jobs.dll,try-the-alert`.
+   The job runner refuses any command but `run` and ends with code 2 before opening the database,
+   so the execution fails and touches nothing. The first mail comes within minutes.
+3. The same command again, within the hour: no second mail, the incident being open still. The
+   alert closes two to three hours after that second failure.
+4. The absence, once the failure alert has closed:
+   `gcloud scheduler jobs pause jobs-hourly --location=asia-northeast1`. The second mail comes some
+   three and a half hours after the last finished execution. Then
+   `gcloud scheduler jobs resume jobs-hourly --location=asia-northeast1`: an apply does not resume
+   it (`jobs.tf` leaves `paused` to the job), and the sweep waits meanwhile. The alert closes
+   after the next hour's execution, and `check staging` passes again.
+
 ## Rules for changes
 
 - **Nothing here holds a secret.** No key, token or password is in the repository, in the state or
   in a script, and no service-account key is ever created. State and variable files are ignored by
   the repository (`.gitignore`). The system stores one secret, the mail key, and it is in Secret
   Manager alone: OpenTofu declares its container and never a version ("Mail").
+- **No person's address is declared.** A channel that mails a person is made by hand and OpenTofu
+  ignores an alert's channels ("Made once by hand", step 6); nothing reads a channel, since a data
+  source would copy its address into the state.
 - **OpenTofu declares everything inside a project except what the bootstrap made**, and never
   adopts those. Every access rule in `modules/platform` is one member of one role: a rule that owns
   a whole policy would remove the pipeline's own role.
