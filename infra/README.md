@@ -2006,6 +2006,19 @@ infra/
      `*.html` at its address without `.html`, by its title, so a page Hosting passed on to the
      service fails the run) and for its own service behind it;
    - `settled`: a second `tofu plan` must find nothing to change;
+   - `rehearse` (staging): this commit's `guard` and `migrate` once more, on an empty database
+     made for them on the same instance through Cloud SQL's API and dropped after, whatever
+     happened (`steps/rehearse.sh`; #645). It is what production's run that turns its switch on
+     does, every file from `0001` in one go, where staging's own database grew a file at a time.
+     The jobs are the run's own, told the other database for that execution alone. Roles belong
+     to the instance, so making them from nothing is not rehearsed; schemas, who may connect, the
+     files, the policy script and the catalog test are. A failure is the commit's: it is not
+     marked, and the next commit that fixes it is. It adds a few minutes to a run. The database
+     is the run's own, `rehearsal_<when the step began>_<the build's id>`, so runs that overlap
+     never meet; before making it the step drops any other `rehearsal_` database made longer ago
+     than staging's timeout, whose run is over, and any named plainly `rehearsal` (which no run
+     makes now), and leaves the rest. One it could not drop, or
+     could not list, is said so in the log and left for a later run;
    - `mark` (staging): the image gets the tag `staging-<commit>`, which is what production
      looks for. It is last, so only a commit whose whole run passed can be released.
 4. **GitHub Actions reads the result**: the build's state and the step that failed, never its log.
