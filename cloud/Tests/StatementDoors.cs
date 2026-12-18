@@ -23,9 +23,10 @@ internal sealed record Door(string Kind, string Caller, string Text)
 /// <remarks>
 /// <list type="bullet">
 /// <item><b>The way in</b> (<see cref="Transaction.WayInAsync{TRow}"/>): called only from
-/// <see cref="TeamDatabase"/>, with text that is a literal at the call. Its texts call the guard's
-/// functions, which the statement check refuses in a statement; by ruling they are not statements,
-/// and this list is what holds them.</item>
+/// <see cref="TeamDatabase"/>, and from <see cref="SystemDatabase"/> for the one function of the
+/// guard's the job runner runs (#678), with text that is a literal at the call. Its texts call the
+/// guard's functions, which the statement check refuses in a statement; by ruling they are not
+/// statements, and this list is what holds them.</item>
 /// <item><b>The role a transaction takes</b> (<see cref="MainDatabase.InTransactionAsync{T}"/>): a
 /// literal at every call, since it is written into the transaction's first line.</item>
 /// <item><b>Text handed to the driver or the library</b> (a member of Npgsql, Dapper or
@@ -62,7 +63,7 @@ internal static partial class StatementScan
         var findings = new List<string>();
         foreach (var name in OursByTheManifests())
         {
-            var (found, refused) = Doors(AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name)), typeof(TeamDatabase));
+            var (found, refused) = Doors(AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name)), typeof(TeamDatabase), typeof(SystemDatabase));
             doors.AddRange(found);
             findings.AddRange(refused);
         }
@@ -71,8 +72,8 @@ internal static partial class StatementScan
     }
 
     /// <summary>The doors one assembly uses, and what the scan refuses in how it uses them.</summary>
-    /// <param name="wayIn">The one class that may use the way in: <see cref="TeamDatabase"/>, but for a test.</param>
-    public static (IReadOnlyList<Door> Doors, IReadOnlyList<string> Findings) Doors(Assembly assembly, Type wayIn)
+    /// <param name="wayIn">The classes that may use the way in: <see cref="TeamDatabase"/> and <see cref="SystemDatabase"/>, but for a test.</param>
+    public static (IReadOnlyList<Door> Doors, IReadOnlyList<string> Findings) Doors(Assembly assembly, params Type[] wayIn)
     {
         var doors = new List<Door>();
         var findings = new List<string>();
@@ -109,9 +110,9 @@ internal static partial class StatementScan
                         continue;
                     }
 
-                    if (caller != wayIn)
+                    if (!wayIn.Contains(caller))
                     {
-                        findings.Add($"{where} calls the way in (Transaction.WayInAsync), which only {wayIn.Name} may call");
+                        findings.Add($"{where} calls the way in (Transaction.WayInAsync), which only {string.Join(" and ", wayIn.Select(type => type.Name))} may call");
                     }
 
                     if (TextAt(method, code, stacks, Pusher(stacks, index, Depth(member, "text"))) is (var text, false))

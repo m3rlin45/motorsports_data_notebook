@@ -263,9 +263,10 @@ public sealed class SweepTests(TestCluster cluster)
     /// The runner's role reads, of the rows its sweep deletes, only the columns its statements
     /// test, and deletes them, and reads the id of a sign-in and of a team; no pending address, hash
     /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests) and
-    /// an audit entry past its 180 days (AuditAgeTests), no function of the guard's, and no row
-    /// written but by a deletion and a closed invitation's address cleared. Its login, without the
-    /// role, can do nothing of it.
+    /// an audit entry past its 180 days (AuditAgeTests), no function of the guard's but the
+    /// deletion of the support reader's entries past theirs (SupportAgeTests), and no row written
+    /// but by a deletion and a closed invitation's address cleared. Its login, without the role,
+    /// can do nothing of it.
     /// </summary>
     [Fact]
     public async Task TheRunnersRoleCanDoNothingElse()

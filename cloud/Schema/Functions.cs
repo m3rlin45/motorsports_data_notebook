@@ -308,6 +308,34 @@ public sealed record Function(
             """,
             Roles.Support
         ),
+        // The deletion of the support reader's entries whose hour ended over 180 days ago (#678),
+        // for the job runner, which is given nothing on the entries: one statement over every
+        // entry, a purged team's among them (an entry's team is a bare id). The age is fixed here
+        // and the caller gives nothing that widens it; it is counted from the entry's end by the
+        // database's clock, a day being 24 hours whatever the session's time zone. 180 days is the
+        // team's audit log's (#433, ruling 39), whose row of the same entry goes then. The guard
+        // reads a login's latest entry, live for an hour, which this never takes. It answers how
+        // many it deleted. Nothing else of the guard's deletes.
+        new(
+            Roles.GuardSchema,
+            "support_forget",
+            "",
+            "integer",
+            "volatile",
+            Definer: true,
+            """
+
+            declare
+                deleted integer;
+            begin
+                delete from operator.support_entry e where now() - e.ends_at > interval '180 days';
+                get diagnostics deleted = row_count;
+                return deleted;
+            end
+
+            """,
+            Roles.System
+        ),
         // "Exactly one owner while the team has members" (#434 B4), looked at when the
         // transaction commits: a hand-over demotes and then promotes inside one.
         new(
