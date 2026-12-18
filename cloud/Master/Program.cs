@@ -28,6 +28,16 @@ public sealed class MasterService
 
         var builder = ServiceApp.CreateBuilder(args, ConnectionBudget.MasterPool);
         builder.Services.AddSingleton<IIapKeys>(new GoogleIapKeys(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }));
+
+        // The job the operator's approved actions start, where the deploy names it (master.tf).
+        if (CloudRunActionJob.JobOf(Environment.GetEnvironmentVariable(CloudRunActionJob.Variable)) is { } actionJob)
+        {
+            builder.Services.AddSingleton<IOperatorActionJob>(services => new CloudRunActionJob(
+                new HttpClient { Timeout = TimeSpan.FromSeconds(10) },
+                actionJob,
+                services.GetRequiredService<ILoggerFactory>().CreateLogger("InfernoCloud.Master.ActionJob")
+            ));
+        }
         var app = builder.Build();
 
         // Read from the built application, which holds what the environment told the service (and

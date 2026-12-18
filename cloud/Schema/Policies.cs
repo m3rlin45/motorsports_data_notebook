@@ -210,6 +210,26 @@ public static class Policies
         new("invitation", "system_clear", "update", Roles.System, ClosedWithAddress, Cleared, new(6, "revoked_at")),
     ];
 
+    /// <summary>
+    /// The columns of an action the master tool writes as it asks for the action
+    /// (<see cref="TableGrants"/>): what the action is and the touch it waits for; never when it was
+    /// asked, which is the database's own (0012's default), nor its
+    /// approval, which it updates, nor what the command writes.
+    /// </summary>
+    public static readonly string[] ActionAsked =
+    [
+        "id",
+        "operator_id",
+        "session_id",
+        "kind",
+        "team_id",
+        "support_person_id",
+        "name",
+        "reason",
+        "hours",
+        "state",
+    ];
+
     /// <summary>Every right on a table: the exact list.</summary>
     public static readonly TableGrant[] TableGrants =
     [
@@ -393,6 +413,34 @@ public static class Policies
         new(Roles.OperatorSchema, "operator_ceremony", Roles.Master, "insert"),
         new(Roles.OperatorSchema, "operator_ceremony", Roles.Master, "update", "used_at"),
         new(Roles.OperatorSchema, "team", Roles.Master, "select"),
+        // The operator's actions (#434 B9; slice 8, part C). The tool writes an action, its
+        // address and its approval, and nothing of how it ended: of an action it may insert the
+        // columns it asks with, and update the two its approval writes, which a row lock asks for
+        // too; never a column the sentence it showed is rendered from, nor the command's. It reads
+        // the support list to name its people, and changes nothing there.
+        .. ActionAsked.Select(column => new TableGrant(Roles.OperatorSchema, "operator_action", Roles.Master, "insert", column)),
+        new(Roles.OperatorSchema, "operator_action", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "operator_action", Roles.Master, "update", "approved_at"),
+        new(Roles.OperatorSchema, "operator_action", Roles.Master, "update", "approved_with"),
+        new(Roles.OperatorSchema, "operator_action_address", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "operator_action_address", Roles.Master, "insert"),
+        new(Roles.OperatorSchema, "support_person", Roles.Master, "select"),
+        // The operator-action command (part C), of the sign-in service's code under its login: it
+        // reads an approved action and writes how it ended, on the columns the command alone
+        // writes; it may delete an action's address, never change it, so that what the operator
+        // approved cannot be made to say another thing. Of the operator's accounts and keys it
+        // reads only whether the key that approved is still a live key of a live operator.
+        new(Roles.OperatorSchema, "operator_action", Roles.SignIn, "select"),
+        new(Roles.OperatorSchema, "operator_action", Roles.SignIn, "update", "execution"),
+        new(Roles.OperatorSchema, "operator_action", Roles.SignIn, "update", "started_at"),
+        new(Roles.OperatorSchema, "operator_action", Roles.SignIn, "update", "ended_at"),
+        new(Roles.OperatorSchema, "operator_action", Roles.SignIn, "update", "outcome"),
+        new(Roles.OperatorSchema, "operator_action_address", Roles.SignIn, "select"),
+        new(Roles.OperatorSchema, "operator_action_address", Roles.SignIn, "delete"),
+        new(Roles.OperatorSchema, "operator_account", Roles.SignIn, "select", "id"),
+        new(Roles.OperatorSchema, "operator_account", Roles.SignIn, "select", "removed_at"),
+        new(Roles.OperatorSchema, "operator_credential", Roles.SignIn, "select", "id"),
+        new(Roles.OperatorSchema, "operator_credential", Roles.SignIn, "select", "operator_id"),
     ];
 
     /// <summary>

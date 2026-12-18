@@ -160,6 +160,53 @@ operator.operator_account
   constraint operator_account_pkey PRIMARY KEY (id)
   CREATE UNIQUE INDEX operator_account_live_name_key ON operator.operator_account USING btree (name) WHERE (removed_at IS NULL)
 
+operator.operator_action
+  column id uuid not null default uuidv7()
+  column operator_id uuid not null
+  column session_id uuid not null
+  column kind text not null
+  column team_id uuid
+  column support_person_id uuid
+  column name text
+  column reason text
+  column hours smallint
+  column state text not null
+  column asked_at timestamp with time zone not null default now()
+  column approved_at timestamp with time zone
+  column approved_with uuid
+  column execution text
+  column started_at timestamp with time zone
+  column ended_at timestamp with time zone
+  column outcome text
+  constraint operator_action_approved CHECK (((approved_at IS NULL) = (approved_with IS NULL)))
+  constraint operator_action_ended CHECK (((ended_at IS NULL) OR (started_at IS NOT NULL)))
+  constraint operator_action_execution CHECK (((started_at IS NULL) = (execution IS NULL)))
+  constraint operator_action_execution_length CHECK (((char_length(execution) >= 1) AND (char_length(execution) <= 200)))
+  constraint operator_action_hours CHECK (((kind = 'break-glass open'::text) = (hours IS NOT NULL)))
+  constraint operator_action_hours_range CHECK (((hours >= 1) AND (hours <= 72)))
+  constraint operator_action_kind CHECK ((kind = ANY (ARRAY['make team'::text, 'support person add'::text, 'support person remove'::text, 'break-glass open'::text, 'break-glass end'::text])))
+  constraint operator_action_name CHECK (((kind = ANY (ARRAY['make team'::text, 'support person add'::text])) = (name IS NOT NULL)))
+  constraint operator_action_name_length CHECK (((char_length(name) >= 1) AND (char_length(name) <= 100)))
+  constraint operator_action_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES operator.operator_account(id)
+  constraint operator_action_outcome CHECK (((ended_at IS NULL) = (outcome IS NULL)))
+  constraint operator_action_outcome_length CHECK (((char_length(outcome) >= 1) AND (char_length(outcome) <= 1000)))
+  constraint operator_action_pkey PRIMARY KEY (id)
+  constraint operator_action_reason CHECK (((kind = 'break-glass open'::text) = (reason IS NOT NULL)))
+  constraint operator_action_reason_length CHECK (((char_length(reason) >= 10) AND (char_length(reason) <= 500)))
+  constraint operator_action_started CHECK (((started_at IS NULL) OR (approved_at IS NOT NULL)))
+  constraint operator_action_support_person CHECK (((kind = ANY (ARRAY['support person remove'::text, 'break-glass open'::text, 'break-glass end'::text])) = (support_person_id IS NOT NULL)))
+  constraint operator_action_team CHECK (((kind = ANY (ARRAY['break-glass open'::text, 'break-glass end'::text])) = (team_id IS NOT NULL)))
+  CREATE INDEX operator_action_waiting_idx ON operator.operator_action USING btree (approved_at) WHERE ((approved_at IS NOT NULL) AND (started_at IS NULL))
+
+operator.operator_action_address
+  column action_id uuid not null
+  column email text not null
+  column owner_name text
+  constraint operator_action_address_action_id_fkey FOREIGN KEY (action_id) REFERENCES operator.operator_action(id) ON DELETE CASCADE
+  constraint operator_action_address_email_length CHECK (((char_length(email) >= 3) AND (char_length(email) <= 254)))
+  constraint operator_action_address_owner_name_length CHECK (((char_length(owner_name) >= 1) AND (char_length(owner_name) <= 100)))
+  constraint operator_action_address_pkey PRIMARY KEY (action_id)
+
 operator.operator_ceremony
   column id uuid not null default uuidv7()
   column kind text not null

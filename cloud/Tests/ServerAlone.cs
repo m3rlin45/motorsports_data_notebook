@@ -30,7 +30,9 @@ internal enum Sender
 /// <summary>
 /// One operator of the planted world (#434 B9; slice 8): their account, a key, an enrolment still
 /// open, a live session, and a ceremony of each kind that names them: a key's approval and its
-/// registration in the session, and the enrolment's.
+/// registration in the session, and the enrolment's; and three actions (part C), one asked for in
+/// the session and waiting for its touch, with its address, one approved by the key and waiting for
+/// the command, and one the command has started, with its address.
 /// </summary>
 internal sealed record OperatorSide(
     string Name,
@@ -44,7 +46,10 @@ internal sealed record OperatorSide(
     byte[] SessionHash,
     Guid Approval,
     Guid Registration,
-    Guid Enrolling
+    Guid Enrolling,
+    Guid Action,
+    Guid Waiting,
+    Guid Running
 )
 {
     public static OperatorSide Of(string name) =>
@@ -60,11 +65,20 @@ internal sealed record OperatorSide(
             World.MadeUp(),
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
             Guid.CreateVersion7()
         );
 
     /// <summary>What the passkey library's state is planted as in each of the operator's ceremonies.</summary>
     public string State => $"state of {Name}";
+
+    /// <summary>The team the operator's action waiting for its touch would make.</summary>
+    public string TeamName => $"Team of {Name}";
+
+    /// <summary>The address of that team's owner, and of the account the started action puts on the support list.</summary>
+    public string Address => $"{Name.Replace(' ', '-')}@operators.example";
 }
 
 /// <summary>
@@ -357,6 +371,18 @@ internal sealed record TwoTeams(
                     (@approval, 'key approval', @state, @account, null, @session, null, now(), now() + interval '5 minutes'),
                     (@registration, 'key registration', @state, @account, null, @session, @approval, now(), now() + interval '5 minutes'),
                     (@enrolling, 'enrolment', @state, @account, @enrolment, null, null, now(), now() + interval '5 minutes');
+                insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at)
+                values (@action, @account, @session, 'make team', @teamName, @state, @later - interval '5 minutes');
+                insert into operator.operator_action
+                    (id, operator_id, session_id, kind, support_person_id, state, asked_at, approved_at, approved_with)
+                values (@waiting, @account, @session, 'support person remove', @supportPerson, @state,
+                    @when - interval '1 minute', @when + make_interval(secs => @order), @key);
+                insert into operator.operator_action
+                    (id, operator_id, session_id, kind, name, state, asked_at, approved_at, approved_with, execution, started_at)
+                values (@running, @account, @session, 'support person add', 'Support of ' || @name, @state,
+                    @when - interval '3 minutes', @when - interval '2 minutes', @key, 'planted execution', @when - interval '1 minute');
+                insert into operator.operator_action_address (action_id, email, owner_name)
+                values (@action, @address, 'Owner of the team'), (@running, @address, null);
                 """,
                 cancel,
                 ("account", side.Account),
@@ -372,7 +398,16 @@ internal sealed record TwoTeams(
                 ("approval", side.Approval),
                 ("registration", side.Registration),
                 ("enrolling", side.Enrolling),
-                ("state", side.State)
+                ("state", side.State),
+                ("action", side.Action),
+                ("waiting", side.Waiting),
+                ("running", side.Running),
+                ("teamName", side.TeamName),
+                ("address", side.Address),
+                ("supportPerson", SupportPerson),
+                ("later", Later),
+                // The first operator's approval the older: the command takes it first.
+                ("order", side == OperatorOne ? 0 : 1)
             );
         }
 

@@ -56,6 +56,8 @@ public static class Catalog
         $"{Roles.OperatorSchema}.operator_enrolment",
         $"{Roles.OperatorSchema}.operator_session",
         $"{Roles.OperatorSchema}.operator_ceremony",
+        $"{Roles.OperatorSchema}.operator_action",
+        $"{Roles.OperatorSchema}.operator_action_address",
         Migrator.VersionTable,
         Migrator.PolicyTable,
         $"{Roles.SetupSchema}.script",
