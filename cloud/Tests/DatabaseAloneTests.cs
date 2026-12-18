@@ -314,12 +314,28 @@ public sealed class DatabaseAloneTests(TestCluster cluster)
         Assert.Equal((1, 1, 1, 1), written);
     }
 
+    /// <summary>
+    /// The sign-in service cannot enter a team, nor change or delete an audit entry. It reads the
+    /// audit outbox, for the members page's log (#434 B9), of every team as it reads memberships:
+    /// the statement binds the team.
+    /// </summary>
     [Fact]
     public async Task TheSignInServicesRoleCannotEnterATeamOrReadItsOrdinaryRowsBeyondPeople()
     {
         var (a, _) = await TwoTeams();
 
-        foreach (var statement in new[] { "select * from guard.enter(@hash)", "select guard.team_id()", "select count(*) from team.audit_outbox" })
+        long read = 0;
+        await World.AsSignInAsync(cluster, async connection => read = await connection.ScalarAsync<long>("select count(*) from team.audit_outbox", Cancel), Cancel);
+        Assert.True(read >= 2);
+        foreach (
+            var statement in new[]
+            {
+                "select * from guard.enter(@hash)",
+                "select guard.team_id()",
+                "update team.audit_outbox set detail = 'nothing happened'",
+                "delete from team.audit_outbox",
+            }
+        )
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() =>
                 World.AsSignInAsync(cluster, connection => connection.RunAsync(statement, Cancel, ("hash", a.Hash)), Cancel)
