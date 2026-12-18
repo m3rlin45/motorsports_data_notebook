@@ -39,6 +39,9 @@ button:disabled { background: #999; cursor: default; }
 .teams ul { margin: 0.5rem 0 0; padding: 0; list-style: none; }
 .teams button { margin: 1rem 0 0; }
 .teams .role { display: block; font-weight: 400; font-size: 0.9em; }
+.teams li.deleting { margin: 1rem 0 0; color: #555; }
+.teams li.deleting a { color: #8a0b12; }
+.deleting-teams .when { display: block; color: #555; font-size: 0.9em; }
 .asking { margin: 1.5rem 0 0; text-align: left; }
 .asking label { display: block; margin: 1rem 0 0; color: #555; }
 .asking input, .asking select, .asking textarea, .declare input, .declare select {
