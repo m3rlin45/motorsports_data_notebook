@@ -259,6 +259,9 @@ internal static class MasterSql
         "select name from operator.support_person where id = @Person and removed_at is null"
     );
 
+    /// <summary>The name of a team of the registry, whatever its status; no row where the registry has none of that id.</summary>
+    internal static readonly Statement<TeamAt, ListedName> TeamOnRegistry = Statement<TeamAt, ListedName>.Of("select name from operator.team where id = @team");
+
     /// <summary>The support list now, by name: whom the tool offers to take off it.</summary>
     internal static readonly Statement<None, ListedPerson> SupportList = Statement<None, ListedPerson>.Of(
         "select id, name from operator.support_person where removed_at is null order by name, id"
@@ -286,14 +289,17 @@ internal static class MasterSql
     /// <summary>
     /// An action, held for the rest of the transaction where it waits for its touch: asked by the
     /// operator, in the session given, not approved and not expired; with its address, where it has
-    /// one, and the support person's name as the list has it now. No row otherwise.
+    /// one, the support person's name as the list has it now and the team's as the registry has it.
+    /// No row otherwise.
     /// </summary>
     internal static readonly Statement<ActionToApprove, ActionHeld> HoldActionToApprove = Statement<ActionToApprove, ActionHeld>.Of(
         """
-        select a.kind, a.state, a.name, a.support_person_id, d.email, d.owner_name, p.name as listed_name
+        select a.kind, a.state, a.name, a.support_person_id, d.email, d.owner_name, p.name as listed_name,
+            a.team_id, t.name as team_name, a.hours, a.reason
         from operator.operator_action a
         left join operator.operator_action_address d on d.action_id = a.id
         left join operator.support_person p on p.id = a.support_person_id and p.removed_at is null
+        left join operator.team t on t.id = a.team_id
         where a.id = @Action and a.operator_id = @Operator and a.session_id = @Session
             and a.approved_at is null and now() - a.asked_at < interval '5 minutes'
         for update of a
@@ -313,10 +319,12 @@ internal static class MasterSql
     internal static readonly Statement<OperatorId, ActionRow> Actions = Statement<OperatorId, ActionRow>.Of(
         """
         select a.id, a.kind, o.name as operator_name, a.name, a.team_id, p.name as listed_name, a.reason, a.hours,
-            a.asked_at, a.approved_at is null and now() - a.asked_at < interval '5 minutes' as is_waiting, a.approved_at, a.started_at, a.ended_at, a.outcome
+            a.asked_at, a.approved_at is null and now() - a.asked_at < interval '5 minutes' as is_waiting, a.approved_at, a.started_at, a.ended_at, a.outcome,
+            t.name as team_name
         from operator.operator_action a
         join operator.operator_account o on o.id = a.operator_id
         left join operator.support_person p on p.id = a.support_person_id
+        left join operator.team t on t.id = a.team_id
         where a.operator_id = @Operator
         order by a.asked_at desc, a.id desc
         limit 50
@@ -400,6 +408,18 @@ internal sealed record NewActionAddress(Guid Action, string Email, string? Owner
 
 internal sealed record ActionToApprove(Guid Action, Guid Operator, Guid Session);
 
-internal sealed record ActionHeld(string Kind, string State, string? Name, Guid? SupportPersonId, string? Email, string? OwnerName, string? ListedName);
+internal sealed record ActionHeld(
+    string Kind,
+    string State,
+    string? Name,
+    Guid? SupportPersonId,
+    string? Email,
+    string? OwnerName,
+    string? ListedName,
+    Guid? TeamId,
+    string? TeamName,
+    short? Hours,
+    string? Reason
+);
 
 internal sealed record ActionApproval(Guid Action, Guid Key);

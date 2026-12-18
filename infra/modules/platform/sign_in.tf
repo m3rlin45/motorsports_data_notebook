@@ -185,13 +185,14 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
 # job of the one image under the service's own account and database login, so that memberships
 # keep one writer (#433, ruling 70): make-team; support-person, which keeps the support list a
 # team lets Inferno Racing support in from; and break-glass, which lets a person of that list into
-# a team without its consent and writes the operator's log (operator_log.tf). The owner starts one
-# by a script under their Google login (infra/bootstrap/make_team.sh, support_person.sh,
-# break_glass.sh) until the master tool exists, giving it its arguments; the
-# execution keeps them, which is where the owner's address stays (#434 B9). operator-action
-# (slice 8, part C) is the one the master tool starts, with no arguments and nothing overridden
-# (master.tf): it does the actions an operator approved there, by the same steps, and the address
-# stays in the action's row until the action ends, never in an execution. A run gives each job
+# a team without its consent and writes the operator's log (operator_log.tf). The owner may start
+# one by a script under their Google login (infra/bootstrap/make_team.sh, support_person.sh,
+# break_glass.sh), the fallback while one identity is the project's owner, giving it its
+# arguments; the execution keeps them, which is where the owner's address stays (#434 B9).
+# operator-action (slice 8, part C) is the one the master tool starts, with no arguments and
+# nothing overridden (master.tf): it does the actions an operator approved there, by the same
+# steps, writes the operator's log an entry of each, and the address stays in the action's row
+# until the action ends, never in an execution. A run gives each job
 # its image and its command once the services serve that image (cloud/deploy/steps/commands.sh);
 # nothing starts one by itself.
 #
