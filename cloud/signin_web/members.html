@@ -25,7 +25,7 @@
       </section>
 
       <section id="teams" class="teams" hidden>
-        <p>Which team's members?</p>
+        <p id="teams-question">Which team's members?</p>
         <ul id="team-list"></ul>
       </section>
 
@@ -65,6 +65,21 @@
           <h2>Invite someone</h2>
           <ul class="people"><li id="invite-entry"></li></ul>
         </section>
+
+        <section id="delete-part" hidden>
+          <h2>Delete this team</h2>
+          <p>
+            Nobody can open the team from the moment you delete it, you included. For 14 days you
+            can restore it on your account page, as it was; after that it is purged with everything
+            in it, and nobody can bring it back.
+          </p>
+          <ul class="people"><li id="delete-entry"></li></ul>
+        </section>
+      </section>
+
+      <section id="team-deleted" hidden>
+        <p id="team-deleted-text" class="done" role="status"></p>
+        <p class="aside"><a href="/account">Restore it on your account page, or purge it now.</a></p>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>
