@@ -46,6 +46,74 @@ run "production_is_held_back" {
     condition     = output.commands == ""
     error_message = "Production's run would find an operator's command."
   }
+
+  # The one thing production keeps ahead of its switch (#433, ruling 85): main.tf's `mail_key`.
+  # Without it `infra/bootstrap/mail_key.sh production` has nowhere to put the key, and the switch
+  # would plan a sign-in service that cannot start until the key is put in after it.
+  assert {
+    condition     = module.platform.mail_key_secret == "projects/inferno-racing-prod/secrets/resend-api-key"
+    error_message = "Production's plan has no mail key's slot ahead of its switch: main.tf's mail_key is not asked for."
+  }
+}
+
+# The module as production's switch will have it, with the slot asked for or not: the sign-in
+# service is planned with the key's slot, its one grant and the reference to it, the same either
+# way, so that turning the switch on can never plan a service that cannot start, nor a second
+# slot. (The sign-in service's precondition refuses a plan with one but not the other.)
+run "the_switch_brings_the_slot_and_its_reference" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id      = "inferno-racing-prod"
+    environment     = "production"
+    identity        = true
+    mail_key        = false
+    sign_in_domains = [{ name = "auth.example.test" }]
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service.sign_in) == 1
+      && length(google_project_service.mail_key) == 1
+      && length(google_secret_manager_secret.mail_key) == 1
+      && length(google_secret_manager_secret_iam_member.sign_in_reads_mail_key) == 1
+      && output.mail_key_secret == "projects/inferno-racing-prod/secrets/resend-api-key"
+      && local.program_settings["signin"]["MAIL_KEY_SECRET"] == output.mail_key_secret
+      && !contains(keys(local.program_settings["server"]), "MAIL_KEY_SECRET")
+    )
+    error_message = "With the switch on, the sign-in service is not planned with exactly the key's slot, its grant and the reference to it."
+  }
+}
+
+run "the_switch_and_the_slot_asked_for_make_one_slot" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id      = "inferno-racing-prod"
+    environment     = "production"
+    identity        = true
+    mail_key        = true
+    sign_in_domains = [{ name = "auth.example.test" }]
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.mail_key) == 1
+      && length(google_secret_manager_secret.mail_key) == 1
+      && length(google_secret_manager_secret_iam_member.sign_in_reads_mail_key) == 1
+      && local.program_settings["signin"]["MAIL_KEY_SECRET"] == output.mail_key_secret
+      && output.mail_key_secret == "projects/inferno-racing-prod/secrets/resend-api-key"
+    )
+    error_message = "With the switch on and the slot asked for besides, there is not exactly one slot, one grant and the one reference."
+  }
 }
 
 # The module with the switch off and no mail key's slot asked for, even when a sign-in name is

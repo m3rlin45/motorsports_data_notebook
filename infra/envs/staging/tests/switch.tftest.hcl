@@ -45,6 +45,15 @@ run "staging_has_the_sign_in_host" {
     error_message = "Staging's sign-in service would not be told where the mail key is kept, or the web server would."
   }
 
+  # The key's slot is there, and what the sign-in service is told is that slot.
+  assert {
+    condition = (
+      module.platform.mail_key_secret == "projects/inferno-racing-staging/secrets/resend-api-key"
+      && endswith(split(" ", output.settings)[1], ",MAIL_KEY_SECRET=${module.platform.mail_key_secret}")
+    )
+    error_message = "Staging's sign-in service would be told of a mail key's secret that is not the environment's slot, or there is no slot."
+  }
+
   assert {
     condition     = output.commands == "break-glass make-team prove-mail support-person"
     error_message = "Staging's run would not give the operator's commands break-glass, make-team, support-person and prove-mail (TEMPORARY) their image."
