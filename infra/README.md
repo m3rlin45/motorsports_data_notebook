@@ -181,6 +181,9 @@ execution's log, one line a kind.
   row, and only the runner's own account or its image's pipeline reaches it. (Picking rows with
   `for update skip locked` would need an update right, and one on `used_at` or `expires_at`
   would let a runner taken over make a used or expired row good again; the role is given none.)
+- **When it stops, the owner is mailed** (`infra/modules/platform/runner_alert.tf`, behind the
+  switch): once when an execution fails, and once when none has finished for three and a half
+  hours. The mail's channel is made by hand, once ("Made once by hand", step 6).
 - **What it costs**, from Google's pages as read on 2026-12-16, per environment: 720 runs a month
   of a minute each (Cloud Run bills a job's task by the 100 ms with a minimum of one minute) is
   43,200 vCPU-seconds and 21,600 GiB-seconds, inside the free tier of 240,000 vCPU-seconds and
@@ -1939,12 +1942,101 @@ in 22 s):
   turn a site back on only once the traffic has gone, and know that nothing stops a second flood
   until the day's sum has fallen back under the limit. Arming it again sooner is not built.
 
+### 6. The owner's mail when the job runner stops
+
+Two alerts of Cloud Monitoring watch the job runner's finished executions
+(`run.googleapis.com/job/completed_execution_count`, by result), declared in OpenTofu behind the
+switch (`modules/platform/runner_alert.tf`):
+
+- **"The job runner failed"** opens at the first failed execution, and mails then. Failures every
+  hour keep it open, as one incident; it closes two to three hours after the last failure (its
+  two-hour count is 0 again, or its series has stopped for half an hour, `auto_close`), and a
+  failure after that mails again.
+- **"The job runner has not run"** opens when no execution has finished, succeeded or failed, for
+  three and a half hours: the scheduler stopped or paused, or its start refused. The job
+  starts at seven past every hour, so that is three starts in a row with nothing finished, and a
+  half hour for the run and the metric's delay; a deploy, or one start lost, mails nobody. A job
+  that keeps failing keeps finishing, so it mails by the first alert alone. It closes at the next
+  finished execution.
+
+Each mails when its incident opens and not again while it stays open, nor when it closes. The mail
+comes from `alerting-noreply@google.com`; its subject is the environment and the alert's name
+("staging: the job runner failed"), and its text says what happened, the command that lists the
+job's executions (and, for the second, the scheduler's), and what closes it. An execution's log is
+at the address `gcloud run jobs executions describe EXECUTION --region=asia-northeast1` gives.
+
+**What the absence alert cannot see.** Monitoring judges absence only on a series that has written
+a point since the alert was made or last changed: an apply that changes it, or the script below
+adding the channel, starts that again. A job that has not finished once since then never opens it:
+one whose every start has been refused from the first apply, for instance. Nor does a job that has
+been deleted: Monitoring leaves out the series of a deleted resource. `check` below says when the
+job last finished, and fails when it never has, or not within the three and a half hours, or when
+the job is not there.
+
+**The owner's address is in no file, plan, state, log or test of this repository**, which is
+public. OpenTofu declares both alerts with no channel and ignores their channels, so an apply
+passes while there is none and never takes the owner's away; it does not read the channel either,
+since a data source would copy its address into the state. Signed in as the owner, once an apply
+has made the alerts:
+
+```bash
+infra/bootstrap/owner_alerts.sh make   staging     # asks for the address
+infra/bootstrap/owner_alerts.sh check  staging
+infra/bootstrap/owner_alerts.sh remove staging     # takes the address out of Google Cloud
+```
+
+- `make` asks for the address, sends it to Google in a file only the user can read (never on a
+  command line) and prints it nowhere. It makes an email channel, "The owner", labelled
+  `mails=owner`, and adds it to each alert that lacks it, keeping any other channel an alert has.
+  Run again, with the same address or another, it puts the address in that channel and makes no
+  second one. An email channel needs no verification: Google sends nothing to confirm the address
+  and there is nothing to click, so the first mail the owner sees is an alert. An address that is
+  a group's must let the group take mail from `alerting-noreply@google.com`.
+- `check` fails, loudly, when an alert is missing, carries no channel or lacks the owner's, when
+  the channel is turned off or unverified, and when the job has not finished as above.
+  Whoever may edit Monitoring in the project can change where the alerts mail, and `check` does
+  not see it: it never reads the address.
+- `remove` deletes the channel, which takes it off both alerts; `check` then fails until `make`
+  is run again.
+- A change to an alert that OpenTofu must make by replacing it (a new alert, too) leaves it with no
+  channel: run `make` and `check` after any apply that changes `runner_alert.tf`.
+- Production has no job runner while its switch is off: `make production` stops before asking for
+  anything, and `check production` fails.
+
+**What it costs**, from Google's page as read on 2026-12-17
+(`https://cloud.google.com/stackdriver/pricing`): nothing before September 2027, when alerting
+starts to be charged ("Starting no sooner than September 1, 2027"). From then, $0.35 a month for
+each metric reference in an alert's condition (one each here, $0.70 a month an environment), and
+$0.50 a million points returned by the conditions' queries, run every 30 seconds: at one point a
+query, some 173,000 points a month for the two, about $0.09. The page charges nothing for a mail.
+
+**To try it on staging** (the owner's word first; nothing here is run by anyone else). It mails
+the owner twice, and changes nothing but the scheduler's pause, which step 4 undoes:
+
+1. `make staging`, then wait for the next hourly execution to finish, and run `check staging`: it
+   passes and names that finish.
+2. The failure:
+   `gcloud run jobs execute jobs --region=asia-northeast1 --args=jobs/InfernoCloud.Jobs.dll,try-the-alert`.
+   The job runner refuses any command but `run` and ends with code 2 before opening the database,
+   so the execution fails and touches nothing. The first mail comes within minutes.
+3. The same command again, within the hour: no second mail, the incident being open still. The
+   alert closes two to three hours after that second failure.
+4. The absence, once the failure alert has closed:
+   `gcloud scheduler jobs pause jobs-hourly --location=asia-northeast1`. The second mail comes some
+   three and a half hours after the last finished execution. Then
+   `gcloud scheduler jobs resume jobs-hourly --location=asia-northeast1`: an apply does not resume
+   it (`jobs.tf` leaves `paused` to the job), and the sweep waits meanwhile. The alert closes
+   after the next hour's execution, and `check staging` passes again.
+
 ## Rules for changes
 
 - **Nothing here holds a secret.** No key, token or password is in the repository, in the state or
   in a script, and no service-account key is ever created. State and variable files are ignored by
   the repository (`.gitignore`). The system stores one secret, the mail key, and it is in Secret
   Manager alone: OpenTofu declares its container and never a version ("Mail").
+- **No person's address is declared.** A channel that mails a person is made by hand and OpenTofu
+  ignores an alert's channels ("Made once by hand", step 6); nothing reads a channel, since a data
+  source would copy its address into the state.
 - **OpenTofu declares everything inside a project except what the bootstrap made**, and never
   adopts those. Every access rule in `modules/platform` is one member of one role: a rule that owns
   a whole policy would remove the pipeline's own role.
