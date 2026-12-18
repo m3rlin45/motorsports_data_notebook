@@ -23,7 +23,10 @@ public sealed class DatabaseCollection : ICollectionFixture<TestCluster>
 /// </summary>
 public sealed class TestCluster
 {
-    /// <summary>The variable that holds a superuser's connection string to the test server.</summary>
+    /// <summary>
+    /// The variable that holds the connection string of the test server's bootstrap superuser: the
+    /// one `initdb` makes, of whatever name it was given (`-U`).
+    /// </summary>
     public const string Variable = "INFERNO_TEST_POSTGRES";
 
     /// <summary>The stand-in for Cloud SQL's <c>cloudsqlsuperuser</c>: it can make roles, and is no superuser.</summary>
@@ -54,8 +57,8 @@ public sealed class TestCluster
             Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } given
                 ? given
                 : throw new InvalidOperationException(
-                    $"{Variable} is not set: these tests need a PostgreSQL 18 they may do anything to. "
-                        + "`just cloud-test` starts one and sets it."
+                    $"{Variable} is not set: these tests need a PostgreSQL 18 they may do anything to, "
+                        + "connected to as its bootstrap superuser, of any name. `just cloud-test` starts one and sets it."
                 );
         superuser = new NpgsqlConnectionStringBuilder(text) { Pooling = false };
     }
@@ -67,6 +70,18 @@ public sealed class TestCluster
     public async Task ResetAsync(CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+
+        // Every role but the bootstrap superuser goes below, so it is the one the tests connect as.
+        var connectedAs = await server.ScalarAsync<string>("select current_user::text", cancel);
+        var bootstrap = await SuperuserAsync(cancel);
+        if (connectedAs != bootstrap)
+        {
+            throw new InvalidOperationException(
+                $"{Variable} connects as {connectedAs}, not as the server's bootstrap superuser {bootstrap}: "
+                    + "the tests drop every other role."
+            );
+        }
+
         await using (var drop = server.CreateCommand($"drop database if exists {Database} with (force)"))
         {
             await drop.ExecuteNonQueryAsync(cancel);
@@ -286,6 +301,17 @@ public sealed class TestCluster
 
             open.Clear();
         }
+    }
+
+    /// <summary>
+    /// The name of the superuser the tests connect as, the server's bootstrap superuser, whatever
+    /// `initdb` named it: what it does by hand is recorded as done by this role, and what it makes
+    /// is this role's.
+    /// </summary>
+    public async Task<string> SuperuserAsync(CancellationToken cancel)
+    {
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        return await server.ScalarAsync<string>("select rolname::text from pg_roles where oid = 10", cancel);
     }
 
     /// <summary>The test database as the server's superuser: to look, and to change things by hand.</summary>
