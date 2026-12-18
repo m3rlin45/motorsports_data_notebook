@@ -50,8 +50,8 @@ internal sealed class SupportSamples : SampleFile
             Reads(
                 SignInAcrossTeamsSql.SupportMembershipsOfAccount,
                 new AccountId(world.SupportAccount),
-                new SupportMembershipOfAccount(a.Team, world.SupportMembership, "alpha"),
-                new SupportMembershipOfAccount(world.B.Team, world.SupportMembership, "bravo")
+                new SupportMembershipOfAccount(a.Team, world.SupportMembership, "alpha", false),
+                new SupportMembershipOfAccount(world.B.Team, world.SupportMembership, "bravo", false)
             ),
         ];
     }

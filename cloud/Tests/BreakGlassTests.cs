@@ -525,6 +525,152 @@ public sealed class BreakGlassTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The web server may not remove the person a live break-glass names (security-review's
+    /// finding: removed, the break-glass was shut out of the guard and hidden from the members page
+    /// while its membership stayed live). It may still remove an ordinary member's person and the
+    /// person of the team's own grant of support; once the operator has ended the break-glass, it
+    /// may remove that person too.
+    /// </summary>
+    [Fact]
+    public async Task TheWebServerCannotRemoveTheBreakGlassesPersonUntilItEnds()
+    {
+        var (alpha, admin, sam) = await SetUpAsync();
+        var bo = await SupportGrantTests.ListedAsync(cluster, "Bo", Cancel);
+        var pass = await SupportGrantTests.PassAsync(cluster, alpha.User, alpha.Team, Cancel);
+        var granted = Assert.IsType<SignInStep<SupportGranted>.Done>(await SupportGrantTests.GrantAsync(cluster, pass, bo.Id, Cancel)).Made;
+        var (mail, log) = (new RecordingMail(), new RecordingLog());
+        Assert.Equal(0, (await Run(mail, log, Opening(alpha.Team, sam.Id))).Code);
+
+        Task<Guid> PersonOf(Guid membership) => Look<Guid>("select person_id from team.membership where id = @id", ("id", membership));
+        var glass = await Look<Guid>("select person_id from team.membership where team_id = @team and user_id = @user", ("team", alpha.Team), ("user", sam.User));
+        var samsSignIn = await World.SignInAsync(cluster, alpha.Team, sam.User, Cancel);
+        var adminsSignIn = await World.SignInAsync(cluster, alpha.Team, admin.User, Cancel);
+
+        // An admin's request, as the web server, committed (security-review's probe).
+        async Task<string> RemoveAsServerAsync(string statement, params (string, object)[] parameters)
+        {
+            await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+            await using var connection = await database.OpenConnectionAsync(Cancel);
+            await using var transaction = await connection.BeginTransactionAsync(Cancel);
+            await World.EnterAsync(connection, adminsSignIn, Cancel);
+            try
+            {
+                var rows = await connection.RunAsync(statement, Cancel, parameters);
+                await transaction.CommitAsync(Cancel);
+                return $"removed {rows}";
+            }
+            catch (PostgresException refused)
+            {
+                return $"{refused.SqlState}: {refused.MessageText}";
+            }
+        }
+
+        Assert.Equal(
+            $"42501: person {glass} is let in by a break-glass, which only the operator ends",
+            await RemoveAsServerAsync("update team.person set removed_at = now() where support_person_id = @id", ("id", sam.Id))
+        );
+        Assert.Equal(
+            $"42501: person {glass} is let in by a break-glass, which only the operator ends",
+            await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", glass))
+        );
+        Assert.True(await AdmittedAsync(samsSignIn));
+        Assert.Equal(1L, await Look<long>("select count(*) from team.person where id = @id and removed_at is null", ("id", glass)));
+        Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", await PersonOf(granted.Membership))));
+
+        Assert.Equal(0, (await Run(mail, log, Ending(alpha.Team, sam.Id))).Code);
+        Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", glass)));
+        Assert.False(await AdmittedAsync(samsSignIn));
+
+        // An ordinary member's person, the admin's own here, is removed as before.
+        Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", await PersonOf(admin.Membership))));
+    }
+
+    /// <summary>
+    /// Taking a person off the support list ends their break-glass, and the operator's log is given
+    /// an entry of each ending before the commit, as `break-glass end` gives one. Without a log, or
+    /// with a log that takes no entry, the removal changes nothing; a removal that ends no
+    /// break-glass needs no log.
+    /// </summary>
+    [Fact]
+    public async Task TakingAPersonOffTheListLogsTheEndOfEachBreakGlass()
+    {
+        var (alpha, _, sam) = await SetUpAsync();
+        var (mail, log) = (new RecordingMail(), new RecordingLog());
+        Assert.Equal(0, (await Run(mail, log, Opening(alpha.Team, sam.Id))).Code);
+        var membership = await Look<Guid>("select id from team.membership where team_id = @team and user_id = @user", ("team", alpha.Team), ("user", sam.User));
+
+        async Task<(int Code, string Said)> RemoveAsync(IOperatorLog? with)
+        {
+            using var output = new StringWriter();
+            var code = await SupportPersonCommand.RunAsync(
+                ["remove", sam.Id.ToString("D")],
+                () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
+                with,
+                "support-person-t3st",
+                output,
+                TimeProvider.System,
+                Cancel
+            );
+            return (code, output.ToString().ReplaceLineEndings("\n"));
+        }
+
+        var before = await Rows();
+        Assert.Equal(
+            (
+                1,
+                $"support-person: failed: the operator's log took no entry (this environment names no operator's log ({StorageOperatorLog.Variable}), and 1 break-glasses would end with no entry). Nothing is changed.\n"
+            ),
+            await RemoveAsync(null)
+        );
+        Assert.Equal(
+            (1, "support-person: failed: the operator's log took no entry (the bucket is away). Nothing is changed.\n"),
+            await RemoveAsync(new RecordingLog { Fails = new OperatorLogFailed("the bucket is away") })
+        );
+        Assert.Equal(before, await Rows());
+        Assert.Single(log.Written);
+
+        var (code, said) = await RemoveAsync(log);
+        Assert.Equal(0, code);
+        Assert.EndsWith(
+            $"there; 1 were break-glasses, and the operator's log keeps break-glass/{membership:D}-ending.json.\n",
+            said,
+            StringComparison.Ordinal
+        );
+        var (name, entry) = log.Written[^1];
+        Assert.Equal($"break-glass/{membership:D}-ending.json", name);
+        using var json = JsonDocument.Parse(entry);
+        Assert.Equal(
+            ("break-glass ending", alpha.Team, sam.Id, sam.User, membership, "support-person-t3st"),
+            (
+                json.RootElement.GetProperty("action").GetString(),
+                json.RootElement.GetProperty("team").GetGuid(),
+                json.RootElement.GetProperty("supportPerson").GetGuid(),
+                json.RootElement.GetProperty("account").GetGuid(),
+                json.RootElement.GetProperty("membership").GetGuid(),
+                json.RootElement.GetProperty("execution").GetString()
+            )
+        );
+        Assert.Equal(0L, await Look<long>("select count(*) from team.membership where user_id = @user", ("user", sam.User)));
+
+        // One with no break-glass is taken off with no log at all.
+        var cy = await SupportGrantTests.ListedAsync(cluster, "Cy", Cancel);
+        using var plain = new StringWriter();
+        Assert.Equal(
+            0,
+            await SupportPersonCommand.RunAsync(
+                ["remove", cy.Id.ToString("D")],
+                () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
+                null,
+                null,
+                plain,
+                TimeProvider.System,
+                Cancel
+            )
+        );
+        Assert.EndsWith("codes there.\n", plain.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// What an end refuses, each with nothing changed and nothing logged: no ids; no log; nobody on
     /// the list of that id; no team of that id; no membership; the team's own grant, live, which is
     /// the team's to end; and a break-glass ended by its time.
