@@ -345,6 +345,7 @@ cloud-infra-check:
     shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
     infra/bootstrap/frame_test.sh
     infra/bootstrap/support_reader_test.sh
+    infra/bootstrap/owner_alerts_test.sh
     infra/bootstrap/make_team_test.sh
     infra/bootstrap/prove_mail_test.sh
     infra/bootstrap/mail_key_test.sh
