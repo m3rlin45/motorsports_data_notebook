@@ -108,6 +108,9 @@ steps:
     dir: src
     entrypoint: bash
     args: [cloud/deploy/steps/rehearse.sh]
+    # The run's database is named for its build.
+    env:
+      - BUILD_ID=$BUILD_ID
 
   - id: mark
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
