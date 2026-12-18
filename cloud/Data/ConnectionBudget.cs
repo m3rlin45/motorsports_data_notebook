@@ -11,8 +11,8 @@ namespace InfernoCloud.Data;
 /// </para>
 /// <para>
 /// As measured on staging's instance, the smallest size (2026-12-10): 25 connections, 3 kept for
-/// superusers and 2 to 3 held by Cloud SQL's own agent, so 19 are ours; the five limits add up to
-/// 19 today, which is a coincidence and not a rule.
+/// superusers and 2 to 3 held by Cloud SQL's own agent, so 19 are ours; the six limits add up to
+/// 20 (<see cref="Job"/>).
 /// </para>
 /// </summary>
 public static class ConnectionBudget
@@ -39,4 +39,12 @@ public static class ConnectionBudget
 
     /// <summary>The support reader signs in by hand, one session at a time (#434 B9).</summary>
     public const int SupportReader = 1;
+
+    /// <summary>
+    /// The job runner (#434 B8): one run at a time, hourly or by hand, one transaction at a time.
+    /// With it the limits add up to 20 against the 19 that are ours, over by one, which ruling 82
+    /// allows: a second run started while one holds its connection is refused, and the next hour
+    /// takes it.
+    /// </summary>
+    public const int Job = 1;
 }
