@@ -11,6 +11,19 @@ const page = vm.createContext({ atob, btoa });
 vm.runInContext(source, page, { filename: "master.js" });
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
+test("the break-glass's form sends the hours as a number to open, and the team and the person alone to end", () => {
+  const fields = { team: "t", supportPerson: "p", hours: "4", reason: "Looking into a report of abuse" };
+  assert.deepEqual(plain(page.breakGlassBody(fields, false)), { team: "t", supportPerson: "p", hours: 4, reason: "Looking into a report of abuse" });
+  assert.deepEqual(plain(page.breakGlassBody(fields, true)), { team: "t", supportPerson: "p" });
+});
+
+test("a select's choices are each item's id, and its name, status and id as text", () => {
+  assert.deepEqual(plain(page.choicesOf([{ id: "a", name: "<b>alpha</b>", status: "active" }, { id: "b", name: "Sam" }])), [
+    { value: "a", text: "<b>alpha</b> (active) a" },
+    { value: "b", text: "Sam b" },
+  ]);
+});
+
 test("every write sends the page's own cookies, the write header and JSON, and follows no redirect", () => {
   const request = plain(page.requestOf({ token: "x" }));
   assert.equal(request.method, "POST");
