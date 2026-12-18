@@ -72,7 +72,8 @@ after sign-in the page sends, with every request, a mark made from the token, an
 refuses a request whose cookie does not answer to it.
 
 Turning production's switch on is the owner's word, when the whole of #434 works in staging
-(#434, slice 9): `identity = true` and `sign_in_domains`, merged and released.
+(#434, slice 9): `identity = true` and `sign_in_domains`, merged and released. Whether the ledger's
+retention is locked in production is decided then too ("The ledger").
 
 ## The database
 
@@ -1473,6 +1474,48 @@ environment's first run does with the roles already there:
 Every record of a run is a table in the database, so nothing survives a drop to make `guard`
 read the missing schemas as changed by hand (`PolicyTests`, "a database dropped and made
 again").
+
+## The ledger
+
+A bucket, `<project>-ledger` in Tokyo (`modules/platform/ledger.tf`, behind the switch; #434 B8,
+K8), for the record of what was deleted for good and when: ids and times, never a name or an
+address. After the database is restored from a backup, the deletions it records are made again.
+Nothing writes to it yet, and no account is granted anything on it in OpenTofu: the job runner,
+when it comes, gets the right to add an object and to read one, and never to replace or delete
+one. A grant made on the whole project reaches this bucket too (on staging the old Cloud Build
+service account holds `roles/cloudbuild.builds.builder` on the project, which carries rights on
+storage objects; #602), so the project's grants are looked at before the job runner writes. It is
+reached by IAM alone, and is never public whatever a rule grants.
+
+- **Every object is kept 365 days** (a retention policy). Until then Storage refuses to delete or
+  replace it. An entry written by mistake therefore stays: it is answered by a later entry. The
+  bucket cannot be deleted while it holds an object, so once one is written a plan that would
+  remove it (the switch turned off, the resource renamed or taken out) fails at the apply;
+  OpenTofu is told never to empty it first.
+- **Why a year.** The ledger has to outlive every copy of the database that can be restored, and a
+  backup that holds a purged thing is gone 30 days after the purge (#434 B8; #443's vault keeps 14
+  locked days, the copy off Google Cloud 28). The period is raised before any copy is kept longer
+  than that. It is not longer than needed either: keeping the ids of deleted accounts and removed
+  people longer is a cost.
+- **The policy is not locked**, which is a way out of a mistake and also a limit: the pipeline (so
+  any change merged and released) and the owner's login can take the policy away and delete
+  entries. Locking cannot be undone: afterwards the period can only grow. Even locked, the bucket
+  goes with its project. Against a held owner the protection is to be the vault (#443 K7): a
+  separate project, with an owner, a billing account and hardware keys of its own, that keeps a
+  replica of the ledger. It is designed and not built (#435); until it exists there is none.
+  Whether to lock production's is decided at production's switch.
+- **Each entry is deleted the day after its year** (a lifecycle rule at an age of 366 days), by
+  Storage itself: a retention policy keeps an object from going early and deletes nothing. The
+  rule's age and the retention period come from one value in `ledger.tf`, so that neither is raised
+  without the other, and the rule never meets an object still under retention. Soft delete is at
+  Storage's default, so a deleted entry can still be brought back for seven days more. The vault's
+  replica (#435) will need the same rule when it is built.
+- The pipeline makes it as the project's owner (`bootstrap.sh`), and Storage's API is the one
+  the bootstrap turns on for the state bucket, so nothing is granted for it. Staging's
+  Organization policies in effect limit no retention period, soft delete or location. Production's
+  have not been read: the bootstrap does not show the Organization's storage policies, and one
+  that limits retention periods would refuse the apply that makes the bucket.
+- It holds a few kilobytes: nothing a month.
 
 ## Where things are
 
