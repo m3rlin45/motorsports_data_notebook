@@ -1,3 +1,4 @@
+using System.Globalization;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 
@@ -14,14 +15,22 @@ namespace InfernoCloud.SignIn;
 /// until none is left (<see cref="SignInDatabase.TakeActionAsync"/>), and does each by the
 /// operator's command of its kind, run as if it had been started by hand with the action's
 /// columns: <see cref="MakeTeamCommand"/> for make team, <see cref="SupportPersonCommand"/> for
-/// support person add and remove. So an action does exactly what that command does, with what the
-/// operator approved and nothing the job was given: a master tool taken over can make this job do
-/// those kinds alone, each with the columns its kind carries, each held to its command's rules,
-/// and never another program or step. What the command printed is the action's outcome, which the
-/// master tool shows; neither ever holds an address. The action's address goes as it ends.
+/// support person add and remove, <see cref="BreakGlassCommand"/> for break-glass open and end. So
+/// an action does exactly what that command does, with what the operator approved and nothing the
+/// job was given: a master tool taken over can make this job do those kinds alone, each with the
+/// columns its kind carries, each held to its command's rules, and never another program or step.
+/// What the command printed is the action's outcome, which the master tool shows; neither ever
+/// holds an address. The action's address goes as it ends.
+/// <para>
+/// It is the one writer of the operator's log for the actions: each action it takes has an entry
+/// (<see cref="OperatorActionEntry"/>), written after the action is started and before its step, so
+/// that no step is done without one; an action whose entry the log does not take is ended failed,
+/// not done. A break-glass's step writes the break-glass's own entries besides, as it does by
+/// hand. With no log named, it takes no action: they wait, for their hour.
+/// </para>
 /// What it prints is the job's log, a line an action; it ends with 0 when every action it took
-/// ended, done or refused, 1 when one failed or an outcome could not be written, 2 when it is
-/// given arguments.
+/// ended, done or refused, 1 when one failed, an entry or an outcome could not be written, or there
+/// is no log, 2 when it is given arguments.
 /// </summary>
 public static class OperatorActionCommand
 {
@@ -42,10 +51,10 @@ public static class OperatorActionCommand
     /// <param name="execution">The execution's name (<see cref="ExecutionVariable"/>), written on each action it takes.</param>
     /// <param name="deployment">The environment the job was told it runs in, or null when it was told none (make team needs it).</param>
     /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
-    /// <param name="mail">What mails a new team's owner's invitation, or null where the environment keeps no mail key.</param>
-    /// <param name="log">The operator's log, or null where the environment names none: support person remove writes an entry there of each break-glass it ends, as the command does, and is refused without it where it ends one.</param>
+    /// <param name="mail">What mails a new team's owner's invitation and a break-glass's notice, or null where the environment keeps no mail key.</param>
+    /// <param name="log">The operator's log, or null where the environment names none, which takes no action.</param>
     /// <param name="output">Where it says what it did: the job's log.</param>
-    /// <param name="clock">The time, for an invitation's end.</param>
+    /// <param name="clock">The time, for an invitation's end, a day's count of mail and an entry.</param>
     /// <param name="newToken">Makes an invitation's token.</param>
     /// <param name="cancel">Cancels the run.</param>
     /// <returns>The program's exit code.</returns>
@@ -66,6 +75,12 @@ public static class OperatorActionCommand
         {
             output.WriteLine($"usage: {Name} (it takes no arguments: what it does is in the actions the operator approved)");
             return 2;
+        }
+
+        if (log is null)
+        {
+            output.WriteLine($"{Name}: refused: this environment names no operator's log ({StorageOperatorLog.Variable}), which each action is written to. No action is taken.");
+            return 1;
         }
 
         var failed = false;
@@ -96,18 +111,40 @@ public static class OperatorActionCommand
             }
 
             taken++;
+            string? unlogged = null;
+            try
+            {
+                var (entryName, entry) = OperatorActionEntry.Of(action, clock.GetUtcNow(), execution);
+                await log.WriteAsync(entryName, entry, cancel);
+            }
+            catch (OperatorLogFailed logging)
+            {
+                unlogged = logging.Message;
+                failed = true;
+            }
+
             if (action.Refused is { } refused)
             {
-                output.WriteLine($"{Name}: action {action.Id} ({action.Kind}): {refused}.");
+                output.WriteLine(
+                    $"{Name}: action {action.Id} ({action.Kind}): {refused}.{(unlogged is null ? "" : $" The operator's log took no entry of it ({unlogged}).")}"
+                );
                 continue;
             }
 
-            var said = new StringWriter();
-            var exit = await StepAsync(action, execution, deployment, open, mail, log, said, clock, newToken, cancel);
-            var outcome = string.Join(" ", said.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-            if (exit is not (0 or 1) || outcome.Contains(": failed", StringComparison.Ordinal))
+            string outcome;
+            if (unlogged is not null)
             {
-                failed = true;
+                outcome = $"{Name}: failed: the operator's log took no entry of the action ({unlogged}). Nothing is done.";
+            }
+            else
+            {
+                var said = new StringWriter();
+                var exit = await StepAsync(action, execution, deployment, open, mail, log, said, clock, newToken, cancel);
+                outcome = string.Join(" ", said.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                if (exit is not (0 or 1) || outcome.Contains(": failed", StringComparison.Ordinal))
+                {
+                    failed = true;
+                }
             }
 
             string? unwritten;
@@ -145,7 +182,7 @@ public static class OperatorActionCommand
         Deployment? deployment,
         Func<MainDatabase?> open,
         IMailSender? mail,
-        IOperatorLog? log,
+        IOperatorLog log,
         TextWriter said,
         TimeProvider clock,
         Func<byte[]> newToken,
@@ -175,6 +212,29 @@ public static class OperatorActionCommand
             { Kind: OperatorActions.SupportPersonRemove, SupportPersonId: { } person } => SupportPersonCommand.RunAsync(
                 ["remove", person.ToString("D")],
                 open,
+                log,
+                execution,
+                said,
+                clock,
+                cancel
+            ),
+            { Kind: OperatorActions.BreakGlassOpen, TeamId: { } team, SupportPersonId: { } person, Hours: { } hours, Reason: { } reason } =>
+                BreakGlassCommand.RunAsync(
+                    ["open", team.ToString("D"), person.ToString("D"), hours.ToString(CultureInfo.InvariantCulture), reason],
+                    deployment,
+                    open,
+                    mail,
+                    log,
+                    execution,
+                    said,
+                    clock,
+                    cancel
+                ),
+            { Kind: OperatorActions.BreakGlassEnd, TeamId: { } team, SupportPersonId: { } person } => BreakGlassCommand.RunAsync(
+                ["end", team.ToString("D"), person.ToString("D")],
+                deployment,
+                open,
+                mail,
                 log,
                 execution,
                 said,

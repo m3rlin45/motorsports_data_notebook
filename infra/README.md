@@ -1548,7 +1548,8 @@ infra/bootstrap/support_person.sh staging list
 
 **The break-glass** (#434 B9; #433, rulings 72 and 110). For abuse, security or a legal demand, the
 operator lets a person of the support list into a team as a viewer **without the team's consent**,
-for 1 to 72 hours with a reason, by a command; the team's owner and admins are mailed, the members
+for 1 to 72 hours with a reason, by a command (or by the master tool's action, which runs the same
+command: "The operator's actions" below); the team's owner and admins are mailed, the members
 page shows it, the team's audit log has it "by the operator", and the **operator's log** (below)
 has an entry the sign-in service can add and never replace. Only the operator ends it before its
 time. Not here: a break-glass on a suspended or deleted team (the guard, the chooser and the pick
@@ -1996,7 +1997,12 @@ A bucket, `<project>-operator-log` in Tokyo (`modules/platform/operator_log.tf`,
 opening and end (by `break-glass end`, or by `support-person remove`), one JSON object each (`break-glass/<membership>-opening.json`, `-ending-<attempt>.json`: an end
 rolled back after its entry was written is run again under a new name, as an entry is never replaced)
 with the action, the team, the support person, the account, the membership, when, the end and
-the job's execution: ids and times, never a reason, a name or an address. An entry is written
+the job's execution: ids and times, never a reason, a name or an address. And each action of the
+master tool's that the job `operator-action` takes (`actions/<action>.json`, written before its
+step: the kind, the operator, the key that approved it, the team, the support person and the hours
+where it names them, when it was asked, approved and taken, the execution, and the command's own
+words where it refused one at its taking), so that every operator's actions are here, whichever
+operator reads the tool. An entry is written
 before its transaction commits, so it names an act begun: the team's audit row (the membership
 made or removed "by the operator") says whether it was made, as the run's last line does.
 Reached by IAM alone, never public.
@@ -2199,14 +2205,15 @@ users' but the passkey library:
 for an action, reads the one sentence the service made of it, and approves it with a touch of a
 key; the job `operator-action` does it, and the tool shows how it ended
 (`cloud/Schema/migrations/0012_operator_actions.sql`, `cloud/Data/MasterDatabase.Actions.cs`,
-`cloud/Master/MasterApi.Actions.cs`, `cloud/SignIn/OperatorActionCommand.cs`). The kinds built are
-three: make a team and mail its owner an invitation (as `make-team` does), put an account on the
-support list, and take someone off it (as `support-person` does, writing the operator's log an
-entry of each break-glass the removal ends; the job is told the log's bucket as every command is).
-Break-glass, opened for a team with a reason and a number of hours and ended, is in the table's
-kinds and its checks and built nowhere: the routes take no such action and the command ends one
-refused. The operator's mark and restore of a team with no owner will be another kind, added by
-replacing the check of the kinds.
+`cloud/Master/MasterApi.Actions.cs`, `cloud/SignIn/OperatorActionCommand.cs`). The kinds are
+five: make a team and mail its owner an invitation (as `make-team` does), put an account on the
+support list, take someone off it (as `support-person` does, writing the operator's log an entry of
+each break-glass the removal ends), and open a break-glass on a team for a person of the list, with
+a reason and 1 to 72 hours, and end one (as `break-glass` does, mailing the team's owner and admins
+and writing its entries; "The break-glass" above). The route holds a break-glass's reason and hours
+to the command's rules (`BreakGlassReason`), and the team must be in the registry. The operator's
+mark and restore of a team with no owner will be another kind, added by replacing the check of the
+kinds.
 
 - **Who may do what.**
 
@@ -2220,11 +2227,14 @@ replacing the check of the kinds.
 
 - **What the sentence is made of cannot change before the touch.** The tool renders it, when the
   action is asked for and again on the record, from the action's own row (kind, name, team, support
-  person), its address row (the address and the owner's name) and the support person's listed name.
-  `master_role` cannot update any of those columns, `signin_role` cannot update any of them either
-  (it writes how an action ended, and deletes an address, never changes one), and nobody may update
-  `support_person.name` (`OperatorActionTests` holds each). The approval re-reads the action under
-  a row lock and asks that its address and the person it names are still there.
+  person, hours, reason), its address row (the address and the owner's name), the support person's
+  listed name and the team's name in the registry. `master_role` cannot update any of those
+  columns, `signin_role` cannot update any of them either (it writes how an action ended, and
+  deletes an address, never changes one), and nobody may update `support_person.name`
+  (`OperatorActionTests` holds each) or a team's name. The approval re-reads the action under a
+  row lock and asks that its address, the person and the team it names are still there. A
+  break-glass's sentence says its whole reason, which is mailed; the record says what it was for
+  without it.
 - **A touch approves one action, once.** The assertion's challenge is the action's own, kept on its
   row, in the session of the operator's it was asked in (another session of the same operator's is
   refused); an answer made for one action is refused for any other, the same content included, and
@@ -2239,10 +2249,23 @@ replacing the check of the kinds.
   service itself. What the service cannot do is give the job anything but rows: the job is started
   with no override and takes no arguments, takes only an action approved within the hour whose
   `approved_with` is, when it runs, a live key of a live operator, and does each by the kind's
-  command, held to that command's rules. So a held service can have exactly the three kinds done,
+  command, held to that command's rules. So a held service can have exactly the five kinds done,
   with any content those rules accept (a team made and its owner's invitation mailed to an address
-  of its choosing, an account put on the support list, someone taken off it), twenty an execution
-  at most, and never another program, another step or free input.
+  of its choosing, an account put on the support list, someone taken off it, a break-glass opened or
+  ended), twenty an execution at most, and never another program, another step or free input.
+  A break-glass is among them, with no touch: by make team (an invitation to an address of its
+  choosing, so an account of its own) and support person add, a held service can put an account
+  it holds on the support list and then let it into any active team with an owner, as a viewer,
+  72 hours at a time and again after. Nothing in the tool or the job stops that; what holds is
+  that it is seen: the team's owner and admins are mailed that it is open, until when and why (the
+  day's count of mail holding how many such mails go), the members page shows it, the team's audit
+  row says "by the operator", and the operator's log has an entry of each action and of each
+  opening, which the service has no right to remove. The reason mailed to the team's owner and
+  admins, team after team, is then text of its choosing sent from our own sender: a link and an
+  address are refused (`BreakGlassReason`), a phone number or instructions to follow pass, as many
+  times as the day's count of mail allows. And it can end any break-glass, stopping a real
+  investigation; the log has the end, and the team sees it go. This is the widest of what #694
+  describes.
 - **At most once.** The command takes an action in a transaction of its own (oldest approval
   first, `for update skip locked`) and writes its start and the execution's name; the step runs in
   the command's own transaction, as it does by hand; the outcome is written in a third, and the
@@ -2259,17 +2282,21 @@ replacing the check of the kinds.
 - **The record.** The operator's own latest fifty actions, with what each was for (the
   sentence's part with no address), how it stands and how it ended. No address is kept once an
   action has ended, nor shown before. Another operator's actions are not the tool's to read: the
-  tool is held to its operator, as its statements are (`ServerAloneTests`); every operator's go in
-  the operator's log, from the second part of C.
+  tool is held to its operator, as its statements are (`ServerAloneTests`); every operator's are in
+  the operator's log.
 - **The log.** The command is the one writer of the operator's log for these actions (#653's
-  `OperatorLog`), from the second part of C; until then the job's log has a line an action. The
-  master tool writes no log entry and has no right on the log's bucket.
+  `OperatorLog`): an entry of each action it takes (`actions/<action>.json`, "The operator's log"
+  above), written after the action is started and before its step, so that no step is done without
+  one. An action whose entry the log does not take is ended failed and never done; with no log
+  named, the job takes no action, and they wait for their hour. A break-glass's step writes its own
+  entries besides. The master tool writes no log entry and has no right on the log's bucket.
 - **Not yet: a touch that binds the master service itself** (#694). The tool writes the approval
   (`master_role` updates `approved_at` and `approved_with`), and it also makes keys (it inserts
   `operator_credential` and `operator_enrolment`, and `master-enrol` runs as its login). So a held
   master service can approve with no touch, and the job checking the stored assertion would not stop it:
-  the service could enrol a key of its own first. It can have the three kinds done, with what their
-  commands accept; it cannot have anything else done. It can also cancel an execution of
+  the service could enrol a key of its own first. It can have the five kinds done, with what their
+  commands accept, a break-glass for an account of its own among them (above), seen by the team; it
+  cannot have anything else done. It can also cancel an execution of
   `operator-action`: `roles/run.invoker` carries `run.executions.cancel` with `run.jobs.run`.
   Cancelled before it takes an action, the action waits for the next start within its hour;
   cancelled after, the action stays started with no outcome and is never taken again, so a
@@ -2284,8 +2311,15 @@ replacing the check of the kinds.
     start is started again from the page within that hour.
   - *Five minutes to touch.* As a sign-in's ceremony lasts; counted by the database from the time
     it wrote as the action was asked (`asked_at`'s default). An action keeps no time it expires at.
-  - *Entries of the master tool's own in the operator's log* (asked, approved): not built; the
-    record is the action's row.
+  - *No action without its entry.* With no log named, or an entry the log does not take, no kind is
+    done, make team and the support list included, which part C's first half did with the job's
+    log alone: the action waits, or ends failed, and is never done unlogged.
+  - *The entry of an action* (part C's second half): ids, the kind, the hours, the times and the
+    execution, and the command's words where it refused the action at its taking, which has an
+    entry too; never a name, a reason or an address.
+  - *Entries of the master tool's own in the operator's log* (asked, approved): not built. The
+    command's entry of each action it takes says when it was asked and approved; an action asked
+    and never approved, or approved and never taken, has its row alone.
   - *The ages of the operator's records* (#674): an action's address a day after its approval or
     its touch's expiry; an action never approved 180 days after its touch expired, so that an ask
     made with no touch (the trace a held master session would leave) stays as long as the rest of

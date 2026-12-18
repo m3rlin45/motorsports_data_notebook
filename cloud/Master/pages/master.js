@@ -1,6 +1,7 @@
 // The master tool's page (#434 B9; slice 8, pieces B2 and C): an operator's enrolment from the link
 // the master-enrol script printed, sign-in with a security key, the home page, a further key added
-// under a touch of one the operator has, and the operator's actions, each asked for, shown as the
+// under a touch of one the operator has, and the operator's actions (a team made, the support list,
+// a break-glass opened and ended), each asked for, shown as the
 // one sentence the service made of it, and done on a touch of a key. One page, at /, for all of them.
 //
 // Nothing is kept in storage. The session is a cookie the page never sees (HttpOnly), sent with the
@@ -147,6 +148,19 @@ function actionLine(action) {
   return action.outcome === null ? line : line + ". " + action.outcome;
 }
 
+// What the break-glass's form sends: to open, the team, the person of the support list, the hours as
+// a number and the reason as typed; to end, the team and the person alone.
+function breakGlassBody(fields, ending) {
+  const chosen = { team: fields.team, supportPerson: fields.supportPerson };
+  return ending ? chosen : { ...chosen, hours: Number(fields.hours), reason: fields.reason };
+}
+
+// The choices of a select: each item's id as its value, and as what it says its name, its status
+// where it has one, and its id, since no name is held unique.
+function choicesOf(items) {
+  return items.map((item) => ({ value: item.id, text: item.name + (item.status === undefined ? "" : " (" + item.status + ")") + " " + item.id }));
+}
+
 // What a form sends: its fields by name, as typed.
 function fieldsOf(entries) {
   const fields = {};
@@ -178,6 +192,16 @@ if (typeof document !== "undefined") {
   let registering = null;
   let asking = null;
 
+  // A select's options, put in as text; the one chosen before stays chosen while it is there.
+  const fill = (id, items) => {
+    const select = document.getElementById(id);
+    const chosen = select.value;
+    select.replaceChildren(...choicesOf(items).map((choice) => Object.assign(document.createElement("option"), { value: choice.value, textContent: choice.text })));
+    if (choicesOf(items).some((choice) => choice.value === chosen)) {
+      select.value = chosen;
+    }
+  };
+
   // The actions' section: the support list, each with its own way off, and the record.
   async function openActions() {
     const answer = await post("/api/actions", {});
@@ -195,6 +219,7 @@ if (typeof document !== "undefined") {
         return item;
       }),
     );
+    fill("break-glass-person", answer.body.supportList);
     document
       .getElementById("actions-list")
       .replaceChildren(...answer.body.actions.map((action) => Object.assign(document.createElement("li"), { textContent: actionLine(action) })));
@@ -255,6 +280,7 @@ if (typeof document !== "undefined") {
     const teams = document.getElementById("teams");
     document.getElementById("registry").hidden = view.teams === null;
     teams.replaceChildren(...(view.teams ?? []).map((line) => Object.assign(document.createElement("li"), { textContent: line })));
+    fill("break-glass-team", view.teams === null ? [] : answer.body.teams);
     press("add-key", view.canAddKey);
     press("approve-key", false);
     press("new-key", false);
@@ -387,6 +413,14 @@ if (typeof document !== "undefined") {
       ask(route, fieldsOf(new FormData(event.target).entries()));
     });
   }
+
+  // The break-glass's one form: its first button asks to open, its second to end.
+  document.getElementById("break-glass").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const ending = event.submitter?.id === "break-glass-end";
+    const fields = fieldsOf(new FormData(event.target).entries());
+    ask(ending ? "/api/actions/break-glass/end" : "/api/actions/break-glass/open", breakGlassBody(fields, ending));
+  });
 
   document.getElementById("touch-action").addEventListener("click", () => {
     if (asking === null) {
