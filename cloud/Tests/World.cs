@@ -396,6 +396,48 @@ internal static class World
     }
 
     /// <summary>
+    /// A passkey added to an account the whole way by the data layer's own methods, which the
+    /// sign-in service's routes call: a fresh pass by the account's passkey <paramref name="by"/>,
+    /// the ceremony begun with the account's address, and its answer taken as a new passkey of
+    /// the id <paramref name="credential"/>, named <paramref name="label"/>.
+    /// </summary>
+    public static async Task<SignInStep<PasskeyAdded>> AddPasskeyAsync(
+        TestCluster cluster,
+        Guid user,
+        byte[] by,
+        byte[] credential,
+        CancellationToken cancel,
+        string? label = null
+    )
+    {
+        var pass = await AccountPassAsync(cluster, user, by, cancel);
+        string address;
+        await using (var look = cluster.AsSuperuser())
+        {
+            address = await look.ScalarAsync<string>("select email from account.user_account where id = @user", cancel, ("user", user));
+        }
+
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var signIn = new SignInDatabase(database);
+        var opened = Assert.IsType<SignInStep<NewPasskeyOpening>.Done>(
+            await signIn.BeginNewPasskeyAsync(
+                pass,
+                address,
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                (registrant, _) => Task.FromResult(new RegistrationCeremony("{}", registrant.Account.ToString("D"))),
+                cancel
+            )
+        );
+        return await signIn.AddPasskeyAsync(
+            pass,
+            opened.Made.Ceremony,
+            label,
+            (state, _) => Task.FromResult<VerifiedPasskey?>(NewPasskey(Guid.Parse(state), credential)),
+            cancel
+        );
+    }
+
+    /// <summary>
     /// A change of address asked for with an account's pass (#434, slice 5), by the data layer's
     /// own method, which the sign-in service's route calls, with this release's counts unless
     /// given others.
