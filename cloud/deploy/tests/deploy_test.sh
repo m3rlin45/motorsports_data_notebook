@@ -502,5 +502,81 @@ job_outlasts() {
 }
 expect "  and its workflow's job outlasts both waits" job_outlasts
 
+# --- Production with its switch on ------------------------------------------------------------------
+
+# Production's run on the day its switch is on (infra/envs/production/main.tf, `identity = true`),
+# held before that change. The infra step's outputs are written here as the module gives them for
+# production (by hand, as staging's are above: the plan's tests hold the module's side), and the
+# steps after it run in the pipeline's order on one run, as production.yaml takes them.
+production_with_the_switch_on() {
+  local settings_server="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production"
+  local settings_signin="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production,MAIL_KEY_SECRET=projects/inferno-racing-prod/secrets/resend-api-key"
+  local commands="make-team prove-mail support-person"
+  # Every step production's run takes, in order. A step added, taken out or moved changes this.
+  local production_steps="fetch order infra resolve guard migrate deploy check traffic commands scheduled hosting settled"
+  local steps job command
+
+  switched_on() {
+    fresh production
+    echo -n "inferno-racing-prod:asia-northeast1:main" > "$work/workspace/run/database"
+    echo -n "server=$settings_server signin=$settings_signin" > "$work/workspace/run/settings"
+    echo -n "server signin" > "$work/workspace/run/services"
+    echo -n "server=inferno-racing-prod signin=inferno-racing-prod-auth" > "$work/workspace/run/sites"
+    echo -n "$commands" > "$work/workspace/run/commands"
+    echo -n "jobs" > "$work/workspace/run/scheduled"
+    export SERVING="$COMMIT_A" SIGNED_IN=',"database":"ok"'
+  }
+
+  steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/production.yaml" | tr '\n' ' ')"
+  expect "switch on: production's run takes its steps, in this order" test "$steps" = "$production_steps "
+
+  switched_on
+  for job in guard migrate; do
+    expect "switch on: $job runs in production" step "$job"
+    expect "  the job in production's project given the image staging ran and its own command" called "run jobs update $job --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=schema/InfernoCloud.Schema.dll,$job"
+    expect "  and started there" called "run jobs execute $job --project=inferno-racing-prod --region=asia-northeast1 --async"
+    expect "  and it passes because the job's task succeeded" said "$job: execution $job-x7k2p succeeded"
+  done
+
+  expect "switch on: deploy runs in production" step deploy
+  expect "  the web server, with production's database, its own login and the environment's name" called "run deploy server --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_server"
+  expect "  the sign-in service, told where production's mail key is kept too" called "run deploy signin --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-prod:asia-northeast1:main --update-env-vars=$settings_signin"
+
+  expect "switch on: check passes when both revisions answer this commit, signed in to the database" step check
+  expect "  the sign-in service's as itself" said "https://candidate.signin.example/health answers as signin"
+  expect_not "  and moves no traffic itself" called "update-traffic"
+
+  expect "switch on: traffic moves all of it to the checked revisions" step traffic
+  expect "  the web server's" called "update-traffic server --project=inferno-racing-prod --region=asia-northeast1 --quiet --to-revisions=server-00007=100"
+  expect "  and the sign-in service's" called "update-traffic signin --project=inferno-racing-prod --region=asia-northeast1 --quiet --to-revisions=signin-00007=100"
+
+  expect "switch on: commands runs in production" step commands
+  for command in $commands; do
+    expect "  giving $command this run's image, in production's project" called "run jobs update $command --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,$command"
+    expect_not "  and not starting it" called "run jobs execute $command"
+  done
+
+  expect "switch on: scheduled runs in production" step scheduled
+  expect "  giving the job runner this run's image and its command, in production's project" called "run jobs update jobs --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=jobs/InfernoCloud.Jobs.dll,run"
+  expect_not "  and not starting it" called "run jobs execute jobs"
+
+  expect "switch on: hosting runs in production" step hosting
+  expect "  releasing both sites in one release" called "deploy --only hosting:server,hosting:signin --project inferno-racing-prod --non-interactive"
+  expect "  each target meaning production's site" called 'firebaserc {"targets":{"inferno-racing-prod":{"hosting":{"server":["inferno-racing-prod"],"signin":["inferno-racing-prod-auth"]}}}}'
+  expect "  the sign-in site reaching its own service, signed in" said "https://inferno-racing-prod-auth.web.app reaches signin"
+  expect "  and showing its page" said "https://inferno-racing-prod-auth.web.app/ shows the page (<title>Sign in: Inferno Racing</title>)"
+
+  expect_not "switch on: no step asks anything of staging's project" grep --quiet -e "--project=inferno-racing-staging" -e "--project inferno-racing-staging" "$CALLS"
+  expect_not "  and nothing tags an image" called "tags add"
+
+  switched_on
+  unset SIGNED_IN
+  step deploy
+  expect_not "switch on: check fails when a revision has not signed in to production's database" step check
+  expect_not "  and no service's traffic has moved" called "update-traffic"
+}
+
+production_with_the_switch_on
+
 [[ "$failures" -eq 0 ]] || { echo "$failures failed"; exit 1; }
 echo "the steps and the issue script ask for what they should"
