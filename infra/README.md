@@ -911,15 +911,17 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 
 | | |
 |---|---|
-| `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member, every pending invitation and the team's people who may be invited again (not removed, with no membership, live or ended, and no pending invitation); an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
+| `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member, every pending invitation, the team's people who may be invited again (not removed, with no membership, live or ended, and no pending invitation) and the support list's people whose accounts exist, by id and name ("Support let in by a team" below); an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
 | `POST /api/members/invite` | given a team's pass, a role, an address, and a new person's name or one of the team's people (the other null): the invitation made and mailed, by the owner or an admin to be an admin, an engineer, a driver or a viewer, by an engineer to be a driver or a viewer (rulings 93 and 102); `200 {"invited":true}`. Not made now, with nothing written or mailed, `429 {"error":"not-now"}`, one answer that says nothing of why or of another team (the reason in the log, without the address): a count reached, the address an account's with a membership of the team, an earlier invitation to it the actor may not revoke, a person who may not be invited. A mail that cannot be sent, or not within 5 seconds, leaves nothing and answers `503`. Refused alike (`400`): any other reader, a role that is not one of the four or that the actor's does not invite, a name that cannot be one, an address that is not plain, a request with both a name and a person or neither, and one that asks for more (an invitation scoped, or with a guardian's consent, or naming who invited) |
 | `POST /api/members/invitation/revoke` | given a team's pass and a pending invitation's id: the members step's locks (below), the invitation read again under them, then one update that finds it pending sets its `revoked_at`, and the team's audit row is written in the same transaction (`invitation revoked`, by the acting member's person, naming the invitation and its role, and not its address). Answers `{"revoked":true}`. Refused alike, nothing written: anyone the read refuses, an invitation of another team, one accepted, revoked, expired or that does not exist, and one the actor may not revoke |
 | `POST /api/members/remove` | given a team's pass and a membership of its team: the membership removed, with every way in its account had to the team (below); `200 {"removed":true}`. Refused alike (`400`, the reason in the log): the owner's membership, the actor's own, an admin's or any by an admin but an engineer's, a driver's or a viewer's (ruling 91), any by an engineer, a driver or a viewer, a membership of another team or of none, a pass that is not a team's and unexpired, and an actor no longer a live member |
 | `POST /api/members/role` | given a team's pass, a membership of the pass's team and a role (admin, engineer, driver or viewer): the membership given that role, by the owner on any member but themself and a support membership, and by an admin on an engineer, a driver or a viewer alone (ruling 91), who may make one of them an admin and cannot take it back. A member made an admin is no longer scoped (ruling 103), and the pending invitations the member made that the new role could not make are revoked (ruling 104). Answers `{"changed":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any other reader, the owner's membership, the role the membership has, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass |
+| `POST /api/members/support/grant` | given a team's pass, a person on the support list (the list's id), a reason and the hours (1 to 72): that person let in as a viewer until then, by the owner or an admin ("Support let in by a team" below); `200 {"granted":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log and never the team's words): any other reader, a reason not 10 to 500 characters (counted as the table counts them, not in UTF-16 units) or with a control or a format character (a bidi override, a zero-width mark), hours that are not a whole number from 1 to 72, nobody on the list with the id, an account gone, an account with any membership of the team but an ended support one, a pass that is not a live team pass |
 | `POST /api/members/hand-over` | given a team's pass that the owner's passkey made within the last two minutes and a membership of the pass's team: the team handed over to that member, who owns it at once, and the owner made an admin (ruling 92). Answers `{"handedOver":true,"cannotOwnYet":false}`; for a member who is not 18 by the account's stored birth date, or whose account holds none (ruling 94), `{"handedOver":false,"cannotOwnYet":true}` and nothing changed, never saying why. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any reader but the owner, the owner's own membership, a support membership, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass, and one made more than two minutes ago |
 
 - **A member** is shown by the person's name, the role, whether scoped, the account's address
-  (none where the account is gone), a support membership's reason, the end where there is one,
+  (none where the account is gone), a support membership's reason, its name on the support list
+  (`supportName`) and whether the operator let it in (`byOperator`), the end where there is one,
   the last activity in this team (the latest last use of the account's sign-ins to this team; one
   to another team does not count) and the account's last recovery (its `recovered` event).
   Live members only: not ended, the person not removed. **A pending invitation** is one not
@@ -1197,6 +1199,82 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   before it (its ceremony opened when the question was), then makes the team's pass afresh from
   the new account pass, hands the team over with it, and reads the team again, where the reader
   is an admin, and the invite block offers what an admin invites. A member who cannot own a team yet is said so, as a refusal, and nothing changed.
+
+**Support let in by a team** (#434 B9). A team's owner or an admin lets a person of Inferno Racing
+see the team, to help with something the team asked about: a viewer, never scoped, with a reason
+and an end at most 72 hours away, and ends it early when they wish. The person picked must be on
+the operator's **support list**, `operator.support_person` (`0008_support_person.sql`): an account
+(a bare id), the name teams are shown, when it was added and when it was taken off; one live row
+an account. The team picks from the list and never types an address, so a grant cannot be talked
+into a stranger's account, and nobody outside the list can be made an outside viewer with no
+invitation (ruling 97). A support person enrols by invitation like anyone (the operator's own team
+is enough), signs in at the sign-in host with their own passkey, picks the team, and has a
+viewer's web app session; what a viewer sees today is the team's name and their own.
+
+```bash
+infra/bootstrap/support_person.sh staging add ADDRESS "NAME"
+infra/bootstrap/support_person.sh staging remove ID
+infra/bootstrap/support_person.sh staging list
+```
+
+- **The list is kept by the command `support-person`** (`cloud/SignIn/SupportPersonCommand.cs`),
+  a Cloud Run job of the sign-in service's code under its login, as make-team is (the job set in
+  `modules/platform/sign_in.tf`); the script starts it under the operator's login, masks the
+  address, and refuses production. `add` takes an account whose address is verified, holds it,
+  and refuses one on the list now; `list` prints every row with no address; `remove` takes a row
+  off the list and lets that person out of every team at once (below). signin_role may read the
+  list, add to it and set `removed_at`, and nothing else; nobody deletes a row.
+- **The grant** (`SignInDatabase.GrantSupportAsync`, `POST /api/members/support/grant`), in one
+  transaction: the reason (10 to 500 characters, trimmed, counted as the table's check counts them; no control character and no format one, since the team and the audit log read it) and the hours
+  (1 to 72) checked first; plain reads of the pass, of the reader's role (owner or admin), of the
+  list's row (naming its account) and of that account; the members step's locks with the support
+  account held (`for no key update`); the role read again; the list's row read again, shared,
+  still live and that account's; the account's membership of the team, live or ended, `for
+  update`. A support membership that has ended is removed (its keys are the table's, 0001); any
+  other membership refuses. Then, named as the actor's person: the team's person of this support
+  person, found by `team.person.support_person_id` (the list's id, a bare one, 0008; not removed,
+  and named by no invitation of any state and no membership once the ended one is gone, since the
+  web server could set the column on such a person), or else made as "Inferno Racing support (NAME)" with
+  that id; it is read under the team's lock, which every grant takes, so a team has one such
+  person. Then the membership (`viewer`,
+  not scoped, `ends_at` the transaction's start plus the hours, summed in UTC by the database, which
+  the table's check holds to 72 hours), and the support account's event `let in as support` ("let in
+  to TEAM until …"). The trigger's audit row names the acting person, with the reason and the end;
+  a replaced ended row writes its `membership removed` row just before. **Nobody is mailed** (ruling
+  15): the team tells support where it asked for help.
+- **What ends it**: its end (the guard refuses from the next statement, and the team chooser drops
+  the team); "End now" on the members page, which is the removal (`/api/members/remove`: the owner
+  or an admin, a support membership being a viewer's), ending its sign-ins, passes and codes there;
+  the person taken off the list (`remove`: the account held where it exists, the list's row `for
+  update`, the account's support memberships read across teams, each team's lock in team order,
+  then, as the operator, every one removed with the account's passes, codes and sign-ins in that
+  team and an event `support ended` for each team); the account's deletion; the team no longer
+  active. A natural end writes nothing and revokes nothing (the guard refuses by `ends_at` alone): the "made" row says until when. So a grant, whatever it replaces, first ends every pass, code and sign-in the account still holds for the team, as a removal does and in the same order (after the membership, the account held), and a sign-in of an ended grant is never admitted again. An invitation cannot bring such an account back: its acceptance refuses an account with any membership of the team, ended ones included (`MembershipOfAccountOrPerson`). A team cannot extend a
+  grant; it grants again after the end. "End now" on support that has ended or was ended by
+  someone else is no error for whoever pressed it: the page reads the team again.
+- **The page** (the block "Inferno Racing support", to an owner and an admin): Who (the list),
+  What they are to look at, For how long (hours, 24 first), then the question "Let NAME see TEAM
+  until TIME?" before anything is sent. A support membership is shown as "Inferno Racing support:
+  NAME. Why: REASON. Ends TIME." with "End now", labelled from the membership's own columns
+  (`support_reason`, and `by_operator`, which reads "let in by Inferno Racing and not by your
+  team") and named by the list's latest row for the account, never by the person's name, which the
+  web server can write; the account's address is shown as for any member.
+- **Races, tested with real concurrency** (`SupportLockTests`): two grants of one account (one
+  grants, one is refused); a grant against the person's removal from the list, both orders (never
+  a live membership of a person off the list); against the support account's deletion; against
+  the actor demoted or removed; and against the support account picking the team, which waits and
+  then finds the membership. Every one takes the support account first.
+- **A support person's team person is never invited**: the people the members page offers to
+  invite again, and the invitation step's own check of a person named by id
+  (`InvitablePerson`), leave out any person with `support_person_id`, so no ordinary member
+  carries that name. The person stays after its membership ends, for the next grant; an owner who
+  removes it (or renames it) through the web server only makes the next grant make a new one.
+- **Stated**: the web server may write `support_person_id` as it writes the rest of a person (it
+  writes every column of `team.person` but the team). Set on an ordinary person, it hides that
+  person from the invitation form and the step, which removing the person already can; cleared or
+  changed, it makes the next grant make a new person. Neither changes what anyone may see: the
+  label "Inferno Racing support" comes from the membership, which only the sign-in service writes,
+  never from this column or a name.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,

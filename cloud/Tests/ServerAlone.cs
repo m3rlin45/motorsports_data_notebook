@@ -117,7 +117,12 @@ internal sealed record TwoTeams(
     Guid Invitation,
     byte[] InvitationHash,
     Guid Audit,
-    DateTime When
+    DateTime When,
+    Guid SupportAccount,
+    Guid SupportPerson,
+    Guid SupportTeamPerson,
+    Guid SupportMembership,
+    Guid SupportEndedPerson
 )
 {
     /// <summary>When what is planted to be open ends: an hour after <see cref="When"/>.</summary>
@@ -144,7 +149,12 @@ internal sealed record TwoTeams(
             World.MadeUp(),
             Guid.CreateVersion7(),
             // To the second, so that what the database gives back is what was written.
-            new DateTime(DateTime.UtcNow.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, DateTimeKind.Utc)
+            new DateTime(DateTime.UtcNow.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, DateTimeKind.Utc),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7()
         );
 
     /// <summary>
@@ -162,6 +172,19 @@ internal sealed record TwoTeams(
             ("first", First),
             ("second", Second)
         );
+
+        // The support list's one person (#434 B9), whose account is no seed of either side; and,
+        // in each team below, that account's support membership, which has ended.
+        await connection.RunAsync(
+            """
+            insert into account.user_account (id, email, email_verified_at) values (@account, 'support@members.example', @when);
+            insert into operator.support_person (id, user_id, name, added_at) values (@person, @account, 'Support of the list', @when);
+            """,
+            cancel,
+            ("account", SupportAccount),
+            ("person", SupportPerson),
+            ("when", When)
+        );
         foreach (var side in new[] { A, B })
         {
             await connection.RunAsync(
@@ -174,6 +197,9 @@ internal sealed record TwoTeams(
                     (@team, @firstPerson, 'First member of ' || @name),
                     (@team, @secondPerson, 'Second member of ' || @name),
                     (@team, @formerPerson, 'Former member of ' || @name);
+                insert into team.person (team_id, id, name, support_person_id) values
+                    (@team, @supportTeamPerson, 'Inferno Racing support (Support of the list)', @supportPerson),
+                    (@team, @supportEndedPerson, 'Inferno Racing support (earlier)', null);
                 insert into account.user_account (id, email, email_verified_at, birth_date, country) values
                     (@owner, 'owner@' || @name || '.example', @when, date '1985-07-21', 'JP'),
                     (@joiner, 'joiner@' || @name || '.example', @when, null, null);
@@ -181,6 +207,9 @@ internal sealed record TwoTeams(
                     (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
                     (@team, @firstMembership, @firstPerson, @first, 'driver'),
                     (@team, @secondMembership, @secondPerson, @second, 'viewer');
+                insert into team.membership (team_id, id, person_id, user_id, role, created_at, support_reason, ends_at)
+                values (@team, @supportMembership, @supportEndedPerson, @supportAccount, 'viewer', @when - interval '2 days',
+                    'Looking at ' || @name || '''s lap times', @when - interval '1 day');
                 insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
                 values (@team, @invitation, 'invited@' || @name || '.example', @invitedRole, @invitedPerson, @ownerPerson, @invitationHash, @later);
                 insert into team.audit_outbox (team_id, id, actor_kind, action, detail) values (@team, @audit, 'operator', 'team made', @name);
@@ -215,6 +244,11 @@ internal sealed record TwoTeams(
                 ("firstPerson", FirstPerson),
                 ("secondPerson", SecondPerson),
                 ("formerPerson", FormerPerson),
+                ("supportTeamPerson", SupportTeamPerson),
+                ("supportPerson", SupportPerson),
+                ("supportAccount", SupportAccount),
+                ("supportMembership", SupportMembership),
+                ("supportEndedPerson", SupportEndedPerson),
                 ("ownerMembership", OwnerMembership),
                 ("firstMembership", FirstMembership),
                 ("secondMembership", SecondMembership),

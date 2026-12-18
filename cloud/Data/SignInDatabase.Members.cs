@@ -10,8 +10,8 @@ public sealed partial class SignInDatabase
     /// pass's account's row is shared and the pass read again (see the class's remarks), then the
     /// account's live membership of the pass's team is read again with its role, since a pass
     /// carries no role. An owner or an admin is answered every live member and every pending
-    /// invitation of the team, and the team's people who may be invited again (none removed, none a
-    /// member, none invited); an engineer, the pending invitations they made and nothing else
+    /// invitation of the team, the team's people who may be invited again (none removed, none a
+    /// member, none invited), and the support list a team may let support in from (#434 B9); an engineer, the pending invitations they made and nothing else
     /// (#433, ruling 93); any other role is refused. It takes no lock beyond the account's share:
     /// a role changed while it reads can be answered once more as it was when it began.
     /// </summary>
@@ -39,12 +39,14 @@ public sealed partial class SignInDatabase
                         var members = await transaction.ReadAsync(SignInSql.MembersOfTeam, new TeamAt(team));
                         var invited = await transaction.ReadAsync(SignInSql.PendingInvitations, new TeamAt(team));
                         var people = await transaction.ReadAsync(SignInSql.InvitablePeople, new TeamAt(team));
+                        var support = await transaction.ReadAsync(SignInSql.SupportPeople, None.Value);
                         return new SignInStep<MembersPage>.Done(
                             new MembersPage.Whole(
                                 actor.Role,
                                 [.. members.Select(MemberOf)],
                                 [.. invited.Select(row => InvitationOf(row, actor))],
-                                [.. people.Select(row => new InvitablePerson(row.Id, row.Name))]
+                                [.. people.Select(row => new InvitablePerson(row.Id, row.Name))],
+                                [.. support.Select(row => new SupportPerson(row.Id, row.Name))]
                             )
                         );
                     case "engineer":
@@ -133,7 +135,19 @@ public sealed partial class SignInDatabase
     }
 
     private static Member MemberOf(MemberRow row) =>
-        new(row.Id, row.Name, row.Role, row.Scoped, row.Email, row.SupportReason, Utc(row.EndsAt), Utc(row.LastSeenAt), Utc(row.RecoveredAt));
+        new(
+            row.Id,
+            row.Name,
+            row.Role,
+            row.Scoped,
+            row.Email,
+            row.SupportReason,
+            Utc(row.EndsAt),
+            Utc(row.LastSeenAt),
+            Utc(row.RecoveredAt),
+            row.ByOperator,
+            row.SupportName
+        );
 
     private static PendingInvitation InvitationOf(PendingInvitationRow row, ActingMemberRow reader) =>
         new(
@@ -165,12 +179,13 @@ public abstract record MembersPage
 {
     private MembersPage() { }
 
-    /// <summary>An owner's or an admin's: every live member, every pending invitation, and the people who may be invited again.</summary>
+    /// <summary>An owner's or an admin's: every live member, every pending invitation, the people who may be invited again, and the support list.</summary>
     public sealed record Whole(
         string Role,
         IReadOnlyList<Member> Members,
         IReadOnlyList<PendingInvitation> Invitations,
-        IReadOnlyList<InvitablePerson> People
+        IReadOnlyList<InvitablePerson> People,
+        IReadOnlyList<SupportPerson> SupportPeople
     ) : MembersPage;
 
     /// <summary>
@@ -187,6 +202,12 @@ public abstract record MembersPage
 /// <param name="EndsAt">When the membership ends; null where it does not.</param>
 /// <param name="LastActive">The latest last use of the account's sign-ins to the team; null where it has none.</param>
 /// <param name="LastRecovered">The account's last recovery; null where it was never recovered.</param>
+/// <param name="ByOperator">Whether the operator let a support membership in (a break-glass), not the team.</param>
+/// <param name="SupportName">
+/// A support membership's name on the support list (its latest row there, which the operator
+/// writes), never the person's name, which the web server can write; null for any other membership
+/// and where the account was never on the list.
+/// </param>
 public sealed record Member(
     Guid Membership,
     string Name,
@@ -196,7 +217,9 @@ public sealed record Member(
     string? SupportReason,
     DateTimeOffset? EndsAt,
     DateTimeOffset? LastActive,
-    DateTimeOffset? LastRecovered
+    DateTimeOffset? LastRecovered,
+    bool ByOperator,
+    string? SupportName
 );
 
 /// <summary>A pending invitation as the members page shows it.</summary>
@@ -218,3 +241,6 @@ public sealed record PendingInvitation(
 
 /// <summary>A person of the team who may be invited again: not removed, with no membership and no pending invitation.</summary>
 public sealed record InvitablePerson(Guid Person, string Name);
+
+/// <summary>A person on the support list a team may let in (#434 B9): the list's id and the name teams are shown.</summary>
+public sealed record SupportPerson(Guid Id, string Name);

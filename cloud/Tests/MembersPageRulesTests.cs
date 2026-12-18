@@ -49,4 +49,29 @@ public sealed partial class MembersPageRulesTests
 
         Assert.Subset(new HashSet<string> { "owner", "admin", "engineer", "driver", "viewer" }, invitedBy.Keys.ToHashSet());
     }
+
+    /// <summary>One number of the page's support rules, by its name.</summary>
+    [GeneratedRegex(@"(\w+): (\d+)")]
+    private static partial Regex Number();
+
+    /// <summary>
+    /// The members page's copy of what a grant of support is held to (#434 B9): a reason's least
+    /// and most characters and the most hours, which the service holds and decides
+    /// (<see cref="SupportGrants"/>), and the hours it offers first.
+    /// </summary>
+    [Fact]
+    public void ThePagesSupportRulesAreTheServices()
+    {
+        var rules = Number().Matches(Line("const supportRules = ")).ToDictionary(match => match.Groups[1].Value, match => int.Parse(match.Groups[2].Value));
+        Assert.Equal(
+            new Dictionary<string, int>
+            {
+                ["reasonLeast"] = SupportGrants.ReasonLeast,
+                ["reasonMost"] = SupportGrants.ReasonMost,
+                ["hoursMost"] = SupportGrants.MostHours,
+                ["hoursUsual"] = SupportGrants.UsualHours,
+            },
+            rules
+        );
+    }
 }

@@ -303,7 +303,10 @@ public sealed class StatementCheckTests(TestCluster cluster)
             [
                 $"{nameof(SignInAcrossTeamsSql)}.{nameof(SignInAcrossTeamsSql.DeleteMembershipsOfAccount)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.ChangeRole)}",
+                $"{nameof(SignInSql)}.{nameof(SignInSql.DeleteEndedSupportMembership)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.DemoteOwner)}",
+                $"{nameof(SignInSql)}.{nameof(SignInSql.EndSupportMembership)}",
+                $"{nameof(SignInSql)}.{nameof(SignInSql.InsertSupportMembership)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.MakeMembership)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.PromoteToOwner)}",
                 $"{nameof(SignInSql)}.{nameof(SignInSql.RemoveMembership)}",

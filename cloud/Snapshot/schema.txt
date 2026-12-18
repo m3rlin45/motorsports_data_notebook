@@ -172,6 +172,16 @@ operator.support_entry
   constraint support_entry_reason_length CHECK ((length(reason) >= 10))
   CREATE INDEX support_entry_login_entered_at_idx ON operator.support_entry USING btree (login, entered_at DESC)
 
+operator.support_person
+  column id uuid not null default uuidv7()
+  column user_id uuid not null
+  column name text not null
+  column added_at timestamp with time zone not null default now()
+  column removed_at timestamp with time zone
+  constraint support_person_name_length CHECK (((length(name) >= 1) AND (length(name) <= 100)))
+  constraint support_person_pkey PRIMARY KEY (id)
+  CREATE UNIQUE INDEX support_person_live_user_id_key ON operator.support_person USING btree (user_id) WHERE (removed_at IS NULL)
+
 operator.team
   column id uuid not null
   column name text not null
@@ -260,6 +270,7 @@ team.person
   column name text not null
   column removed_at timestamp with time zone
   column created_at timestamp with time zone not null default now()
+  column support_person_id uuid
   constraint person_pkey PRIMARY KEY (team_id, id)
   constraint person_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
 
