@@ -191,6 +191,30 @@ function credentialJson(credential) {
   return json;
 }
 
+// A sign-in's ceremony, for a passkey the browser finds (#434 B2): begin names no account, and is
+// refused by nothing but the checks every route has and the instance's limit on begins (#646),
+// which it answers as busy (503). Throws a BeginBusy for that, and an Error for any other answer.
+class BeginBusy extends Error {}
+
+async function openSignIn() {
+  const answer = await post("/api/sign-in/begin", {});
+  if (answer.status === 503) {
+    throw new BeginBusy("begin answered busy");
+  }
+  if (answer.status !== 200) {
+    throw new Error("begin answered " + answer.status);
+  }
+  return { id: answer.body.ceremony, options: answer.body.options };
+}
+
+// What a page says where its ceremony could not be opened: busy, or its own message for a
+// service that did not answer.
+function beginFailure(error, unavailable) {
+  return error instanceof BeginBusy
+    ? "Too many people are signing in right now. Wait a minute, then try again."
+    : unavailable;
+}
+
 // A ceremony that the page's button uses. A press calls the browser with nothing awaited before
 // it: a browser ties the passkey's dialog to the person's gesture, and a wait between the two can
 // lose it. So the ceremony a press uses is opened ahead of the press and replaced away from one:
@@ -203,7 +227,8 @@ function credentialJson(credential) {
 //               throws when the service does not answer
 //   ready()     shows the page with a ceremony ready
 //   refused()   shows the page with the ceremony refused
-//   failed()    shows the page with the service not answering
+//   failed(error)  shows the page with the service not answering, or turning a begin away as
+//               busy (error is a BeginBusy, beginFailure)
 //   check(ceremony)  optional: why the browser is not to be called, which the page shows, or
 //               null; it is given the ceremony and awaits nothing
 //   ask(options, ceremony)  calls the browser's dialog for the ceremony and returns its promise
@@ -239,8 +264,8 @@ function keepCeremony(page) {
     let fresh;
     try {
       fresh = await page.open();
-    } catch {
-      page.failed();
+    } catch (error) {
+      page.failed(error);
       return;
     }
     if (fresh === null) {

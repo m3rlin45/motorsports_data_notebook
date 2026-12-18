@@ -755,7 +755,7 @@ and links to the app.
 | Route | Called by | What it does |
 |---|---|---|
 | `POST /api/web-app` | the pages | the web app's origin, from the service's compiled table (a static page must not derive it from its own address) |
-| `POST /api/sign-in/begin` | the page | an assertion ceremony (five minutes, single use): any discoverable passkey, user verification required, nothing about any account |
+| `POST /api/sign-in/begin` | the page | an assertion ceremony (five minutes, single use): any discoverable passkey, user verification required, nothing about any account; past the instance's bucket, "busy" (503) before anything is read (below) |
 | `POST /api/sign-in/finish` | the page | in one transaction: the ceremony used, the answer verified against the stored passkey, the passkey's counter and last use moved, the account's event `passkey used`, a pass (five minutes, no team); answers the pass and the account's teams with a live membership |
 | `POST /api/sign-in/team` | the page | given the account's pass (`finish`'s, or `accept`'s on the invitation's page) and a team the account has a live membership of: a second pass, for that team, that ends when the first does |
 | `POST /api/sign-in/code` | the page | given a team pass and the PKCE challenge (exactly 32 bytes): a code good for 60 seconds, and the address to return to, which is the web app's origin and `/signed-in` from the compiled table, never the request's. The page adds the code and the app's state to that address's fragment; the service never sees the state |
@@ -781,9 +781,41 @@ and links to the app.
 - **The pages share one script** (`common.js`: the requests, WebAuthn's JSON form, and the
   keeper of the ceremony a press uses); a press calls the browser's passkey dialog with nothing
   awaited before it.
-- **Owed**: `begin` lets anyone write a ceremony row per request, with no limit (the sweep
-  removes each an hour after it expires; a limit is owed before production's switch); the fresh
-  assertion (`asserted_at` stays empty).
+- **The limit on anonymous begin** (#646; `cloud/SignIn/Begins.cs`). `begin` is the one route
+  where anyone, with no account and no link, has a row written per request. Each instance keeps
+  a token bucket of its own for it: 20 at once, refilled at 2 a second, by the service's clock.
+  A begin past it is answered "busy" (`503`, `{"error":"busy"}`), before its body is read or
+  the database touched: no ceremony, no event, and a log line at most a minute that says how many
+  were turned away and nothing of who (no address, agent, cookie or body). The pages say "Too
+  many people are signing in right now" for it. The bucket is not the asks' gate (`Asks.AtOnce`):
+  neither is taken for the other, so a begin turned away tells nothing of the asks in hand, and
+  begin's answer depends on no account to begin with (`BeginLimitTests`).
+  - **What it bounds, and what it does not**: the service's two instances at most write begin's
+    ceremonies at 2 x 2 a second, 14,400 an hour, and two bursts of 20. The sweep (#629) runs
+    hourly (`jobs.tf`, at :07) and removes a ceremony an hour after its five minutes, but at most
+    5,000 of a kind a run (`SystemDatabase.MostOfAKind`). So a flood held at the bucket's rate
+    grows the ceremonies by about 9,400 an hour, some 225,000 a day, with no bound while it lasts;
+    once it stops, the sweep takes 5,000 an hour. Were the sweep not capped, a ceremony would live
+    up to five minutes, an hour and the hour to the next run, and they would stay under about
+    30,000.
+  - **What it costs**: while a flood lasts, every begin on its instance is "busy", a real
+    person's among them; begin names nobody, so no one can be counted apart, and an address
+    behind Google's front end is not one to trust.
+  - **The other routes that begin a ceremony are not anonymous**: the invitation's
+    (`/api/invitation/open`, a registration or an assertion) and recovery's
+    (`/api/recovery/open`) each need a live link's token, and one that names nothing writes no
+    ceremony. A test lists the four statements that write a ceremony, so a fifth fails it until
+    it is put under the bucket or named here.
+  - **Built without a ruling**, to be put to the owner: the bucket per instance, and its numbers
+    (`Begins.PerSecond`, `Begins.Burst`, in one place). To bound the ceremonies under a held
+    flood, one of two: a larger cap for the sweep's ceremonies (over 14,400 a run, with its time
+    to match), or a begin rate the sweep keeps up with (under 5,000 an hour across both
+    instances, about 0.6 a second each). The other way, for later, if staging's
+    log shows floods the bucket lets through: a ceiling in the database on live sign-in
+    ceremonies, checked by begin before its insert, exact across instances, at a read per begin,
+    and shutting sign-in out until the flood's ceremonies expire. Cloud Armor's rate limits need
+    a load balancer, which breaks the idle ceiling.
+- **Owed**: the fresh assertion (`asserted_at` stays empty).
 
 Sign-in on staging, 2026-12-11 (a throwaway team, its owner enrolled and then signed in, in a
 headless Chromium 151 with a virtual authenticator; the web app stood in for by the driver; no
@@ -855,8 +887,8 @@ it is in, which is a stated limit.
   20, ask for another person's address and then for a second link of their own, which is mailed
   only if that address has no account: one address a day, and only by someone already invited.
 - **A flood of asks** cannot fill the service by the floor: each instance holds 8 at once (16
-  of the two instances' 160 requests) and turns the rest away unread. The limit on anonymous
-  sign-in starts is still owed before production's switch.
+  of the two instances' 160 requests) and turns the rest away unread. Anonymous sign-in starts
+  have a bucket of their own (`begin`, above), apart from this gate.
 - **The floor is to be tuned** from the service's own log, which says how long each send took
   (in milliseconds, with no address); a revision's first send also reads the mail key. Not yet
   measured on Cloud Run: whether an ask whose asker went away still has the CPU until its floor
