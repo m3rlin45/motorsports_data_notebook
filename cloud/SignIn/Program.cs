@@ -41,7 +41,19 @@ public sealed class SignInService
 
         if (args is [SupportPersonCommand.Name, .. var listed])
         {
-            return Command(cancel => SupportPersonCommand.RunAsync(listed, CommandDatabase, Console.Out, cancel));
+            // The operator's log, which a removal that ends a break-glass writes to.
+            using var log = StorageOperatorLog.FromEnvironment();
+            return Command(cancel =>
+                SupportPersonCommand.RunAsync(
+                    listed,
+                    CommandDatabase,
+                    log,
+                    Environment.GetEnvironmentVariable(BreakGlassCommand.ExecutionVariable),
+                    Console.Out,
+                    TimeProvider.System,
+                    cancel
+                )
+            );
         }
 
         if (args is [BreakGlassCommand.Name, .. var breaking])

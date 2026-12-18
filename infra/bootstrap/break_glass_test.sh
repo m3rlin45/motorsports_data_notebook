@@ -116,7 +116,7 @@ command_of="$(cd "$ROOT" && ENVIRONMENT=staging COMMIT=test bash -c '. cloud/dep
 expect "the job's command is lib.sh's command_of break-glass" \
   called "--args=^${SEPARATOR}^${command_of//,/$SEPARATOR}${SEPARATOR}open"
 
-printf '%s\n' "break-glass: done: ended membership ${MEMBERSHIP} of ${PERSON} in team ${TEAM} (\"Alpha\"), with 1 sign-ins, 0 passes and 0 codes there; the operator's log keeps break-glass/${MEMBERSHIP}-ending.json." > "$work/log"
+printf '%s\n' "break-glass: done: ended membership ${MEMBERSHIP} of ${PERSON} in team ${TEAM} (\"Alpha\"), with 1 sign-ins, 0 passes and 0 codes there; the operator's log keeps break-glass/${MEMBERSHIP}-ending-0193a1b2-0000-7000-8000-0000000000e1.json." > "$work/log"
 expect "end: runs" run staging end "$TEAM" "$PERSON"
 expect "end: the job's command, then end, the team and the person" \
   called "--args=^${SEPARATOR}^signin/InfernoCloud.SignIn.dll${SEPARATOR}break-glass${SEPARATOR}end${SEPARATOR}${TEAM}${SEPARATOR}${PERSON}"
