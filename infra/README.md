@@ -183,6 +183,44 @@ change that moved it. Neither is edited by hand. `statements.txt` holds what pla
 needs, so the last release's statements can be planned against a newer schema from the file as it
 stands at the release's tag, without building that commit.
 
+**The additive gate** (#443 K10.5; `cloud/deploy/github/additive.sh`, run on every pull request by
+`build-cloud.yml`): a release only adds to the schema, so that the release before it runs on the
+schema this one leaves (staging's old server while a deploy rolls out, production's from a merge to
+the next release) and traffic can go back to it. It sets `schema.txt` at the pull request beside the
+same file at the pull request's base and at the latest published release, which production runs
+(`latest_release.sh` asks GitHub: never a draft, a pre-release or a tag no release was published
+for; none where GitHub answers 404, and any other answer fails the job). It is plain text, with no
+database and no build; a side with no `schema.txt`, as a release made before the snapshot, passes
+and the gate says so. On a table the base has, it refuses a table, column, constraint or
+index gone; a column's type changed (a narrowed one, a collation); a default changed, given or taken
+away; a column that may now be null, or may no longer be; a new column that is not null with no
+default, or whose default is not a constant (a quoted literal, a number, a boolean: a function, even
+`now()`, is refused, as the gate cannot tell one that rewrites the table); a new generated or
+identity column; a new unique index or a changed index; and a new or changed constraint. On a new
+table, it refuses a foreign key to a table the base has whose `ON DELETE` neither deletes nor clears
+its rows: the release before would be refused a deletion it makes freely. A new table, a new column
+that may be null or has a constant default, and a plain index pass. A new or changed constraint,
+such a foreign key, and a new unique index (as a rule for some rows only, `unique … where`, has to
+be) pass with a line of their own in a migration file the base does not have, which names the
+constraint or the index and says why the release before writes no row it refuses:
+
+```sql
+-- additive gate: account.credential.credential_label_shape: the release before this one writes no label.
+```
+
+The gate prints the line beside what it lets through, and the review reads it. A line lets that one
+constraint or index through and nothing else. Nothing else is let through: a changed or dropped
+index, and a filled column made not null, are refused with no line to pass them; how a filled column
+is made not null is open. A line not of that form, a second line for one name, or a line that names
+nothing the gate refuses against any base, is refused itself; a line one base needs is not refused
+against another (a release cut before a file landed needs that file's lines, which a later file
+carries). Every file in the migrations folder must be named as `MigrationFile` reads one (four digits, an
+underscore, lower-case words, `.sql`) and be no symbolic link, or it is refused. The gate reads tables, columns,
+constraints and indexes, and nothing of triggers, functions, policies or grants, which
+`schema.txt` does not hold: those stay with review. The gate that runs is the pull request's own
+copy, so a change to a gate is held by review alone. `just cloud-additive [REV]` runs it at a desk
+against master or the revision named.
+
 **The first tables** (`cloud/Schema/migrations/0001_people_and_access.sql`; #443 K3.1 to K3.3):
 what the guard reads to admit a request to a team, and what a way in rests on.
 
@@ -1430,8 +1468,10 @@ cloud/                  the services, their tests, their image, the sites' pages
   deploy/staging.yaml     a run in staging: the steps Cloud Build takes, in order
   deploy/production.yaml  a run in production
   deploy/steps/           one script per step
-  deploy/github/          what the workflows on GitHub run: the gate, asking for a run, the issue
-  deploy/tests/           the steps and the issue script run against stand-ins for gcloud and gh
+  deploy/github/          what the workflows on GitHub run: the gate, asking for a run, the issue,
+                          and the gates on a pull request (no edit, additive)
+  deploy/tests/           the steps and the issue script run against stand-ins for gcloud and gh,
+                          and the gates on a pull request on planted ones
 infra/
   modules/platform/       everything inside a project, in OpenTofu (sign_in.tf: what the switch holds)
   envs/staging/           staging's settings and state; tests/: what its plan holds
@@ -1703,9 +1743,10 @@ in 22 s):
   in `cloud/Schema/migrations/` (`0007_what_it_adds.sql`: tables and nothing else, every name with
   its schema), and a released file is never edited: the database keeps each file's hash and
   `migrate` refuses a changed one. A new file, or a changed statement, is committed with the
-  snapshot it moves (`just cloud-snapshot`). A role, a membership or a login's limit is a rule in
-  `cloud/Schema/Roles.cs`. A new login is its service account in `database.tf`'s list, and its
-  name given to the `guard` job and to the roles script.
+  snapshot it moves (`just cloud-snapshot`). On a table the last release has, a new constraint
+  passes the additive gate only with its line ("The additive gate" above). A role, a membership or
+  a login's limit is a rule in `cloud/Schema/Roles.cs`. A new login is its service account in
+  `database.tf`'s list, and its name given to the `guard` job and to the roles script.
 - **A new service or site is three things in one commit**: its resource behind the switch with
   its place in the module's `services` or `sites` output; its command in `command_of` and its
   folder in `cloud/Dockerfile`; for a site, its entry in `cloud/firebase.json`, named by the
@@ -1725,5 +1766,5 @@ just cloud-snapshot      # writes the snapshot of the schema and the statements 
                          # (cloud/Snapshot), which the tests hold
 just cloud-infra-check   # OpenTofu's formatting and validity, what each environment's plan holds
                          # (production's switch), the shell scripts, and the tests of the frame,
-                         # the steps and the issue script
+                         # the steps, the issue script and the gates on a pull request
 ```

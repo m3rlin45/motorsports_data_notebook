@@ -115,7 +115,9 @@ jobs:
 
   # A migration file that master holds is never changed, renamed or removed (#443 K10.5; #433,
   # ruling 74). The database refuses an edited file at the deploy; this refuses it before the
-  # merge, by setting the pull request (as merged) beside master.
+  # merge, by setting the pull request (as merged) beside master. And the schema only adds
+  # (#443 K10.5): its snapshot beside master's, which staging's old server runs on while a deploy
+  # rolls out, and beside the newest release's, which production runs until the next release.
   migrations:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -131,6 +133,35 @@ jobs:
 
       - name: No released migration file is edited
         run: head/cloud/deploy/github/no_edit.sh base head
+
+      # The newest release is GitHub's latest published release, which production runs
+      # (cloud-deploy-production.yml): none, or one made before the snapshot, and the gate says so.
+      - name: Find the newest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(head/cloud/deploy/github/latest_release.sh)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "The newest release is ${tag:-none}."
+
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.tag != ''
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          path: release
+          sparse-checkout: |
+            cloud/Snapshot
+            cloud/Schema/migrations
+
+      - name: The schema only adds, to master's and to the newest release's
+        env:
+          BASE: ${{ github.base_ref }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -- "$BASE=base"
+          if [ -n "$TAG" ]; then set -- "$@" "$TAG=release"; fi
+          head/cloud/deploy/github/additive.sh head "$@"
 
   # The infrastructure and the deploy scripts, checked without touching Google Cloud: OpenTofu's
   # formatting and validity (no state is read), what each environment's plan holds with the
@@ -179,3 +210,6 @@ jobs:
 
       - name: Test the "no edit" gate on planted pull requests
         run: cloud/deploy/tests/no_edit_test.sh
+
+      - name: Test the additive gate on planted pull requests
+        run: cloud/deploy/tests/additive_test.sh

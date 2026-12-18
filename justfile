@@ -253,6 +253,17 @@ cloud-snapshot:
     export INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
     (cd cloud && INFERNO_WRITE_SNAPSHOT=1 dotnet run --project Tests -- -class InfernoCloud.Tests.SnapshotTests)
 
+# The additive gate (cloud/deploy/github/additive.sh) at a desk: the working copy's snapshot of the
+# schema set beside a revision's (master by default), with that revision's migration files, as a pull
+# request's is beside its base. Run `just cloud-snapshot` first if a migration file changed.
+cloud-additive REV="master":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base="$(mktemp -d)"
+    trap 'rm -rf "$base"' EXIT
+    sl cat -r {{quote(REV)}} -o "$base/%p" cloud/Snapshot/schema.txt 'glob:cloud/Schema/migrations/*.sql'
+    cloud/deploy/github/additive.sh . {{quote(REV)}}="$base"
+
 cloud-format:
     cd cloud && dotnet format InfernoCloud.slnx
 
@@ -339,6 +350,7 @@ cloud-infra-check:
     infra/bootstrap/mail_key_test.sh
     cloud/deploy/tests/deploy_test.sh
     cloud/deploy/tests/no_edit_test.sh
+    cloud/deploy/tests/additive_test.sh
 
 # Wheel building
 build-wheel:
