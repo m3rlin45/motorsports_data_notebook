@@ -898,4 +898,62 @@ public sealed class HandOverLockTests(TestCluster cluster)
             await TeamAsync(line.Alpha.Team)
         );
     }
+
+    /// <summary>
+    /// The heir's membership given to another account by hand (no step of the sign-in service
+    /// changes whose a membership is), in a transaction that holds the heir's account; the
+    /// hand-over, sent then, read the membership as the heir's and waits for that account. Once the change commits, the membership read again under the locks
+    /// is another account's, whom the step does not hold: refused, nothing written, though that
+    /// account is of age and a live member (P3-2). Given before the hand-over is sent, the
+    /// membership is read as the other account's from the first, and that account, held, is
+    /// handed the team.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AHandOverRefusesAMembershipThatIsAnotherAccountsOnceItHoldsTheLocks(bool givenWhileWaiting)
+    {
+        var crew = await CrewAsync();
+        var charlie = await World.MakeTeamAsync(cluster, "charlie", Cancel);
+        const string Give = "update team.membership set user_id = @user where id = @id";
+        (string, object)[] given = [("user", charlie.User), ("id", crew.Heir.Membership)];
+        await using var hand = cluster.AsSuperuser();
+        await hand.RunAsync("update account.user_account set birth_date = current_date - interval '30 years' where id = @user", Cancel, ("user", charlie.User));
+        await using var connection = await hand.OpenConnectionAsync(Cancel);
+        await using var giving = await connection.BeginTransactionAsync(Cancel);
+        await connection.RunAsync(SignInSql.HoldAccount.Text, Cancel, ("Id", crew.Heir.User));
+        if (!givenWhileWaiting)
+        {
+            await connection.RunAsync(Give, Cancel, given);
+            await giving.CommitAsync(Cancel);
+        }
+
+        var handing = HandOverAsync(crew.OwnersPass, crew.Heir.Membership);
+        if (givenWhileWaiting)
+        {
+            await RecoveryLockTests.WaitingAsync(cluster, 1);
+            Assert.False(handing.IsCompleted);
+            await connection.RunAsync(Give, Cancel, given);
+            await giving.CommitAsync(Cancel);
+        }
+
+        var handed = await handing.WaitAsync(Ends, Cancel);
+        if (givenWhileWaiting)
+        {
+            Assert.Equal(
+                "the membership is no longer live, or no longer the account's it was",
+                Assert.IsType<SignInStep<HandOver>.Refused>(handed).Why
+            );
+            Assert.Equal("owner admin driver; told: none", await TeamAsync(crew.Alpha.Team));
+        }
+        else
+        {
+            Assert.True(handed is SignInStep<HandOver>.Done { Made.Made: true }, $"the hand-over was {handed}");
+            Assert.Equal(
+                "admin admin owner; told: the team alpha, from owner to admin, the team alpha, from driver to owner",
+                await TeamAsync(crew.Alpha.Team)
+            );
+            Assert.Equal(charlie.User, await Look<Guid>("select user_id from team.membership where team_id = @team and role = 'owner'", ("team", crew.Alpha.Team)));
+        }
+    }
 }
