@@ -1747,10 +1747,10 @@ K8), for the record of what was deleted for good and when: ids and times, never 
 address. After the database is restored from a backup, the deletions it records are made again.
 Nothing writes to it yet, and no account is granted anything on it in OpenTofu: the job runner,
 when it comes, gets the right to add an object and to read one, and never to replace or delete
-one. A grant made on the whole project reaches this bucket too (on staging the old Cloud Build
-service account holds `roles/cloudbuild.builds.builder` on the project, which carries rights on
-storage objects; #602), so the project's grants are looked at before the job runner writes. It is
-reached by IAM alone, and is never public whatever a rule grants.
+one. A grant made on the whole project reaches this bucket too: the role Google gives the old
+Cloud Build account carries rights on every object, and the bootstrap leaves that account one right
+of it ("Made once by hand", step 1b). It is reached by IAM alone, and is never public whatever a
+rule grants.
 
 - **Every object is kept 365 days** (a retention policy). Until then Storage refuses to delete or
   replace it. An entry written by mistake therefore stays: it is answered by a later entry. The
@@ -1804,7 +1804,8 @@ infra/
   modules/platform/       everything inside a project, in OpenTofu (sign_in.tf: what the switch holds)
   envs/staging/           staging's settings and state; tests/: what its plan holds
   envs/production/        production's settings and state; tests/: what its plan must not hold
-  bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
+  bootstrap/              run by hand: bootstrap.sh, the frame its trigger runs and the trigger's
+                          one right; the spend cap;
                           turning a disabled site back on; the DNS records a name needs;
                           making a team; the mail key and its proof
   spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
@@ -1879,7 +1880,7 @@ infra/bootstrap/bootstrap.sh staging --organization ORG_ID --billing-account BIL
 repository either: pass them on the command line and do not commit what the script prints.
 
 The script makes the project, turns on the first APIs, and makes the state bucket, the pipeline's
-identity, GitHub's link, the topic, the trigger and a budget alert (¥5,000 a month in staging,
+identity, GitHub's link, the topic, the trigger (with its one right, step 1b) and a budget alert (¥5,000 a month in staging,
 of which the database is about ¥2,000; ¥3,000 in production), held to that amount at each run.
 It can be run again at any time; it has to be run again after a change to `bootstrap/frame.yaml`
 or to the script, and after a deploy workflow is renamed.
@@ -1907,6 +1908,49 @@ gh variable set CLOUD_STAGING_PROJECT_NUMBER --body NUMBER -R m3rlin45/motorspor
 Without the variable a deploy workflow does nothing. Set it only after a run has passed: from
 then on every merge is run, and a run that fails opens an issue. Production has no run by hand
 before its first release (step 2a).
+
+### 1b. The old Cloud Build account keeps one right
+
+When Cloud Build's API is turned on, Google gives its old account,
+`PROJECT_NUMBER@cloudbuild.gserviceaccount.com`, `roles/cloudbuild.builds.builder` on the whole
+project: 78 rights, among them reading, writing and deleting the objects of every bucket
+(the OpenTofu state's, the ledger's). Our builds do not run as it, the trigger naming the
+pipeline's account, but the trigger starts each build as it: Google's pages say it "must retain the
+cloudbuild.builds.create permission to initiate triggered builds", and with none no run starts.
+The project's audit logs show nothing else done as it.
+
+So the bootstrap gives it a custom role, `triggerStarts`, holding `cloudbuild.builds.create` and
+nothing else, and only then takes the broad role away (`bootstrap/trigger_rights.sh`, which
+`bootstrap.sh` runs after the trigger). For a project made before that, signed in as the owner:
+
+```bash
+infra/bootstrap/trigger_rights.sh make  staging
+infra/bootstrap/trigger_rights.sh check staging
+```
+
+- `make` prints the command that gives the broad role back and the account's roles afterwards.
+  Run again, it changes nothing. If the narrow role cannot be made or granted, or the project's
+  policy does not show it held, the broad role is left in place; if anything cannot be read, it
+  stops, saying what. It grants and takes away only without a condition: a grant under a
+  condition is never taken for the role, and one already there is printed and left.
+- `check` prints every role the account holds on the project, and fails, loudly, unless that is
+  `triggerStarts` alone, granted without a condition, at stage GA (a disabled role grants
+  nothing; no stage but GA is taken as usable), holding that one right alone. It is how
+  production is read: only the owner's login may read production's policy.
+- `check` reads the project's policy only: it does not see a grant to the account on a bucket,
+  a service account, the folder or the Organization.
+- The custom role is the bootstrap's, and OpenTofu neither declares nor adopts it: if an apply took
+  the trigger's right away no run could start, and so none could put it back.
+- Google gives the broad role when the API is turned on, and does not say whether it ever gives it
+  again: `check` after a change to the project's APIs or to Cloud Build, and before production's
+  switch.
+
+To try it on staging (the owner's word first; not run by anyone else): at a time when no merge is
+on its way, `make staging`, then `check staging`, then start a run by hand as in step 1a. The run
+starts within minutes: its first build, the frame, appears in Cloud Build's history and the
+pipeline's after it. A grant can take a few minutes to be honoured, so if the frame does not
+appear, wait five minutes and publish again; if it still does not, give the broad role back with
+the command `make` printed, and say so in #602.
 
 ### 2. After production's project exists
 
