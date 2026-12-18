@@ -1754,8 +1754,8 @@ reached by IAM alone, and is never public whatever a rule grants.
 - The pipeline makes it as the project's owner (`bootstrap.sh`), and Storage's API is the one
   the bootstrap turns on for the state bucket, so nothing is granted for it. Staging's
   Organization policies in effect limit no retention period, soft delete or location. Production's
-  have not been read: the bootstrap does not show the Organization's storage policies, and one
-  that limits retention periods would refuse the apply that makes the bucket.
+  have not been read: `bootstrap/policies.sh production`, under the owner's login, shows them, and
+  one that limits retention periods would refuse the apply that makes the bucket.
 - It holds a few kilobytes: nothing a month.
 
 ## The operator's log
@@ -1807,7 +1807,7 @@ infra/
   envs/production/        production's settings and state; tests/: what its plan must not hold
   bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
                           turning a disabled site back on; the DNS records a name needs;
-                          making a team; the mail key and its proof
+                          making a team; the mail key and its proof; the Organization's policies
   spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
 .github/workflows/
   build-cloud.yml               builds and tests; holds no identity in Google Cloud
@@ -1890,6 +1890,10 @@ repository either: pass them on the command line and do not commit what the scri
 The script makes the project, turns on the first APIs, and makes the state bucket, the pipeline's
 identity, GitHub's link, the topic, the trigger and a budget alert (¥5,000 a month in staging,
 of which the database is about ¥2,000; ¥3,000 in production), held to that amount at each run.
+It ends by showing the Organization's policies in effect on the project (`bootstrap/policies.sh`,
+which changes nothing and can be run alone, as the owner, before a release that asks the project
+for something new). Each is limited, with its rules, or has no limit in effect, or could not be
+read, which says nothing of whether it is set.
 It can be run again at any time; it has to be run again after a change to `bootstrap/frame.yaml`
 or to the script, and after a deploy workflow is renamed.
 
