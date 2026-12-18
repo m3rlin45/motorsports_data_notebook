@@ -105,7 +105,7 @@ settings_of() {
 # it on every revision, run_job on a step's job, the commands step on an operator's command and
 # the scheduled step on a scheduled job, with the image. An operator's command is given its own
 # arguments after these when it is run (infra/bootstrap/make_team.sh, support_person.sh,
-# prove_mail.sh).
+# break_glass.sh, prove_mail.sh).
 command_of() {
   case "$1" in
     server) echo "server/InfernoCloud.Server.dll" ;;
@@ -115,6 +115,7 @@ command_of() {
     make-team) echo "signin/InfernoCloud.SignIn.dll,make-team" ;;
     support-person) echo "signin/InfernoCloud.SignIn.dll,support-person" ;;
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
+    break-glass) echo "signin/InfernoCloud.SignIn.dll,break-glass" ;;
     # TEMPORARY (#434, slice 5): proves mail in staging; goes once mail is proved there.
     prove-mail) echo "signin/InfernoCloud.SignIn.dll,prove-mail" ;;
     *)

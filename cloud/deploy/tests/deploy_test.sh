@@ -119,7 +119,7 @@ case "$*" in
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
   "output -raw database") echo -n "project:region:main" ;;
   "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging" ;;
-  "output -raw commands") echo -n "make-team prove-mail support-person" ;;
+  "output -raw commands") echo -n "break-glass make-team prove-mail support-person" ;;
   "output -raw scheduled") echo -n "jobs" ;;
 esac
 STUB
@@ -177,7 +177,7 @@ fresh() {
       export SIGNED_IN=',"database":"ok"'
       echo -n "server signin" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
-      echo -n "make-team prove-mail support-person" > "$work/workspace/run/commands"
+      echo -n "break-glass make-team prove-mail support-person" > "$work/workspace/run/commands"
       echo -n "jobs" > "$work/workspace/run/scheduled"
       echo "signin-00007 https://candidate.signin.example https://signin.example" > "$work/workspace/run/revision.signin"
       ;;
@@ -242,7 +242,7 @@ expect "  and leaves the later steps its services, as OpenTofu gives them" test 
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
 expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
 expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging"
-expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "make-team prove-mail support-person"
+expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "break-glass make-team prove-mail support-person"
 expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
 
 # --- The database's two steps ----------------------------------------------------------------------
@@ -335,6 +335,7 @@ expect "commands runs in staging" step commands
 expect "  giving make-team this run's image and its command, from the sign-in service's program" called "run jobs update make-team --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,make-team"
 expect "  and prove-mail (TEMPORARY) the same, with its own command" called "run jobs update prove-mail --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,prove-mail"
 expect "  and support-person the same, with its own command" called "run jobs update support-person --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,support-person"
+expect "  and break-glass the same, with its own command" called "run jobs update break-glass --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,break-glass"
 expect_not "  and starting nothing" called "run jobs execute"
 
 fresh production

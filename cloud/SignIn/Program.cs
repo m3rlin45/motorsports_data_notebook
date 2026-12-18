@@ -15,7 +15,7 @@ namespace InfernoCloud.SignIn;
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
 /// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>),
-/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
+/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), <c>break-glass</c> (<see cref="BreakGlassCommand"/>), and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
 /// the service.
 /// </para>
 /// </summary>
@@ -42,6 +42,30 @@ public sealed class SignInService
         if (args is [SupportPersonCommand.Name, .. var listed])
         {
             return Command(cancel => SupportPersonCommand.RunAsync(listed, CommandDatabase, Console.Out, cancel));
+        }
+
+        if (args is [BreakGlassCommand.Name, .. var breaking])
+        {
+            // The environment's sender and the operator's log, made from what the job was told.
+            var told = Deployment.FromEnvironment();
+            var mail = MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out);
+            using var log = StorageOperatorLog.FromEnvironment();
+            using (mail as IDisposable)
+            {
+                return Command(cancel =>
+                    BreakGlassCommand.RunAsync(
+                        breaking,
+                        told,
+                        CommandDatabase,
+                        mail,
+                        log,
+                        Environment.GetEnvironmentVariable(BreakGlassCommand.ExecutionVariable),
+                        Console.Out,
+                        TimeProvider.System,
+                        cancel
+                    )
+                );
+            }
         }
 
         // TEMPORARY, with the command (#434, slice 5).

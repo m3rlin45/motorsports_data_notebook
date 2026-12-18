@@ -353,6 +353,7 @@ cloud-infra-check:
     infra/bootstrap/owner_alerts_test.sh
     infra/bootstrap/make_team_test.sh
     infra/bootstrap/support_person_test.sh
+    infra/bootstrap/break_glass_test.sh
     infra/bootstrap/prove_mail_test.sh
     infra/bootstrap/mail_key_test.sh
     infra/bootstrap/trigger_rights_test.sh
