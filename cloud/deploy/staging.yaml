@@ -100,6 +100,15 @@ steps:
     entrypoint: sh
     args: [cloud/deploy/steps/settled.sh]
 
+  # This commit's guard and migrate once more, on an empty database made for them and dropped
+  # (#645): what production's run that turns its switch on does. Before mark, so that a commit
+  # whose files do not apply from empty cannot be released.
+  - id: rehearse
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
+    dir: src
+    entrypoint: bash
+    args: [cloud/deploy/steps/rehearse.sh]
+
   - id: mark
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-slim
     dir: src
