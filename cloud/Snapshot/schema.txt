@@ -193,6 +193,9 @@ operator.team
   column status text not null default 'active'::text
   column status_reason text
   column created_at timestamp with time zone not null default now()
+  column deleted_at timestamp with time zone
+  column purge_after timestamp with time zone
+  column deleted_by uuid
   constraint team_pkey PRIMARY KEY (id)
 
 setup.script

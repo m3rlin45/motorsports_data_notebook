@@ -67,7 +67,11 @@ public sealed record Function(
         ),
         // What a token's hash stands for, now: a sign-in that is not ended and was last used
         // within 30 days (#434 B2; one with no record of its use is not), whose user has a live
-        // membership of its team, in a team that is active. Anything else answers nothing. A
+        // membership of its team, in a team whose status admits it: 'active' admits every
+        // membership; 'deleted' with its 14 days running admits a support membership alone, which
+        // is a viewer's and recorded with its reason, and guard.enter makes its transaction
+        // read-only (#433, ruling 109). Every other status admits nobody. Anything else answers
+        // nothing. A
         // membership is live while it has not ended and its person is not removed, as the
         // sign-in service reads a live membership when it makes a sign-in, so that the two agree;
         // so the web server, which writes a person's removal, can shut a member of its own team
@@ -99,7 +103,8 @@ public sealed record Function(
                    and u.last_seen_at > clock_timestamp() - interval '30 days'
                    and (m.ends_at is null or m.ends_at > clock_timestamp())
                    and p.removed_at is null
-                   and o.status = 'active';
+                   and (o.status = 'active'
+                        or (o.status = 'deleted' and o.purge_after > clock_timestamp() and m.support_reason is not null));
             end
 
             """
@@ -194,6 +199,12 @@ public sealed record Function(
                 select * into found from guard.resolve(hash);
                 if found.team_id is null then
                     raise exception 'guard: refused' using errcode = '28000';
+                end if;
+                -- A team admitted while it is not active (a support membership in a team being
+                -- deleted) is read and never written: read-only before anything is done, the
+                -- sign-in's last use included.
+                if not exists (select from operator.team o where o.id = found.team_id and o.status = 'active') then
+                    perform set_config('transaction_read_only', 'on', true);
                 end if;
                 perform set_config('guard.entered', guard.stamp() || encode(hash, 'hex'), true);
                 perform guard.touch(found.sign_in_id);
@@ -436,19 +447,86 @@ public sealed record Function(
 
             """
         ),
+        // A team's mark of deletion (#433, rulings 107 and 108; 0010), held on the registry's row
+        // before it is written. The three columns of the mark are set together with a status
+        // 'deleted' or 'purging', the purge never before the mark, and empty with any other status;
+        // a team is made unmarked. A move into, within or out of a mark is one of these, by the
+        // sign-in service's role and no other, a hand's included, with the team's id, name, reason
+        // and time of making unchanged:
+        // - active to deleted: the mark, now, purged 14 days on;
+        // - deleted to active, while the 14 days run: the restore;
+        // - deleted to deleted, while they run: purge now, the purge brought to now and nothing else
+        //   changed.
+        // Anything else that touches a mark is refused, a move to 'purging' among them, and the
+        // sign-in service's role writes the row by these three moves alone. A change by any other
+        // role that neither marks nor unmarks (a team suspended by hand, say) is as it was before
+        // 0010. The times are the transaction's own, as the statements' are.
+        new(
+            Roles.OperatorSchema,
+            "team_status_moves",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            declare
+                marked boolean := new.status in ('deleted', 'purging');
+            begin
+                if marked then
+                    if new.deleted_at is null or new.purge_after is null or new.purge_after < new.deleted_at then
+                        raise exception 'team %: a marked team has its mark and its purge, the purge not before the mark', new.id
+                            using errcode = '23514';
+                    end if;
+                elsif new.deleted_at is not null or new.purge_after is not null or new.deleted_by is not null then
+                    raise exception 'team %: a team that is not marked has no mark', new.id using errcode = '23514';
+                end if;
+                if tg_op = 'INSERT' then
+                    if marked then
+                        raise exception 'team %: a team is made unmarked', new.id using errcode = '23514';
+                    end if;
+                    return new;
+                end if;
+                if not marked and old.status not in ('deleted', 'purging') and current_user <> '{Roles.SignIn}' then
+                    return new;
+                end if;
+                if (new.id, new.name, new.status_reason, new.created_at)
+                    is not distinct from (old.id, old.name, old.status_reason, old.created_at)
+                   and current_user = '{Roles.SignIn}' then
+                    if old.status = 'active' and new.status = 'deleted'
+                       and new.deleted_at = now() and new.purge_after = now() + interval '14 days' then
+                        return new;
+                    end if;
+                    if old.status = 'deleted' and new.status = 'active' and old.purge_after > now() then
+                        return new;
+                    end if;
+                    if old.status = 'deleted' and new.status = 'deleted' and old.purge_after > now()
+                       and new.purge_after = now() and new.deleted_at = old.deleted_at
+                       and new.deleted_by is not distinct from old.deleted_by then
+                        return new;
+                    end if;
+                end if;
+                raise exception 'team %: % to % by % is not a move of a mark', old.id, old.status, new.status, current_user
+                    using errcode = '42501';
+            end
+
+            """
+        ),
     ];
 }
 
 /// <summary>A trigger of ours, as the policy script writes it.</summary>
-/// <param name="Table">The team table it is on.</param>
+/// <param name="Schema">The schema of its table.</param>
+/// <param name="Table">The table it is on.</param>
 /// <param name="Name">Its name.</param>
 /// <param name="Create">The statement that makes it.</param>
 /// <param name="Printed">The trigger as PostgreSQL prints it (<c>pg_get_triggerdef</c>).</param>
-public sealed record Trigger(string Table, string Name, string Create, string Printed)
+public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
 {
     public static readonly Trigger[] All =
     [
         new(
+            Roles.TeamSchema,
             "membership",
             "membership_one_owner",
             "create constraint trigger membership_one_owner after insert or update or delete on team.membership "
@@ -457,6 +535,7 @@ public sealed record Trigger(string Table, string Name, string Create, string Pr
                 + "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION team.membership_one_owner()"
         ),
         new(
+            Roles.TeamSchema,
             "membership",
             "membership_audit",
             "create trigger membership_audit after insert or update or delete on team.membership "
@@ -465,12 +544,22 @@ public sealed record Trigger(string Table, string Name, string Create, string Pr
                 + "FOR EACH ROW EXECUTE FUNCTION team.membership_audit()"
         ),
         new(
+            Roles.TeamSchema,
             "person",
             "person_break_glass_kept",
             "create trigger person_break_glass_kept before update of removed_at on team.person "
                 + "for each row execute function team.person_break_glass_kept()",
             "CREATE TRIGGER person_break_glass_kept BEFORE UPDATE OF removed_at ON team.person "
                 + "FOR EACH ROW EXECUTE FUNCTION team.person_break_glass_kept()"
+        ),
+        new(
+            Roles.OperatorSchema,
+            "team",
+            "team_status_moves",
+            "create trigger team_status_moves before insert or update on operator.team "
+                + "for each row execute function operator.team_status_moves()",
+            "CREATE TRIGGER team_status_moves BEFORE INSERT OR UPDATE ON operator.team "
+                + "FOR EACH ROW EXECUTE FUNCTION operator.team_status_moves()"
         ),
     ];
 }
