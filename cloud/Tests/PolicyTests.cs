@@ -543,8 +543,13 @@ public sealed class PolicyTests(TestCluster cluster)
     private static string BeforeTheSupportPerson(string rights) =>
         string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.person (support_person_id): ", StringComparison.Ordinal)));
 
-    /// <summary>The columns of existing tables that 0008 adds, by table: none of a row's from before it.</summary>
-    private static readonly Dictionary<string, string[]> SupportFileAdds = new() { ["team.person"] = ["support_person_id"] };
+    /// <summary>The columns of existing tables that 0008 and 0009 add, by table: none of a row's from before them.</summary>
+    private static readonly Dictionary<string, string[]> AddedByLaterFiles = new()
+    {
+        ["team.person"] = ["support_person_id"],
+        ["account.credential"] = ["label"],
+        ["account.webauthn_ceremony"] = ["user_id"],
+    };
 
     private async Task<string> RightsOn(NpgsqlDataSource look, string[] tables) =>
         await look.ScalarAsync<string>(
@@ -820,7 +825,7 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>
     /// Staging's path to slice 6's tables (#434 B1, B4, B7, B8): the instance as master
     /// 154c2d23bb7d left it (version 5, its policy script recorded, which gave the sign-in service
-    /// the update of an account's every column) takes 0006, 0007 and the support list (0008) in one deploy, holding what staging
+    /// the update of an account's every column) takes 0006, 0007, the support list (0008) and the passkeys' names (0009) in one deploy, holding what staging
     /// holds: an account in a team, a team with no member, and a pending invitation. The policy
     /// script's first pass writes the membership audit trigger's new body, takes the update of the
     /// whole account back and gives the two columns that master's statements write; its second gives the new columns their rights; the other
@@ -861,7 +866,7 @@ public sealed class PolicyTests(TestCluster cluster)
             """,
             Cancel
         );
-        string[] changed = ["account.user_account", "team.invitation"];
+        string[] changed = ["account.user_account", "team.invitation", "account.credential"];
         string[] untouched = [.. found.Where(table => !changed.Contains(table))];
         var rightsBefore = await RightsOn(look, untouched);
         string[] records = [Migrator.VersionTable, Migrator.PolicyTable];
@@ -884,10 +889,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0006_members.",
                 "Applying 0007_admin_unscoped.",
                 "Applying 0008_support_person.",
+                "Applying 0009_passkey_labels.",
                 "team_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to team_role",
                 "team_role may update every column but a row's team on every table of team the web server writes: "
                     + "grant update (support_person_id) on team.person to team_role",
+                LabelGiven,
                 "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
                 "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
                 "signin_role may update the column removed_at on operator.support_person: "
@@ -899,9 +906,9 @@ public sealed class PolicyTests(TestCluster cluster)
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 18 change(s).",
+                "The policy script made 19 change(s).",
                 "The catalog test passed.",
-                "The database is at version 8.",
+                "The database is at version 9.",
             ],
             lines
         );
@@ -948,12 +955,21 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.True((await RunGuard()).Passed);
         var six = MigrationFile.Shipped().Where(file => file.Version <= 6).ToList();
         Assert.Equal("The database is at version 6.", (await Migrate(six))[^1]);
+
+        // This release's statements read a passkey's name (0009): the column is there while the
+        // rows are written, and taken away before the deploy, which finds them as 0006 left them.
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync("alter table account.credential add column label text", Cancel);
+        }
+
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         var (admin, _) = await World.AddMemberAsync(cluster, alpha, "Made-up Admin", "driver", Cancel);
         var (scoped, _) = await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
         await using var look = cluster.AsSuperuser();
         await look.RunAsync(
             """
+            alter table account.credential drop column label;
             grant update (birth_date, country) on account.user_account to signin_role;
             update team.membership set role = 'admin' where id = @admin;
             update team.membership set scoped = true where id = @scoped;
@@ -974,8 +990,9 @@ public sealed class PolicyTests(TestCluster cluster)
 
     /// <summary>
     /// Every row of the team's, the accounts' and the operator's tables, as JSON, but for the
-    /// migration's own records and the tables given (which a later file makes, so that the rows
-    /// before a deploy can be held to the rows after it).
+    /// migration's own records, the columns of tables before them that 0008 and 0009 add, and the
+    /// tables given (which a later file makes, so that the rows before a deploy can be held to the
+    /// rows after it).
     /// </summary>
     private async Task<string> EveryRowAsync(NpgsqlDataSource look, params string[] made)
     {
@@ -994,7 +1011,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 await look.ScalarAsync<string>(
                     $"select format('{table}: %s', coalesce(string_agg(row::text, E'\n' order by row::text), '')) from (select to_jsonb(t) - @added as row from {table} t) rows",
                     Cancel,
-                    ("added", SupportFileAdds.GetValueOrDefault(table, []))
+                    ("added", AddedByLaterFiles.GetValueOrDefault(table, []))
                 )
             );
         }
@@ -1059,21 +1076,24 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>
     /// What a deploy from the members tables says once it has taken back the release before's
     /// update of a birth date and of a country: 0007, then the support list (#434 B9) and its rights,
-    /// and a person's support person (0008), the web server's to write as the rest of a person.
+    /// and a person's support person (0008), the web server's to write as the rest of a person, and
+    /// a passkey's name (0009), the sign-in service's to write.
     /// </summary>
     private static readonly string[] TheSupportListTaken =
     [
         "Applying 0007_admin_unscoped.",
         "Applying 0008_support_person.",
+        "Applying 0009_passkey_labels.",
         "team_role may update every column but a row's team on every table of team the web server writes: "
             + "grant update (support_person_id) on team.person to team_role",
+        LabelGiven,
         "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
         "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
         "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
-        "The policy script made 7 change(s).",
+        "The policy script made 8 change(s).",
         "The catalog test passed.",
-        "The database is at version 8.",
+        "The database is at version 9.",
     ];
 
     /// <summary>
@@ -1153,7 +1173,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on account.sign_in: grant select (id) on account.sign_in to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 8, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 9, as the files are."],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1184,6 +1204,108 @@ public sealed class PolicyTests(TestCluster cluster)
             ("tables", tables),
             ("role", role)
         );
+
+    /// <summary>
+    /// A passkey's name and a ceremony's account (0009) over the rows of the release before, which
+    /// staging's real accounts hold and nothing fills in: an instance at the support list (0008),
+    /// with an account whose passkey has signed in, a sign-in ceremony opened and not answered,
+    /// and a recovery opened and not finished, takes 0009 in one deploy, which changes no row it
+    /// found (each new column empty on every row) and gives the sign-in service the update of a
+    /// passkey's name and nothing else. After it the ceremonies are answered as before, a second
+    /// passkey is added and named, and the next deploy changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtTheSupportListTakesThePasskeyNamesInOneDeploy()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var (recovery, link) = await World.AskRecoveryAsync(cluster, World.OwnerAddress("alpha"), Cancel);
+        Assert.IsType<RecoveryAsking.Made>(recovery);
+        var recovering = Assert.IsType<RecoveryOpening.Opened>(await World.OpenRecoveryAsync(cluster, link, Cancel)).Ceremony;
+        SignInOpening signingIn;
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            signingIn = await new SignInDatabase(database).OpenSignInAsync(
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                _ => Task.FromResult(new SignInCeremony("{}", "{}")),
+                Cancel
+            );
+        }
+
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            alter table account.credential drop column label;
+            alter table account.webauthn_ceremony drop column user_id;
+            delete from {Migrator.VersionTable} where version >= 9;
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        string[] held = [.. found.Where(table => table != Migrator.VersionTable && table != Migrator.PolicyTable)];
+        var rows = await RowsOf(look, held);
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            ["Applying 0009_passkey_labels.", LabelGiven, "The policy script made 1 change(s).", "The catalog test passed.", "The database is at version 9."],
+            lines
+        );
+        Assert.Equal(rows, await RowsOf(look, held));
+        Assert.Equal(
+            "passkeys 1, named 0; ceremonies 4, of an account 0",
+            await look.ScalarAsync<string>(
+                """
+                select format('passkeys %s, named %s; ceremonies %s, of an account %s',
+                    (select count(*) from account.credential), (select count(label) from account.credential),
+                    (select count(*) from account.webauthn_ceremony), (select count(user_id) from account.webauthn_ceremony))
+                """,
+                Cancel
+            )
+        );
+
+        // The release's flows on what the release before left: the ceremony opened before the
+        // deploy signs in, a second passkey is added with a name, and the recovery opened before
+        // the deploy is finished, which leaves its own passkey alone.
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            Assert.IsType<SignInStep<SignedIn>.Done>(
+                await new SignInDatabase(database).FinishSignInAsync(
+                    signingIn.Ceremony,
+                    (_, _) => Task.FromResult<AssertedPasskey?>(new AssertedPasskey(alpha.User, alpha.Credential, 2)),
+                    new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
+                    Cancel
+                )
+            );
+        }
+
+        var added = Assert.IsType<SignInStep<PasskeyAdded>.Done>(
+            await World.AddPasskeyAsync(cluster, alpha.User, alpha.Credential, RandomNumberGenerator.GetBytes(16), Cancel, "Spare key")
+        );
+        Assert.Equal((2, "Spare key"), (added.Made.Place, added.Made.Passkeys[1].Name));
+        var recovered = RandomNumberGenerator.GetBytes(16);
+        Assert.IsType<SignInStep<Recovered>.Done>(await World.FinishRecoveryAsync(cluster, link, recovering, recovered, Cancel));
+        Assert.Equal(
+            Convert.ToHexStringLower(recovered),
+            await look.ScalarAsync<string>("select string_agg(encode(credential_id, 'hex'), ', ') from account.credential where user_id = @user", Cancel, ("user", alpha.User))
+        );
+        await NothingToChange();
+    }
+
+    /// <summary>What a deploy says as it gives the sign-in service the update of a passkey's name (0009).</summary>
+    private const string LabelGiven =
+        "signin_role may update the column label on account.credential: grant update (label) on account.credential to signin_role";
 
     /// <summary>What a deploy says as it takes back the release before's update of a birth date and of a country.</summary>
     private static readonly string[] BirthDateAndCountryTakenBack =
@@ -1295,7 +1417,7 @@ public sealed class PolicyTests(TestCluster cluster)
             first = connection.RunAsync(SignInSql.HoldTeam.Text, Cancel, ("team", alpha.Team));
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding!.RollbackAsync(Cancel);
-            Assert.Equal("The database is at version 8.", (await migrating)[^1]);
+            Assert.Equal("The database is at version 9.", (await migrating)[^1]);
         }
 
         string ended;
@@ -1338,21 +1460,21 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (changeFirst)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 8.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 9.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 8."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 9."), (ended, migrated));
         }
 
         Assert.Equal(
             ended == "committed" ? "engineer" : "viewer",
             await look.ScalarAsync<string>("select role from team.membership where id = @id", Cancel, ("id", viewer))
         );
-        if (migrated != "The database is at version 8.")
+        if (migrated != "The database is at version 9.")
         {
             Assert.Equal(6, await look.ScalarAsync<int>($"select max(version) from {Migrator.VersionTable}", Cancel));
-            Assert.Equal("The database is at version 8.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 9.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -1421,6 +1543,8 @@ public sealed class PolicyTests(TestCluster cluster)
             alter table account.user_account drop column birth_date, drop column country;
             alter table team.invitation drop column invited_by, drop column revoked_at, drop column scoped, drop column guardian_consent_at;
             alter table team.membership drop column guardian_consent_at, drop column guardian_consent_by, drop constraint membership_admin_unscoped;
+            alter table account.credential drop column label;
+            alter table account.webauthn_ceremony drop column user_id;
             drop index team.invitation_team_id_created_at_idx, team.invitation_email_created_at_idx;
             drop table operator.support_person;
             alter table team.person drop column support_person_id;
@@ -1575,11 +1699,11 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (deadlock)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 8.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 9.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 8."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 9."), (ended, migrated));
         }
 
         await using var look = cluster.AsSuperuser();
@@ -1591,7 +1715,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
         }
 
-        if (migrated != "The database is at version 8.")
+        if (migrated != "The database is at version 9.")
         {
             Assert.Equal(
                 "version 5, no birth date",
@@ -1604,7 +1728,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     Cancel
                 )
             );
-            Assert.Equal("The database is at version 8.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 9.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -1633,18 +1757,32 @@ public sealed class PolicyTests(TestCluster cluster)
         await using var connection = await signIn.OpenConnectionAsync(Cancel);
         var accepting = await connection.BeginTransactionAsync(Cancel);
         await connection.RunAsync($"set local role {Roles.SignIn}", Cancel);
-        var first = connection.RunAsync(statements[0].Text, Cancel, statements[0].Arguments);
-        await RecoveryLockTests.WaitingAsync(cluster, 2);
-        await holding.RollbackAsync(Cancel);
-
-        Assert.Equal("The database is at version 8.", (await migrating)[^1]);
-        await first;
-        foreach (var statement in statements.Skip(1))
+        // Whatever fails below, the acceptance's statement waiting on the deploy is cancelled
+        // before the connections are closed, so that the test ends rather than waits on it.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var first = connection.RunAsync(statements[0].Text, stop.Token, statements[0].Arguments);
+        try
         {
-            await connection.RunAsync(statement.Text, Cancel, statement.Arguments);
+            await RecoveryLockTests.WaitingAsync(cluster, 2);
+            await holding.RollbackAsync(Cancel);
+
+            Assert.Equal("The database is at version 9.", (await migrating.WaitAsync(TimeSpan.FromMinutes(2), Cancel))[^1]);
+            await first.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
+            foreach (var statement in statements.Skip(1))
+            {
+                await connection.RunAsync(statement.Text, stop.Token, statement.Arguments);
+            }
+
+            await accepting.CommitAsync(Cancel);
+        }
+        finally
+        {
+            if (!first.IsCompleted)
+            {
+                await stop.CancelAsync();
+            }
         }
 
-        await accepting.CommitAsync(Cancel);
         Assert.Equal(
             "accepted, 2 accounts, 2 memberships",
             await look.ScalarAsync<string>(
@@ -1706,19 +1844,21 @@ public sealed class PolicyTests(TestCluster cluster)
 
         """;
 
-    /// <summary>The columns 0006 adds, by table.</summary>
-    private static readonly Dictionary<string, string[]> SixthFileAdds = new()
+    /// <summary>The columns 0006, 0008 and 0009 add, by table: null, or false, on every row they find.</summary>
+    private static readonly Dictionary<string, string[]> ColumnsAdded = new()
     {
         ["account.user_account"] = ["birth_date", "country"],
         ["team.invitation"] = ["invited_by", "revoked_at", "scoped", "guardian_consent_at"],
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
-        // 0008's, which the same path takes.
+        // 0008's and 0009's, which the same path takes.
         ["team.person"] = ["support_person_id"],
+        ["account.credential"] = ["label"],
+        ["account.webauthn_ceremony"] = ["user_id"],
     };
 
     /// <summary>
-    /// Every row of the tables given, but for the columns 0006 adds to that table, as one line
-    /// each: to see that a release changes no row it found.
+    /// Every row of the tables given, but for the columns 0006, 0008 and 0009 add to that table, as one
+    /// line each: to see that a release changes no row it found.
     /// </summary>
     private async Task<string> RowsOf(NpgsqlDataSource look, string[] tables)
     {
@@ -1732,7 +1872,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     from (select to_jsonb(t) - @added as row from {table} t) rows
                     """,
                     Cancel,
-                    ("added", SixthFileAdds.GetValueOrDefault(table, []))
+                    ("added", ColumnsAdded.GetValueOrDefault(table, []))
                 )
             );
         }

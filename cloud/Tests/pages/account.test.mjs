@@ -59,11 +59,12 @@ const textOf = (shown) =>
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
-function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
+function load(page, { hash = "", answers = {}, get, create, now = () => 0 } = {}) {
   const found = elements(read(`${page}.html`));
   const sent = [];
   const replaced = [];
   const asked = [];
+  const created = [];
   const timers = new Map(); // the timers set and not cleared, by id
   let timerId = 0;
   const context = {
@@ -102,9 +103,16 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
           asked.push(options);
           return get();
         },
+        create(options) {
+          created.push(options);
+          return create();
+        },
       },
     },
-    PublicKeyCredential: { parseRequestOptionsFromJSON: (json) => ({ parsed: json }) },
+    PublicKeyCredential: {
+      parseRequestOptionsFromJSON: (json) => ({ parsed: json }),
+      parseCreationOptionsFromJSON: (json) => ({ made: json }),
+    },
     async fetch(path, init) {
       sent.push({ path, init, body: JSON.parse(init.body) });
       const next = answers[path];
@@ -124,6 +132,7 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
     sent,
     replaced,
     asked,
+    created,
     shown: (id) => !found.get(id).hidden,
     text: (id) => textOf(found.get(id)),
     paths: () => sent.map((request) => request.path),
@@ -162,8 +171,12 @@ const credential = {
 const pass = "P".repeat(42) + "w";
 const token = "A".repeat(42) + "w";
 
+const phone = { id: "p-1", name: "Phone", addedAt: "2026-12-01T09:00:00+00:00", lastUsedAt: "2026-12-12T12:00:00+00:00" };
+const key = { id: "p-2", name: null, addedAt: "2026-12-10T09:00:00+00:00", lastUsedAt: null };
+
 const account = {
   address: "ada@example.com",
+  passkeys: [phone, key],
   events: [
     { kind: "address changed", at: "2026-12-12T12:05:00+00:00", detail: "by change 0193" },
     { kind: "passkey used", at: "2026-12-12T12:00:00+00:00", detail: "passkey 0192" },
@@ -546,4 +559,382 @@ test("the question's ceremony is renewed while it is open and no more once it is
   page.found.get("leave").fire("click");
   await settle();
   assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+});
+
+
+// --- The account's passkeys ----------------------------------------------------------------------
+
+// A credential as the browser's window hands back a new one.
+const made = {
+  id: "new",
+  toJSON: () => ({
+    id: "new",
+    rawId: "new",
+    type: "public-key",
+    response: { clientDataJSON: "x", attestationObject: "a", transports: ["hybrid"] },
+    clientExtensionResults: {},
+  }),
+};
+
+const spare = { id: "p-3", name: "Spare key", addedAt: "2026-12-16T09:00:00+00:00", lastUsedAt: null };
+
+// The sign-in's finish as the service answers it: the sitting's pass first, then a fresh pass for
+// the passkey asked again.
+function finishing() {
+  let answered = 0;
+  return () => answer(200, { pass: answered++ === 0 ? pass : freshPass, teams: [] });
+}
+
+test("the passkeys are listed as text, an unnamed one called so, each with when it was added and last used", async () => {
+  const marked = { ...key, name: "<b>Key</b>" };
+  const page = await signedIn({ "/api/account/read": answer(200, { ...account, passkeys: [phone, marked] }) });
+
+  const items = page.found.get("passkeys").children;
+  assert.equal(items.length, 2);
+  assert.equal(items[0].children[0].textContent, "Phone");
+  assert.equal(textOf(items[0].children[1]).startsWith("Added "), true);
+  assert.match(textOf(items[0].children[1]), /, last used /);
+  assert.equal(items[0].children[1].children[1].dateTime, "2026-12-01T09:00:00+00:00");
+  assert.equal(items[0].children[1].children[3].dateTime, "2026-12-12T12:00:00+00:00");
+  // A name is text, never markup.
+  assert.equal(items[1].children[0].textContent, "<b>Key</b>");
+  assert.match(textOf(items[1].children[1]), /, not used yet$/);
+  assert.deepEqual([items[1].children[2].textContent, items[1].children[3].textContent], ["Rename", "Remove"]);
+  // The count is said only at ten.
+  assert.equal(page.shown("passkey-count"), false);
+  assert.equal(page.shown("adding"), true);
+
+  const unnamed = await signedIn({});
+  assert.equal(unnamed.found.get("passkeys").children[1].children[0].textContent, "Unnamed passkey");
+});
+
+test("at ten passkeys the page says ten of ten and offers no adding", async () => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({ ...key, id: `p-${i}` }));
+  const page = await signedIn({ "/api/account/read": answer(200, { ...account, passkeys: ten }) });
+
+  assert.equal(page.shown("passkey-count"), true);
+  assert.equal(page.text("passkey-count"), "10 of 10 passkeys: remove one to add another.");
+  assert.equal(page.shown("adding"), false);
+});
+
+// The account page signed in, its question to add a passkey opened and the name typed.
+async function adding(answers, name = "  Spare key ", more = {}) {
+  const page = await signedIn(answers, { create: async () => made, ...more });
+  page.found.get("add").fire("click");
+  await settle();
+  page.found.get("add-name").value = name;
+  return page;
+}
+
+test("a passkey is added: the passkey once more, the account read with the fresh pass, then a press of its own for the browser's window", async () => {
+  let added = false;
+  const addedEvent = { kind: "passkey added", at: "2026-12-16T09:00:00+00:00", detail: "passkey p-3" };
+  const page = await adding({
+    "/api/sign-in/finish": finishing(),
+    "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
+    "/api/account/passkeys/finish": () => {
+      added = true;
+      return answer(200, { passkeys: [phone, key, spare] });
+    },
+    "/api/account/read": () =>
+      answer(200, added ? { ...account, passkeys: [phone, key, spare], events: [addedEvent, ...account.events] } : account),
+  });
+  assert.equal(page.shown("add-question"), true);
+  assert.equal(page.shown("add-make"), false);
+  const before = page.sent.length;
+
+  page.found.get("add-confirm").fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().slice(before), ["/api/sign-in/finish", "/api/account/read", "/api/account/passkeys/begin"]);
+  assert.deepEqual(page.sent[before + 1].body, { pass: freshPass });
+  assert.deepEqual(page.sent[before + 2].body, { pass: freshPass, address: "ada@example.com", name: "Spare key" });
+  // The browser's window is not called until its own press.
+  assert.equal(page.created.length, 0);
+  assert.equal(page.shown("add-confirm"), false);
+  assert.equal(page.shown("add-make"), true);
+
+  page.found.get("add-make").fire("click");
+  assert.deepEqual(JSON.parse(JSON.stringify(page.created)), [{ publicKey: { made: { challenge: "BBBB" } } }]);
+  await settle();
+
+  // The answer saved, then the account read again with the same pass, for its events.
+  assert.deepEqual(page.paths().slice(-2), ["/api/account/passkeys/finish", "/api/account/read"]);
+  assert.deepEqual(page.sent.at(-2).body, {
+    pass: freshPass,
+    ceremony: "n-1",
+    credential: made.toJSON(),
+    name: "Spare key",
+  });
+  assert.deepEqual(page.sent.at(-1).body, { pass: freshPass });
+  assert.equal(page.found.get("events").children[0].children[0].textContent, "A passkey was added");
+  assert.equal(page.found.get("passkeys").children.length, 3);
+  assert.equal(page.found.get("passkeys").children[2].children[0].textContent, "Spare key");
+  assert.equal(page.shown("add-question"), false);
+  assert.equal(page.shown("add"), true);
+  assert.match(page.text("passkey-done"), /The new passkey is added/);
+  assert.equal(page.shown("problem"), false);
+});
+
+test("a passkey added with no name sends none", async () => {
+  const page = await adding(
+    {
+      "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
+      "/api/account/passkeys/finish": answer(200, { passkeys: [phone, key, { ...spare, name: null }] }),
+    },
+    "   ",
+  );
+
+  page.found.get("add-confirm").fire("click");
+  await settle();
+  page.found.get("add-make").fire("click");
+  await settle();
+
+  const begun = page.sent.find((request) => request.path === "/api/account/passkeys/begin");
+  assert.equal(begun.body.name, null);
+  assert.equal(page.sent.find((request) => request.path === "/api/account/passkeys/finish").body.name, null);
+});
+
+// The characters a name may not hold that the eye does not see, which the server and the database
+// refuse too (PasskeyApiTests): a zero-width space, a mark that turns text round, a byte order
+// mark, and a tag.
+const unseen = [0x200b, 0x202e, 0xfeff, 0xe0041];
+
+test("a name that cannot be one is said before the passkey is asked, and nothing is sent", async () => {
+  for (const name of ["x".repeat(61), "two\nlines", `next${String.fromCodePoint(0x85)}line`, ...unseen.map((point) => `Desk${String.fromCodePoint(point)}key`)]) {
+    const page = await adding({}, name);
+    const before = page.sent.length;
+
+    page.found.get("add-confirm").fire("click");
+    await settle();
+
+    assert.equal(page.asked.length, 1, name);
+    assert.equal(page.sent.length, before, name);
+    assert.match(page.text("problem"), /at most 60 characters, on one line, with no hidden characters/, name);
+  }
+  // Sixty characters, of which some are not one UTF-16 unit, is a name.
+  const page = await adding({ "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }) }, "🔑".repeat(60));
+  page.found.get("add-confirm").fire("click");
+  await settle();
+  assert.equal(page.paths().at(-1), "/api/account/passkeys/begin");
+});
+
+test("another account's passkey adds nothing: no ceremony is begun, and the page says so", async () => {
+  const page = await adding({
+    "/api/account/read": (body) => answer(200, body.pass === pass ? account : { ...account, address: "eve@example.com" }),
+    "/api/sign-in/finish": finishing(),
+  });
+  page.found.get("add-confirm").fire("click");
+  await settle();
+
+  assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
+  assert.match(page.text("problem"), /Nothing was changed: that passkey is another account's/);
+  assert.equal(page.shown("add-make"), false);
+});
+
+test("a window the device refuses, as one that holds a passkey of the account, says so and keeps the ceremony for another press", async () => {
+  let refuse = true;
+  const page = await adding(
+    {
+      "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
+      "/api/account/passkeys/finish": answer(200, { passkeys: [phone, key, spare] }),
+    },
+    "Spare key",
+    {
+      create: async () => {
+        if (refuse) {
+          throw Object.assign(new Error("excluded"), { name: "InvalidStateError" });
+        }
+        return made;
+      },
+    },
+  );
+  page.found.get("add-confirm").fire("click");
+  await settle();
+
+  page.found.get("add-make").fire("click");
+  await settle();
+  assert.match(page.text("problem"), /already holds a passkey of this account/);
+  assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
+  assert.equal(page.found.get("add-make").disabled, false);
+
+  refuse = false;
+  page.found.get("add-make").fire("click");
+  await settle();
+  assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/begin").length, 1);
+  assert.deepEqual(page.sent.find((request) => request.path === "/api/account/passkeys/finish").body.ceremony, "n-1");
+  assert.match(page.text("passkey-done"), /The new passkey is added/);
+});
+
+test("a new passkey's ceremony held past its time is not used: the page says to start again", async () => {
+  let time = 0;
+  const page = await adding(
+    { "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }) },
+    "Spare key",
+    { now: () => time },
+  );
+  page.found.get("add-confirm").fire("click");
+  await settle();
+
+  time = 4 * 60 * 1000;
+  page.found.get("add-make").fire("click");
+  await settle();
+
+  assert.equal(page.created.length, 0);
+  assert.match(page.text("problem"), /That took too long/);
+  assert.equal(page.shown("add-question"), false);
+});
+
+test("an add the service refuses says no passkey was added, and ten passkeys says the most", async () => {
+  const page = await adding({ "/api/account/passkeys/begin": answer(400) });
+  page.found.get("add-confirm").fire("click");
+  await settle();
+  assert.match(page.text("problem"), /No passkey was added/);
+  assert.equal(page.shown("add-question"), false);
+
+  const ten = Array.from({ length: 10 }, (_, i) => ({ ...key, id: `p-${i}` }));
+  let full = false;
+  const later = await adding({
+    "/api/account/passkeys/begin": answer(400),
+    "/api/account/read": () => answer(200, full ? { ...account, passkeys: ten } : account),
+  });
+  full = true;
+  later.found.get("add-confirm").fire("click");
+  await settle();
+  assert.match(later.text("problem"), /This account has 10 passkeys/);
+  assert.equal(later.shown("adding"), false);
+});
+
+test("a passkey is named with the pass the page holds, and the list drawn again", async () => {
+  const page = await signedIn({ "/api/account/passkeys/rename": answer(200, { passkeys: [phone, { ...key, name: "Desk key" }] }) });
+  page.found.get("passkeys").children[1].children[2].fire("click");
+  assert.equal(page.shown("renaming"), true);
+  assert.equal(page.text("rename-what"), "Unnamed passkey");
+  assert.equal(page.found.get("rename-name").value, "");
+
+  page.found.get("rename-name").value = "  ";
+  page.found.get("rename-do").fire("click");
+  await settle();
+  assert.match(page.text("problem"), /Give the passkey a name/);
+  assert.equal(page.paths().includes("/api/account/passkeys/rename"), false);
+
+  page.found.get("rename-name").value = " Desk key ";
+  page.found.get("rename-do").fire("click");
+  await settle();
+
+  assert.deepEqual(page.sent.at(-1).body, { pass, passkey: "p-2", name: "Desk key" });
+  assert.equal(page.found.get("passkeys").children[1].children[0].textContent, "Desk key");
+  assert.equal(page.shown("renaming"), false);
+  assert.match(page.text("passkey-done"), /The name is saved/);
+});
+
+// The account page signed in and the question to remove a passkey opened.
+async function removing(answers, index = 0) {
+  const page = await signedIn(answers);
+  page.found.get("passkeys").children[index].children[3].fire("click");
+  await settle();
+  return page;
+}
+
+test("a passkey is removed: the question names it, the passkey is asked again, and the passkeys that remain are shown with the sitting ended", async () => {
+  const page = await removing({
+    "/api/sign-in/finish": finishing(),
+    "/api/account/passkeys/remove": answer(200, {
+      removed: true,
+      last: false,
+      passkeys: [key],
+      events: [{ kind: "passkey removed", at: "2026-12-16T09:00:00+00:00", detail: "passkey p-1: 2 passes removed, 0 codes and 1 sign-ins ended" }],
+    }),
+  });
+  assert.equal(page.shown("removing"), true);
+  assert.equal(page.text("remove-what"), "Phone");
+  const question = read("account.html").split('id="removing"')[1].split("</section>")[0].replace(/\s+/g, " ");
+  assert.match(question, /signs this account out on every phone and computer/);
+  const before = page.sent.length;
+
+  page.found.get("remove-do").fire("click");
+  await settle();
+
+  assert.deepEqual(page.paths().slice(before, before + 3), ["/api/sign-in/finish", "/api/account/read", "/api/account/passkeys/remove"]);
+  assert.deepEqual(page.sent[before + 2].body, { pass: freshPass, passkey: "p-1" });
+  assert.equal(page.found.get("passkeys").children.length, 1);
+  // The events come with the answer, since the page's pass went with the removal.
+  const events = page.found.get("events").children;
+  assert.equal(events.length, 1);
+  assert.equal(events[0].children[0].textContent, "A passkey was removed");
+  assert.equal(page.shown("removing"), false);
+  assert.match(page.text("passkey-done"), /signed out on every phone and computer/);
+  // The pass went with the removal: the page asks to sign in again, and holds none to send.
+  assert.equal(page.shown("ready"), true);
+  page.found.get("new-address").value = "grace@example.com";
+  page.found.get("ask").fire("click");
+  await settle();
+  assert.equal(page.paths().includes("/api/account/address/ask"), false);
+});
+
+test("the last passkey is not offered for removal: the page says to add another first", async () => {
+  const page = await removing({ "/api/account/read": answer(200, { ...account, passkeys: [phone] }) });
+
+  assert.equal(page.shown("removing"), false);
+  assert.match(page.text("problem"), /This is your only passkey, so it cannot be removed\. Add another first\./);
+  assert.equal(page.paths().includes("/api/account/passkeys/remove"), false);
+});
+
+test("a removal the service answers as the last one (another was removed meanwhile) says so and removes nothing", async () => {
+  const page = await removing({
+    "/api/account/passkeys/remove": answer(200, { removed: false, last: true, passkeys: [key] }),
+  });
+
+  page.found.get("remove-do").fire("click");
+  await settle();
+
+  assert.match(page.text("problem"), /This is your only passkey/);
+  assert.equal(page.found.get("passkeys").children.length, 1);
+  assert.equal(page.shown("passkey-done"), false);
+});
+
+test("another account's passkey removes nothing, and Keep closes the question and stops its ceremony", async () => {
+  const page = await removing({
+    "/api/account/read": (body) => answer(200, body.pass === pass ? account : { ...account, address: "eve@example.com" }),
+    "/api/sign-in/finish": finishing(),
+  });
+
+  page.found.get("remove-do").fire("click");
+  await settle();
+  assert.equal(page.paths().includes("/api/account/passkeys/remove"), false);
+  assert.match(page.text("problem"), /Nothing was changed: that passkey is another account's/);
+
+  page.found.get("remove-keep").fire("click");
+  await settle();
+  assert.equal(page.shown("removing"), false);
+  const before = page.sent.length;
+  page.fireTimers();
+  await settle();
+  assert.deepEqual(page.paths().slice(before), []);
+});
+
+
+test("an answer the service does not take after the browser made the new passkey says it was not added and that the one on the device does not sign in", async () => {
+  for (const [finish, read, ended] of [
+    [answer(400), answer(200, account), false],
+    [answer(503, { error: "unavailable" }), answer(200, account), false],
+    [answer(400), answer(400), true],
+  ]) {
+    let reads = 0;
+    const page = await adding({
+      "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
+      "/api/account/passkeys/finish": finish,
+      "/api/account/read": () => (reads++ < 2 ? answer(200, account) : read),
+    });
+    page.found.get("add-confirm").fire("click");
+    await settle();
+    page.found.get("add-make").fire("click");
+    await settle();
+
+    assert.equal(page.created.length, 1);
+    assert.match(page.text("problem"), /The new passkey was not added\. The one just saved on that phone, computer or key does not sign in here, and you can delete it there\. Then try again/);
+    assert.equal(/Your sitting ended/.test(page.text("problem")), ended);
+    assert.equal(page.shown("add-question"), false);
+    assert.equal(page.shown("passkey-done"), false);
+  }
 });

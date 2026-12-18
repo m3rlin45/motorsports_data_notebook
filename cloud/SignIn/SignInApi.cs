@@ -97,6 +97,18 @@ public static class SignInApi
 
     private const string GrantSupportRoute = "/members/support/grant";
 
+    /// <summary>A passkey added to the account, given another name, or removed, on the account's page (#434 B2).</summary>
+    private const string BeginPasskeyRoute = "/account/passkeys/begin";
+
+    /// <inheritdoc cref="BeginPasskeyRoute"/>
+    private const string FinishPasskeyRoute = "/account/passkeys/finish";
+
+    /// <inheritdoc cref="BeginPasskeyRoute"/>
+    private const string RenamePasskeyRoute = "/account/passkeys/rename";
+
+    /// <inheritdoc cref="BeginPasskeyRoute"/>
+    private const string RemovePasskeyRoute = "/account/passkeys/remove";
+
     /// <summary>The routes' paths.</summary>
     public const string OpenPath = ApiRoutes.PagesPrefix + OpenRoute;
 
@@ -162,6 +174,21 @@ public static class SignInApi
 
     /// <summary>Support let in to the team by its owner or an admin (#434 B9), from the members page.</summary>
     public const string GrantSupportPath = ApiRoutes.PagesPrefix + GrantSupportRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string BeginPasskeyPath = ApiRoutes.PagesPrefix + BeginPasskeyRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string FinishPasskeyPath = ApiRoutes.PagesPrefix + FinishPasskeyRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string RenamePasskeyPath = ApiRoutes.PagesPrefix + RenamePasskeyRoute;
+
+    /// <inheritdoc cref="OpenPath"/>
+    public const string RemovePasskeyPath = ApiRoutes.PagesPrefix + RemovePasskeyRoute;
+
+    /// <summary>Why a passkey's name is refused, for the log: never the name itself.</summary>
+    private const string NameRefused = "the passkey's name is not 1 to 60 characters with no control or format character";
 
     /// <summary>How many of an account's security events its page shows, the newest.</summary>
     public const int EventsShown = 50;
@@ -593,7 +620,11 @@ public static class SignInApi
                         logger,
                         read =>
                             Results.Json(
-                                new AccountAnswer(read.Address, [.. read.Events.Select(each => new AccountEventAnswer(each.Kind, each.At, each.Detail))]),
+                                new AccountAnswer(
+                                    read.Address,
+                                    EventsOf(read.Events),
+                                    ListOf(read.Passkeys)
+                                ),
                                 SignInJson.Strict.AccountAnswer
                             )
                     );
@@ -1129,6 +1160,203 @@ public static class SignInApi
                         "account delete",
                         logger,
                         made => Results.Json(new AccountDeletedAnswer(made.Deleted, made.OwnsTeam), SignInJson.Strict.AccountDeletedAnswer)
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // A passkey added to the account (#434 B2): the page asks for its passkey again and sends
+        // the pass that touch gave, with the address it showed and the name typed (or none); a
+        // ceremony bound to the account is opened, its options excluding the account's passkeys.
+        api.MapPost(
+            BeginPasskeyRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.BeginPasskeyRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "passkey begin", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "passkey begin", "the pass is not 32 bytes in base64url");
+                }
+
+                if (request.Name is { } typed && typed.Trim().Length > 0 && PasskeyNames.Kept(typed) is null)
+                {
+                    return RefusedFor(logger, "passkey begin", NameRefused);
+                }
+
+                if (MailAddresses.AsKept(request.Address) is not { } address)
+                {
+                    return RefusedFor(logger, "passkey begin", "the address the page showed is not an address");
+                }
+
+                try
+                {
+                    var opening = await signIn.BeginNewPasskeyAsync(
+                        pass,
+                        address,
+                        clock.GetUtcNow() + Passkeys.CeremonyLifetime,
+                        (registrant, lookups) => passkeys.BeginNewPasskeyAsync(registrant, lookups, http, cancel),
+                        cancel
+                    );
+                    return Answered(
+                        opening,
+                        "passkey begin",
+                        logger,
+                        opened =>
+                        {
+                            using var options = JsonDocument.Parse(opened.OptionsJson);
+                            return Results.Json(new BeginPasskeyAnswer(opened.Ceremony, options.RootElement.Clone()), SignInJson.Strict.BeginPasskeyAnswer);
+                        }
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // The browser's answer: the passkey saved in the account's lowest free place, with the name
+        // typed (or none), or nothing. Nothing else is ended.
+        api.MapPost(
+            FinishPasskeyRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (
+                    await StrictJson.ReadAsync(http.Request, SignInJson.Strict.FinishPasskeyRequest, cancel) is not { } request
+                    || request.Credential.ValueKind != JsonValueKind.Object
+                )
+                {
+                    return RefusedFor(logger, "passkey finish", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "passkey finish", "the pass is not 32 bytes in base64url");
+                }
+
+                string? label = null;
+                if (request.Name is { } typed && typed.Trim().Length > 0 && (label = PasskeyNames.Kept(typed)) is null)
+                {
+                    return RefusedFor(logger, "passkey finish", NameRefused);
+                }
+
+                try
+                {
+                    var credential = request.Credential.GetRawText();
+                    var added = await signIn.AddPasskeyAsync(
+                        pass,
+                        request.Ceremony,
+                        label,
+                        (state, lookups) => passkeys.VerifyRegistrationAsync(state, credential, lookups, http, cancel),
+                        cancel
+                    );
+                    if (added is SignInStep<PasskeyAdded>.Done { Made: var made })
+                    {
+                        logger.LogInformation("Passkey {Passkey} was added to account {Account}, in place {Place}.", made.Passkey, made.Account, made.Place);
+                    }
+
+                    return Answered(added, "passkey finish", logger, made => Results.Json(new PasskeysAnswer(ListOf(made.Passkeys)), SignInJson.Strict.PasskeysAnswer));
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // A passkey of the account given another name, with a live pass of the account.
+        api.MapPost(
+            RenamePasskeyRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RenamePasskeyRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "passkey rename", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "passkey rename", "the pass is not 32 bytes in base64url");
+                }
+
+                if (PasskeyNames.Kept(request.Name) is not { } label)
+                {
+                    return RefusedFor(logger, "passkey rename", NameRefused);
+                }
+
+                try
+                {
+                    var renamed = await signIn.RenamePasskeyAsync(pass, request.Passkey, label, cancel);
+                    return Answered(
+                        renamed,
+                        "passkey rename",
+                        logger,
+                        made => Results.Json(new PasskeysAnswer(ListOf(made.Passkeys)), SignInJson.Strict.PasskeysAnswer)
+                    );
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
+        // A passkey of the account removed, given a pass its passkey made within the last two
+        // minutes: and with it every pass, code and sign-in of the account, so the answer carries
+        // the passkeys that remain. The last is not removed, which the answer says.
+        api.MapPost(
+            RemovePasskeyRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.RemovePasskeyRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "passkey remove", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "passkey remove", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var removal = await signIn.RemovePasskeyAsync(pass, request.Passkey, EventsShown, cancel);
+                    if (removal is SignInStep<PasskeyRemoval>.Done { Made: var made })
+                    {
+                        if (made.Removed)
+                        {
+                            logger.LogInformation(
+                                "Passkey {Passkey} of account {Account} was removed: {Passes} passes removed, {Codes} codes and {SignIns} sign-ins ended.",
+                                request.Passkey,
+                                made.Account,
+                                made.PassesRemoved,
+                                made.CodesEnded,
+                                made.SignInsEnded
+                            );
+                        }
+                        else
+                        {
+                            logger.LogInformation("Passkey {Passkey} of account {Account} was not removed: it is the account's last.", request.Passkey, made.Account);
+                        }
+                    }
+
+                    return Answered(
+                        removal,
+                        "passkey remove",
+                        logger,
+                        made =>
+                            Results.Json(
+                                new PasskeyRemovedAnswer(made.Removed, !made.Removed, ListOf(made.Passkeys), EventsOf(made.Events)),
+                                SignInJson.Strict.PasskeyRemovedAnswer
+                            )
                     );
                 }
                 catch (DatabaseException failed)
@@ -1785,6 +2013,13 @@ public static class SignInApi
 
     private static IResult Refused { get; } = Results.Json(Refusal.Refused, ApiJson.Strict.Refusal, statusCode: 400);
 
+    /// <summary>An account's passkeys, as the account's page is answered them.</summary>
+    private static AccountEventAnswer[] EventsOf(IReadOnlyList<AccountEvent> events) =>
+        [.. events.Select(each => new AccountEventAnswer(each.Kind, each.At, each.Detail))];
+
+    private static PasskeyAnswer[] ListOf(IReadOnlyList<AccountPasskey> passkeys) =>
+        [.. passkeys.Select(each => new PasskeyAnswer(each.Id, each.Name, each.AddedAt, each.LastUsedAt))];
+
     /// <summary>The plain refusal, with its reason in the log.</summary>
     private static IResult RefusedFor(ILogger logger, string step, string why)
     {
@@ -1922,8 +2157,8 @@ internal sealed record RecoveredAnswer(bool Recovered);
 /// <summary>An account's pass.</summary>
 internal sealed record AccountRequest(string Pass);
 
-/// <summary>The account's address and its latest security events, newest first.</summary>
-internal sealed record AccountAnswer(string Address, AccountEventAnswer[] Events);
+/// <summary>The account's address, its latest security events, newest first, and its passkeys, in the order of their places.</summary>
+internal sealed record AccountAnswer(string Address, AccountEventAnswer[] Events, PasskeyAnswer[] Passkeys);
 
 /// <summary>A security event: what happened, when, and what it concerned (null where there is nothing more).</summary>
 internal sealed record AccountEventAnswer(string Kind, DateTimeOffset At, string? Detail);
@@ -1989,6 +2224,37 @@ internal sealed record HandOverRequest(string Pass, Guid Membership);
 
 /// <summary>Whether the team was handed over, or the member cannot own a team yet (#433, ruling 94; never why).</summary>
 internal sealed record HandedOverAnswer(bool HandedOver, bool CannotOwnYet);
+
+/// <summary>A passkey of the account, as its page lists it: its id, the name its user gave it (null where none was given), when it was added and when it was last used (null where never).</summary>
+internal sealed record PasskeyAnswer(Guid Id, string? Name, DateTimeOffset AddedAt, DateTimeOffset? LastUsedAt);
+
+/// <summary>
+/// A passkey to add to the account: a pass its passkey made just before, the address the page
+/// showed, and the name typed (null or blank where none was).
+/// </summary>
+internal sealed record BeginPasskeyRequest(string Pass, string Address, string? Name);
+
+/// <summary>The ceremony to add a passkey, and the options the page hands the browser.</summary>
+internal sealed record BeginPasskeyAnswer(Guid Ceremony, JsonElement Options);
+
+/// <summary>The browser's answer to a ceremony that adds a passkey, with the account's pass and the name typed.</summary>
+/// <param name="Credential">The credential, as the browser's <c>PublicKeyCredential.toJSON()</c> writes it.</param>
+internal sealed record FinishPasskeyRequest(string Pass, Guid Ceremony, JsonElement Credential, string? Name);
+
+/// <summary>The account's passkeys, in the order of their places.</summary>
+internal sealed record PasskeysAnswer(PasskeyAnswer[] Passkeys);
+
+/// <summary>A passkey of the account to give another name, by its id, with a live pass of the account.</summary>
+internal sealed record RenamePasskeyRequest(string Pass, Guid Passkey, string Name);
+
+/// <summary>A passkey of the account to remove, by its id, with a pass its passkey made just before.</summary>
+internal sealed record RemovePasskeyRequest(string Pass, Guid Passkey);
+
+/// <summary>
+/// What came of a removal: removed, or not, because it is the account's last passkey (nothing
+/// was changed); and the passkeys the account has, since a removal deletes the page's pass.
+/// </summary>
+internal sealed record PasskeyRemovedAnswer(bool Removed, bool Last, PasskeyAnswer[] Passkeys, AccountEventAnswer[] Events);
 
 /// <summary>An engineer's members page: the reader's role, whether they are scoped, and the pending invitations they made (#433, ruling 93).</summary>
 internal sealed record OwnInvitationsAnswer(string Role, bool Scoped, InvitationAnswer[] Invitations);
@@ -2107,6 +2373,13 @@ internal sealed record InvitationAnswer(
 [JsonSerializable(typeof(HandedOverAnswer))]
 [JsonSerializable(typeof(GrantSupportRequest))]
 [JsonSerializable(typeof(SupportGrantedAnswer))]
+[JsonSerializable(typeof(BeginPasskeyRequest))]
+[JsonSerializable(typeof(BeginPasskeyAnswer))]
+[JsonSerializable(typeof(FinishPasskeyRequest))]
+[JsonSerializable(typeof(PasskeysAnswer))]
+[JsonSerializable(typeof(RenamePasskeyRequest))]
+[JsonSerializable(typeof(RemovePasskeyRequest))]
+[JsonSerializable(typeof(PasskeyRemovedAnswer))]
 internal sealed partial class SignInJson : JsonSerializerContext
 {
     /// <summary>The context, with the strict options.</summary>
