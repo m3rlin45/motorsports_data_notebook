@@ -131,6 +131,13 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                     '00000000-0000-7000-8000-0000000000a3', 'viewer', '2026-01-08 00:00+00',
                     'A seeded look at the lap times.', '2026-01-09 00:00+00');
             """,
+        [9] = """
+            insert into account.credential (user_id, place, label, credential_id, public_key, sign_count, is_backup_eligible, transports)
+                values ('00000000-0000-7000-8000-0000000000a1', 2, 'Seeded key', decode(repeat('0c', 16), 'hex'),
+                    decode(repeat('0d', 64), 'hex'), 0, true, '{hybrid}');
+            insert into account.webauthn_ceremony (kind, state, user_id, expires_at)
+                values ('new passkey', '{}', '00000000-0000-7000-8000-0000000000a1', '2026-01-09 00:05+00');
+            """,
     };
 
     /// <summary>
