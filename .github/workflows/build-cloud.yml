@@ -237,6 +237,9 @@ jobs:
       - name: Test the support reader's script against stand-ins
         run: infra/bootstrap/support_reader_test.sh
 
+      - name: Test the owner's alert mail script against stand-ins
+        run: infra/bootstrap/owner_alerts_test.sh
+
       - name: Test the make-team script against stand-ins
         run: infra/bootstrap/make_team_test.sh
 
