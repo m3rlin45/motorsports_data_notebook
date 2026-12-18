@@ -261,9 +261,10 @@ public sealed class SweepTests(TestCluster cluster)
 
     /// <summary>
     /// The runner's role reads, of the rows its sweep deletes, only the columns its statements
-    /// test, and deletes them, and reads the id of a sign-in; no pending address, hash or owner of
-    /// a row, nothing else of any table, no function of the guard's, and no row written but by a
-    /// deletion. Its login, without the role, can do nothing of it.
+    /// test, and deletes them, and reads the id of a sign-in and of a team; no pending address, hash
+    /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests), no
+    /// function of the guard's, and no row written but by a deletion and a closed invitation's
+    /// address cleared. Its login, without the role, can do nothing of it.
     /// </summary>
     [Fact]
     public async Task TheRunnersRoleCanDoNothingElse()
@@ -331,12 +332,13 @@ public sealed class SweepTests(TestCluster cluster)
             "update account.sign_in_use set last_seen_at = now()",
             "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@user, now())",
             "select id from account.page_pass for update skip locked",
-            "select from operator.team",
+            "select name from operator.team",
             "select from operator.support_entry",
             "select from operator.schema_version",
             "select from operator.policy_script",
             "select guard.team_id()",
-            .. teamTables.Select(table => $"select from {table}"),
+            // Of the team tables it reads only closed invitations (ClearAddressTests).
+            .. teamTables.Where(table => table != "team.invitation").Select(table => $"select from {table}"),
         ];
         foreach (var statement in refused)
         {
@@ -346,6 +348,7 @@ public sealed class SweepTests(TestCluster cluster)
         string[] allowed =
         [
             "select id from account.sign_in",
+            "select id from operator.team",
             "select id, expires_at, used_at from account.webauthn_ceremony",
             "select id, expires_at from account.page_pass",
             "select id, expires_at, used_at from account.auth_code",

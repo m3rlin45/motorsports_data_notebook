@@ -153,7 +153,9 @@ public sealed class MembersTablesTests(TestCluster cluster)
     /// sign-in service's alone to read, and no team's role, the guard's or the support reader's;
     /// written when the account is made, and changed by no role but the migrator's. The
     /// invitation's new columns are read as the rest of it is, without its hash; of them the
-    /// sign-in service changes only when it was revoked. A membership's are read as the rest of it.
+    /// sign-in service changes only when it was revoked, and the job runner reads only that, to
+    /// know an invitation is closed before it clears the address. A membership's are read as the
+    /// rest of it.
     /// </summary>
     [Fact]
     public async Task EachNewColumnIsReadAndWrittenByTheRolesNamedAndNoOther()
@@ -204,7 +206,7 @@ public sealed class MembersTablesTests(TestCluster cluster)
             account.user_account name: read by migrator, signin_role; changed by migrator
             account.user_account created_at: read by migrator, signin_role; changed by migrator
             team.invitation invited_by: read by migrator, signin_role, support_role, team_role; changed by migrator
-            team.invitation revoked_at: read by migrator, signin_role, support_role, team_role; changed by migrator, signin_role
+            team.invitation revoked_at: read by migrator, signin_role, support_role, system_role, team_role; changed by migrator, signin_role
             team.invitation scoped: read by migrator, signin_role, support_role, team_role; changed by migrator
             team.invitation guardian_consent_at: read by migrator, signin_role, support_role, team_role; changed by migrator
             team.invitation token_hash: read by migrator, signin_role; changed by migrator

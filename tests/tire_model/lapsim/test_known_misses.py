@@ -1,5 +1,5 @@
-"""The Okayama gate's known misses (#558): reported as such, the command
-exits 0 on them and 1 on anything worse or new."""
+"""The gates' known misses, Okayama's (#558) and Fuji's (#572): reported as
+such, the command exits 0 on them and 1 on anything worse or new."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import copy
 import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import cli, gates
+from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_okayama as so
 
 KERB = "kerbs against the by-eye list"
@@ -165,3 +166,62 @@ def test_an_ordinary_report_is_unchanged():
     )
     rep.items[1].passed = True
     assert rep.passed and "\nOverall: pass\n" in rep.to_markdown()
+
+
+# ------------------------------------------------------------------ Fuji (#572)
+
+HEIGHTS = "kerbs' heights"
+#: The figures of the build Fuji's known miss was accepted on.
+FUJI_RECORDED = {
+    HEIGHTS: {"figures off over 1 cm": ["left 2888-2904 top"], "left 2888-2904 top off (cm)": 3.5}
+}
+
+
+def _fuji_report(passed: bool) -> gates.GateReport:
+    items = [
+        gates.GateItem("track limits", True, "all"),
+        gates.GateItem(HEIGHTS, passed, "kinds", "readings within 1 cm"),
+    ]
+    return gates.GateReport("SV", "Fuji", items, notes=["Cross-slope"])
+
+
+def test_fuji_known_miss_at_its_recorded_figures():
+    rep = _fuji_report(False)
+    sv.apply_known_misses(rep, copy.deepcopy(FUJI_RECORDED), sv.KNOWN_MISSES, "survey.py")
+    text = rep.to_markdown()
+    assert rep.passed and "Overall: pass with 1 known miss (kerbs' heights)" in text
+    assert _row(text, HEIGHTS).endswith("| known miss |")
+    assert "KNOWN_MISSES in survey.py" in rep.notes[0] and "#627" in rep.notes[0]
+    assert rep.notes[-1] == "Cross-slope"
+
+
+@pytest.mark.parametrize(
+    ("figure", "value"),
+    [
+        ("left 2888-2904 top off (cm)", 3.56),  # further off
+        ("figures off over 1 cm", ["left 2888-2904 top", "left 640-720 mid"]),  # another row
+        ("figures off over 1 cm", ["left 2888-2904 mid"]),  # another figure of the row
+    ],
+)
+def test_fuji_worse_or_another_figure_is_a_fail(figure, value):
+    figs = copy.deepcopy(FUJI_RECORDED)
+    figs[HEIGHTS][figure] = value
+    rep = _fuji_report(False)
+    sv.apply_known_misses(rep, figs, sv.KNOWN_MISSES, "survey.py")
+    assert not rep.passed and _row(rep.to_markdown(), HEIGHTS).endswith("| **FAIL** |")
+    assert "'kerbs' heights' is worse than its known miss" in rep.notes[0]
+
+
+def test_fuji_known_miss_that_passes_says_its_entry_can_go():
+    rep = _fuji_report(True)
+    sv.apply_known_misses(rep, copy.deepcopy(FUJI_RECORDED), sv.KNOWN_MISSES, "survey.py")
+    assert rep.passed and "\nOverall: pass\n" in rep.to_markdown()
+    assert "its entry in KNOWN_MISSES (survey.py) can be removed" in rep.notes[0]
+
+
+def test_fuji_known_miss_names_only_what_misses():
+    reason, bounds = sv.KNOWN_MISSES[HEIGHTS]
+    assert list(sv.KNOWN_MISSES) == [HEIGHTS] and reason
+    assert {b.figure for b in bounds} <= set(FUJI_RECORDED[HEIGHTS])
+    only = next(b for b in bounds if b.kind == "only")
+    assert only.accepted == ("left 2888-2904 top",)
