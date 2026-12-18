@@ -174,6 +174,7 @@ public sealed class SweepTests(TestCluster cluster)
                 "codes: 2 deleted, none left",
                 "recoveries: 3 deleted, none left",
                 "changes of address: 3 deleted, none left",
+                "sign-ins of a team that is gone: 0 deleted, none left",
                 "uses of a sign-in that is gone: 1 deleted, none left",
             ],
             Said(swept)
@@ -186,6 +187,7 @@ public sealed class SweepTests(TestCluster cluster)
                 "codes: 0 deleted, none left",
                 "recoveries: 0 deleted, none left",
                 "changes of address: 0 deleted, none left",
+                "sign-ins of a team that is gone: 0 deleted, none left",
                 "uses of a sign-in that is gone: 0 deleted, none left",
             ],
             Said(await SweepAsync())
@@ -261,10 +263,12 @@ public sealed class SweepTests(TestCluster cluster)
 
     /// <summary>
     /// The runner's role reads, of the rows its sweep deletes, only the columns its statements
-    /// test, and deletes them, and reads the id of a sign-in and of a team; no pending address, hash
-    /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests), no
-    /// function of the guard's, and no row written but by a deletion and a closed invitation's
-    /// address cleared. Its login, without the role, can do nothing of it.
+    /// test, and deletes them, and reads the id and team of a sign-in; of what its purge deletes,
+    /// the registry's ids and marks and a row's team (PurgeTests holds the purge's own rights); no
+    /// pending address, hash or owner of a row, nothing else of any table but a closed invitation
+    /// (ClearAddressTests), no function of the guard's, and no row written but by a deletion, a
+    /// closed invitation's address cleared, and the purge's event and audit row. Its login, without
+    /// the role, can do nothing of it.
     /// </summary>
     [Fact]
     public async Task TheRunnersRoleCanDoNothingElse()
@@ -299,7 +303,7 @@ public sealed class SweepTests(TestCluster cluster)
 
         string[] refused =
         [
-            "select from account.user_account",
+            "select email from account.user_account",
             "select new_email from account.address_change",
             "select token_hash from account.address_change",
             "select user_id from account.address_change",
@@ -308,12 +312,10 @@ public sealed class SweepTests(TestCluster cluster)
             "select user_id from account.recovery",
             "select pass_hash from account.page_pass",
             "select user_id from account.page_pass",
-            "select team_id from account.page_pass",
             "select code_hash from account.auth_code",
             "select pkce_challenge from account.auth_code",
             "select user_id from account.auth_code",
             "select state from account.webauthn_ceremony",
-            "select team_id from account.webauthn_ceremony",
             "select recovery_id from account.webauthn_ceremony",
             "select created_at from account.page_pass",
             "select last_seen_at from account.sign_in_use",
@@ -321,7 +323,7 @@ public sealed class SweepTests(TestCluster cluster)
             "select from account.user_security_event",
             "select user_id from account.sign_in",
             "select credential_hash from account.sign_in",
-            "delete from account.sign_in",
+            "update account.sign_in set revoked_at = now()",
             "delete from account.user_account",
             "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @hash, now())",
             "update account.page_pass set expires_at = now()",
@@ -333,12 +335,22 @@ public sealed class SweepTests(TestCluster cluster)
             "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@user, now())",
             "select id from account.page_pass for update skip locked",
             "select name from operator.team",
+            "select status_reason from operator.team",
+            "update operator.team set name = 'x'",
             "select from operator.support_entry",
             "select from operator.schema_version",
             "select from operator.policy_script",
             "select guard.team_id()",
-            // Of the team tables it reads only closed invitations (ClearAddressTests).
-            .. teamTables.Where(table => table != "team.invitation").Select(table => $"select from {table}"),
+            "select role from team.membership",
+            "select support_reason from team.membership",
+            "select name from team.person",
+            "update team.membership set ends_at = now()",
+            "delete from team.membership",
+            "select at from team.audit_outbox",
+            "insert into team.audit_outbox (team_id, action, at) values (@user, 'team taken for the purge', now())",
+            // Of the team tables it reads only closed invitations (ClearAddressTests), and what the
+            // purge reads of a team being purged (PurgeTests).
+            .. teamTables.Where(table => table is not ("team.team" or "team.membership" or "team.person" or "team.invitation")).Select(table => $"select from {table}"),
         ];
         foreach (var statement in refused)
         {
@@ -356,6 +368,15 @@ public sealed class SweepTests(TestCluster cluster)
             "select id, created_at, expires_at, used_at, ended_at from account.address_change",
             "select sign_in_id from account.sign_in_use",
             "delete from account.page_pass where false",
+            "select id, team_id from account.sign_in",
+            "select team_id from account.page_pass",
+            "select team_id from account.auth_code",
+            "select team_id from account.webauthn_ceremony",
+            "select id from account.user_account",
+            "select id, status, deleted_at, purge_after, deleted_by from operator.team",
+            "select team_id from team.team",
+            "select team_id, id, person_id, user_id, by_operator, ends_at from team.membership",
+            "select team_id, id, support_person_id from team.person",
         ];
         foreach (var statement in allowed)
         {
