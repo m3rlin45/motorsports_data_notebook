@@ -69,6 +69,22 @@
             <p><button type="submit">Ask</button></p>
           </form>
 
+          <h2>Break-glass</h2>
+          <p>
+            For abuse, security or a legal demand: a person of the support list let into a team as a viewer, without the team's consent, for 1 to 72 hours.
+            The team's owner and admins are mailed that it is open, until when, and the reason. End it early here.
+          </p>
+          <form id="break-glass">
+            <label>Team <select name="team" id="break-glass-team" required></select></label>
+            <label>Person of the support list <select name="supportPerson" id="break-glass-person" required></select></label>
+            <label>Hours <input name="hours" type="number" min="1" max="72" value="24" required /></label>
+            <label>Reason, as the team is mailed it <textarea name="reason" minlength="10" maxlength="500" rows="3" required></textarea></label>
+            <p>
+              <button type="submit" id="break-glass-open">Ask to open it</button>
+              <button type="submit" id="break-glass-end" formnovalidate>Ask to end it</button>
+            </p>
+          </form>
+
           <h2>Actions</h2>
           <p>Your latest fifty, newest first.</p>
           <ul id="actions-list"></ul>

@@ -1591,8 +1591,9 @@ internal static class SignInSql
     /// The oldest approved action no execution has started, held for the rest of the transaction
     /// and passed over by another that holds it (two executions at once take two actions): what it
     /// is, its address where it has one, whether it was approved within the hour
-    /// (<see cref="OperatorActions.StartWithin"/>), and whether the key that approved it is still a
-    /// live key of a live operator. No row when none waits.
+    /// (<see cref="OperatorActions.StartWithin"/>), whether the key that approved it is still a live
+    /// key of a live operator, and, for the operator's log's entry, whose it is, the key's row and
+    /// when it was asked and approved. No row when none waits.
     /// </summary>
     internal static readonly Statement<None, ActionWaiting> TakeAction = Statement<None, ActionWaiting>.Of(
         """
@@ -1602,7 +1603,8 @@ internal static class SignInSql
                 select from operator.operator_credential c
                 join operator.operator_account o on o.id = c.operator_id
                 where c.id = a.approved_with and c.operator_id = a.operator_id and o.removed_at is null
-            ) as is_live
+            ) as is_live,
+            a.operator_id, a.approved_with, a.asked_at, a.approved_at
         from operator.operator_action a
         left join operator.operator_action_address d on d.action_id = a.id
         where a.approved_at is not null and a.started_at is null
@@ -2080,7 +2082,11 @@ internal sealed record ActionWaiting(
     string? Email,
     string? OwnerName,
     bool IsFresh,
-    bool IsLive
+    bool IsLive,
+    Guid OperatorId,
+    Guid ApprovedWith,
+    DateTime AskedAt,
+    DateTime ApprovedAt
 );
 
 /// <summary>An action to start, by the execution that does it.</summary>

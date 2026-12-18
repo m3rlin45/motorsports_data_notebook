@@ -8,8 +8,9 @@ namespace InfernoCloud.SignIn;
 /// of the support list into a team as a viewer without the team's consent, for abuse, security or a
 /// legal demand, and ends it. A program of the sign-in service's code, run as a Cloud Run job under
 /// the service's own login, as make-team is (<see cref="MakeTeamCommand"/>), so that memberships
-/// keep one writer. Started by hand (<c>infra/bootstrap/break_glass.sh</c>) until the master tool
-/// exists:
+/// keep one writer. Started by the master tool's job operator-action for an action an operator
+/// approved there (<see cref="OperatorActionCommand"/>), with the action's columns as its arguments,
+/// or by hand (<c>infra/bootstrap/break_glass.sh</c>) while one identity is the project's owner:
 /// <code>
 /// signin/InfernoCloud.SignIn.dll break-glass open TEAM SUPPORT-PERSON-ID HOURS REASON
 /// signin/InfernoCloud.SignIn.dll break-glass end TEAM SUPPORT-PERSON-ID
@@ -80,7 +81,7 @@ public static class BreakGlassCommand
                 }
 
                 // Said without the reason: what is refused may be anything.
-                if ((SupportGrants.Refusal(reason, length) ?? MailRefusal(reason)) is { } refused)
+                if (BreakGlassReason.Refusal(reason, length) is { } refused)
                 {
                     output.WriteLine($"{Name}: refused: {refused}. Nothing is made.");
                     return 1;
@@ -116,10 +117,6 @@ public static class BreakGlassCommand
     /// <summary>The two ids, as the registry and the list give them, or null.</summary>
     private static (Guid Team, Guid Person)? Ids(string team, string person) =>
         Guid.TryParseExact(team, "D", out var teamId) && Guid.TryParseExact(person, "D", out var personId) ? (teamId, personId) : null;
-
-    /// <summary>Why the reason may not be mailed, or null; never the reason.</summary>
-    private static string? MailRefusal(string reason) =>
-        (MailText.Refusal(reason) ?? MailText.LinkRefusal(reason)) is { } refused ? $"the reason {refused}, and it is mailed to the team" : null;
 
     /// <summary>What an environment that opens a break-glass lacks, or null: its name, its mail key, its log.</summary>
     private static string? Missing(Deployment? deployment, IMailSender? mail, IOperatorLog? log) =>
