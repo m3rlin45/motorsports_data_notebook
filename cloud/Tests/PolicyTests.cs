@@ -169,6 +169,16 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string SupportUsesGuard =
         "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to support_role";
 
+    /// <summary>The job runner's way to the deletion of the support reader's entries past their 180 days (#678): the guard's schema, and the function.</summary>
+    private const string SystemUsesGuard =
+        "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to system_role";
+    private const string SystemMayRun =
+        "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role";
+
+    /// <summary>The guard's right to delete the support reader's entries, which only that function uses.</summary>
+    private const string GuardDeletesEntries =
+        "guard_owner may delete on operator.support_entry: grant delete on operator.support_entry to guard_owner";
+
     /// <summary>The functions as the first pass makes them, and the rights to run them.</summary>
     private static readonly string[] FunctionsMade =
     [
@@ -182,6 +192,7 @@ public sealed class PolicyTests(TestCluster cluster)
             + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
         TeamNameMayRun,
         .. SupportMayRun,
+        SystemMayRun,
     ];
 
     /// <summary>Who may ask the name of the team entered: the web server's role.</summary>
@@ -220,6 +231,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
                 SupportUsesGuard,
+                SystemUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 .. FunctionsMade,
             ],
@@ -304,7 +316,7 @@ public sealed class PolicyTests(TestCluster cluster)
             drop function {string.Join(", ", Function.All.Select(function => $"{function.Schema}.{function.Name}"))};
             alter default privileges for role {Roles.Migrator} grant execute on functions to public;
             alter default privileges for role {Roles.GuardOwner} grant execute on functions to public;
-            revoke usage on schema {Roles.GuardSchema} from {Roles.Migrator};
+            revoke usage on schema {Roles.GuardSchema} from {Roles.Migrator}, {Roles.System};
             revoke usage on schema {Roles.TeamSchema}, {Roles.GuardSchema} from {Roles.Support};
             drop role {Roles.Support};
             update {Migrator.PolicyTable} set hash = 'the policy script of 813262838';
@@ -345,6 +357,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 SupportUsesTeam,
                 SupportUsesGuard,
+                SystemUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 .. FunctionsMade,
             ],
@@ -409,7 +422,8 @@ public sealed class PolicyTests(TestCluster cluster)
         await using var look = cluster.AsSuperuser();
         await look.RunAsync(
             $"""
-            drop function guard.support_enter(uuid, text), guard.support_team_id() cascade;
+            drop function guard.support_enter(uuid, text), guard.support_team_id(), guard.support_forget() cascade;
+            revoke usage on schema {Roles.GuardSchema} from {Roles.System};
             drop policy guard_insert on team.audit_outbox;
             revoke insert on team.audit_outbox from {Roles.GuardOwner};
             revoke select on all tables in schema {Roles.TeamSchema} from {Roles.Support};
@@ -467,9 +481,11 @@ public sealed class PolicyTests(TestCluster cluster)
         [
             SupportUsesTeam,
             SupportUsesGuard,
+            SystemUsesGuard,
             .. Function.All.Where(function => function.Name.StartsWith("support_", StringComparison.Ordinal))
                 .Select(function => $"the function {function.Schema}.{function.Name} is as written: {function.Create}"),
             .. SupportMayRun,
+            SystemMayRun,
             .. tables.Select(table =>
                 $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role "
                 + "using (team_id = (select guard.support_team_id()))"
@@ -485,7 +501,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0002_support_entry.",
                 "guard_owner may select on operator.support_entry: grant select on operator.support_entry to guard_owner",
                 "guard_owner may insert on operator.support_entry: grant insert on operator.support_entry to guard_owner",
-                $"The policy script made {firstPass.Length + 2} change(s).",
+                GuardDeletesEntries,
+                $"The policy script made {firstPass.Length + 3} change(s).",
                 "The catalog test passed.",
                 "The database is at version 2.",
             ],
@@ -1171,6 +1188,8 @@ public sealed class PolicyTests(TestCluster cluster)
             "each role that works in a schema of migrator's may use it: grant usage on schema team to system_role",
             "each role that works in a schema of migrator's may use it: grant usage on schema account to system_role",
             "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
+            SystemUsesGuard,
+            SystemMayRun,
             "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
             + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
             "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
@@ -1369,6 +1388,76 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(rows, await EveryRowAsync(look));
         Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// The job runner's deletion of the support reader's entries past their 180 days (#678): an
+    /// instance as the deletion of old audit entries left it (the policy script of the release
+    /// before recorded, no such function, the runner given nothing in the guard's schema), holding
+    /// a team and an entry, takes the function, the runner's right to run it and the guard's right
+    /// to delete in one deploy that changes no row and no right of any role on a table but that
+    /// one of the guard's owner, and the next deploy changes nothing. That state is made by a
+    /// deploy of this release, less what the deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheAuditDeletionTakesTheDeletionOfOldSupportEntriesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            insert into operator.support_entry (team_id, reason, login, entered_at, ends_at)
+            values ('{alpha.Team}', 'Looking into a report from the team', 'reader@example.com', now(), now() + interval '1 hour');
+            drop function guard.support_forget();
+            revoke usage on schema {Roles.GuardSchema} from {Roles.System};
+            revoke delete on operator.support_entry from {Roles.GuardOwner};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.GuardOwner);
+        const string GuardOnEntries =
+            $"""
+            select string_agg(a.privilege_type, ', ' order by a.privilege_type)
+            from pg_class c cross join lateral aclexplode(c.relacl) a
+            where c.oid = 'operator.support_entry'::regclass and a.grantee = '{Roles.GuardOwner}'::regrole
+            """;
+        Assert.Equal("INSERT, SELECT", await look.ScalarAsync<string>(GuardOnEntries, Cancel));
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("operator.support_entry: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            SystemUsesGuard,
+            $"the function guard.support_forget is as written: {Function.All.Single(function => function.Name == "support_forget").Create}",
+            SystemMayRun,
+            GuardDeletesEntries,
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 9, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.GuardOwner));
+        Assert.Equal("DELETE, INSERT, SELECT", await look.ScalarAsync<string>(GuardOnEntries, Cancel));
         await NothingToChange();
     }
 

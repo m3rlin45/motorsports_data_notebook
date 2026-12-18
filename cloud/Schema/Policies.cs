@@ -101,6 +101,9 @@ public static class Policies
         (Roles.OperatorSchema, Roles.System),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Support),
+        // The job runner names one function of the guard's, which deletes the support reader's
+        // entries past their 180 days (#678); it is given nothing on the entries.
+        (Roles.GuardSchema, Roles.System),
         // The tables' owner writes the policies, which name the guard's function; it is given
         // no right to run one.
         (Roles.GuardSchema, Roles.Migrator),
@@ -325,6 +328,9 @@ public static class Policies
         // entry (#434 B9).
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "insert"),
+        // The guard's deletion of the entries past their 180 days, which the job runner runs (#678):
+        // the right is on the whole table, and the age is the function's alone.
+        new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "delete"),
         new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert"),
         // The support reader reads every team table, its policy the entered team's rows, as the
         // web server reads them, without a token's hash; and writes nothing anywhere.

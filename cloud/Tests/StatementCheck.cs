@@ -125,11 +125,12 @@ internal sealed record Finding(FoundStatement Statement, StatementRule Rule, str
 /// <c>TABLESAMPLE</c> methods, which read no table), triggers (the policy script's), and reflection
 /// round the data layer.</para>
 /// <para>What it does not hold, by ruling: the way in's own texts (<see cref="TeamDatabase"/>'s
-/// <c>guard.enter</c>, <c>guard.team_id()</c>, <c>guard.team_name()</c>) are no statements. The data
+/// <c>guard.enter</c>, <c>guard.team_id()</c>, <c>guard.team_name()</c>, and
+/// <see cref="SystemDatabase"/>'s <c>guard.support_forget()</c>, #678) are no statements. The data
 /// layer sends them through <c>Transaction.WayInAsync</c> beside <c>set local role</c>, so the
 /// function rule never meets them and none is exempted; what holds them is the list of the data
 /// layer's doors (<see cref="StatementScan.DoorsOfTheBuild"/>): the way in called by
-/// <see cref="TeamDatabase"/> alone, each text a literal, the list held exactly by
+/// <see cref="TeamDatabase"/> and <see cref="SystemDatabase"/> alone, each text a literal, the list held exactly by
 /// <c>StatementCheckTests.RawTextLeavesTheDataLayerOnlyByItsNamedDoors</c>. Every statement in a
 /// statements file takes <c>@team</c>: one whose record names no team is planned with the team the
 /// request's transaction adds beside it (<c>Transaction.OfTeam</c>, a <see cref="Guid"/>). And #443 K10.4's rule that an edit carries its version check

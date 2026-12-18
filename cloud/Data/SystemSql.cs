@@ -5,7 +5,8 @@ namespace InfernoCloud.Data;
 /// None acts for a team or an account: the sweep crosses every account by design and reads or
 /// writes no team table; the clearing of closed invitations' addresses and the deletion of audit
 /// entries past their 180 days go through the teams one at a time, each statement bound to its
-/// team.
+/// team. The support reader's entries past their 180 days, the operator's records, are deleted by
+/// a function of the guard's, which the runner calls by the way in (SystemDatabase).
 /// </summary>
 /// <remarks>
 /// <para>
