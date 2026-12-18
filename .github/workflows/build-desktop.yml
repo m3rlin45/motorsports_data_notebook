@@ -25,17 +25,23 @@ jobs:
         run: uv run pyinstaller --clean --noconfirm inferno_analyzer.spec
 
       # The build succeeds even when the bundle cannot start, so launch it and
-      # require the main window. A crash shows an error dialog instead.
+      # require the main window. A crash shows an error dialog instead. A slow
+      # runner can take longer than 30 s to open it (#628), so look every 2 s
+      # and stop at the first sight of the window, for up to 2 minutes.
       - name: Smoke test
         shell: pwsh
         run: |
           Start-Process desktop_app/dist/InfernoAnalyzer.exe
-          Start-Sleep -Seconds 30
-          $app = @(Get-Process InfernoAnalyzer -ErrorAction SilentlyContinue)
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          do {
+            Start-Sleep -Seconds 2
+            $app = @(Get-Process InfernoAnalyzer -ErrorAction SilentlyContinue)
+            $started = $app | Where-Object MainWindowTitle -eq 'Inferno Analyzer'
+          } until ($started -or $clock.Elapsed.TotalSeconds -ge 120)
           $app | Format-Table Id, MainWindowTitle
-          $started = $app | Where-Object MainWindowTitle -eq 'Inferno Analyzer'
           $app | Stop-Process -Force -ErrorAction SilentlyContinue
-          if (-not $started) { throw 'InfernoAnalyzer did not open its main window' }
+          if (-not $started) { throw 'InfernoAnalyzer did not open its main window within 120 s' }
+          "Main window open after $([int]$clock.Elapsed.TotalSeconds) s"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
