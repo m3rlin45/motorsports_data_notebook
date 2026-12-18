@@ -1425,16 +1425,22 @@ test("a grant the service refuses takes the team off the page, as any step's ref
   assert.equal(page.text("problem"), "That was not done. Sign in again to see the team as it is now and go on.");
 });
 
-test("a support membership the operator let in says so, and never reads as the team's", async () => {
-  const crew = roleCrew("owner");
-  crew.members.push(roleMember("m-b", "Inferno Racing support (Bo)", "viewer", { supportReason: "An outage", endsAt: "2026-12-14T12:00:00+00:00", supportName: "Bo", byOperator: true }));
-  const page = await openedAsRole("owner", { "/api/members/read": answer(200, crew) });
-  const entry = page.found.get("members").children.at(-1);
+for (const role of ["owner", "admin"]) {
+  test(`a break-glass says the operator let support in without the team's consent, and offers the ${role} no End now`, async () => {
+    const crew = roleCrew(role);
+    crew.members.push(roleMember("m-b", "Inferno Racing support (Bo)", "viewer", { supportReason: "An outage", endsAt: "2026-12-14T12:00:00+00:00", supportName: "Bo", byOperator: true }));
+    const page = await openedAsRole(role, { "/api/members/read": answer(200, crew) });
+    const entry = page.found.get("members").children.at(-1);
 
-  assert.equal(entry.children[0].textContent, "Inferno Racing support, let in by Inferno Racing and not by your team: Bo.");
-  const team = page.found.get("members").children.find((each) => each.children[0].textContent === "Inferno Racing support: Sam Support.");
-  assert.ok(team);
-});
+    assert.equal(entry.children[0].textContent, "Inferno Racing support: Bo, let in by Inferno Racing without your team's consent.");
+    assert.ok(textOf(entry).includes("Only Inferno Racing can end it."));
+    assert.ok(!textOf(entry).includes("End now"));
+    assert.equal(entry.children.filter((each) => each.className === "actions").length, 0);
+    const team = page.found.get("members").children.find((each) => each.children[0].textContent === "Inferno Racing support: Sam Support.");
+    assert.ok(team);
+    assert.ok(textOf(team).includes("End now"));
+  });
+}
 
 test("End now asks in the entry and ends support with the removal; a refusal (it had ended, or someone ended it) reads the team again and says nothing done", async () => {
   let reads = 0;

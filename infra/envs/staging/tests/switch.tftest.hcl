@@ -46,8 +46,8 @@ run "staging_has_the_sign_in_host" {
   }
 
   assert {
-    condition     = output.commands == "make-team prove-mail support-person"
-    error_message = "Staging's run would not give the operator's commands make-team, support-person and prove-mail (TEMPORARY) their image."
+    condition     = output.commands == "break-glass make-team prove-mail support-person"
+    error_message = "Staging's run would not give the operator's commands break-glass, make-team, support-person and prove-mail (TEMPORARY) their image."
   }
 
   assert {
@@ -192,8 +192,8 @@ run "the_operators_commands_are_the_sign_in_services" {
   }
 
   assert {
-    condition     = keys(google_cloud_run_v2_job.command) == ["make-team", "prove-mail", "support-person"]
-    error_message = "The operator's commands are not make-team, support-person and prove-mail (TEMPORARY)."
+    condition     = keys(google_cloud_run_v2_job.command) == ["break-glass", "make-team", "prove-mail", "support-person"]
+    error_message = "The operator's commands are not break-glass, make-team, support-person and prove-mail (TEMPORARY)."
   }
 
   assert {
@@ -206,14 +206,15 @@ run "the_operators_commands_are_the_sign_in_services" {
       for job in google_cloud_run_v2_job.command : {
         for variable in job.template[0].template[0].containers[0].env : variable.name => variable.value
         } == {
-        DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
-        DATABASE_NAME       = "inferno"
-        DATABASE_USER       = trimsuffix(google_service_account.sign_in[0].email, ".gserviceaccount.com")
-        INFERNO_ENVIRONMENT = "staging"
-        MAIL_KEY_SECRET     = "projects/example/secrets/resend-api-key"
+        DATABASE_INSTANCE    = google_sql_database_instance.main[0].connection_name
+        DATABASE_NAME        = "inferno"
+        DATABASE_USER        = trimsuffix(google_service_account.sign_in[0].email, ".gserviceaccount.com")
+        INFERNO_ENVIRONMENT  = "staging"
+        INFERNO_OPERATOR_LOG = "example-operator-log"
+        MAIL_KEY_SECRET      = "projects/example/secrets/resend-api-key"
       }
     ])
-    error_message = "An operator's command is not told the database, the sign-in service's login, the environment and where the mail key is kept, and nothing else."
+    error_message = "An operator's command is not told the database, the sign-in service's login, the environment, where the mail key is kept and the operator's log, and nothing else."
   }
 
   assert {
@@ -578,6 +579,57 @@ run "the_ledger_keeps_each_entry_a_year" {
       > tonumber(google_storage_bucket.ledger[0].retention_policy[0].retention_period)
     )
     error_message = "The ledger's lifecycle rule would delete an object still under retention."
+  }
+}
+
+# The module with the switch on: the operator's log (operator_log.tf), as the ledger is held: in
+# Tokyo, by IAM alone and never public; every entry kept 180 days, the policy not locked (locking is
+# production's switch's to decide), and deleted by one lifecycle rule the day after; never emptied
+# by OpenTofu; and the sign-in service's account the one member, which may create objects alone.
+run "the_operators_log_keeps_each_entry_180_days" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.operator_log) == 1
+      && google_storage_bucket.operator_log[0].project == "example"
+      && google_storage_bucket.operator_log[0].name == "example-operator-log"
+      && google_storage_bucket.operator_log[0].location == "asia-northeast1"
+      && google_storage_bucket.operator_log[0].uniform_bucket_level_access
+      && google_storage_bucket.operator_log[0].public_access_prevention == "enforced"
+      && !google_storage_bucket.operator_log[0].force_destroy
+    )
+    error_message = "The operator's log is not one bucket, the project's <project>-operator-log, in Tokyo, reached by IAM alone and never emptied by OpenTofu."
+  }
+
+  assert {
+    condition = (
+      tonumber(google_storage_bucket.operator_log[0].retention_policy[0].retention_period) == 180 * 24 * 60 * 60
+      && !google_storage_bucket.operator_log[0].retention_policy[0].is_locked
+      && length(google_storage_bucket.operator_log[0].lifecycle_rule) == 1
+      && one(google_storage_bucket.operator_log[0].lifecycle_rule[0].action).type == "Delete"
+      && one(google_storage_bucket.operator_log[0].lifecycle_rule[0].condition).age == 181
+    )
+    error_message = "The operator's log does not keep each entry 180 days and delete it the day after, or its retention is locked, which cannot be undone."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket_iam_member.sign_in_writes_operator_log) == 1
+      && google_storage_bucket_iam_member.sign_in_writes_operator_log[0].role == "roles/storage.objectCreator"
+      && google_storage_bucket_iam_member.sign_in_writes_operator_log[0].member == "serviceAccount:${google_service_account.sign_in[0].email}"
+    )
+    error_message = "The sign-in service's account is not given the operator's log to create objects in, and that alone."
   }
 }
 
