@@ -17,8 +17,11 @@ public sealed partial class SignInDatabase
     /// is refused. The account's membership of the team, live or ended, is held for update: a live
     /// one refuses (the account is in already, by the team's grant or the operator's); an ended
     /// support membership is removed, and every pass, code and sign-in the account still holds for
-    /// the team ended, as a team's grant does. The team's person of that support person is found or
-    /// made as a grant finds or makes it (<see cref="SignInSql.SupportTeamPerson"/>). Then the team's
+    /// the team ended, as a team's grant does. A new team person is made for the support person
+    /// (<see cref="SignInSql.MakeSupportTeamPerson"/>), never one found as a grant finds it: a person
+    /// the web server can see, it can remove while the opening is under way, before the trigger
+    /// that keeps a break-glass's person (`team.person_break_glass_kept`) can see the membership;
+    /// a person made here is seen only with its membership, once both are committed. Then the team's
     /// live owner and admins with a verified address are read, whom it is mailed to; with the day's
     /// invitations and those already told of a break-glass, which share a ceiling, they must not
     /// pass it (<paramref name="invitationsAtMost"/>), or nothing is made. Then the membership (a viewer, never
@@ -131,19 +134,11 @@ public sealed partial class SignInDatabase
                     + (await transaction.ReadAsync(SignInSql.EndTeamCodes, account)).Count
                     + (await transaction.ReadAsync(SignInSql.EndTeamSignIns, account)).Count;
 
-                Guid person;
-                if (await transaction.ReadOptionalAsync(SignInSql.SupportTeamPerson, new SupportPersonAt(team, supportPerson)) is { } kept)
-                {
-                    person = kept.Id;
-                }
-                else
-                {
-                    person = Guid.CreateVersion7();
-                    await transaction.RunAsync(
-                        SignInSql.MakeSupportTeamPerson,
-                        new NewSupportTeamPerson(team, person, SupportGrants.PersonName(listed.Name), supportPerson)
-                    );
-                }
+                var person = Guid.CreateVersion7();
+                await transaction.RunAsync(
+                    SignInSql.MakeSupportTeamPerson,
+                    new NewSupportTeamPerson(team, person, SupportGrants.PersonName(listed.Name), supportPerson)
+                );
 
                 var membership = Guid.CreateVersion7();
                 await transaction.RunAsync(

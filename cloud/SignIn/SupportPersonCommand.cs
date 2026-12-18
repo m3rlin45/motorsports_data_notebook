@@ -18,7 +18,9 @@ namespace InfernoCloud.SignIn;
 /// are shown, and refuses an address no account has (a support person enrols by invitation like
 /// anyone) and an account on the list already. <c>remove</c> takes a person off the list by the
 /// list's id and lets them out of every team that let them in, at once
-/// (<see cref="SignInDatabase.RemoveSupportPersonAsync"/>). <c>list</c> prints every row, those
+/// (<see cref="SignInDatabase.RemoveSupportPersonAsync"/>); each live break-glass it ends is given
+/// an entry in the operator's log, as <c>break-glass end</c> gives one, before the commit, so that
+/// a removal whose entry the log does not take changes nothing. <c>list</c> prints every row, those
 /// taken off included. What it prints is the job's log, in plain lines, the last of which begins
 /// with the command's name and says how it ended; it never holds an address. It ends with 0 when
 /// done, 1 when it is refused or fails, 2 when it is not given its arguments.
@@ -34,10 +36,21 @@ public static class SupportPersonCommand
     /// <summary>Runs the command.</summary>
     /// <param name="arguments">What follows the command's name.</param>
     /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
+    /// <param name="log">The operator's log, or null where the environment names none: a removal that ends a break-glass is then refused.</param>
+    /// <param name="execution">The job's execution, written in each entry, where known.</param>
     /// <param name="output">Where it says what it did: the job's log.</param>
+    /// <param name="clock">The time an entry is given.</param>
     /// <param name="cancel">Cancels the run.</param>
     /// <returns>The program's exit code.</returns>
-    public static async Task<int> RunAsync(IReadOnlyList<string> arguments, Func<MainDatabase?> open, TextWriter output, CancellationToken cancel)
+    public static async Task<int> RunAsync(
+        IReadOnlyList<string> arguments,
+        Func<MainDatabase?> open,
+        IOperatorLog? log,
+        string? execution,
+        TextWriter output,
+        TimeProvider clock,
+        CancellationToken cancel
+    )
     {
         switch (arguments)
         {
@@ -79,23 +92,71 @@ public static class SupportPersonCommand
                     return 1;
                 }
 
-                return await WithDatabaseAsync(open, output, async database =>
+                var logged = new List<string>();
+                try
                 {
-                    switch (await database.RemoveSupportPersonAsync(id, cancel))
+                    return await WithDatabaseAsync(open, output, async database =>
                     {
-                        case SupportRemoval.Removed removed:
-                            output.WriteLine(
-                                $"{Done} took {id} (\"{removed.Name}\") off the support list, and ended {removed.Memberships} support memberships in "
-                                    + $"{removed.Teams} teams, with {removed.SignIns} sign-ins, {removed.Passes} passes and {removed.Codes} codes there."
-                            );
-                            return 0;
-                        case SupportRemoval.NotOnList:
-                            output.WriteLine($"{Name}: refused: nobody on the support list has that id. Nothing is changed.");
-                            return 1;
-                        case var other:
-                            throw new InvalidOperationException($"{Name}: no answer for {other}.");
-                    }
-                });
+                        var removal = await database.RemoveSupportPersonAsync(
+                            id,
+                            async ended =>
+                            {
+                                // Before the commit: what this throws rolls the removal back.
+                                if (ended.Count == 0)
+                                {
+                                    return;
+                                }
+
+                                if (log is null)
+                                {
+                                    throw new OperatorLogFailed(
+                                        $"this environment names no operator's log ({StorageOperatorLog.Variable}), and {ended.Count} break-glasses would end with no entry"
+                                    );
+                                }
+
+                                foreach (var each in ended)
+                                {
+                                    var (name, entry) = OperatorLogEntry.BreakGlass(
+                                        "break-glass ending",
+                                        each.Team,
+                                        id,
+                                        each.Account,
+                                        each.Membership,
+                                        clock.GetUtcNow(),
+                                        null,
+                                        execution
+                                    );
+                                    await log.WriteAsync(name, entry, cancel);
+                                    logged.Add(name);
+                                }
+                            },
+                            cancel
+                        );
+                        switch (removal)
+                        {
+                            case SupportRemoval.Removed removed:
+                                output.WriteLine(
+                                    $"{Done} took {id} (\"{removed.Name}\") off the support list, and ended {removed.Memberships} support memberships in "
+                                        + $"{removed.Teams} teams, with {removed.SignIns} sign-ins, {removed.Passes} passes and {removed.Codes} codes there"
+                                        + (removed.BreakGlasses == 0 ? "." : $"; {removed.BreakGlasses} were break-glasses, and the operator's log keeps {string.Join(", ", logged)}.")
+                                );
+                                return 0;
+                            case SupportRemoval.NotOnList:
+                                output.WriteLine($"{Name}: refused: nobody on the support list has that id. Nothing is changed.");
+                                return 1;
+                            case var other:
+                                throw new InvalidOperationException($"{Name}: no answer for {other}.");
+                        }
+                    }, logged);
+                }
+                catch (OperatorLogFailed failed)
+                {
+                    output.WriteLine(
+                        $"{Name}: failed: the operator's log took no entry ({failed.Message}). Nothing is changed"
+                            + (logged.Count == 0 ? "." : $"; the operator's log keeps {string.Join(", ", logged)}, entries of an ending rolled back.")
+                    );
+                    return 1;
+                }
             case ["list"]:
                 return await WithDatabaseAsync(open, output, async database =>
                 {
@@ -118,8 +179,13 @@ public static class SupportPersonCommand
         }
     }
 
-    /// <summary>The database opened and given to the work, or the refusal or failure said.</summary>
-    private static async Task<int> WithDatabaseAsync(Func<MainDatabase?> open, TextWriter output, Func<SignInDatabase, Task<int>> work)
+    /// <summary>The database opened and given to the work, or the refusal or failure said, with the operator's log's entries of work rolled back.</summary>
+    private static async Task<int> WithDatabaseAsync(
+        Func<MainDatabase?> open,
+        TextWriter output,
+        Func<SignInDatabase, Task<int>> work,
+        IReadOnlyList<string>? logged = null
+    )
     {
         await using var database = open();
         if (database is null)
@@ -134,7 +200,10 @@ public static class SupportPersonCommand
         }
         catch (DatabaseException failed)
         {
-            output.WriteLine($"{Name}: failed: {failed.Message}. Nothing is changed.");
+            output.WriteLine(
+                $"{Name}: failed: {failed.Message}. Nothing is changed"
+                    + (logged is not { Count: > 0 } ? "." : $"; the operator's log keeps {string.Join(", ", logged)}, entries of an ending rolled back.")
+            );
             return 1;
         }
     }
