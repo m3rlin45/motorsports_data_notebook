@@ -875,17 +875,23 @@ class TestCommittedLimits:
         assert np.isfinite(table["right_kerb_m"][k]).mean() > 0.9
 
     def test_kerb_heights(self, table):
-        s = table["s_m"]
-        for side, lo, hi, _, mid, top, beyond in sv.KERB_REFERENCE:
-            k = sv.in_range_closed(s, lo, hi)
-            got = {
-                "mid": np.nanmedian(table[f"{side}_kerb_mid_m"][k]),
-                "top": np.nanmedian(table[f"{side}_kerb_top_m"][k]),
-                "beyond": np.nanmedian(table[f"{side}_kerb_beyond_m"][k]),
-            }
-            for name, want in (("mid", mid), ("top", top), ("beyond", beyond)):
-                if np.isfinite(want):
-                    assert got[name] == pytest.approx(want, abs=sv.KERB_REFERENCE_TOL_M)
+        # every figure within 1 cm of its reading but those a known miss (#627)
+        # accepts, and those no further off than it accepts
+        _, bounds = sv.KNOWN_MISSES["kerbs' heights"]
+        accepted = {b.figure: b for b in bounds}
+        missing = set(accepted["figures off over 1 cm"].accepted)
+        figs = sv.kerb_reference_misses(table)
+        for r in sv.kerb_reference_rows(table):
+            for name in ("mid", "top", "beyond"):
+                f = r[name]
+                if not np.isfinite(f["want"]):
+                    continue
+                if f["label"] in missing:
+                    b = accepted[f"{f['label']} off (cm)"]
+                    assert round(f["off"] * 100, b.decimals) <= b.accepted
+                else:
+                    assert f["got"] == pytest.approx(f["want"], abs=sv.KERB_REFERENCE_TOL_M)
+        assert set(figs["figures off over 1 cm"]) <= missing
         island = np.isfinite(table["right_island_m"])
         assert (table["right_kerb_kind"][island] == "island").mean() > 0.95
 

@@ -47,12 +47,14 @@ import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import numpy as np
 
 from . import survey as sv
 from .dem import GsiPngTiles
+from .gates import Bound
+from .gates import apply_known_misses as _apply_known_misses
 
 logger = logging.getLogger(__name__)
 
@@ -1083,18 +1085,6 @@ def draw_strips(
 # ------------------------------------------------------------------ known misses
 
 
-class Bound(NamedTuple):
-    """One accepted figure of a known miss: the item's figure (a key of
-    :func:`known_miss_figures`), ``at least`` / ``at most`` the accepted
-    value, or ``only`` (every entry among the accepted ones), compared as the
-    report prints it (``decimals``): worse beyond rounding is worse."""
-
-    figure: str
-    kind: str
-    accepted: Any
-    decimals: int = 0
-
-
 #: The gate's misses the owner has accepted (#558): item name to its
 #: reason and accepted figures. Such an item is reported as a known miss
 #: and the command exits 0; worse than these, or any other item missing, it
@@ -1139,70 +1129,12 @@ KNOWN_MISSES: dict[str, tuple[str, tuple[Bound, ...]]] = {
 }
 
 
-def _bound_text(b: Bound) -> str:
-    if b.kind == "only":
-        vals = ", ".join(v if isinstance(v, str) else f"{v:.{b.decimals}f}" for v in b.accepted)
-        return f"{b.figure} only {vals or 'none'}"
-    return f"{b.figure} {b.kind} {b.accepted:.{b.decimals}f}"
-
-
-def _worse(b: Bound, value: Any) -> bool:
-    """Whether ``value`` is worse than the bound beyond rounding (None and
-    a missing figure are worse)."""
-    if value is None:
-        return True
-    if b.kind == "only":
-        half = 0.5 * 10.0**-b.decimals + 1e-9
-        return any(
-            (
-                v not in b.accepted
-                if isinstance(v, str)
-                else not any(abs(float(v) - a) <= half for a in b.accepted)
-            )
-            for v in value
-        )
-    shown = round(float(value), b.decimals)
-    if not math.isfinite(shown):
-        return True
-    return bool(shown < b.accepted - 1e-9 if b.kind == "at least" else shown > b.accepted + 1e-9)
-
-
 def apply_known_misses(report: Any, figures: dict[str, dict[str, Any]]) -> None:
     """Mark the report's items that miss within their :data:`KNOWN_MISSES`
     entry as known misses, and say in its notes (first) why, what was
-    accepted, which got worse and which entry can be removed."""
-    notes = []
-    for item in report.items:
-        entry = KNOWN_MISSES.get(item.name)
-        if entry is None or item.passed is None:
-            continue
-        reason, bounds = entry
-        if item.passed:
-            notes.append(
-                f"Known miss '{item.name}' now passes: its entry in KNOWN_MISSES "
-                "(survey_okayama.py) can be removed."
-            )
-            continue
-        figs = figures.get(item.name, {})
-        worse = [
-            f"{_bound_text(b)}, now {figs.get(b.figure)}"
-            for b in bounds
-            if _worse(b, figs.get(b.figure))
-        ]
-        if worse:
-            notes.append(
-                f"'{item.name}' is worse than its known miss (KNOWN_MISSES in survey_okayama.py) "
-                "allows, so a FAIL: " + "; ".join(worse) + "."
-            )
-        else:
-            item.known_miss = True
-            notes.append(
-                f"Known miss '{item.name}' (accepted by the owner; KNOWN_MISSES in "
-                f"survey_okayama.py): {reason}. Accepted: "
-                + "; ".join(_bound_text(b) for b in bounds)
-                + "."
-            )
-    report.notes[:0] = notes
+    accepted, which got worse and which entry can be removed
+    (:func:`.gates.apply_known_misses`)."""
+    _apply_known_misses(report, figures, KNOWN_MISSES, "survey_okayama.py")
 
 
 def known_miss_figures(survey: sv.Survey, pit: Any) -> dict[str, dict[str, Any]]:
@@ -1528,12 +1460,14 @@ def _fuji_item(rows: list[dict[str, Any]] | None) -> Any:
         "reported: an indication for Okayama, not a measurement there",
         "This module's finder, with its settings unchanged, on Fuji's 0.2 m orthophoto "
         "resampled to 0.25 m, against the committed Fuji table's edges (the LiDAR's "
-        "intensity), by what borders the edge in that table. Fuji's photo sits about half a "
-        "metre west of its LiDAR (the photo's brightness, correlated with the LiDAR's intensity "
+        "intensity), by what borders the edge in that table. Fuji's photo as published sits "
+        "about half a metre west of its LiDAR (the photo's brightness, correlated with the "
+        "LiDAR's intensity "
         "without the finder, gives E -0.48, N -0.08 m, each quarter of the lap within 0.1 m of "
         "that; a separate check in 75 windows of 60 m along the lap found 0.50 m west and 0-0.1 m "
         "south, the same in every fifth of the lap), which moves each edge in or out with the "
-        "road's heading; one "
+        "road's heading. Fuji's own survey now measures that shift and moves its photo by it "
+        "before it reads the kerbs (#572); this check reads the photo as published. One "
         "shift for the lap and a bias per row are fitted together (large residuals "
         "down-weighted), and the bias is the finder's. The two photos differ in sharpness and "
         "light, so this indicates, and does not measure, how far Okayama's edges sit from "
@@ -1914,8 +1848,8 @@ def _kerb_item(score: dict[str, Any] | None, threshold: float | None) -> Any:
 
 #: :func:`position_sensitivity`: the line the heights are read on moved by
 #: this (m) east, west, north and south, as the photo's own position is
-#: not known better than about this (Fuji's photo sits 0.48-0.50 m west of
-#: its LiDAR; this survey's breaks bound Okayama's only loosely).
+#: not known better than about this (Fuji's photo as published sits 0.46-0.50 m
+#: west of its LiDAR, #572; this survey's breaks bound Okayama's only loosely).
 POSITION_SHIFT_M = 0.5
 
 
