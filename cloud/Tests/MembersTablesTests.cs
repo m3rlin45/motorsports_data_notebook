@@ -137,7 +137,7 @@ public sealed class MembersTablesTests(TestCluster cluster)
             Assert.DoesNotContain(
                 Policies.TableGrants,
                 grant => grant.Role == right.Role && grant.Privilege == right.Privilege && grant.Schema == right.Schema
-                    && (grant.Table == right.Table || (grant.Schema == Roles.TeamSchema && grant.Table.Length == 1))
+                    && (grant.Table == right.Table || (grant.Schema == Roles.TeamSchema && Covers(grant.Table, right.Table)))
                     && (
                         grant.Columns is null
                         || (right.Columns is { } column
@@ -146,6 +146,16 @@ public sealed class MembersTablesTests(TestCluster cluster)
             );
         }
     }
+
+    /// <summary>Whether a grant's table, which may stand for several team tables, is the team table named.</summary>
+    private static bool Covers(string tables, string table) =>
+        tables switch
+        {
+            Policies.Every => true,
+            Policies.Written => !Policies.Unwritten.Contains(table),
+            Policies.Open => !Policies.Withheld.Contains(table),
+            _ => false,
+        };
 
     /// <summary>
     /// Who may read and who may change each column this release adds, and an invitation's token
