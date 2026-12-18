@@ -3,6 +3,322 @@
 # database describes; its text, each line after "| ". Written by `just cloud-snapshot` and held by
 # SnapshotTests; never edited by hand.
 
+MasterSql.AccountExists
+  file Data/MasterSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from operator.operator_account where id = @Id and removed_at is null) as is_taken
+
+MasterSql.AccountOfKey
+  file Data/MasterSql.cs
+  arguments CredentialKey
+    @CredentialId bytea
+    @team uuid
+  row KeyOwner
+    operator_id uuid
+  text
+    | select operator_id from operator.operator_credential where credential_id = @CredentialId
+
+MasterSql.BeginCeremony
+  file Data/MasterSql.cs
+  arguments NewCeremony
+    @Approval uuid
+    @CreatedAt timestamptz
+    @Enrolment uuid
+    @ExpiresAt timestamptz
+    @Id uuid
+    @Kind text
+    @Operator uuid
+    @Session uuid
+    @State text
+    @team uuid
+  row None
+  text
+    | insert into operator.operator_ceremony (id, kind, state, operator_id, enrolment_id, session_id, approval_id, created_at, expires_at)
+    | values (@Id, @Kind, @State, @Operator, @Enrolment, @Session, @Approval, @CreatedAt, @ExpiresAt)
+
+MasterSql.CloseEnrolmentsOf
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row None
+  text
+    | update operator.operator_enrolment set used_at = now() where operator_id = @Operator and used_at is null
+
+MasterSql.EndSession
+  file Data/MasterSql.cs
+  arguments TokenHash
+    @Hash bytea
+    @team uuid
+  row None
+  text
+    | update operator.operator_session set ended_at = now() where token_hash = @Hash and ended_at is null
+
+MasterSql.EndSessionsOf
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row None
+  text
+    | update operator.operator_session set ended_at = now() where operator_id = @Operator and ended_at is null
+
+MasterSql.EnrolmentToOpen
+  file Data/MasterSql.cs
+  arguments TokenHash
+    @Hash bytea
+    @team uuid
+  row EnrolmentRow
+    id uuid
+    operator_id uuid
+    name text
+  text
+    | select e.id, e.operator_id, a.name
+    | from operator.operator_enrolment e
+    | join operator.operator_account a on a.id = e.operator_id
+    | where e.token_hash = @Hash and e.used_at is null and e.expires_at > now() and a.removed_at is null
+    |     and not exists (select from operator.operator_credential c where c.operator_id = e.operator_id)
+
+MasterSql.FreePlaceOf
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row FreePlace
+    place smallint
+  text
+    | select min(p.place)::smallint as place
+    | from generate_series(1, 4) as p (place)
+    | where not exists (select from operator.operator_credential c where c.operator_id = @Operator and c.place = p.place)
+
+MasterSql.HoldAccount
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row OperatorRow
+    id uuid
+  text
+    | select id from operator.operator_account where id = @Operator and removed_at is null for update
+
+MasterSql.HoldAccountByName
+  file Data/MasterSql.cs
+  arguments OperatorName
+    @Name text
+    @team uuid
+  row OperatorRow
+    id uuid
+  text
+    | select id from operator.operator_account where name = @Name and removed_at is null for update
+
+MasterSql.HoldAccountOfSession
+  file Data/MasterSql.cs
+  arguments TokenHash
+    @Hash bytea
+    @team uuid
+  row OperatorRow
+    id uuid
+  text
+    | select a.id
+    | from operator.operator_session s
+    | join operator.operator_account a on a.id = s.operator_id
+    | where s.token_hash = @Hash and a.removed_at is null
+    | for update of a
+
+MasterSql.HoldEnrolment
+  file Data/MasterSql.cs
+  arguments EnrolmentId
+    @Enrolment uuid
+    @team uuid
+  row EnrolmentHeld
+    operator_id uuid
+  text
+    | select operator_id from operator.operator_enrolment
+    | where id = @Enrolment and used_at is null and expires_at > now()
+    | for update
+
+MasterSql.KeyCountOf
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row KeyCount
+    keys bigint
+  text
+    | select count(*) as keys from operator.operator_credential where operator_id = @Operator
+
+MasterSql.KeyOfAccount
+  file Data/MasterSql.cs
+  arguments PasskeyKey
+    @Account uuid
+    @CredentialId bytea
+    @team uuid
+  row StoredPasskey
+    public_key bytea
+    sign_count bigint
+    is_backup_eligible boolean
+    created_at timestamp with time zone
+  text
+    | select public_key, sign_count, is_backup_eligible, created_at
+    | from operator.operator_credential where operator_id = @Account and credential_id = @CredentialId
+
+MasterSql.KeysForLibrary
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row KeptPasskey
+    credential_id bytea
+    public_key bytea
+    sign_count bigint
+    is_backup_eligible boolean
+    created_at timestamp with time zone
+  text
+    | select credential_id, public_key, sign_count, is_backup_eligible, created_at
+    | from operator.operator_credential where operator_id = @Operator
+    | order by place
+
+MasterSql.KeysShown
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row KeyShown
+    place smallint
+    created_at timestamp with time zone
+    last_used_at timestamp with time zone
+  text
+    | select place, created_at, last_used_at from operator.operator_credential where operator_id = @Operator order by place
+
+MasterSql.MakeAccount
+  file Data/MasterSql.cs
+  arguments NewOperator
+    @Id uuid
+    @Name text
+    @team uuid
+  row None
+  text
+    | insert into operator.operator_account (id, name) values (@Id, @Name)
+
+MasterSql.MakeEnrolment
+  file Data/MasterSql.cs
+  arguments NewEnrolment
+    @CreatedAt timestamptz
+    @ExpiresAt timestamptz
+    @Id uuid
+    @Operator uuid
+    @ReplacesKeys boolean
+    @team uuid
+    @TokenHash bytea
+  row None
+  text
+    | insert into operator.operator_enrolment (id, operator_id, token_hash, replaces_keys, created_at, expires_at)
+    | values (@Id, @Operator, @TokenHash, @ReplacesKeys, @CreatedAt, @ExpiresAt)
+
+MasterSql.MakeSession
+  file Data/MasterSql.cs
+  arguments NewSession
+    @CreatedAt timestamptz
+    @ExpiresAt timestamptz
+    @Id uuid
+    @Operator uuid
+    @team uuid
+    @TokenHash bytea
+  row None
+  text
+    | insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at)
+    | values (@Id, @Operator, @TokenHash, @CreatedAt, @ExpiresAt)
+
+MasterSql.MoveKeyCount
+  file Data/MasterSql.cs
+  arguments PasskeyUse
+    @CredentialId bytea
+    @SignCount bigint
+    @team uuid
+    @User uuid
+  row PasskeyRow
+    id uuid
+  text
+    | update operator.operator_credential set sign_count = @SignCount, last_used_at = now()
+    | where operator_id = @User and credential_id = @CredentialId
+    |     and (sign_count < @SignCount or (sign_count = 0 and @SignCount = 0))
+    | returning id
+
+MasterSql.RemoveKeys
+  file Data/MasterSql.cs
+  arguments OperatorId
+    @Operator uuid
+    @team uuid
+  row None
+  text
+    | delete from operator.operator_credential where operator_id = @Operator
+
+MasterSql.SaveKey
+  file Data/MasterSql.cs
+  arguments NewKey
+    @CredentialId bytea
+    @Id uuid
+    @IsBackupEligible boolean
+    @Operator uuid
+    @Place smallint
+    @PublicKey bytea
+    @SignCount bigint
+    @team uuid
+    @Transports text[]
+  row None
+  text
+    | insert into operator.operator_credential (id, operator_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
+    | values (@Id, @Operator, @Place, @CredentialId, @PublicKey, @SignCount, @IsBackupEligible, @Transports)
+
+MasterSql.SessionOf
+  file Data/MasterSql.cs
+  arguments TokenHash
+    @Hash bytea
+    @team uuid
+  row SessionRow
+    id uuid
+    operator_id uuid
+    name text
+  text
+    | select s.id, s.operator_id, a.name
+    | from operator.operator_session s
+    | join operator.operator_account a on a.id = s.operator_id
+    | where s.token_hash = @Hash and s.ended_at is null and s.expires_at > now() and a.removed_at is null
+    | for share of s
+
+MasterSql.SpendCeremony
+  file Data/MasterSql.cs
+  arguments CeremonyToSpend
+    @Ceremony uuid
+    @Kind text
+    @Session uuid
+    @team uuid
+  row SpentOperatorCeremony
+    state text
+    operator_id uuid
+    enrolment_id uuid
+  text
+    | update operator.operator_ceremony set used_at = now()
+    | where id = @Ceremony and kind = @Kind and session_id is not distinct from @Session
+    |     and used_at is null and expires_at > now()
+    | returning state, operator_id, enrolment_id
+
+MasterSql.Teams
+  file Data/MasterSql.cs
+  arguments None
+    @team uuid
+  row RegisteredTeam
+    id uuid
+    name text
+    status text
+  text
+    | select id, name, status from operator.team order by name, id
+
 SignInAcrossTeamsSql.DeleteMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
   arguments AccountId

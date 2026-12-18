@@ -47,7 +47,8 @@ run "staging_has_the_sign_in_host" {
   assert {
     condition = (
       length(split(" ", output.settings)) == 3
-      && split(" ", output.settings)[2] == "master=INFERNO_ENVIRONMENT=staging"
+      && startswith(split(" ", output.settings)[2], "master=DATABASE_INSTANCE=")
+      && !strcontains(split(" ", output.settings)[2], "MAIL_KEY_SECRET=")
       && alltrue([for entry in split(" ", output.settings) : strcontains("${entry},", "INFERNO_ENVIRONMENT=staging,")])
     )
     error_message = "Staging's services would not be told that they are staging's."
@@ -73,8 +74,8 @@ run "staging_has_the_sign_in_host" {
   }
 
   assert {
-    condition     = output.commands == "break-glass make-team prove-mail support-person"
-    error_message = "Staging's run would not give the operator's commands break-glass, make-team, support-person and prove-mail (TEMPORARY) their image."
+    condition     = output.commands == "break-glass make-team prove-mail support-person master-enrol"
+    error_message = "Staging's run would not give the operator's commands break-glass, make-team, support-person, prove-mail (TEMPORARY) and master-enrol their image."
   }
 
   assert {
@@ -565,11 +566,11 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = (
-      toset(keys(google_sql_user.login)) == toset(["setup", "migrator", "server", "signin", "jobs"])
+      toset(keys(google_sql_user.login)) == toset(["setup", "migrator", "server", "signin", "jobs", "master"])
       && [for program, login in google_sql_user.login : program if length(login.database_roles) > 0] == ["setup"]
       && tolist(google_sql_user.login["setup"].database_roles) == tolist(["cloudsqlsuperuser"])
     )
-    error_message = "The logins are not the five of #434 so far, with the setup login alone able to make roles."
+    error_message = "The logins are not the six of #434 so far, with the setup login alone able to make roles."
   }
 
   assert {
@@ -597,7 +598,7 @@ run "the_database_is_as_declared" {
   assert {
     condition = alltrue([
       for job in google_cloud_run_v2_job.database_step : length(setsubtract(
-        ["DATABASE_ADMIN_ROLE", "DATABASE_LOGIN_SETUP", "DATABASE_LOGIN_MIGRATOR", "DATABASE_LOGIN_SERVER", "DATABASE_LOGIN_SIGNIN", "DATABASE_LOGIN_JOBS"],
+        ["DATABASE_ADMIN_ROLE", "DATABASE_LOGIN_SETUP", "DATABASE_LOGIN_MIGRATOR", "DATABASE_LOGIN_SERVER", "DATABASE_LOGIN_SIGNIN", "DATABASE_LOGIN_JOBS", "DATABASE_LOGIN_MASTER"],
         [for variable in job.template[0].template[0].containers[0].env : variable.name],
       )) == 0
     ])
@@ -615,9 +616,9 @@ run "the_database_is_as_declared" {
     condition = output.settings == join(" ", [
       "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
       "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
-      "master=INFERNO_ENVIRONMENT=staging",
+      "master=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
     ])
-    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, and the sign-in service's where the mail key is kept, and the master tool's environment alone."
+    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, and the sign-in service's where the mail key is kept."
   }
 }
 
@@ -781,7 +782,8 @@ run "the_desks_environment_is_refused" {
 # The module with the switch on: the master tool (master.tf), behind IAP on its own run.app address.
 # Each line is a rule that a later change could drop without any plan complaining: IAP on and the
 # invoker check on, so that only IAP's agent reaches the service; one instance at most; an account
-# of its own with no role; IAP's agent the only invoker; the pipeline's two grants, for its check,
+# of its own with a database login's two roles and no other, told the database, its login and the
+# environment, and its command, master-enrol; IAP's agent the only invoker; the pipeline's two grants, for its check,
 # and no person's grant, which the owner makes by hand (infra/bootstrap/master_access.sh).
 run "the_master_tool_is_behind_iap" {
   command = plan
@@ -891,17 +893,40 @@ run "the_master_tool_is_behind_iap" {
     error_message = "The pipeline may not sign as itself, or may sign as another account."
   }
 
-  # The master tool's account holds no role of the project's: it reaches nothing yet.
+  # The master tool's account holds the two roles a database login holds, to reach the instance and
+  # sign in as itself (database.tf), and no other role of the project's.
   assert {
-    condition = alltrue([
-      for grant in google_project_iam_member.database_access : grant.member != "serviceAccount:master@example.iam.gserviceaccount.com"
-    ])
-    error_message = "The master tool's account holds a role of the project's."
+    condition = toset([
+      for grant in google_project_iam_member.database_access : grant.role if grant.member == "serviceAccount:master@example.iam.gserviceaccount.com"
+    ]) == toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser"])
+    error_message = "The master tool's account does not hold exactly a database login's two roles."
   }
 
-  # The service is told its environment alone: no database yet.
+  # The service is told the database, its own login and the environment, and not where the mail
+  # key is kept.
   assert {
-    condition     = local.service_settings["master"] == { INFERNO_ENVIRONMENT = "staging" }
-    error_message = "The master tool is told more than its environment."
+    condition = local.service_settings["master"] == {
+      DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
+      DATABASE_NAME       = "inferno"
+      DATABASE_USER       = "master@example.iam"
+      INFERNO_ENVIRONMENT = "staging"
+    }
+    error_message = "The master tool is not told the database, its own login and the environment, and nothing else."
+  }
+
+  # master-enrol (#434 B9; slice 8, piece B2): a job of the master tool's code under its account
+  # and its login, reaching the database by Cloud Run's socket, never run again by itself.
+  assert {
+    condition = (
+      length(google_cloud_run_v2_job.master_enrol) == 1
+      && google_cloud_run_v2_job.master_enrol[0].name == "master-enrol"
+      && google_cloud_run_v2_job.master_enrol[0].template[0].template[0].service_account == "master@example.iam.gserviceaccount.com"
+      && google_cloud_run_v2_job.master_enrol[0].template[0].template[0].max_retries == 0
+      && {
+        for variable in google_cloud_run_v2_job.master_enrol[0].template[0].template[0].containers[0].env : variable.name => variable.value
+      } == local.service_settings["master"]
+      && one(google_cloud_run_v2_job.master_enrol[0].template[0].template[0].volumes[*].cloud_sql_instance[0].instances[0]) == google_sql_database_instance.main[0].connection_name
+    )
+    error_message = "master-enrol is not one job under the master tool's account and login, told what the service is told, on the database's socket, run once."
   }
 }

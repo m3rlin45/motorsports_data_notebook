@@ -120,6 +120,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "driver | MainDatabase | set transaction read write; set local role {role}",
                 "driver | Transaction | select set_config('audit.actor_kind', @kind, true), set_config('audit.actor_id', @id, true)",
                 "driver | Transaction | select set_config('lock_timeout', @most, true)",
+                "role | MasterDatabase | master_role",
                 "role | SignInDatabase | signin_role",
                 "role | SystemDatabase | system_role",
                 "role | TeamDatabase | team_role",

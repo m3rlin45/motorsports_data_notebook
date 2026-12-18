@@ -23,7 +23,35 @@ namespace InfernoCloud.Service;
 /// step (c)). No message has a <c>Reply-To</c>.
 /// </param>
 /// <param name="SenderName">The name mail is sent under, printable ASCII.</param>
-public sealed record Deployment(string WebOrigin, string SignInOrigin, string RelyingPartyId, string SenderAddress, string SenderName)
+/// <param name="MasterOrigin">
+/// The master tool's origin (#434 B9; slice 8): its Cloud Run service's own address in the form
+/// Cloud Run gives every service, <c>https://master-&lt;project number&gt;.&lt;region&gt;.run.app</c>, behind
+/// Identity-Aware Proxy (infra/README.md, "The master tool"). Not under the environment's domain,
+/// and served by no Hosting site.
+/// </param>
+/// <param name="MasterRelyingPartyId">
+/// The relying-party ID the operator's security keys are enrolled under: the master tool's host.
+/// Each <c>run.app</c> address is a registrable domain of its own (the public suffix list), so a
+/// key enrolled here is asked for on that host alone. It is not to change once a key is enrolled,
+/// so the service is never renamed and the project never moved.
+/// </param>
+/// <param name="MasterIapAudience">
+/// The audience of the assertion Identity-Aware Proxy signs for every request it lets through to
+/// the master tool (<c>x-goog-iap-jwt-assertion</c>), in IAP's form for a Cloud Run service,
+/// <c>/projects/&lt;project number&gt;/locations/&lt;region&gt;/services/master</c>: the same project and
+/// service as <paramref name="MasterOrigin"/>. The tool takes no request without it
+/// (<c>IapAssertion</c>). Null at a desk, where there is no IAP.
+/// </param>
+public sealed record Deployment(
+    string WebOrigin,
+    string SignInOrigin,
+    string RelyingPartyId,
+    string SenderAddress,
+    string SenderName,
+    string MasterOrigin,
+    string MasterRelyingPartyId,
+    string? MasterIapAudience
+)
 {
     /// <summary>The variable that names the environment.</summary>
     public const string Variable = "INFERNO_ENVIRONMENT";
@@ -35,7 +63,10 @@ public sealed record Deployment(string WebOrigin, string SignInOrigin, string Re
             "https://auth.staging.inferno.racing",
             "auth.staging.inferno.racing",
             "noreply@staging.inferno.racing",
-            "Inferno Racing (staging)"
+            "Inferno Racing (staging)",
+            "https://master-883572809751.asia-northeast1.run.app",
+            "master-883572809751.asia-northeast1.run.app",
+            "/projects/883572809751/locations/asia-northeast1/services/master"
         );
 
     /// <summary>
@@ -43,12 +74,21 @@ public sealed record Deployment(string WebOrigin, string SignInOrigin, string Re
     /// sign-in host is the name main.tf says the switch is to be turned on with, not yet declared.
     /// </summary>
     public static Deployment Production { get; } =
-        new("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing", "noreply@inferno.racing", "Inferno Racing");
+        new(
+            "https://inferno.racing",
+            "https://auth.inferno.racing",
+            "auth.inferno.racing",
+            "noreply@inferno.racing",
+            "Inferno Racing",
+            "https://master-113795248249.asia-northeast1.run.app",
+            "master-113795248249.asia-northeast1.run.app",
+            "/projects/113795248249/locations/asia-northeast1/services/master"
+        );
 
 #if DEBUG
     /// <summary>
-    /// A run at a desk (#434, slice 4): the web server on port 8080 and the sign-in service on
-    /// 8081 of <c>localhost</c>, so that a real browser can enrol and sign in against a local
+    /// A run at a desk (#434, slice 4): the web server on port 8080, the sign-in service on 8081 and
+    /// the master tool on 8082 of <c>localhost</c>, so that a real browser can enrol and sign in against a local
     /// database. Told it, each service listens on the loopback alone, serves its site's pages
     /// itself and reaches a database by host and port with no password
     /// (<c>DatabaseSettings.FromLocal</c>). Mail is not sent from a desk, which has no key: it is
@@ -58,7 +98,16 @@ public sealed record Deployment(string WebOrigin, string SignInOrigin, string Re
     /// unknown and stops a program at start, and none of what hangs from it exists.
     /// </summary>
     public static Deployment Local { get; } =
-        new("http://localhost:8080", "http://localhost:8081", "localhost", "noreply@desk.example", "Inferno Racing (desk)");
+        new(
+            "http://localhost:8080",
+            "http://localhost:8081",
+            "localhost",
+            "noreply@desk.example",
+            "Inferno Racing (desk)",
+            "http://localhost:8082",
+            "localhost",
+            null
+        );
 #endif
 
     /// <summary>The names this build knows, as a refusal lists them.</summary>

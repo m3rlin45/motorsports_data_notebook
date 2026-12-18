@@ -136,6 +136,7 @@ locals {
     server   = google_service_account.server.email
     signin   = google_service_account.sign_in[0].email
     jobs     = google_service_account.jobrunner[0].email
+    master   = google_service_account.master[0].email
   } : {}
 
   # A service account's name as a database user: its address without the last part.
@@ -158,7 +159,7 @@ locals {
   # (cloud/Service/Deployment.cs; the environment's name is behind the same switch), and the
   # sign-in service's program where the mail key is kept (sign_in.tf): a service's revisions by
   # the deploy step (the `settings` output), an operator's command by its job (sign_in.tf), the
-  # job runner by its job (jobs.tf).
+  # job runner by its job (jobs.tf), the master tool's command by its job (master.tf).
   program_settings = {
     for program, user in local.database_users : program => merge(
       local.database_settings,
@@ -241,6 +242,7 @@ resource "google_cloud_run_v2_job" "database_step" {
               DATABASE_LOGIN_SERVER   = local.database_users["server"]
               DATABASE_LOGIN_SIGNIN   = local.database_users["signin"]
               DATABASE_LOGIN_JOBS     = local.database_users["jobs"]
+              DATABASE_LOGIN_MASTER   = local.database_users["master"]
             },
           )
 

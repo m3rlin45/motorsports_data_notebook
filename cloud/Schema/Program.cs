@@ -58,7 +58,8 @@ try
         Migrator: Required("DATABASE_LOGIN_MIGRATOR"),
         Server: Required("DATABASE_LOGIN_SERVER"),
         SignIn: Required("DATABASE_LOGIN_SIGNIN"),
-        Jobs: Required("DATABASE_LOGIN_JOBS")
+        Jobs: Required("DATABASE_LOGIN_JOBS"),
+        Master: Required("DATABASE_LOGIN_MASTER")
     );
     var admin = Required("DATABASE_ADMIN_ROLE");
 
