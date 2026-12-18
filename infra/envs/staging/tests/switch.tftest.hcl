@@ -176,6 +176,86 @@ run "the_job_runner_runs_hourly_as_itself" {
   }
 }
 
+# The owner hears when the job runner stops (#433, ruling 111; runner_alert.tf): one mail when an
+# execution fails, one when none has finished for three and a half hours, each once an incident,
+# and no channel declared, so that the owner's address is in no file, plan or state.
+run "the_owner_hears_when_the_job_runner_stops" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.jobs_failed) == 1
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].filter) == "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"jobs\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\" AND metric.labels.result = \"failed\""
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].comparison) == "COMPARISON_GT"
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].threshold_value) == 0
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[*].duration) == "0s"
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[0].aggregations[*].alignment_period) == "7200s"
+      && one(google_monitoring_alert_policy.jobs_failed[0].conditions[0].condition_threshold[0].aggregations[*].per_series_aligner) == "ALIGN_SUM"
+    )
+    error_message = "The job runner's failure alert does not open at the first failed execution of the job \"jobs\", counted over two hours."
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.jobs_absent) == 1
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[*].filter) == "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"jobs\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\""
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[*].duration) == "12600s"
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[0].aggregations[*].cross_series_reducer) == "REDUCE_SUM"
+      && one(google_monitoring_alert_policy.jobs_absent[0].conditions[0].condition_absent[0].aggregations[*].alignment_period) == "300s"
+    )
+    error_message = "The job runner's absence alert does not open when no execution of \"jobs\", of either result together, has finished for three and a half hours."
+  }
+
+  assert {
+    condition = (
+      one(google_monitoring_alert_policy.jobs_failed[0].alert_strategy[*].notification_prompts) == tolist(["OPENED"])
+      && one(google_monitoring_alert_policy.jobs_absent[0].alert_strategy[*].notification_prompts) == tolist(["OPENED"])
+    )
+    error_message = "An alert of the job runner mails more than once an incident."
+  }
+
+  assert {
+    condition     = one(google_monitoring_alert_policy.jobs_failed[0].alert_strategy[*].auto_close) == "1800s"
+    error_message = "The job runner's failure alert does not close half an hour after its series stops, so a second failure could mail nobody."
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.jobs_failed[0].notification_channels) == 0
+      && length(google_monitoring_alert_policy.jobs_absent[0].notification_channels) == 0
+    )
+    error_message = "An alert of the job runner declares a channel: the owner's address would be in the plan and the state."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.jobs_failed[0].user_labels == tomap({ mails = "owner" })
+      && google_monitoring_alert_policy.jobs_absent[0].user_labels == tomap({ mails = "owner" })
+    )
+    error_message = "An alert of the job runner lacks the label infra/bootstrap/owner_alerts.sh finds it by."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(google_monitoring_alert_policy.jobs_failed[0].documentation[*].content), "gcloud run jobs executions list --job=jobs --region=asia-northeast1 --project=example")
+      && strcontains(one(google_monitoring_alert_policy.jobs_absent[0].documentation[*].content), "gcloud scheduler jobs describe jobs-hourly --location=asia-northeast1 --project=example")
+      && one(google_monitoring_alert_policy.jobs_failed[0].documentation[*].subject) == "staging: the job runner failed"
+      && one(google_monitoring_alert_policy.jobs_absent[0].documentation[*].subject) == "staging: the job runner has not run"
+    )
+    error_message = "A mail of the job runner's alerts does not say the environment and where to look."
+  }
+}
+
 # The module with the switch on: the operator's commands (#434 B9, B10), each a job of the
 # sign-in service's code under its account and its login, told the database and the environment.
 run "the_operators_commands_are_the_sign_in_services" {
