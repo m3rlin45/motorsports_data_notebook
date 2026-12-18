@@ -95,3 +95,23 @@ h2 { margin: 2rem 0 0; font-size: 1.15rem; font-weight: 600; }
 }
 .leaving .begin { background: #fff; color: #111; border: 1px solid #999; }
 .leaving .begin:disabled { color: #999; }
+.passkeys { margin: 0.5rem 0 0; padding: 0; list-style: none; text-align: left; }
+.passkeys li { margin: 0.75rem 0 0; }
+.passkeys strong { overflow-wrap: anywhere; }
+.passkeys .detail { display: block; color: #555; font-size: 0.85em; }
+.passkeys li button { display: inline-block; width: auto; margin: 0.5rem 0.5rem 0 0; padding: 0.4rem 0.9rem; font-size: 0.9em; }
+.passkeys .begin, .question .begin, .adding .begin { background: #fff; color: #111; border: 1px solid #999; }
+.passkeys .begin:disabled, .question .begin:disabled, .adding .begin:disabled { color: #999; }
+.question, .adding { margin: 1rem 0 0; text-align: left; }
+.question p { overflow-wrap: anywhere; }
+.question label, .adding label { display: block; margin: 1rem 0 0; color: #555; overflow-wrap: anywhere; }
+.question input, .adding input {
+  display: block;
+  width: 100%;
+  margin: 0.25rem 0 0;
+  padding: 0.75rem;
+  border: 1px solid #888;
+  border-radius: 0.5rem;
+  font: inherit;
+  box-sizing: border-box;
+}

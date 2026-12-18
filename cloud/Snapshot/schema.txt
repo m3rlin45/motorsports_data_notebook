@@ -48,8 +48,10 @@ account.credential
   column transports text[]
   column created_at timestamp with time zone not null default now()
   column last_used_at timestamp with time zone
+  column label text
   constraint credential_credential_id_key UNIQUE (credential_id)
   constraint credential_credential_id_length CHECK (((octet_length(credential_id) >= 1) AND (octet_length(credential_id) <= 1023)))
+  constraint credential_label_shape CHECK (((label IS NULL) OR (((char_length(label) >= 1) AND (char_length(label) <= 60)) AND (label = btrim(label)) AND (label !~ (((((((((((((((((((((((((((((((((((((((((((((((((('['::text || chr(1)) || '-'::text) || chr(31)) || chr(127)) || '-'::text) || chr(159)) || chr(173)) || chr(1536)) || '-'::text) || chr(1541)) || chr(1564)) || chr(1757)) || chr(1807)) || chr(2192)) || '-'::text) || chr(2193)) || chr(2274)) || chr(6158)) || chr(8203)) || '-'::text) || chr(8207)) || chr(8234)) || '-'::text) || chr(8238)) || chr(8288)) || '-'::text) || chr(8292)) || chr(8294)) || '-'::text) || chr(8303)) || chr(65279)) || chr(65529)) || '-'::text) || chr(65531)) || chr(69821)) || chr(69837)) || chr(78896)) || '-'::text) || chr(78911)) || chr(113824)) || '-'::text) || chr(113827)) || chr(119155)) || '-'::text) || chr(119162)) || chr(917505)) || chr(917536)) || '-'::text) || chr(917631)) || ']'::text)))))
   constraint credential_pkey PRIMARY KEY (id)
   constraint credential_place_range CHECK (((place >= 1) AND (place <= 10)))
   constraint credential_sign_count_range CHECK (((sign_count >= 0) AND (sign_count <= '4294967295'::bigint)))
@@ -141,10 +143,13 @@ account.webauthn_ceremony
   column expires_at timestamp with time zone not null
   column used_at timestamp with time zone
   column recovery_id uuid
+  column user_id uuid
+  constraint webauthn_ceremony_account_binding CHECK (((user_id IS NULL) OR ((invitation_id IS NULL) AND (recovery_id IS NULL))))
   constraint webauthn_ceremony_invitation CHECK (((team_id IS NULL) = (invitation_id IS NULL)))
   constraint webauthn_ceremony_one_binding CHECK (((recovery_id IS NULL) OR (invitation_id IS NULL)))
   constraint webauthn_ceremony_pkey PRIMARY KEY (id)
   constraint webauthn_ceremony_recovery_fkey FOREIGN KEY (recovery_id) REFERENCES account.recovery(id) ON DELETE CASCADE
+  constraint webauthn_ceremony_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
 
 operator.policy_script
   column one boolean not null default true

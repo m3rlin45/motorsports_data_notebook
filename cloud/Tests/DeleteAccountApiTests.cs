@@ -40,7 +40,10 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
     /// Every row of every table of ours (every schema but the database's own), each as the JSON of
     /// the whole row, by table: what the tests compare before and after.
     /// </summary>
-    private async Task<Dictionary<string, HashSet<string>>> EveryRowAsync()
+    private Task<Dictionary<string, HashSet<string>>> EveryRowAsync() => EveryRowAsync(cluster);
+
+    /// <inheritdoc cref="EveryRowAsync()"/>
+    internal static async Task<Dictionary<string, HashSet<string>>> EveryRowAsync(TestCluster cluster)
     {
         await using var look = cluster.AsSuperuser();
         var tables = await look.ScalarAsync<string[]>(
@@ -61,7 +64,7 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
     }
 
     /// <summary>The rows of <paramref name="from"/> that <paramref name="to"/> does not have, each with its table.</summary>
-    private static List<(string Table, JsonObject Row)> Missing(Dictionary<string, HashSet<string>> from, Dictionary<string, HashSet<string>> to) =>
+    internal static List<(string Table, JsonObject Row)> Missing(Dictionary<string, HashSet<string>> from, Dictionary<string, HashSet<string>> to) =>
         [.. from.SelectMany(table => table.Value.Except(to[table.Key]).Select(row => (table.Key, JsonNode.Parse(row)!.AsObject())))];
 
     /// <summary>A pass planted in the database, the account's or a team's: the token the page would hold, made <paramref name="ago"/> before now.</summary>
