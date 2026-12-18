@@ -969,7 +969,7 @@ while the 14 days run (below). Its rows stay until the purge.
   audit row for the mark (`team marked for deletion`), the restore (`team restored`) and purge
   now (`team to be purged now`), whatever statement made it, a bare update included, as
   `team.membership_audit` does for a membership. It names the actor the sign-in service set for
-  the transaction (the owner's account, as `user`), or else the role that wrote; its detail is the
+  the transaction (the owner's account, as `user`; the operator, as `operator` with no id), or else the role that wrote; its detail is the
   status before and after and the mark. A change that moves no mark (a status set by hand) writes
   nothing there. The steps write no audit row of their own.
 - **An acceptance of an invitation** shares the registry row (`for share`) before the
@@ -979,6 +979,35 @@ while the 14 days run (below). Its rows stay until the purge.
   step that takes the row takes it before the team's lock (the mark, the restore, purge now, an
   acceptance), the job runner's claim takes the row alone, and nothing that holds the team's
   lock changes the row.
+- **The operator's mark of a team with no owner** (ruling 108; `cloud/Data/SignInDatabase.OperatorMark.cs`,
+  `cloud/SignIn/MarkTeamCommand.cs`): `mark-team mark TEAM NAME` and `mark-team restore TEAM`, a
+  command of the sign-in service's code, run under its login as make-team is, since the trigger lets
+  that role alone move a mark. A team has no owner while no membership of it has the role `owner`;
+  one whose owner's person is removed still has one. The mark, in one transaction: the registry
+  row held, which must be `active`; the team's lock, which must find no owner; no membership of
+  the team at all; the name given, which must be the registry's as it is; the mark, by no account
+  (`deleted_by` empty), with the operator named as the transaction's actor, so that the registry's
+  trigger writes the team's audit row as `operator` with no id; then the entry in the operator's
+  log (`team-mark/TEAM-mark-ATTEMPT.json`, ids and times only), before the commit: an entry not
+  written rolls the mark back. The restore takes the same holds and moves a team that is `deleted`
+  with its 14 days running, marked by nobody, and that still has no owner; its
+  entry is `team-mark/TEAM-restore-ATTEMPT.json`. A team its owner marked is its owner's to
+  restore. An acceptance of the team's owner's invitation, the one way a team with no owner
+  gains one, shares the registry row first: one under way is waited for and the mark then finds
+  the owner; one after the mark finds the team marked and is refused. Nobody is mailed: a team
+  has members only while it has one owner (`team.membership_one_owner`), so a team with none has
+  nobody in it to tell; the run's last line says so.
+- **Built without a ruling** (the operator's mark): a team whose owner's membership remains with
+  its person removed has an owner, and is refused; nobody is mailed at the mark or the restore,
+  there being no member, and the owner's pending invitation is left as it is (it cannot be
+  accepted while the team is marked); the operator restores only a team the operator marked
+  (`deleted_by` empty), within its 14 days and with no owner, and has no purge now; the mark
+  refuses a team with any membership at all, which the trigger already makes impossible, so that
+  nobody in the team goes untold, and the restore does not look, since a restore refused would
+  leave the team to its purge.
+- **Not yet** (the operator's mark): the program does not start `mark-team`, no job or script
+  runs it, and its log is the tests' stand-in (`IOperatorMarkLog`); the operator's log in its
+  bucket, the job's command and its script come with the break-glass command's log.
 - **Deleting an owner's account** is refused while it owns a team, marked or not: the page says,
   for a team being deleted, to purge it now and come back after the purge, or to restore it and
   hand it over.
@@ -997,11 +1026,14 @@ while the 14 days run (below). Its rows stay until the purge.
 - Tested on a real PostgreSQL 18: every move of the trigger by each role; the restore and purge
   now with every row of every table before and after; every refusal, changing nothing; with
   real concurrency in both orders, the restore against purge now, against the account's deletion
-  and against its recovery, and a mark against an acceptance; and an instance of the release
+  and against its recovery, and a mark against an acceptance; the operator's mark and restore with
+  every row of every table before and after, every refusal changing nothing and writing no
+  entry, and, in both orders, the mark against the owner's invitation accepted (by a new account
+  and by one that exists) and against the owner's own mark (`OperatorMarkTests`,
+  `OperatorMarkLockTests`); and an instance of the release
   before, with its rows, taking `0010` in one deploy that changes none of them.
-- **Not built here**: the mark itself (the owner's, on the members page, and the operator's
-  command for a team with no owner), the purge and its job, and the ledger's entry for a purged
-  team.
+- **Not built here**: the owner's mark, on the members page, the purge and its job, and the
+  ledger's entry for a purged team.
 - **Proved over every table**: `DeleteAccountApiTests` reads every row of every table before and
   after and holds the difference to exactly the rows above, beside a second account that is a
   member of the same teams and whose every row is unchanged; the owner's refusal and every other

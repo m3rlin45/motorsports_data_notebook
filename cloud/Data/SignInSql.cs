@@ -1475,6 +1475,40 @@ internal static class SignInSql
     );
 
     /// <summary>
+    /// The team marked for deletion (#433, rulings 107 and 108): `deleted`, marked now, purged 14
+    /// days on, as the trigger's first move has it; by the owner's account, or by none where the
+    /// operator marks a team that has no owner. One row, or none where the team is not active. The
+    /// caller holds the registry's row, found active, so one row is what it finds. The times are
+    /// the ones the registry's trigger lets the sign-in service's role mark a team with, the 14 days
+    /// added in UTC.
+    /// </summary>
+    internal static readonly Statement<TeamMark, None> MarkTeam = Statement<TeamMark, None>.Of(
+        """
+        update operator.team set status = 'deleted', deleted_at = now(),
+            purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @User
+        where id = @team and status = 'active'
+        """
+    );
+
+    /// <summary>
+    /// Whether the team has any membership at all, ended, removed or a support one included. A team
+    /// with no owner has none (the trigger `team.membership_one_owner`); the operator's mark reads
+    /// it so that "nobody in the team is told" is found, not assumed.
+    /// </summary>
+    internal static readonly Statement<TeamAt, Taken> AnyMembershipOfTeam = Statement<TeamAt, Taken>.Of(
+        "select exists (select from team.membership where team_id = @team) as is_taken"
+    );
+
+    /// <summary>
+    /// A marked team's mark: when it was marked, when it is purged, and by which account (none
+    /// where the operator marked it, #433, ruling 108). No row where the team is not marked
+    /// `deleted`. Read by a step that holds the registry's row.
+    /// </summary>
+    internal static readonly Statement<TeamAt, TeamMarkRow> MarkOfTeam = Statement<TeamAt, TeamMarkRow>.Of(
+        "select deleted_at, purge_after, deleted_by from operator.team where id = @team and status = 'deleted'"
+    );
+
+    /// <summary>
     /// Whether the link names an invitation that could be accepted but for its team's mark: pending
     /// and unexpired, not revoked, with its address, of a team that is deleted or being purged. Its
     /// page then says the team cannot be joined now, where an invitation that cannot be accepted
@@ -1497,6 +1531,12 @@ internal sealed record Address(string Email);
 
 /// <summary>Whether something is already there.</summary>
 internal sealed record Taken(bool IsTaken);
+
+/// <summary>A team's mark: the team, and the account of its owner, who marks it; none for the operator (#433, ruling 108).</summary>
+internal sealed record TeamMark(Guid Team, Guid? User);
+
+/// <summary>A marked team's mark: when it was marked, when it is purged, and by which account; none for the operator.</summary>
+internal sealed record TeamMarkRow(DateTime DeletedAt, DateTime PurgeAfter, Guid? DeletedBy);
 
 /// <summary>A team's row in the registry.</summary>
 internal sealed record RegistryRow(Guid Team, string Name);
