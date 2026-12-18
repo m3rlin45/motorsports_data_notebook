@@ -26,7 +26,7 @@ public sealed class ClearAddressTests(TestCluster cluster)
     }
 
     /// <summary>Every row of the account's, the team's and the operator's tables, a line each, as JSON, but for the migration's own records.</summary>
-    private static async Task<List<string>> EveryRowAsync(NpgsqlConnection look)
+    internal static async Task<List<string>> EveryRowAsync(NpgsqlConnection look)
     {
         var tables = await look.ScalarAsync<string[]>(
             """

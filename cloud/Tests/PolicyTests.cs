@@ -206,6 +206,16 @@ public sealed class PolicyTests(TestCluster cluster)
         ("signin_role", "select (removed_at)", "operator_account"),
         ("signin_role", "select (id)", "operator_credential"),
         ("signin_role", "select (operator_id)", "operator_credential"),
+        .. Policies.ForgetsBy.Select(column => ("guard_owner", $"select ({column})", "operator_action")),
+        ("guard_owner", "delete", "operator_action"),
+        ("guard_owner", "select (action_id)", "operator_action_address"),
+        ("guard_owner", "delete", "operator_action_address"),
+        ("guard_owner", "select (expires_at)", "operator_ceremony"),
+        ("guard_owner", "delete", "operator_ceremony"),
+        ("guard_owner", "select (expires_at)", "operator_session"),
+        ("guard_owner", "delete", "operator_session"),
+        ("guard_owner", "select (expires_at)", "operator_enrolment"),
+        ("guard_owner", "delete", "operator_enrolment"),
     ];
 
     /// <summary>
@@ -242,6 +252,12 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string SupportUsesGuard =
         "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to support_role";
 
+    /// <summary>The job runner's way to the deletion of the operator's records past their ages (#674): the guard's schema, and the function.</summary>
+    private const string SystemUsesGuard =
+        "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to system_role";
+    private const string SystemMayRun =
+        "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role";
+
     /// <summary>The functions as the first pass makes them, and the rights to run them.</summary>
     private static readonly string[] FunctionsMade =
     [
@@ -255,6 +271,7 @@ public sealed class PolicyTests(TestCluster cluster)
             + "guard.enter(hash bytea, OUT person_id uuid, OUT role text, OUT scoped boolean, OUT fresh boolean) to team_role",
         TeamNameMayRun,
         .. SupportMayRun,
+        SystemMayRun,
     ];
 
     /// <summary>Who may ask the name of the team entered: the web server's role.</summary>
@@ -294,6 +311,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 MasterUsesOperator,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
                 SupportUsesGuard,
+                SystemUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 .. FunctionsMade,
             ],
@@ -440,7 +458,7 @@ public sealed class PolicyTests(TestCluster cluster)
             drop function {string.Join(", ", Function.All.Select(function => $"{function.Schema}.{function.Name}"))};
             alter default privileges for role {Roles.Migrator} grant execute on functions to public;
             alter default privileges for role {Roles.GuardOwner} grant execute on functions to public;
-            revoke usage on schema {Roles.GuardSchema} from {Roles.Migrator};
+            revoke usage on schema {Roles.GuardSchema} from {Roles.Migrator}, {Roles.System};
             revoke usage on schema {Roles.TeamSchema}, {Roles.GuardSchema} from {Roles.Support};
             drop role {Roles.Support};
             update {Migrator.PolicyTable} set hash = 'the policy script of 813262838';
@@ -481,6 +499,7 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 SupportUsesTeam,
                 SupportUsesGuard,
+                SystemUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
                 .. FunctionsMade,
             ],
@@ -1081,7 +1100,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 74 change(s).",
+                "The policy script made 88 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -1275,7 +1294,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
         .. OperatorAccountsTaken[2..],
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
-        "The policy script made 55 change(s).",
+        "The policy script made 69 change(s).",
         "The catalog test passed.",
         "The database is at version 12.",
     ];
@@ -1342,6 +1361,8 @@ public sealed class PolicyTests(TestCluster cluster)
             "each role that works in a schema of migrator's may use it: grant usage on schema team to system_role",
             "each role that works in a schema of migrator's may use it: grant usage on schema account to system_role",
             "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
+            SystemUsesGuard,
+            SystemMayRun,
             "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
             + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
             "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
@@ -1475,6 +1496,87 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The job runner's deletion of the operator's records past their ages (#674): an instance as
+    /// the operator's actions left it (the policy script of the release before recorded, no such
+    /// function, the runner given nothing in the guard's schema, the guard's owner nothing on the
+    /// operator's records), holding an operator, a session and an action, takes the function, the
+    /// runner's right to run it and the guard's rights to read the times and delete in one deploy
+    /// that changes no row and no right of any role on a table but the guard's owner's, and the
+    /// next deploy changes nothing. That state is made by a deploy of this release, less what the
+    /// deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheOperatorsActionsTakesTheDeletionOfOldRecordsInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        await using var look = cluster.AsSuperuser();
+        await using (var hand = await look.OpenConnectionAsync(Cancel))
+        {
+            var who = await OperatorAgeTests.OperatorAsync(hand);
+            await OperatorAgeTests.PlantAsync(hand, who, "session", "181 days");
+            await OperatorAgeTests.PlantAsync(hand, who, "approved", "2 days");
+        }
+
+        await look.RunAsync(
+            $"""
+            drop function guard.operator_forget();
+            revoke usage on schema {Roles.GuardSchema} from {Roles.System};
+            revoke delete on {string.Join(", ", OperatorAgeTests.Tables.Select(table => $"operator.{table}"))} from {Roles.GuardOwner};
+            revoke select ({string.Join(", ", Policies.ForgetsBy)}) on operator.operator_action from {Roles.GuardOwner};
+            revoke select (action_id) on operator.operator_action_address from {Roles.GuardOwner};
+            revoke select (expires_at) on operator.operator_ceremony, operator.operator_session, operator.operator_enrolment from {Roles.GuardOwner};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.GuardOwner);
+        const string GuardOnRecords =
+            $"""
+            select count(*) from (
+                select from pg_class c cross join lateral aclexplode(c.relacl) a
+                where c.relnamespace = 'operator'::regnamespace and a.grantee = '{Roles.GuardOwner}'::regrole and c.relname like 'operator_%'
+                union all
+                select from pg_class c join pg_attribute t on t.attrelid = c.oid cross join lateral aclexplode(t.attacl) a
+                where c.relnamespace = 'operator'::regnamespace and a.grantee = '{Roles.GuardOwner}'::regrole and c.relname like 'operator_%') r
+            """;
+        Assert.Equal(0L, await look.ScalarAsync<long>(GuardOnRecords, Cancel));
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("operator.operator_action_address: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            SystemUsesGuard,
+            $"the function guard.operator_forget is as written: {Function.All.Single(function => function.Name == "operator_forget").Create}",
+            SystemMayRun,
+            .. OperatorAccountsTaken.Where(line => line.StartsWith("guard_owner may", StringComparison.Ordinal)),
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.GuardOwner));
+        Assert.Equal(14L, await look.ScalarAsync<long>(GuardOnRecords, Cancel));
+        await NothingToChange();
+    }
+
+    /// <summary>
     /// Every right on a table of ours and on each of its columns that a role other than the one
     /// named holds, as one line each: to see that a release changes none but that role's.
     /// </summary>
@@ -1568,7 +1670,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 LabelGiven,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 53 change(s).",
+                "The policy script made 67 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -1756,7 +1858,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. OperatorAccountsTaken[..2],
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 52 change(s).",
+                "The policy script made 66 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
