@@ -21,6 +21,9 @@ Usage (driven by the MSBuild target in TirePressureCalculator.Core.csproj):
 
 The source variable font is downloaded on first run and cached under
 `--cache-dir`. Subsequent builds only re-subset when `--strings` changes.
+It is downloaded from a fixed commit of google/fonts, tried again a few times
+when the download fails, and refused unless its SHA-256 is the recorded one
+(#603); a cached copy is held to the same digest.
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ import argparse
 import hashlib
 import json
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -35,14 +39,23 @@ from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
+# The variable font at the last commit of google/fonts that changed it
+# (295d98a, 2022-11-03, "Noto Sans JP: Version 2.004-H2 added"), which is also
+# what main serves as of 2026-12-17: a fixed commit, so the file cannot change
+# under the build.
 SOURCE_FONT_URL = (
-    "https://github.com/google/fonts/raw/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
+    "https://raw.githubusercontent.com/google/fonts/"
+    "295d98a7a0c17c68f1341eaeea354e7960ea70d3/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
 )
-# SHA-256 of the upstream variable font as of 2026-05; recorded so a future
-# upstream change is at least visible in the build log.
+# SHA-256 of that file (9,589,900 bytes), read on 2026-12-17. A download or a
+# cached copy with any other digest is refused.
 SOURCE_FONT_SHA256 = (
-    "e6b8b6e3f8b0e51c93c0a4bb1fc7be7c8b8d6d1c5a4b8e8a4f0e8a0b4f8e0a8b0"
+    "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"
 )
+# A failed download (a 504 has been seen) is tried again after these pauses, in
+# seconds; each try gives up after DOWNLOAD_TIMEOUT seconds without an answer.
+DOWNLOAD_PAUSES = (10, 30, 60)
+DOWNLOAD_TIMEOUT = 120
 TARGET_FAMILY_NAME = "Noto Sans JP"
 
 
@@ -60,18 +73,47 @@ def collect_characters(strings_path: Path) -> str:
     return "".join(chr(c) for c in range(0x20, 0x7F)) + "°" + ja_chars
 
 
+def download_source_font() -> bytes:
+    """The source font's bytes, tried again after each pause in DOWNLOAD_PAUSES.
+
+    A try fails on a network error, an HTTP error or a digest that is not
+    SOURCE_FONT_SHA256 (a truncated or replaced file); the last failure ends
+    the build.
+    """
+    tries = len(DOWNLOAD_PAUSES) + 1
+    for attempt in range(1, tries + 1):
+        print(f"  Downloading {SOURCE_FONT_URL} (try {attempt} of {tries})")
+        try:
+            with urllib.request.urlopen(SOURCE_FONT_URL, timeout=DOWNLOAD_TIMEOUT) as resp:
+                data = resp.read()
+            digest = hashlib.sha256(data).hexdigest()
+            if digest == SOURCE_FONT_SHA256:
+                return data
+            problem = f"SHA-256 {digest}, not the recorded {SOURCE_FONT_SHA256}"
+        except OSError as error:  # URLError, HTTPError and timeouts are all OSErrors
+            problem = str(error)
+        print(f"  Download failed: {problem}")
+        if attempt < tries:
+            pause = DOWNLOAD_PAUSES[attempt - 1]
+            print(f"  Trying again in {pause} s")
+            time.sleep(pause)
+    raise SystemExit(f"error: the source font could not be downloaded in {tries} tries")
+
+
 def ensure_source_font(cache_dir: Path) -> Path:
-    """Download the upstream Noto Sans JP variable font once."""
+    """Download the upstream Noto Sans JP variable font once, and check it."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     source = cache_dir / "NotoSansJP-VF.ttf"
     if source.exists():
-        return source
-    print(f"  Downloading {SOURCE_FONT_URL}")
-    with urllib.request.urlopen(SOURCE_FONT_URL) as resp:
-        data = resp.read()
-    digest = hashlib.sha256(data).hexdigest()
-    print(f"  SHA-256 of fetched font: {digest}")
-    source.write_bytes(data)
+        if hashlib.sha256(source.read_bytes()).hexdigest() == SOURCE_FONT_SHA256:
+            return source
+        print("  The cached source font is not the recorded one; downloading it again")
+    data = download_source_font()
+    # Written beside the cache and then renamed, so that a build stopped midway
+    # leaves no partial file to be taken for the font.
+    partial = source.with_suffix(".partial")
+    partial.write_bytes(data)
+    partial.replace(source)
     return source
 
 
