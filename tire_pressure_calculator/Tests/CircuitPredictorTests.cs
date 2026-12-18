@@ -633,13 +633,22 @@ public class CircuitPredictorTests
             // out-lap are simulated (the regeneration script's check)
             bool simulated = new[] { Get("heat"), Get("lap_time"), Get("outlap") }.All(k => k == "sim");
             Assert.True(simulated == model.HasPrediction(track, car, cond), $"{label}: prediction");
+            // a cell with no answer says why (#547)
+            Assert.True(simulated != cell.TryGetProperty("reason", out _), $"{label}: reason");
             if (simulated)
                 Assert.True(double.IsFinite(p.Predict(track, car, cond, 5, 18.0, null, null, "fl", 1.7).ColdPressureBar),
                     label);
             else
                 Assert.Throws<NoPredictionException>(() => p.Predict(track, car, cond, 5, 18.0, null, null, "fl", 1.7));
         }
-        Assert.True(offered.SetEquals(listed), "entry_coverage lists every offered cell, and only those");
+        // every offered cell is listed and answered; the others listed are
+        // the cells with no answer (a pooled car, a car not simulated)
+        Assert.True(offered.IsSubsetOf(listed), "entry_coverage lists every offered cell");
+        foreach (var key in offered)
+        {
+            var parts = key.Split('|');
+            Assert.True(model.HasPrediction(parts[0], parts[1], parts[2]), $"{key}: offered and answered");
+        }
     }
 
     [Fact]

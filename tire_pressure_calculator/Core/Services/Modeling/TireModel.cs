@@ -18,7 +18,9 @@ public sealed class TireModel
     // through its per-corner heat input q_typ_by_corner / outlap_q_by_corner).
     // Older artifacts carried K values fitted against c_track and are no
     // longer loadable.
-    public const int SupportedSchemaVersion = 5;
+    // v6 (#547): the entry tables hold simulated rows only; a v5 artifact's
+    // logged rows are never read, so it loads too. Mirrors model.js.
+    public const int SupportedSchemaVersion = 6;
     public const int MinSupportedSchemaVersion = 5;
 
     /// <summary>Where an entry row's numbers come from (its <c>source</c>,

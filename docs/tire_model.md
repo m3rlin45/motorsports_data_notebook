@@ -1640,7 +1640,9 @@ drawing conclusions about the tread constants.
 ### 2.7 Artifact: `tire_model.json`
 
 The model serializes to a versioned JSON committed under
-`data/tire_dataset/tire_model.json` (`schema_version: 5`). Top-level keys:
+`data/tire_dataset/tire_model.json` (`schema_version: 6`; 6 since #547,
+when the logged entries left it: the calculators read 5 and 6). Top-level
+keys:
 
 Fitted tables:
 
@@ -1654,6 +1656,12 @@ Fitted tables:
   (§2.11)
 - `heat_input` — the schema-v5 heat input: form, `v_ref_ms`, `force_exp`,
   `speed_exp`, `geometry_by_car`, `drive_by_car`, `brake_by_car`
+- **The entry tables** (the next four bullets and the raw-car tables) hold
+  simulated rows only since schema 6 (#547; `sim_entries.ship_entries`).
+  The fit makes logged entries of the same shape and keeps them in memory,
+  where the folds, the gates and the holdout read them; they are not
+  written. Pooled tables hold the Inferno 86's rows, raw-car tables the FJ
+  raw cars'; there is no pooled FJ row.
 - `g2_typ_by_track_car_cond` — ⟨q⟩ lookup; each entry carries the
   per-corner `q_typ_by_corner` (schema v5) and may carry a
   `g2_vs_lap_time` piecewise-linear curve with per-corner series
@@ -1671,8 +1679,7 @@ Fitted tables:
   `car` the car the session names. A raw car has a row only where it has
   its own heat at the (track, condition) on at least two training sessions
   with a pace curve (the guard), and its lap time and pace curve come with
-  it. Consumers that do not know the tables read the pooled
-  entries as before
+  it (the fit's logged rows; the artifact's are simulated)
 - **Simulated rows** (the cutover; additive in schema 5;
   `sim_entries.place_simulated`): rows of the three entry tables and their
   raw-car siblings that carry `source: "sim"`. A row without `source` is
@@ -1680,9 +1687,8 @@ Fitted tables:
   (`data/lapsim/tracks/`, whose road bank is processed from GSI's elevation
   tiles), and any prediction that reads one shows GSI's attribution.
   - **Where they sit:** the FJ's raw cars' rows go in the raw-car tables;
-    the Inferno 86's go in the pooled tables. The pooled FJ rows stay
-    logged. A simulated row is added beside the logged row of the same
-    key, never in its place.
+    the Inferno 86's go in the pooled tables. They were added beside the
+    logged rows of the same key until schema 6 took the logged rows out.
   - **Shape:** the row shape is unchanged. `n_laps_used` is 0. A simulated
     heat row's `g2_vs_lap_time` is the pace table's knots: any number of
     them, rising lap times, `method: "sim"`, read linearly as every curve
@@ -1716,17 +1722,19 @@ Fitted tables:
 
     It is display only: the calculators show a short flag. No number
     depends on it.
-- `entry_coverage` — one row per cell the calculators offer (every track
-  with a row × every car the picker lists × dry, wet), with
-  `layout_id`. For each of `heat`, `lap_time`, `outlap` and `curve` it gives
-  whether the cell has its simulated row: `sim` or `none` (#547: no
-  logged or averaged row answers). It also carries `sim_only` (no logged
-  row would have answered the cell before #547), and a `reason` where the
-  simulation does not answer. The ports ignore it at run time, and their
-  tests hold their own lookup to it.
+- `entry_coverage` — the cells the simulation answers and those it does
+  not (`sim_entries.coverage`): every track with a simulated row × every
+  car the picker lists, every fitted car, every raw car `car_aliases`
+  names and every car the export notes × dry, wet, with `layout_id`. For
+  each of `heat`, `lap_time`, `outlap` and `curve` it gives whether the
+  cell has its simulated row: `sim` or `none`. A cell with no prediction
+  carries a `reason` (a pooled car, no simulated laps for the car at the
+  track, no wet fed use, ...). The ports ignore it at run time, and their
+  tests hold their own lookup to it: every offered cell is listed and
+  answered, and a cell has a reason exactly when it has no prediction.
 - `simulation` — the cutover's provenance: `placed`, `export` (when, from
-  which commit and dataset), `conditions`, `rules`, `cells`,
-  `logged_cells_moved` (empty by construction) and `attribution`. The last
+  which commit and dataset), `conditions`, `rules`, `cells` and
+  `attribution` (`logged_cells_moved` went with schema 6). The last
   is GSI's wording in `ja` and `en`, which the tests hold equal to the
   calculators' `GsiAttribution` string.
 - `rain_thermal` — how rain τ/K are fitted (τ bound, session minimum; §2.9)
@@ -1743,8 +1751,9 @@ Config + provenance:
 - `energy_balance` — the `w_road` config + T_road proxy formula
 - `gay_lussac`, `conditions`, `corners`, `priors_when_no_fit`,
   `min_samples_per_bucket` — constants the consumers sanity-check against
-- `fallback_order_for_K`, `fallback_order_for_condition_lookups` —
-  declarative fallback chains
+- `fallback_order_for_K` — the declarative fallback chain of K
+  (`fallback_order_for_condition_lookups` went with schema 6: the entries
+  have no fallback)
 - `sensor_blacklist_applied` — audit trail of masked (session, corner) pairs
 - `schema_version`, `fit_at_utc`, `model_form`
 
@@ -8006,6 +8015,43 @@ prediction, said plainly.
   to `tire_model/entry_chain.py`: the gates' calculator inputs
   (`validate._calculator_lap_inputs`), `pressure.recommend` and the
   holdout's side arms read logged entries by it. No predictor reads it.
+
+**The logged entries leave the artifact (#547; 2026-12-17).** With one
+lookup nothing reads them, so the shipped `tire_model.json` holds only
+simulated entry rows (schema 6, `sim_entries.ship_entries`).
+
+- **What goes:** every logged row of the three entry tables and their
+  raw-car twins: the pooled Inferno 86 and FJ rows (10 heat, 10 lap-time,
+  10 out-lap rows) and the raw cars' own (9 of each), and the pooled FJ
+  with them. `fallback_order_for_condition_lookups` goes; the tables keep
+  their names and their rows' shape. The artifact is 195 KB, from 236 KB.
+- **What stays:** the fit makes the logged entries as before and keeps
+  them in memory, where the folds, the gates and the holdout read them
+  (a fold's model is not written and is unchanged). The logged heat stays
+  the fit's training data.
+- **The fit is unchanged:** retrained on the same data, every fitted
+  constant (K, tau, kappa, the force shares, the compound multipliers and
+  K, the corner defaults, the hot-pressure targets) and every simulated
+  row equals the artifact before, to the last digit; the parity fixture is
+  unchanged byte for byte.
+- **`entry_coverage`** lists 50 cells: the 40 offered (5 tracks × 4 raw
+  cars × dry, wet), each `sim` for the heat, the curve, the lap time and
+  the out-lap, and the pooled FJ at the 5 tracks, dry and wet, `none`
+  with the reason "a pooled car: the simulation answers its raw cars".
+  `sim_only` and `simulation.logged_cells_moved` go with the check that
+  made them (`unmoved`, `LoggedCellMoved`): a cell can no longer read a
+  logged row.
+- **Readers of the artifact's entries** (#412): the calculators and the
+  CLI read simulated rows only. `tire-predict-validate` predicts from the
+  artifact: on the committed dataset all 12 of its sessions are in cells
+  the simulation answers, and are scored; a session in another cell would
+  be skipped with a warning.
+  Gate F's "as shipped" arm (`check-pressure`) reads the artifact's
+  pooled rows by key (`pressure.entry_of`): it now finds the Inferno 86's
+  simulated row and no FJ row, where it found their logged rows.
+  `warmup_table._write_warmup_table_parquet` flattens the pooled tables,
+  which now hold the Inferno 86's simulated rows only; nothing reads the
+  parquet.
 
 **Batches, and speed.** The solver works on a batch of laps of one
 track, each with its own car and its own u (`solver.solve_laps`,

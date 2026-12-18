@@ -380,6 +380,12 @@ cd /home/m3rlin45/code/motorsports_data_notebook && just lint && just typecheck
 `just lint` (black) and `just typecheck` (mypy) must pass; if you edited anything
 under `src/` in step 2 or step 5, run `just format` first.
 
+The artifact's entry tables hold simulated rows only (#547): a retrain on new
+data changes the constants, and the simulated entries through them, but adds
+no logged entry; `entry_coverage` lists the cells with no answer and why.
+`tire-predict-validate` skips, with a warning, a session whose cell the
+simulation does not answer.
+
 The fixture pins the C# and JS predictors to the Python model; it must be
 regenerated every time `tire_model.json` changes. Parity tests compare against
 the fixture and must pass unchanged. A few web/.NET tests assert *model facts*

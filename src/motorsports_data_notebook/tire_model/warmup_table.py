@@ -47,7 +47,10 @@ from .wetness import load_condition_overrides
 logger = logging.getLogger(__name__)
 
 CORNERS = ("fl", "fr", "rl", "rr")
-SCHEMA_VERSION = 5
+# 6 (#547): the entry tables of the artifact hold simulated rows only (no
+# logged row, no pooled FJ row), and fallback_order_for_condition_lookups is
+# gone; the shape of a row is unchanged.
+SCHEMA_VERSION = 6
 
 # Cars pooled under one label for every fitted quantity. KK-F and KK-SII are
 # near-identical FJ-series machines running the same tires, so their laps
@@ -61,9 +64,10 @@ CAR_FIT_ALIASES = {"KK-F": "FJ", "KK-F-V2": "FJ", "KK-SII": "FJ"}
 # time, typical out-lap) are also written per raw car, for every raw car the
 # map above pools under another name: tables ``*_by_track_raw_car_cond``
 # beside the pooled ``*_by_track_car_cond``, the same rows with ``car`` the car
-# the session names (#383). The predictors read a raw car's own entry where it
-# has one at the (track, condition) and the pooled car's otherwise; every
-# constant (K, tau, kappa, shares, compound K, corner defaults) stays pooled.
+# the session names (#383). The fit's research harness (the folds, the gates)
+# reads them in memory (entry_chain); the shipped artifact holds simulated
+# entries only (#547, sim_entries.ship_entries). Every constant (K, tau,
+# kappa, shares, compound K, corner defaults) stays pooled.
 # A pooled entry at a cell that one raw car seldom runs rests on the other
 # car's laps, a bias the per-raw-car simulation does not have.
 # The table names are ``predict.RAW_CAR_TABLES``.
@@ -379,9 +383,9 @@ def _build_warmup_table(
 
 def _write_artifacts(root: Path, model: dict[str, Any]) -> dict[str, Any]:
     """The shipped artifact: the fitted model with the simulated entries of
-    the committed export placed in it (:mod:`.sim_entries`; never in a
-    fold's fit, which writes nothing), written as ``tire_model.json`` and
-    ``warmup_table.parquet``."""
+    the committed export placed in it and its logged entries taken out
+    (:mod:`.sim_entries`, #547; never in a fold's fit, which writes
+    nothing), written as ``tire_model.json`` and ``warmup_table.parquet``."""
     from .sim_entries import place_simulated
 
     model = place_simulated(model)
@@ -1826,22 +1830,14 @@ def _assemble_model(
         "outlap_typ_by_track_car_cond": entries["outlap_typ_by_track_car_cond"],
         "lap_time_typ_by_track_car_cond": entries["lap_time_typ_by_track_car_cond"],
         # The same entries per raw car where CAR_FIT_ALIASES pools the car
-        # under another name (#383; RAW_CAR_ENTRIES). A predictor given a raw
-        # car reads its row at each step of the condition chain before the
-        # pooled car's; consumers that do not know these tables read the
-        # pooled entries as before.
+        # under another name (#383; RAW_CAR_ENTRIES). In memory they are the
+        # logged entries; the artifact keeps only simulated rows (#547).
         **raw_tables,
         "fallback_order_for_K": [
             ["car", "corner", "condition"],
             ["car", "corner"],
             ["car"],
             [],
-        ],
-        "fallback_order_for_condition_lookups": [
-            ["track", "car", "condition"],
-            ["track", "car", "dry"],
-            ["track", "car"],
-            ["track"],
         ],
         "sensor_blacklist_applied": sorted(
             blacklist_applied or [], key=lambda r: (r["session_id"], r["corner"])
