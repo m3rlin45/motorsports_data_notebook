@@ -51,6 +51,11 @@ run "production_is_held_back" {
     condition     = output.scheduled == ""
     error_message = "Production's run would find a scheduled job."
   }
+
+  assert {
+    condition     = output.iap == ""
+    error_message = "Production's run would find a service behind IAP."
+  }
 }
 
 # The module with the switch off and no mail key's slot asked for, even when a sign-in name is
@@ -118,6 +123,22 @@ run "off_means_absent" {
       && length(google_monitoring_alert_policy.jobs_absent) == 0
     )
     error_message = "With the switch off, something of the job runner is in the plan."
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.iap) == 0
+      && length(google_project_service_identity.iap) == 0
+      && length(time_sleep.iap_identity_settles) == 0
+      && length(data.google_project.master) == 0
+      && length(google_service_account.master) == 0
+      && length(google_cloud_run_v2_service.master) == 0
+      && length(google_cloud_run_v2_service_iam_member.iap_invokes_master) == 0
+      && length(google_iap_web_cloud_run_service_iam_member.pipeline_through_iap) == 0
+      && length(google_service_account_iam_member.pipeline_signs_as_itself) == 0
+      && output.iap == ""
+    )
+    error_message = "With the switch off, something of the master tool is in the plan."
   }
 
   assert {
@@ -251,6 +272,8 @@ run "the_mail_keys_slot_alone" {
       && output.settings == ""
       && output.commands == ""
       && output.scheduled == ""
+      && output.iap == ""
+      && length(google_cloud_run_v2_service.master) == 0
     )
     error_message = "With the slot asked for, the run would deploy, release, find or tell more than with the switch off."
   }

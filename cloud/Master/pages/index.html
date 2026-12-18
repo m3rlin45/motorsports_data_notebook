@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Operator: Inferno Racing</title>
+    <link rel="stylesheet" href="/master.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Inferno Racing: operator</h1>
+      <p>The master tool is not built yet. This page only checks that this browser and a security key can make a passkey for this address, which is what the tool will ask of them.</p>
+
+      <h2>Check a security key</h2>
+      <p>The check stores nothing and sends nothing. The key makes a credential for this address, the page shows what the browser said, and the credential is thrown away when the page is closed or reloaded. No request leaves this page, and the key is asked not to keep the credential on itself.</p>
+      <p><button type="button" id="make">Make a credential with my key</button></p>
+      <p><button type="button" id="use" disabled>Touch the key again to use it</button></p>
+      <pre id="outcome" aria-live="polite"></pre>
+    </main>
+    <script src="/master.js"></script>
+  </body>
+</html>
