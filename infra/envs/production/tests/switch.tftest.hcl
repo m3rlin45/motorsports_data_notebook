@@ -46,6 +46,11 @@ run "production_is_held_back" {
     condition     = output.commands == ""
     error_message = "Production's run would find an operator's command."
   }
+
+  assert {
+    condition     = output.scheduled == ""
+    error_message = "Production's run would find a scheduled job."
+  }
 }
 
 # The module with the switch off and no mail key's slot asked for, even when a sign-in name is
@@ -97,6 +102,20 @@ run "off_means_absent" {
   assert {
     condition     = length(google_storage_bucket.ledger) == 0 && output.ledger_bucket == ""
     error_message = "With the switch off, the ledger's bucket is still in the plan."
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.scheduler) == 0
+      && length(google_project_service_identity.scheduler) == 0
+      && length(time_sleep.scheduler_identity_settles) == 0
+      && length(google_service_account.jobrunner) == 0
+      && length(google_service_account.jobs_scheduler) == 0
+      && length(google_cloud_run_v2_job.jobs) == 0
+      && length(google_cloud_run_v2_job_iam_member.scheduler_starts_jobs) == 0
+      && length(google_cloud_scheduler_job.jobs_hourly) == 0
+    )
+    error_message = "With the switch off, something of the job runner is in the plan."
   }
 
   assert {
@@ -208,11 +227,26 @@ run "the_mail_keys_slot_alone" {
 
   assert {
     condition = (
+      length(google_project_service.scheduler) == 0
+      && length(google_project_service_identity.scheduler) == 0
+      && length(time_sleep.scheduler_identity_settles) == 0
+      && length(google_service_account.jobrunner) == 0
+      && length(google_service_account.jobs_scheduler) == 0
+      && length(google_cloud_run_v2_job.jobs) == 0
+      && length(google_cloud_run_v2_job_iam_member.scheduler_starts_jobs) == 0
+      && length(google_cloud_scheduler_job.jobs_hourly) == 0
+    )
+    error_message = "With the slot asked for, something of the job runner is in the plan."
+  }
+
+  assert {
+    condition = (
       output.services == "server"
       && output.sites == "server=inferno-racing-prod"
       && output.database == ""
       && output.settings == ""
       && output.commands == ""
+      && output.scheduled == ""
     )
     error_message = "With the slot asked for, the run would deploy, release, find or tell more than with the switch off."
   }

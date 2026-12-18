@@ -213,6 +213,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 SupportUsesTeam,
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to guard_owner",
+                "each role that works in a schema of migrator's may use it: grant usage on schema account to system_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to guard_owner",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
@@ -258,11 +259,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 "nobody connects to the database, or makes a temporary table in it, without being named: "
                     + $"revoke all on database {TestCluster.Database} from public",
                 $"{connect} {TestCluster.Database} to {Catalog.PersonLogins}",
+                $"{connect} {TestCluster.Database} to \"{Logins.Jobs}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.Migrator}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.Server}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.Setup}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.SignIn}\"",
-                "The roles script is new to this database: 11 change(s) made.",
+                "The roles script is new to this database: 12 change(s) made.",
                 "The policy script is new to this database: the migrate step applies it.",
             ],
             guard.Lines
@@ -309,7 +311,7 @@ public sealed class PolicyTests(TestCluster cluster)
             Cancel
         );
         Assert.Equal(
-            "functions 0, default rights 0, schema rights 8, support role 0",
+            "functions 0, default rights 0, schema rights 9, support role 0",
             await look.ScalarAsync<string>(
                 $"""
                 select format('functions %s, default rights %s, schema rights %s, support role %s',
@@ -421,7 +423,7 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(
             "version 1, support role 0, support functions 0, support policies 0, guard_owner on the outbox 0, "
-                + "people connect f, limits migrator 1, server 8, setup 1, signin 8",
+                + "people connect f, limits jobrunner 1, migrator 1, server 8, setup 1, signin 8",
             await look.ScalarAsync<string>(
                 $"""
                 select format('version %s, support role %s, support functions %s, support policies %s, guard_owner on the outbox %s, '
@@ -652,6 +654,17 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may update the column email on team.invitation: grant update (email) on team.invitation to signin_role",
         "support_role may select every column but token_hash on team.invitation: "
             + "grant select (team_id, id, email, role, person_id, created_at, expires_at, accepted_at) on team.invitation to support_role",
+        "system_role may select the column id on account.webauthn_ceremony: grant select (id) on account.webauthn_ceremony to system_role",
+        "system_role may select the column expires_at on account.webauthn_ceremony: grant select (expires_at) on account.webauthn_ceremony to system_role",
+        "system_role may select the column used_at on account.webauthn_ceremony: grant select (used_at) on account.webauthn_ceremony to system_role",
+        "system_role may delete on account.webauthn_ceremony: grant delete on account.webauthn_ceremony to system_role",
+        "system_role may select the column id on account.page_pass: grant select (id) on account.page_pass to system_role",
+        "system_role may select the column expires_at on account.page_pass: grant select (expires_at) on account.page_pass to system_role",
+        "system_role may delete on account.page_pass: grant delete on account.page_pass to system_role",
+        "system_role may select the column id on account.auth_code: grant select (id) on account.auth_code to system_role",
+        "system_role may select the column expires_at on account.auth_code: grant select (expires_at) on account.auth_code to system_role",
+        "system_role may select the column used_at on account.auth_code: grant select (used_at) on account.auth_code to system_role",
+        "system_role may delete on account.auth_code: grant delete on account.auth_code to system_role",
         .. new[] { "team_id", "id", "email", "role", "person_id", "token_hash", "created_at", "expires_at", "accepted_at" }.Select(column =>
             $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
         ),
@@ -709,7 +722,13 @@ public sealed class PolicyTests(TestCluster cluster)
                 "signin_role may insert on account.recovery: grant insert on account.recovery to signin_role",
                 "signin_role may update the column used_at on account.recovery: grant update (used_at) on account.recovery to signin_role",
                 "signin_role may update the column ended_at on account.recovery: grant update (ended_at) on account.recovery to signin_role",
-                "The policy script made 6 change(s).",
+                "system_role may select the column id on account.recovery: grant select (id) on account.recovery to system_role",
+                "system_role may select the column created_at on account.recovery: grant select (created_at) on account.recovery to system_role",
+                "system_role may select the column expires_at on account.recovery: grant select (expires_at) on account.recovery to system_role",
+                "system_role may select the column used_at on account.recovery: grant select (used_at) on account.recovery to system_role",
+                "system_role may select the column ended_at on account.recovery: grant select (ended_at) on account.recovery to system_role",
+                "system_role may delete on account.recovery: grant delete on account.recovery to system_role",
+                "The policy script made 12 change(s).",
                 "The catalog test passed.",
                 "The database is at version 4.",
             ],
@@ -771,7 +790,13 @@ public sealed class PolicyTests(TestCluster cluster)
                 "signin_role may insert on account.address_change: grant insert on account.address_change to signin_role",
                 "signin_role may update the column used_at on account.address_change: grant update (used_at) on account.address_change to signin_role",
                 "signin_role may update the column ended_at on account.address_change: grant update (ended_at) on account.address_change to signin_role",
-                "The policy script made 5 change(s).",
+                "system_role may select the column id on account.address_change: grant select (id) on account.address_change to system_role",
+                "system_role may select the column created_at on account.address_change: grant select (created_at) on account.address_change to system_role",
+                "system_role may select the column expires_at on account.address_change: grant select (expires_at) on account.address_change to system_role",
+                "system_role may select the column used_at on account.address_change: grant select (used_at) on account.address_change to system_role",
+                "system_role may select the column ended_at on account.address_change: grant select (ended_at) on account.address_change to system_role",
+                "system_role may delete on account.address_change: grant delete on account.address_change to system_role",
+                "The policy script made 11 change(s).",
                 "The catalog test passed.",
                 "The database is at version 5.",
             ],
@@ -995,6 +1020,115 @@ public sealed class PolicyTests(TestCluster cluster)
 
         await NothingToChange();
     }
+
+    /// <summary>
+    /// Staging's path to the job runner (#434 B8): the instance as master cd6e2741e02c left it
+    /// (version 7, its two scripts recorded, no job runner's role, its login as Cloud SQL's API
+    /// makes it, rows in the tables) takes the runner's role and its rights in one deploy, with no
+    /// file to apply: the guard makes the role and dresses the login, the policy script gives the
+    /// role the account schema and its rights on the tables there, no row and no other right is
+    /// changed, the catalog test passes, and the next deploy changes nothing. That state is made
+    /// by a deploy of this release less what cd6e2741e02c never made. (The tests of the earlier
+    /// instances above find the role as this release makes it.)
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceAtTheAdminsCheckTakesTheJobRunnerInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop owned by {Roles.System};
+            drop role {Roles.System};
+            revoke connect on database {TestCluster.Database} from "{Logins.Jobs}";
+            alter role "{Logins.Jobs}" connection limit -1 inherit;
+            update {Migrator.PolicyTable} set hash = 'the policy script of cd6e2741e02c';
+            update setup.script set hash = 'the roles script of cd6e2741e02c';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.System);
+        var rows = await EveryRowAsync(look);
+
+        var guard = await RunGuard();
+
+        Assert.True(guard.Passed);
+        string[] roles =
+        [
+            $"each role exists: create role {Roles.System} nologin noinherit",
+            $"each login can become its role, and inherits nothing from it: grant {Roles.System} to \"{Logins.Jobs}\" "
+                + "with set true, inherit false, admin false",
+            $"each login may connect to the database: grant connect on database {TestCluster.Database} to \"{Logins.Jobs}\"",
+            $"each login has its connection limit: alter role \"{Logins.Jobs}\" connection limit {ConnectionBudget.Job}",
+            $"no login but the setup's inherits from a role it is given: alter role \"{Logins.Jobs}\" noinherit",
+        ];
+        Assert.Equal([.. roles, $"The roles script has changed since the last run: {roles.Length} change(s) made.", PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            "each role that works in a schema of migrator's may use it: grant usage on schema account to system_role",
+            .. new (string Table, string[] Columns)[]
+            {
+                ("webauthn_ceremony", ["id", "expires_at", "used_at"]),
+                ("page_pass", ["id", "expires_at"]),
+                ("auth_code", ["id", "expires_at", "used_at"]),
+                ("recovery", ["id", "created_at", "expires_at", "used_at", "ended_at"]),
+                ("address_change", ["id", "created_at", "expires_at", "used_at", "ended_at"]),
+                ("sign_in_use", ["sign_in_id"]),
+            }.SelectMany(read =>
+                read.Columns.Select(column =>
+                        $"system_role may select the column {column} on account.{read.Table}: grant select ({column}) on account.{read.Table} to system_role"
+                    )
+                    .Append($"system_role may delete on account.{read.Table}: grant delete on account.{read.Table} to system_role")
+            ),
+            "system_role may select the column id on account.sign_in: grant select (id) on account.sign_in to system_role",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 7, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// Every right on a table of ours and on each of its columns that a role other than the one
+    /// named holds, as one line each: to see that a release changes none but that role's.
+    /// </summary>
+    private async Task<string> RightsOfOthersOn(NpgsqlDataSource look, string[] tables, string role) =>
+        await look.ScalarAsync<string>(
+            """
+            select string_agg(line, E'\n' order by line) from (
+                select format('%s: %s %s by %s', c.oid::regclass, a.grantee::regrole, a.privilege_type, a.grantor::regrole) as line
+                from pg_class c cross join lateral aclexplode(c.relacl) a
+                where c.oid::regclass::text = any (@tables)
+                    and (to_regrole(@role) is null or a.grantee <> to_regrole(@role))
+                union all
+                select format('%s (%s): %s %s by %s', c.oid::regclass, t.attname, a.grantee::regrole, a.privilege_type, a.grantor::regrole)
+                from pg_class c join pg_attribute t on t.attrelid = c.oid cross join lateral aclexplode(t.attacl) a
+                where c.oid::regclass::text = any (@tables)
+                    and (to_regrole(@role) is null or a.grantee <> to_regrole(@role))
+            ) rights
+            """,
+            Cancel,
+            ("tables", tables),
+            ("role", role)
+        );
 
     /// <summary>What a deploy says as it takes back the release before's update of a birth date and of a country.</summary>
     private static readonly string[] BirthDateAndCountryTakenBack =

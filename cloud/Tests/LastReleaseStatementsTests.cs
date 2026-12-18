@@ -92,7 +92,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a column renamed",
         "alter table account.recovery rename column ended_at to finished_at",
-        "SignInSql.EndRecoveries|SignInSql.RecoveryToUse|SignInSql.UseRecovery",
+        "SignInSql.EndRecoveries|SignInSql.RecoveryToUse|SignInSql.UseRecovery|SystemSql.SweepRecovery",
         "(42703 column \"ended_at\" does not exist)"
     )]
     [InlineData(
@@ -104,7 +104,7 @@ public sealed class LastReleaseStatementsTests(TestCluster cluster)
     [InlineData(
         "a table renamed",
         "alter table account.page_pass rename to pass",
-        "SignInSql.MakePass|SignInSql.PassIsFresh|SignInSql.PassOf|SignInSql.RemovePasses|SignInSql.RemoveTeamPasses",
+        "SignInSql.MakePass|SignInSql.PassIsFresh|SignInSql.PassOf|SignInSql.RemovePasses|SignInSql.RemoveTeamPasses|SystemSql.SweepPass",
         "(42P01 relation \"account.page_pass\" does not exist)"
     )]
     [InlineData(
@@ -228,6 +228,7 @@ internal static class Released
         ["Data/SignInSql.cs"] = SignInDatabase.Role,
         ["Data/SignInAcrossTeamsSql.cs"] = SignInDatabase.Role,
         ["Data/TeamSql.cs"] = TeamDatabase.Role,
+        ["Data/SystemSql.cs"] = SystemDatabase.Role,
     };
 
     /// <summary>
