@@ -476,6 +476,61 @@ public sealed record Function(
 
             """
         ),
+        // Every move of a team's mark leaves the team's audit row in the same transaction, as every
+        // write to a membership does (membership_audit): the mark, the restore, and the purge
+        // brought to now, by whatever statement made it, a bare update included. Who acted is what
+        // the sign-in service says of itself for the transaction (audit.actor_kind and
+        // audit.actor_id); without that, or for any other role, the role that wrote. A change of
+        // the row that moves no mark (a team suspended by hand, a name) writes nothing here. The
+        // detail says the move: the status before and after, and the mark as it is after.
+        new(
+            Roles.OperatorSchema,
+            "team_mark_audit",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            declare
+                by_signin boolean := current_user = '{Roles.SignIn}';
+                what text;
+            begin
+                if (old.status not in ('deleted', 'purging') and new.status not in ('deleted', 'purging'))
+                   or (old.status, old.deleted_at, old.purge_after, old.deleted_by)
+                      is not distinct from (new.status, new.deleted_at, new.purge_after, new.deleted_by) then
+                    return null;
+                end if;
+                what := case
+                    when old.status not in ('deleted', 'purging') and new.status = 'deleted' then 'team marked for deletion'
+                    when old.status = 'deleted' and new.status not in ('deleted', 'purging') then 'team restored'
+                    when old.status = 'deleted' and new.status = 'deleted' then 'team to be purged now'
+                    else 'team mark changed'
+                end;
+                insert into team.audit_outbox (team_id, actor_id, actor_kind, action, target_id, target_kind, detail)
+                values (
+                    new.id,
+                    case when by_signin then nullif(current_setting('audit.actor_id', true), '')::uuid end,
+                    coalesce(
+                        case when by_signin then nullif(current_setting('audit.actor_kind', true), '') end,
+                        'database role ' || current_user
+                    ),
+                    what,
+                    new.id,
+                    'team',
+                    concat_ws(
+                        ', ',
+                        'status ' || old.status || ' to ' || new.status,
+                        'marked ' || new.deleted_at,
+                        'purged after ' || new.purge_after,
+                        'by ' || new.deleted_by
+                    )
+                );
+                return null;
+            end
+
+            """
+        ),
     ];
 }
 
@@ -515,6 +570,13 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
                 + "for each row execute function operator.team_status_moves()",
             "CREATE TRIGGER team_status_moves BEFORE INSERT OR UPDATE ON operator.team "
                 + "FOR EACH ROW EXECUTE FUNCTION operator.team_status_moves()"
+        ),
+        new(
+            Roles.OperatorSchema,
+            "team",
+            "team_mark_audit",
+            "create trigger team_mark_audit after update on operator.team for each row execute function operator.team_mark_audit()",
+            "CREATE TRIGGER team_mark_audit AFTER UPDATE ON operator.team FOR EACH ROW EXECUTE FUNCTION operator.team_mark_audit()"
         ),
     ];
 }

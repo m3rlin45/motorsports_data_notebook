@@ -398,4 +398,72 @@ public sealed class TeamDeletionLockTests(TestCluster cluster)
         await marking.WaitAsync(Ends, Cancel);
         Assert.Equal("deleted, accepted, members 2", await InvitationStateAsync(bravo.Team, invitation));
     }
+
+    // --- A plain change of the registry's row against an acceptance ------------------------------
+
+    /// <summary>
+    /// A team suspended by hand, a plain update of the registry's row with nothing held first, as
+    /// any change of the row by a hand or a later step: begun, it waits wherever the row is shared;
+    /// <paramref name="commit"/> lets it end.
+    /// </summary>
+    private async Task SuspendedByHandAsync(Guid team, Task commit, TaskCompletionSource? held = null)
+    {
+        await using var hand = cluster.AsSuperuser();
+        await using var connection = await hand.OpenConnectionAsync(Cancel);
+        await using var transaction = await connection.BeginTransactionAsync(Cancel);
+        await connection.RunAsync("update operator.team set status = 'suspended', status_reason = 'unpaid' where id = @team", Cancel, ("team", team));
+        held?.SetResult();
+        await commit;
+        await transaction.CommitAsync(Cancel);
+    }
+
+    /// <summary>
+    /// The plain change first, under way: an acceptance with its passkey verified waits to share the
+    /// registry's row, then finds the team suspended and is refused; the invitation stays pending.
+    /// </summary>
+    [Fact]
+    public async Task APlainChangeOfTheStatusFirstRefusesTheAcceptance()
+    {
+        var (bravo, key, invitation) = await InvitedAsync();
+        var ceremony = await OpenAsync(key);
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var suspending = SuspendedByHandAsync(bravo.Team, commit.Task, held);
+        await held.Task.WaitAsync(Ends, Cancel);
+        var accepting = AcceptAsync(key, ceremony);
+        await RecoveryLockTests.WaitingAsync(cluster, 1);
+        Assert.False(accepting.IsCompleted);
+
+        commit.SetResult();
+
+        await suspending.WaitAsync(Ends, Cancel);
+        Assert.IsType<InvitationAcceptance.Refused>(await accepting.WaitAsync(Ends, Cancel));
+        Assert.Equal("suspended, pending, members 1", await InvitationStateAsync(bravo.Team, invitation));
+    }
+
+    /// <summary>
+    /// The acceptance first, the registry's row shared and stopped at the invitation, which the test
+    /// holds: a plain change of the status waits for the share, the acceptance ends with its
+    /// member, and the team is then suspended with the member in it.
+    /// </summary>
+    [Fact]
+    public async Task AnAcceptanceFirstThenAPlainChangeOfTheStatus()
+    {
+        var (bravo, key, invitation) = await InvitedAsync();
+        var ceremony = await OpenAsync(key);
+        Task<InvitationAcceptance> accepting;
+        Task suspending;
+        await using (await RecoveryLockTests.Held.BeginAsync(cluster, "select from team.invitation where id = @id for update", ("id", invitation)))
+        {
+            accepting = AcceptAsync(key, ceremony);
+            await RecoveryLockTests.WaitingAsync(cluster, 1);
+            suspending = SuspendedByHandAsync(bravo.Team, Task.CompletedTask);
+            await RecoveryLockTests.WaitingAsync(cluster, 2);
+            Assert.False(suspending.IsCompleted);
+        }
+
+        Assert.IsType<InvitationAcceptance.Accepted>(await accepting.WaitAsync(Ends, Cancel));
+        await suspending.WaitAsync(Ends, Cancel);
+        Assert.Equal("suspended, accepted, members 2", await InvitationStateAsync(bravo.Team, invitation));
+    }
 }

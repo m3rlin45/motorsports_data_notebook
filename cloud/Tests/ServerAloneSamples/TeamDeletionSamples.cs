@@ -24,8 +24,6 @@ internal sealed class TeamDeletionSamples : SampleFile
             Reads(SignInSql.HoldOwnerOfMarkedTeam, new MemberAt(a.Team, a.Owner), new RowId(world.OwnerMembership)),
             new MarkedWrites(SignInSql.RestoreTeam, world, new TeamAt(a.Team)),
             new MarkedWrites(SignInSql.PurgeTeamNow, world, new TeamAt(a.Team)),
-            Writes(SignInSql.AuditTeamRestored, new TeamDeletionAudit(a.Team, Guid.CreateVersion7(), a.Owner), 1),
-            Writes(SignInSql.AuditTeamPurgeNow, new TeamDeletionAudit(a.Team, Guid.CreateVersion7(), a.Owner), 1),
             Writes(SignInSql.RecordTeamRestored, new SecurityEvent(Guid.CreateVersion7(), a.Owner, $"team {a.Team}"), 1),
             Writes(SignInSql.RecordTeamPurgeNow, new SecurityEvent(Guid.CreateVersion7(), a.Owner, $"team {a.Team}"), 1),
             // Yes for A's invitation with A marked; no for it with B marked alone, whose invitation
@@ -115,6 +113,13 @@ internal sealed class TeamDeletionSamples : SampleFile
             var at = await MarkAsync(senders, world, marked);
             var rows = await senders.AsSignInAsync(transaction => transaction.ReadAsync(statement, arguments));
             await UnmarkAsync(senders, marked);
+            // The mark and the restore around the read leave their teams' audit rows (the registry's
+            // trigger writes one for each move), which are this setup's and not the read's: taken
+            // away, so that what the run changed is what the read did, which is nothing.
+            await senders.AsSuperuserAsync(
+                "delete from team.audit_outbox where team_id = any (@teams) and action in ('team marked for deletion', 'team restored')",
+                ("teams", marked)
+            );
             return Answered.OfRows(rows.Select(row => settle(row, at)));
         }
     }

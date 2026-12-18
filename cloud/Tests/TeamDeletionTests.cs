@@ -327,6 +327,71 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         );
     }
 
+    /// <summary>
+    /// Every move of a mark leaves the team's audit row, one per move, written by the registry's
+    /// trigger whatever statement made it: bare updates by the sign-in service's role, with no actor
+    /// named, are named as that role; with the actor named, the actor. A change by hand that moves no
+    /// mark (a suspension, a name) leaves none.
+    /// </summary>
+    [Fact]
+    public async Task EveryMoveOfAMarkLeavesOneAuditRowByTheRegistrysTrigger()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        async Task AsSignIn(string sql, Guid? actor = null) =>
+            await World.AsSignInAsync(
+                cluster,
+                async connection =>
+                {
+                    if (actor is { } named)
+                    {
+                        await connection.RunAsync("select set_config('audit.actor_kind', 'user', true), set_config('audit.actor_id', @id, true)", Cancel, ("id", named.ToString("D")));
+                    }
+
+                    Assert.Equal(1, await connection.RunAsync(sql, Cancel, ("team", alpha.Team), ("by", alpha.User)));
+                },
+                Cancel
+            );
+        const string mark = "update operator.team set status = 'deleted', deleted_at = now(), purge_after = now() + interval '14 days', deleted_by = @by where id = @team";
+        const string restore = "update operator.team set status = 'active', deleted_at = null, purge_after = null, deleted_by = null where id = @team";
+        const string purgeNow = "update operator.team set purge_after = now() where id = @team";
+
+        await HandAsync("update operator.team set status = 'suspended', status_reason = 'unpaid' where id = @team", ("team", alpha.Team));
+        await HandAsync("update operator.team set status = 'active', status_reason = null, name = 'alpha' where id = @team", ("team", alpha.Team));
+        await AsSignIn(mark);
+        await AsSignIn(restore);
+        await AsSignIn(mark, alpha.User);
+        await AsSignIn(purgeNow, alpha.User);
+
+        var rows = await Look<string>(
+            """
+            select string_agg(format('%s %s %s | %s', action, actor_kind, coalesce(actor_id::text, '-'), split_part(detail, ',', 1)), E'\n' order by id)
+            from team.audit_outbox
+            where target_kind = 'team' and team_id = any (@teams)
+              and action in ('team marked for deletion', 'team restored', 'team to be purged now', 'team mark changed')
+            """,
+            ("teams", new[] { alpha.Team, bravo.Team })
+        );
+        Assert.Equal(
+            string.Join(
+                "\n",
+                $"team marked for deletion database role {Roles.SignIn} - | status active to deleted",
+                $"team restored database role {Roles.SignIn} - | status deleted to active",
+                $"team marked for deletion user {alpha.User} | status active to deleted",
+                $"team to be purged now user {alpha.User} | status deleted to deleted"
+            ),
+            rows
+        );
+        Assert.Equal(
+            $"by {alpha.User}",
+            await Look<string>(
+                "select split_part(detail, ', ', 4) from team.audit_outbox where team_id = @team and action = 'team to be purged now'",
+                ("team", alpha.Team)
+            )
+        );
+    }
+
     /// <summary>The team marked, as the sign-in service's role marks it: now, purged 14 days on.</summary>
     internal static Task MarkAsync(TestCluster cluster, Guid team, Guid by, CancellationToken cancel) =>
         World.AsSignInAsync(
