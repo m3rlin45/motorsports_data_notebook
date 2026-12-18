@@ -361,7 +361,7 @@ def recommend(
     along its pace curve, ``n`` laps of that lap time after the entry's
     out-lap), from the stint's pit-exit temperature, which is also the
     cold side of the gas law."""
-    from ..predict import _lookup_lap_time
+    from ..entry_chain import lookup_lap_time
 
     constants = _fold_constants(model)
     rows = []
@@ -369,7 +369,7 @@ def recommend(
         track, car, cond = stint["track_canonical"], stint["car"], stint["condition"]
         fed = lap_time_s
         if fed is None:
-            fed = _lookup_lap_time(model, track, car, cond)[0]
+            fed = lookup_lap_time(model, track, car, cond)[0]
         for c in CORNERS:
             t_start = stint[f"t_start_{c}"]
             K, tau = constants(car, c, cond, stint["compound"])

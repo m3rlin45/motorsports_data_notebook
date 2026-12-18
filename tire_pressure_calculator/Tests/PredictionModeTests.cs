@@ -116,7 +116,8 @@ public class PredictionModeTests
         var vm = CreateWithModel();
         Assert.True(vm.TireModelAvailable);
         Assert.Contains("tsukuba_2000", vm.AvailableTracks);
-        Assert.Contains("FJ", vm.AvailableCars);
+        Assert.Contains("KK-SII", vm.AvailableCars);
+        Assert.DoesNotContain("FJ", vm.AvailableCars);
         Assert.Equal(new[] { "dry", "wet" }, vm.AvailableConditions.Select(o => o.Value));
     }
 
@@ -126,7 +127,7 @@ public class PredictionModeTests
         var vm = CreateWithModel();
         // Pick a known-dense bucket so the model returns a real number.
         vm.SelectedTrack = "tsukuba_2000";
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.SelectedCondition = "dry";
         vm.LapWithinStint = 5;
         vm.AmbientTempC = 18.0;
@@ -137,7 +138,7 @@ public class PredictionModeTests
         Assert.True(vm.FrontRight.HasPrediction);
         Assert.True(vm.RearLeft.HasPrediction);
         Assert.True(vm.RearRight.HasPrediction);
-        // Physical sanity: FJ at Tsukuba lap 5 dry should warm above ambient.
+        // Physical sanity: KK-SII at Tsukuba lap 5 dry should warm above ambient.
         Assert.True(vm.FrontLeft.PredictedHotTempC > vm.AmbientTempC);
     }
 
@@ -146,7 +147,7 @@ public class PredictionModeTests
     {
         var vm = CreateWithModel();
         vm.SelectedTrack = "tsukuba_2000";
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.Mode = AppMode.CircuitPrediction;
         Assert.True(vm.FrontLeft.HasPrediction);
 
@@ -162,7 +163,7 @@ public class PredictionModeTests
     {
         var vm = CreateWithModel();
         vm.SelectedTrack = "tsukuba_2000";
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.SelectedCondition = "dry";
         vm.AmbientTempC = 18.0;
         vm.Mode = AppMode.CircuitPrediction;
@@ -180,7 +181,7 @@ public class PredictionModeTests
     {
         var vm = CreateWithModel();
         vm.SelectedTrack = "tsukuba_2000";
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.LapWithinStint = 5;
         vm.AmbientTempC = 15.0;
         vm.Mode = AppMode.CircuitPrediction;
@@ -202,7 +203,7 @@ public class PredictionModeTests
         var model = TireModelLoader.LoadEmbedded(typeof(TireModel).Assembly);
         var vm = new MainViewModel(model);
         vm.SelectedTrack = "tsukuba_2000";
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.SelectedCondition = "dry";
         vm.LapWithinStint = 5;
         vm.AmbientTempC = 15.0;
@@ -227,7 +228,7 @@ public class PredictionModeTests
 
         var vm = new MainViewModel(model);
         vm.SelectedTrack = "tsukuba_2000";
-        vm.SelectedCar = "FJ";
+        vm.SelectedCar = "KK-SII";
         vm.SelectedCondition = "dry";
         vm.LapWithinStint = 10;
         vm.AmbientTempC = 15.0;
@@ -240,7 +241,7 @@ public class PredictionModeTests
         // for cars with fitted compounds — a forced compound selection.
         var direct = directPredictor.Predict(
             track: "tsukuba_2000",
-            car: "FJ",
+            car: "KK-SII",
             condition: "dry",
             lapWithinStint: 10,
             ambientTempC: 15.0,

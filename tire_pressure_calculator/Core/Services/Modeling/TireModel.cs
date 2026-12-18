@@ -6,8 +6,11 @@ namespace TirePressureCalculator.Services.Modeling;
 
 /// <summary>
 /// In-memory wrapper around a parsed <see cref="TireModelDto"/>. Adds
-/// lookup helpers + the condition fallback chain that mirrors the Python
-/// predictor at <c>src/motorsports_data_notebook/tire_model/predict.py</c>.
+/// lookup helpers that mirror the Python predictor at
+/// <c>src/motorsports_data_notebook/tire_model/predict.py</c>: the entries
+/// (heat, lap time, out-lap, pace curve) are the simulated rows of the exact
+/// cell (track, car, condition) and nothing else (<see cref="CellRow{T}"/>,
+/// #547); the fitted constants keep their condition fallback chain.
 /// </summary>
 public sealed class TireModel
 {
@@ -20,11 +23,10 @@ public sealed class TireModel
 
     /// <summary>Where an entry row's numbers come from (its <c>source</c>,
     /// absent meaning logged): "sim" is a lap simulated on a committed
-    /// track, whose road bank is processed from GSI's elevation tiles, so a
-    /// prediction that reads one shows GSI's attribution. Mirrors
-    /// predict.py.</summary>
+    /// track, whose road bank is processed from GSI's elevation tiles. A
+    /// prediction reads simulated rows only (#547), so every prediction
+    /// shows GSI's attribution. Mirrors predict.py.</summary>
     public const string Sim = "sim";
-    public const string Logged = "logged";
 
     /// <summary>How a simulated pace curve answers the prediction's lap
     /// time (its <c>support</c>): answered either way, flagged unless "ok".
@@ -63,171 +65,86 @@ public sealed class TireModel
 
     public bool IsFittedCar(string car) => FittedCars.Contains(car);
 
-    /// <summary>
-    /// The cars offered for selection: the fitted cars, with a pooled car
-    /// whose raw cars have their own entries in the artifact (#383) listed
-    /// as those raw cars (KK-SII, KK-F, KK-F-V2 in place of FJ). An artifact
-    /// without raw-car rows offers the fitted cars, as before. Mirrors the
-    /// web app's <c>availableCars</c>.
-    /// </summary>
-    public IReadOnlyList<string> AvailableCars
-    {
-        get
-        {
-            var fitted = FittedCars;
-            var split = (Dto.G2TypByTrackRawCarCond ?? Array.Empty<G2EntryDto>())
-                .Select(r => r.Car)
-                .Where(raw => ResolveCar(raw) != raw && fitted.Contains(ResolveCar(raw)))
-                .Select(ResolveCar)
-                .ToHashSet();
-            var raws = (Dto.CarAliases ?? new Dictionary<string, string>())
-                .Where(kv => kv.Value != kv.Key && split.Contains(kv.Value))
-                .Select(kv => kv.Key);
-            return fitted.Where(c => !split.Contains(c)).Concat(raws)
-                .OrderBy(s => s, StringComparer.Ordinal).ToList();
-        }
-    }
+    /// <summary>The simulated heat rows, of the pooled and the raw-car
+    /// table: what the pickers offer.</summary>
+    private IEnumerable<G2EntryDto> SimulatedHeatRows => Dto.G2TypByTrackCarCond
+        .Concat(Dto.G2TypByTrackRawCarCond ?? Array.Empty<G2EntryDto>())
+        .Where(IsSim);
 
     /// <summary>
-    /// The car to select for a saved one: kept where it is offered; a
-    /// fitted (pooled) name saved before its raw cars were listed keeps
-    /// working on the pooled entries; a raw name the artifact does not list
-    /// resolves to its pooled car, as before. Null for a car the model does
-    /// not know. Mirrors the web app's <c>selectableCar</c>.
+    /// The cars offered for selection: each car with a simulated entry (a
+    /// raw car pooled under another name by its own name, #383: KK-SII,
+    /// KK-F, KK-F-V2; the pooled FJ has none). Mirrors predict.py's
+    /// <c>offered</c>.
     /// </summary>
-    public string? SelectableCar(string? saved)
-    {
-        if (saved is null) return null;
-        var offered = AvailableCars;
-        if (offered.Contains(saved) || IsFittedCar(saved)) return saved;
-        var pooled = ResolveCar(saved);
-        return offered.Contains(pooled) || IsFittedCar(pooled) ? pooled : null;
-    }
+    public IReadOnlyList<string> AvailableCars => SimulatedHeatRows
+        .Select(r => r.Car).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToList();
+
+    /// <summary>
+    /// The car to select for a saved one: kept where it is offered, else
+    /// null (the caller takes the first offered car). A saved pooled "FJ"
+    /// from before #383 is not offered: it has no simulated entry. Mirrors
+    /// the web app's <c>selectableCar</c>.
+    /// </summary>
+    public string? SelectableCar(string? saved) =>
+        saved is not null && AvailableCars.Contains(saved) ? saved : null;
 
     /// <summary>Resolve an alias-pooled car name (e.g. KK-F / KK-SII → FJ)
     /// onto the label the model was fitted with. Unknown cars pass through.</summary>
     public string ResolveCar(string car) =>
         Dto.CarAliases is { } aliases && aliases.TryGetValue(car, out var pooled) ? pooled : car;
 
+    /// <summary>The table a car's entries are in: its own raw-car table
+    /// (<paramref name="rawRows"/>, #383) for a car <c>CarAliases</c> pools
+    /// under another name, else the pooled one (<paramref name="rows"/>).
+    /// Mirrors predict.py's <c>entry_table</c>.</summary>
+    internal IReadOnlyList<T>? EntryTable<T>(IReadOnlyList<T>? rows, IReadOnlyList<T>? rawRows, string car)
+        where T : class, IEntryRow =>
+        ResolveCar(car) != car ? rawRows : rows;
+
+    private static bool IsSim(IEntryRow r) => r.Source == Sim;
+
     /// <summary>
-    /// The row of an entry table that answers (track, car, condition) at one
-    /// step of the condition chain: a raw car's own row in the raw-car table
-    /// (<paramref name="rawRows"/>, #383) where it has one, else the fitted
-    /// car's in <paramref name="rows"/>. <paramref name="car"/> may be either
-    /// name. A simulated row sits beside the logged one and answers only its
-    /// own exact condition (schema §9), chosen by its <c>source</c> (absent:
-    /// logged), never by its place in the table: at the
-    /// <paramref name="exact"/> step the order is raw sim, raw logged, pooled
-    /// sim, pooled logged; at any other step (a condition fallback) only
-    /// logged rows count, the raw car's before the pooled car's. Mirrors
-    /// predict.py's <c>_entry_row</c>.
+    /// The simulated row of an entry table at the exact cell (track,
+    /// <paramref name="car"/>, condition), in the car's own table
+    /// (<see cref="EntryTable{T}"/>); null where the simulation wrote none.
+    /// The one lookup of every entry (#547): no condition fallback, no
+    /// average, no logged row. Mirrors predict.py's <c>cell_row</c>.
     /// </summary>
-    private T? EntryRow<T>(IReadOnlyList<T>? rows, IReadOnlyList<T>? rawRows,
-        string track, string car, string condition, bool exact) where T : class, IEntryRow
-    {
-        var fit = ResolveCar(car);
-        var tables = new List<(IReadOnlyList<T>? Rows, string Who)>();
-        if (fit != car) tables.Add((rawRows, car));
-        tables.Add((rows, fit));
-        var kinds = exact ? new[] { true, false } : new[] { false };
-        foreach (var (table, who) in tables)
-        {
-            var atKey = table?.Where(r => r.TrackCanonical == track && r.Car == who && r.Condition == condition)
-                .ToList() ?? new List<T>();
-            foreach (var sim in kinds)
-            {
-                var hit = atKey.FirstOrDefault(r => IsSim(r) == sim);
-                if (hit is not null) return hit;
-            }
-        }
-        return null;
-    }
+    internal T? CellRow<T>(IReadOnlyList<T>? rows, IReadOnlyList<T>? rawRows,
+        string track, string car, string condition) where T : class, IEntryRow =>
+        EntryTable(rows, rawRows, car)?.FirstOrDefault(
+            r => r.TrackCanonical == track && r.Car == car && r.Condition == condition && IsSim(r));
 
-    /// <summary>Every condition's logged row at <paramref name="track"/> for
-    /// the car whose entries answer there: the raw car's own where it has
-    /// any, else the fitted car's (the track_car_pooled fallback; an
-    /// average, so a simulated row is not counted).</summary>
-    private List<T> EntryRowsAtTrack<T>(IReadOnlyList<T>? rows, IReadOnlyList<T>? rawRows,
-        string track, string car) where T : class, IEntryRow
-    {
-        var fit = ResolveCar(car);
-        if (fit != car && rawRows is not null)
-        {
-            var own = rawRows.Where(r => r.TrackCanonical == track && r.Car == car && !IsSim(r)).ToList();
-            if (own.Count > 0) return own;
-        }
-        return rows?.Where(r => r.TrackCanonical == track && r.Car == fit && !IsSim(r)).ToList()
-            ?? new List<T>();
-    }
+    internal G2EntryDto? HeatRow(string track, string car, string condition) =>
+        CellRow(Dto.G2TypByTrackCarCond, Dto.G2TypByTrackRawCarCond, track, car, condition);
 
-    private static bool IsSim(IEntryRow r) => (r.Source ?? Logged) == Sim;
+    internal LapTimeEntryDto? LapTimeRow(string track, string car, string condition) =>
+        CellRow(Dto.LapTimeTypByTrackCarCond, Dto.LapTimeTypByTrackRawCarCond, track, car, condition);
 
-    /// <summary>The steps of <see cref="AnsweringRows"/> that answer with an
-    /// average of rows.</summary>
-    private static bool IsAveraged(string step) =>
-        step is "track_car_pooled" or "track_pooled" or "global";
+    internal OutlapEntryDto? OutlapRow(string track, string car, string condition) =>
+        CellRow(Dto.OutlapTypByTrackCarCond, Dto.OutlapTypByTrackRawCarCond, track, car, condition);
+
+    /// <summary>Does the simulation answer the cell: a simulated heat, lap
+    /// time and out-lap row there? Mirrors predict.py's
+    /// <c>has_prediction</c>.</summary>
+    public bool HasPrediction(string track, string car, string condition) =>
+        HeatRow(track, car, condition) is not null
+        && LapTimeRow(track, car, condition) is not null
+        && OutlapRow(track, car, condition) is not null;
 
     /// <summary>
-    /// The rows of an entry table that answer (track, car, condition), and
-    /// the step that found them: one row by the condition chain ("exact",
-    /// "fallback(&lt;cond&gt;)"; a raw car's own first; a simulated row only at
-    /// the exact condition), else every
-    /// condition's row at the track for the car ("track_car_pooled"), else
-    /// the pooled rows at the track ("track_pooled"), else, with
-    /// <paramref name="globalStep"/>, every pooled row ("global"; none:
-    /// "global" with no rows). The averaged steps read logged rows only (the
-    /// lead's ruling of 2026-11-27, so that a car with no simulated entry of
-    /// its own reads what it read before), and a step the filter leaves empty
-    /// is skipped. Every lookup walks this one chain, and a prediction's
-    /// provenance is read from the rows it found. Mirrors predict.py's
-    /// <c>_answering_rows</c>.
-    /// </summary>
-    internal (List<T> Rows, string Step) AnsweringRows<T>(IReadOnlyList<T>? rows,
-        IReadOnlyList<T>? rawRows, string track, string car, string condition, bool globalStep)
-        where T : class, IEntryRow
-    {
-        foreach (var cond in ConditionChain(condition))
-        {
-            bool exact = cond == condition;
-            var hit = EntryRow(rows, rawRows, track, car, cond, exact);
-            if (hit is not null) return (new List<T> { hit }, exact ? "exact" : $"fallback({cond})");
-        }
-        var sameTC = EntryRowsAtTrack(rows, rawRows, track, car);
-        if (sameTC.Count > 0) return (sameTC, "track_car_pooled");
-        var logged = rows?.Where(r => !IsSim(r)).ToList() ?? new List<T>();
-        var sameT = logged.Where(r => r.TrackCanonical == track).ToList();
-        if (sameT.Count > 0) return (sameT, "track_pooled");
-        return (globalStep ? logged : new List<T>(), "global");
-    }
-
-    /// <summary>"sim" if any of the rows is simulated, else "logged".</summary>
-    public static string RowProvenance<T>(IEnumerable<T> rows) where T : IEntryRow =>
-        rows.Any(r => IsSim(r)) ? Sim : Logged;
-
-    internal (List<G2EntryDto> Rows, string Step) HeatRows(string track, string car, string condition) =>
-        AnsweringRows(Dto.G2TypByTrackCarCond, Dto.G2TypByTrackRawCarCond, track, car, condition, globalStep: true);
-
-    internal (List<LapTimeEntryDto> Rows, string Step) LapTimeRows(string track, string car, string condition) =>
-        AnsweringRows(Dto.LapTimeTypByTrackCarCond, Dto.LapTimeTypByTrackRawCarCond, track, car, condition, globalStep: false);
-
-    internal (List<OutlapEntryDto> Rows, string Step) OutlapRows(string track, string car, string condition) =>
-        AnsweringRows(Dto.OutlapTypByTrackCarCond, Dto.OutlapTypByTrackRawCarCond, track, car, condition, globalStep: false);
-
-    /// <summary>
-    /// How the simulated pace curve a prediction reads answers
+    /// How the cell's simulated pace curve answers
     /// <paramref name="lapTimeS"/> (the target, else the typical lap time):
     /// "no_solution" under its fastest knot (answered there, the clamp),
     /// "outside_support" outside its <c>support</c> (the lap times of the
     /// car's logged range of use at the layout) or past its slowest knot,
-    /// else "ok"; null where the row the pace scale reads is not simulated
-    /// (or is an average of rows). Display only. Mirrors predict.py's
-    /// <c>pace_status</c>.
+    /// else "ok"; null for a row without a curve, or no row. Display only.
+    /// Mirrors predict.py's <c>pace_status</c>.
     /// </summary>
     public string? PaceStatus(string track, string car, string condition, double lapTimeS)
     {
-        var (rows, step) = HeatRows(track, car, condition);
-        if (IsAveraged(step) || RowProvenance(rows) != Sim) return null;
-        if (rows[0].G2VsLapTime is not { } curve) return null;
+        if (LookupG2PaceCurve(track, car, condition) is not { } curve) return null;
         var xs = curve.LapTimeS;
         if (!(lapTimeS >= xs[0])) return PaceNoSolution;
         if (curve.Support is not { LapTimeMinS: double lo, LapTimeMaxS: double hi }
@@ -236,19 +153,10 @@ public sealed class TireModel
         return PaceOk;
     }
 
-    /// <summary>A pooled car selected where its raw cars are offered in its
-    /// place (a saved "FJ" from before #383): it reads the pooled, logged
-    /// entries, and the UI hints to pick the raw car for its own. Mirrors
-    /// the web app's <c>isPooledSelection</c>.</summary>
-    public bool IsPooledSelection(string? car) =>
-        car is not null && IsFittedCar(car) && !AvailableCars.Contains(car);
-
-    // Every track with an entry (a typical heat input), a raw car's own
-    // included (a track only the simulation covers for it).
-    public IReadOnlyList<string> AvailableTracks => Dto.G2TypByTrackCarCond
-        .Concat(Dto.G2TypByTrackRawCarCond ?? Array.Empty<G2EntryDto>())
-        .Select(r => r.TrackCanonical)
-        .Distinct().OrderBy(s => s).ToList();
+    /// <summary>Every track with a simulated entry. Mirrors predict.py's
+    /// <c>offered</c>.</summary>
+    public IReadOnlyList<string> AvailableTracks => SimulatedHeatRows
+        .Select(r => r.TrackCanonical).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToList();
 
     /// <summary>The track states a prediction is asked for (predict.py's
     /// <c>TRACK_CONDITIONS</c>): dry or wet. "damp", the third state of
@@ -467,20 +375,14 @@ public sealed class TireModel
             : mean;
 
     /// <summary>
-    /// Typical flying-lap heat input (g² in v2–v4; the per-corner q_typ in
-    /// v5 when <paramref name="corner"/> is given and the entry carries
-    /// <c>q_typ_by_corner</c>). Pooled fallbacks average the same per-corner
-    /// value over the pooled rows.
+    /// Typical flying-lap heat input of the cell's simulated row: the
+    /// per-corner q_typ when <paramref name="corner"/> is given and the row
+    /// carries <c>q_typ_by_corner</c>, else <c>g2_typ</c>; null without a row.
     /// </summary>
-    public G2Lookup LookupG2(string track, string car, string condition, string? corner = null)
-    {
-        double Value(G2EntryDto r) => PerCornerOr(r.QTypByCorner, corner, r.G2Typ);
-
-        var (rows, step) = HeatRows(track, car, condition);
-        if (rows.Count == 0) return new G2Lookup(0.7, 0, "global");
-        if (!IsAveraged(step)) return new G2Lookup(Value(rows[0]), rows[0].NLapsUsed, step);
-        return new G2Lookup(rows.Average(Value), step == "global" ? 0 : rows.Sum(r => r.NLapsUsed), step);
-    }
+    public G2Lookup? LookupG2(string track, string car, string condition, string? corner = null) =>
+        HeatRow(track, car, condition) is { } r
+            ? new G2Lookup(PerCornerOr(r.QTypByCorner, corner, r.G2Typ))
+            : null;
 
     // ---- Target-lap-time pace scaling (schema v3) ----
 
@@ -502,22 +404,19 @@ public sealed class TireModel
         return ys[ys.Count - 1];
     }
 
-    /// <summary>The pace curve of the row <see cref="LookupG2"/> reads (a
-    /// condition-chain hit; an average of rows has none).</summary>
-    private G2CurveDto? LookupG2PaceCurve(string track, string car, string condition)
-    {
-        var (rows, step) = HeatRows(track, car, condition);
-        return IsAveraged(step) || rows.Count == 0 ? null : rows[0].G2VsLapTime;
-    }
+    /// <summary>The pace curve of the cell's simulated heat row; null
+    /// without one.</summary>
+    private G2CurveDto? LookupG2PaceCurve(string track, string car, string condition) =>
+        HeatRow(track, car, condition)?.G2VsLapTime;
 
     /// <summary>
     /// Multiplier on the typical heat input for a target lap time; mirrors
-    /// the Python predictor's <c>_g2_pace_scale</c>. Preferred: ratio along
-    /// the bucket's simulated-lap curve — the corner's own series when
+    /// the Python predictor's <c>pace_scale</c>. Preferred: ratio along
+    /// the cell's simulated-lap curve — the corner's own series when
     /// <paramref name="corner"/> is given and the curve carries
     /// <c>g2_by_corner</c>, else the corner mean (anchored at lap_time_typ
     /// so target == typical scales by exactly 1). Fallback: the physics
-    /// exponent. Clamped either way.
+    /// exponent (no curve, or no row). Clamped either way.
     /// </summary>
     public G2PaceScale ComputeG2PaceScale(
         string track, string car, string condition,
@@ -548,36 +447,48 @@ public sealed class TireModel
     }
 
     /// <summary>
-    /// Typical out-lap (pit exit to the first start/finish crossing): rolling
-    /// seconds and g², integrated first from the typed pit-exit temperature.
-    /// Null when the artifact predates the table or has nothing for the track
-    /// (the out-lap is then zero-length — pre-v0.26 behaviour). With a
-    /// <paramref name="corner"/>, a v5 <c>outlap_q_by_corner</c> entry
-    /// supplies that corner's heat input instead of <c>outlap_g2</c>.
+    /// The cell's simulated out-lap (pit exit to the first start/finish
+    /// crossing): rolling seconds and heat, integrated first from the typed
+    /// pit-exit temperature; with a <paramref name="corner"/>, an
+    /// <c>outlap_q_by_corner</c> entry supplies that corner's heat instead of
+    /// <c>outlap_g2</c>. Null without a row.
     /// </summary>
-    public OutlapLookup? LookupOutlap(string track, string car, string condition, string? corner = null)
-    {
-        double G2(OutlapEntryDto r) => PerCornerOr(r.OutlapQByCorner, corner, r.OutlapG2);
+    public OutlapLookup? LookupOutlap(string track, string car, string condition, string? corner = null) =>
+        OutlapRow(track, car, condition) is { } r
+            ? new OutlapLookup(r.OutlapMovingS, PerCornerOr(r.OutlapQByCorner, corner, r.OutlapG2))
+            : null;
 
-        var (rows, step) = OutlapRows(track, car, condition);
-        if (rows.Count == 0) return null;
-        if (!IsAveraged(step))
-            return new OutlapLookup(rows[0].OutlapMovingS, G2(rows[0]), rows[0].NLapsUsed, step);
-        return new OutlapLookup(rows.Average(r => r.OutlapMovingS), rows.Average(G2),
-            rows.Sum(r => r.NLapsUsed), step);
-    }
+    /// <summary>The cell's simulated typical lap time (the prefill); null
+    /// without a row.</summary>
+    public LapTimeLookup? LookupLapTime(string track, string car, string condition) =>
+        LapTimeRow(track, car, condition) is { } r ? new LapTimeLookup(r.LapTimeTypS) : null;
+}
 
-    public LapTimeLookup LookupLapTime(string track, string car, string condition)
+/// <summary>
+/// No simulated entry answers the cell (track, car, condition): the
+/// calculators make no prediction there (#547), rather than answer it from
+/// logged laps. Every prediction reads the simulated rows of its exact cell
+/// and nothing else; a cell the simulation does not cover (a layout with no
+/// committed track, a car with no car model) is refused. Mirrors predict.py's
+/// <c>NoPrediction</c>.
+/// </summary>
+public sealed class NoPredictionException : InvalidOperationException
+{
+    public string Track { get; }
+    public string Car { get; }
+    public string Condition { get; }
+
+    public NoPredictionException(string track, string car, string condition)
+        : base($"no prediction for {car} at {track} ({condition}): the simulation has no entry " +
+               "for this cell (no committed track or no car model)")
     {
-        var (rows, step) = LapTimeRows(track, car, condition);
-        if (rows.Count == 0) return new LapTimeLookup(90.0, 0, "global");
-        if (!IsAveraged(step)) return new LapTimeLookup(rows[0].LapTimeTypS, rows[0].NLapsUsed, step);
-        return new LapTimeLookup(rows.Average(r => r.LapTimeTypS), rows.Sum(r => r.NLapsUsed), step);
+        Track = track;
+        Car = car;
+        Condition = condition;
     }
 }
 
-public readonly record struct OutlapLookup(
-    double MovingSeconds, double G2, int NLapsUsed, string Source);
+public readonly record struct OutlapLookup(double MovingSeconds, double G2);
 
 public readonly record struct TauLookup(
     double ValueSeconds, double StderrSeconds, string SourceBucket, bool FromPrior);
@@ -585,11 +496,9 @@ public readonly record struct TauLookup(
 public readonly record struct KLookup(
     double ValueKelvinPerG2, double StderrKelvinPerG2, int NSamples, string SourceBucket, bool FromPrior);
 
-public readonly record struct G2Lookup(
-    double Value, int NLapsUsed, string Source);
+public readonly record struct G2Lookup(double Value);
 
-public readonly record struct LapTimeLookup(
-    double ValueSeconds, int NLapsUsed, string Source);
+public readonly record struct LapTimeLookup(double ValueSeconds);
 
 public readonly record struct CornerDefaultsLookup(
     double HotTempC, double HotPressureBar, int NLapsUsed, string Source);

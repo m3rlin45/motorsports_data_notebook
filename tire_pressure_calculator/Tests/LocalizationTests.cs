@@ -17,7 +17,7 @@ public class LocalizationTests
         "ConditionDry", "ConditionWet", "ConditionHint",
         "TempAdjustZero", "TempAdjustFormat",
         "PredictedHotPrefix", "LastUpdatedFormat",
-        "GsiAttribution", "PaceOutsideSupport", "PaceNoSolution", "PickRawCarHint",
+        "GsiAttribution", "PaceOutsideSupport", "PaceNoSolution", "NoPrediction",
     };
 
     [Fact]

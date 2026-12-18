@@ -123,6 +123,7 @@ _FIT_SOURCES = (
     "heat_frame.py",
     "validate.py",
     "predict.py",
+    "entry_chain.py",
 )
 #: What a fold fitted in the tyres' frame is made by beside them (#376): the
 #: rebuilding of the series from GPS and the track, and the committed tracks.

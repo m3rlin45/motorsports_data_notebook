@@ -99,13 +99,14 @@ public class MainViewModel : INotifyPropertyChanged
 
     // ---- What the current prediction says about its entry (mirrors the web app) ----
 
-    private bool _usesSimulation;
+    private bool _predicted;
     private string? _paceStatus;
 
-    /// <summary>GSI's attribution, shown while the prediction reads a
-    /// simulated entry (its laps are driven on road banks processed from
-    /// GSI's elevation tiles; data/lapsim/README.md).</summary>
-    public bool ShowGsiAttribution => IsPredictionMode && _usesSimulation;
+    /// <summary>GSI's attribution, shown with every prediction: a
+    /// prediction reads simulated rows only (#547), whose laps are driven
+    /// on road banks processed from GSI's elevation tiles
+    /// (data/lapsim/README.md).</summary>
+    public bool ShowGsiAttribution => IsPredictionMode && _predicted;
     public string GsiAttributionText => Localizer.Instance["GsiAttribution"];
 
     /// <summary>A simulated pace curve's flag for the lap time: outside the
@@ -119,19 +120,22 @@ public class MainViewModel : INotifyPropertyChanged
     };
     public bool ShowPaceFlag => IsPredictionMode && PaceFlagText.Length > 0;
 
-    /// <summary>A saved pooled car (FJ) reads the pooled entry: hint to pick
-    /// the raw car for its own.</summary>
-    public bool ShowCarHint => IsPredictionMode && (_tireModel?.IsPooledSelection(_selectedCar) ?? false);
-    public string CarHintText => Localizer.Instance["PickRawCarHint"];
+    /// <summary>A cell the simulation does not answer (no simulated heat,
+    /// lap time and out-lap row at the selected track, car and condition)
+    /// is no prediction, said plainly (#547). Mirrors the web app.</summary>
+    public bool ShowNoPrediction => IsPredictionMode && _tireModel is not null
+        && _selectedTrack is not null && _selectedCar is not null
+        && !_tireModel.HasPrediction(_selectedTrack, _selectedCar, _selectedCondition);
+    public string NoPredictionText => Localizer.Instance["NoPrediction"];
 
-    private void SetEntryNotes(bool usesSimulation, string? paceStatus)
+    private void SetEntryNotes(bool predicted, string? paceStatus)
     {
-        _usesSimulation = usesSimulation;
+        _predicted = predicted;
         _paceStatus = paceStatus;
         OnPropertyChanged(nameof(ShowGsiAttribution));
         OnPropertyChanged(nameof(PaceFlagText));
         OnPropertyChanged(nameof(ShowPaceFlag));
-        OnPropertyChanged(nameof(ShowCarHint));
+        OnPropertyChanged(nameof(ShowNoPrediction));
     }
 
     // ---- Language picker ----
@@ -409,14 +413,11 @@ public class MainViewModel : INotifyPropertyChanged
         _mode = _tireModel is null ? AppMode.Manual : _settings.Mode;
         _selectedTrack = _settings.Prediction.Track is string t1 && AvailableTracks.Contains(t1) ? t1
             : AvailableTracks.FirstOrDefault();
-        // A saved car is kept where the model offers it; a pooled name saved
-        // before its raw cars were listed (FJ) keeps working and stays in the
-        // list while selected; a raw name the model does not list resolves
-        // to its pooled car (e.g. "KK-SII" -> "FJ" on an artifact without
-        // raw-car entries). Mirrors the web app.
-        var savedCar = _tireModel?.SelectableCar(_settings.Prediction.Car);
-        if (savedCar is not null && !AvailableCars.Contains(savedCar)) AvailableCars.Add(savedCar);
-        _selectedCar = savedCar ?? AvailableCars.FirstOrDefault();
+        // A saved car is kept where the model offers it (a car with a
+        // simulated entry), else the first offered: a pooled FJ saved before
+        // its raw cars were listed has no entry of its own (#547). Mirrors
+        // the web app.
+        _selectedCar = _tireModel?.SelectableCar(_settings.Prediction.Car) ?? AvailableCars.FirstOrDefault();
         _selectedCondition = _settings.Prediction.Condition;
         _lapWithinStint = _settings.Prediction.LapWithinStint;
         _ambientTempC = _settings.Prediction.AmbientTempC;
@@ -538,12 +539,13 @@ public class MainViewModel : INotifyPropertyChanged
     }
 
     /// <summary>Target lap time always carries a value: the typical lap for
-    /// the current (track, car, condition) selection.</summary>
+    /// the current (track, car, condition) selection; a cell without a
+    /// simulated lap time keeps the value it has.</summary>
     private void SnapTargetLap()
     {
         if (_tireModel is null || _selectedTrack is null || _selectedCar is null) return;
-        var typ = _tireModel.LookupLapTime(_selectedTrack, _selectedCar, _selectedCondition);
-        if (typ.ValueSeconds > 0) TargetLapTimeS = Math.Round(typ.ValueSeconds, 1);
+        if (_tireModel.LookupLapTime(_selectedTrack, _selectedCar, _selectedCondition) is { ValueSeconds: > 0 } typ)
+            TargetLapTimeS = Math.Round(typ.ValueSeconds, 1);
     }
 
     // ---- Corner targets per configuration ----
@@ -640,7 +642,9 @@ public class MainViewModel : INotifyPropertyChanged
     private void RefreshPredictions()
     {
         if (!IsPredictionMode || _predictor is null
-            || _selectedTrack is null || _selectedCar is null)
+            || _selectedTrack is null || _selectedCar is null
+            // a cell the simulation does not answer: no prediction (#547)
+            || !_predictor.Model.HasPrediction(_selectedTrack, _selectedCar, _selectedCondition))
         {
             FrontLeft.PredictedHotTempC = null;
             FrontRight.PredictedHotTempC = null;
@@ -649,7 +653,7 @@ public class MainViewModel : INotifyPropertyChanged
             SetEntryNotes(false, null);
             return;
         }
-        bool usesSimulation = false;
+        bool predicted = false;
         string? paceStatus = null;
         foreach (var (corner, vm) in new[]
                  {
@@ -673,7 +677,7 @@ public class MainViewModel : INotifyPropertyChanged
                     targetLapTimeS: _targetLapTimeS,
                     compound: _selectedCompound);
                 vm.PredictedHotTempC = prediction.PredictedHotTempC;
-                usesSimulation |= prediction.UsesSimulation;
+                predicted = true;
                 paceStatus ??= prediction.PaceStatus;
             }
             catch (Exception)
@@ -681,7 +685,7 @@ public class MainViewModel : INotifyPropertyChanged
                 vm.PredictedHotTempC = null;
             }
         }
-        SetEntryNotes(usesSimulation, paceStatus);
+        SetEntryNotes(predicted, paceStatus);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

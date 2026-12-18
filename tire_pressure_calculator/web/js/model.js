@@ -19,8 +19,8 @@ export const T_ZERO_C_TO_K = 273.15;
 export const SUPPORTED_SCHEMA_VERSION = 5;
 
 // The entry tables per raw car beside the pooled ones (#383; additive in
-// schema 5): the same rows, `car` the car the session names, for each raw
-// car `car_aliases` pools under another name. Mirrors predict.py.
+// schema 5): a car `car_aliases` pools under another name has its entries
+// in these, under its own name. Mirrors predict.py.
 export const RAW_CAR_TABLES = {
   g2_typ_by_track_car_cond: 'g2_typ_by_track_raw_car_cond',
   lap_time_typ_by_track_car_cond: 'lap_time_typ_by_track_raw_car_cond',
@@ -30,10 +30,29 @@ export const MIN_SUPPORTED_SCHEMA_VERSION = 5;
 
 // Where an entry row's numbers come from (its `source`, absent meaning
 // logged): 'sim' is a lap simulated on a committed track, whose road bank is
-// processed from GSI's elevation tiles, so a prediction that reads one shows
-// GSI's attribution. Mirrors predict.py.
+// processed from GSI's elevation tiles. A prediction reads simulated rows
+// only (#547), so every prediction shows GSI's attribution. Mirrors
+// predict.py.
 export const SIM = 'sim';
-export const LOGGED = 'logged';
+
+// The entry tables a prediction reads: the heat (with its pace curve), the
+// lap time and the out-lap. Mirrors predict.py's ENTRY_TABLES.
+export const ENTRY_TABLES = [
+  'g2_typ_by_track_car_cond', 'lap_time_typ_by_track_car_cond', 'outlap_typ_by_track_car_cond',
+];
+
+// No simulated entry answers the cell (track, car, condition): the
+// calculators make no prediction there (#547), rather than answer it from
+// logged laps. Mirrors predict.py's NoPrediction.
+export class NoPredictionError extends Error {
+  constructor(track, car, condition) {
+    super(`no prediction for ${car} at ${track} (${condition}): the simulation has no entry for this cell`);
+    this.name = 'NoPredictionError';
+    this.track = track;
+    this.car = car;
+    this.condition = condition;
+  }
+}
 
 // How a simulated pace curve answers the prediction's lap time (its
 // `support`): answered either way, flagged unless 'ok'. Mirrors predict.py.
@@ -46,20 +65,7 @@ export const PACE_NO_SOLUTION = 'no_solution';
 // Mirrors predict.py.
 export const CAR_K_X_MULTIPLIER = 'car_k_x_multiplier';
 
-// The steps of answeringRows that answer with an average of rows.
-const AVERAGED_STEPS = ['track_car_pooled', 'track_pooled', 'global'];
-
-const isSim = (r) => (r.source ?? LOGGED) === SIM;
-
-// The logged rows: what an averaged fallback step reads (the lead's ruling
-// of 2026-11-27), so that a car with no simulated entry of its own reads
-// what it read before the simulated rows came. Mirrors predict.py.
-const logged = (rows) => rows.filter((r) => !isSim(r));
-
-// 'sim' if any of the rows is simulated, else 'logged'.
-export function rowProvenance(rows) {
-  return rows.some(isSim) ? SIM : LOGGED;
-}
+const isSim = (r) => r.source === SIM;
 
 // C# Math.Round uses banker's rounding (half to even); mirror it so the
 // web app displays the exact same values as the desktop/Android heads.
@@ -213,31 +219,27 @@ export class TireModel {
 
   isFittedCar(car) { return this.fittedCars.includes(car); }
 
-  // The cars offered for selection: the fitted cars, with a pooled car
-  // whose raw cars have their own entries in the artifact (#383) listed as
-  // those raw cars (KK-SII, KK-F, KK-F-V2 in place of FJ). An artifact
-  // without raw-car rows offers the fitted cars, as before.
-  get availableCars() {
-    const fitted = this.fittedCars;
-    const aliases = this.dto.car_aliases ?? {};
-    const split = new Set((this.dto[RAW_CAR_TABLES.g2_typ_by_track_car_cond] ?? [])
-      .map((r) => r.car)
-      .filter((raw) => this.resolveCar(raw) !== raw && fitted.includes(this.resolveCar(raw)))
-      .map((raw) => this.resolveCar(raw)));
-    const raws = Object.keys(aliases).filter((raw) => aliases[raw] !== raw && split.has(aliases[raw]));
-    return [...fitted.filter((c) => !split.has(c)), ...raws].sort();
+  // The simulated heat rows, of the pooled and the raw-car table: what
+  // the pickers offer.
+  get simulatedHeatRows() {
+    return [
+      ...this.dto.g2_typ_by_track_car_cond,
+      ...(this.dto[RAW_CAR_TABLES.g2_typ_by_track_car_cond] ?? []),
+    ].filter(isSim);
   }
 
-  // The car to select for a saved one: kept where it is offered; a fitted
-  // (pooled) name saved before its raw cars were listed keeps working on
-  // the pooled entries; a raw name the artifact does not list resolves to
-  // its pooled car, as before. null for a car the model does not know.
+  // The cars offered for selection: each car with a simulated entry (a raw
+  // car pooled under another name by its own name, #383: KK-SII, KK-F,
+  // KK-F-V2; the pooled FJ has none). Mirrors predict.py's offered.
+  get availableCars() {
+    return [...new Set(this.simulatedHeatRows.map((r) => r.car))].sort();
+  }
+
+  // The car to select for a saved one: kept where it is offered, else null
+  // (the caller takes the first offered car). A saved pooled "FJ" from
+  // before #383 is not offered: it has no simulated entry.
   selectableCar(saved) {
-    if (!saved) return null;
-    const offered = this.availableCars;
-    if (offered.includes(saved) || this.isFittedCar(saved)) return saved;
-    const pooled = this.resolveCar(saved);
-    return offered.includes(pooled) || this.isFittedCar(pooled) ? pooled : null;
+    return saved && this.availableCars.includes(saved) ? saved : null;
   }
 
   // Newest session that fed the fit, for the footer: the display-ready
@@ -259,76 +261,31 @@ export class TireModel {
     return (aliases && Object.prototype.hasOwnProperty.call(aliases, car)) ? aliases[car] : car;
   }
 
-  // The row of an entry table (g2 / lap time / out-lap) that answers
-  // (track, car, condition) at one step of the condition chain: a raw car's
-  // own row in the table's raw-car sibling (`*_by_track_raw_car_cond`, #383)
-  // where it has one, else the fitted car's. A simulated row sits beside the
-  // logged one and answers only its own exact condition (schema §9), chosen
-  // by its `source` (absent: logged), never by its place in the table: at
-  // the `exact` step the order is raw sim, raw logged, pooled sim, pooled
-  // logged; at any other step (a condition fallback) only logged rows count,
-  // the raw car's before the pooled car's. Mirrors predict.py's _entry_row.
-  entryRow(table, track, car, condition, { exact = true } = {}) {
-    const fit = this.resolveCar(car);
-    const tables = [...(fit !== car ? [[RAW_CAR_TABLES[table], car]] : []), [table, fit]];
-    const kinds = exact ? [SIM, LOGGED] : [LOGGED];
-    for (const [name, who] of tables) {
-      const rows = (this.dto[name] ?? []).filter(
-        (r) => r.track_canonical === track && r.car === who && r.condition === condition);
-      for (const kind of kinds) {
-        const hit = rows.find((r) => (isSim(r) ? SIM : LOGGED) === kind);
-        if (hit) return hit;
-      }
-    }
-    return null;
+  // The table a car's entries are in: its own raw-car table for a car
+  // car_aliases pools under another name, else `table`. Mirrors predict.py.
+  entryTable(table, car) {
+    return this.resolveCar(car) !== car ? RAW_CAR_TABLES[table] : table;
   }
 
-  // Every condition's logged row at `track` for the car whose entries
-  // answer there: the raw car's own where it has any, else the fitted car's
-  // (the track_car_pooled fallback; an average, so a simulated row is not
-  // counted).
-  entryRowsAtTrack(table, track, car) {
-    const fit = this.resolveCar(car);
-    if (fit !== car) {
-      const own = logged((this.dto[RAW_CAR_TABLES[table]] ?? []).filter(
-        (r) => r.track_canonical === track && r.car === car));
-      if (own.length > 0) return own;
-    }
-    return logged((this.dto[table] ?? []).filter((r) => r.track_canonical === track && r.car === fit));
+  // The simulated row of an entry table at the exact cell (track, car,
+  // condition), in the car's own table; null where the simulation wrote
+  // none. The one lookup of every entry (#547): no condition fallback, no
+  // average, no logged row. Mirrors predict.py's cell_row.
+  cellRow(table, track, car, condition) {
+    return (this.dto[this.entryTable(table, car)] ?? []).find(
+      (r) => r.track_canonical === track && r.car === car && r.condition === condition && isSim(r))
+      ?? null;
   }
 
-  // The rows of an entry table that answer (track, car, condition), and the
-  // step that found them: one row by the condition chain ('exact',
-  // 'fallback(<cond>)'; a raw car's own first; a simulated row only at the
-  // exact condition), else every condition's row
-  // at the track for the car ('track_car_pooled'), else the pooled rows at
-  // the track ('track_pooled'), else, with globalStep, every pooled row
-  // ('global'; none: 'global' with no rows). The averaged steps read logged
-  // rows only, and a step the filter leaves empty is skipped. Every lookup
-  // walks this one chain, and a prediction's provenance is read from the
-  // rows it found. Mirrors predict.py's _answering_rows.
-  answeringRows(table, track, car, condition, { globalStep }) {
-    for (const cond of conditionChain(condition)) {
-      const exact = cond === condition;
-      const hit = this.entryRow(table, track, car, cond, { exact });
-      if (hit) return { rows: [hit], source: exact ? 'exact' : `fallback(${cond})` };
-    }
-    const sameTC = this.entryRowsAtTrack(table, track, car);
-    if (sameTC.length > 0) return { rows: sameTC, source: 'track_car_pooled' };
-    const rows = logged(this.dto[table] ?? []);
-    const sameT = rows.filter((r) => r.track_canonical === track);
-    if (sameT.length > 0) return { rows: sameT, source: 'track_pooled' };
-    return { rows: globalStep ? rows : [], source: 'global' };
+  // Does the simulation answer the cell: a simulated heat, lap time and
+  // out-lap row there? Mirrors predict.py's has_prediction.
+  hasPrediction(track, car, condition) {
+    return ENTRY_TABLES.every((t) => this.cellRow(t, track, car, condition) !== null);
   }
 
+  // Every track with a simulated entry. Mirrors predict.py's offered.
   get availableTracks() {
-    // Every track with an entry (a typical heat input), a raw car's own
-    // included (a track only the simulation covers for it).
-    const observed = [
-      ...this.dto.g2_typ_by_track_car_cond,
-      ...(this.dto[RAW_CAR_TABLES.g2_typ_by_track_car_cond] ?? []),
-    ].map((r) => r.track_canonical);
-    return [...new Set(observed)].sort();
+    return [...new Set(this.simulatedHeatRows.map((r) => r.track_canonical))].sort();
   }
 
   // The artifact's conditions that are track states: an older artifact's
@@ -414,21 +371,12 @@ export class TireModel {
     };
   }
 
-  // Typical flying-lap heat input (g² in v2-v4; the per-corner q_typ in v5
-  // when `corner` is given and the entry carries q_typ_by_corner). Pooled
-  // fallbacks average the same per-corner value over the pooled rows.
+  // Typical flying-lap heat input of the cell's simulated row (the
+  // per-corner q_typ when `corner` is given and the row carries
+  // q_typ_by_corner, else g2_typ); null without a row.
   lookupG2(track, car, condition, corner = null) {
-    const value = (r) => perCornerOr(r.q_typ_by_corner, corner, r.g2_typ);
-    const { rows, source } = this.answeringRows(
-      'g2_typ_by_track_car_cond', track, car, condition, { globalStep: true });
-    if (rows.length === 0) return { value: 0.7, nLapsUsed: 0, source: 'global' };
-    if (!AVERAGED_STEPS.includes(source)) {
-      return { value: value(rows[0]), nLapsUsed: rows[0].n_laps_used, source };
-    }
-    return {
-      value: average(rows, value),
-      nLapsUsed: source === 'global' ? 0 : sum(rows, (r) => r.n_laps_used), source,
-    };
+    const r = this.cellRow('g2_typ_by_track_car_cond', track, car, condition);
+    return r ? { value: perCornerOr(r.q_typ_by_corner, corner, r.g2_typ) } : null;
   }
 
   // ---- Compound-aware K (base × compound multiplier) ----
@@ -524,13 +472,9 @@ export class TireModel {
 
   // ---- Target-lap-time pace scaling (schema v3) ----
 
-  // The pace curve of the row lookupG2 reads (a condition-chain hit; an
-  // average of rows has none).
+  // The pace curve of the cell's simulated heat row; null without one.
   lookupG2PaceCurve(track, car, condition) {
-    const { rows, source } = this.answeringRows(
-      'g2_typ_by_track_car_cond', track, car, condition, { globalStep: true });
-    if (AVERAGED_STEPS.includes(source) || rows.length === 0) return null;
-    return rows[0].g2_vs_lap_time ?? null;
+    return this.cellRow('g2_typ_by_track_car_cond', track, car, condition)?.g2_vs_lap_time ?? null;
   }
 
   // Multiplier on the typical heat input for a target lap time; mirrors
@@ -560,52 +504,29 @@ export class TireModel {
     return { scale: Math.min(hi, Math.max(lo, scale)), source: 'exponent' };
   }
 
-  // Typical out-lap (pit exit to the first start/finish crossing): rolling
-  // seconds and g², integrated first from the typed pit-exit temperature.
-  // null when the artifact predates the table or has nothing for the track
-  // (the out-lap is then zero-length, the pre-v0.26 behaviour). With a
-  // `corner`, a v5 outlap_q_by_corner entry supplies that corner's heat
-  // input instead of outlap_g2.
+  // The cell's simulated out-lap (pit exit to the first start/finish
+  // crossing): rolling seconds and heat, integrated first from the typed
+  // pit-exit temperature; with a `corner`, an outlap_q_by_corner entry
+  // supplies that corner's heat instead of outlap_g2. null without a row.
   lookupOutlap(track, car, condition, corner = null) {
-    const g2 = (r) => perCornerOr(r.outlap_q_by_corner, corner, r.outlap_g2);
-    const { rows, source } = this.answeringRows(
-      'outlap_typ_by_track_car_cond', track, car, condition, { globalStep: false });
-    if (rows.length === 0) return null;
-    if (!AVERAGED_STEPS.includes(source)) {
-      const hit = rows[0];
-      return { movingS: hit.outlap_moving_s, g2: g2(hit), nLapsUsed: hit.n_laps_used, source };
-    }
-    return {
-      movingS: average(rows, (r) => r.outlap_moving_s), g2: average(rows, g2),
-      nLapsUsed: sum(rows, (r) => r.n_laps_used), source,
-    };
+    const r = this.cellRow('outlap_typ_by_track_car_cond', track, car, condition);
+    return r ? { movingS: r.outlap_moving_s, g2: perCornerOr(r.outlap_q_by_corner, corner, r.outlap_g2) } : null;
   }
 
+  // The cell's simulated typical lap time (the prefill); null without a row.
   lookupLapTime(track, car, condition) {
-    const { rows, source } = this.answeringRows(
-      'lap_time_typ_by_track_car_cond', track, car, condition, { globalStep: false });
-    if (rows.length === 0) return { valueSeconds: 90.0, nLapsUsed: 0, source: 'global' };
-    if (!AVERAGED_STEPS.includes(source)) {
-      return { valueSeconds: rows[0].lap_time_typ_s, nLapsUsed: rows[0].n_laps_used, source };
-    }
-    return {
-      valueSeconds: average(rows, (r) => r.lap_time_typ_s),
-      nLapsUsed: sum(rows, (r) => r.n_laps_used), source,
-    };
+    const r = this.cellRow('lap_time_typ_by_track_car_cond', track, car, condition);
+    return r ? { valueSeconds: r.lap_time_typ_s } : null;
   }
 
-  // How the simulated pace curve a prediction reads answers lapTimeS (the
-  // target, else the typical lap time): 'no_solution' under its fastest
-  // knot (answered there, the clamp), 'outside_support' outside its
-  // `support` (the lap times of the car's logged range of use at the
-  // layout) or past its slowest knot, else 'ok'; null where the row the pace
-  // scale reads is not simulated (or is an average of rows). Display only.
-  // Mirrors predict.py's pace_status.
+  // How the cell's simulated pace curve answers lapTimeS (the target, else
+  // the typical lap time): 'no_solution' under its fastest knot (answered
+  // there, the clamp), 'outside_support' outside its `support` (the lap
+  // times of the car's logged range of use at the layout) or past its
+  // slowest knot, else 'ok'; null for a row without a curve, or no row.
+  // Display only. Mirrors predict.py's pace_status.
   paceStatus(track, car, condition, lapTimeS) {
-    const { rows, source } = this.answeringRows(
-      'g2_typ_by_track_car_cond', track, car, condition, { globalStep: true });
-    if (AVERAGED_STEPS.includes(source) || rowProvenance(rows) !== SIM) return null;
-    const curve = rows[0].g2_vs_lap_time;
+    const curve = this.lookupG2PaceCurve(track, car, condition);
     if (!curve) return null;
     const xs = curve.lap_time_s;
     if (!(lapTimeS >= xs[0])) return PACE_NO_SOLUTION;
@@ -616,13 +537,6 @@ export class TireModel {
       return PACE_OUTSIDE_SUPPORT;
     }
     return PACE_OK;
-  }
-
-  // A pooled car selected where its raw cars are offered in its place (a
-  // saved "FJ" from before #383): it reads the pooled, logged entries, and
-  // the UI hints to pick the raw car for its own.
-  isPooledSelection(car) {
-    return !!car && this.isFittedCar(car) && !this.availableCars.includes(car);
   }
 
 }
@@ -642,10 +556,11 @@ export function predictCorner(model, {
   }
 
   // The constants are the car the model was fitted as; the entries (heat,
-  // pace curve, lap time, out-lap) are a raw car's own where the artifact
-  // has them (#383).
+  // pace curve, lap time, out-lap) are the simulated rows of the car asked
+  // for, at the exact cell, and nothing else (#547).
   const entryCar = car;
   car = model.resolveCar(car);
+  if (!model.hasPrediction(track, entryCar, cond)) throw new NoPredictionError(track, entryCar, cond);
 
   // One tire on all four corners — the compound applies to every corner.
   let k = model.lookupK(car, corner, cond);
@@ -693,23 +608,13 @@ export function predictCorner(model, {
   let outlapSource = null;
   if (includeOutlap) {
     const o = model.lookupOutlap(track, entryCar, cond, corner);
-    if (o) { outlapS = o.movingS; outlapG2 = o.g2; outlapSource = o.source; }
+    outlapS = o.movingS; outlapG2 = o.g2; outlapSource = SIM;
     if (outlapTimeS !== null && outlapTimeS !== undefined) {
       if (!(outlapTimeS >= 0)) throw new RangeError(`outlap time must be >= 0; got ${outlapTimeS}`);
       outlapS = outlapTimeS;
-      outlapSource = `${outlapSource ?? 'none'}+override`;
+      outlapSource = `${SIM}+override`;
     }
   }
-  // Where the entry rows read come from: a simulated one carries GSI's
-  // attribution (mirrors predict.py).
-  const heatProvenance = rowProvenance(model.answeringRows(
-    'g2_typ_by_track_car_cond', track, entryCar, cond, { globalStep: true }).rows);
-  const lapTimeProvenance = rowProvenance(model.answeringRows(
-    'lap_time_typ_by_track_car_cond', track, entryCar, cond, { globalStep: false }).rows);
-  const outRows = includeOutlap ? model.answeringRows(
-    'outlap_typ_by_track_car_cond', track, entryCar, cond, { globalStep: false }).rows : [];
-  const outlapProvenance = outRows.length > 0 ? rowProvenance(outRows) : null;
-  const usesSimulation = [heatProvenance, lapTimeProvenance, outlapProvenance].includes(SIM);
   const paceStatus = model.paceStatus(track, entryCar, cond, lapTimeForClockS);
 
   const warmupFrac = tau.valueSeconds > 0 ? 1 - Math.exp(-tAtLapNs / tau.valueSeconds) : 0;
@@ -748,10 +653,6 @@ export function predictCorner(model, {
     outlapG2,
     outlapSource,
     tAfterOutlapC,
-    heatProvenance,
-    lapTimeProvenance,
-    outlapProvenance,
-    usesSimulation,
     paceStatus,
   };
 }
