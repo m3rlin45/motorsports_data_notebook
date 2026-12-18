@@ -565,3 +565,13 @@ test("an age's day is the service's (Ages.BornBy): the same day of the month, th
   assert.equal(bornBy("2024-02-29", 16), "2008-02-29");
   assert.equal(bornBy("2026-03-01", 18), "2008-03-01");
 });
+
+test("an invitation of a team being deleted says the team cannot be joined now, and nothing more is sent", async () => {
+  const page = load({ hash: fromTheApp(), answers: service({ "/api/invitation/open": answer(200, { teamDeleting: true }) }) });
+  await settle();
+
+  assert.equal(page.text("problem"), "This team cannot be joined now.");
+  assert.equal(page.shown("problem"), true);
+  assert.equal(page.shown("invited"), false);
+  assert.deepEqual(paths(page), ["/api/invitation/open"]);
+});

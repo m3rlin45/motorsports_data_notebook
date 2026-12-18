@@ -499,12 +499,12 @@ public static class Catalog
                 join pg_namespace n on n.oid = c.relnamespace
                 where {Ours} and not t.tgisinternal
                     and not exists (
-                        select from unnest(@tables, @names) as want (tbl, name)
-                        where n.nspname = @team and want.tbl = c.relname and want.name = t.tgname
+                        select from unnest(@schemas, @tables, @names) as want (schema, tbl, name)
+                        where want.schema = n.nspname and want.tbl = c.relname and want.name = t.tgname
                     )
                 order by 1
                 """,
-                ("team", Roles.TeamSchema),
+                ("schemas", Trigger.All.Select(trigger => trigger.Schema).ToArray()),
                 ("tables", Trigger.All.Select(trigger => trigger.Table).ToArray()),
                 ("names", Trigger.All.Select(trigger => trigger.Name).ToArray())
             ),

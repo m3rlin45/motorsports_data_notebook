@@ -275,6 +275,14 @@ public static class Policies
         new(Roles.AccountSchema, "address_change", Roles.SignIn, "update", "ended_at"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
+        // A team's mark of deletion (#433, rulings 107 and 108; 0010): the restore and purge now,
+        // and the mark, each a move the trigger operator.team_status_moves allows the sign-in
+        // service alone. A lock on the registry's row (the restore's, the mark's and an
+        // acceptance's) needs the right to update a column of it.
+        new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "status"),
+        new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "deleted_at"),
+        new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "purge_after"),
+        new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "deleted_by"),
         // The support list (#434 B9): the operator's command adds to it and removes from it, and
         // a team's grant reads it; a row is never deleted.
         new(Roles.OperatorSchema, "support_person", Roles.SignIn, "select"),
@@ -892,13 +900,13 @@ public static class Policies
     /// </summary>
     private static Rule TriggerOf(Trigger trigger) =>
         new(
-            $"{Roles.TeamSchema}.{trigger.Table} has the trigger {trigger.Name}, as written",
+            $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written",
             """
             with at as (
                 select c.oid
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
-                where n.nspname = @team and c.relname = @table and c.relkind in ('r', 'p')
+                where n.nspname = @schema and c.relname = @table and c.relkind in ('r', 'p')
             ),
             written as (
                 select t.tgrelid
@@ -907,7 +915,7 @@ public static class Policies
             )
             select statement
             from (
-                select 1 as step, format('drop trigger %I on %I.%I', @name, @team, @table) as statement
+                select 1 as step, format('drop trigger %I on %I.%I', @name, @schema, @table) as statement
                 from at
                 join pg_trigger t on t.tgrelid = at.oid and t.tgname = @name
                 where at.oid not in (select tgrelid from written)
@@ -918,7 +926,7 @@ public static class Policies
             ) made
             order by step
             """,
-            ("team", Roles.TeamSchema),
+            ("schema", trigger.Schema),
             ("table", trigger.Table),
             ("name", trigger.Name),
             ("create", trigger.Create),
