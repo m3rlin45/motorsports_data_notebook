@@ -458,10 +458,13 @@ public sealed record Function(
         // - deleted to active, while the 14 days run: the restore;
         // - deleted to deleted, while they run: purge now, the purge brought to now and nothing else
         //   changed.
-        // Anything else that touches a mark is refused, a move to 'purging' among them, and the
-        // sign-in service's role writes the row by these three moves alone. A change by any other
-        // role that neither marks nor unmarks (a team suspended by hand, say) is as it was before
-        // 0010. The times are the transaction's own, as the statements' are.
+        // and one by the job runner's role, which writes the row by it alone:
+        // - deleted to purging, once the 14 days are over (or were brought to now): the purge's
+        //   claim, after which nothing restores the team, and the mark is left as it was.
+        // Anything else that touches a mark is refused, and the sign-in service's role writes the
+        // row by its three moves alone. A change by any other role that neither marks nor unmarks
+        // (a team suspended by hand, say) is as it was before 0010. The times are the
+        // transaction's own, as the statements' are.
         new(
             Roles.OperatorSchema,
             "team_status_moves",
@@ -487,6 +490,15 @@ public sealed record Function(
                         raise exception 'team %: a team is made unmarked', new.id using errcode = '23514';
                     end if;
                     return new;
+                end if;
+                if current_user = '{Roles.System}' then
+                    if old.status = 'deleted' and new.status = 'purging' and old.purge_after <= now()
+                       and (new.id, new.name, new.status_reason, new.created_at, new.deleted_at, new.purge_after, new.deleted_by)
+                           is not distinct from (old.id, old.name, old.status_reason, old.created_at, old.deleted_at, old.purge_after, old.deleted_by) then
+                        return new;
+                    end if;
+                    raise exception 'team %: % to % by % is not a move of a mark', old.id, old.status, new.status, current_user
+                        using errcode = '42501';
                 end if;
                 if not marked and old.status not in ('deleted', 'purging') and current_user <> '{Roles.SignIn}' then
                     return new;
@@ -542,6 +554,7 @@ public sealed record Function(
                     when old.status not in ('deleted', 'purging') and new.status = 'deleted' then 'team marked for deletion'
                     when old.status = 'deleted' and new.status not in ('deleted', 'purging') then 'team restored'
                     when old.status = 'deleted' and new.status = 'deleted' then 'team to be purged now'
+                    when old.status = 'deleted' and new.status = 'purging' then 'team taken for the purge'
                     else 'team mark changed'
                 end;
                 insert into team.audit_outbox (team_id, actor_id, actor_kind, action, target_id, target_kind, detail)
@@ -564,6 +577,89 @@ public sealed record Function(
                     )
                 );
                 return null;
+            end
+
+            """
+        ),
+        // A team's registry row is deleted by the job runner at the end of its purge, and by it
+        // only so: while the row is purging, and once the team's anchor row, and with it every team
+        // row of the team's, is gone, so that no anchor ever outlives its registry row (a closed
+        // invitation's address would then never be cleared). The job runner's delete right on the
+        // registry is held by this alone: the registry has no row-level security. Any other role is
+        // as it was.
+        new(
+            Roles.OperatorSchema,
+            "team_registry_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and (old.status <> 'purging' or exists (select from team.team t where t.team_id = old.id)) then
+                    raise exception 'team %: % by % is not the end of its purge', old.id, old.status, current_user
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // The one security event the job runner writes: an account's 'team purged', naming by its
+        // id a team being purged whose mark that account made, as SystemSql.RecordTeamPurged writes
+        // it. Its insert right on the events is the columns' alone, so without this it could write
+        // any kind and detail for any account, which the account's page shows as written. Any
+        // other role is as it was.
+        new(
+            Roles.AccountSchema,
+            "security_event_insert",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}' then
+                    if new.kind is distinct from 'team purged'
+                       or not exists (
+                           select from operator.team o
+                           where o.status = 'purging' and new.detail = 'team ' || o.id::text and o.deleted_by = new.user_id
+                       ) then
+                        raise exception 'a security event of kind % by % is not the purge''s of a team the account marked', new.kind, current_user
+                            using errcode = '42501';
+                    end if;
+                end if;
+                return new;
+            end
+
+            """
+        ),
+        // Which sign-ins the job runner deletes: those of a team being purged (the purge's
+        // deletion) or gone from the registry (the sweep's kind for a sign-in written as the purge
+        // committed), and no other, so that a runner taken over cannot sign everyone out. A rule
+        // of the sweep's that deletes other sign-ins adds its own arm here. Any other role is as it
+        // was.
+        new(
+            Roles.AccountSchema,
+            "sign_in_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}' then
+                    if exists (select from operator.team o where o.id = old.team_id and o.status <> 'purging') then
+                        raise exception 'sign-in %: its team is %, so % may not delete it', old.id,
+                            (select o.status from operator.team o where o.id = old.team_id), current_user
+                            using errcode = '42501';
+                    end if;
+                end if;
+                return old;
             end
 
             """
@@ -623,6 +719,27 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
             "team_mark_audit",
             "create trigger team_mark_audit after update on operator.team for each row execute function operator.team_mark_audit()",
             "CREATE TRIGGER team_mark_audit AFTER UPDATE ON operator.team FOR EACH ROW EXECUTE FUNCTION operator.team_mark_audit()"
+        ),
+        new(
+            Roles.OperatorSchema,
+            "team",
+            "team_registry_delete",
+            "create trigger team_registry_delete before delete on operator.team for each row execute function operator.team_registry_delete()",
+            "CREATE TRIGGER team_registry_delete BEFORE DELETE ON operator.team FOR EACH ROW EXECUTE FUNCTION operator.team_registry_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "user_security_event",
+            "security_event_insert",
+            "create trigger security_event_insert before insert on account.user_security_event for each row execute function account.security_event_insert()",
+            "CREATE TRIGGER security_event_insert BEFORE INSERT ON account.user_security_event FOR EACH ROW EXECUTE FUNCTION account.security_event_insert()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "sign_in",
+            "sign_in_delete",
+            "create trigger sign_in_delete before delete on account.sign_in for each row execute function account.sign_in_delete()",
+            "CREATE TRIGGER sign_in_delete BEFORE DELETE ON account.sign_in FOR EACH ROW EXECUTE FUNCTION account.sign_in_delete()"
         ),
     ];
 }
