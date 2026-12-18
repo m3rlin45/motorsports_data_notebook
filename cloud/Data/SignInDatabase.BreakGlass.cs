@@ -12,13 +12,17 @@ public sealed partial class SignInDatabase
     /// reason and the hours are held to <see cref="SupportGrants"/> first. A plain read of the list
     /// names the support person's account, which must exist. Then that account is held
     /// (<see cref="SignInSql.HoldAccount"/>), the person read again on the list, shared
-    /// (<see cref="SignInSql.HoldSupportPerson"/>), the team read in the registry (active only), and
-    /// the team's lock taken (<see cref="SignInSql.HoldTeam"/>): a team with no owner has none, and
+    /// (<see cref="SignInSql.HoldSupportPerson"/>), the team's row in the registry shared and its
+    /// status read under it (active only, <see cref="SignInSql.HoldTeamInRegistry"/>), and the
+    /// team's lock taken (<see cref="SignInSql.HoldTeam"/>): a team with no owner has none, and
     /// is refused. The account's membership of the team, live or ended, is held for update: a live
     /// one refuses (the account is in already, by the team's grant or the operator's); an ended
     /// support membership is removed, and every pass, code and sign-in the account still holds for
-    /// the team ended, as a team's grant does. The team's person of that support person is found or
-    /// made as a grant finds or makes it (<see cref="SignInSql.SupportTeamPerson"/>). Then the team's
+    /// the team ended, as a team's grant does. A new team person is made for the support person
+    /// (<see cref="SignInSql.MakeSupportTeamPerson"/>), never one found as a grant finds it: a person
+    /// the web server can see, it can remove while the opening is under way, before the trigger
+    /// that keeps a break-glass's person (`team.person_break_glass_kept`) can see the membership;
+    /// a person made here is seen only with its membership, once both are committed. Then the team's
     /// live owner and admins with a verified address are read, whom it is mailed to; with the day's
     /// invitations and those already told of a break-glass, which share a ceiling, they must not
     /// pass it (<paramref name="invitationsAtMost"/>), or nothing is made. Then the membership (a viewer, never
@@ -34,6 +38,10 @@ public sealed partial class SignInDatabase
     /// account and a break-glass are one after the other and the second finds the first's
     /// membership live. A step of the members page takes the team's lock first and its accounts
     /// after only when it names them, never the support account unless it removes that membership.
+    /// The registry's row is shared between the account and the team's lock, as a team's deletion
+    /// mark takes it for update before the team's lock: a mark and an opening are one after the
+    /// other, and no grant or step of the members page takes the registry's row, so it makes no
+    /// circle with them.
     /// </remarks>
     /// <param name="team">The team, by its id.</param>
     /// <param name="supportPerson">The person on the support list, by the list's id.</param>
@@ -78,7 +86,7 @@ public sealed partial class SignInDatabase
                     return Refuse<BreakGlassOpened>("the support person was taken off the list while the step took its locks");
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.TeamInRegistry, new TeamAt(team)) is not { } registered)
+                if (await transaction.ReadOptionalAsync(SignInSql.HoldTeamInRegistry, new TeamAt(team)) is not { } registered)
                 {
                     return Refuse<BreakGlassOpened>("no team has the id");
                 }
@@ -131,19 +139,11 @@ public sealed partial class SignInDatabase
                     + (await transaction.ReadAsync(SignInSql.EndTeamCodes, account)).Count
                     + (await transaction.ReadAsync(SignInSql.EndTeamSignIns, account)).Count;
 
-                Guid person;
-                if (await transaction.ReadOptionalAsync(SignInSql.SupportTeamPerson, new SupportPersonAt(team, supportPerson)) is { } kept)
-                {
-                    person = kept.Id;
-                }
-                else
-                {
-                    person = Guid.CreateVersion7();
-                    await transaction.RunAsync(
-                        SignInSql.MakeSupportTeamPerson,
-                        new NewSupportTeamPerson(team, person, SupportGrants.PersonName(listed.Name), supportPerson)
-                    );
-                }
+                var person = Guid.CreateVersion7();
+                await transaction.RunAsync(
+                    SignInSql.MakeSupportTeamPerson,
+                    new NewSupportTeamPerson(team, person, SupportGrants.PersonName(listed.Name), supportPerson)
+                );
 
                 var membership = Guid.CreateVersion7();
                 await transaction.RunAsync(

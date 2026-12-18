@@ -220,6 +220,10 @@ public static class Policies
         new(Roles.AccountSchema, "address_change", Roles.SignIn, "update", "ended_at"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "select"),
         new(Roles.OperatorSchema, "team", Roles.SignIn, "insert"),
+        // An opening of a break-glass shares the team's registry row (FOR SHARE asks a right to
+        // update a column), so that a deletion mark under way is waited for; a team's status is
+        // the sign-in service's to write as its deletion mark writes it.
+        new(Roles.OperatorSchema, "team", Roles.SignIn, "update", "status"),
         // The support list (#434 B9): the operator's command adds to it and removes from it, and
         // a team's grant reads it; a row is never deleted.
         new(Roles.OperatorSchema, "support_person", Roles.SignIn, "select"),

@@ -88,8 +88,9 @@ SignInAcrossTeamsSql.SupportMembershipsOfAccount
     team_id uuid
     id uuid
     team_name text
+    is_break_glass boolean
   text
-    | select m.team_id, m.id, o.name as team_name
+    | select m.team_id, m.id, o.name as team_name, m.by_operator and (m.ends_at is null or m.ends_at > now()) as is_break_glass
     | from team.membership m
     | join operator.team o on o.id = m.team_id
     | where m.user_id = @Id and m.support_reason is not null
@@ -687,6 +688,16 @@ SignInSql.HoldTeam
     id uuid
   text
     | select id from team.membership where team_id = @team and role = 'owner' for no key update
+
+SignInSql.HoldTeamInRegistry
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row RegisteredTeamRow
+    name text
+    status text
+  text
+    | select name, status from operator.team where id = @team for share
 
 SignInSql.InsertOperatorMembership
   file Data/SignInSql.cs

@@ -14,6 +14,7 @@ internal sealed class BreakGlassSamples : SampleFile
         return
         [
             Reads(SignInSql.TeamInRegistry, new TeamAt(a.Team), new RegisteredTeamRow(a.Name, "active")),
+            Reads(SignInSql.HoldTeamInRegistry, new TeamAt(a.Team), new RegisteredTeamRow(a.Name, "active")),
             Reads(
                 SignInSql.OperatorMembershipOfAccountInTeam,
                 new MemberAt(a.Team, world.SupportAccount),
