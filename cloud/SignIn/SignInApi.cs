@@ -33,7 +33,7 @@ namespace InfernoCloud.SignIn;
 /// 67).
 /// </para>
 /// </remarks>
-public static class SignInApi
+public static partial class SignInApi
 {
     /// <summary>The routes of the pages, within their group.</summary>
     private const string OpenRoute = "/invitation/open";
@@ -253,6 +253,11 @@ public static class SignInApi
                         lookups => passkeys.BeginSignInAsync(lookups, http, cancel),
                         cancel
                     );
+                    if (opening is InvitationOpening.TeamDeleting)
+                    {
+                        return Results.Json(new TeamClosedAnswer(TeamDeleting: true), SignInJson.Strict.TeamClosedAnswer);
+                    }
+
                     if (opening is not InvitationOpening.Opened opened)
                     {
                         return Refused;
@@ -413,7 +418,11 @@ public static class SignInApi
                         logger,
                         signedIn =>
                             Results.Json(
-                                new FinishAnswer(pass.Text, [.. signedIn.Teams.Select(team => new TeamAnswer(team.Id, team.Name, team.Role))]),
+                                new FinishAnswer(
+                                    pass.Text,
+                                    [.. signedIn.Teams.Select(team => new TeamAnswer(team.Id, team.Name, team.Role))],
+                                    [.. signedIn.Deleting.Select(team => new TeamDeletingAnswer(team.Name, team.Role == "owner"))]
+                                ),
                                 SignInJson.Strict.FinishAnswer
                             )
                     );
@@ -1365,6 +1374,8 @@ public static class SignInApi
                 }
             }
         );
+        // The teams the account is deleting, restored or purged now on its page (#433, ruling 107).
+        MapTeamDeletion(api, signIn, logger);
 
         // The team handed over by its owner (#434 B4; #433, rulings 92 and 94; slice 6), given a
         // team's pass the owner's passkey made just before: the owner alone, as their role, read
@@ -2120,7 +2131,8 @@ internal sealed record BeginAnswer(Guid Ceremony, JsonElement Options);
 internal sealed record FinishRequest(Guid Ceremony, JsonElement Credential);
 
 /// <summary>The account's pass, and the teams it may pick.</summary>
-internal sealed record FinishAnswer(string Pass, TeamAnswer[] Teams);
+/// <param name="Deleting">The account's teams that are marked for deletion (#433, ruling 107), which cannot be picked.</param>
+internal sealed record FinishAnswer(string Pass, TeamAnswer[] Teams, TeamDeletingAnswer[] Deleting);
 
 /// <summary>A team the account may pick: its id, its name and the account's role there.</summary>
 internal sealed record TeamAnswer(Guid Id, string Name, string Role);

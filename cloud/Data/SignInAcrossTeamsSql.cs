@@ -62,6 +62,26 @@ internal static class SignInAcrossTeamsSql
     );
 
     /// <summary>
+    /// The teams an account has a live membership of (not ended, its person not removed) that are
+    /// marked for deletion, deleted or being purged (#433, rulings 107 and 108; 0010), with their
+    /// names, the account's role, the status and the mark's two times, by name. It crosses teams for
+    /// the reason <see cref="TeamsOfAccount"/> does: the sign-in page shows the account's marked
+    /// teams beside those it can pick, which cannot be picked, and the account's page lists those
+    /// it owns, which it can restore. It reads the account's own memberships and the registry's rows
+    /// of their teams, and nothing of any other account.
+    /// </summary>
+    internal static readonly Statement<AccountId, MarkedTeamOfAccount> MarkedTeamsOfAccount = Statement<AccountId, MarkedTeamOfAccount>.Of(
+        """
+        select o.id, o.name, m.role, o.status, o.deleted_at, o.purge_after
+        from team.membership m
+        join team.person p on p.team_id = m.team_id and p.id = m.person_id and p.removed_at is null
+        join operator.team o on o.id = m.team_id and o.status in ('deleted', 'purging')
+        where m.user_id = @Id and (m.ends_at is null or m.ends_at > now())
+        order by o.name, o.id
+        """
+    );
+
+    /// <summary>
     /// The account's live memberships (not ended, its person not removed, the team active), each
     /// with its team. It crosses teams because a recovery and a change of address are the
     /// account's, and every team the account is a live member of is told of each (#434, "The email
@@ -147,6 +167,15 @@ internal sealed record MembershipToDelete(Guid TeamId, Guid Id, Guid PersonId, s
 
 /// <summary>A team an account is a member of, with its name and the account's role there.</summary>
 public sealed record TeamOfAccount(Guid Id, string Name, string Role);
+
+/// <summary>A team an account is a member of that is marked for deletion (#433, ruling 107).</summary>
+/// <param name="Id">The team.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Role">The account's role there.</param>
+/// <param name="Status">deleted, or purging once the job runner has taken it to be purged.</param>
+/// <param name="DeletedAt">When it was marked (UTC).</param>
+/// <param name="PurgeAfter">When its 14 days end (UTC): it can be restored until then.</param>
+public sealed record MarkedTeamOfAccount(Guid Id, string Name, string Role, string Status, DateTime DeletedAt, DateTime PurgeAfter);
 
 /// <summary>A membership of an account's, and its team.</summary>
 internal sealed record MembershipOfAccount(Guid TeamId, Guid Id);
