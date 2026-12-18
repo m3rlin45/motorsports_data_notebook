@@ -12,11 +12,15 @@ namespace InfernoCloud.Tests;
 /// <summary>
 /// The job operator-action as the tests start it: the command run in this process, as its job runs
 /// it (the sign-in service's login, a command's one connection, told staging), mailing through a
-/// recording sender. Real Cloud Run starts an execution and answers at once; this runs it first.
+/// recording sender and writing the operator's log to a recording log. Real Cloud Run starts an
+/// execution and answers at once; this runs it first.
 /// </summary>
 internal sealed class InProcessActionJob(TestCluster cluster) : IOperatorActionJob
 {
     public RecordingMail Mail { get; } = new();
+
+    /// <summary>The operator's log every execution writes to.</summary>
+    public BreakGlassTests.RecordingLog Log { get; } = new();
 
     /// <summary>When set, a start fails, as Cloud Run refusing it would.</summary>
     public bool Fails { get; set; }
@@ -35,12 +39,18 @@ internal sealed class InProcessActionJob(TestCluster cluster) : IOperatorActionJ
             return false;
         }
 
-        Runs.Add(await RunAsync(cluster, Mail, $"operator-action-{Starts}", cancel));
+        Runs.Add(await RunAsync(cluster, Mail, $"operator-action-{Starts}", cancel, Log));
         return true;
     }
 
-    /// <summary>One execution of the command, named <paramref name="execution"/>.</summary>
-    public static async Task<(int Exit, string Said)> RunAsync(TestCluster cluster, IMailSender mail, string execution, CancellationToken cancel)
+    /// <summary>One execution of the command, named <paramref name="execution"/>, writing to <paramref name="log"/> (a new log where none is given).</summary>
+    public static async Task<(int Exit, string Said)> RunAsync(
+        TestCluster cluster,
+        IMailSender mail,
+        string execution,
+        CancellationToken cancel,
+        IOperatorLog? log = null
+    )
     {
         await using var output = new StringWriter();
         var exit = await OperatorActionCommand.RunAsync(
@@ -49,7 +59,7 @@ internal sealed class InProcessActionJob(TestCluster cluster) : IOperatorActionJ
             Deployment.Staging,
             () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
             mail,
-            new BreakGlassTests.RecordingLog(),
+            log ?? new BreakGlassTests.RecordingLog(),
             output,
             TimeProvider.System,
             InvitationLink.NewToken,
@@ -132,6 +142,28 @@ public sealed class OperatorActionTests(TestCluster cluster)
 
     private static string MakeTeamBody(string name = "New Team", string owner = "Bea Owner", string email = Owner) =>
         new JsonObject { ["name"] = name, ["ownerName"] = owner, ["email"] = email }.ToJsonString();
+
+    private static string BreakGlassBody(Guid team, Guid person, int? hours = null, string? reason = null)
+    {
+        var body = new JsonObject { ["team"] = team.ToString("D"), ["supportPerson"] = person.ToString("D") };
+        if (hours is { } length)
+        {
+            body["hours"] = length;
+            body["reason"] = reason;
+        }
+
+        return body.ToJsonString();
+    }
+
+    /// <summary>The operator who asked for an action, and the row of the key that approved it.</summary>
+    private async Task<(Guid Operator, Guid Key)> KeyThatApprovedAsync(Guid action)
+    {
+        await using var look = cluster.AsSuperuser();
+        return (
+            await look.ScalarAsync<Guid>("select operator_id from operator.operator_action where id = @id", Cancel, ("id", action)),
+            await look.ScalarAsync<Guid>("select approved_with from operator.operator_action where id = @id", Cancel, ("id", action))
+        );
+    }
 
     private static string ApproveBody(MasterAnswer asked, string credential) =>
         new JsonObject { ["action"] = ActionOf(asked).ToString("D"), ["credential"] = JsonNode.Parse(credential) }.ToJsonString();
@@ -328,6 +360,35 @@ public sealed class OperatorActionTests(TestCluster cluster)
     [InlineData(MasterApi.MakeTeamRoute, """{"name":"New Team","ownerName":"Bea Owner","email":"owner@new-team.example","hours":3}""")]
     [InlineData(MasterApi.SupportAddRoute, """{"email":"owner@new-team.example","name":"see www.example.com"}""")]
     [InlineData(MasterApi.SupportRemoveRoute, """{"supportPerson":"0193a1b2-0000-7000-8000-000000000001"}""")]
+    [InlineData(
+        MasterApi.BreakGlassOpenRoute,
+        """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002","hours":0,"reason":"Looking into a report of abuse"}"""
+    )]
+    [InlineData(
+        MasterApi.BreakGlassOpenRoute,
+        """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002","hours":73,"reason":"Looking into a report of abuse"}"""
+    )]
+    [InlineData(
+        MasterApi.BreakGlassOpenRoute,
+        """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002","hours":4,"reason":"  Too short  "}"""
+    )]
+    [InlineData(
+        MasterApi.BreakGlassOpenRoute,
+        """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002","hours":4,"reason":"A report of abuse, see www.example.com"}"""
+    )]
+    [InlineData(
+        MasterApi.BreakGlassOpenRoute,
+        """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002","hours":"4","reason":"Looking into a report of abuse"}"""
+    )]
+    [InlineData(
+        MasterApi.BreakGlassOpenRoute,
+        """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002","hours":4,"reason":"Looking into a report of abuse"}"""
+    )]
+    [InlineData(MasterApi.BreakGlassEndRoute, """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002"}""")]
+    [InlineData(
+        MasterApi.BreakGlassEndRoute,
+        """{"team":"0193a1b2-0000-7000-8000-000000000001","supportPerson":"0193a1b2-0000-7000-8000-000000000002","hours":4}"""
+    )]
     public async Task WhatTheCommandWouldRefuseIsNotAskedFor(string route, string body)
     {
         await World.DeployAsync(cluster, Cancel);
@@ -498,14 +559,237 @@ public sealed class OperatorActionTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// A kind the command does not do (break-glass, in the table and built nowhere) is ended
-    /// refused, even approved by a live key: written here as a held master service could write it.
+    /// A break-glass for a team the registry does not have is not asked for, though its person is on
+    /// the list; one asked for a team that leaves the registry before the touch is not approved.
     /// </summary>
     [Fact]
-    public async Task AKindTheCommandDoesNotDoIsEndedRefused()
+    public async Task ABreakGlassOfATeamNotInTheRegistryIsNotAskedForNorApproved()
+    {
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+
+        Assert.Equal(
+            (HttpStatusCode.BadRequest, Refused),
+            Said(await site.PostAsync(MasterApi.BreakGlassEndRoute, BreakGlassBody(Guid.CreateVersion7(), sam.Id), ada.Session))
+        );
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
+
+        var end = await site.PostAsync(MasterApi.BreakGlassEndRoute, BreakGlassBody(alpha.Team, sam.Id), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, end.Status);
+        await using (var look = cluster.AsSuperuser())
+        {
+            // As a purge leaves the registry, by hand: the team's rows first, then its registry row.
+            await look.RunAsync("alter table operator.team disable trigger user", Cancel);
+            await look.RunAsync($"delete from team.team where team_id = '{alpha.Team}'", Cancel);
+            await look.RunAsync($"delete from operator.team where id = '{alpha.Team}'", Cancel);
+            await look.RunAsync("alter table operator.team enable trigger user", Cancel);
+        }
+
+        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await ApproveAsync(site, ada, end)));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where approved_at is not null"));
+        Assert.Equal(0, job.Starts);
+    }
+
+    /// <summary>
+    /// A break-glass from the tool, end to end: opened, the sentence naming the team, the person of
+    /// the list, the hours and the whole reason before the touch; the job opens it as break-glass
+    /// open does, mailing the team's owner and admins, and the operator's log has the action's entry
+    /// and the opening's. Then ended by a second touch: the membership goes, with the action's entry
+    /// and the ending's. Neither the record nor what the job printed holds the reason or an address.
+    /// </summary>
+    [Fact]
+    public async Task ABreakGlassIsOpenedAndEndedEachOnATouch()
+    {
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+
+        var open = await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, 4, "  " + BreakGlassTests.Reason + "  "), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, open.Status);
+        Assert.Equal(
+            $"Open the team “alpha” ({alpha.Team:D}) to “Sam” of the support list ({sam.Id:D}), as a viewer, for 4 hours, without the team's consent; "
+                + $"its owner and admins are mailed that it is open, until when, and why: “{BreakGlassTests.Reason}”.",
+            SentenceOf(open)
+        );
+        Assert.Equal((HttpStatusCode.OK, """{"approved":true,"started":true}"""), Said(await ApproveAsync(site, ada, open)));
+        var (exit, said) = Assert.Single(job.Runs);
+        Assert.True(exit == 0, said);
+        Assert.Contains("break-glass: done: opened team " + alpha.Team, said, StringComparison.Ordinal);
+        Assert.Equal(2, job.Mail.Sent.Count);
+        var membership = await ScalarAsync<Guid>($"select id from team.membership where user_id = '{sam.User}' and by_operator");
+        Assert.Equal(
+            "viewer 14400",
+            await ScalarAsync<string>($"select role || ' ' || extract(epoch from ends_at - created_at)::int from team.membership where id = '{membership}'")
+        );
+        var opened = ActionOf(open);
+        Assert.Equal([$"actions/{opened:D}.json", $"break-glass/{membership:D}-opening.json"], job.Log.Written.Select(entry => entry.Name));
+
+        var end = await site.PostAsync(MasterApi.BreakGlassEndRoute, BreakGlassBody(alpha.Team, sam.Id), ada.Session);
+        Assert.Equal(
+            $"End the break-glass of “Sam” of the support list ({sam.Id:D}) in the team “alpha” ({alpha.Team:D}) now, with every sign-in and pass it gave there.",
+            SentenceOf(end)
+        );
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, end)).Status);
+        Assert.True(job.Runs[1].Exit == 0, job.Runs[1].Said);
+        Assert.Equal(0L, await ScalarAsync<long>($"select count(*) from team.membership where id = '{membership}'"));
+        var names = job.Log.Written.Select(entry => entry.Name).ToList();
+        Assert.Equal(4, names.Count);
+        Assert.Equal($"actions/{ActionOf(end):D}.json", names[2]);
+        Assert.StartsWith($"break-glass/{membership:D}-ending-", names[3], StringComparison.Ordinal);
+
+        var record = await site.PostAsync(MasterApi.ActionsRoute, "{}", ada.Session);
+        Assert.Equal(
+            ["End the break-glass of “Sam” in “alpha”", "Open “alpha” to “Sam” for 4 hours, without its consent"],
+            record.Json.GetProperty("actions").EnumerateArray().Select(action => action.GetProperty("what").GetString())
+        );
+        Assert.All(record.Json.GetProperty("actions").EnumerateArray(), action => Assert.Equal("ended", action.GetProperty("stands").GetString()));
+        foreach (var text in new[] { record.Body, job.Runs[0].Said, job.Runs[1].Said })
+        {
+            Assert.DoesNotContain(BreakGlassTests.Reason, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("@", text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The entry of each action the command takes: ids, the kind, the hours and times, written as
+    /// the action starts; never a name, a reason or an address, though the action has each.
+    /// </summary>
+    [Fact]
+    public async Task EachActionHasAnEntryOfIdsAndTimesAlone()
+    {
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        var made = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, made)).Status);
+        var open = await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, 4, BreakGlassTests.Reason), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, open)).Status);
+
+        var (operatorId, key) = await KeyThatApprovedAsync(ActionOf(open));
+        var entries = job.Log.Written.Where(entry => entry.Name.StartsWith("actions/", StringComparison.Ordinal)).ToList();
+        Assert.Equal([$"actions/{ActionOf(made):D}.json", $"actions/{ActionOf(open):D}.json"], entries.Select(entry => entry.Name));
+        using var entry = JsonDocument.Parse(entries[1].Entry);
+        Assert.Equal(
+            [
+                "action=operator action begun",
+                $"id={ActionOf(open):D}",
+                "kind=break-glass open",
+                $"operator={operatorId:D}",
+                $"approvedWith={key:D}",
+                $"team={alpha.Team:D}",
+                $"supportPerson={sam.Id:D}",
+                "hours=4",
+                "askedAt",
+                "approvedAt",
+                "at",
+                "execution=operator-action-2",
+            ],
+            entry.RootElement.EnumerateObject().Select(property => property.Name.EndsWith("At", StringComparison.Ordinal) || property.Name == "at"
+                ? property.Name
+                : $"{property.Name}={property.Value}")
+        );
+        foreach (var (_, written) in entries)
+        {
+            var text = System.Text.Encoding.UTF8.GetString(written);
+            Assert.DoesNotContain(BreakGlassTests.Reason, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("New Team", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Bea Owner", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("@", text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// An action whose entry the operator's log does not take is not done: ended failed, its
+    /// address gone, nothing made and nobody mailed, and never taken again. With no log named,
+    /// the command takes no action at all: it waits, approved, for a run that has one.
+    /// </summary>
+    [Fact]
+    public async Task NoActionIsDoneWithoutItsEntry()
     {
         await World.DeployAsync(cluster, Cancel);
-        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var job = new InProcessActionJob(cluster) { Fails = true };
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session))).Status);
+
+        await using (var output = new StringWriter())
+        {
+            var none = await OperatorActionCommand.RunAsync(
+                [],
+                "no log",
+                Deployment.Staging,
+                () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
+                job.Mail,
+                null,
+                output,
+                TimeProvider.System,
+                InvitationLink.NewToken,
+                Cancel
+            );
+            Assert.Equal(1, none);
+            Assert.Equal(
+                "operator-action: refused: this environment names no operator's log (INFERNO_OPERATOR_LOG), which each action is written to. No action is taken.\n",
+                output.ToString().ReplaceLineEndings("\n")
+            );
+        }
+
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where started_at is not null"));
+
+        var failing = new BreakGlassTests.RecordingLog { Fails = new OperatorLogFailed("Storage stopped answering") };
+        var (exit, said) = await InProcessActionJob.RunAsync(cluster, job.Mail, "failing log", Cancel, failing);
+        Assert.Equal(1, exit);
+        const string Outcome = "operator-action: failed: the operator's log took no entry of the action (Storage stopped answering). Nothing is done.";
+        Assert.Contains(Outcome, said, StringComparison.Ordinal);
+        Assert.Equal(Outcome, await ScalarAsync<string>("select outcome from operator.operator_action"));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.team where name = 'New Team'"));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action_address"));
+        Assert.Empty(job.Mail.Sent);
+
+        var (again, saidAgain) = await InProcessActionJob.RunAsync(cluster, job.Mail, "again", Cancel);
+        Assert.Equal(0, again);
+        Assert.EndsWith("operator-action: done: took 0 actions.\n", saidAgain, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A person taken off the support list by an action, while a break-glass of theirs is open:
+    /// the break-glass ends with them, and the log has the action's entry and the ending's, as
+    /// support-person remove by hand writes it.
+    /// </summary>
+    [Fact]
+    public async Task APersonTakenOffTheListByAnActionEndsTheirBreakGlassWithItsEntry()
+    {
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        var open = await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, 4, BreakGlassTests.Reason), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, open)).Status);
+        var membership = await ScalarAsync<Guid>($"select id from team.membership where user_id = '{sam.User}' and by_operator");
+
+        var remove = await site.PostAsync(MasterApi.SupportRemoveRoute, new JsonObject { ["supportPerson"] = sam.Id.ToString("D") }.ToJsonString(), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, remove)).Status);
+
+        Assert.True(job.Runs[1].Exit == 0, job.Runs[1].Said);
+        Assert.Equal(0L, await ScalarAsync<long>($"select count(*) from team.membership where id = '{membership}'"));
+        var names = job.Log.Written.Select(entry => entry.Name).ToList();
+        Assert.Equal(4, names.Count);
+        Assert.Equal($"actions/{ActionOf(remove):D}.json", names[2]);
+        Assert.StartsWith($"break-glass/{membership:D}-ending-", names[3], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The command's own rules for a break-glass, reached with no check of the tool's in front: an
+    /// approved opening written as a held master service could write it, for a person who is not on
+    /// the list, is ended refused by break-glass open's step, with its entry, and nothing is made.
+    /// </summary>
+    [Fact]
+    public async Task ABreakGlassForSomeoneOffTheListIsRefusedByItsCommand()
+    {
+        var (alpha, _, _) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster, new InProcessActionJob(cluster));
         await OperatorAsync(site);
         await using (var look = cluster.AsSuperuser())
@@ -514,7 +798,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
                 $$"""
                 insert into operator.operator_action (operator_id, session_id, kind, team_id, support_person_id, reason, hours, state,
                     approved_at, approved_with)
-                select o.id, uuidv7(), 'break-glass open', '{{team.Team}}', uuidv7(), 'A look at the lap times', 4, '{}',
+                select o.id, uuidv7(), 'break-glass open', '{{alpha.Team}}', uuidv7(), '{{BreakGlassTests.Reason}}', 4, '{}',
                     now(), c.id
                 from operator.operator_account o join operator.operator_credential c on c.operator_id = o.id and c.place = 1
                 """,
@@ -522,11 +806,46 @@ public sealed class OperatorActionTests(TestCluster cluster)
             );
         }
 
-        var (exit, said) = await InProcessActionJob.RunAsync(cluster, new RecordingMail(), "break-glass", Cancel);
+        var log = new BreakGlassTests.RecordingLog();
+        var mail = new RecordingMail();
+        var (exit, said) = await InProcessActionJob.RunAsync(cluster, mail, "held master", Cancel, log);
 
         Assert.Equal(0, exit);
-        Assert.Contains("(break-glass open): refused: the command does not do this kind of action.", said, StringComparison.Ordinal);
-        Assert.Equal("refused: the command does not do this kind of action", await ScalarAsync<string>("select outcome from operator.operator_action"));
+        Assert.Contains("(break-glass open): break-glass: refused: ", said, StringComparison.Ordinal);
+        Assert.StartsWith("break-glass: refused: ", await ScalarAsync<string>("select outcome from operator.operator_action"), StringComparison.Ordinal);
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from team.membership where by_operator"));
+        Assert.StartsWith("actions/", Assert.Single(log.Written).Name, StringComparison.Ordinal);
+        Assert.Empty(mail.Sent);
+    }
+
+    /// <summary>
+    /// A break-glass on a team that is not active is asked for and approved, the registry having
+    /// it, and refused by break-glass open's own step: nothing is made and nobody is mailed, and
+    /// the action's entry says it was begun.
+    /// </summary>
+    [Fact]
+    public async Task ABreakGlassOnATeamNotActiveIsRefusedByItsCommand()
+    {
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        await using (var look = cluster.AsSuperuser())
+        {
+            await look.RunAsync($"update operator.team set status = 'suspended', status_reason = 'unpaid' where id = '{alpha.Team}'", Cancel);
+        }
+
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        var open = await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, 1, BreakGlassTests.Reason), ada.Session);
+        Assert.Contains(" for 1 hour, ", SentenceOf(open), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, open)).Status);
+
+        var (exit, said) = Assert.Single(job.Runs);
+        Assert.Equal(0, exit);
+        Assert.Contains("(break-glass open): break-glass: refused: ", said, StringComparison.Ordinal);
+        Assert.StartsWith("break-glass: refused: ", await ScalarAsync<string>("select outcome from operator.operator_action"), StringComparison.Ordinal);
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from team.membership where by_operator"));
+        Assert.Empty(job.Mail.Sent);
+        Assert.Equal($"actions/{ActionOf(open):D}.json", Assert.Single(job.Log.Written).Name);
     }
 
     /// <summary>
@@ -612,6 +931,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
     [InlineData("delete from operator.operator_action_address")]
     [InlineData("delete from operator.operator_action")]
     [InlineData("update operator.support_person set name = 'Someone Else'")]
+    [InlineData("update operator.team set name = 'Other Team'")]
     [InlineData(
         "insert into operator.operator_action (operator_id, session_id, kind, name, state, asked_at) "
             + "select operator_id, session_id, kind, name, state, now() - interval '1 hour' from operator.operator_action"
@@ -651,6 +971,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
     [InlineData("delete from operator.operator_action")]
     [InlineData("update operator.operator_account set removed_at = now()")]
     [InlineData("update operator.support_person set name = 'Someone Else'")]
+    [InlineData("update operator.team set name = 'Other Team'")]
     [InlineData("select public_key from operator.operator_credential")]
     [InlineData("select name from operator.operator_account")]
     public async Task OfAnActionTheCommandMayWriteHowItEndedAlone(string statement)
