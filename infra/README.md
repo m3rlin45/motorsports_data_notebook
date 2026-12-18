@@ -27,6 +27,7 @@ service, their service account and, later, their database login.
 |---|---|---|---|
 | `server` | the web server | the project's default site | `cloud/web/` |
 | `signin` | the sign-in service (so far the pipeline's two routes) | `<project>-auth` | `cloud/signin_web/` |
+| `master` | the master tool, behind IAP ("The master tool") | none: its own `run.app` address | `cloud/Master/pages/`, served by the program |
 
 **Production is held back from #434 by one switch** (#433, ruling 57): `identity` in
 `infra/envs/production/main.tf`, off. Staging has it on. Off, nothing #434 adds is in the
@@ -1702,6 +1703,92 @@ reached by IAM alone, and is never public whatever a rule grants.
   that limits retention periods would refuse the apply that makes the bucket.
 - It holds a few kilobytes: nothing a month.
 
+## The master tool
+
+The operator's service (#434 B9; slice 8): `cloud/Master/`, the Cloud Run service `master` of the
+one image (`modules/platform/master.tf`, behind the switch). So far it is its shell: the pipeline's
+two routes and its own page, which it serves itself (`MasterPages.cs`, the files of
+`cloud/Master/pages/` compiled into the program), under the sign-in host's headers. It has no
+database, is told its environment alone and runs as an account with no role.
+
+- **Behind Identity-Aware Proxy, on its own `run.app` address.** IAP is on the Cloud Run service
+  itself (generally available since 2026-03-13; no load balancer, no charge), with Google's
+  managed OAuth client, which admits identities of the project's Organization only. Ingress is
+  all and Cloud Run's invoker check stays on, with IAP's agent the one invoker: a request that does
+  not come through IAP is refused twice. There is no Hosting site and no custom domain in front
+  of it, and one instance at most.
+- **Who may pass.** A person is granted by hand, on the master service alone, with
+  `infra/bootstrap/master_access.sh grant|revoke staging|production [ADDRESS|ask]`, which takes
+  the address in lower case (as IAM prints it) and never prints it; for someone else's, `ask`
+  makes it ask on the terminal, since an address given as an argument stays in the shell's history: no person's address is in the repository or in OpenTofu's state. The project's
+  Owner role does not pass IAP (it holds no `iap.webServiceVersions.accessViaIAP`), so the owner
+  needs the grant too.
+- **The pipeline's check through IAP.** The `iap` output lists the services behind IAP. `check`
+  first asks such a revision with no token and fails unless IAP itself refuses it: a 401, a 302 to
+  Google's sign-in, or an answer that carries IAP's header `x-goog-iap-generated-response`. Cloud
+  Run's own invoker check answers 403 to a request with no token as well, which would show only
+  that the revision is not public, not that IAP holds it. Then it
+  asks it with a JWT the pipeline's account signs for the revision's address
+  (`gcloud iam service-accounts sign-jwt`, audience `<address>/*`, 15 minutes; `authorization` in
+  `lib.sh`); `traffic` asks the service's address the same way. The token is in a file of the run
+  alone and never on a command line or in the log. An identity token would not do: with the
+  managed client IAP takes one only for a client ID on an allow-list or of a client of one's own,
+  and Google names no place to read the managed client's ID. So `master.tf` grants the pipeline
+  IAP's web user role on the service, and the right to sign as itself on its own account: Owner
+  carries neither `accessViaIAP` nor `iam.serviceAccounts.signJwt`. Signing as itself is also what
+  domain-wide delegation rests on: were a Workspace administrator ever to authorise the pipeline's
+  OAuth client ID for delegation, the pipeline could sign in as any user of the domain. It must
+  stay unauthorised; that list (the Admin console's Security, API controls, Domain-wide
+  delegation) is the owner's to look at, and nothing here can read it.
+- **The relying-party ID is the service's address.** `run.app`, `a.run.app` and
+  `<region>.run.app` are on the public suffix list, so each service's address is a registrable
+  domain of its own: a passkey for the master tool is made for that one host and used there alone,
+  and nothing else on `run.app` (the sign-in service's address, a tagged revision's) can ask for
+  it. The service's name and region are therefore not to change once a key is enrolled. Measured
+  in Chromium 160 and Chrome 159 at a desk (2026-12-17), with a virtual authenticator, the
+  addresses resolved to a local server with a certificate of its own:
+
+  | Page's host | Asked for | Result |
+  |---|---|---|
+  | `master-<number>.asia-northeast1.run.app` | create, relying-party ID the host, or none given | made |
+  | the same | create, `asia-northeast1.run.app` or `run.app` | `SecurityError` |
+  | the same | get, the host | signed, the origin the host |
+  | `tag---master-<number>…` (a tagged revision) | get or create, the master host | `SecurityError` |
+  | `signin-<number>…` (another service) | get, the master host; create, `asia-northeast1.run.app` | `SecurityError` |
+  | `master-<hash>-an.a.run.app` (the older form) | create, the host / `a.run.app` | made / `SecurityError` |
+
+  Not measured: a hardware key's enrolment through IAP on staging, and Safari's and Firefox's
+  answers. The page's throwaway check (a button that makes a credential for the page's host with
+  the user verified, and uses it once) sends nothing and asks the key not to keep what it makes: a
+  request, not a guarantee, since a phone over hybrid or a password manager may keep a
+  discoverable credential all the same, which is then registered nowhere and opens nothing. It is
+  there to make that measurement with the owner's key.
+- If IAP cannot hold it, the runner-up is `gcloud run services proxy` to a service with no public
+  ingress, reached on `localhost`.
+- **What the pages say, and what staging measures.** Read from Google's pages on IAP for Cloud
+  Run (`run/docs/securing/identity-aware-proxy-cloud-run`, `iap/docs/authentication-howto`,
+  `managed-oauth-client`, `sharing-oauth-clients`, `managing-access`, `enabling-cloud-run`):
+  the signed JWT and its audience, the role that lets a caller through, IAP's agent as the
+  service's invoker, the managed client's Organization-only rule, and that IAP holds every ingress
+  path, the `run.app` address included. They name no annotation that holds the managed client's
+  ID. They are silent on, and the first staging run measures: a tagged revision's address as the
+  JWT's audience; whether `iap_enabled` needs `launch_stage = "BETA"` at the pinned provider;
+  whether the second plan (`settled`) is clean with IAP on and the access rule under the project's
+  number; that `gcloud config get-value account` in Cloud Build names the pipeline's account;
+  whether a principal with `run.routes.invoke` on the project (Owner, Editor) reaches the
+  `run.app` address around IAP with a plain ID token (the pages make IAP's agent the one invoker,
+  and say nothing of a grant on the project); whether IAP's refusal of a request with no token is
+  one `check` takes for IAP's; and how long the new grants take to be honoured.
+- **If the first run that has it fails.** Nothing is done by hand either way: the services keep the
+  traffic they had, and OpenTofu's state holds what the apply made before it stopped.
+  - The `infra` step, on the agent's or the pipeline's grant not yet honoured: a re-run of the
+    workflow on GitHub; the apply makes what is missing.
+  - The `infra` step refused by Cloud Run or IAP (the launch stage, the access rule's project),
+    `settled` finding a change, or `check` refused by IAP: a re-run fails the same way, and every
+    later run of staging with it. Revert the commit: the revert's run destroys what the apply made
+    (the service, its account, the three grants), leaving IAP's API on and its agent, which cost
+    nothing. The fix then comes back as a new commit.
+
 ## Where things are
 
 ```
@@ -1709,6 +1796,7 @@ cloud/                  the services, their tests, their image, the sites' pages
   Service/                what every service shares: how it starts, /health and /version
   Server/, SignIn/        the web server; the sign-in service
   Jobs/                   the job runner: what the service does on its own, by the hour
+  Master/                 the master tool, behind IAP, with its own page
   web/, signin_web/       the main site's page; the sign-in host's
   firebase.json           each site's page and its rule, by the service it is in front of
   Snapshot/               the schema and the statements as committed text, which the tests hold
@@ -1726,7 +1814,8 @@ infra/
   envs/production/        production's settings and state; tests/: what its plan must not hold
   bootstrap/              run by hand: bootstrap.sh and the frame its trigger runs; the spend cap;
                           turning a disabled site back on; the DNS records a name needs;
-                          making a team; the mail key and its proof
+                          making a team; the mail key and its proof; who passes IAP to the
+                          master tool
   spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
 .github/workflows/
   build-cloud.yml               builds and tests; holds no identity in Google Cloud
@@ -1759,7 +1848,8 @@ infra/
      with the database's socket and the service's own login where there is a database;
      `check` that each one's `/version` answers this commit and its `/health` answers as that
      service (every service answers the same commit; the name tells a revision started by
-     another's command) and, where there is a database, as signed in to it; only then move the
+     another's command) and, where it is told of a database, as signed in to it (a service behind
+     IAP is asked through it, "The master tool"); only then move the
      `traffic` of each. One service failing its check
      leaves the traffic of all where it was;
    - `commands`: give each of the operator's commands (below) the run's image, so that a command

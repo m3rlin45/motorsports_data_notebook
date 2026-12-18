@@ -9,8 +9,20 @@ mock_provider "google" {
       member = "serviceAccount:account@project.iam.gserviceaccount.com"
     }
   }
+  mock_data "google_project" {
+    defaults = {
+      number = "123456789012"
+    }
+  }
 }
-mock_provider "google-beta" {}
+mock_provider "google-beta" {
+  mock_resource "google_project_service_identity" {
+    defaults = {
+      email  = "service-123456789012@gcp-sa-example.iam.gserviceaccount.com"
+      member = "serviceAccount:service-123456789012@gcp-sa-example.iam.gserviceaccount.com"
+    }
+  }
+}
 mock_provider "time" {}
 
 # Staging as it is declared (main.tf): what the run's steps will read.
@@ -18,8 +30,13 @@ run "staging_has_the_sign_in_host" {
   command = plan
 
   assert {
-    condition     = output.services == "server signin"
-    error_message = "Staging's run would not deploy the web server and then the sign-in service."
+    condition     = output.services == "server signin master"
+    error_message = "Staging's run would not deploy the web server, the sign-in service and the master tool."
+  }
+
+  assert {
+    condition     = output.iap == "master"
+    error_message = "Staging's run would not ask the master tool through IAP, or would ask another service so."
   }
 
   assert {
@@ -29,8 +46,9 @@ run "staging_has_the_sign_in_host" {
 
   assert {
     condition = (
-      length(split(" ", output.settings)) == 2
-      && alltrue([for entry in split(" ", output.settings) : strcontains(entry, ",INFERNO_ENVIRONMENT=staging")])
+      length(split(" ", output.settings)) == 3
+      && split(" ", output.settings)[2] == "master=INFERNO_ENVIRONMENT=staging"
+      && alltrue([for entry in split(" ", output.settings) : strcontains("${entry},", "INFERNO_ENVIRONMENT=staging,")])
     )
     error_message = "Staging's services would not be told that they are staging's."
   }
@@ -587,8 +605,9 @@ run "the_database_is_as_declared" {
     condition = output.settings == join(" ", [
       "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
       "signin=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging,MAIL_KEY_SECRET=projects/example/secrets/resend-api-key",
+      "master=INFERNO_ENVIRONMENT=staging",
     ])
-    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, and the sign-in service's where the mail key is kept."
+    error_message = "The services' settings are not the database's instance, its name, each one's login and the environment's name, and the sign-in service's where the mail key is kept, and the master tool's environment alone."
   }
 }
 
@@ -696,4 +715,132 @@ run "the_desks_environment_is_refused" {
   }
 
   expect_failures = [var.environment]
+}
+
+# The module with the switch on: the master tool (master.tf), behind IAP on its own run.app address.
+# Each line is a rule that a later change could drop without any plan complaining: IAP on and the
+# invoker check on, so that only IAP's agent reaches the service; one instance at most; an account
+# of its own with no role; IAP's agent the only invoker; the pipeline's two grants, for its check,
+# and no person's grant, which the owner makes by hand (infra/bootstrap/master_access.sh).
+run "the_master_tool_is_behind_iap" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  override_resource {
+    target = google_service_account.master
+    values = {
+      email  = "master@example.iam.gserviceaccount.com"
+      member = "serviceAccount:master@example.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target = google_project_service_identity.iap
+    values = {
+      email  = "service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+      member = "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+    }
+  }
+
+  override_data {
+    target = data.google_project.master
+    values = {
+      number = "123456789012"
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service.master) == 1
+      && google_cloud_run_v2_service.master[0].name == "master"
+      && google_cloud_run_v2_service.master[0].location == "asia-northeast1"
+      && google_cloud_run_v2_service.master[0].template[0].service_account == "master@example.iam.gserviceaccount.com"
+    )
+    error_message = "The master tool is not one service, \"master\", in Tokyo, under its own account."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.master[0].iap_enabled
+      && !google_cloud_run_v2_service.master[0].invoker_iam_disabled
+      && google_cloud_run_v2_service.master[0].ingress == "INGRESS_TRAFFIC_ALL"
+    )
+    error_message = "The master tool is not behind IAP with Cloud Run's invoker check on as well."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.master[0].template[0].scaling[0].max_instance_count == 1
+      && google_cloud_run_v2_service.master[0].template[0].scaling[0].min_instance_count == 0
+    )
+    error_message = "The master tool is not one instance at most, scaled to zero."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.master[0].template[0].containers[0].image == "us-docker.pkg.dev/cloudrun/container/hello"
+    error_message = "Before a run gives it its image, the master tool would run something other than Google's sample."
+  }
+
+  assert {
+    condition = (
+      google_project_service.iap[0].service == "iap.googleapis.com"
+      && !google_project_service.iap[0].disable_on_destroy
+    )
+    error_message = "IAP's API is not turned on with the master tool, or would be turned off with it."
+  }
+
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service_iam_member.iap_invokes_master) == 1
+      && google_cloud_run_v2_service_iam_member.iap_invokes_master[0].name == "master"
+      && google_cloud_run_v2_service_iam_member.iap_invokes_master[0].role == "roles/run.invoker"
+      && google_cloud_run_v2_service_iam_member.iap_invokes_master[0].member == "serviceAccount:service-123456789012@gcp-sa-iap.iam.gserviceaccount.com"
+    )
+    error_message = "IAP's agent alone is not the master tool's invoker."
+  }
+
+  assert {
+    condition = (
+      length(google_iap_web_cloud_run_service_iam_member.pipeline_through_iap) == 1
+      && google_iap_web_cloud_run_service_iam_member.pipeline_through_iap[0].project == "123456789012"
+      && google_iap_web_cloud_run_service_iam_member.pipeline_through_iap[0].location == "asia-northeast1"
+      && google_iap_web_cloud_run_service_iam_member.pipeline_through_iap[0].cloud_run_service_name == "master"
+      && google_iap_web_cloud_run_service_iam_member.pipeline_through_iap[0].role == "roles/iap.httpsResourceAccessor"
+      && google_iap_web_cloud_run_service_iam_member.pipeline_through_iap[0].member == "serviceAccount:pipeline@example.iam.gserviceaccount.com"
+    )
+    error_message = "The pipeline is not granted passage through IAP to the master tool alone, under the project's number."
+  }
+
+  assert {
+    condition = (
+      length(google_service_account_iam_member.pipeline_signs_as_itself) == 1
+      && google_service_account_iam_member.pipeline_signs_as_itself[0].service_account_id == "projects/example/serviceAccounts/pipeline@example.iam.gserviceaccount.com"
+      && google_service_account_iam_member.pipeline_signs_as_itself[0].role == "roles/iam.serviceAccountTokenCreator"
+      && google_service_account_iam_member.pipeline_signs_as_itself[0].member == "serviceAccount:pipeline@example.iam.gserviceaccount.com"
+    )
+    error_message = "The pipeline may not sign as itself, or may sign as another account."
+  }
+
+  # The master tool's account holds no role of the project's: it reaches nothing yet.
+  assert {
+    condition = alltrue([
+      for grant in google_project_iam_member.database_access : grant.member != "serviceAccount:master@example.iam.gserviceaccount.com"
+    ])
+    error_message = "The master tool's account holds a role of the project's."
+  }
+
+  # The service is told its environment alone: no database yet.
+  assert {
+    condition     = local.service_settings["master"] == { INFERNO_ENVIRONMENT = "staging" }
+    error_message = "The master tool is told more than its environment."
+  }
 }
