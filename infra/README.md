@@ -1747,7 +1747,11 @@ infra/
      The jobs are the run's own, told the other database for that execution alone. Roles belong
      to the instance, so making them from nothing is not rehearsed; schemas, who may connect, the
      files, the policy script and the catalog test are. A failure is the commit's: it is not
-     marked, and the next commit that fixes it is. It adds a few minutes to a run;
+     marked, and the next commit that fixes it is. It adds a few minutes to a run. The database
+     is the run's own, `rehearsal_<when the step began>_<the build's id>`, so runs that overlap
+     never meet; before making it the step drops any other `rehearsal_` database made longer ago
+     than staging's timeout, whose run is over, and leaves the rest. One it could not drop, or
+     could not list, is said so in the log and left for a later run;
    - `mark` (staging): the image gets the tag `staging-<commit>`, which is what production
      looks for. It is last, so only a commit whose whole run passed can be released.
 4. **GitHub Actions reads the result**: the build's state and the step that failed, never its log.

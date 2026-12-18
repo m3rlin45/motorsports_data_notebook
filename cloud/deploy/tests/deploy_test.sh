@@ -47,6 +47,7 @@ expect_not() {
 # of the commit's other files those the hosting step reads.
 mkdir -p "$work/src/cloud/deploy" "$work/src/infra/envs/staging" "$work/bin"
 cp -R "$ROOT/cloud/deploy/steps" "$work/src/cloud/deploy/steps"
+cp "$ROOT/cloud/deploy/staging.yaml" "$ROOT/cloud/deploy/production.yaml" "$work/src/cloud/deploy/"
 cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$work/src/cloud/"
 sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/lib.sh"
 
@@ -75,8 +76,14 @@ if [[ "$1 $2" == "logging read" ]]; then
   echo "what the job printed"
 fi
 # The instance's databases, one a line in $DATABASES; a delete is refused $DELETE_REFUSALS times
-# first (a connection the server still counts).
+# first (a connection the server still counts); a list fails from the $LIST_FAILS_FROM-th on.
 if [[ "$1 $2 $3" == "sql databases list" ]]; then
+  lists=$(($(cat "$DATABASES.lists" 2>/dev/null || echo 0) + 1))
+  echo "$lists" > "$DATABASES.lists"
+  if [[ -n "${LIST_FAILS_FROM:-}" && "$lists" -ge "$LIST_FAILS_FROM" ]]; then
+    echo "ERROR: (gcloud.sql.databases.list) HTTPError 503: the service is unavailable" >&2
+    exit 1
+  fi
   cat "$DATABASES"
 fi
 if [[ "$1 $2 $3" == "sql databases create" ]]; then
@@ -186,9 +193,9 @@ fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
-  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON DELETE_REFUSALS
+  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON DELETE_REFUSALS LIST_FAILS_FROM BUILD_ID
   echo inferno > "$DATABASES"
-  rm -f "$DATABASES.refused"
+  rm -f "$DATABASES.refused" "$DATABASES.lists"
   case "$1" in
     staging)
       echo -n "inferno-racing-staging:asia-northeast1:main" > "$work/workspace/run/database"
@@ -303,19 +310,32 @@ done
 # The line number in the calls of the first call holding the text.
 line_of() { grep --line-number --fixed-strings -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
 databases_are() { [[ "$(tr '\n' ' ' < "$DATABASES")" == "$1" ]]; }
-never_the_real_one() { ! grep --quiet -e "sql databases create inferno" -e "sql databases delete inferno" "$CALLS"; }
+never_the_real_one() { ! grep --quiet -e "sql databases create inferno " -e "sql databases delete inferno " "$CALLS"; }
+nothing_made() { [[ ! -e "$CALLS" ]] || ! grep --quiet "sql databases create" "$CALLS"; }
 
-fresh staging
+# A staging run of the build $BUILD whose rehearse step begins at the clock's 100000 s; its
+# database is $OURS. A leftover is one made more than staging's timeout before.
+readonly BUILD="0F2C7D1E-5a6b-4c3d-9e8f-7a6b5c4d3e2f"
+readonly OURS="rehearsal_100000_0f2c7d1e_5a6b_4c3d_9e8f_7a6b5c4d3e2f"
+LIFETIME="$(sed -n 's/^timeout: \([0-9]*\)s$/\1/p' "$ROOT/cloud/deploy/staging.yaml")"
+readonly LIFETIME
+rehearsal() {
+  fresh staging
+  echo 100000 > "$CLOCK"
+  export BUILD_ID="$BUILD"
+}
+
+rehearsal
 expect "rehearse runs in staging" step rehearse
-expect "  making an empty database on the run's instance" called "sql databases create rehearsal --instance=main --project=inferno-racing-staging --quiet"
-expect "  guard on it, the run's own job told that database for this execution alone" called "run jobs execute guard --project=inferno-racing-staging --region=asia-northeast1 --async --update-env-vars=DATABASE_NAME=rehearsal"
-expect "  and migrate likewise" called "run jobs execute migrate --project=inferno-racing-staging --region=asia-northeast1 --async --update-env-vars=DATABASE_NAME=rehearsal"
+expect "  making an empty database on the run's instance, named for the run" called "sql databases create $OURS --instance=main --project=inferno-racing-staging --quiet"
+expect "  guard on it, the run's own job told that database for this execution alone" called "run jobs execute guard --project=inferno-racing-staging --region=asia-northeast1 --async --update-env-vars=DATABASE_NAME=$OURS"
+expect "  and migrate likewise" called "run jobs execute migrate --project=inferno-racing-staging --region=asia-northeast1 --async --update-env-vars=DATABASE_NAME=$OURS"
 rehearsal_order() {
   local made guard migrate dropped
-  made="$(line_of "sql databases create rehearsal")"
+  made="$(line_of "sql databases create $OURS")"
   guard="$(line_of "run jobs execute guard")"
   migrate="$(line_of "run jobs execute migrate")"
-  dropped="$(line_of "sql databases delete rehearsal")"
+  dropped="$(line_of "sql databases delete $OURS")"
   [[ -n "$made" && -n "$guard" && -n "$migrate" && -n "$dropped" ]] && ((made < guard && guard < migrate && migrate < dropped))
 }
 expect "  in that order, and then dropping it" rehearsal_order
@@ -323,26 +343,88 @@ expect "  leaving the instance with the real database alone" databases_are "infe
 expect "  never making or dropping the real one" never_the_real_one
 expect_not "  and changing no job's own settings" grep --quiet "run jobs update .*DATABASE_NAME" "$CALLS"
 expect "  saying it passed" said "rehearsal: this commit's guard and migrate passed on an empty database"
+expect "staging's run gives the step its build's id" grep --quiet -x -F -- "      - BUILD_ID=\$BUILD_ID" "$ROOT/cloud/deploy/staging.yaml"
 
-fresh staging
-echo rehearsal >> "$DATABASES"
-expect "rehearse runs where a stopped run left its database" step rehearse
-first_dropped() { (($(line_of "sql databases delete rehearsal") < $(line_of "sql databases create rehearsal"))); }
-expect "  dropping that one before it makes its own" first_dropped
-expect "  and its own after" databases_are "inferno "
+# Leftovers: one whose run is over (made more than the timeout before), one made exactly the
+# timeout before and one a minute before (either may be a run still going), one whose name says
+# nothing of when, and two that are not rehearsal_ at all.
+over="rehearsal_$((100000 - LIFETIME - 1))_over"
+edge="rehearsal_$((100000 - LIFETIME))_edge"
+going="rehearsal_99940_going"
+rehearsal
+printf '%s\n' "$over" "$edge" "$going" rehearsal_notime_x rehearsal rehearsals >> "$DATABASES"
+expect "rehearse runs beside other runs' databases" step rehearse
+first_dropped() { (($(line_of "sql databases delete $over") < $(line_of "sql databases create $OURS"))); }
+expect "  dropping the one whose run is over before it makes its own" first_dropped
+expect "  leaving every other, its own dropped after" databases_are "inferno $edge $going rehearsal_notime_x rehearsal rehearsals "
+expect "  saying why it left the one that may still be going" said "rehearsal: $going may be another run's, still going; left"
+expect "  and the one whose name says nothing of when" said "rehearsal: rehearsal_notime_x says nothing of when it was made; left"
+expect "  never the real one" never_the_real_one
+
+rehearsal
+echo "$over" >> "$DATABASES"
+export DELETE_REFUSALS=6
+expect "rehearse goes on when a leftover cannot be dropped" step rehearse
+expect "  saying it is left" said "rehearsal: the leftover $over is left; a later run drops it"
+expect "  and drops its own" databases_are "inferno $over "
 
 for job in guard migrate; do
-  fresh staging
+  rehearsal
   export JOB_FAILS="$job"
   expect_not "rehearse fails when $job fails on the empty database" step rehearse
   expect "  and still drops it" databases_are "inferno "
   expect "  never the real one" never_the_real_one
 done
 
-fresh staging
+rehearsal
 export DELETE_REFUSALS=2
 expect "rehearse asks again when the drop is refused for a moment" step rehearse
 expect "  and the database goes" databases_are "inferno "
+
+rehearsal
+export LIST_FAILS_FROM=1
+expect_not "rehearse fails when the databases cannot be listed before it begins" step rehearse
+expect "  saying so" said "rehearsal: the instance's databases could not be listed"
+expect "  having made nothing" nothing_made
+
+rehearsal
+export LIST_FAILS_FROM=2
+expect "rehearse passes when only its own drop cannot list the databases" step rehearse
+expect "  saying so" said "rehearsal: the instance's databases could not be listed"
+expect "  and that its database is left for a later run" said "rehearsal: database $OURS is left; a later run drops it once this run is over"
+expect "  which it is" databases_are "inferno $OURS "
+
+for wrong in "" "-_/"; do
+  rehearsal
+  export BUILD_ID="$wrong"
+  expect_not "rehearse fails on the build id '$wrong', which names no run" step rehearse
+  expect "  having made nothing" nothing_made
+done
+
+rehearsal
+odd="Ab/C d;--x'$(printf 'y%.0s' {1..80})"
+export BUILD_ID="$odd"
+expect "rehearse runs on a build id of any characters and length" step rehearse
+made_name() { sed -n 's/^gcloud sql databases create \([^ ]*\) .*/\1/p' "$CALLS"; }
+expect "  naming its database in lowercase letters, digits and underscores, 63 at most" \
+  test "$(made_name)" = "rehearsal_100000_ab_c_d___x_$(printf 'y%.0s' {1..35})"
+expect "  and dropping it" databases_are "inferno "
+
+rehearsal
+echo -n "server=DATABASE_NAME=rehearsal_x signin=DATABASE_NAME=rehearsal_x" > "$work/workspace/run/settings"
+printf '%s\n' rehearsal_x "$over" > "$DATABASES"
+expect_not "rehearse fails where the real database's name begins rehearsal_" step rehearse
+expect "  having made nothing" nothing_made
+expect_not "  nor dropped anything" called "sql databases delete"
+
+rehearsal
+cp "$work/src/cloud/deploy/staging.yaml" "$work/staging.yaml"
+sed --in-place '/^timeout: /d' "$work/src/cloud/deploy/staging.yaml"
+echo "$over" >> "$DATABASES"
+expect_not "rehearse fails where the pipeline's file gives no timeout" step rehearse
+expect "  having made nothing" nothing_made
+expect_not "  nor dropped a leftover" called "sql databases delete"
+mv "$work/staging.yaml" "$work/src/cloud/deploy/staging.yaml"
 
 fresh production
 expect "rehearse passes in production, which has no database" step rehearse
