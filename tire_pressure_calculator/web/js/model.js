@@ -16,7 +16,9 @@ export const T_ZERO_C_TO_K = 273.15;
 // its per-corner heat input q_typ_by_corner / outlap_q_by_corner) and adds
 // an informational `heat_input` block (ignored here). Older artifacts
 // carried K values fitted against c_track and are no longer loadable.
-export const SUPPORTED_SCHEMA_VERSION = 5;
+// v6 (#547): the entry tables hold simulated rows only; a v5 artifact's
+// logged rows are never read, so it loads too. Mirrors TireModel.cs.
+export const SUPPORTED_SCHEMA_VERSION = 6;
 
 // The entry tables per raw car beside the pooled ones (#383; additive in
 // schema 5): a car `car_aliases` pools under another name has its entries

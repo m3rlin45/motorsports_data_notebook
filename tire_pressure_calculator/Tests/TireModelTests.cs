@@ -55,17 +55,21 @@ public class TireModelTests
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
-    [InlineData(6)]
+    [InlineData(7)]
     public void Loader_RefusesUnsupportedSchemaVersion(int schemaVersion)
     {
         Assert.Throws<InvalidOperationException>(() => LoadFromJson(MinimalArtifactJson(schemaVersion)));
     }
 
-    [Fact]
-    public void Loader_AcceptsSchemaVersion5()
+    // v6 (#547) ships simulated entries only; a v5 artifact's logged rows
+    // are never read, so both load.
+    [Theory]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void Loader_AcceptsSchemaVersions5And6(int schemaVersion)
     {
-        var model = LoadFromJson(MinimalArtifactJson(5));
-        Assert.Equal(5, model.Dto.SchemaVersion);
+        var model = LoadFromJson(MinimalArtifactJson(schemaVersion));
+        Assert.Equal(schemaVersion, model.Dto.SchemaVersion);
     }
 
     [Fact]

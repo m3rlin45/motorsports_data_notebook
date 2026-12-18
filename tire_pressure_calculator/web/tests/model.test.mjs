@@ -72,11 +72,12 @@ test('parity with Python predictor fixture', () => {
 
 test('rejects unsupported schema versions', () => {
   // v4 and below carried K values fitted against the per-track c_track,
-  // which v5 dropped; only v5 loads.
-  for (const v of [1, 2, 3, 4, 6]) {
+  // which v5 dropped; v6 (#547) ships simulated entries only, and a v5
+  // artifact's logged rows are never read, so both load.
+  for (const v of [1, 2, 3, 4, 7]) {
     assert.throws(() => new TireModel({ ...modelDto, schema_version: v }), /schema_version/, `schema v${v}`);
   }
-  assert.doesNotThrow(() => new TireModel({ ...modelDto, schema_version: 5 }));
+  for (const v of [5, 6]) assert.doesNotThrow(() => new TireModel({ ...modelDto, schema_version: v }));
 });
 
 test('legacy c_track keys in a v5 artifact are ignored', () => {
@@ -606,7 +607,13 @@ test('the bundled artifact\'s entry_coverage is what the lookup answers', (t) =>
       for (const condition of model.availableConditions) offered.add(`${track}|${car}|${condition}`);
     }
   }
-  assert.deepEqual(new Set(cells.map((c) => `${c.track_canonical}|${c.car}|${c.condition}`)), offered);
+  const listed = new Set(cells.map((c) => `${c.track_canonical}|${c.car}|${c.condition}`));
+  // every offered cell is listed and answered; the others listed are the
+  // cells with no answer (a pooled car, a car not simulated), with a reason
+  for (const key of offered) {
+    assert.ok(listed.has(key), `${key}: listed`);
+    assert.ok(model.hasPrediction(...key.split('|')), `${key}: answered`);
+  }
   for (const cell of cells) {
     const label = `${cell.track_canonical}/${cell.car}/${cell.condition}`;
     const kind = (table) => (model.cellRow(table, cell.track_canonical, cell.car, cell.condition) ? 'sim' : 'none');
@@ -615,8 +622,9 @@ test('the bundled artifact\'s entry_coverage is what the lookup answers', (t) =>
     assert.equal(kind('outlap_typ_by_track_car_cond'), cell.outlap, `${label}: out-lap`);
     const curve = model.lookupG2PaceCurve(cell.track_canonical, cell.car, cell.condition);
     assert.equal(curve ? 'sim' : 'none', cell.curve, `${label}: curve`);
-    assert.equal(model.hasPrediction(cell.track_canonical, cell.car, cell.condition),
-      [cell.heat, cell.lap_time, cell.outlap].every((k) => k === 'sim'), `${label}: answered`);
+    const answered = [cell.heat, cell.lap_time, cell.outlap].every((k) => k === 'sim');
+    assert.equal(model.hasPrediction(cell.track_canonical, cell.car, cell.condition), answered, `${label}: answered`);
+    assert.equal('reason' in cell, !answered, `${label}: a cell with no answer says why`);
   }
 });
 
