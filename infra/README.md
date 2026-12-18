@@ -178,20 +178,21 @@ execution's log, one line a kind.
   count is kept across runs: the role can write nothing to keep it in); a kind that fails is
   logged, the next kind still runs, and the execution fails. A transaction of the sweep's holds at
   most one row and that row's own ceremonies (a recovery's, by the key's cascade). The runner's
-  delete of ceremonies, passes and codes is on the whole table, none of which has row-level
-  security; a trigger on each (`webauthn_ceremony_delete`, `page_pass_delete`,
-  `auth_code_delete`, before each row's delete, #702) refuses the role any row the sweep would not
-  take, its condition the sweep's own column for column, and a null (a ceremony or a code never
-  used) admits nothing; every other role is as it was, and a recovery's ceremonies, which go with
-  it by the key's cascade, are deleted as the tables' owner. A use that holds a ceremony or a code
-  makes a runner's delete of it wait, and the trigger then judges the row as the use left it, used
-  a moment ago: refused; a runner's delete refused first holds nothing, and the use goes on. A
-  runner taken over could still delete live recoveries and changes of address, which starts their
-  counts again and ends a recovery's ceremony with it, and the last use of a live sign-in, which
-  the guard then refuses (it joins the use), signing its browser out; it ends no sitting on the
-  sign-in host, and can make nothing, change nothing but the address of an invitation closed a day
-  ago (below), which the clearing does anyway, read no hash, open invitation's address or owner
-  of a row, and only the runner's own account or its image's pipeline reaches it. (Picking rows with
+  delete of each kind is on the whole table, none of which has row-level security; a trigger on
+  each (`webauthn_ceremony_delete`, `page_pass_delete`, `auth_code_delete`, #702;
+  `recovery_delete`, `address_change_delete`, `sign_in_use_delete`, #709; before each row's
+  delete) refuses the role any row the sweep would not take, its condition the sweep's own column
+  for column, and a null (a ceremony or a code never used) admits nothing. Every other role is as
+  it was, and a recovery's ceremonies, which go with it by the key's cascade, are deleted as the
+  tables' owner: a live recovery is refused the runner, and so its ceremony stays. A use that
+  holds a row (a ceremony or a code spent, a recovery or a change of address used, a last use
+  moved by the guard) makes a runner's delete of it wait, and the trigger then judges the row as
+  the use left it: refused; a runner's delete refused first holds nothing, and the use goes on. A
+  runner taken over signs nobody out, ends no sitting on the sign-in host, breaks no ceremony,
+  recovery or change of address under way and starts no count again; it can make nothing, change
+  nothing but the address of an invitation closed a day ago (below), which the clearing does
+  anyway, read no hash, open invitation's address or owner of a row, and only the runner's own
+  account or its image's pipeline reaches it. (Picking rows with
   `for update skip locked` would need an update right, and one on `used_at` or `expires_at`
   would let a runner taken over make a used or expired row good again; the role is given none.)
 - **When it stops, the owner is mailed** (`infra/modules/platform/runner_alert.tf`, behind the
@@ -228,7 +229,14 @@ execution's log, one line a kind.
   `https://cloud.google.com/run/pricing`). Cloud Scheduler is $0.10 a job a month, with three
   jobs free per billing account (`https://cloud.google.com/scheduler/pricing`).
 - **Not yet**: the purge of what a team or an account leaves when it is deleted, and the ledger
-  of replays; each comes with its own piece and its own grants.
+  of replays; each comes with its own piece and its own grants. The purge's own deletes meet the
+  triggers that bound the runner's (above, #702, #709): it deletes a purging team's passes, codes
+  and ceremonies by team, and its sign-ins' last uses before the sign-ins, each of which
+  `page_pass_delete`, `auth_code_delete`, `webauthn_ceremony_delete` and `sign_in_use_delete`
+  refuses today. Whichever of the two lands second adds to each of those four an arm that admits
+  a row of a team that is purging (for a last use, its sign-in's team) and nothing else, with a
+  test. The purge deletes no recovery or change of address, and the deletion of sign-ins ended
+  over 30 days ago deletes a sign-in before its last use goes, which the rule here admits.
 
 **Two scripts and a test.** A script is a list of rules, each a query that answers the statements
 that would make it hold, so a run changes only what differs and lists each change. The roles
@@ -421,7 +429,7 @@ makes can be run by nobody until the script says who.
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
 | `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
-| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). Of ceremonies, passes and codes it deletes only those the sweep takes: the right is on the whole table, and a trigger on each (`webauthn_ceremony_delete`, `page_pass_delete`, `auth_code_delete`) refuses the role any other, as the tables have no row-level security. In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or function of the guard's |
+| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). Of each it deletes only those the sweep takes: the right is on the whole table, and a trigger on each (`webauthn_ceremony_delete`, `page_pass_delete`, `auth_code_delete`, `recovery_delete`, `address_change_delete`, `sign_in_use_delete`) refuses the role any other, as the tables have no row-level security. In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or function of the guard's |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
