@@ -1544,10 +1544,9 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   What the job prints holds no address and no reason.
 - **Open** (`SignInDatabase.OpenBreakGlassAsync`), in one transaction named as the operator: plain
   read of the list's row (naming its account); the support account held (`for no key update`);
-  the list's row read again, shared; the team in the registry, read unlocked (active, or
-  refused; not yet held: a team's deletion mark that commits between this read and the team's
-  lock is not seen, and a hold of the registry row comes with the mark's own guard on status
-  moves); the team's
+  the list's row read again, shared; the team's registry row, shared (`for share`, under the
+  sign-in service's right to update a team's status, which `team_status_moves` bounds) and its
+  status read under it (active, or refused); the team's
   lock (`HoldTeam`: a team with no owner has none and is refused, as it could take no member);
   the account's membership of the team `for update`: live refuses (the account is in already, by
   the team's grant or a break-glass), an ended support membership is removed. Then the team's
@@ -1614,8 +1613,12 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   while the team removes that account's ended membership (it opens after); an end while the
   support account picks the team (the pick then finds nothing, and a pass taken before the end
   ends with it); the web server removing an earlier break-glass's person while an opening is
-  under way (the opening's own person is untouched, and its removal refused once committed).
-  Every one takes the support account first and the team's lock after.
+  under way (the opening's own person is untouched, and its removal refused once committed); a
+  stand-in for a team's deletion mark holding the registry row and moving the status (the
+  opening waits, then is refused). Every one takes the support account first and the team's
+  lock after; the opening shares the registry row between the two, the order a deletion mark
+  takes it in (the row for update, then the team's lock), and no grant or step of the members
+  page takes that row, so there is no circle.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
