@@ -8,9 +8,10 @@ Run after retraining the tire model to keep the C# parity test in sync:
 
 The case list mirrors the scenarios the C# `Predict_MatchesPythonOutputOnVendoredFixture`
 test cares about: dry/wet at multiple lap counts, a different track+car pair,
-and an explicit cold-tire-temp override. Each case also pins the provenance of
-the entry rows read (``sim`` / ``logged``), whether GSI's attribution shows, and
-a simulated pace curve's status, which both ports must reproduce.
+and an explicit cold-tire-temp override. Each case also pins the simulated
+pace curve's status, which both ports must reproduce, and a cell the
+simulation does not answer is a case of its own (``no_prediction``): the ports
+must refuse it as the predictor does (#547).
 """
 
 from __future__ import annotations
@@ -23,7 +24,8 @@ from typing import Callable
 from motorsports_data_notebook.tire_model.predict import (
     CAR_K_X_MULTIPLIER,
     CORNERS,
-    _answering_rows,
+    NoPrediction,
+    cell_row,
     predict_cold_pressure,
 )
 
@@ -59,8 +61,10 @@ CASES: list[tuple[str, dict]] = [
             "target_hot_pressure_bar": 1.7,
         },
     ),
+    # No prediction (#547): the pooled FJ has no simulated row of its own
+    # (a saved FJ is refused, not answered from the pooled logged rows).
     (
-        "tsukuba_FJ_pooled_wet_lap10",
+        "tsukuba_FJ_pooled_wet_lap10_no_prediction",
         {
             "track": "tsukuba_2000",
             "car": "FJ",
@@ -107,7 +111,7 @@ CASES: list[tuple[str, dict]] = [
     # Target-lap-time feature: fast target on a curve-covered bucket, slow
     # target on the same bucket, a third curve-covered bucket (the
     # simulated-lap curves are per corner, so each corner's g2_scale is
-    # pinned), and an unknown track to pin the default-exponent fallback.
+    # pinned), and an unknown track: no prediction.
     (
         "tsukuba_KKSII_dry_lap5_target60",
         {
@@ -145,10 +149,10 @@ CASES: list[tuple[str, dict]] = [
         },
     ),
     (
-        "unknown_track_FJ_dry_target_exponent_fallback",
+        "unknown_track_KKSII_dry_target_no_prediction",
         {
             "track": "no_such_circuit",
-            "car": "FJ",
+            "car": "KK-SII",
             "lap_within_stint": 5,
             "track_condition": "dry",
             "ambient_temp_c": 20.0,
@@ -234,8 +238,9 @@ CASES: list[tuple[str, dict]] = [
             "compound": "DRY",
         },
     ),
-    # Car aliasing: KK-F and KK-SII are pooled as "FJ" at fit time; both raw
-    # names and the pooled label must resolve to the same FJ buckets.
+    # Car aliasing: KK-F and KK-SII are pooled as "FJ" at fit time: a raw
+    # name reads its own simulated rows and the FJ's constants; the pooled
+    # label itself has no rows (no prediction).
     (
         "tsukuba_KKF_alias_dry_lap5",
         {
@@ -248,7 +253,7 @@ CASES: list[tuple[str, dict]] = [
         },
     ),
     (
-        "tsukuba_FJ_pooled_dry_lap5",
+        "tsukuba_FJ_pooled_dry_lap5_no_prediction",
         {
             "track": "tsukuba_2000",
             "car": "FJ",
@@ -258,13 +263,12 @@ CASES: list[tuple[str, dict]] = [
             "target_hot_pressure_bar": 1.7,
         },
     ),
-    # Simulated entries (the cutover): a raw car's simulated dry cell with
-    # its simulated out-lap (#377), read at a target and with none; the
-    # pace flags under the fastest knot and outside the logged pace; cells
-    # only the simulation covers (the Inferno 86 at Suzuka, a formula car at
-    # Motegi); a raw car's wet, simulated at its wet fed use whether or not
-    # the cell has a logged wet lap (pinned to entry_coverage), and the
-    # pooled car's wet falling back to the dry where it has no wet entry.
+    # Simulated entries: a raw car's simulated dry cell with its simulated
+    # out-lap (#377), read at a target and with none; the pace flags under
+    # the fastest knot and outside the logged pace; cells that had no logged
+    # entry (the Inferno 86 at Suzuka, a formula car at Motegi); a raw car's
+    # wet, simulated at its wet fed use; and the pooled FJ's wet: no
+    # prediction (no fallback to the dry).
     (
         "tsukuba_KKSII_dry_sim_lap5",
         {
@@ -346,7 +350,7 @@ CASES: list[tuple[str, dict]] = [
         },
     ),
     (
-        "suzuka_FJ_pooled_wet_falls_back_to_dry",
+        "suzuka_FJ_pooled_wet_no_prediction",
         {
             "track": "suzuka",
             "car": "FJ",
@@ -386,29 +390,22 @@ TARGETS: dict[str, Callable[[dict], float]] = {
 
 #: What a case is there to pin, checked at regeneration so that a case
 #: whose label no longer says what the artifact gives fails loudly
-#: (``uses_simulation``, ``pace_status``, the out-lap's provenance, the step
-#: of the compound K lookup: the last element of every corner's K source).
-#: Every case is also held to the artifact's ``entry_coverage`` (``_check``).
+#: (``pace_status``, whether it is a prediction at all, the step of the
+#: compound K lookup: the last element of every corner's K source). Every
+#: case is also held to the artifact's ``entry_coverage`` (``_check``).
 EXPECT: dict[str, dict] = {
-    "tsukuba_FJ_pooled_dry_lap5": {"uses_simulation": False, "pace_status": None},
-    "unknown_track_FJ_dry_target_exponent_fallback": {"uses_simulation": False},
-    "tsukuba_KKSII_dry_sim_lap5": {"uses_simulation": True, "outlap": "sim"},
-    "tsukuba_KKSII_dry_sim_target_in_support": {"uses_simulation": True, "pace_status": "ok"},
+    "tsukuba_KKSII_dry_sim_target_in_support": {"pace_status": "ok"},
     "tsukuba_KKSII_dry_sim_target_under_fastest_knot": {"pace_status": "no_solution"},
     "tsukuba_KKSII_dry_sim_target_slower_than_support": {"pace_status": "outside_support"},
-    "suzuka_Inferno_dry_sim_only": {"uses_simulation": True, "outlap": "sim"},
-    "motegi_KKF_dry_sim_only": {"uses_simulation": True, "outlap": "sim"},
-    # the wet: a cell's own logged wet entry, a simulated wet row (with and
-    # without a logged wet lap at the cell), and the wet -> dry fallback
-    # where the pooled car has no wet entry
-    "tsukuba_FJ_pooled_wet_lap10": {"uses_simulation": False, "heat_step": "exact"},
-    "tsukuba_KKSII_wet_sim_lap10": {"uses_simulation": True, "heat_step": "exact"},
-    "fuji_KKFV2_wet_lap10": {"uses_simulation": True, "heat_step": "exact"},
-    "suzuka_KKF_wet_sim_only": {"uses_simulation": True, "heat_step": "exact"},
-    "suzuka_FJ_pooled_wet_falls_back_to_dry": {
-        "uses_simulation": False,
-        "heat_step": "fallback(dry)",
-    },
+    # the cells with no simulated row: refused
+    "tsukuba_FJ_pooled_dry_lap5_no_prediction": {"no_prediction": True},
+    "tsukuba_FJ_pooled_wet_lap10_no_prediction": {"no_prediction": True},
+    "suzuka_FJ_pooled_wet_no_prediction": {"no_prediction": True},
+    "unknown_track_KKSII_dry_target_no_prediction": {"no_prediction": True},
+    # the wet cells answer from their own simulated rows
+    "tsukuba_KKSII_wet_sim_lap10": {"no_prediction": False},
+    "fuji_KKFV2_wet_lap10": {"no_prediction": False},
+    "suzuka_KKF_wet_sim_only": {"no_prediction": False},
     # the compound K: the car's wet K times the multiplier on every corner
     "tsukuba_Inferno_wet_A050_car_k_x_multiplier": {"k_step": CAR_K_X_MULTIPLIER},
     "tsukuba_KKSII_wet_compound_DRY_car_k_x_multiplier": {"k_step": CAR_K_X_MULTIPLIER},
@@ -421,20 +418,17 @@ def _run_case(label: str, inputs: dict) -> dict:
     scalar_target = inputs["target_hot_pressure_bar"]
     kwargs = {k: v for k, v in inputs.items() if k != "target_hot_pressure_bar"}
     kwargs["target_hot_pressure_bar"] = {c: scalar_target for c in CORNERS}
-    predictions = predict_cold_pressure(**kwargs)
+    try:
+        predictions = predict_cold_pressure(**kwargs)
+    except NoPrediction:
+        # the ports refuse the cell too (no corners, no number)
+        return {"label": label, "inputs": inputs, "no_prediction": True}
     any_p = next(iter(predictions.values()))
     return {
         "label": label,
         "inputs": inputs,
+        "no_prediction": False,
         "g2_pace_source": any_p.g2_pace_source,
-        # Where the entry rows read come from, shared by the corners: the
-        # ports show GSI's attribution and the pace flag from these.
-        "provenance": {
-            "heat": any_p.heat_provenance,
-            "lap_time": any_p.lap_time_provenance,
-            "outlap": any_p.outlap_provenance,
-        },
-        "uses_simulation": any_p.uses_simulation,
         "pace_status": any_p.pace_status,
         "corners": {
             c: {
@@ -449,45 +443,34 @@ def _run_case(label: str, inputs: dict) -> dict:
     }
 
 
-def _check(case: dict, coverage: dict[tuple[str, str, str], dict], model: dict) -> None:
+def _check(case: dict, coverage: dict[tuple[str, str, str], dict]) -> None:
     """Fail where a case no longer pins what it is there for (:data:`EXPECT`),
-    or where its provenance is not what the artifact's ``entry_coverage``
-    says the lookups answer (an averaged answer is logged)."""
+    or where it is a prediction and the artifact's ``entry_coverage`` does
+    not say the cell is simulated (or the other way round)."""
     label = case["label"]
     inputs = case["inputs"]
-    _rows, heat_step = _answering_rows(
-        model,
-        "g2_typ_by_track_car_cond",
-        inputs["track"],
-        inputs["car"],
-        inputs["track_condition"],
-        global_step=True,
-    )
     got = {
-        "uses_simulation": case["uses_simulation"],
-        "pace_status": case["pace_status"],
-        "outlap": case["provenance"]["outlap"],
-        "heat_step": heat_step,
+        "no_prediction": case["no_prediction"],
+        "pace_status": case.get("pace_status"),
         # the corners' steps, comma-joined where they differ
         "k_step": ",".join(
-            sorted({(cc["K_source_bucket"] or ["prior"])[-1] for cc in case["corners"].values()})
+            sorted(
+                {
+                    (cc["K_source_bucket"] or ["prior"])[-1]
+                    for cc in case.get("corners", {}).values()
+                }
+            )
         ),
     }
     for key, want in EXPECT.get(label, {}).items():
         if got[key] != want:
             raise SystemExit(f"{label}: {key} is {got[key]!r}, the case is there for {want!r}")
     cell = coverage.get((inputs["track"], inputs["car"], inputs["track_condition"]))
-    if cell is None:
-        return
-    for key in ("heat", "lap_time", "outlap"):
-        want = {"averaged": "logged", "none": None if key == "outlap" else "logged"}.get(
-            cell[key], cell[key]
+    simulated = cell is not None and all(cell[k] == "sim" for k in ("heat", "lap_time", "outlap"))
+    if simulated == case["no_prediction"]:
+        raise SystemExit(
+            f"{label}: no_prediction is {case['no_prediction']}, entry_coverage says {cell!r}"
         )
-        if case["provenance"][key] != want:
-            raise SystemExit(
-                f"{label}: {key} provenance {case['provenance'][key]!r}, "
-                f"entry_coverage says {cell[key]!r}"
-            )
 
 
 def _with_target(model: dict, label: str, inputs: dict) -> dict:
@@ -496,16 +479,15 @@ def _with_target(model: dict, label: str, inputs: dict) -> dict:
     calculators type it)."""
     if label not in TARGETS:
         return inputs
-    rows, _step = _answering_rows(
+    row = cell_row(
         model,
         "g2_typ_by_track_car_cond",
         inputs["track"],
         inputs["car"],
         inputs["track_condition"],
-        global_step=True,
     )
-    curve = rows[0].get("g2_vs_lap_time") if rows else None
-    if not rows or rows[0].get("source") != "sim" or not curve or "support" not in curve:
+    curve = row.get("g2_vs_lap_time") if row else None
+    if not curve or "support" not in curve:
         raise SystemExit(f"{label}: the cell has no simulated curve with a support to read")
     return inputs | {"target_lap_time_s": round(TARGETS[label](curve), 1)}
 
@@ -518,7 +500,7 @@ def main() -> None:
     }
     cases_out = [_run_case(label, _with_target(model, label, inputs)) for label, inputs in CASES]
     for case in cases_out:
-        _check(case, coverage, model)
+        _check(case, coverage)
     FIXTURE_PATH.write_text(json.dumps(cases_out, indent=2) + "\n")
     print(f"Wrote {len(cases_out)} cases to {FIXTURE_PATH.relative_to(REPO_ROOT)}")
 

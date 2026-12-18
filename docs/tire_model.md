@@ -1311,7 +1311,8 @@ tables again per raw car (`*_by_track_raw_car_cond`, §2.7), from the pooled
 entries' own builders on each raw car's laps alone (the pace curve through
 the pooled car's shares). A raw car has a row only where it has its own heat
 at the cell; its lap time, curve and out-lap come with it. The lookups
-(`predict._entry_row`, the web and C# ports alike) walk the condition chain
+(then `predict._entry_row`, the web and C# ports alike; since #547 the
+research harness's `entry_chain.entry_row` only, §2.12 "One lookup") walk the condition chain
 and at each step read the raw car's own row before the pooled car's, so the
 condition comes first: a KK-F wet session with no KK-F wet entry reads the
 FJ wet entry, not the KK-F dry one. Each table walks the chain alone, so an
@@ -1387,7 +1388,8 @@ CLI, the web and C# ports, the parity fixture's KK-SII cases), and the
 calculators' car picker lists the raw cars (Inferno 86, KK-F, KK-F-V2,
 KK-SII) in place of the FJ; a saved FJ keeps working on the pooled entries
 and stays in the list while it is selected; an artifact without the tables
-lists the pooled cars as before. The constants and the prefills (compounds,
+lists the pooled cars as before. (Since #547 a saved FJ is not offered: it
+has no simulated entry, and the picker falls to the first offered car.) The constants and the prefills (compounds,
 corner defaults, hot-pressure targets) resolve a raw name to the FJ.
 
 **The guard** (rule (b), chosen 2026-11-26): a raw car's own entry is
@@ -1693,33 +1695,35 @@ Fitted tables:
     the raw car's wet fed use (§2.12 "The wet cells from the wet car").
     Until 2026-12-17 only a cell where the model had a logged lap time for
     that exact condition did (rule (c), §2.12 "The cutover").
-  - **How they are read** (schema §9 of the cutover; `predict._entry_row`,
-    `_answering_rows`, mirrored in both ports):
-    - A simulated row answers only its own exact condition, chosen by its
-      `source`, never by its place in the table. The order at the exact
-      step is raw sim, raw logged, pooled sim, pooled logged.
-    - A condition fallback (wet → dry) reads logged rows only, the
-      raw car's before the pooled car's.
-    - The averaged steps (`track_car_pooled`, `track_pooled`, `global`)
-      average logged rows only, and a step with none is skipped. So a car
-      with no simulated entry of its own reads what it read before.
-  - **What a prediction reports:** `predict_cold_pressure` (and both ports)
-    reports `heat_provenance`, `lap_time_provenance`, `outlap_provenance`
-    (`sim` / `logged`) and `uses_simulation`. It also reports
-    `pace_status` for the lap time, read from a simulated curve only:
+  - **How they are read** (#547, §2.12 "One lookup"; `predict.cell_row`,
+    mirrored in both ports): a prediction reads the simulated row of the
+    exact cell (track, car, condition) in each of the three tables: a raw
+    car's in the raw-car tables, any other car's in the pooled ones. A
+    row's `source` decides, never its place in the table. A logged row is
+    never read, and there is no condition fallback and no averaged step: a
+    cell without a simulated heat, lap-time and out-lap row is no
+    prediction (`NoPrediction` in Python and the CLI, a plain message in
+    the calculators). The pickers list the tracks and cars that have a
+    simulated heat row.
+  - **What a prediction reports:** every prediction reads simulated rows,
+    so the calculators show GSI's attribution with every one. The out-lap's
+    `outlap_source` is `sim`, or `sim+override` for a typed out-lap
+    time. `predict_cold_pressure` (and both ports) also reports
+    `pace_status` for the lap time, read from the cell's curve:
     - `no_solution` under its fastest knot (answered there, by the clamp);
     - `outside_support` outside `support`, or past the slowest knot;
     - `ok` otherwise.
 
-    Both are display only: the calculators show the GSI line and a short
-    flag. No number depends on them.
+    It is display only: the calculators show a short flag. No number
+    depends on it.
 - `entry_coverage` — one row per cell the calculators offer (every track
   with a row × every car the picker lists × dry, wet), with
   `layout_id`. For each of `heat`, `lap_time`, `outlap` and `curve` it gives
-  the kind of row the lookup answers with: `sim`, `logged`, `averaged` (a
-  track or global mean) or `none`. It also carries `sim_only`, and a
-  `reason` where nothing answers `sim`. The ports ignore it at run time,
-  and their tests hold their own lookups to it.
+  whether the cell has its simulated row: `sim` or `none` (#547: no
+  logged or averaged row answers). It also carries `sim_only` (no logged
+  row would have answered the cell before #547), and a `reason` where the
+  simulation does not answer. The ports ignore it at run time, and their
+  tests hold their own lookup to it.
 - `simulation` — the cutover's provenance: `placed`, `export` (when, from
   which commit and dataset), `conditions`, `rules`, `cells`,
   `logged_cells_moved` (empty by construction) and `attribution`. The last
@@ -1733,10 +1737,8 @@ Config + provenance:
   / `KK-SII` → `FJ`: near-identical FJ-series machines on the same tires
   train one car; the KK-F-V2 is the KK-F with a new intake). Every
   constant is looked up by the pooled label, so raw names keep working;
-  the entries (heat, pace curve, lap time, out-lap) are read for a raw car
-  from its own rows first, at each step of the condition chain, then from
-  the pooled car's (§2.5a). The track and global fallbacks average the
-  pooled tables' logged rows only.
+  the entries (heat, pace curve, lap time, out-lap) are a raw car's own
+  simulated rows, never the pooled car's (#547).
 - `g2_lap_time_model` — pace-scaling method (`uniform_scaled_lap_shares`), physics fallback exponent, multiplier clamp
 - `energy_balance` — the `w_road` config + T_road proxy formula
 - `gay_lussac`, `conditions`, `corners`, `priors_when_no_fit`,
@@ -7651,6 +7653,7 @@ direct solve.
   - So every cell the simulation does not serve reads exactly what it read
     before. `place_simulated` refuses to write if any moved
     (`logged_cells_moved`).
+  - Since #547 no logged row is read at all ("One lookup", below).
   - The FJ raw cars' rows go in #383's raw tables, so a saved FJ reads the
     pooled rows, which stay logged.
 - **What the artifact says** (recorded as `simulation` and `entry_coverage`):
@@ -7960,6 +7963,49 @@ flying lap's use. The logged out-lap no longer answers a simulated cell.
   layout's own out-lap use in every fold. The 17 cells that read the raw
   car's other layouts and the 5 that read the car model's are not scored;
   the comparison above is the measure of what a carried use costs.
+
+**One lookup (#547; 2026-12-17).** The owner's decision: the calculators
+are all in on the simulation. A prediction reads the simulated rows of the
+exact cell and nothing else; where the simulation has no answer there is no
+prediction, said plainly.
+
+- **The lookup** (`predict.cell_row`, `TireModel.cellRow` in the web app,
+  `TireModel.CellRow` in C#): for the heat (and its pace curve), the
+  typical lap time and the out-lap, the row of the three tables at
+  (track, car, condition) whose `source` is `sim`. A raw car (one
+  `car_aliases` names) reads the raw-car tables, any other car the pooled
+  ones. Gone: the condition chain (wet → dry), the averaged steps
+  (`track_car_pooled`, `track_pooled`, `global`), a raw car reading its
+  pooled car's rows, and every read of a logged row.
+- **What stays:** the constants (K, tau, kappa, the force shares, the
+  compound multipliers, the corner defaults) are looked up as before, by
+  the fitted car, with their own fallback orders. They are the fit on
+  logged heat and TPMS, not an entry.
+- **No prediction:** a cell without a simulated heat, lap-time and out-lap
+  row raises `predict.NoPrediction` (a `LookupError` naming the cell);
+  `tire-predict` prints "No prediction: ..." and exits 1. The web app's
+  `NoPredictionError` and C#'s `NoPredictionException` are the same, and
+  both calculators show a plain line instead of the numbers (`NoPrediction`
+  in the strings, English and Japanese).
+- **The pickers** list the tracks and the cars that have a simulated heat
+  row: the five committed tracks and the four raw cars. A saved pooled FJ
+  is not offered (it has no simulated row of its own) and falls to the
+  first offered car; the hint to pick its raw car is gone.
+- **What a prediction reports:** the provenance fields
+  (`heat_provenance`, `lap_time_provenance`, `outlap_provenance`,
+  `uses_simulation`) are gone, since every prediction is simulated;
+  GSI's attribution shows with every prediction. `outlap_source` is
+  `sim`, or `sim+override` for a typed out-lap time; `pace_status` stays.
+- **Coverage:** every one of the 40 offered cells answers, as after the
+  out-lap above, so no calculator prediction changes: the parity fixture's
+  prediction cases are bit for bit those before. The cells that can still
+  be asked for and have no answer are the pooled FJ at each of the five
+  tracks, dry and wet (10 cells, from the CLI or the Python API only), and
+  any track without a committed track model.
+- **The research harness** keeps the old chain, moved out of the predictor
+  to `tire_model/entry_chain.py`: the gates' calculator inputs
+  (`validate._calculator_lap_inputs`), `pressure.recommend` and the
+  holdout's side arms read logged entries by it. No predictor reads it.
 
 **Batches, and speed.** The solver works on a batch of laps of one
 track, each with its own car and its own u (`solver.solve_laps`,

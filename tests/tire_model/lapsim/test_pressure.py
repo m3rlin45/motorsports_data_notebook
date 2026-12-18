@@ -138,11 +138,11 @@ class TestEntries:
         assert [r["track_canonical"] for r in third["g2_typ_by_track_car_cond"]] == ["a", "aa", "b"]
 
     def test_without_an_entry_the_fallback_answers(self):
-        from motorsports_data_notebook.tire_model.predict import _lookup_lap_time
+        from motorsports_data_notebook.tire_model.entry_chain import lookup_lap_time
 
         bare = pr.without_entry(_fold_model(), "a", "c", "dry")
         assert pr.entry_of(bare, "a", "c", "dry") is None
-        assert _lookup_lap_time(bare, "a", "c", "dry")[2] == "global"
+        assert lookup_lap_time(bare, "a", "c", "dry")[2] == "global"
 
     def test_a_placed_entry_answers_the_cell_for_the_raw_cars_too(self):
         """The raw cars' own rows at the cell (#383) are taken out with the

@@ -13,7 +13,7 @@ import {
   TireModel, predictCorner, conditionChain,
   gayLussacColdPressureBar, tRoadProxyC, tEffectiveC, warmupCurveC,
   adjustedHotTempC, cornerColdPressureBar, roundTo, predictCornerTrajectory,
-  CAR_K_X_MULTIPLIER,
+  CAR_K_X_MULTIPLIER, NoPredictionError,
 } from '../js/model.js';
 
 const readJson = (relPath) =>
@@ -26,20 +26,28 @@ test('parity with Python predictor fixture', () => {
   const model = new TireModel(modelDto);
   for (const testCase of fixture) {
     const inputs = testCase.inputs;
+    const args = (corner) => ({
+      track: inputs.track,
+      car: inputs.car,
+      condition: inputs.track_condition,
+      lapWithinStint: inputs.lap_within_stint,
+      ambientTempC: inputs.ambient_temp_c,
+      cloudCoverPct: inputs.cloud_cover_pct ?? null,
+      corner,
+      targetHotPressureBar: inputs.target_hot_pressure_bar,
+      coldTireTempC: inputs.cold_tire_temp_c ?? null,
+      targetLapTimeS: inputs.target_lap_time_s ?? null,
+      compound: inputs.compound ?? null,
+    });
+    // A cell the simulation does not answer is refused, as predict.py does.
+    assert.equal(model.hasPrediction(inputs.track, inputs.car, inputs.track_condition),
+      !testCase.no_prediction, `${testCase.label}: has a prediction`);
+    if (testCase.no_prediction) {
+      assert.throws(() => predictCorner(model, args('fl')), NoPredictionError, testCase.label);
+      continue;
+    }
     for (const [corner, expected] of Object.entries(testCase.corners)) {
-      const prediction = predictCorner(model, {
-        track: inputs.track,
-        car: inputs.car,
-        condition: inputs.track_condition,
-        lapWithinStint: inputs.lap_within_stint,
-        ambientTempC: inputs.ambient_temp_c,
-        cloudCoverPct: inputs.cloud_cover_pct ?? null,
-        corner,
-        targetHotPressureBar: inputs.target_hot_pressure_bar,
-        coldTireTempC: inputs.cold_tire_temp_c ?? null,
-        targetLapTimeS: inputs.target_lap_time_s ?? null,
-        compound: inputs.compound ?? null,
-      });
+      const prediction = predictCorner(model, args(corner));
       const label = `${testCase.label}/${corner}`;
       assert.ok(
         Math.abs(prediction.coldPressureBar - expected.cold_pressure_bar) < 1e-3,
@@ -57,14 +65,7 @@ test('parity with Python predictor fixture', () => {
           `${label}: g2 scale ${prediction.g2Scale} != ${expected.g2_scale}`);
         assert.equal(prediction.g2PaceSource, testCase.g2_pace_source, `${label}: pace source`);
       }
-      if (testCase.uses_simulation !== undefined) {
-        assert.deepEqual(
-          { heat: prediction.heatProvenance, lap_time: prediction.lapTimeProvenance,
-            outlap: prediction.outlapProvenance },
-          testCase.provenance, `${label}: provenance`);
-        assert.equal(prediction.usesSimulation, testCase.uses_simulation, `${label}: attribution`);
-        assert.equal(prediction.paceStatus, testCase.pace_status, `${label}: pace status`);
-      }
+      assert.equal(prediction.paceStatus, testCase.pace_status, `${label}: pace status`);
     }
   }
 });
@@ -100,10 +101,11 @@ function syntheticV5Model({ withPerCorner = true } = {}) {
   const g2Entry = {
     track_canonical: 'synth', car: 'Car', condition: 'dry', g2_typ: 1.0, n_laps_used: 10,
     g2_vs_lap_time: { lap_time_s: [50, 60, 70], g2: [1.4, 1.0, 0.7], n_laps: 10 },
+    source: 'sim',
   };
   const outlapEntry = {
     track_canonical: 'synth', car: 'Car', condition: 'dry',
-    outlap_moving_s: 90, outlap_g2: 0.4, n_laps_used: 10,
+    outlap_moving_s: 90, outlap_g2: 0.4, n_laps_used: 10, source: 'sim',
   };
   if (withPerCorner) {
     g2Entry.q_typ_by_corner = { fl: 1.3, fr: 0.9, rl: 1.1, rr: 0.7 };
@@ -132,7 +134,10 @@ function syntheticV5Model({ withPerCorner = true } = {}) {
     })),
     g2_typ_by_track_car_cond: [g2Entry],
     lap_time_typ_by_track_car_cond: [
-      { track_canonical: 'synth', car: 'Car', condition: 'dry', lap_time_typ_s: 60.0, n_laps_used: 10 },
+      {
+        track_canonical: 'synth', car: 'Car', condition: 'dry', lap_time_typ_s: 60.0, n_laps_used: 10,
+        source: 'sim',
+      },
     ],
     outlap_typ_by_track_car_cond: [outlapEntry],
     g2_lap_time_model: {
@@ -171,9 +176,9 @@ test('schema v5: per-corner q_typ / outlap_q drive the corner prediction', () =>
   assert.equal(model.lookupG2('synth', 'Car', 'dry').value, 1.0);
   assert.equal(model.lookupOutlap('synth', 'Car', 'dry', 'rl').g2, 0.5);
   assert.equal(model.lookupOutlap('synth', 'Car', 'dry').g2, 0.4);
-  // Pooled fallbacks (condition chain exhausted) average the per-corner value.
-  assert.equal(model.lookupG2('synth', 'Car', 'wet', 'fr').value, 0.9);
-  assert.equal(model.lookupG2('synth', 'Car', 'wet', 'fr').source, 'fallback(dry)');
+  // No wet row: no answer (no fallback to the dry, #547).
+  assert.equal(model.lookupG2('synth', 'Car', 'wet', 'fr'), null);
+  assert.throws(() => predictCorner(model, { ...args, corner: 'fr', condition: 'wet' }), NoPredictionError);
 
   // The pace multiplier applies to the per-corner value exactly as to g2_typ.
   const flFast = predictCorner(model, { ...args, corner: 'fl', targetLapTimeS: 55 });
@@ -261,7 +266,7 @@ test('the conditions offered are dry and wet, an older artifact\'s damp left out
   assert.equal(model.defaultCondition, 'dry');
 });
 
-test('unknown track/car fall back to priors and pooled values', () => {
+test('an unknown car\'s constants are the priors; an unknown cell is no prediction', () => {
   const model = new TireModel(modelDto);
   const k = model.lookupK('NoSuchCar', 'fl', 'dry');
   assert.equal(k.sourceBucket, '(prior)');
@@ -272,10 +277,10 @@ test('unknown track/car fall back to priors and pooled values', () => {
   assert.equal(tau.sourceBucket, '(prior)');
   assert.equal(tau.valueSeconds, modelDto.priors_when_no_fit.tau_sec_seconds);
 
-  const g2 = model.lookupG2('no_such_track', 'NoSuchCar', 'dry');
-  assert.equal(g2.source, 'global');
-  const lap = model.lookupLapTime('no_such_track', 'NoSuchCar', 'dry');
-  assert.equal(lap.source, 'global');
+  assert.equal(model.lookupG2('no_such_track', 'NoSuchCar', 'dry'), null);
+  assert.equal(model.lookupLapTime('no_such_track', 'NoSuchCar', 'dry'), null);
+  assert.equal(model.lookupOutlap('no_such_track', 'KK-SII', 'dry'), null);
+  assert.equal(model.hasPrediction('no_such_track', 'KK-SII', 'dry'), false);
 });
 
 test('gay-lussac inversion round-trips', () => {
@@ -386,174 +391,121 @@ test('car aliases resolve raw names to the pooled label', () => {
 // A synthetic v5 model whose 'Car' pools two raw cars, RawA and RawB:
 // RawA has its own dry entry at 'synth' (heat, lap time, pace curve,
 // out-lap), RawB has none; the pooled car also has a wet entry (heat and
-// lap time, no out-lap). Same numbers as the C# and Python tests.
-function rawCarModel() {
+// lap time, no out-lap). Every row simulated (`source: 'sim'`); `logged`
+// takes the flag off. Same numbers as the C# and Python tests.
+function rawCarModel({ logged = false } = {}) {
   const dto = syntheticV5Model();
   dto.car_aliases = { RawA: 'Car', RawB: 'Car' };
   dto.g2_typ_by_track_car_cond.push({
-    track_canonical: 'synth', car: 'Car', condition: 'wet', g2_typ: 0.6, n_laps_used: 10,
+    track_canonical: 'synth', car: 'Car', condition: 'wet', g2_typ: 0.6, n_laps_used: 10, source: 'sim',
   });
   dto.lap_time_typ_by_track_car_cond.push({
     track_canonical: 'synth', car: 'Car', condition: 'wet', lap_time_typ_s: 65.0, n_laps_used: 10,
+    source: 'sim',
   });
   dto.g2_typ_by_track_raw_car_cond = [{
     track_canonical: 'synth', car: 'RawA', condition: 'dry', g2_typ: 1.2, n_laps_used: 4,
-    g2_vs_lap_time: { lap_time_s: [50, 70], g2: [2.0, 1.0], n_laps: 4 },
+    g2_vs_lap_time: { lap_time_s: [50, 70], g2: [2.0, 1.0], n_laps: 4 }, source: 'sim',
   }];
-  dto.lap_time_typ_by_track_raw_car_cond = [
-    { track_canonical: 'synth', car: 'RawA', condition: 'dry', lap_time_typ_s: 58.0, n_laps_used: 4 },
-  ];
+  dto.lap_time_typ_by_track_raw_car_cond = [{
+    track_canonical: 'synth', car: 'RawA', condition: 'dry', lap_time_typ_s: 58.0, n_laps_used: 4,
+    source: 'sim',
+  }];
   dto.outlap_typ_by_track_raw_car_cond = [{
     track_canonical: 'synth', car: 'RawA', condition: 'dry',
-    outlap_moving_s: 80, outlap_g2: 0.5, n_laps_used: 2,
+    outlap_moving_s: 80, outlap_g2: 0.5, n_laps_used: 2, source: 'sim',
   }];
+  if (logged) {
+    for (const [name, rows] of Object.entries(dto)) {
+      if (name.endsWith('_cond') && Array.isArray(rows)) dto[name] = rows.map(({ source, ...r }) => r);
+    }
+  }
   return dto;
 }
 
-test('raw-car entries: a raw car reads its own entry and the pooled constants', () => {
+const RAW_ARGS = {
+  track: 'synth', condition: 'dry', lapWithinStint: 5, ambientTempC: 20,
+  cloudCoverPct: 100, targetHotPressureBar: 1.8, corner: 'fl', targetLapTimeS: 60,
+};
+
+test('raw-car entries: a raw car reads its own simulated rows and the pooled constants', () => {
   const model = new TireModel(rawCarModel());
-  const args = {
-    track: 'synth', condition: 'dry', lapWithinStint: 5, ambientTempC: 20,
-    cloudCoverPct: 100, targetHotPressureBar: 1.8, corner: 'fl', targetLapTimeS: 60,
-  };
-  const own = predictCorner(model, { ...args, car: 'RawA' });
-  const pooled = predictCorner(model, { ...args, car: 'Car' });
+  const own = predictCorner(model, { ...RAW_ARGS, car: 'RawA' });
+  const pooled = predictCorner(model, { ...RAW_ARGS, car: 'Car' });
   // its own heat along its own curve, anchored at its own lap time (1.6 at 58 s)
   assert.ok(Math.abs(own.g2Typ - 1.2 * 1.5 / 1.6) < 1e-12);
   assert.equal(own.lapTimeTypS, 58.0);
   assert.equal(own.g2PaceSource, 'curve');
   assert.equal(own.outlapTimeS, 80);
   assert.equal(own.outlapG2, 0.5);
+  assert.equal(own.outlapSource, 'sim');
   assert.equal(pooled.lapTimeTypS, 60.0);
   assert.equal(pooled.outlapTimeS, 90);
   // the constants are the pooled car's whichever name is given
   assert.equal(own.kSourceBucket, pooled.kSourceBucket);
   assert.equal(own.kKelvinPerG2, pooled.kKelvinPerG2);
   assert.equal(own.tauSec, pooled.tauSec);
-  // a raw car without its own entry reads the pooled one
-  assert.deepEqual(predictCorner(model, { ...args, car: 'RawB' }), pooled);
-  // the condition chain comes first: RawA's wet is the pooled wet entry
-  // (wet's exact step), not its own dry one
-  const wet = predictCorner(model, { ...args, car: 'RawA', condition: 'wet' });
-  const pooledWet = predictCorner(model, { ...args, car: 'Car', condition: 'wet' });
-  assert.equal(wet.lapTimeTypS, 65.0);
-  assert.equal(wet.lapTimeTypS, pooledWet.lapTimeTypS);
-  assert.equal(wet.g2Typ, pooledWet.g2Typ);
-  // ... and each table walks the chain alone: no wet out-lap anywhere, so
-  // the dry step reads RawA's own out-lap before the pooled one
-  assert.equal(wet.outlapSource, 'fallback(dry)');
-  assert.equal(wet.outlapTimeS, 80);
-  assert.equal(pooledWet.outlapTimeS, 90);
 });
 
-test('raw-car entries: without the tables a raw car is its pooled car, and track fallbacks read pooled rows', () => {
-  const dto = rawCarModel();
-  const bare = { ...dto };
-  delete bare.g2_typ_by_track_raw_car_cond;
-  delete bare.lap_time_typ_by_track_raw_car_cond;
-  delete bare.outlap_typ_by_track_raw_car_cond;
-  const withRaw = new TireModel(dto);
-  const without = new TireModel(bare);
-  const args = {
-    track: 'synth', condition: 'wet', lapWithinStint: 3, ambientTempC: 15,
-    cloudCoverPct: 50, targetHotPressureBar: 1.8, corner: 'rr', targetLapTimeS: 55,
-  };
-  assert.deepEqual(predictCorner(without, { ...args, car: 'RawA' }),
-    predictCorner(without, { ...args, car: 'Car' }));
-  // a car with no entry at the track averages the pooled rows only
-  assert.deepEqual(withRaw.lookupG2('synth', 'Nobody', 'dry'), without.lookupG2('synth', 'Nobody', 'dry'));
-  assert.equal(withRaw.lookupLapTime('synth', 'Nobody', 'dry').source, 'track_pooled');
+test('the one lookup: a cell without its own simulated rows is no prediction (#547)', () => {
+  const model = new TireModel(rawCarModel());
+  const refused = [
+    { car: 'RawB' }, // no row of its own: not the pooled car's
+    { car: 'RawA', condition: 'wet' }, // no wet row: not its dry one, nor the pooled wet
+    { car: 'Car', condition: 'wet' }, // a wet heat and lap time but no wet out-lap
+    { car: 'Nobody' },
+    { car: 'RawA', track: 'no_such_track' },
+  ];
+  for (const kw of refused) {
+    const args = { ...RAW_ARGS, ...kw };
+    assert.equal(model.hasPrediction(args.track, args.car, args.condition), false, JSON.stringify(kw));
+    assert.throws(() => predictCorner(model, args), NoPredictionError, JSON.stringify(kw));
+    assert.throws(() => predictCornerTrajectory(model, args), NoPredictionError, JSON.stringify(kw));
+  }
+  // a logged row answers nothing, at the exact cell or anywhere else
+  const logged = new TireModel(rawCarModel({ logged: true }));
+  for (const car of ['RawA', 'Car']) {
+    assert.throws(() => predictCorner(logged, { ...RAW_ARGS, car }), NoPredictionError, car);
+  }
+  assert.equal(logged.lookupLapTime('synth', 'RawA', 'dry'), null);
+  assert.equal(logged.lookupG2('synth', 'Car', 'dry'), null);
+  // the error says which cell
+  const err = (() => { try { predictCorner(model, { ...RAW_ARGS, car: 'RawB' }); } catch (e) { return e; } })();
+  assert.equal(err.name, 'NoPredictionError');
+  assert.deepEqual([err.track, err.car, err.condition], ['synth', 'RawB', 'dry']);
 });
 
-// The committed artifact with its raw-car rows taken out: a pooled-only
-// artifact, as every one before #383's retrain was.
-function pooledOnly() {
-  const dto = structuredClone(modelDto);
-  dto.g2_typ_by_track_raw_car_cond = [];
-  dto.lap_time_typ_by_track_raw_car_cond = [];
-  dto.outlap_typ_by_track_raw_car_cond = [];
-  return dto;
-}
-
-// The committed artifact with a KK-SII entry of its own at Tsukuba (dry):
-// the pooled FJ row's heat x 0.8 and lap time + 1 s.
-function withKKSIIEntry() {
-  const dto = structuredClone(modelDto);
-  const pick = (rows) => rows.find(
-    (r) => r.track_canonical === 'tsukuba_2000' && r.car === 'FJ' && r.condition === 'dry');
-  const g2 = structuredClone(pick(dto.g2_typ_by_track_car_cond));
-  g2.car = 'KK-SII';
-  g2.g2_typ *= 0.8;
-  if (g2.q_typ_by_corner) for (const c of Object.keys(g2.q_typ_by_corner)) g2.q_typ_by_corner[c] *= 0.8;
-  const lap = { ...pick(dto.lap_time_typ_by_track_car_cond), car: 'KK-SII' };
-  lap.lap_time_typ_s += 1.0;
-  dto.g2_typ_by_track_raw_car_cond = [g2];
-  dto.lap_time_typ_by_track_raw_car_cond = [lap];
-  dto.outlap_typ_by_track_raw_car_cond = [];
-  return dto;
-}
-
-test('picker: raw cars replace their pooled car only when the artifact has raw-car rows', () => {
-  // the committed artifact lists the raw cars exactly when it has raw-car rows
+test('picker: the tracks and cars with a simulated entry; a saved FJ is not offered', () => {
   const committed = new TireModel(modelDto);
-  const hasRaw = (modelDto.g2_typ_by_track_raw_car_cond ?? []).length > 0;
-  assert.equal(committed.availableCars.includes('FJ'), !hasRaw);
-  const today = new TireModel(pooledOnly());
-  assert.deepEqual(today.availableCars, today.fittedCars);
-  assert.ok(today.availableCars.includes('FJ'));
-  // a raw name saved before pooling still lands on its pooled car
-  assert.equal(today.selectableCar('KK-SII'), 'FJ');
-  assert.equal(today.selectableCar('FJ'), 'FJ');
-
-  const split = new TireModel(withKKSIIEntry());
-  assert.deepEqual(split.availableCars, ['Inferno 86', 'KK-F', 'KK-F-V2', 'KK-SII']);
-  assert.deepEqual(split.fittedCars, today.fittedCars);
-  // a saved raw name is kept; a saved FJ keeps working; unknown cars are not
-  assert.equal(split.selectableCar('KK-SII'), 'KK-SII');
-  assert.equal(split.selectableCar('KK-F-V2'), 'KK-F-V2');
-  assert.equal(split.selectableCar('FJ'), 'FJ');
-  assert.equal(split.selectableCar('Nobody'), null);
+  assert.deepEqual(committed.availableCars, ['Inferno 86', 'KK-F', 'KK-F-V2', 'KK-SII']);
+  assert.ok(!committed.availableCars.includes('FJ'));
+  for (const car of committed.availableCars) assert.equal(committed.selectableCar(car), car);
+  assert.equal(committed.selectableCar('FJ'), null);
+  assert.equal(committed.selectableCar('Nobody'), null);
+  assert.equal(committed.selectableCar(null), null);
   // the constants and the prefills resolve a raw name to the pooled car
-  assert.deepEqual(split.availableCompounds('KK-F'), split.availableCompounds('FJ'));
-  assert.deepEqual(split.lookupCornerDefaults('KK-SII', 'fl', 'dry'),
-    split.lookupCornerDefaults('FJ', 'fl', 'dry'));
-  assert.deepEqual(split.lookupTargetHotPressure('KK-SII', 'DRY'),
-    split.lookupTargetHotPressure('FJ', 'DRY'));
-  assert.deepEqual(split.lookupK('KK-SII', 'fl', 'dry'), split.lookupK('FJ', 'fl', 'dry'));
+  assert.deepEqual(committed.availableCompounds('KK-F'), committed.availableCompounds('FJ'));
+  assert.deepEqual(committed.lookupCornerDefaults('KK-SII', 'fl', 'dry'),
+    committed.lookupCornerDefaults('FJ', 'fl', 'dry'));
+  assert.deepEqual(committed.lookupTargetHotPressure('KK-SII', 'DRY'),
+    committed.lookupTargetHotPressure('FJ', 'DRY'));
+  assert.deepEqual(committed.lookupK('KK-SII', 'fl', 'dry'), committed.lookupK('FJ', 'fl', 'dry'));
+  // logged rows offer nothing: a track or car with logged rows only is not listed
+  const logged = new TireModel(rawCarModel({ logged: true }));
+  assert.deepEqual([logged.availableTracks, logged.availableCars], [[], []]);
+  const model = new TireModel(rawCarModel());
+  assert.deepEqual([model.availableTracks, model.availableCars], [['synth'], ['Car', 'RawA']]);
 });
 
-test('a saved KK-SII predicts from its own rows when the artifact has them', () => {
-  const args = {
-    track: 'tsukuba_2000', condition: 'dry', lapWithinStint: 5, ambientTempC: 18,
-    cloudCoverPct: 50, targetHotPressureBar: 1.7, corner: 'fl',
-  };
-  const today = new TireModel(pooledOnly());
-  const split = new TireModel(withKKSIIEntry());
-  const kksii = predictCorner(split, { ...args, car: split.selectableCar('KK-SII') });
-  const fj = predictCorner(split, { ...args, car: 'FJ' });
-  // today the KK-SII is the FJ, exactly
-  assert.deepEqual(predictCorner(today, { ...args, car: 'KK-SII' }), predictCorner(today, { ...args, car: 'FJ' }));
-  assert.deepEqual(fj, predictCorner(today, { ...args, car: 'FJ' }));
-  // with its own rows it reads them, on the FJ's constants
-  assert.equal(kksii.lapTimeTypS, fj.lapTimeTypS + 1.0);
-  assert.ok(Math.abs(kksii.g2Typ - 0.8 * fj.g2Typ) < 1e-12);
-  assert.equal(kksii.kKelvinPerG2, fj.kKelvinPerG2);
-  assert.equal(kksii.tauSec, fj.tauSec);
-  assert.ok(kksii.coldPressureBar > fj.coldPressureBar, 'less heat, a higher cold pressure');
-  // the KK-F has no row of its own there and reads the FJ's
-  assert.deepEqual(predictCorner(split, { ...args, car: 'KK-F' }), fj);
-});
-
-// rawCarModel with RawA's dry entry simulated (the cutover's rows, schema
-// §9: beside the logged ones, which stay): 14 knots from 50 s to 76 s,
-// supported from 54 s to 70 s, at a fed-use lap time of 57 s; its out-lap
-// stays logged (the served arm where the cell has logged laps). The pooled
-// car's rows stay logged.
+// rawCarModel with RawA's dry cell simulated beside logged rows at the same
+// cell (the rest of the model logged): 14 knots from 50 s to 76 s,
+// supported from 54 s to 70 s, at a fed-use lap time of 57 s, and a
+// simulated out-lap of 70 s.
 const SIM_KNOTS = Array.from({ length: 14 }, (_, i) => 50 + 2 * i);
 const SIM_TYP = 57;
 const simSeries = (k) => SIM_KNOTS.map((_, i) => k / (1 + 0.07 * i));
 function simModel({ support = { lap_time_min_s: 54, lap_time_max_s: 70 }, simFirst = false } = {}) {
-  const dto = rawCarModel();
+  const dto = rawCarModel({ logged: true });
   const byCorner = { fl: simSeries(2.6), fr: simSeries(1.9), rl: simSeries(2.3), rr: simSeries(1.7) };
   const curve = {
     lap_time_s: SIM_KNOTS, n_laps: 0, method: 'sim',
@@ -561,18 +513,17 @@ function simModel({ support = { lap_time_min_s: 54, lap_time_max_s: 70 }, simFir
     g2_by_corner: byCorner,
   };
   if (support) curve.support = support;
+  const key = { track_canonical: 'synth', car: 'RawA', condition: 'dry', source: 'sim' };
   const heat = {
-    track_canonical: 'synth', car: 'RawA', condition: 'dry', source: 'sim',
-    g2_typ: 2.0, n_laps_used: 0, q_typ_by_corner: { fl: 2.3, fr: 1.7, rl: 2.0, rr: 1.5 },
+    ...key, g2_typ: 2.0, n_laps_used: 0, q_typ_by_corner: { fl: 2.3, fr: 1.7, rl: 2.0, rr: 1.5 },
     g2_vs_lap_time: curve,
   };
-  const lap = {
-    track_canonical: 'synth', car: 'RawA', condition: 'dry', source: 'sim',
-    lap_time_typ_s: SIM_TYP, n_laps_used: 0,
-  };
+  const lap = { ...key, lap_time_typ_s: SIM_TYP, n_laps_used: 0 };
+  const out = { ...key, outlap_moving_s: 70, outlap_g2: 0.4, n_laps_used: 0 };
   const beside = (rows, row) => (simFirst ? [row, ...rows] : [...rows, row]);
   dto.g2_typ_by_track_raw_car_cond = beside(dto.g2_typ_by_track_raw_car_cond, heat);
   dto.lap_time_typ_by_track_raw_car_cond = beside(dto.lap_time_typ_by_track_raw_car_cond, lap);
+  dto.outlap_typ_by_track_raw_car_cond = beside(dto.outlap_typ_by_track_raw_car_cond, out);
   return dto;
 }
 
@@ -586,15 +537,12 @@ const SIM_ARGS = {
   cloudCoverPct: 100, targetHotPressureBar: 1.8, corner: 'fl', car: 'RawA',
 };
 
-test('simulated entries: provenance, the knots read linearly, the pace flag', () => {
+test('simulated entries: the knots read linearly, the pace flag', () => {
   const model = new TireModel(simModel());
   const args = SIM_ARGS;
   const p = predictCorner(model, { ...args, targetLapTimeS: 61 });
-  assert.equal(p.heatProvenance, 'sim');
-  assert.equal(p.lapTimeProvenance, 'sim');
-  assert.equal(p.outlapProvenance, 'logged');
-  assert.equal(p.usesSimulation, true);
   assert.equal(p.paceStatus, 'ok');
+  assert.equal(p.outlapTimeS, 70);
   // the fed-use lap time is the prefill, and the 14 knots are read linearly
   assert.equal(model.lookupLapTime('synth', 'RawA', 'dry').valueSeconds, SIM_TYP);
   const fl = simSeries(2.6);
@@ -615,181 +563,40 @@ test('simulated entries: provenance, the knots read linearly, the pace flag', ()
   // a sim curve without its support is outside it
   const bare = new TireModel(simModel({ support: null }));
   assert.equal(predictCorner(bare, { ...args, targetLapTimeS: 61 }).paceStatus, 'outside_support');
-  // no out-lap asked for: none read
-  assert.equal(predictCorner(model, { ...args, includeOutlap: false }).outlapProvenance, null);
+  // no out-lap asked for: none integrated
+  assert.equal(predictCorner(model, { ...args, includeOutlap: false }).outlapSource, null);
 });
 
-test('simulated entries: a sim row answers its exact condition only, whatever its place in the table', () => {
-  const today = new TireModel(rawCarModel());
+test('simulated entries: the source decides, not the place in the table', () => {
   const args = { ...SIM_ARGS, targetLapTimeS: 61 };
-  for (const simFirst of [false, true]) {
-    const model = new TireModel(simModel({ simFirst }));
-    assert.equal(predictCorner(model, args).heatProvenance, 'sim', `simFirst=${simFirst}`);
-    assert.equal(model.lookupLapTime('synth', 'RawA', 'dry').valueSeconds, SIM_TYP);
+  const last = predictCorner(new TireModel(simModel()), args);
+  const first = predictCorner(new TireModel(simModel({ simFirst: true })), args);
+  assert.deepEqual(first, last);
+  assert.equal(last.lapTimeTypS, SIM_TYP);
+  // the cell's other condition and the pooled car have logged rows only: refused
+  for (const [car, condition] of [['RawA', 'wet'], ['Car', 'dry'], ['Car', 'wet']]) {
+    assert.throws(() => predictCorner(new TireModel(simModel()), { ...args, car, condition }),
+      NoPredictionError, `${car}/${condition}`);
   }
-  // with the pooled wet rows gone, RawA's wet falls back to its own dry
-  // rows: the logged ones, as today, not the simulated one beside them
-  const strip = (dto) => {
-    dto.g2_typ_by_track_car_cond = dto.g2_typ_by_track_car_cond.filter((r) => r.condition !== 'wet');
-    dto.lap_time_typ_by_track_car_cond = dto.lap_time_typ_by_track_car_cond.filter((r) => r.condition !== 'wet');
-    return dto;
-  };
-  const todayDry = new TireModel(strip(rawCarModel()));
-  const sim = new TireModel(strip(simModel()));
-  const p = predictCorner(sim, { ...args, condition: 'wet' });
-  assert.deepEqual(p, predictCorner(todayDry, { ...args, condition: 'wet' }));
-  assert.equal(p.g2PaceSource, 'curve');
-  assert.equal(p.usesSimulation, false);
-  assert.equal(sim.lookupG2('synth', 'RawA', 'wet').source, 'fallback(dry)');
-  // and with the pooled wet rows, as today: the pooled wet entry
-  assert.deepEqual(predictCorner(new TireModel(simModel()), { ...args, condition: 'wet' }),
-    predictCorner(today, { ...args, condition: 'wet' }));
-  // a saved pooled car reads the pooled logged rows, as today
-  for (const condition of ['dry', 'wet']) {
-    assert.deepEqual(predictCorner(new TireModel(simModel()), { ...args, car: 'Car', condition }),
-      predictCorner(today, { ...args, car: 'Car', condition }), condition);
-  }
-
-  // the exact step's order is raw sim, raw logged, pooled sim, pooled
-  // logged: a pooled sim row does not beat the raw car's own logged row ...
-  const pooledSim = simModel();
-  pooledSim.g2_typ_by_track_raw_car_cond = pooledSim.g2_typ_by_track_raw_car_cond
-    .filter((r) => r.source !== 'sim');
-  const simRow = simModel().g2_typ_by_track_raw_car_cond.find((r) => r.source === 'sim');
-  pooledSim.g2_typ_by_track_car_cond.unshift({ ...simRow, car: 'Car' });
-  const ordered = new TireModel(pooledSim);
-  assert.equal(ordered.entryRow('g2_typ_by_track_car_cond', 'synth', 'RawA', 'dry').source, undefined);
-  assert.equal(ordered.entryRow('g2_typ_by_track_car_cond', 'synth', 'RawA', 'dry').g2_typ, 1.2);
-  // ... and a raw car with no row of its own reads the pooled sim row first
-  assert.equal(ordered.entryRow('g2_typ_by_track_car_cond', 'synth', 'RawB', 'dry').source, 'sim');
-  assert.equal(ordered.entryRow('g2_typ_by_track_car_cond', 'synth', 'RawB', 'dry', { exact: false }).g2_typ, 1.0);
-});
-
-test('simulated entries: logged rows carry no attribution and no flag, averages read logged rows only', () => {
-  const dto = simModel();
-  const model = new TireModel(dto);
-  const args = { ...SIM_ARGS, corner: 'rr', targetLapTimeS: 61 };
-  for (const car of ['Car', 'RawB']) {
-    const p = predictCorner(model, { ...args, car });
-    assert.deepEqual(
-      [p.heatProvenance, p.lapTimeProvenance, p.outlapProvenance, p.usesSimulation, p.paceStatus],
-      ['logged', 'logged', 'logged', false, null], car);
-  }
-  // a simulated out-lap alone carries the attribution
-  const out = rawCarModel();
-  out.outlap_typ_by_track_raw_car_cond.push({
-    ...out.outlap_typ_by_track_raw_car_cond[0], source: 'sim', outlap_moving_s: 70,
-  });
-  const o = predictCorner(new TireModel(out), args);
-  assert.deepEqual([o.heatProvenance, o.outlapProvenance, o.outlapTimeS, o.usesSimulation, o.paceStatus],
-    ['logged', 'sim', 70, true, null]);
-  // an averaged fallback reads logged rows only (the lead's ruling of
-  // 2026-11-27): the simulated wet row is not counted ...
-  const before = new TireModel(dto).lookupG2('synth', 'Nobody', 'dry', 'rr');
-  assert.equal(before.value, (0.7 + 0.6) / 2);
-  dto.g2_typ_by_track_car_cond[1].source = 'sim';
-  const pooled = new TireModel(dto);
-  const nobody = predictCorner(pooled, { ...args, car: 'Nobody' });
-  assert.deepEqual(pooled.lookupG2('synth', 'Nobody', 'dry', 'rr'),
-    { value: 0.7, nLapsUsed: 10, source: 'track_pooled' });
-  assert.equal(nobody.heatProvenance, 'logged');
-  assert.equal(nobody.paceStatus, null);
-  // ... a car whose rows at the track are all simulated skips to the
-  // track's logged rows, and a track with none to the global logged mean
-  const onlySim = structuredClone(dto);
-  onlySim.g2_typ_by_track_car_cond = onlySim.g2_typ_by_track_car_cond.filter((r) => r.condition !== 'dry');
-  onlySim.g2_typ_by_track_car_cond.push({
-    track_canonical: 'other', car: 'Car', condition: 'dry', g2_typ: 0.5, n_laps_used: 3,
-  });
-  const skip = new TireModel(onlySim);
-  assert.deepEqual(skip.lookupG2('synth', 'Car', 'dry'), { value: 0.5, nLapsUsed: 0, source: 'global' });
-  assert.deepEqual(skip.lookupG2('synth', 'Nobody', 'dry'), { value: 0.5, nLapsUsed: 0, source: 'global' });
-  for (const r of onlySim.lap_time_typ_by_track_car_cond) r.source = 'sim';
-  assert.deepEqual(new TireModel(onlySim).lookupLapTime('synth', 'Nobody', 'dry'),
-    { valueSeconds: 90.0, nLapsUsed: 0, source: 'global' });
 });
 
 test('a track only a raw car\'s rows cover is offered', () => {
   const dto = simModel();
   assert.deepEqual(new TireModel(dto).availableTracks, ['synth']);
-  dto.g2_typ_by_track_raw_car_cond.push({
-    ...dto.g2_typ_by_track_raw_car_cond.find((r) => r.source === 'sim'), track_canonical: 'simonly',
-  });
+  for (const name of ['g2_typ_by_track_raw_car_cond', 'lap_time_typ_by_track_raw_car_cond',
+    'outlap_typ_by_track_raw_car_cond']) {
+    dto[name].push({ ...dto[name].find((r) => r.source === 'sim'), track_canonical: 'simonly' });
+  }
   const model = new TireModel(dto);
   assert.deepEqual(model.availableTracks, ['simonly', 'synth']);
   const p = predictCorner(model, {
     track: 'simonly', car: 'RawA', condition: 'dry', lapWithinStint: 5, ambientTempC: 20,
     targetHotPressureBar: 1.8, corner: 'fl',
   });
-  assert.equal(p.heatProvenance, 'sim');
   assert.equal(p.g2Typ, 2.3);
 });
 
-// The bundled artifact as it was before the cutover: its simulated rows
-// and the cutover's blocks taken out, and no row carrying a `source`.
-function withoutSimulation(dto) {
-  const out = structuredClone(dto);
-  for (const [name, rows] of Object.entries(out)) {
-    if (!name.endsWith('_cond') || !Array.isArray(rows)) continue;
-    out[name] = rows.filter((r) => r.source !== 'sim').map(({ source, ...r }) => r);
-  }
-  delete out.simulation;
-  delete out.entry_coverage;
-  return out;
-}
-
-test('an artifact without source flags reads as logged everywhere', () => {
-  const model = new TireModel(withoutSimulation(modelDto));
-  for (const track of model.availableTracks) {
-    for (const car of model.availableCars) {
-      for (const condition of model.availableConditions) {
-        const p = predictCorner(model, {
-          track, car, condition, lapWithinStint: 5, ambientTempC: 18,
-          targetHotPressureBar: 1.7, corner: 'fl',
-        });
-        assert.equal(p.usesSimulation, false, `${track}/${car}/${condition}`);
-        assert.equal(p.paceStatus, null, `${track}/${car}/${condition}`);
-      }
-    }
-  }
-});
-
-test('the bundled artifact\'s logged cells read as they would without the simulated rows', () => {
-  // the simulated rows sit beside the logged ones and answer only their own
-  // cell: wherever the bundled artifact answers from logged rows, it is the
-  // artifact without them, to the last field (schema §9)
-  const bundled = new TireModel(modelDto);
-  const legacy = new TireModel(withoutSimulation(modelDto));
-  for (const track of bundled.availableTracks) {
-    for (const car of bundled.availableCars) {
-      for (const condition of bundled.availableConditions) {
-        const args = {
-          track, car, condition, lapWithinStint: 5, ambientTempC: 18,
-          targetHotPressureBar: 1.7, corner: 'rl',
-        };
-        const p = predictCorner(bundled, args);
-        if (p.usesSimulation) continue;
-        if (!legacy.availableTracks.includes(track)) continue;
-        assert.deepEqual(p, predictCorner(legacy, args), `${track}/${car}/${condition}`);
-      }
-    }
-  }
-});
-
-// The kind of row a lookup answers a cell with, as the artifact's
-// entry_coverage states it (sim_entries.answer): the first row the
-// condition chain finds ('sim' / 'logged'; a curve-less one is 'none' for
-// the curve), else 'averaged' (a track or global mean), else 'none'.
-function answerKind(model, table, cell, { globalStep, curve = false }) {
-  const { rows, source } = model.answeringRows(
-    table, cell.track_canonical, cell.car, cell.condition, { globalStep });
-  if (rows.length === 0) return 'none';
-  if (['track_car_pooled', 'track_pooled', 'global'].includes(source)) return 'averaged';
-  if (curve && !rows[0].g2_vs_lap_time) return 'none';
-  return rows[0].source ?? 'logged';
-}
-
-test('the bundled artifact\'s entry_coverage is what the lookups answer', (t) => {
+test('the bundled artifact\'s entry_coverage is what the lookup answers', (t) => {
   const cells = modelDto.entry_coverage;
   if (!cells) { t.skip('the bundled artifact has no entry_coverage'); return; }
   const model = new TireModel(modelDto);
@@ -802,18 +609,14 @@ test('the bundled artifact\'s entry_coverage is what the lookups answer', (t) =>
   assert.deepEqual(new Set(cells.map((c) => `${c.track_canonical}|${c.car}|${c.condition}`)), offered);
   for (const cell of cells) {
     const label = `${cell.track_canonical}/${cell.car}/${cell.condition}`;
-    assert.equal(answerKind(model, 'g2_typ_by_track_car_cond', cell, { globalStep: true }), cell.heat, `${label}: heat`);
-    assert.equal(answerKind(model, 'g2_typ_by_track_car_cond', cell, { globalStep: true, curve: true }),
-      cell.curve, `${label}: curve`);
-    assert.equal(answerKind(model, 'lap_time_typ_by_track_car_cond', cell, { globalStep: false }),
-      cell.lap_time, `${label}: lap time`);
-    assert.equal(answerKind(model, 'outlap_typ_by_track_car_cond', cell, { globalStep: false }),
-      cell.outlap, `${label}: out-lap`);
-    const p = predictCorner(model, {
-      track: cell.track_canonical, car: cell.car, condition: cell.condition, lapWithinStint: 5,
-      ambientTempC: 18, targetHotPressureBar: 1.7, corner: 'fl',
-    });
-    assert.equal(p.usesSimulation, [cell.heat, cell.lap_time, cell.outlap].includes('sim'), `${label}: attribution`);
+    const kind = (table) => (model.cellRow(table, cell.track_canonical, cell.car, cell.condition) ? 'sim' : 'none');
+    assert.equal(kind('g2_typ_by_track_car_cond'), cell.heat, `${label}: heat`);
+    assert.equal(kind('lap_time_typ_by_track_car_cond'), cell.lap_time, `${label}: lap time`);
+    assert.equal(kind('outlap_typ_by_track_car_cond'), cell.outlap, `${label}: out-lap`);
+    const curve = model.lookupG2PaceCurve(cell.track_canonical, cell.car, cell.condition);
+    assert.equal(curve ? 'sim' : 'none', cell.curve, `${label}: curve`);
+    assert.equal(model.hasPrediction(cell.track_canonical, cell.car, cell.condition),
+      [cell.heat, cell.lap_time, cell.outlap].every((k) => k === 'sim'), `${label}: answered`);
   }
 });
 
@@ -824,44 +627,36 @@ test('the artifact\'s GSI attribution is the UI string', (t) => {
   for (const lang of ['en', 'ja']) assert.equal(strings[lang].GsiAttribution, attribution[lang], lang);
 });
 
-test('a saved pooled car is flagged for the hint only where its raw cars are offered', () => {
-  assert.equal(new TireModel(pooledOnly()).isPooledSelection('FJ'), false);
-  const split = new TireModel(withKKSIIEntry());
-  assert.equal(split.isPooledSelection('FJ'), true);
-  assert.equal(split.isPooledSelection('KK-SII'), false);
-  assert.equal(split.isPooledSelection('Inferno 86'), false);
-  assert.equal(split.isPooledSelection(null), false);
-});
-
-test('g2PaceScale: curve ratio anchored at typical, exponent fallback, clamps', () => {
+test('g2PaceScale: curve ratio anchored at typical, exponent without a curve, clamps', () => {
   const model = new TireModel(modelDto);
   const track = model.availableTracks.find(
-    (t) => model.lookupG2PaceCurve(t, 'FJ', 'dry') !== null);
-  assert.ok(track, 'expected at least one curve-covered FJ bucket');
-  const lapTyp = model.lookupLapTime(track, 'FJ', 'dry').valueSeconds;
-  const atTyp = model.g2PaceScale(track, 'FJ', 'dry', lapTyp, lapTyp);
+    (t) => model.lookupG2PaceCurve(t, 'KK-SII', 'dry') !== null);
+  assert.ok(track, 'expected at least one curve-covered KK-SII cell');
+  const lapTyp = model.lookupLapTime(track, 'KK-SII', 'dry').valueSeconds;
+  const atTyp = model.g2PaceScale(track, 'KK-SII', 'dry', lapTyp, lapTyp);
   assert.equal(atTyp.source, 'curve');
   assert.ok(Math.abs(atTyp.scale - 1.0) < 1e-12);
-  const faster = model.g2PaceScale(track, 'FJ', 'dry', lapTyp, lapTyp * 0.95);
+  const faster = model.g2PaceScale(track, 'KK-SII', 'dry', lapTyp, lapTyp * 0.95);
   assert.ok(faster.scale > 1.0);
   // Per-corner series: each corner anchors at 1 and the simulated lap
   // heats the corners differently; the mean series is the fallback.
   for (const c of ['fl', 'fr', 'rl', 'rr']) {
-    const at = model.g2PaceScale(track, 'FJ', 'dry', lapTyp, lapTyp, c);
+    const at = model.g2PaceScale(track, 'KK-SII', 'dry', lapTyp, lapTyp, c);
     assert.ok(Math.abs(at.scale - 1.0) < 1e-12, `${c} anchored`);
-    assert.ok(model.g2PaceScale(track, 'FJ', 'dry', lapTyp, lapTyp * 0.95, c).scale > 1.0);
+    assert.ok(model.g2PaceScale(track, 'KK-SII', 'dry', lapTyp, lapTyp * 0.95, c).scale > 1.0);
   }
   const perCorner = ['fl', 'fr', 'rl', 'rr'].map(
-    (c) => model.g2PaceScale(track, 'FJ', 'dry', lapTyp, lapTyp * 0.9, c).scale);
+    (c) => model.g2PaceScale(track, 'KK-SII', 'dry', lapTyp, lapTyp * 0.9, c).scale);
   assert.ok(new Set(perCorner.map((v) => v.toFixed(6))).size > 1, 'corners differ');
   const synth = new TireModel(syntheticV5Model());
   synth.dto.g2_typ_by_track_car_cond[0].g2_vs_lap_time.g2_by_corner = { fl: [2.0, 1.0, 0.5] };
   assert.ok(Math.abs(synth.g2PaceScale('synth', 'Car', 'dry', 60, 50, 'fl').scale - 2.0) < 1e-12);
   assert.ok(Math.abs(synth.g2PaceScale('synth', 'Car', 'dry', 60, 50, 'fr').scale - 1.4) < 1e-12);
-  // Unknown bucket -> exponent fallback, extreme target hits the clamp
-  const fb = model.g2PaceScale('no_such_track', 'NoSuchCar', 'dry', 100, 10);
+  // A row without a curve -> the exponent, an extreme target hits the clamp
+  delete synth.dto.g2_typ_by_track_car_cond[0].g2_vs_lap_time;
+  const fb = synth.g2PaceScale('synth', 'Car', 'dry', 100, 10);
   assert.equal(fb.source, 'exponent');
-  assert.equal(fb.scale, modelDto.g2_lap_time_model.multiplier_clamp.max);
+  assert.equal(fb.scale, synth.dto.g2_lap_time_model.multiplier_clamp.max);
 });
 
 test('target lap time drives time-on-track and rejects non-positive values', () => {

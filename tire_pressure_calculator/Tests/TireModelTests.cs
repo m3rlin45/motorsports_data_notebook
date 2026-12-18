@@ -101,14 +101,15 @@ public class TireModelTests
               "K_buckets": [],
               "g2_typ_by_track_car_cond": [
                 {"track_canonical": "synth", "car": "Car", "condition": "dry", "g2_typ": 1.0, "n_laps_used": 10,
-                 "q_typ_by_corner": {"fl": 1.3, "fr": 0.9, "rl": 1.1, "rr": 0.7}},
-                {"track_canonical": "other", "car": "Car", "condition": "dry", "g2_typ": 0.8, "n_laps_used": 3}
+                 "q_typ_by_corner": {"fl": 1.3, "fr": 0.9, "rl": 1.1, "rr": 0.7}, "source": "sim"},
+                {"track_canonical": "other", "car": "Car", "condition": "dry", "g2_typ": 0.8, "n_laps_used": 3,
+                 "source": "sim"}
               ],
               "lap_time_typ_by_track_car_cond": [],
               "outlap_typ_by_track_car_cond": [
                 {"track_canonical": "synth", "car": "Car", "condition": "dry",
                  "outlap_moving_s": 90.0, "outlap_g2": 0.4, "n_laps_used": 10,
-                 "outlap_q_by_corner": {"fl": 0.6, "fr": 0.3, "rl": 0.5, "rr": 0.2}}
+                 "outlap_q_by_corner": {"fl": 0.6, "fr": 0.3, "rl": 0.5, "rr": 0.2}, "source": "sim"}
               ],
               "heat_input": {"form": "q = ...", "v_ref_ms": 30.0,
                 "geometry_by_car": {"Car": {"wheelbase_m": 2.5}},
@@ -124,13 +125,11 @@ public class TireModelTests
 
         // Corner-aware lookup resolves the per-corner value; no corner (or no
         // map) keeps the mean so pre-v5 numbers are preserved.
-        Assert.Equal(1.1, model.LookupG2("synth", "Car", "dry", "rl").Value);
-        Assert.Equal(1.0, model.LookupG2("synth", "Car", "dry").Value);
-        Assert.Equal(0.8, model.LookupG2("other", "Car", "dry", "rl").Value);
-        // Pooled fallbacks (condition chain exhausted) average the per-corner value.
-        var wet = model.LookupG2("synth", "Car", "wet", "fr");
-        Assert.Equal(0.9, wet.Value);
-        Assert.Equal("fallback(dry)", wet.Source);
+        Assert.Equal(1.1, model.LookupG2("synth", "Car", "dry", "rl")!.Value.Value);
+        Assert.Equal(1.0, model.LookupG2("synth", "Car", "dry")!.Value.Value);
+        Assert.Equal(0.8, model.LookupG2("other", "Car", "dry", "rl")!.Value.Value);
+        // The cell's own row only: no wet row, no wet value (no fallback to the dry).
+        Assert.Null(model.LookupG2("synth", "Car", "wet", "fr"));
 
         var outlap = model.LookupOutlap("synth", "Car", "dry", "rr");
         Assert.NotNull(outlap);
@@ -150,8 +149,8 @@ public class TireModelTests
             foreach (var car in model.AvailableCars)
                 foreach (var corner in new[] { "fl", "fr", "rl", "rr" })
                 {
-                    Assert.Equal(model.LookupG2(track, car, "dry").Value,
-                        model.LookupG2(track, car, "dry", corner).Value);
+                    Assert.Equal(model.LookupG2(track, car, "dry"),
+                        model.LookupG2(track, car, "dry", corner));
                     Assert.Equal(model.LookupOutlap(track, car, "dry"),
                         model.LookupOutlap(track, car, "dry", corner));
                 }
@@ -160,15 +159,16 @@ public class TireModelTests
     // ---------- Available cars / tracks / conditions ----------
 
     [Fact]
-    public void AvailableCars_IncludesBothExpectedCars()
+    public void AvailableCars_AreTheCarsWithASimulatedEntry()
     {
         var model = LoadBundled();
         Assert.Contains("Inferno 86", model.AvailableCars);
-        // the FJ, or its raw cars where the artifact has raw-car rows (#383)
-        if ((model.Dto.G2TypByTrackRawCarCond?.Count ?? 0) > 0)
-            Assert.Contains("KK-SII", model.AvailableCars);
-        else
-            Assert.Contains("FJ", model.AvailableCars);
+        // the FJ's raw cars (#383), each by its own name; the pooled FJ has
+        // no simulated entry of its own (#547)
+        Assert.Contains("KK-SII", model.AvailableCars);
+        Assert.DoesNotContain("FJ", model.AvailableCars);
+        Assert.Null(model.SelectableCar("FJ"));
+        Assert.Equal("KK-SII", model.SelectableCar("KK-SII"));
     }
 
     [Fact]
@@ -182,12 +182,15 @@ public class TireModelTests
     }
 
     [Fact]
-    public void AvailableTracks_ListsEveryTrackWithATypicalHeatInput()
+    public void AvailableTracks_ListsEveryTrackWithASimulatedHeatRow()
     {
         var model = LoadBundled();
         Assert.Contains("tsukuba_2000", model.AvailableTracks);
-        var observed = model.Dto.G2TypByTrackCarCond.Select(r => r.TrackCanonical).Distinct().OrderBy(s => s);
-        Assert.Equal(observed, model.AvailableTracks);
+        var simulated = model.Dto.G2TypByTrackCarCond
+            .Concat(model.Dto.G2TypByTrackRawCarCond ?? Array.Empty<G2EntryDto>())
+            .Where(r => r.Source == TireModel.Sim)
+            .Select(r => r.TrackCanonical).Distinct().OrderBy(s => s, StringComparer.Ordinal);
+        Assert.Equal(simulated, model.AvailableTracks);
     }
 
     [Fact]
@@ -281,34 +284,40 @@ public class TireModelTests
     }
 
     [Fact]
-    public void LookupG2_Tsukuba_FJ_Dry_IsInPhysicalRange()
+    public void LookupG2_Tsukuba_KKSII_Dry_IsInPhysicalRange()
     {
         var model = LoadBundled();
-        var g2 = model.LookupG2("tsukuba_2000", "FJ", "dry");
+        var g2 = model.LookupG2("tsukuba_2000", "KK-SII", "dry");
         // Schema v5: the typical driving intensity q = V·|F| is in G·m/s
         // (~5–12 for an FJ lap at Tsukuba); the corner-mean entry is returned here.
-        Assert.InRange(g2.Value, 2.0, 30.0);
-        Assert.Equal("exact", g2.Source);
+        Assert.NotNull(g2);
+        Assert.InRange(g2!.Value.Value, 2.0, 30.0);
+        Assert.True(model.HasPrediction("tsukuba_2000", "KK-SII", "dry"));
     }
 
     [Fact]
-    public void LookupG2_NewTrack_FallsBackToGlobalMean()
+    public void Lookups_AnUnknownTrackOrThePooledCar_HaveNoRow()
     {
+        // No simulated row: no value (no track, global or default fallback)
+        // and no prediction (#547).
         var model = LoadBundled();
-        var g2 = model.LookupG2("zandvoort", "FJ", "dry");
-        // No data for zandvoort at all → no track-car, no track-only,
-        // chain falls all the way to global.
-        Assert.Equal("global", g2.Source);
-        Assert.InRange(g2.Value, 2.0, 30.0);
+        foreach (var (track, car) in new[] { ("zandvoort", "KK-SII"), ("tsukuba_2000", "FJ") })
+        {
+            Assert.Null(model.LookupG2(track, car, "dry"));
+            Assert.Null(model.LookupLapTime(track, car, "dry"));
+            Assert.Null(model.LookupOutlap(track, car, "dry"));
+            Assert.Null(model.PaceStatus(track, car, "dry", 60.0));
+            Assert.False(model.HasPrediction(track, car, "dry"));
+        }
     }
 
     [Fact]
-    public void LookupLapTime_Tsukuba_FJ_Dry_IsInPhysicalRange()
+    public void LookupLapTime_Tsukuba_KKSII_Dry_IsInPhysicalRange()
     {
         var model = LoadBundled();
-        var lt = model.LookupLapTime("tsukuba_2000", "FJ", "dry");
+        var lt = model.LookupLapTime("tsukuba_2000", "KK-SII", "dry");
         // Tsukuba FJ typical lap ~ 60-70 s
-        Assert.InRange(lt.ValueSeconds, 40.0, 90.0);
-        Assert.Equal("exact", lt.Source);
+        Assert.NotNull(lt);
+        Assert.InRange(lt!.Value.ValueSeconds, 40.0, 90.0);
     }
 }
