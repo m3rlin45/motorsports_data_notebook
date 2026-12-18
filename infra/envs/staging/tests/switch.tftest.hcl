@@ -110,12 +110,14 @@ run "the_job_runner_runs_hourly_as_itself" {
     condition = {
       for variable in google_cloud_run_v2_job.jobs[0].template[0].template[0].containers[0].env : variable.name => variable.value
       } == {
-      DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
-      DATABASE_NAME       = "inferno"
-      DATABASE_USER       = "jobrunner@example.iam"
-      INFERNO_ENVIRONMENT = "staging"
+      DATABASE_INSTANCE    = google_sql_database_instance.main[0].connection_name
+      DATABASE_NAME        = "inferno"
+      DATABASE_USER        = "jobrunner@example.iam"
+      INFERNO_ENVIRONMENT  = "staging"
+      INFERNO_LEDGER       = "example-ledger"
+      INFERNO_OPERATOR_LOG = "example-operator-log"
     }
-    error_message = "The job runner is not told the database, its own login and the environment, and nothing else."
+    error_message = "The job runner is not told the database, its own login, the environment, the ledger's bucket and the operator's log's, and nothing else."
   }
 
   assert {
@@ -605,7 +607,8 @@ run "the_database_is_as_declared" {
 # The module with the switch on: the ledger's bucket (ledger.tf). Each line is a rule that a later
 # change could drop without any plan complaining: in Tokyo, by IAM alone and never public; every
 # object kept 365 days, the policy not locked (locking is production's switch's to decide), and
-# deleted by one lifecycle rule the day after; never emptied by OpenTofu to be removed.
+# deleted by one lifecycle rule the day after; never emptied by OpenTofu to be removed; and the job
+# runner's account the one member, which may create objects alone.
 run "the_ledger_keeps_each_entry_a_year" {
   command = plan
 
@@ -668,6 +671,26 @@ run "the_ledger_keeps_each_entry_a_year" {
       > tonumber(google_storage_bucket.ledger[0].retention_policy[0].retention_period)
     )
     error_message = "The ledger's lifecycle rule would delete an object still under retention."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket_iam_member.jobrunner_writes_ledger) == 1
+      && google_storage_bucket_iam_member.jobrunner_writes_ledger[0].bucket == "example-ledger"
+      && google_storage_bucket_iam_member.jobrunner_writes_ledger[0].role == "roles/storage.objectCreator"
+      && google_storage_bucket_iam_member.jobrunner_writes_ledger[0].member == "serviceAccount:${google_service_account.jobrunner[0].email}"
+    )
+    error_message = "The job runner's account is not given the ledger to create objects in, and that alone."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket_iam_member.jobrunner_writes_operator_log) == 1
+      && google_storage_bucket_iam_member.jobrunner_writes_operator_log[0].bucket == "example-operator-log"
+      && google_storage_bucket_iam_member.jobrunner_writes_operator_log[0].role == "roles/storage.objectCreator"
+      && google_storage_bucket_iam_member.jobrunner_writes_operator_log[0].member == "serviceAccount:${google_service_account.jobrunner[0].email}"
+    )
+    error_message = "The job runner's account is not given the operator's log to create objects in, and that alone."
   }
 }
 
