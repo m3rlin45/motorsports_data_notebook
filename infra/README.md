@@ -895,7 +895,9 @@ it is in, which is a stated limit.
   floor, whatever its address, until a later request brings the CPU back, and that request may
   be turned away busy; a send still in flight then ends or is cut by the budget.
 - **The service does not start** where it was told its environment and its database and no mail
-  key: turning production's switch on needs production's key stored first.
+  key: turning production's switch on needs production's key stored first. A plan of the sign-in
+  service without the key's slot, or without being told that slot, is refused (a precondition in
+  `sign_in.tf`), and production's tests hold its `main.tf` to keeping the slot ahead of the switch.
 - The mail is plain text with no name in it: what it is, the link, 30 minutes, that opening it
   removes every passkey and ends every sign-in, and that it can be ignored.
 - Not built: a notice mailed after a recovery (the next sign-in shows it, as ruled); linked
