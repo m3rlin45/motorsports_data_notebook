@@ -1002,9 +1002,9 @@ them, a new address can be asked for.
 **A team being deleted** (#433, rulings 107 to 109; #434 B8; #443 K8; `0010`). The owner of a
 team deletes it and restores it; the operator may delete a team with no owner, with the same 14
 days; support may look at it, read-only and recorded, during them. A team is deleted by a mark on
-its registry row (`status` `deleted`, `deleted_at`, `purge_after` 14 days on, `deleted_by`): the
-guard admits no member to it from then on, the owner included, and a support membership alone
-while the 14 days run (below). Its rows stay until the purge.
+its registry row (`status` `deleted`, `deleted_at`, `purge_after` 14 days on, `deleted_by`, the
+owner's account): the guard admits no member to it from then on, the owner included, and a
+support membership alone while the 14 days run (below). Its rows stay until the purge.
 
 - **The moves of a mark** are held by a trigger on `operator.team`
   (`operator.team_status_moves`, in the policy script): a mark is whole or absent, a team is
@@ -1016,6 +1016,53 @@ while the 14 days run (below). Its rows stay until the purge.
   The sign-in service's role writes the row by these alone (its `update` is on the four columns);
   a status that is not a mark (a team suspended by hand) moves as before. The moves to `purging`
   come with the purge.
+- **The members page** offers the owner alone "Delete this team…" under the team, with what it
+  does: nobody can open the team from then on, the owner included; it can be restored on the
+  account's page for 14 days, as it was; then it is purged with everything in it. The press opens
+  a question in the page that says so again, adds that nobody is told by mail, and asks for the
+  team's name: the red button shows once the name is typed as it is. Its press asks for the
+  passkey again, makes the team's pass afresh from it, and sends the mark with that pass and the
+  name typed (`POST /api/members/delete-team`). Done, the team is taken off the page, which says
+  it is being deleted and links to the account's page. The page's list of teams, as the sign-in
+  page's, shows the account's teams being deleted apart, under those it can open: "you are
+  deleting it" with the link for the owner, "being deleted by its owner" for anyone else.
+- **The mark** (`cloud/Data/SignInDatabase.MarkTeam.cs`), one transaction, in this order: plain
+  reads first, which refuse before anything is held (the pass, a team's and unexpired; the
+  account's live membership of that team, which must be the owner's, of an active team; the pass
+  made by its passkey within the last two minutes), so that nobody else holds the registry row
+  against the team's acceptances; the account shared and the pass read again; the team's registry
+  row held (`for update`), which must be `active`; the team's lock (asked again where the owner
+  changed while it waited); the account's live membership, shared, which must still be the
+  owner's (a hand-over that ran meanwhile made it an admin's); the name typed, which must be the
+  registry's; then the move (the trigger's first, by the owner's account; the 14 days counted in
+  UTC, as the trigger counts them, so in a session of any time zone), with the owner's person
+  named as the transaction's actor, as every step of the members page names who acts, so that
+  the registry's trigger writes the team's audit row (`team marked for deletion`, below) by that
+  person; and the owner's account's event (`team deleted`). The team is the pass's, never the
+  request's. The statement takes no account for the operator's mark of a team with no owner
+  (ruling 108), which shares it.
+  Nothing else is written: the team's sign-ins, passes, codes and pending invitations stay as
+  they are, and each way in reads the team's status and admits nobody to a marked team (the
+  guard; the members page's steps, whose actor is read in an active team; a code's redemption,
+  which reads a live membership of an active team; an acceptance; the team chooser), so a
+  restore gives the team back as it was. A step of the members page under way when the mark
+  comes is waited for; one that waits for the mark is refused. A hand-over moves the team's
+  lock: a mark that waited for it asks again and finds its account an admin, and is refused.
+- **Built without a ruling** (rulings 20 and 107 say who and how long, and nothing of these; the
+  safer was chosen, to confirm or change):
+  - The team's name is typed to mark it, as it is to purge it now, and the service holds the
+    name typed to the registry's: a wrong team marked shuts every member out at once.
+  - A team's pass made by the passkey within the last two minutes, as a hand-over takes: a
+    sitting's five-minute pass marks nothing.
+  - Nobody is mailed: no ruling asks for it (ruling 110 is the break-glass's), and the day's mail
+    has no room left (#434). Only the owner's account has an event; the members learn of it on
+    the sign-in page, which lists the team as being deleted. The web app, whose session the
+    guard then refuses, shows its usual signed-out page and cannot say why: its server cannot
+    read the registry.
+  - Nothing of the team is ended at the mark (sign-ins, passes, codes, invitations): every way
+    in refuses a marked team, a support membership's sign-in is the way in ruling 109 keeps,
+    and a restore is to give the team back as it was. An invitation keeps its own 7 days, so
+    a restore within them leaves it to be taken up.
 - **The account's page** lists the teams the account owns that are being deleted ("Teams you
   are deleting"): when each was deleted and until when it can be restored, with two buttons.
   "Restore the team" and "Purge it now" (which shows its button once the team's name is typed
@@ -1037,8 +1084,9 @@ while the 14 days run (below). Its rows stay until the purge.
   audit row for the mark (`team marked for deletion`), the restore (`team restored`) and purge
   now (`team to be purged now`), whatever statement made it, a bare update included, as
   `team.membership_audit` does for a membership. It names the actor the sign-in service set for
-  the transaction (the owner's account, as `user`), or else the role that wrote; its detail is the
-  status before and after and the mark. A change that moves no mark (a status set by hand) writes
+  the transaction (the owner's account, as `user`, for the restore and purge now; the owner's
+  person, as `person`, for the mark on the members page), or else the role that wrote; its
+  detail is the status before and after and the mark. A change that moves no mark (a status set by hand) writes
   nothing there. The steps write no audit row of their own.
 - **An acceptance of an invitation** shares the registry row (`for share`) before the
   invitation and the team's lock, and accepts only into an `active` team: any change of the
@@ -1066,10 +1114,14 @@ while the 14 days run (below). Its rows stay until the purge.
   now with every row of every table before and after; every refusal, changing nothing; with
   real concurrency in both orders, the restore against purge now, against the account's deletion
   and against its recovery, and a mark against an acceptance; and an instance of the release
-  before, with its rows, taking `0010` in one deploy that changes none of them.
-- **Not built here**: the mark itself (the owner's, on the members page, and the operator's
-  command for a team with no owner), the purge and its job, and the ledger's entry for a purged
-  team.
+  before, with its rows, taking `0010` in one deploy that changes none of them. The mark
+  (`TeamMarkTests`, `TeamMarkLockTests`): through its route with every row of every table before
+  and after, the team's ways in made before it refused while it is marked and working again once
+  it is restored; every refusal, alike, changing nothing; and with real concurrency in both
+  orders, against a second mark, an acceptance, a step of the members page, a hand-over and the
+  owner's account deleted.
+- **Not built here**: the operator's mark of a team with no owner (ruling 108), the purge and its
+  job, and the ledger's entry for a purged team.
 - **Proved over every table**: `DeleteAccountApiTests` reads every row of every table before and
   after and holds the difference to exactly the rows above, beside a second account that is a
   member of the same teams and whose every row is unchanged; the owner's refusal and every other
@@ -1159,6 +1211,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 | `POST /api/members/remove` | given a team's pass and a membership of its team: the membership removed, with every way in its account had to the team (below); `200 {"removed":true}`. Refused alike (`400`, the reason in the log): the owner's membership, the actor's own, an admin's or any by an admin but an engineer's, a driver's or a viewer's (ruling 91), any by an engineer, a driver or a viewer, a membership of another team or of none, a pass that is not a team's and unexpired, and an actor no longer a live member |
 | `POST /api/members/role` | given a team's pass, a membership of the pass's team and a role (admin, engineer, driver or viewer): the membership given that role, by the owner on any member but themself and a support membership, and by an admin on an engineer, a driver or a viewer alone (ruling 91), who may make one of them an admin and cannot take it back. A member made an admin is no longer scoped (ruling 103), and the pending invitations the member made that the new role could not make are revoked (ruling 104). Answers `{"changed":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any other reader, the owner's membership, the role the membership has, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass |
 | `POST /api/members/support/grant` | given a team's pass, a person on the support list (the list's id), a reason and the hours (1 to 72): that person let in as a viewer until then, by the owner or an admin ("Support let in by a team" below); `200 {"granted":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log and never the team's words): any other reader, a reason not 10 to 500 characters (counted as the table counts them, not in UTF-16 units) or with a control or a format character (a bidi override, a zero-width mark), hours that are not a whole number from 1 to 72, nobody on the list with the id, an account gone, an account with any membership of the team but an ended support one, a pass that is not a live team pass |
+| `POST /api/members/delete-team` | given a team's pass that the owner's passkey made within the last two minutes and the team's name as typed: the pass's team marked for deletion ("A team being deleted" below), by its owner alone (ruling 107). Answers `{"deleted":true}`. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any reader but the owner, a support membership, an account's pass, a pass that is not a live team pass or was made more than two minutes ago, a team that is not active (marked already, suspended), a name that is not the registry's as it is, and a body that names a team |
 | `POST /api/members/hand-over` | given a team's pass that the owner's passkey made within the last two minutes and a membership of the pass's team: the team handed over to that member, who owns it at once, and the owner made an admin (ruling 92). Answers `{"handedOver":true,"cannotOwnYet":false}`; for a member who is not 18 by the account's stored birth date, or whose account holds none (ruling 94), `{"handedOver":false,"cannotOwnYet":true}` and nothing changed, never saying why. Everything else is the one refusal (`400 {"error":"refused"}`, the reason in the log): any reader but the owner, the owner's own membership, a support membership, a member whose person is removed, whose membership has ended or whose account is gone, another team's membership, a pass that is not a live team pass, and one made more than two minutes ago |
 
 - **A member** is shown by the person's name, the role, whether scoped, the account's address

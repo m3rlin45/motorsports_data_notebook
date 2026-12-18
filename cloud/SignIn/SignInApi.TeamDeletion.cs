@@ -5,9 +5,10 @@ using Microsoft.Extensions.Logging;
 
 namespace InfernoCloud.SignIn;
 
-// A team deleted by its owner (#433, rulings 107 to 109; #434 B8; 0010): the account's page lists
-// the teams it owns that are marked, and restores one or purges it now, given a pass its passkey
-// made within the last two minutes. Every refusal is the one answer, its reason in the log.
+// A team deleted by its owner (#433, rulings 107 to 109; #434 B8; 0010): the owner marks it on the
+// members page, with the team's pass; the account's page lists the teams it owns that are marked,
+// and restores one or purges it now. Each takes a pass its passkey made within the last two
+// minutes. Every refusal is the one answer, its reason in the log.
 public static partial class SignInApi
 {
     /// <summary>The teams the account owns that are marked for deletion.</summary>
@@ -28,8 +29,51 @@ public static partial class SignInApi
     /// <inheritdoc cref="PurgeTeamNowRoute"/>
     public const string PurgeTeamNowPath = ApiRoutes.PagesPrefix + PurgeTeamNowRoute;
 
+    /// <summary>The pass's team marked for deletion by its owner, on the members page, its name typed.</summary>
+    private const string DeleteTeamRoute = "/members/delete-team";
+
+    /// <inheritdoc cref="DeleteTeamRoute"/>
+    public const string DeleteTeamPath = ApiRoutes.PagesPrefix + DeleteTeamRoute;
+
     private static void MapTeamDeletion(RouteGroupBuilder api, SignInDatabase signIn, ILogger logger)
     {
+        // The mark, given a team's pass the owner's passkey made within the last two minutes and
+        // the team's name as typed: the team is the pass's, never the request's.
+        api.MapPost(
+            DeleteTeamRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, SignInJson.Strict.DeleteTeamRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "team delete", NotTheRoutes);
+                }
+
+                if (Secret.HashOf(request.Pass) is not { } pass)
+                {
+                    return RefusedFor(logger, "team delete", "the pass is not 32 bytes in base64url");
+                }
+
+                try
+                {
+                    var marked = await signIn.MarkTeamAsync(pass, request.Name, cancel);
+                    if (marked is SignInStep<TeamMarked>.Done { Made: var made })
+                    {
+                        logger.LogInformation(
+                            "Team {Team} was marked for deletion by its owner, account {Account}: it is purged in 14 days unless it is restored.",
+                            made.Team,
+                            made.Account
+                        );
+                    }
+
+                    return Answered(marked, "team delete", logger, _ => Results.Json(new TeamDeletedAnswer(true), SignInJson.Strict.TeamDeletedAnswer));
+                }
+                catch (DatabaseException failed)
+                {
+                    return Unavailable(logger, failed);
+                }
+            }
+        );
+
         // The list, given the account's pass: each team the account owns that is deleted or being
         // purged, with when it was marked and when its 14 days end.
         api.MapPost(
@@ -171,9 +215,17 @@ internal sealed record PurgeTeamNowRequest(string Pass, Guid Team, string Name);
 /// <summary>The restore or purge now, done.</summary>
 internal sealed record TeamMarkAnswer(bool Done);
 
+/// <summary>A team's pass, made by its owner's passkey just before, and the team's name as typed.</summary>
+internal sealed record DeleteTeamRequest(string Pass, string Name);
+
+/// <summary>The team marked for deletion.</summary>
+internal sealed record TeamDeletedAnswer(bool Deleted);
+
 [JsonSerializable(typeof(TeamClosedAnswer))]
 [JsonSerializable(typeof(TeamsDeletingAnswer))]
 [JsonSerializable(typeof(RestoreTeamRequest))]
 [JsonSerializable(typeof(PurgeTeamNowRequest))]
 [JsonSerializable(typeof(TeamMarkAnswer))]
+[JsonSerializable(typeof(DeleteTeamRequest))]
+[JsonSerializable(typeof(TeamDeletedAnswer))]
 internal sealed partial class SignInJson;
