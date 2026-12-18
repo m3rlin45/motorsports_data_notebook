@@ -142,7 +142,9 @@ log (`run_job` in `cloud/deploy/steps/lib.sh`). A job is never run a second time
 - `migrate` is one transaction (#443 K10.5), run whole at every deploy: the policy script; each
   numbered file of `cloud/Schema/migrations/` that the database has not seen; the policy script
   again, which gives a new table everything; then the catalog test (`cloud/Schema/Catalog.cs`).
-  All of a release or none. A file that alters tables can meet a transaction in flight, an
+  The runner wraps each file in two dollar quotes of its own, `$run$` and `$file_` with the
+  file's hash: a file that holds either, even in a comment, or makes one where it meets them
+  (it begins `run$` or ends `$run`), is refused, naming the file and the quote. All of a release or none. A file that alters tables can meet a transaction in flight, an
   acceptance or a make-team for instance, in a deadlock: the database ends one of the two whole,
   so the person tries again or the deploy is run again.
 
