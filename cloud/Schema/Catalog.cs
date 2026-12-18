@@ -481,12 +481,12 @@ public static class Catalog
                 join pg_class c on c.oid = p.polrelid
                 join pg_namespace n on n.oid = c.relnamespace
                 where not exists (
-                    select from unnest(@tables, @names) as want (tbl, name)
-                    where n.nspname = @team and want.name = p.polname and (want.tbl = '*' or want.tbl = c.relname)
+                    select from unnest(@schemas, @tables, @names) as want (sch, tbl, name)
+                    where n.nspname = want.sch and want.name = p.polname and (want.tbl = '*' or want.tbl = c.relname)
                 )
                 order by 1
                 """,
-                ("team", Roles.TeamSchema),
+                ("schemas", Policies.TablePolicies.Select(policy => policy.Schema).ToArray()),
                 ("tables", Policies.TablePolicies.Select(policy => policy.Table).ToArray()),
                 ("names", Policies.TablePolicies.Select(policy => policy.Name).ToArray())
             ),

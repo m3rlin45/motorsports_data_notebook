@@ -1,7 +1,7 @@
 namespace InfernoCloud.Schema;
 
-/// <summary>A policy of row-level security on a team table, as the policy script writes it.</summary>
-/// <param name="Table">The team table, or <see cref="Policies.Every"/> for every one.</param>
+/// <summary>A policy of row-level security on a table, as the policy script writes it.</summary>
+/// <param name="Table">The table, of <paramref name="Schema"/>; in <c>team</c> also <see cref="Policies.Every"/> for every one.</param>
 /// <param name="Name">Its name.</param>
 /// <param name="Command"><c>all</c>, <c>select</c>, <c>insert</c>, <c>update</c> or <c>delete</c>.</param>
 /// <param name="Role">The one role it is for.</param>
@@ -13,7 +13,20 @@ namespace InfernoCloud.Schema;
 /// is there. Held back past that file, it is a finding of the migration's (Migrator.cs), never a
 /// policy quietly missing. Null where they are the table's from the start.
 /// </param>
-public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check, LaterColumns? Later = null);
+/// <param name="Schema">
+/// The table's schema: <c>team</c>, but for the one table outside it that the policies are for
+/// (<see cref="Policies.TablePolicies"/>), whose row-level security they turn on too.
+/// </param>
+public sealed record TablePolicy(
+    string Table,
+    string Name,
+    string Command,
+    string Role,
+    string? Using,
+    string? Check,
+    LaterColumns? Later = null,
+    string Schema = Roles.TeamSchema
+);
 
 /// <summary>Columns a policy names that a file after its table's own added (<see cref="TablePolicy.Later"/>).</summary>
 /// <param name="File">The file that adds them, by its number.</param>
@@ -177,6 +190,17 @@ public static class Policies
     /// <summary>The same as PostgreSQL prints it.</summary>
     private const string AgedPrinted = "((now() - at) > '180 days'::interval)";
 
+    /// <summary>
+    /// A support reader's entry whose hour ended over 180 days ago, the team's audit log's time
+    /// (no ruling gives the entries one; #678), by the database's own clock, which wrote it: all
+    /// the job runner sees of the entries, and all it may delete. An entry lasts an hour and the
+    /// guard reads only a login's latest, so one live is never near it, whatever the clock.
+    /// </summary>
+    private const string EntryAged = "now() - ends_at > interval '180 days'";
+
+    /// <summary>The same as PostgreSQL prints it.</summary>
+    private const string EntryAgedPrinted = "((now() - ends_at) > '180 days'::interval)";
+
     /// <summary>Every policy: the exact list.</summary>
     public static readonly TablePolicy[] TablePolicies =
     [
@@ -223,6 +247,16 @@ public static class Policies
         // not apply.
         new("audit_outbox", "system_read", "select", Roles.System, Aged, null),
         new("audit_outbox", "system_delete", "delete", Roles.System, Aged, null),
+        // The support reader's entries are the one table outside team under row-level security,
+        // so that the job runner, which deletes those whose hour ended over 180 days ago, can be
+        // given no other, even by a delete that names no column. The guard's owner, whose two
+        // functions write every entry and read a login's latest, sees and adds every one, as it
+        // did before; the tables' owner is held to it like anyone, as in team.
+        new("support_entry", "migrator_p", "all", Roles.Migrator, "true", "true", Schema: Roles.OperatorSchema),
+        new("support_entry", "guard_read", "select", Roles.GuardOwner, "true", null, Schema: Roles.OperatorSchema),
+        new("support_entry", "guard_insert", "insert", Roles.GuardOwner, null, "true", Schema: Roles.OperatorSchema),
+        new("support_entry", "system_read", "select", Roles.System, EntryAged, null, Schema: Roles.OperatorSchema),
+        new("support_entry", "system_delete", "delete", Roles.System, EntryAged, null, Schema: Roles.OperatorSchema),
     ];
 
     /// <summary>Every right on a table: the exact list.</summary>
@@ -378,6 +412,11 @@ public static class Policies
         new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "team_id"),
         new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "at"),
         new(Roles.TeamSchema, "audit_outbox", Roles.System, "delete"),
+        // Its deletion of the support reader's entries past their 180 days (their policies
+        // above): of an entry when its hour ended, which its statement tests; never the login,
+        // the reason or the team.
+        new(Roles.OperatorSchema, "support_entry", Roles.System, "select", "ends_at"),
+        new(Roles.OperatorSchema, "support_entry", Roles.System, "delete"),
     ];
 
     /// <summary>
@@ -414,6 +453,8 @@ public static class Policies
             .. Roles.Owners.Select(MayRun),
             RowLevelSecurity("on", "enable", "relrowsecurity"),
             RowLevelSecurity("forced, the tables' owner included", "force", "relforcerowsecurity"),
+            OthersRowLevelSecurity("on", "enable", "relrowsecurity"),
+            OthersRowLevelSecurity("forced, the table's owner included", "force", "relforcerowsecurity"),
             .. TablePolicies.Select(PolicyOf),
             .. Withdrawn.Select(WithdrawnOf),
             .. TableGrants.Select(GrantOf),
@@ -626,6 +667,29 @@ public static class Policies
         };
 
     /// <summary>
+    /// Row-level security on each table outside team that a policy of the list is for: the
+    /// policies would be held to nothing without it.
+    /// </summary>
+    private static Rule OthersRowLevelSecurity(string what, string verb, string column) =>
+        new(
+            $"row-level security is {what} on each table outside team that a policy is for",
+            $"""
+            select format('alter table %I.%I {verb} row level security', n.nspname, c.relname)
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            where format('%s.%s', n.nspname, c.relname) = any (@tables) and c.relkind in ('r', 'p') and not c.{column}
+            order by n.nspname, c.relname
+            """,
+            (
+                "tables",
+                TablePolicies.Where(policy => policy.Schema != Roles.TeamSchema).Select(policy => $"{policy.Schema}.{policy.Table}").Distinct().ToArray()
+            )
+        )
+        {
+            As = Roles.Migrator,
+        };
+
+    /// <summary>
     /// A policy of the list on each table it is for: made where it is missing, and made again
     /// where one of its name is not as written (loosened, or for another role).
     /// </summary>
@@ -633,7 +697,7 @@ public static class Policies
         new(
             policy.Table == Every
                 ? $"every team table has the policy {policy.Name}, as written"
-                : $"{Roles.TeamSchema}.{policy.Table} has the policy {policy.Name}, as written",
+                : $"{policy.Schema}.{policy.Table} has the policy {policy.Name}, as written",
             """
             with at as (
                 select c.oid, c.relname
@@ -671,7 +735,7 @@ public static class Policies
             ) made
             order by relname, step
             """,
-            ("team", Roles.TeamSchema),
+            ("team", policy.Schema),
             ("table", policy.Table),
             ("name", policy.Name),
             ("for", policy.Command),
@@ -711,6 +775,7 @@ public static class Policies
             Cleared => ClearedPrinted,
             ClosedWithAddress => ClosedWithAddressPrinted,
             Aged => AgedPrinted,
+            EntryAged => EntryAgedPrinted,
             _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
         };
 

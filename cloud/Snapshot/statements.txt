@@ -1687,6 +1687,14 @@ SystemSql.DeleteAgedAuditEntries
   text
     | delete from team.audit_outbox where team_id = @team and now() - at > interval '180 days'
 
+SystemSql.DeleteAgedSupportEntries
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row None
+  text
+    | delete from operator.support_entry where now() - ends_at > interval '180 days'
+
 SystemSql.NextTeam
   file Data/SystemSql.cs
   arguments TeamAfter

@@ -262,10 +262,11 @@ public sealed class SweepTests(TestCluster cluster)
     /// <summary>
     /// The runner's role reads, of the rows its sweep deletes, only the columns its statements
     /// test, and deletes them, and reads the id of a sign-in and of a team; no pending address, hash
-    /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests) and
-    /// an audit entry past its 180 days (AuditAgeTests), no function of the guard's, and no row
-    /// written but by a deletion and a closed invitation's address cleared. Its login, without the
-    /// role, can do nothing of it.
+    /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests), an
+    /// audit entry past its 180 days (AuditAgeTests) and the end of a support reader's entry past
+    /// its 180 days (SupportAgeTests), no function of the guard's, and no row written but by a
+    /// deletion and a closed invitation's address cleared. Its login, without the role, can do
+    /// nothing of it.
     /// </summary>
     [Fact]
     public async Task TheRunnersRoleCanDoNothingElse()
@@ -334,7 +335,9 @@ public sealed class SweepTests(TestCluster cluster)
             "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@user, now())",
             "select id from account.page_pass for update skip locked",
             "select name from operator.team",
-            "select from operator.support_entry",
+            "select login from operator.support_entry",
+            "select reason from operator.support_entry",
+            "select team_id from operator.support_entry",
             "select from operator.schema_version",
             "select from operator.policy_script",
             "select guard.team_id()",

@@ -483,9 +483,12 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 .. firstPass,
                 "Applying 0002_support_entry.",
+                .. SupportEntryRowLevelSecurity,
+                .. SupportEntryPolicies,
                 "guard_owner may select on operator.support_entry: grant select on operator.support_entry to guard_owner",
                 "guard_owner may insert on operator.support_entry: grant insert on operator.support_entry to guard_owner",
-                $"The policy script made {firstPass.Length + 2} change(s).",
+                .. SupportEntrySystemGrants,
+                $"The policy script made {firstPass.Length + SupportEntryRowLevelSecurity.Length + SupportEntryPolicies.Length + 2 + SupportEntrySystemGrants.Length} change(s).",
                 "The catalog test passed.",
                 "The database is at version 2.",
             ],
@@ -1160,6 +1163,7 @@ public sealed class PolicyTests(TestCluster cluster)
             + "using (now() - at > interval '180 days')",
             "team.audit_outbox has the policy system_delete, as written: create policy system_delete on team.audit_outbox for delete to system_role "
             + "using (now() - at > interval '180 days')",
+            .. SupportEntryPolicies[^2..],
             .. new (string Table, string[] Columns)[]
             {
                 ("webauthn_ceremony", ["id", "expires_at", "used_at"]),
@@ -1183,6 +1187,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column team_id on team.audit_outbox: grant select (team_id) on team.audit_outbox to system_role",
             "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
             "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
+            .. SupportEntrySystemGrants,
         ];
         Assert.Equal(
             [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 8, as the files are."],
@@ -1343,6 +1348,94 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
             "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
         ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 8, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>The support reader's entries put under row-level security, the one table outside team that is (Policies.cs).</summary>
+    private static readonly string[] SupportEntryRowLevelSecurity =
+    [
+        "row-level security is on on each table outside team that a policy is for: alter table operator.support_entry enable row level security",
+        "row-level security is forced, the table's owner included on each table outside team that a policy is for: "
+        + "alter table operator.support_entry force row level security",
+    ];
+
+    /// <summary>The policies on the support reader's entries, as the policy script makes them: the job runner's two last.</summary>
+    private static readonly string[] SupportEntryPolicies =
+    [
+        "operator.support_entry has the policy migrator_p, as written: create policy migrator_p on operator.support_entry for all to migrator "
+        + "using (true) with check (true)",
+        "operator.support_entry has the policy guard_read, as written: create policy guard_read on operator.support_entry for select to guard_owner using (true)",
+        "operator.support_entry has the policy guard_insert, as written: create policy guard_insert on operator.support_entry for insert to guard_owner "
+        + "with check (true)",
+        "operator.support_entry has the policy system_read, as written: create policy system_read on operator.support_entry for select to system_role "
+        + "using (now() - ends_at > interval '180 days')",
+        "operator.support_entry has the policy system_delete, as written: create policy system_delete on operator.support_entry for delete to system_role "
+        + "using (now() - ends_at > interval '180 days')",
+    ];
+
+    /// <summary>The job runner's rights on the support reader's entries: when one ended, and its deletion.</summary>
+    private static readonly string[] SupportEntrySystemGrants =
+    [
+        "system_role may select the column ends_at on operator.support_entry: grant select (ends_at) on operator.support_entry to system_role",
+        "system_role may delete on operator.support_entry: grant delete on operator.support_entry to system_role",
+    ];
+
+    /// <summary>
+    /// The job runner's deletion of the support reader's entries past their 180 days: an instance
+    /// as the deletion of old audit entries left it (the policy script of the release before
+    /// recorded, the entries' table with no row-level security), holding teams and an entry, takes
+    /// the table's row-level security, its policies and the runner's rights in one deploy that
+    /// changes no row and no right of any other role, and the next deploy changes nothing. That
+    /// state is made by a deploy of this release, less what the deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheAuditDeletionTakesTheDeletionOfOldSupportEntriesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            insert into operator.support_entry (team_id, reason, login, entered_at, ends_at)
+            values ('{alpha.Team}', 'Looking into a report from the team', 'reader@example.com', now(), now() + interval '1 hour');
+            drop policy migrator_p on operator.support_entry;
+            drop policy guard_read on operator.support_entry;
+            drop policy guard_insert on operator.support_entry;
+            drop policy system_read on operator.support_entry;
+            drop policy system_delete on operator.support_entry;
+            alter table operator.support_entry no force row level security, disable row level security;
+            revoke select (ends_at), delete on operator.support_entry from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.System);
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("operator.support_entry: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given = [.. SupportEntryRowLevelSecurity, .. SupportEntryPolicies, .. SupportEntrySystemGrants];
         Assert.Equal(
             [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 8, as the files are."],
             lines

@@ -5,7 +5,8 @@ namespace InfernoCloud.Data;
 /// None acts for a team or an account: the sweep crosses every account by design and reads or
 /// writes no team table; the clearing of closed invitations' addresses and the deletion of audit
 /// entries past their 180 days go through the teams one at a time, each statement bound to its
-/// team.
+/// team; the deletion of the support reader's entries past their 180 days is of the operator's
+/// records, one statement for them all.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -230,6 +231,27 @@ internal static class SystemSql
     /// </summary>
     internal static readonly Statement<None, None> DeleteAgedAuditEntries = Statement<None, None>.Of(
         "delete from team.audit_outbox where team_id = @team and now() - at > interval '180 days'"
+    );
+
+    // --- Deleting the support reader's entries past their 180 days (#678) ------------------------
+
+    /// <summary>
+    /// The support reader's entries whose hour ended over 180 days ago, deleted in one statement.
+    /// An entry holds the reader's login, a person's address, and the reason given, free text that
+    /// may name a team's people; no ruling gives the entries a time, and 180 days is the team's
+    /// audit log's (#433, ruling 39), whose row of the same entry goes then (above). Not team by
+    /// team: an entry's team is a bare id, and one whose team is purged stays all the same. An
+    /// entry's times are the guard's function's, by the database's clock, and nothing changes
+    /// them. The role reads of an entry when it ended and nothing else (Policies.cs), and its
+    /// policies let it see and delete only such entries; the condition is written here as well.
+    /// The guard reads a login's latest entry, live for an hour; one ended 180 days ago is never
+    /// it while the reader is in, and the reader's later entries are not touched. No step updates
+    /// or deletes an entry, the guard's read takes no lock, and one being added is no row the
+    /// delete takes, so it waits only for another run's delete. It answers how many it deleted:
+    /// those whose 180 days passed since the run before, at most an hour of the reader's entries.
+    /// </summary>
+    internal static readonly Statement<None, None> DeleteAgedSupportEntries = Statement<None, None>.Of(
+        "delete from operator.support_entry where now() - ends_at > interval '180 days'"
     );
 }
 

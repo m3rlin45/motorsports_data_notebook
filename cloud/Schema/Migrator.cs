@@ -279,11 +279,11 @@ public static class Migrator
                 connection
             );
             command.Parameters.AddWithValue("columns", later.Names);
-            command.Parameters.AddWithValue("team", Roles.TeamSchema);
+            command.Parameters.AddWithValue("team", policy.Schema);
             command.Parameters.AddWithValue("table", policy.Table);
             if (await command.ExecuteScalarAsync(cancel) is string { Length: > 0 } missing)
             {
-                held.Add($"{policy.Name} on {Roles.TeamSchema}.{policy.Table} lacks {missing}, which file {later.File:0000} adds");
+                held.Add($"{policy.Name} on {policy.Schema}.{policy.Table} lacks {missing}, which file {later.File:0000} adds");
             }
         }
 

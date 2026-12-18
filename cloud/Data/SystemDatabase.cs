@@ -114,6 +114,40 @@ public sealed class SystemDatabase(MainDatabase database)
         TeamByTeamAsync("audit entries past 180 days", SystemSql.DeleteAgedAuditEntries, Deleted, cancel);
 
     /// <summary>
+    /// The deletion of the support reader's entries past their 180 days
+    /// (<see cref="SystemSql.DeleteAgedSupportEntries"/>): one statement for every entry, in a
+    /// transaction of its own, which gives up past <see cref="LongestWait"/> as every kind does and
+    /// is left to the next run, and fails the run where it fails otherwise.
+    /// </summary>
+    /// <param name="cancel">Stops the deletion before it is sent.</param>
+    /// <returns>How many entries were deleted, and how the deletion ended.</returns>
+    public async Task<Swept> DeleteAgedSupportEntriesAsync(CancellationToken cancel)
+    {
+        const string kind = "support reader's entries past 180 days";
+        try
+        {
+            var rows = await database.InTransactionAsync(
+                Role,
+                async transaction =>
+                {
+                    await transaction.WaitAtMostAsync(LongestWait);
+                    return await transaction.RunAsync(SystemSql.DeleteAgedSupportEntries, None.Value);
+                },
+                cancel
+            );
+            return new Swept(kind, rows, SweepEnd.NoneLeft, null);
+        }
+        catch (DatabaseException waited) when (waited.SqlState is LockNotAvailable or DeadlockDetected)
+        {
+            return new Swept(kind, 0, SweepEnd.GaveUp, waited.Message);
+        }
+        catch (DatabaseException failed)
+        {
+            return new Swept(kind, 0, SweepEnd.Failed, failed.Message);
+        }
+    }
+
+    /// <summary>
     /// A kind that goes team by team through the registry, by id: one statement a team, bound to
     /// it, in a transaction of its own. A team whose row another transaction holds past
     /// <see cref="LongestWait"/> is given up, and one whose statement fails otherwise is failed;
