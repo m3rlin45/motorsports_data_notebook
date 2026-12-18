@@ -40,6 +40,8 @@ const kinds = {
   "removed from team": "Removed from a team",
   "role changed": "Your role in a team changed",
   "team handed over": "A team was handed over",
+  "let in as support": "Let in to a team as Inferno Racing support",
+  "support ended": "Your access to a team as Inferno Racing support ended",
 };
 
 // The service takes a pass for five minutes; the page holds it for a little less.

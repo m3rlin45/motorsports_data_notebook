@@ -225,14 +225,14 @@ public sealed class MembersApiTests(TestCluster cluster)
 
         Assert.Equal((HttpStatusCode.OK, true, "application/json"), (read.Status, read.NoStore, read.MediaType));
         var page = read.Json;
-        Assert.Equal(["role", "members", "invitations", "people"], page.EnumerateObject().Select(member => member.Name));
+        Assert.Equal(["role", "members", "invitations", "people", "supportPeople"], page.EnumerateObject().Select(member => member.Name));
         Assert.Equal("owner", page.GetProperty("role").GetString());
         var members = page.GetProperty("members").EnumerateArray().ToList();
         Assert.All(
             members,
             member =>
                 Assert.Equal(
-                    ["membership", "name", "role", "scoped", "address", "supportReason", "endsAt", "lastActive", "lastRecovered"],
+                    ["membership", "name", "role", "scoped", "address", "supportReason", "endsAt", "lastActive", "lastRecovered", "byOperator", "supportName"],
                     member.EnumerateObject().Select(each => each.Name)
                 )
         );

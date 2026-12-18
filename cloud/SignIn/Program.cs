@@ -14,8 +14,8 @@ namespace InfernoCloud.SignIn;
 /// (<c>LocalPages</c>, a Debug build's only), and prints the mail it would send.
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
-/// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>), and
-/// <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
+/// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>),
+/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
 /// the service.
 /// </para>
 /// </summary>
@@ -37,6 +37,11 @@ public sealed class SignInService
                     MakeTeamCommand.RunAsync(arguments, told, CommandDatabase, mail, Console.Out, TimeProvider.System, InvitationLink.NewToken, cancel)
                 );
             }
+        }
+
+        if (args is [SupportPersonCommand.Name, .. var listed])
+        {
+            return Command(cancel => SupportPersonCommand.RunAsync(listed, CommandDatabase, Console.Out, cancel));
         }
 
         // TEMPORARY, with the command (#434, slice 5).
