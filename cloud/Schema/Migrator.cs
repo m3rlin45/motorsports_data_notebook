@@ -52,9 +52,10 @@ public static class Migrator
     /// <param name="say">Takes each line of the run's log as it happens.</param>
     /// <exception cref="MigrationException">
     /// The files and the database disagree (the database is ahead, a file is missing, a number is
-    /// skipped, an applied file was edited), a file failed, a file left the transaction not as
-    /// it found it, a statement of the policy script was refused, or the catalog test found
-    /// something. Nothing is changed.
+    /// skipped, an applied file was edited), a file holds one of the quotes the runner wraps it in
+    /// ($run$, or its own $file_ tag) or makes one where it meets them, a file failed, a file
+    /// left the transaction not as it found it, a statement of the policy script was refused, or
+    /// the catalog test found something. Nothing is changed.
     /// </exception>
     public static async Task RunAsync(
         NpgsqlDataSource database,
@@ -264,15 +265,30 @@ public static class Migrator
     /// </summary>
     private static string Contained(MigrationFile file)
     {
+        // Either quote inside the file would end the runner's own early: the outer one, $run$, as
+        // PostgreSQL's "unterminated dollar-quoted string", which does not say what is wrong. Each
+        // is looked for where PostgreSQL reads it, so also where the file meets the runner's quotes:
+        // a file that begins "run$" or ends "$run" makes $run$ with them.
+        const string run = "$run$";
         var quote = $"$file_{file.Hash[..16]}$";
-        if (file.Text.Contains(quote, StringComparison.Ordinal))
+        if ((quote + file.Text + quote).Contains(run, StringComparison.Ordinal))
+        {
+            throw new MigrationException(
+                file.Text.Contains(run, StringComparison.Ordinal)
+                    ? $"File {file.Version:0000}_{file.Name} contains {run}, which the runner wraps it in."
+                    : $"File {file.Version:0000}_{file.Name} begins or ends so that, between the runner's quotes, it makes {run}, which the runner wraps it in."
+            );
+        }
+
+        // The inner quote ends the file's text where it first appears after the opening one.
+        if ((file.Text + quote).IndexOf(quote, StringComparison.Ordinal) != file.Text.Length)
         {
             throw new MigrationException(
                 $"File {file.Version:0000}_{file.Name} contains {quote}, which the runner quotes it with."
             );
         }
 
-        return $"do $run$ begin execute {quote}{file.Text}{quote}; end $run$";
+        return $"do {run} begin execute {quote}{file.Text}{quote}; end {run}";
     }
 
     /// <summary>What a file must leave as it found it: the role, the lock timeout and the search path.</summary>
