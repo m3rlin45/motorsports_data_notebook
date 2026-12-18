@@ -270,7 +270,7 @@ cloud-format:
 # The pages' scripts, the sign-in host's and the web app's, outside a browser (node --test;
 # build-cloud.yml runs the same).
 cloud-pages-test:
-    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/invitation.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/members.test.mjs cloud/Tests/pages/app.test.mjs
+    node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/invitation.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/members.test.mjs cloud/Tests/pages/app.test.mjs cloud/Tests/pages/master.test.mjs
 
 # The reference check on the programs as published (cloud/Check; #443 K10.4): only the data layer
 # refers to the database's driver. The image's own build runs the same check (cloud/Dockerfile).
@@ -280,7 +280,7 @@ cloud-check-references:
     published="$(mktemp -d)"
     trap 'rm -rf "$published"' EXIT
     cd cloud
-    for program in Server SignIn Schema Jobs; do
+    for program in Server SignIn Schema Jobs Master; do
         dotnet publish "$program/InfernoCloud.$program.csproj" -c Release -o "$published/$program" > /dev/null
     done
     dotnet run --project Check/InfernoCloud.Check.csproj -c Release -- Check/shipped.txt "$published"/*
@@ -351,6 +351,7 @@ cloud-infra-check:
     infra/bootstrap/frame_test.sh
     infra/bootstrap/support_reader_test.sh
     infra/bootstrap/owner_alerts_test.sh
+    infra/bootstrap/master_access_test.sh
     infra/bootstrap/make_team_test.sh
     infra/bootstrap/support_person_test.sh
     infra/bootstrap/prove_mail_test.sh

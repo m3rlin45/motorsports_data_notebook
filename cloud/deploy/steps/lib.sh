@@ -84,6 +84,52 @@ scheduled() {
   cat "$RUN_DIR/scheduled"
 }
 
+# iap: the services this environment has behind Identity-Aware Proxy (the master tool), as the infra
+# step wrote them from OpenTofu's `iap` output, separated by spaces, or nothing. A run of which that
+# step left nothing stops here, and is not read as "none".
+iap() {
+  if [ ! -e "$RUN_DIR/iap" ]; then
+    echo "the infra step left no word of the services behind IAP in $RUN_DIR" >&2
+    return 1
+  fi
+  cat "$RUN_DIR/iap"
+}
+
+# authorization SERVICE URL: for a service behind IAP, a file holding the header a request to URL
+# needs to pass it, printed by its path; for any other service nothing, which is no header. The
+# header carries a JWT the pipeline's own account signs (gcloud iam service-accounts sign-jwt), its
+# audience URL's every path, good for 15 minutes: with Google's managed OAuth client IAP takes no
+# identity token of a service account's, and takes this (infra/modules/platform/master.tf). The
+# token is in the file alone, never on a command line or in the log; remove the file when done.
+authorization() {
+  # Taken into a variable first: a run with no word of IAP stops here.
+  behind="$(iap)"
+  case " $behind " in
+    *" $1 "*) ;;
+    *) return 0 ;;
+  esac
+  account="$(gcloud config get-value account 2>/dev/null)"
+  case "$account" in
+    *@*.iam.gserviceaccount.com) ;;
+    *)
+      echo "$1: the run is signed in as no service account, so it cannot sign its way through IAP" >&2
+      return 1
+      ;;
+  esac
+  now="$(date +%s)"
+  printf '{"iss":"%s","sub":"%s","aud":"%s/*","iat":%s,"exp":%s}' \
+    "$account" "$account" "$2" "$now" "$((now + 900))" > "$RUN_DIR/claims.$1"
+  if ! gcloud iam service-accounts sign-jwt "$RUN_DIR/claims.$1" "$RUN_DIR/jwt.$1" \
+    --iam-account="$account" --quiet > /dev/null 2>&1; then
+    rm -f "$RUN_DIR/claims.$1" "$RUN_DIR/jwt.$1"
+    echo "$1: the pipeline's account could not sign a token for IAP" >&2
+    return 1
+  fi
+  printf 'Authorization: Bearer %s\n' "$(cat "$RUN_DIR/jwt.$1")" > "$RUN_DIR/authorization.$1"
+  rm -f "$RUN_DIR/claims.$1" "$RUN_DIR/jwt.$1"
+  echo "$RUN_DIR/authorization.$1"
+}
+
 # settings_of SERVICE: what that service's revisions are told of the database and of the
 # environment, as gcloud takes environment variables (NAME=value,NAME=value), or nothing where the
 # environment has no database. The infra step wrote it, from OpenTofu's `settings` output.
@@ -115,6 +161,7 @@ command_of() {
     make-team) echo "signin/InfernoCloud.SignIn.dll,make-team" ;;
     support-person) echo "signin/InfernoCloud.SignIn.dll,support-person" ;;
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
+    master) echo "master/InfernoCloud.Master.dll" ;;
     # TEMPORARY (#434, slice 5): proves mail in staging; goes once mail is proved there.
     prove-mail) echo "signin/InfernoCloud.SignIn.dll,prove-mail" ;;
     *)
@@ -124,16 +171,19 @@ command_of() {
   esac
 }
 
-# serves URL SERVICE: whether URL/health answers as that service and, where the environment has
-# a database, as signed in to it. Every service of the image answers the same commit; its name
-# is what tells one from another. (With no run around it, as in CI's check of the image, there
-# is no database to ask of.)
+# serves URL SERVICE [HEADER]: whether URL/health answers as that service and, where the service is
+# told of the environment's database, as signed in to it; HEADER is a file of authorization's, for
+# a service behind IAP. Every service of the image answers the same commit; its name is what tells
+# one from another. (With no run around it, as in CI's check of the image, there is no database to
+# ask of.)
 serves() {
   signed_in=""
   if [ -s "$RUN_DIR/database" ]; then
-    signed_in=',"database":"ok"'
+    case ",$(settings_of "$2")," in
+      *",DATABASE_INSTANCE="*) signed_in=',"database":"ok"' ;;
+    esac
   fi
-  test "$(curl --silent --fail --max-time 30 "$1/health")" = "{\"status\":\"ok\",\"service\":\"$2\"$signed_in}"
+  test "$(curl --silent --fail --max-time 30 ${3:+--header "@$3"} "$1/health")" = "{\"status\":\"ok\",\"service\":\"$2\"$signed_in}"
 }
 
 # run_job JOB: one of the run's steps on the database (#434 B10): the job is given this run's
@@ -190,17 +240,17 @@ run_job() {
   echo "$1: execution $execution succeeded"
 }
 
-# version_of URL: the commit a server answers at URL/version, or nothing.
+# version_of URL [HEADER]: the commit a server answers at URL/version, or nothing; HEADER as serves.
 version_of() {
-  curl --silent --fail --max-time 30 "$1/version" 2>/dev/null \
+  curl --silent --fail --max-time 30 ${2:+--header "@$2"} "$1/version" 2>/dev/null \
     | sed -n 's/^{"commit":"\([0-9a-f]\{40\}\)"}$/\1/p'
 }
 
-# wait_for_version URL SECONDS: until URL/version answers this run's commit.
+# wait_for_version URL SECONDS [HEADER]: until URL/version answers this run's commit; HEADER as serves.
 wait_for_version() {
   deadline=$(($(date +%s) + $2))
   while :; do
-    answered="$(version_of "$1" || true)"
+    answered="$(version_of "$1" "${3:-}" || true)"
     if [ "$answered" = "$COMMIT" ]; then
       echo "$1/version answers $COMMIT"
       return 0
