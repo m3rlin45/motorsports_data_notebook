@@ -89,6 +89,20 @@ internal sealed class Transaction
     }
 
     /// <summary>
+    /// The longest each later statement of the transaction waits for a row, or anything else,
+    /// another transaction holds: past it the statement is refused (`55P03`, lock not available)
+    /// and the transaction with it. Set by one constant text with the time as a parameter, local to
+    /// the transaction, so that a pooled connection carries nothing to the next one.
+    /// </summary>
+    /// <param name="most">The longest wait, in whole milliseconds.</param>
+    internal async Task WaitAtMostAsync(TimeSpan most)
+    {
+        await using var wait = new NpgsqlCommand("select set_config('lock_timeout', @most, true)", connection, transaction);
+        wait.Parameters.AddWithValue("most", $"{(long)most.TotalMilliseconds}ms");
+        await wait.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <summary>
     /// Gives the transaction up: it is rolled back when the work returns. For a statement the
     /// database refused in a way the work has an answer for, after which the transaction can do
     /// nothing more.

@@ -16,6 +16,9 @@ internal enum Sender
 
     /// <summary>The sign-in service: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>.</summary>
     SignIn,
+
+    /// <summary>The job runner: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>, as <see cref="SystemDatabase"/> takes one.</summary>
+    System,
 }
 
 /// <summary>
@@ -450,8 +453,11 @@ internal sealed record Answered(IReadOnlyList<string> Rows, IReadOnlyList<string
         };
 }
 
-/// <summary>The services' ways to the database, one pool of one connection each, as a run sends a statement.</summary>
-internal sealed class Senders(MainDatabase server, MainDatabase signIn, byte[] hash, CancellationToken cancel)
+/// <summary>
+/// The services' ways to the database, one pool of one connection each, as a run sends a statement;
+/// and the superuser, for what a sample must find before its statement is sent.
+/// </summary>
+internal sealed class Senders(MainDatabase server, MainDatabase signIn, MainDatabase system, NpgsqlDataSource superuser, byte[] hash, CancellationToken cancel)
 {
     /// <summary>A request of the web server's: its role, the guard entered with the planted sign-in's hash, as <see cref="TeamDatabase"/> does it.</summary>
     public async Task<T> AsServerAsync<T>(Func<TeamRequest, Task<T>> work) =>
@@ -463,6 +469,12 @@ internal sealed class Senders(MainDatabase server, MainDatabase signIn, byte[] h
 
     /// <summary>A transaction of the sign-in service's, as its own methods take one.</summary>
     public Task<T> AsSignInAsync<T>(Func<Transaction, Task<T>> work) => signIn.InTransactionAsync(SignInDatabase.Role, work, cancel);
+
+    /// <summary>A transaction of the job runner's, as <see cref="SystemDatabase"/> takes one.</summary>
+    public Task<T> AsSystemAsync<T>(Func<Transaction, Task<T>> work) => system.InTransactionAsync(SystemDatabase.Role, work, cancel);
+
+    /// <summary>A change to the planted world, made and committed by the superuser before a statement is sent.</summary>
+    public Task AsSuperuserAsync(string text, params (string Name, object Value)[] arguments) => superuser.RunAsync(text, cancel, arguments);
 }
 
 /// <summary>
@@ -491,6 +503,7 @@ internal static class ServerAlone
         statement.CrossesTeams ? Sender.SignIn
         : statement.File == Path.Combine("Data", "TeamSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "SignInSql.cs") ? Sender.SignIn
+        : statement.File == Path.Combine("Data", "SystemSql.cs") ? Sender.System
         : null;
 
     /// <summary>The name of the field of our assemblies that holds a statement, as the scan names it; null where none does.</summary>

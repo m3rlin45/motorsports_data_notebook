@@ -80,6 +80,8 @@ public static class Policies
         (Roles.TeamSchema, Roles.Support),
         (Roles.AccountSchema, Roles.SignIn),
         (Roles.AccountSchema, Roles.GuardOwner),
+        // The job runner sweeps the account tables and names nothing in team or operator.
+        (Roles.AccountSchema, Roles.System),
         (Roles.OperatorSchema, Roles.SignIn),
         (Roles.OperatorSchema, Roles.GuardOwner),
         (Roles.GuardSchema, Roles.Team),
@@ -256,6 +258,38 @@ public static class Policies
         // web server reads them, without a token's hash; and writes nothing anywhere.
         new(Roles.TeamSchema, Open, Roles.Support, "select"),
         new(Roles.TeamSchema, "invitation", Roles.Support, "select", AllBut("token_hash")),
+        // The job runner's sweep (#434 B8): of the account tables, what has expired or been used
+        // and is past its age is found and deleted; a sign-in's last use is deleted where no
+        // sign-in has its id, which is all the runner reads of a sign-in. It reads only the columns
+        // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
+        // runner taken over learns nothing of whose a row is. Nothing is updated or added, and no
+        // account, passkey, event, team table or record of the operator's is read.
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),
+        new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "delete"),
+        new(Roles.AccountSchema, "page_pass", Roles.System, "select", "id"),
+        new(Roles.AccountSchema, "page_pass", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "page_pass", Roles.System, "delete"),
+        new(Roles.AccountSchema, "auth_code", Roles.System, "select", "id"),
+        new(Roles.AccountSchema, "auth_code", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "auth_code", Roles.System, "select", "used_at"),
+        new(Roles.AccountSchema, "auth_code", Roles.System, "delete"),
+        new(Roles.AccountSchema, "recovery", Roles.System, "select", "id"),
+        new(Roles.AccountSchema, "recovery", Roles.System, "select", "created_at"),
+        new(Roles.AccountSchema, "recovery", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "recovery", Roles.System, "select", "used_at"),
+        new(Roles.AccountSchema, "recovery", Roles.System, "select", "ended_at"),
+        new(Roles.AccountSchema, "recovery", Roles.System, "delete"),
+        new(Roles.AccountSchema, "address_change", Roles.System, "select", "id"),
+        new(Roles.AccountSchema, "address_change", Roles.System, "select", "created_at"),
+        new(Roles.AccountSchema, "address_change", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "address_change", Roles.System, "select", "used_at"),
+        new(Roles.AccountSchema, "address_change", Roles.System, "select", "ended_at"),
+        new(Roles.AccountSchema, "address_change", Roles.System, "delete"),
+        new(Roles.AccountSchema, "sign_in_use", Roles.System, "select", "sign_in_id"),
+        new(Roles.AccountSchema, "sign_in_use", Roles.System, "delete"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "id"),
     ];
 
     /// <summary>

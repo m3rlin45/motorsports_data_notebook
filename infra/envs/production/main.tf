@@ -103,3 +103,7 @@ output "settings" {
 output "commands" {
   value = module.platform.commands
 }
+
+output "scheduled" {
+  value = module.platform.scheduled
+}
