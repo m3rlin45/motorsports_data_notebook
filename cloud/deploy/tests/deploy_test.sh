@@ -74,6 +74,23 @@ fi
 if [[ "$1 $2" == "logging read" ]]; then
   echo "what the job printed"
 fi
+# The instance's databases, one a line in $DATABASES; a delete is refused $DELETE_REFUSALS times
+# first (a connection the server still counts).
+if [[ "$1 $2 $3" == "sql databases list" ]]; then
+  cat "$DATABASES"
+fi
+if [[ "$1 $2 $3" == "sql databases create" ]]; then
+  echo "$4" >> "$DATABASES"
+fi
+if [[ "$1 $2 $3" == "sql databases delete" ]]; then
+  refused="$(cat "$DATABASES.refused" 2>/dev/null || echo 0)"
+  if [[ "$refused" -lt "${DELETE_REFUSALS:-0}" ]]; then
+    echo $((refused + 1)) > "$DATABASES.refused"
+    exit 1
+  fi
+  grep -v -x -F -- "$4" "$DATABASES" > "$DATABASES.new" || true
+  mv "$DATABASES.new" "$DATABASES"
+fi
 STUB
 cat > "$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -145,7 +162,7 @@ else
 fi
 STUB
 chmod +x "$work/bin/"*
-export CALLS="$work/calls" CLOCK="$work/clock"
+export CALLS="$work/calls" CLOCK="$work/clock" DATABASES="$work/databases"
 
 # step NAME: runs a step of a run for COMMIT_A in $ENVIRONMENT, as the pipeline would.
 step() {
@@ -168,7 +185,9 @@ fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
   export ENVIRONMENT="$1"
-  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON
+  unset STALE_AT STALE DISABLED WRONG_AT JOB_FAILS SIGNED_IN PASSED_ON DELETE_REFUSALS
+  echo inferno > "$DATABASES"
+  rm -f "$DATABASES.refused"
   case "$1" in
     staging)
       echo -n "inferno-racing-staging:asia-northeast1:main" > "$work/workspace/run/database"
@@ -274,6 +293,62 @@ for environment in staging production; do
   steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/$environment.yaml" | tr '\n' ' ')"
   expect "$environment's run takes guard, then migrate, then deploys" grep --quiet " guard migrate deploy " <<< " $steps"
 done
+
+# --- The rehearsal from empty (#645) -----------------------------------------------------------------
+
+# The line number in the calls of the first call holding the text.
+line_of() { grep --line-number --fixed-strings -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
+databases_are() { [[ "$(tr '\n' ' ' < "$DATABASES")" == "$1" ]]; }
+never_the_real_one() { ! grep --quiet -e "sql databases create inferno" -e "sql databases delete inferno" "$CALLS"; }
+
+fresh staging
+expect "rehearse runs in staging" step rehearse
+expect "  making an empty database on the run's instance" called "sql databases create rehearsal --instance=main --project=inferno-racing-staging --quiet"
+expect "  guard on it, the run's own job told that database for this execution alone" called "run jobs execute guard --project=inferno-racing-staging --region=asia-northeast1 --async --update-env-vars=DATABASE_NAME=rehearsal"
+expect "  and migrate likewise" called "run jobs execute migrate --project=inferno-racing-staging --region=asia-northeast1 --async --update-env-vars=DATABASE_NAME=rehearsal"
+rehearsal_order() {
+  local made guard migrate dropped
+  made="$(line_of "sql databases create rehearsal")"
+  guard="$(line_of "run jobs execute guard")"
+  migrate="$(line_of "run jobs execute migrate")"
+  dropped="$(line_of "sql databases delete rehearsal")"
+  [[ -n "$made" && -n "$guard" && -n "$migrate" && -n "$dropped" ]] && ((made < guard && guard < migrate && migrate < dropped))
+}
+expect "  in that order, and then dropping it" rehearsal_order
+expect "  leaving the instance with the real database alone" databases_are "inferno "
+expect "  never making or dropping the real one" never_the_real_one
+expect_not "  and changing no job's own settings" grep --quiet "run jobs update .*DATABASE_NAME" "$CALLS"
+expect "  saying it passed" said "rehearsal: this commit's guard and migrate passed on an empty database"
+
+fresh staging
+echo rehearsal >> "$DATABASES"
+expect "rehearse runs where a stopped run left its database" step rehearse
+first_dropped() { (($(line_of "sql databases delete rehearsal") < $(line_of "sql databases create rehearsal"))); }
+expect "  dropping that one before it makes its own" first_dropped
+expect "  and its own after" databases_are "inferno "
+
+for job in guard migrate; do
+  fresh staging
+  export JOB_FAILS="$job"
+  expect_not "rehearse fails when $job fails on the empty database" step rehearse
+  expect "  and still drops it" databases_are "inferno "
+  expect "  never the real one" never_the_real_one
+done
+
+fresh staging
+export DELETE_REFUSALS=2
+expect "rehearse asks again when the drop is refused for a moment" step rehearse
+expect "  and the database goes" databases_are "inferno "
+
+fresh production
+expect "rehearse passes in production, which has no database" step rehearse
+expect "  saying so" said "this environment has no database; nothing to rehearse"
+expect_not "  and asking Google Cloud for nothing" called "gcloud"
+
+steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/staging.yaml" | tr '\n' ' ')"
+expect "staging's run rehearses just before it marks the image" grep --quiet " rehearse mark $" <<< " $steps"
+steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/production.yaml" | tr '\n' ' ')"
+expect_not "production's run does not rehearse" grep --quiet " rehearse " <<< " $steps "
 
 # --- One image, a command for each service ----------------------------------------------------------
 

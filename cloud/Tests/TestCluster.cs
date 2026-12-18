@@ -139,6 +139,25 @@ public sealed class TestCluster
     }
 
     /// <summary>
+    /// A second database beside the test database, as Cloud SQL's API makes one: owned by the
+    /// admin role, with PostgreSQL's own defaults and nothing of ours. A rehearsal's (#645).
+    /// </summary>
+    public async Task MakeDatabaseAsync(string name, CancellationToken cancel)
+    {
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        await using var command = server.CreateCommand($"create database {name} owner {Admin}");
+        await command.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <summary>A database <see cref="MakeDatabaseAsync"/> made, dropped as Cloud SQL's API drops one.</summary>
+    public async Task DropDatabaseAsync(string name, CancellationToken cancel)
+    {
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        await using var command = server.CreateCommand($"drop database {name} with (force)");
+        await command.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <summary>
     /// A person's login, as Cloud SQL's API leaves one it makes for a Google account: it can sign
     /// in, it is in Cloud SQL's role for people with what that holds inherited, it has no
     /// connection limit, and the admin role can manage it. The guard dresses it at its next run.
@@ -172,10 +191,17 @@ public sealed class TestCluster
     /// False for a test that means the sign-in to be refused, for whatever reason: the pool is
     /// returned without signing in, and its first use is its one sign-in, which is not waited for.
     /// </param>
-    public NpgsqlDataSource As(string login, TimeSpan? commandTimeout = null, bool errorDetail = false, bool signedIn = true)
+    /// <param name="database">Another database of the test server than the test database.</param>
+    public NpgsqlDataSource As(
+        string login,
+        TimeSpan? commandTimeout = null,
+        bool errorDetail = false,
+        bool signedIn = true,
+        string database = Database
+    )
     {
         var pool = InfernoCloud.Data.Database.Open(
-            new DatabaseSettings(superuser.Host!, Database, login, superuser.Port),
+            new DatabaseSettings(superuser.Host!, database, login, superuser.Port),
             poolSize: 1,
             commandTimeout: commandTimeout,
             errorDetail: errorDetail
