@@ -1503,14 +1503,17 @@ internal static class SignInSql
     );
 
     /// <summary>
-    /// The registry's row of the team shared (for key share) until the transaction ends, and whether
+    /// The registry's row of the team shared (for share) until the transaction ends, and whether
     /// the team is active as it is then: what an acceptance of an invitation takes before it closes
-    /// the invitation and takes the team's lock. It waits for a step that holds the row
-    /// (<see cref="HoldRegistryRow"/>) and reads the status that step left; a mark after it waits
-    /// for it. No row where the registry has no such team.
+    /// the invitation and takes the team's lock. It waits for any change of the row under way, a
+    /// step that holds it (<see cref="HoldRegistryRow"/>) or a plain update of its status, and reads
+    /// the status that change left; a mark, or any other change of the row, after it waits for it.
+    /// No lock is taken in a cycle: every step that takes the row takes it before the team's lock,
+    /// and nothing that holds the team's lock changes the row. No row where the registry has no
+    /// such team.
     /// </summary>
     internal static readonly Statement<TeamAt, Taken> ShareRegistryRow = Statement<TeamAt, Taken>.Of(
-        "select status = 'active' as is_taken from operator.team where id = @team for key share"
+        "select status = 'active' as is_taken from operator.team where id = @team for share"
     );
 
     /// <summary>
@@ -1540,22 +1543,6 @@ internal static class SignInSql
     /// </summary>
     internal static readonly Statement<TeamAt, None> PurgeTeamNow = Statement<TeamAt, None>.Of(
         "update operator.team set purge_after = now() where id = @team and status = 'deleted' and purge_after > now()"
-    );
-
-    /// <summary>The team's audit row for its restore, by its owner's account.</summary>
-    internal static readonly Statement<TeamDeletionAudit, None> AuditTeamRestored = Statement<TeamDeletionAudit, None>.Of(
-        $"""
-        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind)
-        values (@team, @Id, @User, '{Actor.UserKind}', 'team restored', @team, 'team')
-        """
-    );
-
-    /// <summary>The team's audit row for its purge brought to now, by its owner's account.</summary>
-    internal static readonly Statement<TeamDeletionAudit, None> AuditTeamPurgeNow = Statement<TeamDeletionAudit, None>.Of(
-        $"""
-        insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind)
-        values (@team, @Id, @User, '{Actor.UserKind}', 'team to be purged now', @team, 'team')
-        """
     );
 
     /// <summary>The account's security event for a team it restored; its detail names the team by id.</summary>
@@ -2022,6 +2009,3 @@ internal sealed record NoticeRecipientRow(Guid UserId, string Email);
 /// <param name="Status">Its status.</param>
 /// <param name="IsRestorable">Whether it is marked and its 14 days still run: false for a team that is not marked.</param>
 internal sealed record RegistryHold(string Name, string Status, bool IsRestorable);
-
-/// <summary>A team's audit row for a move of its mark: the team, the row's id and the account that acts.</summary>
-internal sealed record TeamDeletionAudit(Guid Team, Guid Id, Guid User);
