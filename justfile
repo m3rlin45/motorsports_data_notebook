@@ -332,7 +332,8 @@ cloud-local-make-team TEAM OWNER ADDRESS:
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}}
 
 # OpenTofu's formatting, validity and plan tests for both environments (reads no state), and the deploy scripts.
-# Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml).
+# Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml), with ShellCheck 0.12.0,
+# and says so where the desk's ShellCheck is another version.
 cloud-infra-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -342,6 +343,10 @@ cloud-infra-check:
         tofu -chdir="infra/envs/$environment" validate
         tofu -chdir="infra/envs/$environment" test
     done
+    shellcheck_version="$(shellcheck --version | sed -n 's/^version: //p')"
+    if [ "$shellcheck_version" != 0.12.0 ]; then
+        echo "cloud-infra-check: ShellCheck here is $shellcheck_version; CI runs 0.12.0 (build-cloud.yml), which may warn otherwise" >&2
+    fi
     shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
     infra/bootstrap/frame_test.sh
     infra/bootstrap/support_reader_test.sh
@@ -351,6 +356,7 @@ cloud-infra-check:
     infra/bootstrap/break_glass_test.sh
     infra/bootstrap/prove_mail_test.sh
     infra/bootstrap/mail_key_test.sh
+    infra/bootstrap/trigger_rights_test.sh
     cloud/deploy/tests/deploy_test.sh
     cloud/deploy/tests/no_edit_test.sh
     cloud/deploy/tests/additive_test.sh

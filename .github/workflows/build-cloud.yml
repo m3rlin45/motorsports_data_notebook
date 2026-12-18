@@ -228,6 +228,19 @@ jobs:
             tofu -chdir="infra/envs/$environment" test
           done
 
+      # The runner's own ShellCheck is whatever its image has; a newer one warns of more. The
+      # version is pinned here, by the release's checksum, and cloud-infra-check says when a desk's
+      # differs, so that a desk and CI read the scripts alike.
+      - name: Install ShellCheck 0.12.0
+        run: |
+          curl --silent --show-error --fail --location --output "$RUNNER_TEMP/shellcheck.tar.xz" \
+            https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+          echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check --strict -
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+          sudo install "$RUNNER_TEMP/shellcheck-v0.12.0/shellcheck" /usr/local/bin/shellcheck
+          test "$(command -v shellcheck)" = /usr/local/bin/shellcheck
+          shellcheck --version
+
       - name: Check the shell scripts
         run: shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
 
@@ -254,6 +267,9 @@ jobs:
 
       - name: Test the mail key's script against stand-ins, and that OpenTofu declares no version of a secret
         run: infra/bootstrap/mail_key_test.sh
+
+      - name: Test the trigger's one right against stand-ins
+        run: infra/bootstrap/trigger_rights_test.sh
 
       - name: Test the steps and the issue script against stand-ins
         run: cloud/deploy/tests/deploy_test.sh
