@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
 using InfernoCloud.SignIn;
@@ -43,12 +44,26 @@ public sealed class BreakGlassTests(TestCluster cluster)
 
         public Exception? Fails { get; init; }
 
+        /// <summary>How many entries it takes in all before it fails, as Storage that stops answering would; null for no end.</summary>
+        public int? TakesAtMost { get; set; }
+
         public Task WriteAsync(string name, byte[] entry, CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
             if (Fails is not null)
             {
                 throw Fails;
+            }
+
+            if (Written.Count >= TakesAtMost)
+            {
+                throw new OperatorLogFailed("Storage stopped answering");
+            }
+
+            // As Storage's ifGenerationMatch=0: an entry is never replaced.
+            if (Written.Any(each => each.Name == name))
+            {
+                throw new OperatorLogFailed("Storage answered 412: an entry of that name is there already, and is never replaced");
             }
 
             Written.Add((name, entry));
@@ -253,9 +268,9 @@ public sealed class BreakGlassTests(TestCluster cluster)
 
         var (endCode, endSaid) = await Run(mail, log, Ending(alpha.Team, sam.Id));
         Assert.Equal(0, endCode);
-        Assert.Equal(
-            $"{BreakGlassCommand.Done} ended membership {membership} of {sam.Id} in team {alpha.Team} (\"alpha\"), with 1 sign-ins, 0 passes and 0 codes there; "
-                + $"the operator's log keeps break-glass/{membership:D}-ending.json.\n",
+        Assert.Matches(
+            $"^{Regex.Escape($"{BreakGlassCommand.Done} ended membership {membership} of {sam.Id} in team {alpha.Team} (\"alpha\"), with 1 sign-ins, 0 passes and 0 codes there; ")}"
+                + $"the operator's log keeps break-glass/{membership:D}-ending-[0-9a-f-]{{36}}\\.json\\.\n$",
             endSaid
         );
         Assert.Equal(0L, await Look<long>("select count(*) from team.membership where user_id = @user", ("user", sam.User)));
@@ -522,6 +537,183 @@ public sealed class BreakGlassTests(TestCluster cluster)
         Assert.IsType<Inviting.Made>(await InviteAsync("val@example.com"));
         Assert.Equal(0, (await Run(mail, log, Opening(bravo.Team, sam.Id))).Code);
         Assert.Equal((3, 2), (mail.Sent.Count, log.Written.Count));
+    }
+
+    /// <summary>
+    /// The web server may not remove the person a live break-glass names (security-review's
+    /// finding: removed, the break-glass was shut out of the guard and hidden from the members page
+    /// while its membership stayed live). It may still remove an ordinary member's person and the
+    /// person of the team's own grant of support; once the operator has ended the break-glass, it
+    /// may remove that person too.
+    /// </summary>
+    [Fact]
+    public async Task TheWebServerCannotRemoveTheBreakGlassesPersonUntilItEnds()
+    {
+        var (alpha, admin, sam) = await SetUpAsync();
+        var bo = await SupportGrantTests.ListedAsync(cluster, "Bo", Cancel);
+        var pass = await SupportGrantTests.PassAsync(cluster, alpha.User, alpha.Team, Cancel);
+        var granted = Assert.IsType<SignInStep<SupportGranted>.Done>(await SupportGrantTests.GrantAsync(cluster, pass, bo.Id, Cancel)).Made;
+        var (mail, log) = (new RecordingMail(), new RecordingLog());
+        Assert.Equal(0, (await Run(mail, log, Opening(alpha.Team, sam.Id))).Code);
+
+        Task<Guid> PersonOf(Guid membership) => Look<Guid>("select person_id from team.membership where id = @id", ("id", membership));
+        var glass = await Look<Guid>("select person_id from team.membership where team_id = @team and user_id = @user", ("team", alpha.Team), ("user", sam.User));
+        var samsSignIn = await World.SignInAsync(cluster, alpha.Team, sam.User, Cancel);
+        var adminsSignIn = await World.SignInAsync(cluster, alpha.Team, admin.User, Cancel);
+
+        // An admin's request, as the web server, committed (security-review's probe).
+        async Task<string> RemoveAsServerAsync(string statement, params (string, object)[] parameters)
+        {
+            await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+            await using var connection = await database.OpenConnectionAsync(Cancel);
+            await using var transaction = await connection.BeginTransactionAsync(Cancel);
+            await World.EnterAsync(connection, adminsSignIn, Cancel);
+            try
+            {
+                var rows = await connection.RunAsync(statement, Cancel, parameters);
+                await transaction.CommitAsync(Cancel);
+                return $"removed {rows}";
+            }
+            catch (PostgresException refused)
+            {
+                return $"{refused.SqlState}: {refused.MessageText}";
+            }
+        }
+
+        Assert.Equal(
+            $"42501: person {glass} is let in by a break-glass, which only the operator ends",
+            await RemoveAsServerAsync("update team.person set removed_at = now() where support_person_id = @id", ("id", sam.Id))
+        );
+        Assert.Equal(
+            $"42501: person {glass} is let in by a break-glass, which only the operator ends",
+            await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", glass))
+        );
+        Assert.True(await AdmittedAsync(samsSignIn));
+        Assert.Equal(1L, await Look<long>("select count(*) from team.person where id = @id and removed_at is null", ("id", glass)));
+        Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", await PersonOf(granted.Membership))));
+
+        Assert.Equal(0, (await Run(mail, log, Ending(alpha.Team, sam.Id))).Code);
+        Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", glass)));
+        Assert.False(await AdmittedAsync(samsSignIn));
+
+        // Opened again, the break-glass is given a person not removed, and admits.
+        Assert.Equal(0, (await Run(mail, log, Opening(alpha.Team, sam.Id))).Code);
+        var again = await Look<Guid>("select person_id from team.membership where team_id = @team and user_id = @user", ("team", alpha.Team), ("user", sam.User));
+        Assert.NotEqual(glass, again);
+        Assert.Equal(1L, await Look<long>("select count(*) from team.person where id = @id and removed_at is null", ("id", again)));
+        Assert.True(await AdmittedAsync(await World.SignInAsync(cluster, alpha.Team, sam.User, Cancel)));
+
+        // An ordinary member's person, the admin's own here, is removed as before.
+        Assert.Equal("removed 1", await RemoveAsServerAsync("update team.person set removed_at = now() where id = @id", ("id", await PersonOf(admin.Membership))));
+    }
+
+    /// <summary>
+    /// Taking a person off the support list ends their break-glasses, and the operator's log is
+    /// given an entry of each ending before the commit, as `break-glass end` gives one. Without a
+    /// log, or with a log that takes no entry, the removal changes nothing; one rolled back after
+    /// the log took an entry can be run again, as an ending's name is the attempt's; a removal that
+    /// ends no break-glass needs no log.
+    /// </summary>
+    [Fact]
+    public async Task TakingAPersonOffTheListLogsTheEndOfEachBreakGlass()
+    {
+        var (alpha, _, sam) = await SetUpAsync();
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        var (mail, log) = (new RecordingMail(), new RecordingLog());
+        Assert.Equal(0, (await Run(mail, log, Opening(alpha.Team, sam.Id))).Code);
+        Assert.Equal(0, (await Run(mail, log, Opening(bravo.Team, sam.Id))).Code);
+        Task<Guid> MembershipIn(Guid team) =>
+            Look<Guid>("select id from team.membership where team_id = @team and user_id = @user", ("team", team), ("user", sam.User));
+        var (inAlpha, inBravo) = (await MembershipIn(alpha.Team), await MembershipIn(bravo.Team));
+
+        async Task<(int Code, string Said)> RemoveAsync(IOperatorLog? with)
+        {
+            using var output = new StringWriter();
+            var code = await SupportPersonCommand.RunAsync(
+                ["remove", sam.Id.ToString("D")],
+                () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
+                with,
+                "support-person-t3st",
+                output,
+                TimeProvider.System,
+                Cancel
+            );
+            return (code, output.ToString().ReplaceLineEndings("\n"));
+        }
+
+        var before = await Rows();
+        Assert.Equal(
+            (
+                1,
+                $"support-person: failed: the operator's log took no entry (this environment names no operator's log ({StorageOperatorLog.Variable}), and 2 break-glasses would end with no entry). Nothing is changed.\n"
+            ),
+            await RemoveAsync(null)
+        );
+        Assert.Equal(
+            (1, "support-person: failed: the operator's log took no entry (the bucket is away). Nothing is changed.\n"),
+            await RemoveAsync(new RecordingLog { Fails = new OperatorLogFailed("the bucket is away") })
+        );
+
+        // The log takes the first ending's entry and stops: rolled back, the entry kept.
+        log.TakesAtMost = log.Written.Count + 1;
+        var (stopped, stoppedSaid) = await RemoveAsync(log);
+        Assert.Equal(1, stopped);
+        Assert.Matches(
+            $"^support-person: failed: the operator's log took no entry \\(Storage stopped answering\\)\\. Nothing is changed; "
+                + $"the operator's log keeps break-glass/{inAlpha:D}-ending-[0-9a-f-]{{36}}\\.json, entries of an ending rolled back\\.\n$",
+            stoppedSaid
+        );
+        Assert.Equal(before, await Rows());
+        Assert.Equal(3, log.Written.Count);
+
+        // Run again, it is given new names, and the log takes them.
+        log.TakesAtMost = null;
+        var (code, said) = await RemoveAsync(log);
+        Assert.Equal(0, code);
+        Assert.Equal(5, log.Written.Count);
+        var endings = log.Written[3..];
+        Assert.Matches($"^break-glass/{inAlpha:D}-ending-[0-9a-f-]{{36}}\\.json$", endings[0].Name);
+        Assert.Matches($"^break-glass/{inBravo:D}-ending-[0-9a-f-]{{36}}\\.json$", endings[1].Name);
+        Assert.NotEqual(log.Written[2].Name, endings[0].Name);
+        Assert.EndsWith(
+            $"there; 2 were break-glasses, and the operator's log keeps {endings[0].Name}, {endings[1].Name}.\n",
+            said,
+            StringComparison.Ordinal
+        );
+        foreach (var ((_, entry), (team, membership)) in endings.Zip([(alpha.Team, inAlpha), (bravo.Team, inBravo)]))
+        {
+            using var json = JsonDocument.Parse(entry);
+            Assert.Equal(
+                ("break-glass ending", team, sam.Id, sam.User, membership, "support-person-t3st"),
+                (
+                    json.RootElement.GetProperty("action").GetString(),
+                    json.RootElement.GetProperty("team").GetGuid(),
+                    json.RootElement.GetProperty("supportPerson").GetGuid(),
+                    json.RootElement.GetProperty("account").GetGuid(),
+                    json.RootElement.GetProperty("membership").GetGuid(),
+                    json.RootElement.GetProperty("execution").GetString()
+                )
+            );
+        }
+
+        Assert.Equal(0L, await Look<long>("select count(*) from team.membership where user_id = @user", ("user", sam.User)));
+
+        // One with no break-glass is taken off with no log at all.
+        var cy = await SupportGrantTests.ListedAsync(cluster, "Cy", Cancel);
+        using var plain = new StringWriter();
+        Assert.Equal(
+            0,
+            await SupportPersonCommand.RunAsync(
+                ["remove", cy.Id.ToString("D")],
+                () => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command),
+                null,
+                null,
+                plain,
+                TimeProvider.System,
+                Cancel
+            )
+        );
+        Assert.EndsWith("codes there.\n", plain.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
     /// <summary>

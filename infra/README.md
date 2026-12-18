@@ -1396,12 +1396,17 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   log's entry before the commit. Pending invitations to the account are not revoked, as a removal
   revokes them: a support person's team person is never invited.
 - **The team cannot end it**: the removal (`/api/members/remove`) refuses a `by_operator`
-  membership, for the owner and an admin alike, and the page offers no button. Taking the person
-  off the support list still ends it, with every other support membership of theirs, and writes
-  no entry in the operator's log. **Stated**: the guard, the chooser and the pick refuse a
-  membership whose person is removed, and the web server may set a person's `removed_at` (it
-  writes every column of `team.person` but the team), so a taken-over web server, or a later page
-  of the web app, could end a break-glass that way. Nothing of today's web app writes a person.
+  membership, for the owner and an admin alike, and the page offers no button. Nor can the web
+  server shut it out: the guard, the chooser and the pick refuse a membership whose person is
+  removed, and the web server may set a person's `removed_at` (it writes every column of
+  `team.person` but the team), so a trigger on `team.person` (`person_break_glass_kept`, in the
+  policy script) refuses `team_role` a `removed_at` on a person that a live break-glass names
+  (`42501`). An ordinary member's person and a team's own grant's are removed as before; once the
+  break-glass has ended, its person may be too. Taking the person off the support list still ends
+  it, with every other support membership of theirs, and `support-person remove` gives the
+  operator's log an entry of each live break-glass it ends (`-ending-<attempt>.json`, as `break-glass end`
+  does) before the commit: without a log, or with one that takes no entry, nothing is changed;
+  a removal that ends no break-glass needs no log.
 - **Races, tested with real concurrency** (`BreakGlassLockTests`): an opening and a team's grant of
   the same account, both orders (the second finds the first live and is refused); an opening
   while the team removes that account's ended membership (it opens after); an end while the
@@ -1760,12 +1765,13 @@ reached by IAM alone, and is never public whatever a rule grants.
 
 A bucket, `<project>-operator-log` in Tokyo (`modules/platform/operator_log.tf`, behind the switch;
 #434 B9, #443 K2), for what the operator did to a team by command: today the break-glass's
-opening and end, one JSON object each (`break-glass/<membership>-opening.json`, `-ending.json`)
+opening and end (by `break-glass end`, or by `support-person remove`), one JSON object each (`break-glass/<membership>-opening.json`, `-ending-<attempt>.json`: an end
+rolled back after its entry was written is run again under a new name, as an entry is never replaced)
 with the action, the team, the support person, the account, the membership, when, the end and
 the job's execution: ids and times, never a reason, a name or an address. An entry is written
 before its transaction commits, so it names an act begun: the team's audit row (the membership
-made or removed "by the operator") says whether it was made, as the run's last line does. Reached by IAM alone,
-never public.
+made or removed "by the operator") says whether it was made, as the run's last line does.
+Reached by IAM alone, never public.
 
 - **The sign-in service's account may create objects and nothing more**
   (`roles/storage.objectCreator` on this bucket): it neither reads, replaces nor deletes an entry.

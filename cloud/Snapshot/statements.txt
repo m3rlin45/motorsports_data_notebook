@@ -88,8 +88,9 @@ SignInAcrossTeamsSql.SupportMembershipsOfAccount
     team_id uuid
     id uuid
     team_name text
+    is_break_glass boolean
   text
-    | select m.team_id, m.id, o.name as team_name
+    | select m.team_id, m.id, o.name as team_name, m.by_operator and (m.ends_at is null or m.ends_at > now()) as is_break_glass
     | from team.membership m
     | join operator.team o on o.id = m.team_id
     | where m.user_id = @Id and m.support_reason is not null

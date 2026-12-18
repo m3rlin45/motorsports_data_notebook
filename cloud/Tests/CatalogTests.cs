@@ -104,7 +104,7 @@ public sealed class CatalogTests(TestCluster cluster)
                 "each role runs the functions of guard_owner's that name it: grant execute on function "
                     + "guard.support_enter(team uuid, reason text) to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
-                "The policy script made 29 change(s).",
+                "The policy script made 30 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -872,20 +872,21 @@ public sealed class CatalogTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         await using var superuser = cluster.AsSuperuser();
         await superuser.RunAsync("alter table team.membership disable trigger user", Cancel);
+        await superuser.RunAsync("alter table team.person disable trigger user", Cancel);
 
         var lines = await Migrate(ShippedAnd("extra", TestFiles.TeamTable("extra")));
 
         foreach (var trigger in Trigger.All)
         {
-            Assert.Contains($"team.membership has the trigger {trigger.Name}, as written: drop trigger {trigger.Name} on team.membership", lines);
-            Assert.Contains($"team.membership has the trigger {trigger.Name}, as written: {trigger.Create}", lines);
+            Assert.Contains($"team.{trigger.Table} has the trigger {trigger.Name}, as written: drop trigger {trigger.Name} on team.{trigger.Table}", lines);
+            Assert.Contains($"team.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}", lines);
         }
 
         Assert.Contains("The catalog test passed.", lines);
         Assert.Equal(
-            "O,O",
+            "O,O,O",
             await superuser.ScalarAsync<string>(
-                "select string_agg(tgenabled::text, ',') from pg_trigger where tgrelid = 'team.membership'::regclass and not tgisinternal",
+                "select string_agg(tgenabled::text, ',') from pg_trigger where tgrelid in ('team.membership'::regclass, 'team.person'::regclass) and not tgisinternal",
                 Cancel
             )
         );

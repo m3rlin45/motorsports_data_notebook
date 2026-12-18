@@ -193,12 +193,19 @@ public sealed partial class SignInDatabase
     /// ids (<see cref="SignInSql.HoldTeam"/>). Then, named to the database as the operator, each
     /// membership is removed, the account's passes for each of those teams removed, its codes used
     /// and its sign-ins ended, an event written to the account for each team, and the row taken
-    /// off the list. A grant takes the same account first, so the two are one after the other.
+    /// off the list. Last, before the commit, <paramref name="beforeCommit"/> is given the live
+    /// break-glasses it ended (the operator's log's entries): what it throws rolls everything back.
+    /// A grant takes the same account first, so the two are one after the other.
     /// </summary>
     /// <param name="id">The list's id.</param>
+    /// <param name="beforeCommit">Given the live break-glasses ended, an empty list included, before the commit.</param>
     /// <returns>What was ended, or that nobody on the list has the id.</returns>
     /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
-    public Task<SupportRemoval> RemoveSupportPersonAsync(Guid id, CancellationToken cancel) =>
+    public Task<SupportRemoval> RemoveSupportPersonAsync(
+        Guid id,
+        Func<IReadOnlyList<BreakGlassEndedByRemoval>, Task> beforeCommit,
+        CancellationToken cancel
+    ) =>
         database.InTransactionAsync<SupportRemoval>(
             Role,
             async transaction =>
@@ -252,7 +259,12 @@ public sealed partial class SignInDatabase
                     throw new DatabaseException("the support list's row held for update was not taken off the list");
                 }
 
-                return new SupportRemoval.Removed(listed.Name, memberships.Count, teams.Count, passes, codes, signIns);
+                List<BreakGlassEndedByRemoval> breakGlasses =
+                [
+                    .. memberships.Where(each => each.IsBreakGlass).Select(each => new BreakGlassEndedByRemoval(each.TeamId, each.Id, listed.UserId)),
+                ];
+                await beforeCommit(breakGlasses);
+                return new SupportRemoval.Removed(listed.Name, memberships.Count, teams.Count, passes, codes, signIns, breakGlasses.Count);
             },
             cancel,
             Actor.Operator
@@ -337,13 +349,16 @@ public abstract record SupportAdding
     public sealed record AlreadyOnList : SupportAdding;
 }
 
+/// <summary>A live break-glass that a removal from the support list ended: its team, its membership and the support account, for the operator's log.</summary>
+public sealed record BreakGlassEndedByRemoval(Guid Team, Guid Membership, Guid Account);
+
 /// <summary>What came of taking a person off the support list.</summary>
 public abstract record SupportRemoval
 {
     private SupportRemoval() { }
 
-    /// <summary>Taken off: the name, the support memberships removed and their teams, and the passes, codes and sign-ins ended there.</summary>
-    public sealed record Removed(string Name, int Memberships, int Teams, int Passes, int Codes, int SignIns) : SupportRemoval;
+    /// <summary>Taken off: the name, the support memberships removed and their teams, the passes, codes and sign-ins ended there, and how many of the memberships were live break-glasses.</summary>
+    public sealed record Removed(string Name, int Memberships, int Teams, int Passes, int Codes, int SignIns, int BreakGlasses) : SupportRemoval;
 
     /// <summary>Nobody on the list now has the id.</summary>
     public sealed record NotOnList : SupportRemoval;

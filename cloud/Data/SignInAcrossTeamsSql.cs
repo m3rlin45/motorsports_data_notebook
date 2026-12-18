@@ -123,8 +123,9 @@ internal static class SignInAcrossTeamsSql
 
     /// <summary>
     /// Every support membership of an account, in every team, live or ended, by team, with the
-    /// team's name: what a removal from the support list reads under the account's hold and the
-    /// list row's (#434 B9). It crosses teams because a person taken off the list is let out of
+    /// team's name and whether it is a live break-glass (the operator's, not ended), whose end the
+    /// operator's log is given: what a removal from the support list reads under the account's hold
+    /// and the list row's (#434 B9). It crosses teams because a person taken off the list is let out of
     /// every team that let them in, at once, the operator naming no team: it reads the account's
     /// own support memberships and nothing of any other account. Each is then removed one team at a
     /// time, under that team's lock, by a statement bound to the team
@@ -135,7 +136,7 @@ internal static class SignInAcrossTeamsSql
         SupportMembershipOfAccount
     >.Of(
         """
-        select m.team_id, m.id, o.name as team_name
+        select m.team_id, m.id, o.name as team_name, m.by_operator and (m.ends_at is null or m.ends_at > now()) as is_break_glass
         from team.membership m
         join operator.team o on o.id = m.team_id
         where m.user_id = @Id and m.support_reason is not null
@@ -157,4 +158,4 @@ public sealed record TeamOfAccount(Guid Id, string Name, string Role);
 internal sealed record MembershipOfAccount(Guid TeamId, Guid Id);
 
 /// <summary>A support membership of an account's, its team and the team's name.</summary>
-internal sealed record SupportMembershipOfAccount(Guid TeamId, Guid Id, string TeamName);
+internal sealed record SupportMembershipOfAccount(Guid TeamId, Guid Id, string TeamName, bool IsBreakGlass);
