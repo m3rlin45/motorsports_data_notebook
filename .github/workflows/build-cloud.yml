@@ -249,6 +249,9 @@ jobs:
       - name: Test the mail key's script against stand-ins, and that OpenTofu declares no version of a secret
         run: infra/bootstrap/mail_key_test.sh
 
+      - name: Test the Organization policies' script against stand-ins
+        run: infra/bootstrap/policies_test.sh
+
       - name: Test the steps and the issue script against stand-ins
         run: cloud/deploy/tests/deploy_test.sh
 
