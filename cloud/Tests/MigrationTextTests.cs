@@ -138,6 +138,12 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             insert into account.webauthn_ceremony (kind, state, user_id, expires_at)
                 values ('new passkey', '{}', '00000000-0000-7000-8000-0000000000a1', '2026-01-09 00:05+00');
             """,
+        [10] = """
+            insert into operator.team (id, name, status, deleted_at, purge_after, deleted_by)
+                values ('00000000-0000-7000-8000-0000000000e2', 'Seeded deleted team', 'deleted', '2026-01-10 00:00+00',
+                    '2026-01-24 00:00+00', '00000000-0000-7000-8000-0000000000a1');
+            insert into team.team (team_id) values ('00000000-0000-7000-8000-0000000000e2');
+            """,
     };
 
     /// <summary>
@@ -993,7 +999,9 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             ["rewrites the rows of account.sign_in_use", "changes the rows of account.sign_in_use"]
         ),
         ["a dropped column"] = (
-            "alter table team.person drop column removed_at;",
+            // A column nothing else depends on: removed_at has the break-glass's trigger on it
+            // (team.person_break_glass_kept), which would refuse the drop before the gate saw it.
+            "alter table team.person drop column name;",
             ["drops a column of team.person, and its values"]
         ),
     };

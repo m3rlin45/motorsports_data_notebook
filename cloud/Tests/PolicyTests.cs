@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using InfernoCloud.Data;
 using InfernoCloud.Schema;
 using Npgsql;
@@ -151,7 +152,7 @@ public sealed class PolicyTests(TestCluster cluster)
             second
         );
         Assert.Equal(
-            Trigger.All.Select(trigger => $"{Roles.TeamSchema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"),
+            Trigger.All.Select(trigger => $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"),
             second.Where(line => line.Contains(" has the trigger ", StringComparison.Ordinal))
         );
     }
@@ -640,12 +641,13 @@ public sealed class PolicyTests(TestCluster cluster)
     private static string BeforeTheSupportPerson(string rights) =>
         string.Join("\n", rights.Split('\n').Where(line => !line.StartsWith("team.person (support_person_id): ", StringComparison.Ordinal)));
 
-    /// <summary>The columns of existing tables that 0008 and 0009 add, by table: none of a row's from before them.</summary>
+    /// <summary>The columns of existing tables that 0008, 0009 and 0010 add, by table: none of a row's from before them.</summary>
     private static readonly Dictionary<string, string[]> AddedByLaterFiles = new()
     {
         ["team.person"] = ["support_person_id"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
+        ["operator.team"] = ["deleted_at", "purge_after", "deleted_by"],
     };
 
     private async Task<string> RightsOn(NpgsqlDataSource look, string[] tables) =>
@@ -927,7 +929,7 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>
     /// Staging's path to slice 6's tables (#434 B1, B4, B7, B8): the instance as master
     /// 154c2d23bb7d left it (version 5, its policy script recorded, which gave the sign-in service
-    /// the update of an account's every column) takes 0006, 0007, the support list (0008) and the passkeys' names (0009) in one deploy, holding what staging
+    /// the update of an account's every column) takes 0006, 0007, the support list (0008), the passkeys' names (0009) and the team's mark (0010) in one deploy, holding what staging
     /// holds: an account in a team, a team with no member, and a pending invitation. The policy
     /// script's first pass writes the membership audit trigger's new body, takes the update of the
     /// whole account back and gives the two columns that master's statements write; its second gives the new columns their rights; the other
@@ -968,7 +970,7 @@ public sealed class PolicyTests(TestCluster cluster)
             """,
             Cancel
         );
-        string[] changed = ["account.user_account", "team.invitation", "account.credential"];
+        string[] changed = ["account.user_account", "team.invitation", "account.credential", "operator.team"];
         string[] untouched = [.. found.Where(table => !changed.Contains(table))];
         var rightsBefore = await RightsOn(look, untouched);
         string[] records = [Migrator.VersionTable, Migrator.PolicyTable];
@@ -983,15 +985,20 @@ public sealed class PolicyTests(TestCluster cluster)
 
         Assert.Equal(
             [
+                .. GuardStatusRuleWritten,
                 $"the function team.membership_audit is as written: {audit.Create}",
+                .. MarkFunctionsWritten,
                 "signin_role may not update the whole of account.user_account: revoke update on account.user_account from signin_role",
                 "signin_role may update the column email on account.user_account: grant update (email) on account.user_account to signin_role",
                 "signin_role may update the column email_verified_at on account.user_account: "
                     + "grant update (email_verified_at) on account.user_account to signin_role",
+                StatusGiven,
+                .. MarksHeld,
                 "Applying 0006_members.",
                 "Applying 0007_admin_unscoped.",
                 "Applying 0008_support_person.",
                 "Applying 0009_passkey_labels.",
+                "Applying 0010_team_deletion.",
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
                 "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
@@ -1002,6 +1009,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "team_role may update every column but a row's team on every table of team the web server writes: "
                     + "grant update (support_person_id) on team.person to team_role",
                 LabelGiven,
+                .. MarkColumnsGiven,
                 "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
                 "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
                 "signin_role may update the column removed_at on operator.support_person: "
@@ -1014,9 +1022,9 @@ public sealed class PolicyTests(TestCluster cluster)
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 22 change(s).",
+                "The policy script made 32 change(s).",
                 "The catalog test passed.",
-                "The database is at version 9.",
+                "The database is at version 10.",
             ],
             lines
         );
@@ -1064,11 +1072,14 @@ public sealed class PolicyTests(TestCluster cluster)
         var six = MigrationFile.Shipped().Where(file => file.Version <= 6).ToList();
         Assert.Equal("The database is at version 6.", (await Migrate(six))[^1]);
 
-        // This release's statements read a passkey's name (0009): the column is there while the
-        // rows are written, and taken away before the deploy, which finds them as 0006 left them.
+        // This release's statements read a passkey's name (0009), and its trigger on the registry
+        // (made by its policy script with the six files) reads a team's mark (0010): the columns
+        // are there while the rows are written, and taken away before the deploy, which finds them
+        // as 0006 left them.
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync("alter table account.credential add column label text", Cancel);
+            await hand.RunAsync("alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid", Cancel);
         }
 
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -1078,6 +1089,7 @@ public sealed class PolicyTests(TestCluster cluster)
         await look.RunAsync(
             """
             alter table account.credential drop column label;
+            alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
             grant update (birth_date, country) on account.user_account to signin_role;
             update team.membership set role = 'admin' where id = @admin;
             update team.membership set scoped = true where id = @scoped;
@@ -1098,7 +1110,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     /// <summary>
     /// Every row of the team's, the accounts' and the operator's tables, as JSON, but for the
-    /// migration's own records, the columns of tables before them that 0008 and 0009 add, and the
+    /// migration's own records, the columns of tables before them that 0008, 0009 and 0010 add, and the
     /// tables given (which a later file makes, so that the rows before a deploy can be held to the
     /// rows after it).
     /// </summary>
@@ -1192,16 +1204,18 @@ public sealed class PolicyTests(TestCluster cluster)
         "Applying 0007_admin_unscoped.",
         "Applying 0008_support_person.",
         "Applying 0009_passkey_labels.",
+        "Applying 0010_team_deletion.",
         "team_role may update every column but a row's team on every table of team the web server writes: "
             + "grant update (support_person_id) on team.person to team_role",
         LabelGiven,
+        .. MarkColumnsGiven,
         "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
         "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
         "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
-        "The policy script made 8 change(s).",
+        "The policy script made 11 change(s).",
         "The catalog test passed.",
-        "The database is at version 9.",
+        "The database is at version 10.",
     ];
 
     /// <summary>
@@ -1293,7 +1307,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 9, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 10, as the files are."],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1390,7 +1404,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 9, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 10, as the files are."],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1426,9 +1440,10 @@ public sealed class PolicyTests(TestCluster cluster)
     /// A passkey's name and a ceremony's account (0009) over the rows of the release before, which
     /// staging's real accounts hold and nothing fills in: an instance at the support list (0008),
     /// with an account whose passkey has signed in, a sign-in ceremony opened and not answered,
-    /// and a recovery opened and not finished, takes 0009 in one deploy, which changes no row it
-    /// found (each new column empty on every row) and gives the sign-in service the update of a
-    /// passkey's name and nothing else. After it the ceremonies are answered as before, a second
+    /// and a recovery opened and not finished, takes 0009 in one deploy, with the team's mark
+    /// (0010) after it, which changes no row it found (each new column empty on every row) and
+    /// gives the sign-in service the update of a passkey's name and, with 0010, of a team's status
+    /// and mark. After it the ceremonies are answered as before, a second
     /// passkey is added and named, and the next deploy changes nothing.
     /// </summary>
     [Fact]
@@ -1454,6 +1469,7 @@ public sealed class PolicyTests(TestCluster cluster)
             $"""
             alter table account.credential drop column label;
             alter table account.webauthn_ceremony drop column user_id;
+            {TeamMarksTakenAway}
             delete from {Migrator.VersionTable} where version >= 9;
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
             """,
@@ -1476,7 +1492,19 @@ public sealed class PolicyTests(TestCluster cluster)
         var lines = await Migrate(MigrationFile.Shipped());
 
         Assert.Equal(
-            ["Applying 0009_passkey_labels.", LabelGiven, "The policy script made 1 change(s).", "The catalog test passed.", "The database is at version 9."],
+            [
+                .. GuardStatusRuleWritten,
+                .. MarkFunctionsWritten,
+                StatusGiven,
+                .. MarksHeld,
+                "Applying 0009_passkey_labels.",
+                "Applying 0010_team_deletion.",
+                LabelGiven,
+                .. MarkColumnsGiven,
+                "The policy script made 11 change(s).",
+                "The catalog test passed.",
+                "The database is at version 10.",
+            ],
             lines
         );
         Assert.Equal(rows, await RowsOf(look, held));
@@ -1523,6 +1551,175 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>What a deploy says as it gives the sign-in service the update of a passkey's name (0009).</summary>
     private const string LabelGiven =
         "signin_role may update the column label on account.credential: grant update (label) on account.credential to signin_role";
+
+    /// <summary>
+    /// What 0010 and this release's policy script add, taken away by hand: the columns of a team's
+    /// mark, the trigger that holds its moves with its function, and the sign-in service's update
+    /// of a team's status. An instance of the release before holds none of them.
+    /// </summary>
+    private static string TeamMarksTakenAway => $"""
+        {ReleaseBeforesGuard()}
+        drop function {Roles.OperatorSchema}.team_status_moves() cascade;
+        drop function {Roles.OperatorSchema}.team_mark_audit() cascade;
+        alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
+        revoke update (status) on operator.team from {Roles.SignIn};
+        """;
+
+    /// <summary>
+    /// The guard's resolve and entry as the release before wrote them: an active team alone
+    /// admitted, and no request made read-only.
+    /// </summary>
+    private static string ReleaseBeforesGuard()
+    {
+        var resolve = Function.All.Single(function => function.Schema == Roles.GuardSchema && function.Name == "resolve").Create;
+        var enter = Function.All.Single(function => function.Schema == Roles.GuardSchema && function.Name == "enter").Create;
+        var resolveBefore = Regex.Replace(resolve, @"and \(o\.status = 'active'\s+or \(o\.status = 'deleted'[^;]*\);", "and o.status = 'active';");
+        var enterBefore = Regex.Replace(enter, @"\s*-- A team admitted while it is not active.*?end if;", "", RegexOptions.Singleline);
+        Assert.NotEqual(resolve, resolveBefore);
+        Assert.NotEqual(enter, enterBefore);
+        return $"{resolveBefore};\n{enterBefore};";
+    }
+
+    /// <summary>
+    /// What a deploy says as it writes the guard's status rule (ruling 109) over the release
+    /// before's: the resolve that names the statuses it admits, and the entry that makes a request
+    /// to a team that is not active read-only.
+    /// </summary>
+    private static string[] GuardStatusRuleWritten =>
+        [
+            .. new[] { "resolve", "enter" }.Select(name =>
+                $"the function guard.{name} is as written: {Function.All.Single(function => function.Schema == Roles.GuardSchema && function.Name == name).Create}"
+            ),
+        ];
+
+    /// <summary>What a deploy says as it gives the sign-in service the update of a team's status, a column the registry had before 0010.</summary>
+    private const string StatusGiven = "signin_role may update the column status on operator.team: grant update (status) on operator.team to signin_role";
+
+    /// <summary>What a deploy says as it makes the registry's two triggers, on the registry it finds: the one that holds the moves of a team's mark, and the one that writes their audit rows.</summary>
+    private static string[] MarksHeld =>
+        [
+            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+                $"operator.team has the trigger {name}, as written: {Trigger.All.Single(trigger => trigger.Name == name).Create}"
+            ),
+        ];
+
+    /// <summary>What a deploy says as it writes the two functions of the registry's triggers: the moves of a mark, and their audit rows.</summary>
+    private static string[] MarkFunctionsWritten =>
+        [
+            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+                $"the function operator.{name} is as written: {Function.All.Single(function => function.Name == name).Create}"
+            ),
+        ];
+
+    /// <summary>What a deploy says as it gives the sign-in service the update of the columns 0010 adds.</summary>
+    private static string[] MarkColumnsGiven =>
+        [
+            .. new[] { "deleted_at", "purge_after", "deleted_by" }.Select(column =>
+                $"signin_role may update the column {column} on operator.team: grant update ({column}) on operator.team to signin_role"
+            ),
+        ];
+
+    /// <summary>
+    /// A team's mark (0010; #433, rulings 107 to 109) over the rows of the release before, which
+    /// staging holds: an instance one file before it, with a team, its owner and a driver, an
+    /// invitation pending and a team suspended by hand, takes 0010 in one deploy. The policy
+    /// script's first pass makes the trigger's function, gives the sign-in service the update of a
+    /// team's status and makes the trigger on the registry it finds; its second gives the update
+    /// of the new columns; no row is changed and every new column of every row is empty; the rights
+    /// on every other table are as they were. After it a team is made, marked and restored, and
+    /// the next deploy changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceOfTheReleaseBeforeTakesTheTeamMarksInOneDeploy()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Dee Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            update operator.team set status = 'suspended', status_reason = 'unpaid' where id = @bravo;
+            insert into team.person (team_id, id, name) values (@team, @person, 'Made-up Invited Driver');
+            insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
+            values (@team, uuidv7(), 'invited@alpha.example', 'driver', @person, @by, sha256(@person::text::bytea), now() + interval '7 days');
+            {TeamMarksTakenAway}
+            delete from {Migrator.VersionTable} where version >= 10;
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel,
+            ("bravo", bravo.Team),
+            ("team", alpha.Team),
+            ("person", Guid.CreateVersion7()),
+            ("by", alpha.Person)
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        string[] untouched = [.. found.Where(table => table != "operator.team")];
+        var rights = await RightsOn(look, untouched);
+        string[] held = [.. found.Where(table => table != Migrator.VersionTable && table != Migrator.PolicyTable)];
+        var rows = await RowsOf(look, held);
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        Assert.Equal(
+            [
+                .. GuardStatusRuleWritten,
+                .. MarkFunctionsWritten,
+                StatusGiven,
+                .. MarksHeld,
+                "Applying 0010_team_deletion.",
+                .. MarkColumnsGiven,
+                "The policy script made 10 change(s).",
+                "The catalog test passed.",
+                "The database is at version 10.",
+            ],
+            lines
+        );
+        Assert.Equal(rows, await RowsOf(look, held));
+        Assert.Equal(rights, await RightsOn(look, untouched));
+        Assert.Equal(
+            "teams 2, marked 0, suspended 1, invitations pending 1",
+            await look.ScalarAsync<string>(
+                """
+                select format('teams %s, marked %s, suspended %s, invitations pending %s',
+                    (select count(*) from operator.team),
+                    (select count(*) from operator.team where deleted_at is not null or purge_after is not null or deleted_by is not null),
+                    (select count(*) from operator.team where status = 'suspended'),
+                    (select count(*) from team.invitation where accepted_at is null and email is not null))
+                """,
+                Cancel
+            )
+        );
+
+        // The release's flows on what the release before left: a team made, marked by the sign-in
+        // service's role, and restored by its owner with a pass the passkey just made.
+        await World.MakeTeamAsync(cluster, "charlie", Cancel);
+        await TeamDeletionTests.MarkAsync(cluster, alpha.Team, alpha.User, Cancel);
+        var pass = World.MadeUp();
+        await look.RunAsync(
+            "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @pass, now() + interval '5 minutes')",
+            Cancel,
+            ("user", alpha.User),
+            ("pass", pass)
+        );
+        await using (var database = cluster.Service(TestCluster.Logins.SignIn))
+        {
+            Assert.IsType<SignInStep<MarkMoved>.Done>(await new SignInDatabase(database).RestoreTeamAsync(pass, alpha.Team, Cancel));
+        }
+
+        Assert.Equal("active", await look.ScalarAsync<string>("select status from operator.team where id = @id", Cancel, ("id", alpha.Team)));
+        await NothingToChange();
+    }
 
     /// <summary>What a deploy says as it takes back the release before's update of a birth date and of a country.</summary>
     private static readonly string[] BirthDateAndCountryTakenBack =
@@ -1634,7 +1831,7 @@ public sealed class PolicyTests(TestCluster cluster)
             first = connection.RunAsync(SignInSql.HoldTeam.Text, Cancel, ("team", alpha.Team));
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding!.RollbackAsync(Cancel);
-            Assert.Equal("The database is at version 9.", (await migrating)[^1]);
+            Assert.Equal("The database is at version 10.", (await migrating)[^1]);
         }
 
         string ended;
@@ -1677,21 +1874,21 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (changeFirst)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 9.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 10.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 9."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 10."), (ended, migrated));
         }
 
         Assert.Equal(
             ended == "committed" ? "engineer" : "viewer",
             await look.ScalarAsync<string>("select role from team.membership where id = @id", Cancel, ("id", viewer))
         );
-        if (migrated != "The database is at version 9.")
+        if (migrated != "The database is at version 10.")
         {
             Assert.Equal(6, await look.ScalarAsync<int>($"select max(version) from {Migrator.VersionTable}", Cancel));
-            Assert.Equal("The database is at version 9.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 10.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -1767,6 +1964,7 @@ public sealed class PolicyTests(TestCluster cluster)
             drop index team.invitation_team_id_created_at_idx, team.invitation_email_created_at_idx;
             drop table operator.support_person;
             alter table team.person drop column support_person_id;
+            {TeamMarksTakenAway}
             delete from {Migrator.VersionTable} where version >= 6;
             {(audit with { Body = MastersMembershipAudit }).Create};
             revoke update on account.user_account from {Roles.SignIn};
@@ -1918,11 +2116,11 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (deadlock)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 9.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 10.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 9."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 10."), (ended, migrated));
         }
 
         await using var look = cluster.AsSuperuser();
@@ -1934,7 +2132,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
         }
 
-        if (migrated != "The database is at version 9.")
+        if (migrated != "The database is at version 10.")
         {
             Assert.Equal(
                 "version 5, no birth date",
@@ -1947,7 +2145,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     Cancel
                 )
             );
-            Assert.Equal("The database is at version 9.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 10.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -1985,7 +2183,7 @@ public sealed class PolicyTests(TestCluster cluster)
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding.RollbackAsync(Cancel);
 
-            Assert.Equal("The database is at version 9.", (await migrating.WaitAsync(TimeSpan.FromMinutes(2), Cancel))[^1]);
+            Assert.Equal("The database is at version 10.", (await migrating.WaitAsync(TimeSpan.FromMinutes(2), Cancel))[^1]);
             await first.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
             foreach (var statement in statements.Skip(1))
             {
@@ -2063,7 +2261,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
         """;
 
-    /// <summary>The columns 0006, 0008 and 0009 add, by table: null, or false, on every row they find.</summary>
+    /// <summary>The columns 0006, 0008, 0009 and 0010 add, by table: null, or false, on every row they find.</summary>
     private static readonly Dictionary<string, string[]> ColumnsAdded = new()
     {
         ["account.user_account"] = ["birth_date", "country"],
@@ -2073,10 +2271,12 @@ public sealed class PolicyTests(TestCluster cluster)
         ["team.person"] = ["support_person_id"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
+        // 0010's, which the same path takes.
+        ["operator.team"] = ["deleted_at", "purge_after", "deleted_by"],
     };
 
     /// <summary>
-    /// Every row of the tables given, but for the columns 0006, 0008 and 0009 add to that table, as one
+    /// Every row of the tables given, but for the columns 0006, 0008, 0009 and 0010 add to that table, as one
     /// line each: to see that a release changes no row it found.
     /// </summary>
     private async Task<string> RowsOf(NpgsqlDataSource look, string[] tables)

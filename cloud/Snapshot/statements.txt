@@ -50,6 +50,26 @@ SignInAcrossTeamsSql.LiveMembershipsOfAccount
     | where m.user_id = @Id and (m.ends_at is null or m.ends_at > now())
     | order by m.team_id
 
+SignInAcrossTeamsSql.MarkedTeamsOfAccount
+  file Data/SignInAcrossTeamsSql.cs
+  arguments AccountId
+    @Id uuid
+    @team uuid
+  row MarkedTeamOfAccount
+    id uuid
+    name text
+    role text
+    status text
+    deleted_at timestamp with time zone
+    purge_after timestamp with time zone
+  text
+    | select o.id, o.name, m.role, o.status, o.deleted_at, o.purge_after
+    | from team.membership m
+    | join team.person p on p.team_id = m.team_id and p.id = m.person_id and p.removed_at is null
+    | join operator.team o on o.id = m.team_id and o.status in ('deleted', 'purging')
+    | where m.user_id = @Id and (m.ends_at is null or m.ends_at > now())
+    | order by o.name, o.id
+
 SignInAcrossTeamsSql.MembershipsOfAccountToDelete
   file Data/SignInAcrossTeamsSql.cs
   arguments AccountId
@@ -88,8 +108,9 @@ SignInAcrossTeamsSql.SupportMembershipsOfAccount
     team_id uuid
     id uuid
     team_name text
+    is_break_glass boolean
   text
-    | select m.team_id, m.id, o.name as team_name
+    | select m.team_id, m.id, o.name as team_name, m.by_operator and (m.ends_at is null or m.ends_at > now()) as is_break_glass
     | from team.membership m
     | join operator.team o on o.id = m.team_id
     | where m.user_id = @Id and m.support_reason is not null
@@ -286,6 +307,15 @@ SignInSql.AddressOfAccount
     email text
   text
     | select email from account.user_account where id = @Id
+
+SignInSql.AnyMembershipOfTeam
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from team.membership where team_id = @team) as is_taken
 
 SignInSql.AuditAddressChange
   file Data/SignInSql.cs
@@ -697,6 +727,16 @@ SignInSql.HoldActingMember
     | where m.team_id = @team and m.user_id = @User and (m.ends_at is null or m.ends_at > now())
     | for share of m
 
+SignInSql.HoldOwnerOfMarkedTeam
+  file Data/SignInSql.cs
+  arguments MemberAt
+    @Team uuid
+    @User uuid
+  row RowId
+    id uuid
+  text
+    | select id from team.membership where team_id = @team and user_id = @User and role = 'owner' for share
+
 SignInSql.HoldPasskeysOfAccount
   file Data/SignInSql.cs
   arguments AccountId
@@ -706,6 +746,17 @@ SignInSql.HoldPasskeysOfAccount
     id uuid
   text
     | select id from account.credential where user_id = @Id order by id for update
+
+SignInSql.HoldRegistryRow
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row RegistryHold
+    name text
+    status text
+    is_restorable boolean
+  text
+    | select name, status, coalesce(purge_after > now(), false) as is_restorable from operator.team where id = @team for update
 
 SignInSql.HoldSupportPerson
   file Data/SignInSql.cs
@@ -801,6 +852,21 @@ SignInSql.InvitablePerson
     |         where i.team_id = @team and i.person_id = p.id and i.accepted_at is null and i.revoked_at is null
     |             and i.expires_at > now()
     |     )
+
+SignInSql.InvitationOfMarkedTeam
+  file Data/SignInSql.cs
+  arguments InvitationAt
+    @Team uuid
+    @TokenHash bytea
+  row Taken
+    is_taken boolean
+  text
+    | select exists (
+    |     select from team.invitation i
+    |     join operator.team o on o.id = @team and o.status in ('deleted', 'purging')
+    |     where i.team_id = @team and i.token_hash = @TokenHash and i.accepted_at is null and i.expires_at > now()
+    |         and i.revoked_at is null and i.email is not null
+    | ) as is_taken
 
 SignInSql.InvitationToAccept
   file Data/SignInSql.cs
@@ -1052,6 +1118,28 @@ SignInSql.MakeSupportTeamPerson
   row None
   text
     | insert into team.person (team_id, id, name, support_person_id) values (@team, @Id, @Name, @SupportPerson)
+
+SignInSql.MarkOfTeam
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row TeamMarkRow
+    deleted_at timestamp with time zone
+    purge_after timestamp with time zone
+    deleted_by uuid
+  text
+    | select deleted_at, purge_after, deleted_by from operator.team where id = @team and status = 'deleted'
+
+SignInSql.MarkTeam
+  file Data/SignInSql.cs
+  arguments TeamMark
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | update operator.team set status = 'deleted', deleted_at = now(),
+    |     purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @User
+    | where id = @team and status = 'active'
 
 SignInSql.MemberOfTeam
   file Data/SignInSql.cs
@@ -1359,6 +1447,14 @@ SignInSql.PromoteToOwner
     |         where a.id = @User and a.birth_date <= @BornBy
     |     )
 
+SignInSql.PurgeTeamNow
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row None
+  text
+    | update operator.team set purge_after = now() where id = @team and status = 'deleted' and purge_after > now()
+
 SignInSql.RecordAddressChange
   file Data/SignInSql.cs
   arguments SecurityEvent
@@ -1535,6 +1631,39 @@ SignInSql.RecordSupportGranted
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'let in as support', @Detail)
 
+SignInSql.RecordTeamDeleted
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team deleted', @Detail)
+
+SignInSql.RecordTeamPurgeNow
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team to be purged', @Detail)
+
+SignInSql.RecordTeamRestored
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team restored', @Detail)
+
 SignInSql.RecoverableAccount
   file Data/SignInSql.cs
   arguments Address
@@ -1655,6 +1784,15 @@ SignInSql.RenamePasskey
   text
     | update account.credential set label = @Label where id = @Passkey and user_id = @User returning id
 
+SignInSql.RestoreTeam
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row None
+  text
+    | update operator.team set status = 'active', deleted_at = null, purge_after = null, deleted_by = null
+    | where id = @team and status = 'deleted' and purge_after > now()
+
 SignInSql.RevokeInvitation
   file Data/SignInSql.cs
   arguments InvitationOf
@@ -1712,6 +1850,15 @@ SignInSql.ShareAccount
     id uuid
   text
     | select id from account.user_account where id = @Id for share
+
+SignInSql.ShareRegistryRow
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select status = 'active' as is_taken from operator.team where id = @team for share
 
 SignInSql.SpendAssertion
   file Data/SignInSql.cs
