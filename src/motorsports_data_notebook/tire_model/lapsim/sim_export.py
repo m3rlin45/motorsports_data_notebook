@@ -13,7 +13,11 @@ It is made as the standing holdout's ``served`` arm makes a cell's
 (:func:`~.pressure_gate.held_out_drive`, here with nothing held out): the
 car fitted on all its laps, its limit, the driver's braking use and the
 typical use; the fed use per raw car, the layout's own where the raw car
-has run it, else the median over its layouts. ``lapsim export-entries``
+has run it, else the median over its layouts; and its wet fed use
+(``fed.wet``, :func:`~.pressure_gate.fed_uses`: the same of its wet
+sessions, the layout's own where it has run the layout in the wet, else
+the median over its layouts, else its car model's), which is the lap a
+wet entry stands for. ``lapsim export-entries``
 writes it, after the gates it rests on (B2's tracks, C2's car fit) on the
 same data.
 
@@ -148,11 +152,32 @@ def build_exports(
                     "sessions": int(lay["sessions"]) if lay else 0,
                     "layouts": sorted(own["layouts"]),
                 }
+                if "wet" in own:
+                    exp.fed["wet"] = wet_fed(own["wet"], layout)
                 exp.assumes = {**exp.assumes, "powertrain": engine if engines else None}
                 out[(raw_car, layout)] = exp.rounded(DIGITS)
                 cars[model.car] = model
                 notes.append({"car": raw_car, "layout_id": layout, "made": True})
     return out, cars, notes
+
+
+def wet_fed(wet: dict, layout: str) -> dict:
+    """An export's ``fed.wet`` from a raw car's wet fed use
+    (:func:`~.pressure_gate.fed_uses`): the use at ``layout``, where it is
+    from and the wet sessions and layouts behind it."""
+    lay = wet["layouts"].get(layout)
+    if lay:
+        where = "the raw car's wet sessions at this layout"
+    elif wet["layouts"]:
+        where = "the median over the raw car's layouts with wet sessions (none at this one)"
+    else:
+        where = "the car model's raw cars with wet sessions (" + ", ".join(wet["from"]) + ")"
+    return {
+        "use": float((lay or wet)["use"]),
+        "from": where,
+        "sessions": int(lay["sessions"]) if lay else 0,
+        "layouts": sorted(wet["layouts"]),
+    }
 
 
 def write_exports(
@@ -330,6 +355,8 @@ def export_entries(
     rows: list[dict[str, Any]] = []
     for (raw_car, layout), exp in sorted(exports.items()):
         f = out_dir / file_name(raw_car, layout)
+        wet = exp.fed.get("wet") or {}
+        wet_use = float(wet.get("use", float("nan")))
         rows.append(
             {
                 "raw_car": raw_car,
@@ -338,6 +365,13 @@ def export_entries(
                 "fed_use": round(float(exp.fed["use"]), 4),
                 "fed_lap_s": round(exp.lap_time_at(float(exp.fed["use"])), 2),
                 "fed_from": "layout" if exp.fed.get("sessions") else "car",
+                "wet_fed_use": round(wet_use, 4),
+                "wet_fed_lap_s": round(exp.lap_time_at(wet_use), 2),
+                "wet_fed_from": (
+                    ""
+                    if not wet
+                    else "layout" if wet.get("sessions") else "car" if wet["layouts"] else "model"
+                ),
                 "knots": len(exp.use),
                 "kb": round(f.stat().st_size / 1024.0, 1),
             }

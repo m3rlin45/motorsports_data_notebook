@@ -262,9 +262,9 @@ CASES: list[tuple[str, dict]] = [
     # the logged out-lap beside it, read at a target and with none; the
     # pace flags under the fastest knot and outside the logged pace; cells
     # only the simulation covers (the Inferno 86 at Suzuka, a formula car at
-    # Motegi); a raw car's wet, simulated where the cell has a logged wet
-    # lap time and falling back to the dry where it has no wet entry
-    # (pinned to entry_coverage either way).
+    # Motegi); a raw car's wet, simulated at its wet fed use whether or not
+    # the cell has a logged wet lap (pinned to entry_coverage), and the
+    # pooled car's wet falling back to the dry where it has no wet entry.
     (
         "tsukuba_KKSII_dry_sim_lap5",
         {
@@ -335,10 +335,21 @@ CASES: list[tuple[str, dict]] = [
         },
     ),
     (
-        "suzuka_KKF_wet_falls_back_to_dry",
+        "suzuka_KKF_wet_sim_only",
         {
             "track": "suzuka",
             "car": "KK-F",
+            "lap_within_stint": 10,
+            "track_condition": "wet",
+            "ambient_temp_c": 15.0,
+            "target_hot_pressure_bar": 1.7,
+        },
+    ),
+    (
+        "suzuka_FJ_pooled_wet_falls_back_to_dry",
+        {
+            "track": "suzuka",
+            "car": "FJ",
             "lap_within_stint": 10,
             "track_condition": "wet",
             "ambient_temp_c": 15.0,
@@ -387,12 +398,17 @@ EXPECT: dict[str, dict] = {
     "tsukuba_KKSII_dry_sim_target_slower_than_support": {"pace_status": "outside_support"},
     "suzuka_Inferno_dry_sim_only": {"uses_simulation": True, "outlap": "sim"},
     "motegi_KKF_dry_sim_only": {"uses_simulation": True, "outlap": "sim"},
-    # the wet: a cell's own logged wet entry, a simulated wet row, and the
-    # wet -> dry fallback where the cell has no wet entry
+    # the wet: a cell's own logged wet entry, a simulated wet row (with and
+    # without a logged wet lap at the cell), and the wet -> dry fallback
+    # where the pooled car has no wet entry
     "tsukuba_FJ_pooled_wet_lap10": {"uses_simulation": False, "heat_step": "exact"},
     "tsukuba_KKSII_wet_sim_lap10": {"uses_simulation": True, "heat_step": "exact"},
     "fuji_KKFV2_wet_lap10": {"uses_simulation": True, "heat_step": "exact"},
-    "suzuka_KKF_wet_falls_back_to_dry": {"uses_simulation": False, "heat_step": "fallback(dry)"},
+    "suzuka_KKF_wet_sim_only": {"uses_simulation": True, "heat_step": "exact"},
+    "suzuka_FJ_pooled_wet_falls_back_to_dry": {
+        "uses_simulation": False,
+        "heat_step": "fallback(dry)",
+    },
     # the compound K: the car's wet K times the multiplier on every corner
     "tsukuba_Inferno_wet_A050_car_k_x_multiplier": {"k_step": CAR_K_X_MULTIPLIER},
     "tsukuba_KKSII_wet_compound_DRY_car_k_x_multiplier": {"k_step": CAR_K_X_MULTIPLIER},
