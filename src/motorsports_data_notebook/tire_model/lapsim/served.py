@@ -19,9 +19,13 @@ What is served at a (track, car, condition) the simulation covers:
   track), so a wet cell is the wet car run on the track and needs no
   logged wet lap (:attr:`ServeRules.wet_lap_time`; the committee read the
   dry fed use in every condition);
-- **the out-lap** is the cell's own logged out-lap where the model has one
-  (the simulated out-lap is driven at the flying knob, which a real
-  out-lap is not, #377), else, by :attr:`ServeRules.outlap`, the model's
+- **the out-lap** is the simulated one in every simulated cell, the part
+  from the pit exit's join to the line driven at the cell's *out-lap use*
+  (:mod:`.outlap`, #377: read from the raw car's logged out-laps, the
+  layout's own where it has them there, by condition), or at the flying lap's use where the
+  export has no out-lap use for the condition. Until #377 it was the
+  cell's own logged out-lap where the model had one, else, by
+  :attr:`ServeRules.outlap`, the model's
   fallback chain (``"chain"``, the committee's ``table_logout``) or the
   simulated out-lap (``"sim"``);
 - **the rows** of a raw car pooled under another (the FJ's KK-SII, KK-F,
@@ -54,6 +58,9 @@ import numpy as np
 from . import pressure as pr
 
 OUTLAP_CHAIN = "chain"
+OUTLAP_ALWAYS = "always"
+OUT_FLYING = "flying"
+OUT_WARM_UP = "warm_up"
 OUTLAP_SIM = "sim"
 ROWS_POOLED = "pooled"
 ROWS_RAW = "raw"
@@ -74,7 +81,15 @@ _TABLES = (
 class ServeRules:
     """How a simulated entry is read and placed (module docstring)."""
 
+    #: The out-lap of a simulated cell: the model's own chain (``"chain"``,
+    #: no simulated out-lap), the simulated one only where the chain
+    #: reaches no logged out-lap of the car (``"sim"``, what shipped until
+    #: #377), or the simulated one in every simulated cell (``"always"``).
     outlap: str = OUTLAP_CHAIN
+    #: The use the simulated out-lap is driven at: the flying lap's
+    #: (``"flying"``) or the cell's out-lap use where the export has one
+    #: (``"warm_up"``, #377, :mod:`.outlap`).
+    outlap_use: str = OUT_FLYING
     rows: str = ROWS_POOLED
     #: The use a wet entry is read at: the dry fed use (``"fed"``, the
     #: committee's) or the raw car's wet fed use (``"wet_fed"``, what ships).
@@ -89,14 +104,26 @@ class ServeRules:
 #: model's own out-lap chain.
 COMMITTEE = ServeRules()
 #: What ships: the export's numbers as committed (7 significant digits).
-SHIPPING = ServeRules(outlap=OUTLAP_SIM, rows=ROWS_RAW, wet_lap_time=LAP_WET_FED, digits=7)
+SHIPPING = ServeRules(
+    outlap=OUTLAP_ALWAYS,
+    outlap_use=OUT_WARM_UP,
+    rows=ROWS_RAW,
+    wet_lap_time=LAP_WET_FED,
+    digits=7,
+)
 #: By name (``check-pressure-holdout --served-rules``); the steps between
 #: the two, one rule each, are named after what they add, and
 #: ``shipping_unrounded`` is what ships with the table as driven.
+#: ``logged_outlap`` and ``flying_outlap`` are what ships but for the
+#: out-lap, the two it is held against (#377's gate): the logged out-lap
+#: wherever the chain reaches one of the car's (what shipped before), and
+#: the simulated out-lap in every cell but driven at the flying lap's use.
 RULES = {
     "committee": COMMITTEE,
     "sim_outlap": replace(COMMITTEE, outlap=OUTLAP_SIM),
     "raw_rows": replace(COMMITTEE, outlap=OUTLAP_SIM, rows=ROWS_RAW),
+    "logged_outlap": replace(SHIPPING, outlap=OUTLAP_SIM, outlap_use=OUT_FLYING),
+    "flying_outlap": replace(SHIPPING, outlap_use=OUT_FLYING),
     "shipping_unrounded": replace(SHIPPING, digits=None),
     "shipping": SHIPPING,
 }
@@ -161,7 +188,9 @@ def sim_entry(
     same track (gate D2: no wet term), so the wet car's lap needs no
     logged wet lap time. There is no entry where the raw car has no wet
     fed use (no raw car of its model has a wet session), or the table has
-    no lap of the use (it lies outside the knots)."""
+    no lap of the use (it lies outside the knots). The entry's out-lap is
+    driven at the condition's out-lap use under ``outlap_use="warm_up"``
+    (:meth:`~.pressure.SimSource.entry`)."""
     use: float | None = fed_use
     if condition != "dry" and rules.wet_lap_time == LAP_WET_FED:
         use = wet_use
@@ -170,7 +199,8 @@ def sim_entry(
             None,
             f"no {condition} fed use: no raw car of the car model has a {condition} session",
         )
-    entry = src.entry(factor, use=use)
+    warm = condition if rules.outlap_use == OUT_WARM_UP else None
+    entry = src.entry(factor, use=use, warm_up=warm)
     if entry is None:
         return None, f"the {condition} fed use ({use:.3f}) is outside the pace table's knots"
     return entry, SIM
@@ -236,7 +266,9 @@ def serve(
     stays the logged one. The committee's ``rows="pooled"`` puts the entry
     in place of the pooled row, with the cell's raw rows taken out."""
     car = pooled_as(model, raw_car)
-    keep_out = logged_outlap(model, track, raw_car, condition) or rules.outlap == OUTLAP_CHAIN
+    keep_out = rules.outlap == OUTLAP_CHAIN or (
+        rules.outlap == OUTLAP_SIM and logged_outlap(model, track, raw_car, condition)
+    )
     skip = {"outlap_typ_by_track_car_cond": keep_out}
     if rules.rows == ROWS_POOLED:
         placed = pr.place(model, track, car, condition, entry)

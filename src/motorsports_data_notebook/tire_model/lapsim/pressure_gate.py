@@ -65,6 +65,7 @@ from . import geometry as geo
 from . import heat_gate as hg
 from . import heat_match as hm
 from . import holdout as ho
+from . import outlap as ol
 from . import pace
 from . import pressure as pr
 from . import samples as smp
@@ -477,8 +478,9 @@ class Sim:
     family, the air, the tracks, each car's own fit (``full``) with its
     days' shift points and gears, the laps the fed use is read from
     (``fed``: one row per dry session, its median flying lap; ``fed_wet``:
-    the same of the wet sessions) and the dry build laps of the model cars
-    binned in both frames."""
+    the same of the wet sessions), the sessions the out-lap use is read
+    from (``outs``, :func:`.outlap.sessions`) and the dry build laps of
+    the model cars binned in both frames."""
 
     root: Path
     tracks_dir: Path | None
@@ -497,6 +499,7 @@ class Sim:
     sensor: dict[tuple[str, int], tuple[Any, str, bool]]
     tyres: dict[tuple[str, int], Any]
     fed_wet: pd.DataFrame = field(default_factory=pd.DataFrame)
+    outs: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def fed_laps(index: pd.DataFrame, condition: str = "dry") -> pd.DataFrame:
@@ -577,6 +580,7 @@ def load_sim(
         sensor=hg.sensor_lap_bins(root, keys),
         tyres=hg.tyres_frame_lap_bins(root, keys, tracks_dir=tracks_dir, cache_dir=cache_dir),
         fed_wet=cm.as_family(fed_laps(index, "wet")),
+        outs=cm.as_family(ol.sessions(index)),
     )
 
 
@@ -710,7 +714,8 @@ class SimCell:
             except KeyError:
                 self._sources[key] = None
             else:
-                self._sources[key] = pr.SimSource.of(table.laps_export(), self.share)
+                warm = self.out_uses(arm, self._raw_car)
+                self._sources[key] = pr.SimSource.of(table.laps_export(warm_up=warm), self.share)
         return self._sources[key]
 
     def direct_entry(
@@ -769,6 +774,13 @@ class SimCell:
         the cell carries none)."""
         own = (self.fed.get(arm) or {}).get(raw_car, {})
         return float(own.get("use" if condition == "dry" else "use_wet", float("nan")))
+
+    def out_uses(self, arm: str, raw_car: str) -> dict[str, float]:
+        """The out-lap use of ``raw_car`` at the cell per condition that
+        has one, as ``arm``'s car reads it (:func:`seen_cell`; empty where
+        the cell carries none: its out-lap is driven at the flying use)."""
+        own = (self.fed.get(arm) or {}).get(raw_car, {})
+        return {str(k): float(v) for k, v in (own.get("out_use") or {}).items()}
 
 
 def sim_cell(sim: Sim, raw_car: str, layout_id: str, share: ShareParams) -> SimCell | None:
@@ -885,7 +897,12 @@ def without_sessions(tables: smp.CarTables, held: set[str]) -> smp.CarTables:
 
 
 def fed_uses(
-    drive: cg.Drive, tracks: dict[str, trk.TrackModel], dry: pd.DataFrame, wet: pd.DataFrame
+    drive: cg.Drive,
+    tracks: dict[str, trk.TrackModel],
+    dry: pd.DataFrame,
+    wet: pd.DataFrame,
+    outs: pd.DataFrame | None = None,
+    root: Path | None = None,
 ) -> dict[str, dict]:
     """The fed use per raw car (:func:`~.car_gate.fed_use` of its dry
     sessions ``dry``) with its **wet fed use** under ``"wet"``: the same
@@ -899,31 +916,50 @@ def fed_uses(
     the wet fed uses of the model's raw cars that have one (the KK-F-V2 is
     a powertrain of the KK-F and is driven with the same model), with no
     layout of its own and ``"from"`` naming them. A raw car has no
-    ``"wet"`` where no raw car of the model has a wet session."""
+    ``"wet"`` where no raw car of the model has a wet session.
+
+    With ``outs`` (the sessions whose out-laps from the pit are read, of
+    the dataset ``root``) each raw car also has its **out-lap use** under
+    ``"outlap"``, per condition and layout (:func:`.outlap.outlap_use`,
+    #377), which a cell reads at its own layout where the raw car has
+    out-laps there (:func:`.outlap.cell_use`)."""
     fed = cg.fed_use(drive, tracks, dry)
     own = cg.fed_use(drive, tracks, wet) if len(wet) else {}
-    if not own:
-        return fed
-    carried = {
-        "use": float(np.median([v["use"] for v in own.values()])),
-        "layouts": {},
-        "spread": float("nan"),
-        "from": sorted(own),
-    }
-    return {car: {**got, "wet": own.get(car, carried)} for car, got in fed.items()}
+    if own:
+        carried = {
+            "use": float(np.median([v["use"] for v in own.values()])),
+            "layouts": {},
+            "spread": float("nan"),
+            "from": sorted(own),
+        }
+        fed = {car: {**got, "wet": own.get(car, carried)} for car, got in fed.items()}
+    if outs is not None and root is not None and len(outs):
+        uses = ol.outlap_use(drive, tracks, root, outs)
+        fed = {car: {**got, "outlap": uses.get(car, {})} for car, got in fed.items()}
+    return fed
 
 
 def _fed_left(
-    dry: pd.DataFrame, wet: pd.DataFrame, family: str, held: set[str]
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The fed laps of ``family``, dry and wet, without the sessions ``held``."""
+    dry: pd.DataFrame,
+    wet: pd.DataFrame,
+    outs: pd.DataFrame,
+    family: str,
+    held: set[str],
+    tracks: dict[str, trk.TrackModel],
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """The fed laps of ``family``, dry and wet, and the sessions its
+    out-lap use is read from, without the sessions ``held`` (the out-lap
+    sessions at the layouts of ``tracks``)."""
 
     def _left(fed: pd.DataFrame) -> pd.DataFrame:
         if fed.empty:
             return fed
         return fed[(fed["car"] == family) & ~fed["session_id"].astype(str).isin(held)]
 
-    return _left(dry), _left(wet)
+    out = _left(outs)
+    if not out.empty:
+        out = out[out["layout_id"].isin(set(tracks))]
+    return _left(dry), _left(wet), out
 
 
 def held_out_drive(
@@ -934,8 +970,9 @@ def held_out_drive(
     the sample tables without them, its limit, its driver's braking use
     and its typical use read on the laps that are left (as a fold of gate
     C3, with sessions in place of a day); ``fed`` is the fed use per raw
-    car from the sessions that are left, the dry and the wet
-    (:func:`fed_uses`), and ``rows`` the build laps that are left."""
+    car from the sessions that are left, the dry and the wet, with its
+    out-lap use from their out-laps (:func:`fed_uses`), and ``rows`` the
+    build laps that are left."""
     tables = without_sessions(ch.car_only(sim.tables, family), held)
     rows = sim.rows[~sim.rows["session_id"].astype(str).isin(held)]
     best = cg.day_best_laps(rows, family)
@@ -958,8 +995,8 @@ def held_out_drive(
     ranged = cm.CarModel.from_json(drive.model.to_json())
     ranged.meta = {**drive.model.meta, "use_range": cg.use_range(drive, sim.tracks, rows, family)}
     drive = drive.but(model=ranged)
-    left = _fed_left(sim.fed, sim.fed_wet, family, held)
-    return drive, fed_uses(drive, sim.tracks, *left), rows
+    left = _fed_left(sim.fed, sim.fed_wet, sim.outs, family, held, sim.tracks)
+    return drive, fed_uses(drive, sim.tracks, *left, root=sim.root), rows
 
 
 #: What the strict holdout (the default) closes, each reachable again by
@@ -1118,8 +1155,8 @@ def fold_drive(
     points and gears per day from that fit (a day with no session left
     has none, as a day never logged), its braking use read on the laps
     left, its limit and typical use on their best laps, on the fold's
-    tracks; ``fed`` from the fed laps left, the dry and the wet
-    (:func:`fed_uses`)."""
+    tracks; ``fed`` from the fed laps left, the dry and the wet, and the
+    out-laps of the sessions left on the fold's tracks (:func:`fed_uses`)."""
     own = ch.car_only(fold.tables, family)
     best = cg.day_best_laps(fold.rows, family)
     if own.throttle.empty or best.empty:  # no build lap of the car is left
@@ -1141,8 +1178,8 @@ def fold_drive(
         "use_range": cg.UseRanges(drive, fold.tracks, fold.rows, family),
     }
     drive = drive.but(model=ranged)
-    left = _fed_left(fold.fed, fold.fed_wet, family, held)
-    return drive, fed_uses(drive, fold.tracks, *left), fold.rows
+    left = _fed_left(fold.fed, fold.fed_wet, sim.outs, family, held, fold.tracks)
+    return drive, fed_uses(drive, fold.tracks, *left, root=sim.root), fold.rows
 
 
 def seen_cell(
@@ -1166,7 +1203,10 @@ def seen_cell(
     other layouts' where the layout has too few of that kind); and the
     fed use (the raw car's own sessions that are left at the layout; the
     median over its layouts where it has none; the wet fed use likewise
-    from its wet sessions that are left, ``use_wet``). ``memo`` keeps a fold's
+    from its wet sessions that are left, ``use_wet``); and the out-lap use
+    (``out_use`` per condition: the raw car's out-laps that are left at
+    the layout; the median over its layouts where it has none,
+    :func:`.outlap.cell_use`). ``memo`` keeps a fold's
     car per family between cells. With ``fold_decides`` whether the cell
     has a car is the fold's alone (``memo``'s car of the sessions left),
     not the run's; given a ``track`` the cell is on it."""
@@ -1185,9 +1225,14 @@ def seen_cell(
         car: {**own, "use": own["layouts"].get(layout_id, own)["use"]}  # the layout's own first
         for car, own in carried.items()
     }
-    for own in fed.values():
+    outlaps = {car: own.get("outlap") or {} for car, own in carried.items()}
+    for car, own in fed.items():
         if "wet" in own:
             own["use_wet"] = own["wet"]["layouts"].get(layout_id, own["wet"])["use"]
+        # the out-lap use likewise: the layout's own first
+        own["out_use"] = {
+            cond: got["use"] for cond, got in ol.cell_uses(outlaps, car, layout_id).items()
+        }
     build = rows[(rows["car"] == family) & (rows["basis"] == "dry")]
     heats = pr.heats_frame(
         build[["session_id", "lap_num", "layout_id"]], sim.sensor, sim.tyres, share
@@ -3345,7 +3390,9 @@ def holdout_rows(
     shift point and gears as well. A wet session is the same car
     at a lower use on the dry track (gate D2: no wet term); the ``served``
     arm's wet entry is the table at the raw car's wet fed use, read from
-    the wet sessions left (:func:`fed_uses`). ``sessions``
+    the wet sessions left (:func:`fed_uses`), and its out-lap is driven at
+    the raw car's out-lap use, read from the out-laps left at the layout
+    (:mod:`.outlap`, #377). ``sessions``
     says per held-out session which arms have an entry and, where one has
     none, why.
 
@@ -3426,7 +3473,7 @@ def holdout_rows(
     # the sessions file has the same columns whatever the arms
     columns = ["session_id", "car", "raw_car", "track", "condition", "source", "why"]
     columns += [f"served_{name}" for name in (served_rules, *served_steps)]
-    columns += ["use", "use_wet", "table_status", *HOLDOUT_ARMS[1:], "fold_track"]
+    columns += ["use", "use_wet", "out_use", "table_status", *HOLDOUT_ARMS[1:], "fold_track"]
     columns += ["compound_known"]
 
     layout_of = {str(k): str(v) for k, v in meta["layout_id"].items()}
@@ -3580,6 +3627,7 @@ def holdout_rows(
                         served_models["served" if name == served_rules else f"served:{name}"] = got
                     note["use"] = use
                     note["use_wet"] = wet_use
+                    note["out_use"] = cell.out_uses("sim", raw_car).get(cond, float("nan"))
                     note["table_status"] = src.status(typed)
                 if src is not None and np.isfinite(typed) and "direct" in arms:
                     entries["direct"] = cell.direct_entry(raw_car, date, sid, typed, factor)

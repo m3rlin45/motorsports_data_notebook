@@ -5997,7 +5997,9 @@ from the table #206 first specified in the four ways its note of
 *The out-lap.* Each knot also has the part of a lap from the pit exit's
 join to the line, begun at the speed the logged out-laps have at the
 join and driven at the knot's use; the car is driven on round the lap,
-so it reaches the line as a lap that goes on. Gate B2 now keeps the join
+so it reaches the line as a lap that goes on. (A served entry's out-lap
+is the same part driven at an out-lap use of its own since 2026-12-18,
+#377: "The out-lap at an out-lap use" below.) Gate B2 now keeps the join
 speed beside the join's place and the rolling time (`meta.pit`):
 
 | layout | join (m) | speed at the join (m/s; 10th–90th) | rolling before it (s) | out-laps |
@@ -7586,6 +7588,10 @@ direct solve.
     of its wet sessions, the layout's own where it has run the layout in
     the wet, else the median over its layouts with wet sessions, else its
     car model's;
+  - its out-lap use per condition (`fed.outlap`, #377, since 2026-12-18,
+    below), read from its logged out-laps: the layout's own where it has
+    them there, else the median over its layouts, else its car model's;
+    and the out-lap driven at it (`warm_up`);
   - the table's support (dry and wet ranges of use);
   - what it assumes, and the commit, date and dataset it was made at;
   - an index with GSI's attribution.
@@ -7628,9 +7634,13 @@ direct solve.
     only where the model had a logged typical lap time for exactly that
     condition, the table read there and the lap-time row left the logged
     one (the lead, 2026-11-27: a dry pace must not become a wet prefill);
-  - **out-lap:** the car's own logged out-lap wherever the condition chain
-    reaches one at the track. Only where none does is it the simulated
-    out-lap, which is driven at the flying knob (#377).
+  - **out-lap:** the simulated one in every simulated cell (the owner,
+    #547; since 2026-12-18, below): the track's rolling time to the pit
+    exit's join, then the part from the join to the line driven at the
+    cell's out-lap use (#377), or at the flying lap's use where the car
+    model has no out-lap in the condition. Until then it was the car's own logged out-lap
+    wherever the condition chain reached one at the track, and the
+    simulated out-lap, driven at the flying knob, only where none did.
 - **Beside, not in place of** (schema §9, `predict._entry_row`):
   - A simulated row is added beside the logged rows at its key and answers
     only its own exact condition.
@@ -7660,7 +7670,10 @@ direct solve.
   - `--served-steps` scores the committee's rules (simfix's `table_logout`)
     and each step from them to the shipping ones in the same run, as side
     arms kept out of the common rows: the simulated out-lap, the raw-car
-    rows, the rounding.
+    rows, the rounding. Two more are what ships but for its out-lap
+    (#377): `logged_outlap` (the logged out-lap wherever the chain reaches
+    one) and `flying_outlap` (the simulated out-lap at the flying lap's
+    use).
   - `SIM_CONDITIONS` was dry, damp and wet, on the re-evaluation below;
     dry and wet since damp was removed (2026-12-12, §2.9).
 - **Two commits** (the lead's ruling (B)):
@@ -7798,6 +7811,155 @@ on the same track (gate D2), so what was missing was the use.
   logged wet laps (the Inferno 86, the KK-F and the KK-SII at Tsukuba, the
   KK-SII at Fuji), which were served from the simulation before. What the
   change adds is coverage, and it is not scored.
+
+**The out-lap at an out-lap use (#377; 2026-12-18).** The owner's
+decision (#547): the out-lap of every simulated cell comes from the
+simulation, with #377's model of a warm-up out-lap in place of the
+flying lap's use. The logged out-lap no longer answers a simulated cell.
+
+- **The out-lap use** (`lapsim/outlap.py`) is the use at which the car's
+  simulated part from the pit exit's join to the line takes as long as a
+  logged out-lap took over the same distance.
+  - *Measured* per out-lap from the pit: the time over its last D metres
+    before the line, by the distance driven, D being the track's length
+    less the join (`meta.pit`). The time before the join is not read (the
+    pit lane, where an out-lap may stand): in an entry it is the track's
+    rolling time, as before.
+  - *Solved* with the session's own car (its day's powertrain, shift
+    point, gears and air, as the fed use is): the part is driven from the
+    join speed at seventeen uses from 0.2 to 1 and the logged time read
+    log-log between them. A part slower than the slowest is 0.2, one
+    faster than a use of 1 is 1.
+  - *Read* per raw car and condition, as the fed use is
+    (`outlap.cell_use`): a session's is the median of its out-laps, a
+    layout's the median of its sessions, and a cell reads
+    1. the raw car's own at the layout, where it has out-laps from the
+       pit there in the condition;
+    2. else the median over the raw car's layouts that have;
+    3. else its car model's other raw cars', read the same way (theirs at
+       the layout, else the median over their layouts);
+    4. else none, and the out-lap stays at the flying lap's use.
+  - A fold reads it from the out-laps of the sessions left, with the
+    fold's car, on the fold's own tracks and their pit exits.
+  - #377 asked for the raw car's *other* layouts only (what is specific
+    to a cell must not come from the cell's logged laps, #375). That
+    reading was built and measured first, and the owner chose the
+    layout's own on its result (below). The cell's out-laps give one
+    number, a use; the out-lap's heat, and its time before the join, are
+    the simulation's.
+- **Driven, not read off the knots:** the export holds, per condition, the
+  part from the join driven at the cell's out-lap use (`warm_up`, binned
+  as every lap is; `fed.outlap` says the use and where it is from), so a
+  use under the table's slowest knot needs no extrapolation.
+  `SimSource.entry` takes it for the entry's out-lap; the heat, the curve
+  and the lap time are untouched.
+- **On all data** (198 out-laps from the pit, in 175 sessions), the
+  out-lap use of each cell. A figure with sessions in brackets is the raw
+  car's own at the layout; *c* is the median over the raw car's layouts,
+  *m* the car model's other raw car's.
+
+  | raw car | | Fuji | Motegi | Sodegaura | Suzuka | Tsukuba |
+  |---|---|---|---|---|---|---|
+  | Inferno 86 | dry | 0.73 (24) | 0.80 (3) | 0.63 (42) | 0.68 *c* | 0.50 (3) |
+  | | wet | 0.37 *c* | 0.37 *c* | 0.33 (3) | 0.37 *c* | 0.42 (7) |
+  | KK-SII | dry | 0.61 (4) | 0.68 (4) | 0.65 *c* | 0.73 (17) | 0.62 (27) |
+  | | wet | 0.46 (4) | 0.50 *c* | 0.50 *c* | 0.50 *c* | 0.54 (5) |
+  | KK-F | dry | 0.73 (7) | 0.73 *c* | 0.73 *c* | 0.71 (6) | 0.74 (12) |
+  | | wet | 0.62 *c* | 0.62 *c* | 0.62 *c* | 0.62 *c* | 0.62 (4) |
+  | KK-F-V2 | dry | 0.79 (2) | 0.74 *c* | 0.74 *c* | 0.74 *c* | 0.69 (1) |
+  | | wet | 0.62 *m* | 0.62 *m* | 0.62 *m* | 0.62 *m* | 0.62 *m* |
+
+  - 18 cells read the layout's own (13 dry, 5 wet), 17 the raw car's
+    other layouts (7 dry, 10 wet) and 5 the car model's: the KK-F-V2 has
+    no wet session, and reads the KK-F's (its own at Tsukuba, the same
+    figure elsewhere, the KK-F's only wet out-laps being Tsukuba's). **No
+    cell is without an out-lap use.**
+  - The out-lap use is 0.65 to 0.92 of the fed use at the same layout.
+  - **It differs between one car's layouts by up to 0.29** (the Inferno
+    86 in the dry), several times what the fed use does. A value carried
+    from the other layouts is therefore often not near the layout's own,
+    which is what the comparison below measures.
+  - Several rest on few sessions: the KK-F-V2's dry ones on 1 and 2, the
+    Inferno 86's at Motegi and Tsukuba on 3.
+- **Against the logged out-lap of the same cell** (the 13 dry and 7 wet
+  cells that have one; the out-lap's energy, time × mean heat, simulated
+  over logged): at the flying use 1.07 in the median dry cell (1.00–1.31)
+  and 1.09 in the wet (1.04–1.32); at the out-lap use 0.95 in the dry
+  (0.88–1.08) and 0.99 in the wet (0.89–1.23). With the other layouts
+  only it was 0.95 (0.86–1.26) and 1.09 (0.70–1.23).
+- **Coverage** (`entry_coverage`): every one of the 40 offered cells
+  (five tracks, four raw cars, dry and wet) now answers `sim` for the
+  heat, the lap time, the out-lap and the curve. Before, the out-lap was
+  logged in 13 dry and 13 wet cells, 6 of the wet ones by the fallback to
+  the cell's dry out-lap; a cell no longer reads another condition's
+  out-lap.
+- **The standing holdout** (strict, the standing draw, 16 folds, 131
+  sessions, 5,912 rows on 48 dates; mbar). The run scores what ships
+  beside the two out-laps it replaces, as side arms on the same rows
+  (`--served-steps logged_outlap flying_outlap`): the logged out-lap
+  wherever the chain reaches one (what shipped before), and the simulated
+  out-lap in every cell at the flying lap's use. The reading from the
+  other layouts only is the run before it, on the same folds and rows
+  (the calculator's rows and both side arms the same row for row).
+
+  | | calculator | logged out-lap (before) | flying use | out-lap use, other layouts only (not adopted) | out-lap use (ships) |
+  |---|---|---|---|---|---|
+  | all | 35.47 | 35.58 | 35.93 | 35.89 | 35.64 |
+  | dry (111 sessions) | 35.43 | 35.63 | 36.06 | 35.96 | 35.68 |
+  | wet (20) | 35.74 | 35.29 | 35.14 | 35.45 | 35.42 |
+  | lap 1 bias, stints from the pit exit (539 rows) | +5.55 | +5.49 | +10.66 | +4.01 | +4.26 |
+  | the same, dry (454) | +7.06 | +6.90 | +12.24 | +5.50 | +5.70 |
+  | the same, wet (85) | −2.51 | −2.08 | +2.22 | −3.93 | −3.41 |
+
+  Per session, ± session / date-clustered SE (nearer the TPMS on):
+
+  | | all | dry | wet |
+  |---|---|---|---|
+  | ships − logged out-lap | **+0.04 ± 0.07 / 0.07** (49 of 131) | +0.02 ± 0.07 / 0.08 (41 of 111) | +0.11 ± 0.21 / 0.25 (8 of 20) |
+  | ships − flying use | −0.29 ± 0.19 / 0.18 (67) | −0.45 ± 0.20 / 0.20 (59) | +0.58 ± 0.48 / 0.22 (8) |
+  | ships − calculator | +0.19 ± 0.13 / 0.15 (53) | +0.24 ± 0.14 / 0.16 (43) | −0.08 ± 0.39 / 0.50 (10) |
+  | before − calculator | +0.16 ± 0.11 / 0.13 (55) | +0.22 ± 0.12 / 0.14 (45) | −0.19 ± 0.29 / 0.35 (10) |
+  | other layouts only − logged out-lap | +0.36 ± 0.15 / 0.14 (45) | +0.39 ± 0.17 / 0.15 (38) | +0.18 ± 0.37 / 0.41 (7) |
+  | ships − other layouts only | −0.32 ± 0.12 / 0.11 (75) | −0.37 ± 0.14 / 0.12 (67) | −0.07 ± 0.23 / 0.21 (8) |
+
+- **#377's gate.**
+  - *Against the borrowed logged out-lap:* the shipped arm is 0.06 mbar
+    above it pooled and +0.04 ± 0.07 per session, not told apart from it.
+    Against the flying use it gains 0.29 ± 0.18 (#377 measured 0.25 for
+    the logged out-lap; here the logged out-lap gains 0.35).
+  - *The first lap's bias* falls from +10.7 at the flying use to +4.3,
+    1.3 below the calculator's; in the dry +5.7 against +7.1. In the wet
+    it is −3.4 against the calculator's −2.5 and the logged out-lap's
+    −2.1: further from zero than either.
+  - *The wet* gains nothing from any warm-up out-lap: the flying use has
+    the lowest wet MAE of the three (35.14; the logged out-lap 35.29,
+    what ships 35.42, +0.58 ± 0.22 date-clustered on 20 sessions of 8
+    dates). The logged out-lap had the same sign.
+  - *The emptied cells* (#377's +2.4 mbar, a cell with no logged out-lap
+    reading another condition's) were not measured again: that figure is
+    from a one-off date-left-out run and no committed command gives it
+    (gate F, `check-pressure`, has no such row, and its simulated entries
+    are not placed by the serving rules). What stands in its place is the
+    provenance above: no cell's out-lap lookup leaves the cell's own
+    simulated row.
+- **The reading from the other layouts only, and why it was not
+  adopted.** Its first-lap bias was as good (+4.0), but its MAE was 0.36
+  mbar worse than the logged out-lap's (2.5 date-clustered SE) and no
+  better than the flying use's (+0.03 ± 0.22): of the 0.35 the logged
+  out-lap is worth it recovered 0.04. It was too cold in some cells and
+  too hot in others. The Inferno 86 at Fuji (22 sessions) was given 0.63
+  where its own out-laps are at 0.73, and its first lap went from −5.0 to
+  −12.4 (MAE +1.07 against the logged out-lap; with its own, −6.7 and
+  +0.27). The KK-SII at Tsukuba in the dry (31) was given 0.68 where its
+  own are at 0.62, +16.4 to +21.1 (MAE +0.54; with its own, +18.9 and
+  +0.28). So the part driven from the join at an out-lap use stands in
+  for the logged out-lap, and what cost the 0.36 was carrying the use
+  between layouts.
+- The holdout scores nine cells (a raw car at a track in a condition).
+  Each had a logged out-lap of the car's before, and each reads its
+  layout's own out-lap use in every fold. The 17 cells that read the raw
+  car's other layouts and the 5 that read the car model's are not scored;
+  the comparison above is the measure of what a carried use costs.
 
 **Batches, and speed.** The solver works on a batch of laps of one
 track, each with its own car and its own u (`solver.solve_laps`,

@@ -197,6 +197,35 @@ class TestFedUses:
         assert got["b"]["wet"]["use"] == got["a"]["wet"]["use"]
         assert got["b"]["wet"]["layouts"] == {} and got["b"]["wet"]["from"] == ["a"]
 
+    def test_the_out_lap_use_beside_them_where_its_sessions_are_given(self, monkeypatch):
+        track = _oval_track()
+        dry = self._fed(track, {("a", "d1"): 0.85, ("b", "d1"): 0.9})
+        seen = {}
+
+        def _use(drive, tracks, root, outs):
+            seen.update(root=root, sessions=list(outs["session_id"]))
+            return {"a": {"dry": {"oval": {"use": 0.7, "sessions": 1}}}}
+
+        monkeypatch.setattr(pg.ol, "outlap_use", _use)
+        outs = pd.DataFrame({"session_id": ["s1"], "raw_car": ["a"], "layout_id": ["oval"]})
+        drive = cg.Drive(_model())
+        got = pg.fed_uses(drive, {"oval": track}, dry, dry.iloc[:0], outs, Path("root"))
+        assert seen == {"root": Path("root"), "sessions": ["s1"]}
+        assert got["a"]["outlap"] == {"dry": {"oval": {"use": 0.7, "sessions": 1}}}
+        assert got["b"]["outlap"] == {}  # a raw car with no out-lap read
+        assert "outlap" not in pg.fed_uses(drive, {"oval": track}, dry, dry.iloc[:0])["a"]
+
+    def test_what_is_left_of_a_cars_sessions(self):
+        def _frame(rows):
+            return pd.DataFrame(rows, columns=["session_id", "car", "layout_id"])
+
+        dry = _frame([("s1", "KK-F", "oval"), ("s2", "KK-F", "oval"), ("s3", "KK-SII", "oval")])
+        outs = _frame([("s1", "KK-F", "oval"), ("s2", "KK-F", "oval"), ("s4", "KK-F", "gone")])
+        got = pg._fed_left(dry, dry.iloc[:0], outs, "KK-F", {"s1"}, {"oval": None})
+        assert list(got[0]["session_id"]) == ["s2"] and got[1].empty
+        # the out-laps of the sessions left, at the layouts that have a track
+        assert list(got[2]["session_id"]) == ["s2"]
+
     def test_no_wet_session_no_wet_side(self):
         track = _oval_track()
         dry = self._fed(track, {("a", "d1"): 0.85})
