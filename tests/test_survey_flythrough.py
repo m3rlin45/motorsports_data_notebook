@@ -156,3 +156,38 @@ def test_parse_at() -> None:
     ]
     with pytest.raises(ValueError):
         fly.parse_at("lap:3")
+
+
+def test_photo_cache_keeps_the_move(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fuji's photo is drawn where the survey moved it (#572); a cache made at
+    another move, or before the move was recorded, is made again."""
+    root = tmp_path / "vshizuoka"
+    (root / "Ortho" / "S").mkdir(parents=True)
+    (root / "Ortho" / "S" / "a.tif").write_bytes(b"")
+    (root / "mosaic.json").write_text('{"key": {"codes": ["S"]}}')
+    made = []
+
+    def mosaic(root_: Path, codes: list[str], *, fetch: bool = True) -> object:
+        made.append(codes)
+        return fly.sv.Ortho(np.zeros((4, 5, 3), np.uint8), 100.0, 200.0, 0.2)
+
+    monkeypatch.setattr(fly.sv, "ortho_mosaic", mosaic)
+    monkeypatch.setattr(fly, "cache_dir", lambda layout: tmp_path / "cache")
+    _, e0, n1, cell = fly.load_photo("fuji_gp", root, False, (0.46, 0.06))
+    assert (e0, n1, cell) == pytest.approx((100.46, 200.06, 0.2)) and len(made) == 1
+    fly.load_photo("fuji_gp", root, False, (0.46, 0.06))
+    assert len(made) == 1  # the same move: the cache is used
+    _, e0, _, _ = fly.load_photo("fuji_gp", root, False, (0.0, 0.0))
+    assert e0 == 100.0 and len(made) == 2
+    # a cache from before #572 records no move
+    (tmp_path / "cache" / "ortho.json").write_text('{"east0": 100.0, "north1": 200.0, "cell": 0.2}')
+    _, e0, _, _ = fly.load_photo("fuji_gp", root, False, (0.46, 0.06))
+    assert e0 == pytest.approx(100.46) and len(made) == 3
+
+
+def test_fuji_table_states_the_move() -> None:
+    fly.setup("fuji_gp", rasters=False)
+    path = fly.smap.default_table_path(fly.S.circuit)
+    header = [r for r in path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
+    move = fly.sv.photo_move(header)
+    assert move is not None and 0.3 < move[0] < 0.7

@@ -380,13 +380,20 @@ def cache_dir(layout: str) -> Path:
     return WORK / "flythrough" / layout
 
 
-def load_photo(layout: str, root: Path, rebuild: bool) -> tuple[np.ndarray, float, float, float]:
+def load_photo(
+    layout: str, root: Path, rebuild: bool, move: tuple[float, float] = (0.0, 0.0)
+) -> tuple[np.ndarray, float, float, float]:
     """The orthophoto mosaic (memory-mapped from the cache), its north-west
-    corner and its pixel's size."""
+    corner and its pixel's size. ``move``: how far the survey moved the
+    photo onto its points (east, north; Fuji's, #572, from the table's
+    header), so that it is drawn where the table read it. The cache records
+    it; one made with another move (or before #572, with none recorded) is
+    made again."""
     img = IMAGERY[layout]
     out = cache_dir(layout)
     f, fj = out / "ortho.npy", out / "ortho.json"
-    if rebuild or not f.exists() or not fj.exists():
+    stale = not fj.exists() or json.loads(fj.read_text()).get("move") != list(move)
+    if rebuild or stale or not f.exists():
         if layout == "fuji_gp":
             meta = root / "mosaic.json"
             if not meta.exists():
@@ -404,8 +411,11 @@ def load_photo(layout: str, root: Path, rebuild: bool) -> tuple[np.ndarray, floa
             except FileNotFoundError as err:
                 raise _missing(str(err).split(" is not in")[0], img.fill_photo) from None
         out.mkdir(parents=True, exist_ok=True)
+        o = o.moved(*move)
         np.save(f, o.rgb)
-        fj.write_text(json.dumps({"east0": o.east0, "north1": o.north1, "cell": o.cell}))
+        fj.write_text(
+            json.dumps({"east0": o.east0, "north1": o.north1, "cell": o.cell, "move": list(move)})
+        )
     j = json.loads(fj.read_text())
     return np.load(f, mmap_mode="r"), float(j["east0"]), float(j["north1"]), float(j["cell"])
 
@@ -452,7 +462,11 @@ def load_ground(layout, root, oe0, on1, xs, ys, rebuild):
     panel's raster with its grey scale ``(lo, hi, gamma)``."""
     img = IMAGERY[layout]
     f = cache_dir(layout) / "ground.npz"
-    if rebuild or not f.exists():
+    stale = True
+    if f.exists():  # its blocks are lined up with the photo's corner, which a move shifts
+        with np.load(f) as g:
+            stale = "oe0" not in g or (float(g["oe0"]), float(g["on1"])) != (oe0, on1)
+    if rebuild or stale:
         surf = ground_surface(layout, root, xs, ys)
         b = GROUND_BLOCK
         e0 = oe0 + b * math.floor((xs.min() - GROUND_PAD - oe0) / b)
@@ -466,7 +480,9 @@ def load_ground(layout, root, oe0, on1, xs, ys, rebuild):
         z = sample(surf, EE, NN)
         if smap3d.TERRAIN_SOURCES[layout][1] == "water":
             z, _ = smap3d.fill_water(z)
-        arrays: dict[str, Any] = dict(z=z.astype(np.float32), e0=e0, n1=n1, cell=GROUND_CELL)
+        arrays: dict[str, Any] = dict(
+            z=z.astype(np.float32), e0=e0, n1=n1, cell=GROUND_CELL, oe0=oe0, on1=on1
+        )
         if not img.intensity:
             re0, rn1 = xs.min() - RELIEF_PAD, ys.max() + RELIEF_PAD
             rc = RELIEF_CELL
@@ -739,7 +755,9 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
         return
     root = WORK / smap3d.terrain_cache(layout)
     xs, ys = np.r_[t["x_m"], p["x_m"]].astype(float), np.r_[t["y_m"], p["y_m"]].astype(float)
-    S.rgb, S.oe0, S.on1, S.ocell = load_photo(layout, root, rebuild)
+    header = [r for r in table_path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
+    move = sv.photo_move(header) or (0.0, 0.0)
+    S.rgb, S.oe0, S.on1, S.ocell = load_photo(layout, root, rebuild, move)
     S.dem, S.right, (S.i_lo, S.i_hi, S.i_gamma) = load_ground(
         layout, root, S.oe0, S.on1, xs, ys, rebuild
     )

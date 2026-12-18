@@ -85,15 +85,69 @@ How to read it (format 3):
   reference line, outward), `*_limit_type` (`paint`, `kerb`, `island`,
   `merge`, `mouth`), `*_limit_assumed` (1 where the paint's width is the
   0.26 m default or across a mouth) and `*_paint_m` (the width used).
-- **Kerbs**: `*_kerb_m` is a kerb's outer side from the orthophoto's red,
-  searched from the paint's outer side; the painted islands at the pit
-  lanes' mouths are `*_island_m`, not kerbs. Their heights from the ground
+- **Kerbs**: `*_kerb_m` is a kerb's outer side from the orthophoto's red
+  (the photo moved onto the LiDAR, below), searched from the paint's outer
+  side; the painted islands at the pit lanes' mouths are `*_island_m`,
+  not kerbs. A kerb's outer side lies beyond the edge: red that ends at or
+  inside it (a red-fringed pixel of a line painted across the track) is no
+  kerb. The outer side is the last red pixel over ± 5 stations, plus half
+  a bin, so it tends to lie beyond the kerb's painted part: past the
+  half-rise of the red across by a median of 0.16 m on the left and
+  0.10 m on the right (#627). Their heights from the ground
   points, per 10 m piece: `*_kerb_kind` (`raised`, `flat`, `island`),
   `*_kerb_mid_m`, `*_kerb_top_m`, `*_kerb_beyond_m` (the lowest point from
   the kerb's top to 0.8 m beyond it: a drop, a gutter or a drain), each
-  above the asphalt inside the edge, to about a centimetre.
+  above the asphalt inside the edge, to about a centimetre. They are read
+  across the width `*_kerb_m` gives, so where that reaches past the paint
+  the top can be what lies beyond (Dunlop's apex, below).
 - **Uncertain edges**: `*_uncertain_m` where an edge is known to move with
   the walk's seed (right, s 1564–1578 m: ± 0.3 m).
+- **The photo on the LiDAR** (#572). The orthophoto as published lies
+  about half a metre west of the LiDAR: E −0.48 m, N −0.08 m, its
+  brightness correlated with the ground points' intensity in 77 windows of
+  60 m along the lap (P10–P90 of the 70 windows with a clear peak: E −0.57
+  to −0.36, N −0.18 to +0.07; each fifth of the lap E −0.45 to −0.54, N
+  −0.05 to −0.13). `survey-fuji` measures this on every run (`photo_shift`) and
+  moves the photo by its opposite, rounded to the centimetre, before it
+  reads it. Only the photo's corner moves: no pixel is resampled, and a
+  point is still read at the nearest pixel (0.2 m). That one moved photo
+  is read everywhere: the kerbs, the islands, the red check, the paint's
+  reading and the figures. Measured again on the moved photo, 0.001 m is
+  left over the lap and at most 0.06 m in any fifth of it (the gate's item
+  asks under 0.1 m for the lap). The header states the move.
+  - Before the move, each kerb's outer side was read about 0.45 m too far
+    out where the road runs north (left side) or south (right side), and
+    as far in on the other side. The kerbs' widths leant on the heading by
+    −0.60 ± 0.07 m (east part of the outward normal, clustered by kerb);
+    now −0.15 ± 0.07. Kerbs differ from corner to corner, so the slope
+    that is left is no measure of the photo.
+  - What changed: the kerbs' outer side and the limits where a kerb sets
+    them (1,500 stations left, 1,188 right), the islands' (62), and the
+    kerbs' kind and heights, which are read across the kerb's width; the
+    residual grid's cells where those moved. The kerbs' ends moved by 1 m
+    at most; 14 kerbs left and 13 right, as before. The edges, width,
+    centre and reference line, curvature, heights, grade and bank are
+    unchanged to the character, and so is the pit lane's table.
+  - Once the photo moved, the red fringe of a line painted across the pit
+    straight (right, s 297–307) read as a kerb whose outer side lay 0.25 m
+    inside the edge. The rule that a kerb's outer side lies beyond the
+    edge removes it, and only it.
+  - The kerbs' heights in the gate (`KERB_REFERENCE`) were the readiness
+    review's, read at the widths of the shifted photo. They were re-read
+    over each kerb's painted part only, its outer side taken from the
+    LiDAR intensity (where the spread of the red and white blocks ends):
+    Dunlop's apex 1.3 m, before T1 1.0, 100R 1.0, the last corner 1.3,
+    the hairpin 1.0, the 13th 1.3. Dunlop's apex is now +0.5 cm in the
+    middle and +3.4 at the top (were +2.8 and +7.6), before T1 +2.7 and
+    +4.4 (+4.0, +5.4), 100R's lip +4.5 and −0.2 beyond (+4.6, −0.4), the
+    last corner's drain −5.2 (−5), the hairpin +0.8 (+1.5), the 13th +1.5
+    (+1.5). The island's stays the review's (0): its hatching shows no
+    blocks in the intensity. The table is within 1 cm of every figure but
+    one: at Dunlop's apex its outer side lies at 1.55–1.65 m, onto the
+    raised verge, so its top reads +6.9. That is the reader's outward bias
+    (#627), and the gate reports it as a known miss accepted by the owner
+    (`KNOWN_MISSES` in `survey.py`): it fails if it gets worse or another
+    figure misses.
 
 What an edge is: the inner side of the first bright thing beside the
 asphalt in the LiDAR's return intensity (a painted edge line, a kerb,
@@ -468,10 +522,12 @@ reading GSI 0.5 m east, west, north or south of the line changes `z_m` by
 **The method's accuracy, measured on Fuji** (`fuji_check`; the gate
 report's row "the edge finder on Fuji"). The same finder with the same
 settings, on Fuji's 0.2 m orthophoto resampled to 0.25 m, against the
-committed `fuji_gp.csv` edges from the LiDAR's intensity. Fuji's photo
-sits about 0.48 m west (and 0.07 m south) of its LiDAR, which moves each
-edge in or out with the road's heading. That shift is the photo's, not the
-finder's: the photo's brightness correlated with the LiDAR's intensity,
+committed `fuji_gp.csv` edges from the LiDAR's intensity. Fuji's photo,
+as published, sits about 0.48 m west (and 0.07 m south) of its LiDAR,
+which moves each edge in or out with the road's heading; Fuji's own
+survey now moves its photo onto the LiDAR before reading the kerbs
+(above), and this check reads the photo as published. That shift is the
+photo's, not the finder's: the photo's brightness correlated with the LiDAR's intensity,
 without the finder, gives E −0.48, N −0.08 m, each quarter of the lap
 within 0.1 m of that (a separate check, in 75 windows of 60 m along the
 lap, found 0.50 m west and 0-0.1 m south, the same in every fifth of the
@@ -479,8 +535,8 @@ lap); the finder on the photo at its own 0.2 m finds the same shift (raw:
 51-73 % of stations more
 than 0.3 m off); one shift for the lap is fitted together with a bias per
 side and kind. With the shift removed, the photo's edge lies **inward** of
-the LiDAR's by a median of 0.050 m (left, paint), 0.045 m (left, kerb),
-0.068 m (right, paint) and 0.050 m (right, kerb), quartiles within about
+the LiDAR's by a median of 0.051 m (left, paint), 0.045 m (left, kerb),
+0.068 m (right, paint) and 0.049 m (right, kerb), quartiles within about
 ±0.06 m of that, 2-4 % of stations more than 0.3 m off (at the photo's
 own 0.2 m: 0.038-0.052 m inward, so the resampling adds up to about a
 centimetre). The comparison itself is good to a few centimetres (on a
@@ -807,7 +863,9 @@ foot), the station's readout and the flags the table sets there, the
 elevation profile and a minimap, and a heading-up window of the orthophoto
 (60 m across by 104 m along, travel up, the road's left on the left) with the
 table's lines on it, beside the same window of Fuji's LiDAR intensity or of
-a shaded relief of GSI's heights at Okayama. The legend, the readout and the
+a shaded relief of GSI's heights at Okayama. Fuji's photo is moved as the
+survey moved it (the move is read from the table's header; a cached mosaic
+made at another move, or before the move, is made again). The legend, the readout and the
 flags show only what the table has (Okayama's: no kerb kinds or heights, the
 paint's width assumed, so every limit dashed). The painted lines across
 (the lap's and the pit lane's) are drawn edge to edge square to the line's

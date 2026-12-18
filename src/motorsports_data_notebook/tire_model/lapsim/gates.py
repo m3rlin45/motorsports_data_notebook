@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -95,6 +96,89 @@ class GateReport:
             if it.detail:
                 out += ["", f"## {it.name}", "", it.detail]
         return "\n".join(out) + "\n"
+
+
+class Bound(NamedTuple):
+    """One accepted figure of a known miss: the item's figure (a key of the
+    figures the gate passes to :func:`apply_known_misses`), ``at least`` /
+    ``at most`` the accepted value, or ``only`` (every entry among the
+    accepted ones), compared as the report prints it (``decimals``): worse
+    beyond rounding is worse."""
+
+    figure: str
+    kind: str
+    accepted: Any
+    decimals: int = 0
+
+
+def bound_text(b: Bound) -> str:
+    if b.kind == "only":
+        vals = ", ".join(v if isinstance(v, str) else f"{v:.{b.decimals}f}" for v in b.accepted)
+        return f"{b.figure} only {vals or 'none'}"
+    return f"{b.figure} {b.kind} {b.accepted:.{b.decimals}f}"
+
+
+def bound_worse(b: Bound, value: Any) -> bool:
+    """Whether ``value`` is worse than the bound beyond rounding (None and
+    a missing figure are worse)."""
+    if value is None:
+        return True
+    if b.kind == "only":
+        half = 0.5 * 10.0**-b.decimals + 1e-9
+        return any(
+            (
+                v not in b.accepted
+                if isinstance(v, str)
+                else not any(abs(float(v) - a) <= half for a in b.accepted)
+            )
+            for v in value
+        )
+    shown = round(float(value), b.decimals)
+    if not math.isfinite(shown):
+        return True
+    return bool(shown < b.accepted - 1e-9 if b.kind == "at least" else shown > b.accepted + 1e-9)
+
+
+def apply_known_misses(
+    report: GateReport,
+    figures: dict[str, dict[str, Any]],
+    known: dict[str, tuple[str, tuple[Bound, ...]]],
+    where: str,
+) -> None:
+    """Mark the report's items that miss within their entry of ``known``
+    (item name to its reason and accepted figures; ``KNOWN_MISSES`` in the
+    module ``where``) as known misses, and say in its notes (first) why,
+    what was accepted, which got worse and which entry can be removed."""
+    notes = []
+    for item in report.items:
+        entry = known.get(item.name)
+        if entry is None or item.passed is None:
+            continue
+        reason, bounds = entry
+        if item.passed:
+            notes.append(
+                f"Known miss '{item.name}' now passes: its entry in KNOWN_MISSES "
+                f"({where}) can be removed."
+            )
+            continue
+        figs = figures.get(item.name, {})
+        worse = [
+            f"{bound_text(b)}, now {figs.get(b.figure)}"
+            for b in bounds
+            if bound_worse(b, figs.get(b.figure))
+        ]
+        if worse:
+            notes.append(
+                f"'{item.name}' is worse than its known miss (KNOWN_MISSES in {where}) "
+                "allows, so a FAIL: " + "; ".join(worse) + "."
+            )
+        else:
+            item.known_miss = True
+            notes.append(
+                f"Known miss '{item.name}' (accepted by the owner; KNOWN_MISSES in "
+                f"{where}): {reason}. Accepted: " + "; ".join(bound_text(b) for b in bounds) + "."
+            )
+    report.notes[:0] = notes
 
 
 def md_table(df: pd.DataFrame, *, floats: str = "{:.4g}") -> str:
