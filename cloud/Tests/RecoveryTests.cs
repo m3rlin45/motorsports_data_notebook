@@ -736,6 +736,8 @@ public sealed class RecoveryTests(TestCluster cluster)
         await Hand(
             """
             alter table account.user_account drop column birth_date, drop column country;
+            drop policy if exists system_read on team.invitation;
+            drop policy if exists system_clear on team.invitation;
             alter table team.invitation drop column invited_by, drop column revoked_at, drop column scoped, drop column guardian_consent_at;
             alter table team.membership drop column guardian_consent_at, drop column guardian_consent_by;
             """
