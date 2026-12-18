@@ -166,8 +166,13 @@ execution's log, one line a kind.
   unknown one is); a recovery or a change of address used, ended or expired, 48 hours after it was
   made, when neither the account's last 24 hours nor the environment's day counts it; a sign-in's
   last use whose sign-in is gone. One row a statement, each in a transaction of its own, the
-  oldest first, at most 5,000 statements of a kind a run (the next run takes the rest, and the log
-  says so); the condition is written on the delete too, so that a row that stopped being due
+  oldest first, at most 5,000 statements of a kind a run and 20,000 of ceremonies (the next run
+  takes the rest, and the log says so). Anyone may make a ceremony by `begin`, and its limit (#661:
+  2 a second and a burst of 20 on each of the two instances) lets 14,440 be made in the hour between
+  two runs, so a run takes more than that: a flood held at the limit is bounded at about 30,000 rows
+  (a ceremony lives 5 minutes, the hour after it expired, and up to an hour to the next run).
+  `SweepTests` holds the run's most above the limit's hour, from these numbers written in the test
+  until #661 lands; the condition is written on the delete too, so that a row that stopped being due
   while the sweep waited for it stays, and a kind is said to be empty only when a statement finds
   nothing due. A statement waits at most 200 ms for a row another transaction holds, against the
   database's one second before it looks for a deadlock: the sweep holds a row only inside the
