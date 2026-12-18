@@ -7,7 +7,12 @@ namespace InfernoCloud.Schema;
 /// <param name="Role">The one role it is for.</param>
 /// <param name="Using">Which rows the role sees, as written; null where the command has none.</param>
 /// <param name="Check">Which rows the role may leave, as written; null where the command has none.</param>
-public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check);
+/// <param name="Columns">
+/// The columns its expressions name that a file after the table's own added: a table is given the
+/// policy once it has them all, as a right on a column is given once the column is there. Null
+/// where they are the table's from the start.
+/// </param>
+public sealed record TablePolicy(string Table, string Name, string Command, string Role, string? Using, string? Check, string[]? Columns = null);
 
 /// <summary>A right on a table, as the policy script gives it.</summary>
 /// <param name="Schema">The table's schema.</param>
@@ -78,12 +83,15 @@ public static class Policies
         // The support reader names the team tables and the guard's two functions of its own, and
         // nothing in account or operator: its entries are the guard's to write and read.
         (Roles.TeamSchema, Roles.Support),
+        // The job runner sweeps the account tables, clears the address of a closed invitation in
+        // team, and reads the registry's ids in operator to go through the teams one by one.
+        (Roles.TeamSchema, Roles.System),
         (Roles.AccountSchema, Roles.SignIn),
         (Roles.AccountSchema, Roles.GuardOwner),
-        // The job runner sweeps the account tables and names nothing in team or operator.
         (Roles.AccountSchema, Roles.System),
         (Roles.OperatorSchema, Roles.SignIn),
         (Roles.OperatorSchema, Roles.GuardOwner),
+        (Roles.OperatorSchema, Roles.System),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Support),
         // The tables' owner writes the policies, which name the guard's function; it is given
@@ -120,6 +128,25 @@ public static class Policies
     /// <summary>The same as PostgreSQL prints it.</summary>
     private const string SupportTeamPrinted = "(team_id = ( SELECT guard.support_team_id() AS support_team_id))";
 
+    /// <summary>
+    /// An invitation closed a day and an hour ago: not accepted, revoked or expired, and made over
+    /// 25 hours ago, past the 24 hours an address's invitations are counted over (Invitations.cs),
+    /// an hour to spare for the sign-in service's clock against the database's. All the job runner
+    /// sees of the invitations, and all it may clear the address of.
+    /// </summary>
+    private const string Closed =
+        "accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'";
+
+    /// <summary>The same as PostgreSQL prints it.</summary>
+    private const string ClosedPrinted =
+        "((accepted_at IS NULL) AND ((revoked_at IS NOT NULL) OR (expires_at < now())) AND ((now() - created_at) > '25:00:00'::interval))";
+
+    /// <summary>What the job runner may leave of an invitation's address: none.</summary>
+    private const string Cleared = "email is null";
+
+    /// <summary>The same as PostgreSQL prints it.</summary>
+    private const string ClearedPrinted = "(email IS NULL)";
+
     /// <summary>Every policy: the exact list.</summary>
     public static readonly TablePolicy[] TablePolicies =
     [
@@ -135,7 +162,8 @@ public static class Policies
         // person, which the team may have removed.
         new("membership", "guard_p", "select", Roles.GuardOwner, "true", null),
         new("person", "guard_p", "select", Roles.GuardOwner, "true", null),
-        // An invitation is the sign-in service's alone to write too, in every team: make-team
+        // An invitation is the sign-in service's alone to write too, in every team (but for the
+        // address of one closed a day ago, which the job runner clears, below): make-team
         // writes the owner's, and enrolling by one accepts it.
         new("invitation", "signin_p", "all", Roles.SignIn, "true", "true"),
         // Of a team's ordinary rows the sign-in service reads people's names and nothing else,
@@ -153,6 +181,10 @@ public static class Policies
         new(Every, "support_p", "select", Roles.Support, SupportTeam, null),
         // The guard writes the audit entry of the reader's entry, with the entry.
         new("audit_outbox", "guard_insert", "insert", Roles.GuardOwner, null, "true"),
+        // The job runner sees, of every team's invitations, those closed over a day ago, and
+        // only clears their address: an open invitation's address it never sees.
+        new("invitation", "system_read", "select", Roles.System, Closed, null, ["revoked_at"]),
+        new("invitation", "system_clear", "update", Roles.System, Closed, Cleared, ["revoked_at"]),
     ];
 
     /// <summary>Every right on a table: the exact list.</summary>
@@ -257,8 +289,9 @@ public static class Policies
         // and is past its age is found and deleted; a sign-in's last use is deleted where no
         // sign-in has its id, which is all the runner reads of a sign-in. It reads only the columns
         // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
-        // runner taken over learns nothing of whose a row is. Nothing is updated or added, and no
-        // account, passkey, event, team table or record of the operator's is read.
+        // runner taken over learns nothing of whose a row is. Nothing is updated or added here,
+        // and no account, passkey or event is read; of the team tables and the operator's
+        // records, only what the clearing below reads.
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),
@@ -285,6 +318,19 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "select", "sign_in_id"),
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.System, "select", "id"),
+        // Its clearing of a closed invitation's address (its policies above): of an invitation
+        // what tells it is closed, and its address, which it may only clear; of the registry
+        // the teams' ids, which it goes through one by one. No token's hash, role, person or
+        // inviter, and nothing of a team's name or state.
+        new(Roles.TeamSchema, "invitation", Roles.System, "select", "id"),
+        new(Roles.TeamSchema, "invitation", Roles.System, "select", "team_id"),
+        new(Roles.TeamSchema, "invitation", Roles.System, "select", "email"),
+        new(Roles.TeamSchema, "invitation", Roles.System, "select", "created_at"),
+        new(Roles.TeamSchema, "invitation", Roles.System, "select", "expires_at"),
+        new(Roles.TeamSchema, "invitation", Roles.System, "select", "accepted_at"),
+        new(Roles.TeamSchema, "invitation", Roles.System, "select", "revoked_at"),
+        new(Roles.TeamSchema, "invitation", Roles.System, "update", "email"),
+        new(Roles.OperatorSchema, "team", Roles.System, "select", "id"),
     ];
 
     /// <summary>
@@ -547,6 +593,12 @@ public static class Policies
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
                 where n.nspname = @team and c.relkind in ('r', 'p') and (@table = '*' or c.relname = @table)
+                    and not exists (
+                        select from unnest(@columns) as need (name)
+                        where not exists (
+                            select from pg_attribute a where a.attrelid = c.oid and a.attname = need.name and a.attnum > 0 and not a.attisdropped
+                        )
+                    )
             ),
             written as (
                 select p.polrelid
@@ -581,7 +633,8 @@ public static class Policies
             ("using", (object?)policy.Using ?? DBNull.Value),
             ("check", (object?)policy.Check ?? DBNull.Value),
             ("using_printed", (object?)Printed(policy.Using) ?? DBNull.Value),
-            ("check_printed", (object?)Printed(policy.Check) ?? DBNull.Value)
+            ("check_printed", (object?)Printed(policy.Check) ?? DBNull.Value),
+            ("columns", policy.Columns ?? [])
         )
         {
             As = Roles.Migrator,
@@ -607,6 +660,8 @@ public static class Policies
             "true" => "true",
             OwnTeam => OwnTeamPrinted,
             SupportTeam => SupportTeamPrinted,
+            Closed => ClosedPrinted,
+            Cleared => ClearedPrinted,
             _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
         };
 

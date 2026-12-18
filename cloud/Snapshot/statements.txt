@@ -1445,6 +1445,38 @@ SignInSql.UseRecovery
     | where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
     | returning id
 
+SystemSql.ClearInvitationAddress
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from team.invitation
+    |     where team_id = @team and email is not null and accepted_at is null
+    |         and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'
+    |     order by id
+    |     limit 1
+    | ), cleared as (
+    |     update team.invitation set email = null
+    |     where team_id = @team and id = (select id from picked) and email is not null and accepted_at is null
+    |         and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from cleared) as gone
+
+SystemSql.NextTeam
+  file Data/SystemSql.cs
+  arguments TeamAfter
+    @After uuid
+    @team uuid
+  row RegistryTeam
+    id uuid
+  text
+    | select id from operator.team where id > @After order by id limit 1
+
 SystemSql.SweepAddressChange
   file Data/SystemSql.cs
   arguments None
