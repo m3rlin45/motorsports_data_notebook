@@ -68,7 +68,7 @@ public sealed class GuardTests(TestCluster cluster)
             )
         );
         Assert.Equal(
-            $"{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=1,{Logins.SignIn}=8",
+            $"{Logins.Jobs}=1,{Logins.Migrator}=1,{Logins.Server}=8,{Logins.Setup}=1,{Logins.SignIn}=8",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || '=' || rolconnlimit, ',' order by rolname)
@@ -99,12 +99,21 @@ public sealed class GuardTests(TestCluster cluster)
         );
 
         Assert.Equal(
-            $"{Logins.Migrator}={ConnectionBudget.Step},{TestCluster.Reader}={ConnectionBudget.SupportReader},"
+            $"{Logins.Jobs}={ConnectionBudget.Job},{Logins.Migrator}={ConnectionBudget.Step},"
+                + $"{TestCluster.Reader}={ConnectionBudget.SupportReader},"
                 + $"{Logins.Server}={ConnectionBudget.ServiceLogin},{Logins.Setup}={ConnectionBudget.Step},"
                 + $"{Logins.SignIn}={ConnectionBudget.ServiceLogin}",
             limits
         );
     }
+
+    /// <summary>
+    /// The script sets the limits of the logins it is given in pairs it lines up by place; a login
+    /// with no limit beside it would be passed over and keep none. Every login has one, once.
+    /// </summary>
+    [Fact]
+    public void EveryLoginHasItsLimitOnce() =>
+        Assert.Equal(Logins.All.Order(StringComparer.Ordinal), Roles.Limits(Logins).Select(limit => limit.Login).Order(StringComparer.Ordinal));
 
     [Fact]
     public async Task ASecondRunChangesNothing()
@@ -269,7 +278,7 @@ public sealed class GuardTests(TestCluster cluster)
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
             "guard_owner:f,f,f,f,f,f,f,-1;migrator:f,f,f,f,f,f,f,-1;signin_role:f,f,f,f,f,f,f,-1;support_role:f,f,f,f,f,f,f,-1;"
-                + "team_role:f,f,f,f,f,f,f,-1",
+                + "system_role:f,f,f,f,f,f,f,-1;team_role:f,f,f,f,f,f,f,-1",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || ':' || concat_ws(',', rolcanlogin, rolinherit, rolcreaterole, rolcreatedb,
@@ -303,6 +312,8 @@ public sealed class GuardTests(TestCluster cluster)
                 $"signin_role<{Logins.SignIn} set",
                 // Held by no login until the support reader's is made by hand.
                 $"support_role<{TestCluster.Admin}",
+                $"system_role<{TestCluster.Admin}",
+                $"system_role<{Logins.Jobs} set",
                 $"team_role<{TestCluster.Admin}",
                 $"team_role<{Logins.Server} set"
             ),
@@ -327,7 +338,7 @@ public sealed class GuardTests(TestCluster cluster)
         // What a login may do is its role's, taken inside a transaction: by default it inherits
         // from nothing it is given. The setup login is as the instance made it.
         Assert.Equal(
-            $"{Logins.Migrator}=false,{Logins.Server}=false,{Logins.Setup}=true,{Logins.SignIn}=false",
+            $"{Logins.Jobs}=false,{Logins.Migrator}=false,{Logins.Server}=false,{Logins.Setup}=true,{Logins.SignIn}=false",
             await look.ScalarAsync<string>(
                 """
                 select string_agg(rolname || '=' || rolinherit, ',' order by rolname)
