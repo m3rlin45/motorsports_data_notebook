@@ -369,6 +369,12 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "select", "sign_in_id"),
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.System, "select", "id"),
+        // Its deletion of sign-ins ended over 30 days ago (#615): of a sign-in when it was revoked
+        // and when it ends, which its statement tests, and the delete, which the trigger on the
+        // table (sign_in_delete) holds to those rows alone. No account, team, hash or device.
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "revoked_at"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "delete"),
         // Its clearing of a closed invitation's address (its policies above): of an invitation
         // what tells it is closed, and its address, which it may only clear and not read; of the
         // registry the teams' ids, which it goes through one by one. No address, token's hash,
@@ -931,13 +937,13 @@ public static class Policies
     /// </summary>
     private static Rule TriggerOf(Trigger trigger) =>
         new(
-            $"{Roles.TeamSchema}.{trigger.Table} has the trigger {trigger.Name}, as written",
+            $"{trigger.Schema}.{trigger.Table} has the trigger {trigger.Name}, as written",
             """
             with at as (
                 select c.oid
                 from pg_class c
                 join pg_namespace n on n.oid = c.relnamespace
-                where n.nspname = @team and c.relname = @table and c.relkind in ('r', 'p')
+                where n.nspname = @schema and c.relname = @table and c.relkind in ('r', 'p')
             ),
             written as (
                 select t.tgrelid
@@ -946,7 +952,7 @@ public static class Policies
             )
             select statement
             from (
-                select 1 as step, format('drop trigger %I on %I.%I', @name, @team, @table) as statement
+                select 1 as step, format('drop trigger %I on %I.%I', @name, @schema, @table) as statement
                 from at
                 join pg_trigger t on t.tgrelid = at.oid and t.tgname = @name
                 where at.oid not in (select tgrelid from written)
@@ -957,7 +963,7 @@ public static class Policies
             ) made
             order by step
             """,
-            ("team", Roles.TeamSchema),
+            ("schema", trigger.Schema),
             ("table", trigger.Table),
             ("name", trigger.Name),
             ("create", trigger.Create),

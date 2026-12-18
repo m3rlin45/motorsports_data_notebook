@@ -151,11 +151,42 @@ internal static class SystemSql
     );
 
     /// <summary>
+    /// A sign-in ended over 30 days ago, revoked (signed out, or ended by a recovery, a removal or
+    /// an account's step) or past its end: the oldest by id. No ruling gives a sign-in's row a
+    /// time (#615): 30 days is the logs' (#442 J3), and the account's security events say when it
+    /// signed in and out. One that only went unused, which the guard refuses 30 days after its last
+    /// use, waits for its end, at most 90 days after it was made, so the role reads no last use.
+    /// Neither time moves back once past: no step clears a revocation or moves an end later. The
+    /// trigger on the table (sign_in_delete) refuses the role any other sign-in. Nothing holds a key
+    /// to a sign-in; a pass is the account's and goes by its own age. Its last use, which has no key
+    /// to it, goes by the next kind in the same run: deleted here too, the statement would hold the
+    /// sign-in and then wait for the use, where an account's deletion holds the uses and then waits
+    /// for the sign-ins.
+    /// </summary>
+    internal static readonly Statement<None, SweptRow> SweepSignIn = Statement<None, SweptRow>.Of(
+        """
+        with picked as (
+            select id from account.sign_in
+            where now() - revoked_at > interval '30 days' or now() - expires_at > interval '30 days'
+            order by id
+            limit 1
+        ), gone as (
+            delete from account.sign_in
+            where id = (select id from picked)
+                and (now() - revoked_at > interval '30 days' or now() - expires_at > interval '30 days')
+            returning id
+        )
+        select (select id from picked) as picked, (select id from gone) as gone
+        """
+    );
+
+    /// <summary>
     /// A sign-in's last use whose sign-in is gone: the first by the sign-in's id. The use has no
     /// key to the sign-in (0001: a request held open would otherwise keep the sign-in from being
     /// ended), so it does not go by a cascade. A sign-in and its use are made in one transaction,
     /// and an account's deletion deletes its sign-ins' uses before the sign-ins; this finds what
-    /// anything else leaves. A sign-in once gone does not come back.
+    /// anything else leaves, the sweep's own sign-ins ended over 30 days ago among them, in the same
+    /// run. A sign-in once gone does not come back.
     /// </summary>
     internal static readonly Statement<None, SweptRow> SweepSignInUse = Statement<None, SweptRow>.Of(
         """

@@ -43,6 +43,7 @@ public sealed class SystemDatabase(MainDatabase database)
         swept.Add(await SweepAsync("codes", SystemSql.SweepCode, cancel));
         swept.Add(await SweepAsync("recoveries", SystemSql.SweepRecovery, cancel));
         swept.Add(await SweepAsync("changes of address", SystemSql.SweepAddressChange, cancel));
+        swept.Add(await SweepAsync("sign-ins ended over 30 days ago", SystemSql.SweepSignIn, cancel));
         swept.Add(await SweepAsync("uses of a sign-in that is gone", SystemSql.SweepSignInUse, cancel));
         return swept;
     }
