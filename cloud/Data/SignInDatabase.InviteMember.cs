@@ -100,7 +100,7 @@ public sealed partial class SignInDatabase
 
                 if ((await transaction.ReadOneAsync(SignInAcrossTeamsSql.Invitations, new Since(invite.DayFrom))).Count >= invite.PerEnvironment)
                 {
-                    return NotNow(transaction, $"this environment has made {invite.PerEnvironment} invitations in the UTC day");
+                    return NotNow(transaction, $"this environment has made {invite.PerEnvironment} invitations and break-glass notices in the UTC day");
                 }
 
                 if ((await transaction.ReadOneAsync(SignInAcrossTeamsSql.InvitationsToAddress, new AddressSince(invite.Address, invite.AddressFrom))).Count >= invite.PerAddress)

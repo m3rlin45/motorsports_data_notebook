@@ -20,7 +20,8 @@ SignInAcrossTeamsSql.Invitations
   row Counted
     count bigint
   text
-    | select count(*) as count from team.invitation where created_at >= @From
+    | select (select count(*) from team.invitation where created_at >= @From)
+    |     + (select count(*) from account.user_security_event where kind = 'told of a break-glass' and at >= @From) as count
 
 SignInAcrossTeamsSql.InvitationsToAddress
   file Data/SignInAcrossTeamsSql.cs
@@ -392,6 +393,21 @@ SignInSql.BeginRegistration
     | insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, expires_at)
     | values (@Id, 'registration', @State, @team, @Invitation, @ExpiresAt)
 
+SignInSql.BreakGlassRecipients
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row NoticeRecipientRow
+    user_id uuid
+    email text
+  text
+    | select u.id as user_id, u.email
+    | from team.membership m
+    | join account.user_account u on u.id = m.user_id
+    | where m.team_id = @team and m.role in ('owner', 'admin') and (m.ends_at is null or m.ends_at > now())
+    |     and u.email_verified_at is not null
+    | order by u.id
+
 SignInSql.ChangeAddress
   file Data/SignInSql.cs
   arguments NewAddress
@@ -503,6 +519,17 @@ SignInSql.EndCodes
     id uuid
   text
     | update account.auth_code set used_at = now() where user_id = @Id and used_at is null returning id
+
+SignInSql.EndOperatorMembership
+  file Data/SignInSql.cs
+  arguments MembershipGoneOf
+    @Membership uuid
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | delete from team.membership
+    | where team_id = @team and id = @Membership and user_id = @User and by_operator
 
 SignInSql.EndRecoveries
   file Data/SignInSql.cs
@@ -660,6 +687,20 @@ SignInSql.HoldTeam
     id uuid
   text
     | select id from team.membership where team_id = @team and role = 'owner' for no key update
+
+SignInSql.InsertOperatorMembership
+  file Data/SignInSql.cs
+  arguments NewSupportMembership
+    @Hours integer
+    @Id uuid
+    @Person uuid
+    @Reason text
+    @Team uuid
+    @User uuid
+  row None
+  text
+    | insert into team.membership (team_id, id, person_id, user_id, role, scoped, support_reason, by_operator, ends_at)
+    | values (@team, @Id, @Person, @User, 'viewer', false, @Reason, true, (now() at time zone 'UTC' + make_interval(hours => @Hours)) at time zone 'UTC')
 
 SignInSql.InsertSupportMembership
   file Data/SignInSql.cs
@@ -1108,6 +1149,21 @@ SignInSql.OnSupportList
   text
     | select exists (select from operator.support_person where user_id = @Id and removed_at is null) as is_taken
 
+SignInSql.OperatorMembershipOfAccountInTeam
+  file Data/SignInSql.cs
+  arguments MemberAt
+    @Team uuid
+    @User uuid
+  row OperatorMembershipRow
+    id uuid
+    by_operator boolean
+    is_live boolean
+  text
+    | select m.id, m.by_operator, m.ends_at is null or m.ends_at > now() as is_live
+    | from team.membership m
+    | where m.team_id = @team and m.user_id = @User
+    | for update
+
 SignInSql.PassIsFresh
   file Data/SignInSql.cs
   arguments PassFreshness
@@ -1239,6 +1295,28 @@ SignInSql.RecordAddressChange
   row None
   text
     | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'address changed', @Detail)
+
+SignInSql.RecordBreakGlassOpened
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'let in by the operator', @Detail)
+
+SignInSql.RecordBreakGlassTold
+  file Data/SignInSql.cs
+  arguments SecurityEvent
+    @Detail text
+    @Id uuid
+    @team uuid
+    @User uuid
+  row None
+  text
+    | insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'told of a break-glass', @Detail)
 
 SignInSql.RecordEnrolment
   file Data/SignInSql.cs
@@ -1636,12 +1714,23 @@ SignInSql.TargetMembership
     user_id uuid
     person_id uuid
     role text
+    by_operator boolean
     team_name text
   text
-    | select m.user_id, m.person_id, m.role, o.name as team_name
+    | select m.user_id, m.person_id, m.role, m.by_operator, o.name as team_name
     | from team.membership m
     | join operator.team o on o.id = @team
     | where m.team_id = @team and m.id = @Membership
+
+SignInSql.TeamInRegistry
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row RegisteredTeamRow
+    name text
+    status text
+  text
+    | select name, status from operator.team where id = @team
 
 SignInSql.UseAddressChange
   file Data/SignInSql.cs

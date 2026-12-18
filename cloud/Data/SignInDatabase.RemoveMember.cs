@@ -12,7 +12,8 @@ public sealed partial class SignInDatabase
     /// so that the membership's audit row names them. The membership is read again under the locks:
     /// it must still be there and that account's, and one the actor may remove (the owner any but
     /// the owner's; an admin an engineer's, a driver's or a viewer's, a support membership among
-    /// them; nobody their own). Then the membership is removed, by a statement that says its account
+    /// them, but never a break-glass, which the operator opened and only the operator ends; nobody
+    /// their own). Then the membership is removed, by a statement that says its account
     /// and role again and never the owner's, and one row must go; the account's passes for the team
     /// are removed, its codes for the team used and its sign-ins to the team ended; every pending
     /// invitation of the team that names the person, or is to the account's address as it is now
@@ -72,6 +73,13 @@ public sealed partial class SignInDatabase
                 if (actor.Membership == membership)
                 {
                     return Refuse<MemberRemoved>("the actor named their own membership");
+                }
+
+                // A break-glass is the operator's to end, never the team's (#434 B9): the team sees it
+                // and is mailed of it, and cannot take it back.
+                if (target.ByOperator)
+                {
+                    return Refuse<MemberRemoved>("the membership is a break-glass, which only the operator ends");
                 }
 
                 if (!MayRemove(actor.Role, target.Role))

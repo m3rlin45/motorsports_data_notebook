@@ -174,7 +174,8 @@ internal sealed record TwoTeams(
         );
 
         // The support list's one person (#434 B9), whose account is no seed of either side; and,
-        // in each team below, that account's support membership, which has ended.
+        // in each team below, that account's support membership, which has ended: a break-glass, the
+        // operator's.
         await connection.RunAsync(
             """
             insert into account.user_account (id, email, email_verified_at) values (@account, 'support@members.example', @when);
@@ -207,9 +208,9 @@ internal sealed record TwoTeams(
                     (@team, @ownerMembership, @ownerPerson, @owner, 'owner'),
                     (@team, @firstMembership, @firstPerson, @first, 'driver'),
                     (@team, @secondMembership, @secondPerson, @second, 'viewer');
-                insert into team.membership (team_id, id, person_id, user_id, role, created_at, support_reason, ends_at)
+                insert into team.membership (team_id, id, person_id, user_id, role, created_at, support_reason, by_operator, ends_at)
                 values (@team, @supportMembership, @supportEndedPerson, @supportAccount, 'viewer', @when - interval '2 days',
-                    'Looking at ' || @name || '''s lap times', @when - interval '1 day');
+                    'Looking at ' || @name || '''s lap times', true, @when - interval '1 day');
                 insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
                 values (@team, @invitation, 'invited@' || @name || '.example', @invitedRole, @invitedPerson, @ownerPerson, @invitationHash, @later);
                 insert into team.audit_outbox (team_id, id, actor_kind, action, detail) values (@team, @audit, 'operator', 'team made', @name);
@@ -229,6 +230,7 @@ internal sealed record TwoTeams(
                     (@assertion, 'authentication', 'assertion of ' || @name, null, null, null, @later),
                     (@recoveryCeremony, 'recovery', 'recovery of ' || @name, null, null, @recovery, @later);
                 insert into account.user_security_event (id, user_id, kind, at, detail) values (@event, @owner, 'enrolled', @when, @name);
+                insert into account.user_security_event (user_id, kind, at, detail) values (@joiner, 'told of a break-glass', @when, @name);
                 insert into account.address_change (id, user_id, new_email, token_hash, created_at, expires_at)
                 values (@addressChange, @owner, 'new@' || @name || '.example', @addressChangeHash, @when, @later);
                 """,
