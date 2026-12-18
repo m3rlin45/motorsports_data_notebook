@@ -320,6 +320,72 @@ public sealed record Function(
             """,
             Roles.Support
         ),
+        // The deletion of the operator's records past their ages (#674), for the job runner, which
+        // is given nothing on them: in one call, of every operator, a removed one's among them.
+        // The ages are fixed here and the caller gives nothing that widens them; each is counted
+        // from a time of the row's by the database's clock, a day being 24 hours whatever the
+        // session's time zone. An action's address goes a day after its approval, or, never
+        // approved, a day after its touch expired (five minutes after it was asked, as the master
+        // tool's approval counts them): an approved action starts within the hour or never
+        // (OperatorActions.StartWithin), and one that ended deleted its address itself. An action
+        // never approved goes 180 days after its touch expired, so that an ask made with no touch,
+        // the trace a held master session would leave, is kept as long as the rest of the record;
+        // any other 180 days after its latest time, the audit log's age (#433, ruling 39). A
+        // ceremony and an enrolment go a day after they expired, used or not; a session 180 days
+        // after it expired, which is never more than ten minutes after it ended. Each table in the
+        // order the steps that write its rows hold them, so that a step and the deletion never wait
+        // for each other crosswise: an action before its address, as the operator-action command
+        // ends one (SignInDatabase); a session before an enrolment, as the master tool's enrolment
+        // ends and closes them (MasterDatabase). The addresses of the actions deleted go with them
+        // by the cascade, and are counted; a ceremony goes before the session, enrolment or
+        // approving ceremony it hangs on, but one that comes due a few minutes after it goes with
+        // it, by the cascade and uncounted. It answers how many rows it deleted. Nothing else of
+        // the guard's deletes these.
+        new(
+            Roles.GuardSchema,
+            "operator_forget",
+            "",
+            "integer",
+            "volatile",
+            Definer: true,
+            """
+
+            declare
+                counted integer;
+                deleted integer;
+            begin
+                with gone as (
+                    delete from operator.operator_action a
+                     where case
+                         when a.approved_at is null then now() - a.asked_at > interval '180 days 5 minutes'
+                         else now() - greatest(a.approved_at, a.started_at, a.ended_at) > interval '180 days'
+                     end
+                    returning a.id)
+                select count(*) + (select count(*) from operator.operator_action_address d where d.action_id in (select id from gone))
+                  into deleted
+                  from gone;
+                delete from operator.operator_action_address d
+                 using operator.operator_action a
+                 where a.id = d.action_id and case
+                     when a.approved_at is null then now() - a.asked_at > interval '1 day 5 minutes'
+                     else now() - a.approved_at > interval '1 day'
+                 end;
+                get diagnostics counted = row_count;
+                deleted := deleted + counted;
+                delete from operator.operator_ceremony c where now() - c.expires_at > interval '1 day';
+                get diagnostics counted = row_count;
+                deleted := deleted + counted;
+                delete from operator.operator_session s where now() - s.expires_at > interval '180 days';
+                get diagnostics counted = row_count;
+                deleted := deleted + counted;
+                delete from operator.operator_enrolment e where now() - e.expires_at > interval '1 day';
+                get diagnostics counted = row_count;
+                return deleted + counted;
+            end
+
+            """,
+            Roles.System
+        ),
         // "Exactly one owner while the team has members" (#434 B4), looked at when the
         // transaction commits: a hand-over demotes and then promotes inside one.
         new(

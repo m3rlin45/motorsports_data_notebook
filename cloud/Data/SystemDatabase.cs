@@ -163,6 +163,58 @@ public sealed class SystemDatabase(MainDatabase database)
         }
     }
 
+    /// <summary>
+    /// The operator's records past their ages, deleted by the guard's function (Functions.cs),
+    /// which answers how many: an action's address a day after its approval or its touch's
+    /// expiry; an action never approved 180 days after its touch expired, any other 180 days
+    /// after its latest time; a ceremony and an enrolment a day after they expired; a session 180 days
+    /// after it expired. An action holds a person's address, a team's name or a reason given; a
+    /// session, a ceremony or an enrolment, a hash or a challenge. The role is given nothing on
+    /// them: the ages are the function's, and nothing this sends widens them. Not team by team:
+    /// they are no team's. A call of the guard's, which the statement check refuses in a
+    /// statement, so it goes by the way in as the web server's entry does
+    /// (<see cref="Transaction.WayInAsync{TRow}"/>; #674).
+    /// </summary>
+    internal const string ForgetOperatorRecords = "select guard.operator_forget() as deleted";
+
+    /// <summary>
+    /// The deletion of the operator's records past their ages (<see cref="ForgetOperatorRecords"/>):
+    /// one call of the guard's function for every row, in a transaction of its own, which gives up
+    /// past <see cref="LongestWait"/> as every kind does and is left to the next run, and fails the
+    /// run where it fails otherwise. Two steps write rows it deletes: the master tool's enrolment
+    /// (a session it ends, an enrolment it closes) and the operator-action command (an approved
+    /// action it takes past its hour, and its address); the function takes the tables in their
+    /// order, and a row one of them holds the run waits for at most its 200 ms, long before the
+    /// database looks for a deadlock, so the step is never the one ended.
+    /// </summary>
+    /// <param name="cancel">Stops the deletion before it is sent.</param>
+    /// <returns>How many rows were deleted, and how the deletion ended.</returns>
+    public async Task<Swept> DeleteAgedOperatorRecordsAsync(CancellationToken cancel)
+    {
+        const string kind = "operator's records past their ages";
+        try
+        {
+            var rows = await database.InTransactionAsync(
+                Role,
+                async transaction =>
+                {
+                    await transaction.WaitAtMostAsync(LongestWait);
+                    return (await transaction.WayInAsync<OperatorForgotten>(ForgetOperatorRecords, null)).Deleted;
+                },
+                cancel
+            );
+            return new Swept(kind, rows, SweepEnd.NoneLeft, null);
+        }
+        catch (DatabaseException waited) when (waited.SqlState is LockNotAvailable or DeadlockDetected)
+        {
+            return new Swept(kind, 0, SweepEnd.GaveUp, waited.Message);
+        }
+        catch (DatabaseException failed)
+        {
+            return new Swept(kind, 0, SweepEnd.Failed, failed.Message);
+        }
+    }
+
     /// <summary>What the clearing does to a row, in the run's log.</summary>
     private const string Cleared = "cleared";
 
@@ -172,6 +224,9 @@ public sealed class SystemDatabase(MainDatabase database)
     /// <summary>The database ended the statement to end a deadlock.</summary>
     private const string DeadlockDetected = "40P01";
 }
+
+/// <summary>How many of the operator's records the guard's function deleted (<see cref="SystemDatabase.ForgetOperatorRecords"/>).</summary>
+internal sealed record OperatorForgotten(int Deleted);
 
 /// <summary>How a kind of the sweep ended in a run.</summary>
 public enum SweepEnd
