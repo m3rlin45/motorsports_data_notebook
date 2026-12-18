@@ -899,6 +899,9 @@ public sealed class PolicyTests(TestCluster cluster)
                 "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
                 "signin_role may update the column removed_at on operator.support_person: "
                     + "grant update (removed_at) on operator.support_person to signin_role",
+                .. new[] { "guardian_consent_at", "guardian_consent_by" }.Select(column =>
+                    $"signin_role may update the column {column} on team.membership: grant update ({column}) on team.membership to signin_role"
+                ),
                 "signin_role may update the column revoked_at on team.invitation: grant update (revoked_at) on team.invitation to signin_role",
                 "support_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
@@ -906,13 +909,23 @@ public sealed class PolicyTests(TestCluster cluster)
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 19 change(s).",
+                "The policy script made 21 change(s).",
                 "The catalog test passed.",
                 "The database is at version 9.",
             ],
             lines
         );
-        Assert.Equal(rightsBefore, BeforeTheSupportPerson(await RightsOn(look, untouched)));
+        // A membership's consent columns, which 0006 adds, are given to the sign-in service to
+        // write by a right on each; every other right is as it was.
+        Assert.Equal(
+            rightsBefore,
+            string.Join(
+                "\n",
+                BeforeTheSupportPerson(await RightsOn(look, untouched))
+                    .Split('\n')
+                    .Where(line => !line.StartsWith("team.membership (guardian_consent_", StringComparison.Ordinal))
+            )
+        );
         Assert.Equal(rowsBefore, await RowsOf(look, held));
         Assert.Equal(
             "accounts 1 of 1, invitations 3 of 3, memberships 1 of 1",
@@ -1951,6 +1964,105 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// Staging's and production's path to the narrowed rights on memberships and sign-ins (the
+    /// review before production, P3-1): an instance as the release before left it (its policy
+    /// script recorded, which gave the sign-in service the update of a membership's and a
+    /// sign-in's every column, and none of a column's; rows in the tables) takes them in one
+    /// deploy, with no file to apply: the policy script takes each whole right back and gives the
+    /// columns the statements write, the same rights a new instance is given; no row and no other
+    /// right is changed; every statement of the sign-in service is planned under its role, and its
+    /// flows that write a membership and end a sign-in run; and the next deploy changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceOfTheReleaseBeforeTakesTheColumnsOfAMembershipAndASignInInOneDeploy()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        string[] changed = ["account.sign_in", "team.membership"];
+        var given = await RightsOn(look, changed);
+        await look.RunAsync(
+            $"""
+            revoke update (role, scoped, guardian_consent_at, guardian_consent_by) on team.membership from {Roles.SignIn};
+            revoke update (revoked_at) on account.sign_in from {Roles.SignIn};
+            grant update on team.membership to {Roles.SignIn};
+            grant update on account.sign_in to {Roles.SignIn};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        Assert.Equal(
+            $"{Roles.SignIn}=arwd/{Roles.Migrator}; {Roles.SignIn}=arwd/{Roles.Migrator}; columns none",
+            await look.ScalarAsync<string>(
+                $"""
+                select format('%s; %s; columns %s',
+                    (select string_agg(a::text, ',') from pg_class c cross join lateral unnest(c.relacl) a
+                        where c.oid = 'account.sign_in'::regclass and a::text like '{Roles.SignIn}=%'),
+                    (select string_agg(a::text, ',') from pg_class c cross join lateral unnest(c.relacl) a
+                        where c.oid = 'team.membership'::regclass and a::text like '{Roles.SignIn}=%'),
+                    (select coalesce(nullif(count(*), 0)::text, 'none') from pg_attribute a cross join lateral unnest(a.attacl) x
+                        where a.attrelid in ('account.sign_in'::regclass, 'team.membership'::regclass) and x::text like '{Roles.SignIn}=%'))
+                """,
+                Cancel
+            )
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        string[] untouched = [.. found.Where(table => !changed.Contains(table))];
+        var rightsBefore = await RightsOn(look, untouched);
+        string[] held = [.. found.Where(table => table != Migrator.VersionTable && table != Migrator.PolicyTable)];
+        var rowsBefore = await RowsOf(look, held);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] made =
+        [
+            "signin_role may not update the whole of team.membership: revoke update on team.membership from signin_role",
+            "signin_role may not update the whole of account.sign_in: revoke update on account.sign_in from signin_role",
+            "signin_role may update the column revoked_at on account.sign_in: grant update (revoked_at) on account.sign_in to signin_role",
+            .. new[] { "role", "scoped", "guardian_consent_at", "guardian_consent_by" }.Select(column =>
+                $"signin_role may update the column {column} on team.membership: grant update ({column}) on team.membership to signin_role"
+            ),
+        ];
+        Assert.Equal(
+            [
+                .. made,
+                $"The policy script made {made.Length} change(s).",
+                "The catalog test passed.",
+                $"The database is at version {MigrationFile.Shipped().Count}, as the files are.",
+            ],
+            lines
+        );
+        Assert.Equal(given, await RightsOn(look, changed));
+        Assert.Equal(rightsBefore, await RightsOn(look, untouched));
+        Assert.Equal(rowsBefore, await RowsOf(look, held));
+
+        // The sign-in service as it is: every statement planned under its role, and the flows that
+        // write a membership (a team made and joined, a role changed) and end a sign-in (a
+        // recovery, which ends every sign-in of the account) run.
+        Assert.Empty(await MembersTablesTests.RefusedToTheSignInServiceAsync(cluster, Cancel));
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await World.AddMemberAsync(cluster, bravo, "Made-up Engineer", "engineer", Cancel);
+        await World.RecoverAsync(cluster, World.OwnerAddress("bravo"), RandomNumberGenerator.GetBytes(16), Cancel);
+        Assert.Equal(
+            0L,
+            await look.ScalarAsync<long>("select count(*) from account.sign_in where user_id = @user and revoked_at is null", Cancel, ("user", bravo.User))
+        );
+        await NothingToChange();
+    }
+
+    /// <summary>
     /// What a hand might change between deploys, each put back by the guard under the recorded
     /// script, with the line that puts it back. Done as the server's superuser.
     /// </summary>
@@ -2223,6 +2335,24 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. new[] { "email", "email_verified_at" }.Select(column =>
                     $"signin_role may update the column {column} on account.user_account: grant update ({column}) on account.user_account to signin_role"
                 ),
+            ]
+        },
+        {
+            // The sign-in service would change every column of a membership, or of a sign-in: the
+            // right withdrawn is taken back, and the columns its statements write given again.
+            "grant update on team.membership to signin_role",
+            [
+                "signin_role may not update the whole of team.membership: revoke update on team.membership from signin_role",
+                .. new[] { "role", "scoped", "guardian_consent_at", "guardian_consent_by" }.Select(column =>
+                    $"signin_role may update the column {column} on team.membership: grant update ({column}) on team.membership to signin_role"
+                ),
+            ]
+        },
+        {
+            "grant update on account.sign_in to signin_role",
+            [
+                "signin_role may not update the whole of account.sign_in: revoke update on account.sign_in from signin_role",
+                "signin_role may update the column revoked_at on account.sign_in: grant update (revoked_at) on account.sign_in to signin_role",
             ]
         },
         {

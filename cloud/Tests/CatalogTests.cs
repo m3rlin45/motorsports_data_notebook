@@ -558,6 +558,21 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant update (name) on account.user_account to signin_role",
         "a right on a table that is not on the list: UPDATE (name) on account.user_account to signin_role"
     )]
+    // Of a membership the sign-in service changes the role, the scope and a guardian's consent,
+    // and of a sign-in when it was ended (the review before production, P3-1): whose a
+    // membership or a sign-in is, and a support membership's mark, are not its to change.
+    [InlineData(
+        "grant update (user_id) on team.membership to signin_role",
+        "a right on a table that is not on the list: UPDATE (user_id) on team.membership to signin_role"
+    )]
+    [InlineData(
+        "grant update (by_operator) on team.membership to signin_role",
+        "a right on a table that is not on the list: UPDATE (by_operator) on team.membership to signin_role"
+    )]
+    [InlineData(
+        "grant update (user_id) on account.sign_in to signin_role",
+        "a right on a table that is not on the list: UPDATE (user_id) on account.sign_in to signin_role"
+    )]
     [InlineData(
         "grant update (kind) on account.user_security_event to signin_role",
         "a right on a table that is not on the list: UPDATE (kind) on account.user_security_event to signin_role"
