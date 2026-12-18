@@ -118,16 +118,16 @@ public sealed class TeamDeletionTests(TestCluster cluster)
     /// </summary>
     private static readonly (string Role, From From, string Change, string Expected)[] Moves =
     [
-        (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now(), purge_after = now() + interval '14 days', deleted_by = @owner", "moved"),
-        (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now(), purge_after = now() + interval '14 days'", "moved"),
+        (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @owner", "moved"),
+        (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "moved"),
         (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now(), purge_after = now() + interval '13 days', deleted_by = @owner", "not a move"),
-        (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now() - interval '1 hour', purge_after = now() + interval '14 days'", "not a move"),
+        (Roles.SignIn, From.Active, "status = 'deleted', deleted_at = now() - interval '1 hour', purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "not a move"),
         (Roles.SignIn, From.Active, "status = 'deleted'", "half marked"),
-        (Roles.SignIn, From.Active, "status = 'purging', deleted_at = now(), purge_after = now() + interval '14 days'", "not a move"),
+        (Roles.SignIn, From.Active, "status = 'purging', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "not a move"),
         (Roles.SignIn, From.Active, "status = 'suspended'", "not a move"),
         (Roles.SignIn, From.Suspended, "status = 'active'", "not a move"),
         (Roles.SignIn, From.Active, "deleted_by = @owner", "half marked"),
-        (Roles.SignIn, From.Suspended, "status = 'deleted', deleted_at = now(), purge_after = now() + interval '14 days'", "not a move"),
+        (Roles.SignIn, From.Suspended, "status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "not a move"),
         (Roles.SignIn, From.Deleted, "status = 'active', deleted_at = null, purge_after = null, deleted_by = null", "moved"),
         (Roles.SignIn, From.Deleted, "status = 'active'", "half marked"),
         (Roles.SignIn, From.Deleted, "purge_after = now()", "moved"),
@@ -142,7 +142,7 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         (Roles.SignIn, From.Purging, "status = 'active', deleted_at = null, purge_after = null, deleted_by = null", "not a move"),
         (Roles.SignIn, From.Purging, "status = 'deleted'", "not a move"),
         (Roles.SignIn, From.Purging, "purge_after = now()", "not a move"),
-        ("superuser", From.Active, "status = 'deleted', deleted_at = now(), purge_after = now() + interval '14 days'", "not a move"),
+        ("superuser", From.Active, "status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "not a move"),
         ("superuser", From.Active, "status = 'suspended', status_reason = 'unpaid'", "moved"),
         ("superuser", From.Suspended, "status = 'active', status_reason = null", "moved"),
         ("superuser", From.Active, "name = 'renamed'", "moved"),
@@ -151,7 +151,7 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         ("superuser", From.Deleted, "status_reason = 'a reason'", "not a move"),
         ("superuser", From.DeletedOver, "status = 'purging'", "not a move"),
         ("superuser", From.Purging, "status = 'archived', deleted_at = null, purge_after = null, deleted_by = null", "not a move"),
-        (Roles.Team, From.Active, "status = 'deleted', deleted_at = now(), purge_after = now() + interval '14 days'", "no right"),
+        (Roles.Team, From.Active, "status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "no right"),
         (Roles.Support, From.Deleted, "status = 'active', deleted_at = null, purge_after = null, deleted_by = null", "no right"),
         (Roles.Migrator, From.Deleted, "purge_after = now()", "not a move"),
     ];
@@ -213,9 +213,9 @@ public sealed class TeamDeletionTests(TestCluster cluster)
 
     /// <summary>A team is made unmarked, by the sign-in service and by the superuser alike: a marked row is never inserted.</summary>
     [Theory]
-    [InlineData("deleted", "now()", "now() + interval '14 days'", "a team is made unmarked")]
-    [InlineData("purging", "now()", "now() + interval '14 days'", "a team is made unmarked")]
-    [InlineData("deleted", "null", "now() + interval '14 days'", "a marked team has its mark and its purge")]
+    [InlineData("deleted", "now()", "(now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "a team is made unmarked")]
+    [InlineData("purging", "now()", "(now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "a team is made unmarked")]
+    [InlineData("deleted", "null", "(now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", "a marked team has its mark and its purge")]
     [InlineData("deleted", "now()", "now() - interval '1 day'", "a marked team has its mark and its purge")]
     [InlineData("active", "now()", "null", "a team that is not marked has no mark")]
     public async Task AMarkedTeamIsNeverMade(string status, string deletedAt, string purgeAfter, string why)
@@ -327,6 +327,124 @@ public sealed class TeamDeletionTests(TestCluster cluster)
         );
     }
 
+    /// <summary>
+    /// The 14 days of a mark are counted in UTC, by the statement and by the trigger alike, so a
+    /// mark is the same in a session of any zone: UTC; Los Angeles today; and a zone with Los
+    /// Angeles's offsets whose clocks go forward 7 days from now (a POSIX rule the test sets), where
+    /// 14 days of the session's clock are an hour short of 14 days of UTC. The mark is made, the
+    /// purge 14 days of UTC after it.
+    /// </summary>
+    [Theory]
+    [InlineData("UTC")]
+    [InlineData("America/Los_Angeles")]
+    [InlineData("Los Angeles's offsets, its clocks forward 7 days from now")]
+    public async Task AMarkIsFourteenDaysOfUtcInASessionOfAnyZone(string zone)
+    {
+        var crossing = zone.StartsWith("Los Angeles's offsets", StringComparison.Ordinal);
+        if (crossing)
+        {
+            // Jn counts the days of a year 1 to 365, never 29 February: a day early or late in a leap
+            // year is still inside the 14 days.
+            var forward = Math.Min(DateTime.UtcNow.AddDays(7).DayOfYear, 365);
+            zone = $"PST8PDT,J{forward},J{(forward + 179) % 365 + 1}";
+        }
+
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AsSignInAsync(
+            cluster,
+            async connection =>
+            {
+                await connection.RunAsync($"set local time zone '{zone}'", Cancel);
+                // The session's own 14 days differ from UTC's where its clocks change within them.
+                Assert.Equal(
+                    crossing,
+                    await connection.ScalarAsync<bool>("select now() + interval '14 days' <> (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC'", Cancel)
+                );
+                Assert.Equal(
+                    1,
+                    await connection.RunAsync(
+                        $"update operator.team set status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @by where id = @team",
+                        Cancel,
+                        ("team", alpha.Team),
+                        ("by", alpha.User)
+                    )
+                );
+            },
+            Cancel
+        );
+
+        Assert.Equal(
+            "deleted, 1209600 seconds",
+            await Look<string>("select format('%s, %s seconds', status, extract(epoch from purge_after - deleted_at)::bigint) from operator.team where id = @team", ("team", alpha.Team))
+        );
+    }
+
+    /// <summary>
+    /// Every move of a mark leaves the team's audit row, one per move, written by the registry's
+    /// trigger whatever statement made it: bare updates by the sign-in service's role, with no actor
+    /// named, are named as that role; with the actor named, the actor. A change by hand that moves no
+    /// mark (a suspension, a name) leaves none.
+    /// </summary>
+    [Fact]
+    public async Task EveryMoveOfAMarkLeavesOneAuditRowByTheRegistrysTrigger()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        async Task AsSignIn(string sql, Guid? actor = null) =>
+            await World.AsSignInAsync(
+                cluster,
+                async connection =>
+                {
+                    if (actor is { } named)
+                    {
+                        await connection.RunAsync("select set_config('audit.actor_kind', 'user', true), set_config('audit.actor_id', @id, true)", Cancel, ("id", named.ToString("D")));
+                    }
+
+                    Assert.Equal(1, await connection.RunAsync(sql, Cancel, ("team", alpha.Team), ("by", alpha.User)));
+                },
+                Cancel
+            );
+        const string mark = "update operator.team set status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @by where id = @team";
+        const string restore = "update operator.team set status = 'active', deleted_at = null, purge_after = null, deleted_by = null where id = @team";
+        const string purgeNow = "update operator.team set purge_after = now() where id = @team";
+
+        await HandAsync("update operator.team set status = 'suspended', status_reason = 'unpaid' where id = @team", ("team", alpha.Team));
+        await HandAsync("update operator.team set status = 'active', status_reason = null, name = 'alpha' where id = @team", ("team", alpha.Team));
+        await AsSignIn(mark);
+        await AsSignIn(restore);
+        await AsSignIn(mark, alpha.User);
+        await AsSignIn(purgeNow, alpha.User);
+
+        var rows = await Look<string>(
+            """
+            select string_agg(format('%s %s %s | %s', action, actor_kind, coalesce(actor_id::text, '-'), split_part(detail, ',', 1)), E'\n' order by id)
+            from team.audit_outbox
+            where target_kind = 'team' and team_id = any (@teams)
+              and action in ('team marked for deletion', 'team restored', 'team to be purged now', 'team mark changed')
+            """,
+            ("teams", new[] { alpha.Team, bravo.Team })
+        );
+        Assert.Equal(
+            string.Join(
+                "\n",
+                $"team marked for deletion database role {Roles.SignIn} - | status active to deleted",
+                $"team restored database role {Roles.SignIn} - | status deleted to active",
+                $"team marked for deletion user {alpha.User} | status active to deleted",
+                $"team to be purged now user {alpha.User} | status deleted to deleted"
+            ),
+            rows
+        );
+        Assert.Equal(
+            $"by {alpha.User}",
+            await Look<string>(
+                "select split_part(detail, ', ', 4) from team.audit_outbox where team_id = @team and action = 'team to be purged now'",
+                ("team", alpha.Team)
+            )
+        );
+    }
+
     /// <summary>The team marked, as the sign-in service's role marks it: now, purged 14 days on.</summary>
     internal static Task MarkAsync(TestCluster cluster, Guid team, Guid by, CancellationToken cancel) =>
         World.AsSignInAsync(
@@ -336,7 +454,7 @@ public sealed class TeamDeletionTests(TestCluster cluster)
                     1,
                     await connection.RunAsync(
                         """
-                        update operator.team set status = 'deleted', deleted_at = now(), purge_after = now() + interval '14 days', deleted_by = @by
+                        update operator.team set status = 'deleted', deleted_at = now(), purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @by
                         where id = @team and status = 'active'
                         """,
                         cancel,
