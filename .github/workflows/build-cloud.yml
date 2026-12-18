@@ -91,7 +91,7 @@ jobs:
       # The pages' scripts, the sign-in host's and the web app's, outside a browser, with the
       # runner's own node.
       - name: Test the pages' scripts
-        run: node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/invitation.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/members.test.mjs cloud/Tests/pages/app.test.mjs
+        run: node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/invitation.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/members.test.mjs cloud/Tests/pages/app.test.mjs cloud/Tests/pages/master.test.mjs
 
   # The image Cloud Build will build for this commit, built here the same way. Each service of it is
   # started by its command and asked for its two routes, and has to answer as that service, so that
@@ -124,6 +124,19 @@ jobs:
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://localhost:$port/")" = 404
             echo "$service answers"
           done
+          # The master tool serves its own page, under the sign-in host's content policy: it has no
+          # Hosting site (cloud/Master/MasterPages.cs).
+          docker run --detach --name master --publish 8090:8080 --env PORT=8080 inferno-cloud "$(command_of master)"
+          for _ in $(seq 1 30); do
+            if curl --silent --fail --output /dev/null "http://localhost:8090/health"; then break; fi
+            sleep 1
+          done
+          serves "http://localhost:8090" master
+          test "$(version_of "http://localhost:8090")" = "$GITHUB_SHA"
+          curl --silent --fail --include "http://localhost:8090/" > master.page
+          grep --quiet --fixed-strings "<title>Operator: Inferno Racing</title>" master.page
+          grep --quiet --ignore-case "^content-security-policy: default-src 'none'; script-src 'self';" master.page
+          echo "master answers"
 
       # The database's two steps are in the image too. With no database named, each says so and
       # fails: it is never "nothing to do".
@@ -239,6 +252,9 @@ jobs:
 
       - name: Test the owner's alert mail script against stand-ins
         run: infra/bootstrap/owner_alerts_test.sh
+
+      - name: Test the master tool's access script against stand-ins
+        run: infra/bootstrap/master_access_test.sh
 
       - name: Test the make-team script against stand-ins
         run: infra/bootstrap/make_team_test.sh
