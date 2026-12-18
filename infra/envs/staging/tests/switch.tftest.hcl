@@ -167,7 +167,7 @@ run "the_job_runner_runs_hourly_as_itself" {
     condition = (
       google_cloud_scheduler_job.jobs_hourly[0].schedule == "7 * * * *"
       && google_cloud_scheduler_job.jobs_hourly[0].time_zone == "Asia/Tokyo"
-      && google_cloud_scheduler_job.jobs_hourly[0].retry_config[0].retry_count == 0
+      && length(google_cloud_scheduler_job.jobs_hourly[0].retry_config) == 0
       && google_cloud_scheduler_job.jobs_hourly[0].http_target[0].http_method == "POST"
       && google_cloud_scheduler_job.jobs_hourly[0].http_target[0].uri == "https://run.googleapis.com/v2/projects/example/locations/asia-northeast1/jobs/jobs:run"
       && google_cloud_scheduler_job.jobs_hourly[0].http_target[0].oauth_token[0].service_account_email == "jobs-scheduler@example.iam.gserviceaccount.com"
