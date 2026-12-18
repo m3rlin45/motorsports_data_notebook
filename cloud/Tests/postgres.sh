@@ -15,7 +15,9 @@ data="$(cd "$(dirname "$0")" && pwd)/.postgres"
 
 bin=""
 for candidate in "$(dirname "$(command -v initdb 2>/dev/null || true)")" /usr/lib/postgresql/18/bin; do
-  if [ -x "$candidate/initdb" ] && "$candidate/initdb" --version | grep -q ' 18\.'; then
+  # The version read whole, not through a pipe into grep -q, whose early exit pipefail could take
+  # for a failure (SC2337).
+  if [ -x "$candidate/initdb" ] && [[ "$("$candidate/initdb" --version)" == *" 18."* ]]; then
     bin=$candidate
     break
   fi
