@@ -287,6 +287,9 @@ jobs:
       - name: Test the trigger's one right against stand-ins
         run: infra/bootstrap/trigger_rights_test.sh
 
+      - name: Test the release of the purge's tripwire against stand-ins
+        run: infra/bootstrap/purge_up_to_test.sh
+
       - name: Test the steps and the issue script against stand-ins
         run: cloud/deploy/tests/deploy_test.sh
 

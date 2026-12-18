@@ -844,6 +844,7 @@ async function made(used, creating) {
 Object.assign(kinds, {
   "team restored": "A team you were deleting was restored",
   "team to be purged": "A team you were deleting was set to be purged within the hour",
+  "team purged": "A team you were deleting was purged",
 });
 
 const teamMessages = {
