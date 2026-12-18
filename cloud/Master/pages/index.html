@@ -37,6 +37,42 @@
           <h2>Teams</h2>
           <ul id="teams"></ul>
         </section>
+        <section id="actions" hidden>
+          <section id="confirm" hidden>
+            <h2>Touch your key to do it</h2>
+            <p id="sentence"></p>
+            <p>
+              <button type="button" id="touch-action" disabled>Touch my security key</button>
+              <button type="button" id="cancel-action">Do not do it</button>
+            </p>
+          </section>
+          <p id="not-started" hidden>
+            The job did not start. The action is approved and waits for it, for an hour from its approval.
+            <button type="button" id="run-again">Start the job again</button>
+          </p>
+
+          <h2>Make a team</h2>
+          <p>The team is made with its owner's person, and the owner is mailed an invitation, which they accept with a passkey of their own.</p>
+          <form id="make-team">
+            <label>Team's name <input name="name" maxlength="100" required autocomplete="off" /></label>
+            <label>Owner's name <input name="ownerName" maxlength="100" required autocomplete="off" /></label>
+            <label>Owner's address <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
+            <p><button type="submit">Ask</button></p>
+          </form>
+
+          <h2>Inferno Racing support</h2>
+          <p>The people a team's owner or admin may let see their team, for 72 hours at most. Taking someone off the list lets them out of every team at once.</p>
+          <ul id="support-list"></ul>
+          <form id="support-add">
+            <label>Their account's address <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
+            <label>The name teams are shown <input name="name" maxlength="100" required autocomplete="off" /></label>
+            <p><button type="submit">Ask</button></p>
+          </form>
+
+          <h2>Actions</h2>
+          <p>Your latest fifty, newest first.</p>
+          <ul id="actions-list"></ul>
+        </section>
       </section>
     </main>
     <script src="/master.js"></script>

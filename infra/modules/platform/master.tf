@@ -168,6 +168,23 @@ resource "google_service_account_iam_member" "pipeline_signs_as_itself" {
   member             = "serviceAccount:${local.pipeline}"
 }
 
+# The master tool starts the job operator-action (sign_in.tf) once an operator has approved an
+# action with a key (#434 B9; slice 8, part C): an invoker of that one job, which may start an
+# execution as the job is and nothing more. Overriding a job's command or arguments is another
+# right (run.jobs.runWithOverrides), which it has not, so it cannot make the sign-in service's
+# account run another program of the image, or this one with arguments of its choosing; what the
+# job does is in the actions' rows (cloud/SignIn/OperatorActionCommand.cs). It reads no execution
+# either: an action's outcome is in its row.
+resource "google_cloud_run_v2_job_iam_member" "master_starts_operator_action" {
+  count = var.identity ? 1 : 0
+
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_job.command["operator-action"].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.master[0].email}"
+}
+
 # master-enrol (#434 B9; slice 8, piece B2): how an operator's first key is let in, a job of the
 # master tool's code under its account and database login. The owner starts it by a script under
 # their Google login (infra/bootstrap/master_enrol.sh), giving it a name and the SHA-256 of a token
@@ -249,7 +266,13 @@ resource "google_cloud_run_v2_job" "master_enrol" {
 locals {
   # What each service's revisions are told (the `settings` output): what each program that signs
   # in to the database is told (database.tf), the master tool among them.
-  service_settings = local.program_settings
+  # The master tool is also told the job its approved actions start (cloud/Master/OperatorActionJob.cs).
+  service_settings = {
+    for program, settings in local.program_settings : program => merge(
+      settings,
+      program == "master" ? { OPERATOR_ACTION_JOB = "projects/${var.project_id}/locations/${var.region}/jobs/operator-action" } : {},
+    )
+  }
 
   # The pipeline's identity, which infra/bootstrap/bootstrap.sh makes (PIPELINE_NAME) and this
   # configuration never declares.

@@ -96,6 +96,16 @@ test("the page says what the tool asks", () => {
   assert.equal(texts.secondKey, "Enrol your second security key before anything else. Keep the two apart.");
 });
 
+test("an action's line says what it was for, who asked, how it stands and how it ended, as text", () => {
+  const action = { what: "Make the team <i>New</i>", operator: "Ada Operator", askedAt: "2026-12-17T01:02:03Z", stands: "running", outcome: null };
+  assert.match(page.actionLine(action), /^Make the team <i>New<\/i>: asked by Ada Operator, .+; running$/);
+  assert.match(page.actionLine({ ...action, stands: "ended", outcome: "make-team: made team 1." }), /; ended\. make-team: made team 1\.$/);
+});
+
+test("a form sends its fields by name, as typed", () => {
+  assert.deepEqual(plain(page.fieldsOf([["name", "New Team"], ["email", "Owner@Example.com"]])), { name: "New Team", email: "Owner@Example.com" });
+});
+
 // Nothing is kept in the browser, no text is put in as markup, and the one request is post()'s.
 test("the script names no storage, no markup and no other request", () => {
   for (const word of ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "innerHTML", "outerHTML", "insertAdjacentHTML", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", 'credentials: "omit"']) {

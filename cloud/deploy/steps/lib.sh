@@ -160,6 +160,7 @@ command_of() {
     migrate) echo "schema/InfernoCloud.Schema.dll,migrate" ;;
     make-team) echo "signin/InfernoCloud.SignIn.dll,make-team" ;;
     support-person) echo "signin/InfernoCloud.SignIn.dll,support-person" ;;
+    operator-action) echo "signin/InfernoCloud.SignIn.dll,operator-action" ;;
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
     break-glass) echo "signin/InfernoCloud.SignIn.dll,break-glass" ;;
     master) echo "master/InfernoCloud.Master.dll" ;;
