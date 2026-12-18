@@ -293,7 +293,10 @@ public sealed class PolicyTests(TestCluster cluster)
     /// limits belong to the instance, so the rehearsal makes only what lives in a database (the
     /// schemas, who may connect) and migrates as a new instance does, line for line; and the real
     /// database's next deploy finds nothing to change, while the rehearsal's is there and after
-    /// it is gone.
+    /// it is gone. Every login may connect to the rehearsal, the job runner's too, as the guard
+    /// grants on a new instance: those rights are the rehearsal database's own and go with it.
+    /// The real database's rights are the same while the rehearsal is there, and what the instance
+    /// holds of who may do what is the same after the drop as before the rehearsal.
     /// </summary>
     [Fact]
     public async Task ARehearsalFromEmptyInASecondDatabaseLeavesTheRealOneAsItWas()
@@ -304,6 +307,9 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.True((await RunGuard()).Passed);
         var first = await Migrate(MigrationFile.Shipped());
         await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var look = cluster.AsSuperuser();
+        var before = await Rights();
+        var real = await RightsOf(TestCluster.Database);
 
         await cluster.MakeDatabaseAsync(rehearsal, Cancel);
         try
@@ -337,6 +343,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
 
             await NothingToChange();
+            Assert.Equal(real, await RightsOf(TestCluster.Database));
         }
         finally
         {
@@ -344,6 +351,34 @@ public sealed class PolicyTests(TestCluster cluster)
         }
 
         await NothingToChange();
+        Assert.Equal(before, await Rights());
+
+        // Who may do what on the instance: each database's own rights; every right, ownership
+        // and default right any database records against a role (pg_shdepend, which drop
+        // database clears of that database's); the memberships, and the logins' limits.
+        async Task<string[]> Rights() =>
+            await look.ScalarAsync<string[]>(
+                """
+                select array(
+                    select format('database %s: %s', datname, coalesce(datacl::text, 'its defaults')) from pg_database
+                    union all
+                    select format('%s in database %s: %s %s %s, of %s %s',
+                        deptype, dbid, classid::regclass, objid, objsubid, refclassid::regclass, refobjid)
+                    from pg_shdepend
+                    union all
+                    select format('%s in %s', member::regrole, roleid::regrole) from pg_auth_members
+                    union all
+                    select format('%s connects %s at once', rolname, rolconnlimit) from pg_roles
+                    order by 1)
+                """,
+                Cancel
+            );
+
+        async Task<string> RightsOf(string database) =>
+            await look.ScalarAsync<string>(
+                $"select coalesce(datacl::text, 'its defaults') from pg_database where datname = '{database}'",
+                Cancel
+            );
     }
 
     /// <summary>
