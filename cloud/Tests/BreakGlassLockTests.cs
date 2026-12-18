@@ -1,5 +1,7 @@
 using InfernoCloud.Data;
 using InfernoCloud.Service;
+using InfernoCloud.SignIn;
+using Npgsql;
 
 namespace InfernoCloud.Tests;
 
@@ -178,5 +180,67 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
     {
         await using var database = cluster.Service(TestCluster.Logins.SignIn);
         return await new SignInDatabase(database).PickTeamAsync(pass, team, World.MadeUp(), Cancel);
+    }
+    /// <summary>An operator's log that stops inside its write, until let go: the opening's transaction open.</summary>
+    private sealed class PausingLog : IOperatorLog
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Go { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task WriteAsync(string name, byte[] entry, CancellationToken cancel)
+        {
+            Reached.TrySetResult();
+            await Go.Task.WaitAsync(cancel);
+        }
+    }
+
+    /// <summary>
+    /// The web server removes the support person's team person while an opening is under way, the
+    /// opening stopped in its log's write (security-review's race): the person an earlier, ended,
+    /// break-glass was given is the web server's to remove, as nothing live names it, and the
+    /// opening never takes it, but makes a person of its own, which the web server cannot see
+    /// until the membership is committed with it; then the trigger refuses its removal.
+    /// </summary>
+    [Fact]
+    public async Task TheWebServerRemovingAnEarlierPersonDuringAnOpeningLeavesTheBreakGlassIn()
+    {
+        var (alpha, admin, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        Assert.Equal(0, (await OpenAsync(alpha.Team, sam.Id)).Code);
+        Assert.Equal(0, (await EndAsync(alpha.Team, sam.Id)).Code);
+        var earlier = await Look<Guid>("select id from team.person where support_person_id = @id", ("id", sam.Id));
+        var adminsSignIn = await World.SignInAsync(cluster, alpha.Team, admin.User, Cancel);
+
+        async Task<string> RemoveAsServerAsync(Guid person)
+        {
+            await using var database = cluster.As(TestCluster.Logins.Server, errorDetail: true);
+            await using var connection = await database.OpenConnectionAsync(Cancel);
+            await using var transaction = await connection.BeginTransactionAsync(Cancel);
+            await World.EnterAsync(connection, adminsSignIn, Cancel);
+            await connection.RunAsync("set local lock_timeout = '5s'", Cancel);
+            try
+            {
+                var rows = await connection.RunAsync("update team.person set removed_at = now() where id = @id", Cancel, ("id", person));
+                await transaction.CommitAsync(Cancel);
+                return $"removed {rows}";
+            }
+            catch (PostgresException refused)
+            {
+                return $"{refused.SqlState}: {refused.MessageText}";
+            }
+        }
+
+        var log = new PausingLog();
+        var opening = BreakGlassTests.RunAsync(cluster, BreakGlassTests.Opening(alpha.Team, sam.Id), new RecordingMail(), log, Deployment.Staging, Cancel);
+        await log.Reached.Task.WaitAsync(Ends, Cancel);
+        Assert.Equal("removed 1", await RemoveAsServerAsync(earlier));
+        log.Go.SetResult();
+        Assert.Equal(0, (await opening.WaitAsync(Ends, Cancel)).Code);
+
+        var person = await Look<Guid>("select person_id from team.membership where team_id = @team and user_id = @user", ("team", alpha.Team), ("user", sam.User));
+        Assert.NotEqual(earlier, person);
+        Assert.Equal(1L, await Look<long>("select count(*) from team.person where id = @id and removed_at is null", ("id", person)));
+        Assert.Equal($"42501: person {person} is let in by a break-glass, which only the operator ends", await RemoveAsServerAsync(person));
+        Assert.Equal("1 live, 1 by the operator", await LiveAsync(sam.User, alpha.Team));
     }
 }

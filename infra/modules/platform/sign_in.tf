@@ -238,7 +238,8 @@ resource "google_cloud_run_v2_job" "command" {
           }
         }
 
-        # The operator's log's bucket, which break-glass writes its entries to
+        # The operator's log's bucket, which break-glass writes its entries to, and
+        # support-person remove an entry of each break-glass it ends
         # (cloud/SignIn/OperatorLog.cs); told to every command, as the rest is.
         env {
           name  = "INFERNO_OPERATOR_LOG"
