@@ -33,6 +33,11 @@ namespace InfernoCloud.Data;
 /// <item>a deletion of the account (<see cref="DeleteAccountAsync"/>) holds it as a recovery does,
 /// then its passkeys, so that a sign-in under way, which holds its passkey and then shares the
 /// account's key for its pass, ends first; it takes the account whole only as it deletes it;</item>
+/// <item>a passkey added or removed on the account's page (<see cref="BeginNewPasskeyAsync"/>,
+/// <see cref="AddPasskeyAsync"/>, <see cref="RemovePasskeyAsync"/>) holds it as a recovery does,
+/// once a plain read of the pass has named the account, and reads the pass again after; a removal
+/// then holds the passkeys, as a deletion does; a passkey given another name
+/// (<see cref="RenamePasskeyAsync"/>) shares it, as the account's page does;</item>
 /// <item>a step that turns a pass or a code into the next thing (<see cref="PickTeamAsync"/>,
 /// <see cref="MakeCodeAsync"/>, <see cref="RedeemCodeAsync"/>) shares it (<c>for share</c>) as
 /// soon as a plain read has named the account, and reads its pass or uses its code only after;
@@ -999,9 +1004,9 @@ public sealed partial class SignInDatabase(MainDatabase database)
         );
 
     /// <summary>
-    /// The account's page (#434 B2, slice 5): the account's address and its latest security
-    /// events, newest first, at most <paramref name="most"/>, for an account's pass (no team) that
-    /// is unexpired. The account's row is shared first, as a step of signing in shares it, and
+    /// The account's page (#434 B2, slice 5): the account's address, its latest security events,
+    /// newest first, at most <paramref name="most"/>, and its passkeys, for an account's pass (no
+    /// team) that is unexpired. The account's row is shared first, as a step of signing in shares it, and
     /// the pass read again after: what is read is the account as it was after any recovery or
     /// change of address that ran beside it.
     /// </summary>
@@ -1021,17 +1026,20 @@ public sealed partial class SignInDatabase(MainDatabase database)
 
                 var account = new AccountId(held.UserId);
                 var address = await transaction.ReadOneAsync(SignInSql.AddressOfAccount, account);
-                var events = await transaction.ReadAsync(SignInSql.EventsOfAccount, new EventsOf(held.UserId, most));
                 return new SignInStep<AccountPage>.Done(
-                    new AccountPage(
-                        held.UserId,
-                        address.Email,
-                        [.. events.Select(row => new AccountEvent(row.Kind, new DateTimeOffset(DateTime.SpecifyKind(row.At, DateTimeKind.Utc)), row.Detail))]
-                    )
+                    new AccountPage(held.UserId, address.Email, await EventsAsync(transaction, held.UserId, most), await PasskeysAsync(transaction, account))
                 );
             },
             cancel
         );
+
+    /// <summary>The account's newest events, at most <paramref name="most"/>, as its page shows them.</summary>
+    private static async Task<IReadOnlyList<AccountEvent>> EventsAsync(Transaction transaction, Guid account, int most) =>
+        [
+            .. (await transaction.ReadAsync(SignInSql.EventsOfAccount, new EventsOf(account, most))).Select(row =>
+                new AccountEvent(row.Kind, new DateTimeOffset(DateTime.SpecifyKind(row.At, DateTimeKind.Utc)), row.Detail)
+            ),
+        ];
 
     /// <summary>
     /// An ask for a change of an account's address (#434, "The email address, and recovery";
@@ -1344,8 +1352,8 @@ public abstract record RecoveryAsking
     public sealed record EnvironmentAtItsCap(bool First) : RecoveryAsking;
 }
 
-/// <summary>An account's page: its address and its latest security events, newest first.</summary>
-public sealed record AccountPage(Guid Account, string Address, IReadOnlyList<AccountEvent> Events);
+/// <summary>An account's page: its address, its latest security events, newest first, and its passkeys, in the order of their places.</summary>
+public sealed record AccountPage(Guid Account, string Address, IReadOnlyList<AccountEvent> Events, IReadOnlyList<AccountPasskey> Passkeys);
 
 /// <summary>A security event of an account, as its page shows it.</summary>
 /// <param name="Kind">What happened, in a few words of ours.</param>

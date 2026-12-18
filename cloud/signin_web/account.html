@@ -18,8 +18,8 @@
 
       <section id="ready" hidden>
         <p>
-          Sign in with your passkey to see your account: its email address, and what has happened
-          to it. Your phone or computer will ask for your fingerprint, your face or its screen
+          Sign in with your passkey to see your account: its email address, its passkeys, and what
+          has happened to it. Your phone or computer will ask for your fingerprint, your face or its screen
           lock.
         </p>
         <button id="sign-in" type="button">Sign in with a passkey</button>
@@ -51,6 +51,52 @@
           within 30 minutes. If nothing arrives in a few minutes, look in spam, then ask again (at
           most 3 links a day).
         </p>
+
+        <h2>Your passkeys</h2>
+        <ol id="passkeys" class="passkeys"></ol>
+        <p id="passkey-count" hidden></p>
+
+        <section id="renaming" class="question" hidden>
+          <label for="rename-name">New name for <span id="rename-what"></span></label>
+          <input id="rename-name" type="text" autocomplete="off" maxlength="60">
+          <button id="rename-do" type="button">Save the name</button>
+          <button id="rename-keep" type="button" class="begin">Cancel</button>
+        </section>
+
+        <section id="removing" class="question" hidden>
+          <p>
+            Remove <strong id="remove-what"></strong>? It will no longer sign in. Removing it also
+            signs this account out on every phone and computer, so that a lost one is signed out
+            too; sign in again with a passkey you keep. Your passkey is asked for once more.
+          </p>
+          <button id="remove-do" type="button">Remove this passkey</button>
+          <button id="remove-keep" type="button" class="begin">Keep it</button>
+        </section>
+        <p id="removing-wait" hidden>Removing…</p>
+
+        <section id="adding" class="adding">
+          <button id="add" type="button" class="begin">Add a passkey…</button>
+          <div id="add-question" hidden>
+            <p>
+              Another passkey lets you sign in when this phone or computer is lost: on another phone,
+              another computer, or a security key. You can give it a name, so that you know it
+              later.
+            </p>
+            <p>
+              Your passkey is asked for once more; then your browser opens its own window to make
+              the new one. For a phone, choose the phone in that window and scan the code it shows
+              with the phone's camera. For another computer, sign in there with your phone first,
+              then add one there.
+            </p>
+            <label for="add-name">Name (you can leave it empty)</label>
+            <input id="add-name" type="text" autocomplete="off" maxlength="60">
+            <button id="add-confirm" type="button">Go on with my passkey</button>
+            <button id="add-make" type="button" hidden>Make the new passkey</button>
+            <button id="add-keep" type="button" class="begin">Cancel</button>
+          </div>
+          <p id="adding-wait" hidden>Working…</p>
+        </section>
+        <p id="passkey-done" class="done" hidden></p>
 
         <h2>What has happened to your account</h2>
         <p id="no-events" hidden>Nothing yet.</p>

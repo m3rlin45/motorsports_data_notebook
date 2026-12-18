@@ -52,7 +52,8 @@ internal sealed record Side(
     Guid Recovery,
     byte[] RecoveryHash,
     Guid AddressChange,
-    byte[] AddressChangeHash
+    byte[] AddressChangeHash,
+    Guid NewPasskeyCeremony
 )
 {
     /// <summary>The owner's address.</summary>
@@ -87,7 +88,8 @@ internal sealed record Side(
             Guid.CreateVersion7(),
             World.MadeUp(),
             Guid.CreateVersion7(),
-            World.MadeUp()
+            World.MadeUp(),
+            Guid.CreateVersion7()
         );
 }
 
@@ -227,10 +229,11 @@ internal sealed record TwoTeams(
                 insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at)
                 values (@code, @owner, @team, 'web', @codeHash, @challenge, @later);
                 insert into account.recovery (id, user_id, token_hash, expires_at) values (@recovery, @owner, @recoveryHash, @later);
-                insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, recovery_id, expires_at) values
-                    (@registration, 'registration', 'registration of ' || @name, @team, @invitation, null, @later),
-                    (@assertion, 'authentication', 'assertion of ' || @name, null, null, null, @later),
-                    (@recoveryCeremony, 'recovery', 'recovery of ' || @name, null, null, @recovery, @later);
+                insert into account.webauthn_ceremony (id, kind, state, team_id, invitation_id, recovery_id, user_id, expires_at) values
+                    (@registration, 'registration', 'registration of ' || @name, @team, @invitation, null, null, @later),
+                    (@assertion, 'authentication', 'assertion of ' || @name, null, null, null, null, @later),
+                    (@recoveryCeremony, 'recovery', 'recovery of ' || @name, null, null, @recovery, null, @later),
+                    (@newPasskeyCeremony, 'new passkey', 'new passkey of ' || @name, null, null, null, @owner, @later);
                 insert into account.user_security_event (id, user_id, kind, at, detail) values (@event, @owner, 'enrolled', @when, @name);
                 insert into account.address_change (id, user_id, new_email, token_hash, created_at, expires_at)
                 values (@addressChange, @owner, 'new@' || @name || '.example', @addressChangeHash, @when, @later);
@@ -276,6 +279,7 @@ internal sealed record TwoTeams(
                 ("registration", side.Registration),
                 ("assertion", side.Assertion),
                 ("recoveryCeremony", side.RecoveryCeremony),
+                ("newPasskeyCeremony", side.NewPasskeyCeremony),
                 ("event", side.Event),
                 ("addressChange", side.AddressChange),
                 ("addressChangeHash", side.AddressChangeHash),

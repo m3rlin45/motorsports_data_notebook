@@ -1,7 +1,8 @@
 // The account's page (#434, "The email address, and recovery"): the person signs in with a
 // passkey, and the account's pass shows the account's address and what has happened to it, newest
-// first; a new address can be asked for, whose link is mailed to it; and the account can be
-// deleted (#434 B8), asked twice in the page with a word typed, under the passkey asked for again.
+// first; its passkeys (#434 B2), which can be added to, named and removed; a new address can be
+// asked for, whose link is mailed to it; and the account can be deleted (#434 B8), asked twice in
+// the page with a word typed, under the passkey asked for again.
 // No team is picked or named. Loaded after common.js.
 //
 // The pass is kept in this page alone, for as long as the service takes it (five minutes; no
@@ -137,9 +138,16 @@ async function read() {
 
 function showAccount(account) {
   document.getElementById("address").textContent = account.address;
+  showEvents(account.events);
+  showPasskeys(account.passkeys ?? []);
+  show("account", true);
+}
+
+// The account's events, newest first, as text.
+function showEvents(events) {
   const list = document.getElementById("events");
   list.replaceChildren();
-  for (const event of account.events) {
+  for (const event of events) {
     const kind = document.createElement("strong");
     kind.textContent = kinds[event.kind] ?? event.kind;
     const at = document.createElement("time");
@@ -155,13 +163,13 @@ function showAccount(account) {
     }
     list.append(item);
   }
-  show("no-events", account.events.length === 0);
-  show("account", true);
+  show("no-events", events.length === 0);
 }
 
 // The pass is no longer taken: it is dropped, the account hidden, and the button offered again.
 function ended() {
   held = null;
+  closeQuestions();
   show("account", false);
   show("reading", false);
   problem(messages.ended);
@@ -359,6 +367,474 @@ async function leave(used, credential) {
     return;
   }
   done(messages.unavailable, true);
+}
+
+// --- The account's passkeys ------------------------------------------------------------------
+//
+// The list is drawn from what the service answered last: the account read, or a change to its
+// passkeys. A name is text, never markup. Adding and removing ask for the passkey again, as a
+// deletion does: the service takes either only with a pass made in the last two minutes, and the
+// page checks that pass is this account's by reading the account with it. A passkey is added in
+// two presses: the first takes this account's passkey again and opens, with the fresh pass, the
+// ceremony for the new one; the second calls the browser's window that makes it, which needs a
+// press of its own. Removing one ends every pass of the account, the page's own with it, so the
+// answer carries the passkeys that remain and the page then asks to sign in again.
+
+const mostPasskeys = 10;
+const nameLength = 60;
+// The service answers the new passkey's ceremony for five minutes; the page uses it for four.
+const makingMs = 4 * 60 * 1000;
+
+Object.assign(messages, {
+  badName: "A passkey's name can be at most 60 characters, on one line, with no hidden characters.",
+  noName: "Give the passkey a name.",
+  renamed: "The name is saved.",
+  notRenamed: "The name was not saved. Try again.",
+  added: "The new passkey is added. You can sign in with it from now on.",
+  notAdded: "No passkey was added. Try again.",
+  notSaved:
+    "The new passkey was not added. The one just saved on that phone, computer or key does not sign in here, and you can delete it there. Then try again with Add a passkey.",
+  tenPasskeys: "This account has 10 passkeys, the most it can have. Remove one to add another.",
+  alreadyThere:
+    "That phone, computer or key already holds a passkey of this account. Choose another in the window, or cancel.",
+  notMade: "The new passkey was not made: the window was closed, or took too long. Press the button to try again.",
+  addAgain: "That took too long. Start again with Add a passkey.",
+  removed:
+    "The passkey is removed, and this account is signed out on every phone and computer. Sign in again with a passkey you keep.",
+  lastPasskey: "This is your only passkey, so it cannot be removed. Add another first.",
+  notRemoved: "The passkey was not removed. Try again.",
+  otherPasskey:
+    "Nothing was changed: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
+});
+
+Object.assign(kinds, {
+  "passkey added": "A passkey was added",
+  "passkey removed": "A passkey was removed",
+});
+
+let passkeys = []; // as the service answered them last
+
+const nameOf = (passkey) => passkey.name ?? "Unnamed passkey";
+
+// A name as the service keeps it: trimmed; "" for none; null where it cannot be one (longer than
+// 60 characters, or holding a control character such as a line break).
+function keptName(typed) {
+  const name = typed.trim();
+  if ([...name].length > nameLength || /[\p{Cc}\p{Cf}]/u.test(name)) {
+    return null;
+  }
+  return name;
+}
+
+function when(at) {
+  const time = document.createElement("time");
+  time.dateTime = at;
+  time.textContent = new Date(at).toLocaleString();
+  return time;
+}
+
+function button(text, click) {
+  const made = document.createElement("button");
+  made.type = "button";
+  made.className = "begin";
+  made.textContent = text;
+  made.addEventListener("click", click);
+  return made;
+}
+
+function showPasskeys(list) {
+  passkeys = list;
+  const shown = document.getElementById("passkeys");
+  shown.replaceChildren();
+  for (const passkey of list) {
+    const name = document.createElement("strong");
+    name.textContent = nameOf(passkey);
+    const detail = document.createElement("span");
+    detail.className = "detail";
+    if (passkey.lastUsedAt === null) {
+      detail.append("Added ", when(passkey.addedAt), ", not used yet");
+    } else {
+      detail.append("Added ", when(passkey.addedAt), ", last used ", when(passkey.lastUsedAt));
+    }
+    const item = document.createElement("li");
+    item.append(
+      name,
+      detail,
+      button("Rename", () => openRename(passkey)),
+      button("Remove", () => openRemove(passkey)),
+    );
+    shown.append(item);
+  }
+  const full = list.length >= mostPasskeys;
+  document.getElementById("passkey-count").textContent = full
+    ? `${list.length} of ${mostPasskeys} passkeys: remove one to add another.`
+    : "";
+  show("passkey-count", full);
+  show("adding", !full);
+}
+
+function said(text) {
+  problem(null);
+  document.getElementById("passkey-done").textContent = text ?? "";
+  show("passkey-done", text !== null);
+}
+
+// The passkey's answer to a ceremony asked for again: a fresh pass, checked to be this account's
+// (the address shown) by reading the account with it. { pass } or { message }.
+async function taken(used, credential, shown) {
+  const signed = await posted("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
+  if (signed === null || signed.status !== 200) {
+    return { message: signed?.status === 400 ? messages.notSignedIn : messages.unavailable };
+  }
+  const fresh = signed.body.pass;
+  const own = await posted("/api/account/read", { pass: fresh });
+  if (own === null || own.status !== 200) {
+    return { message: messages.unavailable };
+  }
+  if (own.body.address !== shown) {
+    return { message: messages.otherPasskey };
+  }
+  held = { pass: fresh, at: Date.now() };
+  return { pass: fresh };
+}
+
+// A refusal after the account is read again: said when the pass is still taken (read() has
+// said the sitting ended where it is not). The message may be worked out from what was read.
+async function refused(message) {
+  if (await read()) {
+    problem(typeof message === "function" ? message() : message);
+  }
+}
+
+function closeQuestions() {
+  closeRename();
+  closeRemove();
+  closeAdd();
+}
+
+// --- A name -----------------------------------------------------------------------------------
+
+const renameInput = document.getElementById("rename-name");
+const renameButton = document.getElementById("rename-do");
+let renaming = null; // the passkey being named
+
+function openRename(passkey) {
+  closeQuestions();
+  said(null);
+  renaming = passkey;
+  document.getElementById("rename-what").textContent = nameOf(passkey);
+  renameInput.value = passkey.name ?? "";
+  renameButton.disabled = false;
+  show("renaming", true);
+  renameInput.focus?.();
+}
+
+function closeRename() {
+  renaming = null;
+  renameInput.value = "";
+  show("renaming", false);
+}
+
+async function rename() {
+  if (renaming === null || renameButton.disabled) {
+    return;
+  }
+  const name = keptName(renameInput.value);
+  if (name === null || name === "") {
+    problem(name === null ? messages.badName : messages.noName);
+    return;
+  }
+  const current = pass();
+  if (current === null) {
+    ended();
+    return;
+  }
+  renameButton.disabled = true;
+  problem(null);
+  const answered = await posted("/api/account/passkeys/rename", { pass: current, passkey: renaming.id, name });
+  renameButton.disabled = false;
+  if (answered !== null && answered.status === 200) {
+    closeRename();
+    showPasskeys(answered.body.passkeys);
+    said(messages.renamed);
+    return;
+  }
+  closeRename();
+  if (answered !== null && answered.status === 400) {
+    await refused(messages.notRenamed);
+    return;
+  }
+  problem(messages.unavailable);
+}
+
+renameButton.addEventListener("click", rename);
+document.getElementById("rename-keep").addEventListener("click", closeRename);
+renameInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    rename();
+  }
+});
+
+// --- Removing one -------------------------------------------------------------------------------
+
+const removeButton = document.getElementById("remove-do");
+const removeKeep = document.getElementById("remove-keep");
+let removing = null; // { passkey, shown }: the passkey asked about, and the address shown then
+
+const remover = keepCeremony({
+  button: removeButton,
+  open: () => (removing !== null ? open() : Promise.resolve(null)),
+  ready() {},
+  refused() {
+    if (removing !== null) {
+      problem(messages.unavailable);
+    }
+  },
+  failed() {
+    if (removing !== null) {
+      problem(messages.unavailable);
+    }
+  },
+  ask(options) {
+    return navigator.credentials.get({ publicKey: requestOptions(options) });
+  },
+  answer: removeIt,
+  messages,
+});
+
+function openRemove(passkey) {
+  closeQuestions();
+  said(null);
+  if (passkeys.length <= 1) {
+    problem(messages.lastPasskey);
+    return;
+  }
+  removing = { passkey, shown: document.getElementById("address").textContent };
+  document.getElementById("remove-what").textContent = nameOf(passkey);
+  removeKeep.disabled = false;
+  show("removing", true);
+  removeKeep.focus?.();
+  remover.renew();
+}
+
+function closeRemove() {
+  if (removing === null) {
+    return;
+  }
+  removing = null;
+  remover.renew();
+  show("removing", false);
+}
+
+async function removeIt(used, credential) {
+  const asked = removing;
+  if (asked === null) {
+    return;
+  }
+  removeKeep.disabled = true;
+  show("removing-wait", true);
+  const fresh = await taken(used, credential, asked.shown);
+  if (fresh.pass === undefined) {
+    show("removing-wait", false);
+    removeKeep.disabled = false;
+    problem(fresh.message);
+    remover.renew();
+    return;
+  }
+  const answered = await posted("/api/account/passkeys/remove", { pass: fresh.pass, passkey: asked.passkey.id });
+  show("removing-wait", false);
+  closeRemove();
+  if (answered !== null && answered.status === 200) {
+    showPasskeys(answered.body.passkeys);
+    // The removal ended the page's pass, so the answer carries the events.
+    showEvents(answered.body.events ?? []);
+    if (answered.body.removed === true) {
+      // Every pass of the account is gone, the page's own with it.
+      held = null;
+      said(messages.removed);
+      show("ready", true);
+      keeper.renew();
+    } else {
+      problem(messages.lastPasskey);
+    }
+    return;
+  }
+  if (answered !== null && answered.status === 400) {
+    await refused(messages.notRemoved);
+    return;
+  }
+  problem(messages.unavailable);
+}
+
+removeKeep.addEventListener("click", closeRemove);
+
+// --- Adding one ---------------------------------------------------------------------------------
+
+const addName = document.getElementById("add-name");
+const addConfirm = document.getElementById("add-confirm");
+const addMake = document.getElementById("add-make");
+const addKeep = document.getElementById("add-keep");
+let adding = null; // { shown }: the question is open, and the address it was opened under
+let making = null; // { ceremony, options, pass, name, at }: the new passkey's ceremony, once opened
+
+const adder = keepCeremony({
+  button: addConfirm,
+  open: () => (adding !== null && making === null ? open() : Promise.resolve(null)),
+  ready() {},
+  refused() {
+    if (adding !== null && making === null) {
+      problem(messages.unavailable);
+    }
+  },
+  failed() {
+    if (adding !== null && making === null) {
+      problem(messages.unavailable);
+    }
+  },
+  check: () => (keptName(addName.value) === null ? messages.badName : null),
+  ask(options) {
+    return navigator.credentials.get({ publicKey: requestOptions(options) });
+  },
+  answer: beginAdding,
+  messages,
+});
+
+document.getElementById("add").addEventListener("click", () => {
+  closeQuestions();
+  said(null);
+  adding = { shown: document.getElementById("address").textContent };
+  making = null;
+  addName.value = "";
+  addKeep.disabled = false;
+  show("add", false);
+  show("add-confirm", true);
+  show("add-make", false);
+  show("add-question", true);
+  addName.focus?.();
+  adder.renew();
+});
+
+function closeAdd() {
+  if (adding === null) {
+    return;
+  }
+  adding = null;
+  making = null;
+  adder.renew();
+  addName.value = "";
+  show("add-question", false);
+  show("adding-wait", false);
+  show("add", true);
+}
+
+addKeep.addEventListener("click", closeAdd);
+
+// This account's passkey once more: a fresh pass, then the ceremony for the new passkey.
+async function beginAdding(used, credential) {
+  const asked = adding;
+  if (asked === null) {
+    return;
+  }
+  const name = keptName(addName.value) ?? "";
+  addKeep.disabled = true;
+  show("adding-wait", true);
+  const fresh = await taken(used, credential, asked.shown);
+  if (fresh.pass === undefined) {
+    show("adding-wait", false);
+    addKeep.disabled = false;
+    problem(fresh.message);
+    adder.renew();
+    return;
+  }
+  const begun = await posted("/api/account/passkeys/begin", {
+    pass: fresh.pass,
+    address: asked.shown,
+    name: name === "" ? null : name,
+  });
+  show("adding-wait", false);
+  addKeep.disabled = false;
+  if (begun !== null && begun.status === 200) {
+    making = { ceremony: begun.body.ceremony, options: begun.body.options, pass: fresh.pass, name, at: Date.now() };
+    show("add-confirm", false);
+    addMake.disabled = false;
+    show("add-make", true);
+    addMake.focus?.();
+    return;
+  }
+  closeAdd();
+  if (begun !== null && begun.status === 400) {
+    await refused(() => (passkeys.length >= mostPasskeys ? messages.tenPasskeys : messages.notAdded));
+    return;
+  }
+  problem(messages.unavailable);
+}
+
+// The second press: the browser's window that makes the new passkey, called before anything is
+// awaited.
+addMake.addEventListener("click", () => {
+  const used = making;
+  if (used === null || addMake.disabled) {
+    return;
+  }
+  if (Date.now() - used.at >= makingMs) {
+    closeAdd();
+    problem(messages.addAgain);
+    return;
+  }
+  addMake.disabled = true;
+  addKeep.disabled = true;
+  problem(null);
+  let creating;
+  try {
+    creating = navigator.credentials.create({ publicKey: creationOptions(used.options) });
+  } catch (error) {
+    creating = Promise.reject(error);
+  }
+  made(used, creating);
+});
+
+async function made(used, creating) {
+  let credential = null;
+  let failure = null;
+  try {
+    credential = await creating;
+  } catch (error) {
+    failure = error;
+  }
+  addKeep.disabled = false;
+  if (credential === null) {
+    // Not sent: the ceremony is kept for another press while it lasts.
+    problem(
+      failure?.name === "InvalidStateError"
+        ? messages.alreadyThere
+        : failure?.name === "NotSupportedError"
+          ? messages.noPasskeys
+          : messages.notMade,
+    );
+    addMake.disabled = false;
+    return;
+  }
+  making = null;
+  show("adding-wait", true);
+  const finished = await posted("/api/account/passkeys/finish", {
+    pass: used.pass,
+    ceremony: used.ceremony,
+    credential: credentialJson(credential),
+    name: used.name === "" ? null : used.name,
+  });
+  closeAdd();
+  if (finished !== null && finished.status === 200) {
+    showPasskeys(finished.body.passkeys);
+    said(messages.added);
+    // The events again, with the one just written, by the pass the add was made with.
+    await read();
+    return;
+  }
+  // The browser has made a passkey the service does not know: say so, whatever the failure.
+  // A refusal is read again, for the list, and for a sitting that may have ended meanwhile.
+  const going = finished !== null && finished.status === 400 ? await read() : true;
+  problem(going ? messages.notSaved : `${messages.notSaved} ${messages.ended}`);
 }
 
 function start() {
