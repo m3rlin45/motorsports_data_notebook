@@ -12,7 +12,7 @@ every metre (``just tire-lapsim survey-fuji``, :func:`run_survey`):
    fetched into ``workspace/lapsim/vshizuoka/<product>/`` and each archive
    is unpacked into its own directory: ``Grid`` (the 0.5 m ground model as
    text), ``Ground`` (LAS 1.2 ground points with return intensity) and
-   ``Ortho`` (0.2 m orthophoto, for the figures). Nothing of them is
+   ``Ortho`` (0.2 m orthophoto, for the kerbs and the figures). Nothing of them is
    committed, and nothing in them is run: LAS is read as a memory map
    with numpy (:func:`read_las`).
 2. **Rasters.** The 0.5 m model is mosaicked as it is; the ground returns'
@@ -52,7 +52,12 @@ every metre (``just tire-lapsim survey-fuji``, :func:`run_survey`):
    the orthophoto (searched from the paint's outer side), the painted
    islands at the pit lanes' mouths, the track limit and its kind
    (:func:`limit_columns`, :data:`LIMIT_DEFINITION`), and each kerb's
-   height profile from the ground points (:func:`kerb_heights`).
+   height profile from the ground points (:func:`kerb_heights`). The photo
+   as published lies about half a metre west of the LiDAR (#572), so it is
+   moved onto it first: its shift is measured by correlating its brightness
+   with the intensity along the lap (:func:`photo_shift`), and the one
+   moved photo (:meth:`Ortho.moved`, its corner only) is what the kerbs, the
+   islands, the red check, the paint and the figures read.
 
 The table (:func:`write_table`) carries the attribution in its header;
 :func:`check_survey` is the gate of #251. After the pit lane's table
@@ -84,6 +89,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from . import survey_line, survey_path
+from .gates import Bound, apply_known_misses
 
 logger = logging.getLogger(__name__)
 
@@ -2223,7 +2229,9 @@ UNCERTAIN_EDGES: list[tuple[str, float, float, float]] = [
 #: ``KERB_RED``) within ``KERB_START_M`` of the edge (from 0.3 m inside it);
 #: its red and white blocks are joined along by ``KERB_JOIN_M`` and its
 #: outer side is the last red before a gap over ``KERB_GAP_M``, at most
-#: ``KERB_MAX_M`` beyond the edge.
+#: ``KERB_MAX_M`` beyond the edge. A kerb's outer side lies beyond the
+#: edge: red that ends at or inside it (a red-fringed pixel of a line
+#: painted across the track, #572) is no kerb.
 KERB_RED = 35
 KERB_START_M = 0.9
 KERB_JOIN_M = 5
@@ -2240,7 +2248,8 @@ def kerb_offsets(
     (``NaN`` where no kerb borders the edge), read in the orthophoto. The
     red must start within :data:`KERB_START_M` of the painted line's outer
     side (``paint``: its width per station and side; 0 without), so a kerb
-    laid beyond a white margin (a double row) is found."""
+    laid beyond a white margin (a double row) is found. Red whose last
+    pixel is not beyond the edge is not a kerb (:data:`KERB_RED`)."""
     c = survey.columns
     m = len(c["s_m"])
     te, tn = tangents_closed(c["x_m"], c["y_m"], 3)
@@ -2270,6 +2279,8 @@ def kerb_offsets(
                 elif j - last > gap:
                     break
                 j += 1
+            if rel[last] + 0.5 * step <= 0.0:
+                continue  # its outer side not beyond the edge: no kerb
             res[k] = c[f"{side}_m"][k] + rel[last] + 0.5 * step
         out.append(res)
     return out[0], out[1]
@@ -2769,6 +2780,27 @@ TABLE_COLUMNS: dict[str, tuple[str, int]] = {
 }
 
 
+#: Fuji's columns: :data:`TABLE_COLUMNS` (which Okayama's table builds on)
+#: with the kerbs' and islands' photo said to be moved onto the LiDAR.
+FUJI_COLUMNS: dict[str, tuple[str, int]] = dict(TABLE_COLUMNS)
+FUJI_COLUMNS.update(
+    {
+        "left_kerb_m": (
+            "distance from the reference line to the outer side of a kerb bordering the left "
+            "edge, from the orthophoto's red, the photo moved onto the LiDAR (the move is in "
+            "the header); its outer side lies beyond the edge; empty where there is none, m",
+            3,
+        ),
+        "left_island_m": (
+            "distance from the reference line to the outer side of a painted island (hatched, "
+            "between a pit lane and the track) beyond the left edge, from the orthophoto moved "
+            "as the kerbs' is; empty elsewhere, m",
+            3,
+        ),
+    }
+)
+
+
 def write_table(
     survey: Any,
     path: Path,
@@ -2854,6 +2886,12 @@ class Ortho:
         i = np.clip(np.floor((self.north1 - pn) / self.cell).astype(int), 0, h - 1)
         return np.asarray(self.rgb[i, j])
 
+    def moved(self, east_m: float, north_m: float) -> Ortho:
+        """The same pixels with everything on them moved ``east_m`` east and
+        ``north_m`` north: only the corner moves, so a shift of a fraction
+        of a pixel is applied exactly and the pixels are not resampled."""
+        return Ortho(self.rgb, self.east0 + east_m, self.north1 + north_m, self.cell)
+
 
 def ortho_mosaic(root: Path, codes: list[str], *, fetch: bool = True) -> Ortho:
     """The 0.2 m orthophoto over ``codes``, read one sheet at a time."""
@@ -2873,6 +2911,205 @@ def ortho_mosaic(root: Path, codes: list[str], *, fetch: bool = True) -> Ortho:
             h, w = min(tile.shape[0], rows - r0), min(tile.shape[1], cols - c0)
             img[r0 : r0 + h, c0 : c0 + w] = tile[:h, :w]
     return Ortho(img, frame.east0, frame.north1)
+
+
+# ------------------------------------------------------------------ the photo on the LiDAR
+
+#: :func:`photo_shift`: the photo's luminance against the LiDAR's intensity
+#: raster, in windows of ``SHIFT_WINDOW_M`` along the line and
+#: ``SHIFT_HALF_M`` either side of it; the photo is averaged over each
+#: intensity cell's square (exactly, through its summed-area table) moved by
+#: a trial shift, and each window's correlation is read on a grid of shifts
+#: ``SHIFT_COARSE_M`` apart within ``SHIFT_SEARCH_M``, then
+#: ``SHIFT_FINE_M`` apart within ``SHIFT_FINE_HALF_M`` of the lap's best; a
+#: peak is placed between the grid's points by a quadratic fitted to the
+#: 5 × 5 about it. The lap's shift (and each of ``SHIFT_PARTS`` parts of the lap)
+#: is the peak of its windows' summed correlation.
+SHIFT_WINDOW_M = 60.0
+SHIFT_HALF_M = 15.0
+SHIFT_SEARCH_M = 1.2
+SHIFT_COARSE_M = 0.2
+SHIFT_FINE_M = 0.1
+SHIFT_FINE_HALF_M = 0.6
+SHIFT_PARTS = 5
+#: The shift applied to the photo is the measured one rounded to this (m),
+#: so that a rebuild applies the same one to the last bit.
+SHIFT_ROUND_M = 0.01
+#: The gate: what is left of the shift, measured again on the moved photo,
+#: at most this (m).
+SHIFT_TOL_M = 0.1
+SHIFT_THREADS = 8
+
+
+@dataclass
+class PhotoShift:
+    """Where the photo puts things less where the LiDAR does (m east and
+    north), for the lap (``east_m``, ``north_m``, the summed correlation's
+    peak ``corr``), per part of the lap (``parts``: ``s_from_m``,
+    ``s_to_m``, ``east_m``, ``north_m``) and per window (``windows``: the
+    same and ``corr``; NaN where the window's peak lies on the search's
+    edge)."""
+
+    east_m: float
+    north_m: float
+    corr: float
+    parts: list[dict[str, float]]
+    windows: list[dict[str, float]]
+
+
+def _quadratic_peak(
+    z: np.ndarray, xs: np.ndarray, ys: np.ndarray, half: int = 2
+) -> tuple[float, float, float]:
+    """The peak of ``z[a, b]`` (at ``xs[a]``, ``ys[b]``, evenly spaced)
+    between the grid's points: a quadratic surface fitted by least squares
+    to the ``2·half + 1`` square about the largest value (5 × 5: a ridge,
+    where one direction is weakly held, still has a maximum). NaN where that
+    square reaches the grid's edge, the surface has no maximum or the
+    maximum lies outside the square."""
+    a, b = np.unravel_index(int(np.nanargmax(z)), z.shape)
+    if min(a, b) < half or a >= z.shape[0] - half or b >= z.shape[1] - half:
+        return float("nan"), float("nan"), float(z[a, b])
+    g = np.arange(-half, half + 1, dtype=float)
+    u, v = (q.ravel() for q in np.meshgrid(g, g, indexing="ij"))
+    f = z[a - half : a + half + 1, b - half : b + half + 1].ravel()
+    k = np.linalg.lstsq(np.c_[np.ones(len(u)), u, v, u * u, u * v, v * v], f, rcond=None)[0]
+    hess = np.array([[2 * k[3], k[4]], [k[4], 2 * k[5]]])
+    if not (np.linalg.det(hess) > 0 and hess[0, 0] < 0):
+        return float("nan"), float("nan"), float(z[a, b])
+    du, dv = np.linalg.solve(hess, -k[1:3])
+    if abs(du) > half or abs(dv) > half:
+        return float("nan"), float("nan"), float(z[a, b])
+    peak = k[0] + k[1] * du + k[2] * dv + k[3] * du * du + k[4] * du * dv + k[5] * dv * dv
+    dx, dy = float(xs[1] - xs[0]), float(ys[1] - ys[0])
+    return float(xs[a] + du * dx), float(ys[b] + dv * dy), float(peak)
+
+
+def photo_shift(
+    ortho: Ortho,
+    intensity: Raster,
+    east: np.ndarray,
+    north: np.ndarray,
+    *,
+    window_m: float = SHIFT_WINDOW_M,
+    half_m: float = SHIFT_HALF_M,
+    search_m: float = SHIFT_SEARCH_M,
+) -> PhotoShift:
+    """The photo's shift against the LiDAR along a closed line (``east``,
+    ``north``; stations about a metre apart): see :data:`SHIFT_WINDOW_M`.
+    The photo is read where ``ortho`` places it, so a moved :class:`Ortho`
+    gives what is left of the shift. Deterministic: each trial shift is
+    computed on its own."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from scipy.spatial import cKDTree
+
+    east, north = np.asarray(east, float), np.asarray(north, float)
+    s = np.r_[0.0, np.cumsum(np.hypot(np.diff(east), np.diff(north)))]
+    rgb = ortho.rgb
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    h, w = lum.shape
+    sat = np.zeros((h + 1, w + 1))
+    sat[1:, 1:] = lum.cumsum(axis=0).cumsum(axis=1)
+    del lum
+    # the intensity's cells within half_m of the line, by window
+    c = intensity.cell
+    rows, cols = intensity.shape
+    reach = half_m + c
+    j = np.arange(
+        max(0, int(np.floor((east.min() - reach - intensity.east0) / c))),
+        min(cols, int(np.ceil((east.max() + reach - intensity.east0) / c))),
+    )
+    i = np.arange(
+        max(0, int(np.floor((intensity.north1 - north.max() - reach) / c))),
+        min(rows, int(np.ceil((intensity.north1 - north.min() + reach) / c))),
+    )
+    jj, ii = (a.ravel() for a in np.meshgrid(j, i))
+    ce = intensity.east0 + (jj + 0.5) * c
+    cn = intensity.north1 - (ii + 0.5) * c
+    dist, near = cKDTree(np.c_[east, north]).query(np.c_[ce, cn])
+    val = np.asarray(intensity.values[ii, jj], float)
+    keep = (dist <= half_m) & np.isfinite(val)
+    ce, cn, val = ce[keep], cn[keep], val[keep]
+    win = (s[near[keep]] // window_m).astype(int)
+    nw = int(win.max()) + 1
+    count = np.bincount(win, minlength=nw).astype(float)
+    vv = val - (np.bincount(win, val, nw) / count)[win]
+    v2 = np.bincount(win, vv * vv, nw)
+    area = (c / ortho.cell) ** 2
+
+    def table(e: np.ndarray, n: np.ndarray) -> np.ndarray:
+        u = np.clip((e - ortho.east0) / ortho.cell, 0.0, w)
+        v = np.clip((ortho.north1 - n) / ortho.cell, 0.0, h)
+        u0 = np.minimum(u.astype(np.int64), w - 1)
+        v0 = np.minimum(v.astype(np.int64), h - 1)
+        fu, fv = u - u0, v - v0
+        top = sat[v0, u0] * (1 - fu) + sat[v0, u0 + 1] * fu
+        bottom = sat[v0 + 1, u0] * (1 - fu) + sat[v0 + 1, u0 + 1] * fu
+        return np.asarray(top * (1 - fv) + bottom * fv)
+
+    def corr(shift: tuple[float, float]) -> np.ndarray:
+        e, n = ce + shift[0], cn + shift[1]
+        q = 0.5 * c
+        p = table(e + q, n - q) - table(e - q, n - q) - table(e + q, n + q) + table(e - q, n + q)
+        p = p / area
+        pp = p - (np.bincount(win, p, nw) / count)[win]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.asarray(
+                np.bincount(win, pp * vv, nw) / np.sqrt(np.bincount(win, pp * pp, nw) * v2)
+            )
+
+    def surface(xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+        grid = [(float(x), float(y)) for x in xs for y in ys]
+        with ThreadPoolExecutor(SHIFT_THREADS) as ex:
+            got = list(ex.map(corr, grid))
+        return np.asarray(got).T.reshape(nw, len(xs), len(ys))
+
+    def axis(centre: float, half: float, step: float) -> np.ndarray:
+        k = int(round(half / step))
+        return np.round(centre + step * np.arange(-k, k + 1), 6)
+
+    xs = axis(0.0, search_m, SHIFT_COARSE_M)
+    coarse = surface(xs, xs)
+    a, b = np.unravel_index(int(np.nanargmax(np.nansum(coarse, axis=0))), coarse.shape[1:])
+    fx = axis(float(xs[a]), SHIFT_FINE_HALF_M, SHIFT_FINE_M)
+    fy = axis(float(xs[b]), SHIFT_FINE_HALF_M, SHIFT_FINE_M)
+    fine = surface(fx, fy)
+    good = np.isfinite(fine).all(axis=(1, 2))
+    lap_e, lap_n, lap_c = _quadratic_peak(fine[good].sum(axis=0) / good.sum(), fx, fy)
+    length = float(s[-1] + np.hypot(east[0] - east[-1], north[0] - north[-1]))
+    parts = []
+    for p in range(SHIFT_PARTS):
+        lo, hi = p * length / SHIFT_PARTS, (p + 1) * length / SHIFT_PARTS
+        mid = (np.arange(nw) + 0.5) * window_m
+        sel = good & (mid >= lo) & (mid < hi)
+        pe, pn, _ = _quadratic_peak(fine[sel].sum(axis=0), fx, fy)
+        parts.append({"s_from_m": lo, "s_to_m": hi, "east_m": pe, "north_m": pn})
+    windows = []
+    for k in range(nw):
+        if good[k]:
+            we, wn, wc = _quadratic_peak(fine[k], fx, fy)
+        else:
+            we = wn = wc = float("nan")
+        windows.append(
+            {
+                "s_from_m": k * window_m,
+                "s_to_m": min((k + 1) * window_m, length),
+                "east_m": we,
+                "north_m": wn,
+                "corr": wc,
+            }
+        )
+    return PhotoShift(lap_e, lap_n, lap_c, parts, windows)
+
+
+def applied_shift(shift: PhotoShift) -> tuple[float, float]:
+    """The move that puts the photo on the LiDAR: the measured shift's
+    opposite, rounded to :data:`SHIFT_ROUND_M`."""
+
+    def r(v: float) -> float:
+        return float(round(round(-v / SHIFT_ROUND_M) * SHIFT_ROUND_M, 6)) + 0.0
+
+    return r(shift.east_m), r(shift.north_m)
 
 
 #: The overview's title (Fuji's; :func:`draw_overview` takes another).
@@ -3622,6 +3859,11 @@ def check_survey(
             )
 
     reference_items(survey, report)
+    if "photo_shift" in survey.meta:  # Fuji's run (#572)
+        shift = survey.meta["photo_shift"]
+        report.items.append(photo_item(shift))
+        got = shift["measured"]
+        report.items.append(kerb_heading_item(c, (got.east_m, got.north_m)))
 
     xs_all = c["cross_slope"]
     report.notes.append(
@@ -3631,6 +3873,10 @@ def check_survey(
         f"{survey.walk.threshold:.0f}; candidates per station left / right "
         f"{survey.walk.n_candidates[0]:.2f} / {survey.walk.n_candidates[1]:.2f}."
     )
+    figures = {}
+    if "left_kerb_mid_m" in c and np.isfinite(c["left_kerb_mid_m"]).any():
+        figures["kerbs' heights"] = kerb_reference_misses(c)
+    apply_known_misses(report, figures, KNOWN_MISSES, "survey.py")
     return report
 
 
@@ -3651,19 +3897,93 @@ DUNLOP_TOL = 0.03
 CENTRE_RMS_M = 0.03
 CENTRE_MAX_M = 0.10
 Z_NOISE_M = 0.002
-#: The kerbs' heights checked against the readiness review's own reading of
-#: the points (side, from, to, what, median, top, beyond, ± tolerance; NaN:
-#: not stated).
+#: The kerbs' heights checked against readings of the ground points (side,
+#: from, to, what, median, top, beyond; NaN: not stated), each within
+#: ``KERB_REFERENCE_TOL_M``. The readiness review (2026-12-12) first read
+#: them at the kerbs' widths of the time, which the photo's half-metre
+#: shift had moved (#572). They were re-read on 2026-12-17 (#572) over each
+#: kerb's painted part only, as :func:`kerb_profile` reads a piece, per
+#: 10 m piece, on the ground points with each flight strip less its own
+#: asphalt level. The painted part's outer side is taken from the LiDAR
+#: intensity, not from the reader: per 0.1 m across, the spread of the
+#: intensity along the stretch (the median absolute deviation of its 1 m
+#: medians) is high on the red and white blocks; the outer side is the
+#: largest fall in it from 0.3 m beyond the edge outward. Dunlop 1.3 m,
+#: before T1 1.0, 100R 1.0, the last corner 1.3, the hairpin 1.0, the 13th
+#: 1.3. The review's figures are in the comments. The pit-exit island's is
+#: still the review's: its hatching shows no blocks in the intensity, so its
+#: painted part cannot be read that way. Where the table misses a figure for
+#: a known reason, :data:`KNOWN_MISSES` says so.
 KERB_REFERENCE: list[tuple[str, float, float, str, float, float, float]] = [
-    ("left", 2888, 2904, "Dunlop apex", 0.028, 0.076, float("nan")),
-    ("left", 640, 720, "before T1", 0.040, 0.054, float("nan")),
-    ("right", 1160, 1280, "Coca-Cola / 100R (lip, then a gutter)", float("nan"), 0.046, -0.004),
-    ("left", 3770, 3860, "last corner (flat, a drain)", float("nan"), float("nan"), -0.05),
-    ("left", 1972, 1990, "hairpin entry", 0.015, float("nan"), float("nan")),
-    ("right", 3320, 3400, "13th", 0.015, float("nan"), float("nan")),
-    ("right", 462, 500, "pit-exit island", 0.0, float("nan"), float("nan")),
+    ("left", 2888, 2904, "Dunlop apex", 0.005, 0.034, float("nan")),  # review 0.028, 0.076
+    ("left", 640, 720, "before T1", 0.027, 0.044, float("nan")),  # review 0.040, 0.054
+    # review: top 0.046, beyond -0.004
+    ("right", 1160, 1280, "Coca-Cola / 100R (lip, then a gutter)", float("nan"), 0.045, -0.002),
+    # review: beyond -0.05
+    ("left", 3770, 3860, "last corner (flat, a drain)", float("nan"), float("nan"), -0.052),
+    ("left", 1972, 1990, "hairpin entry", 0.008, float("nan"), float("nan")),  # review 0.015
+    ("right", 3320, 3400, "13th", 0.015, float("nan"), float("nan")),  # review 0.015
+    ("right", 462, 500, "pit-exit island", 0.0, float("nan"), float("nan")),  # the review's
 ]
 KERB_REFERENCE_TOL_M = 0.01
+
+
+def kerb_reference_rows(c: dict[str, np.ndarray]) -> list[dict[str, Any]]:
+    """Each :data:`KERB_REFERENCE` stretch read on the table: per figure
+    (``mid``, ``top``, ``beyond``) the median over the stretch, the
+    reading and how far off it is (NaN where the reading states none);
+    ``label`` names a figure as :data:`KNOWN_MISSES` does (``left
+    2888-2904 top``)."""
+    s = c["s_m"]
+    rows = []
+    for side, lo, hi, what, mid, top, beyond in KERB_REFERENCE:
+        sel = (s >= lo) & (s <= hi)
+        kinds = sorted(set(str(v) for v in c[f"{side}_kerb_kind"][sel]) - {""})
+        figs = {}
+        for name, want in (("mid", mid), ("top", top), ("beyond", beyond)):
+            got = float(np.nanmedian(c[f"{side}_kerb_{name}_m"][sel]))
+            figs[name] = {
+                "label": f"{side} {lo:.0f}-{hi:.0f} {name}",
+                "got": got,
+                "want": want,
+                "off": abs(got - want) if np.isfinite(want) else float("nan"),
+            }
+        rows.append({"side": side, "s": f"{lo:.0f}-{hi:.0f}", "what": what, "kinds": kinds, **figs})
+    return rows
+
+
+def kerb_reference_misses(c: dict[str, np.ndarray]) -> dict[str, Any]:
+    """The figures :data:`KNOWN_MISSES` bounds for the kerbs' heights: the
+    labels of the figures off by more than :data:`KERB_REFERENCE_TOL_M`,
+    and each stated figure's distance off its reading (cm)."""
+    figs = [f for r in kerb_reference_rows(c) for f in (r["mid"], r["top"], r["beyond"])]
+    out: dict[str, Any] = {
+        "figures off over 1 cm": [
+            f["label"]
+            for f in figs
+            if np.isfinite(f["want"]) and not f["off"] <= KERB_REFERENCE_TOL_M
+        ]
+    }
+    out.update({f"{f['label']} off (cm)": f["off"] * 100 for f in figs if np.isfinite(f["want"])})
+    return out
+
+
+#: Fuji's gate's misses the owner has accepted (#572): item name to its
+#: reason and accepted figures (:class:`.gates.Bound`). Such an item is
+#: reported as a known miss and the command exits 0; worse than these, or
+#: another figure missing, it is a FAIL; an item here that passes says its
+#: entry can go.
+KNOWN_MISSES: dict[str, tuple[str, tuple[Bound, ...]]] = {
+    "kerbs' heights": (
+        "at Dunlop's apex the reader puts the kerb's outer side at 1.55-1.65 m, past the "
+        "painted part (1.3 m) onto the raised verge, so the table's top is the verge's: the "
+        "reader's outward bias (#627). Every other figure is held to 1 cm",
+        (
+            Bound("figures off over 1 cm", "only", ("left 2888-2904 top",)),
+            Bound("left 2888-2904 top off (cm)", "at most", 3.5, 1),
+        ),
+    ),
+}
 
 
 def white_noise(v: np.ndarray) -> float:
@@ -3833,29 +4153,22 @@ def reference_items(survey: Survey, report: Any, *, fuji: bool | None = None) ->
     if "left_kerb_mid_m" in c and np.isfinite(c["left_kerb_mid_m"]).any():
         rows = []
         ok = True
-        for side, lo, hi, what, mid, top, beyond in KERB_REFERENCE:
-            sel = (s >= lo) & (s <= hi)
-            got = {
-                "mid": float(np.nanmedian(c[f"{side}_kerb_mid_m"][sel])),
-                "top": float(np.nanmedian(c[f"{side}_kerb_top_m"][sel])),
-                "beyond": float(np.nanmedian(c[f"{side}_kerb_beyond_m"][sel])),
-            }
-            kinds = sorted(set(str(v) for v in c[f"{side}_kerb_kind"][sel]) - {""})
-            for name, want in (("mid", mid), ("top", top), ("beyond", beyond)):
-                if np.isfinite(want) and not abs(got[name] - want) <= KERB_REFERENCE_TOL_M:
+        for r in kerb_reference_rows(c):
+            for name in ("mid", "top", "beyond"):
+                if np.isfinite(r[name]["want"]) and not r[name]["off"] <= KERB_REFERENCE_TOL_M:
                     ok = False
             rows.append(
                 {
-                    "side": side,
-                    "s": f"{lo:.0f}-{hi:.0f}",
-                    "what": what,
-                    "kind": ", ".join(kinds),
-                    "mid (cm)": got["mid"] * 100,
-                    "review": mid * 100,
-                    "top (cm)": got["top"] * 100,
-                    "review ": top * 100,
-                    "beyond (cm)": got["beyond"] * 100,
-                    "review  ": beyond * 100,
+                    "side": r["side"],
+                    "s": r["s"],
+                    "what": r["what"],
+                    "kind": ", ".join(r["kinds"]),
+                    "mid (cm)": r["mid"]["got"] * 100,
+                    "reading": r["mid"]["want"] * 100,
+                    "top (cm)": r["top"]["got"] * 100,
+                    "reading ": r["top"]["want"] * 100,
+                    "beyond (cm)": r["beyond"]["got"] * 100,
+                    "reading  ": r["beyond"]["want"] * 100,
                 }
             )
         kinds_all = {
@@ -3872,12 +4185,166 @@ def reference_items(survey: Survey, report: Any, *, fuji: bool | None = None) ->
                     f"{side}: " + ", ".join(f"{t} {v}" for t, v in kk.items())
                     for side, kk in kinds_all.items()
                 ),
-                f"the review's readings of the points within ± {KERB_REFERENCE_TOL_M * 100:.0f} cm",
+                "the readings of the points over the kerbs' painted part (#572) within "
+                f"± {KERB_REFERENCE_TOL_M * 100:.0f} cm",
                 "Median over each stretch of the 10 m pieces (above the asphalt inside the "
-                "edge; 'beyond' is the lowest point from the kerb's top to 0.8 m beyond it):\n\n"
-                + md_table(pd.DataFrame(rows), floats="{:+.1f}"),
+                "edge; 'beyond' is the lowest point from the kerb's top to 0.8 m beyond it), "
+                "against the reading of the points over the kerb's painted part "
+                "(KERB_REFERENCE):\n\n" + md_table(pd.DataFrame(rows), floats="{:+.1f}"),
             )
         )
+
+
+#: The header's line on the photo's move (:func:`run_survey`), and how
+#: :func:`photo_move` reads it back (``scripts/survey_flythrough.py``).
+PHOTO_MOVE_LINE = (
+    "Kerbs and painted islands (*_kerb_m, *_island_m; the kerbs' kind and heights are read on "
+    "the points across the width these give): the red of the 0.2 m orthophoto, moved "
+    "E {east:+.2f} m, N {north:+.2f} m onto the LiDAR. As published the photo lies "
+    "E {got_e:+.2f} m, N {got_n:+.2f} m off the LiDAR (its brightness correlated with the "
+    "ground points' intensity in {windows} windows of {window:.0f} m along the lap); measured "
+    "again after the move, E {left_e:+.2f} m, N {left_n:+.2f} m is left."
+)
+_PHOTO_MOVE_RE = r"orthophoto, moved E ([+-]\d+\.\d+) m, N ([+-]\d+\.\d+) m onto the LiDAR"
+
+
+def photo_move(header: list[str]) -> tuple[float, float] | None:
+    """The move applied to the photo, as a table's header states it
+    (:data:`PHOTO_MOVE_LINE`); None where it states none."""
+    import re
+
+    for line in header:
+        got = re.search(_PHOTO_MOVE_RE, line)
+        if got:
+            return float(got.group(1)), float(got.group(2))
+    return None
+
+
+def photo_item(meta: dict[str, Any]) -> Any:
+    """The gate's item on the photo's position (#572): the shift measured,
+    the move applied and what is left, measured again on the moved photo."""
+    import pandas as pd
+
+    from .gates import GateItem, md_table
+
+    got: PhotoShift = meta["measured"]
+    left: PhotoShift = meta["left"]
+    move = meta["applied"]
+    rest = float(np.hypot(left.east_m, left.north_m))
+    win = pd.DataFrame(got.windows)
+    ok = win["east_m"].notna()
+    pe, pn = (np.percentile(win.loc[ok, k], [10, 90]) for k in ("east_m", "north_m"))
+    rows = [
+        {
+            "s (m)": f"{p['s_from_m']:.0f}-{q['s_to_m']:.0f}",
+            "as published: east (m)": p["east_m"],
+            "north (m)": p["north_m"],
+            "left after the move: east (m)": q["east_m"],
+            "north (m) ": q["north_m"],
+        }
+        for p, q in zip(got.parts, left.parts)
+    ]
+    rows.append(
+        {
+            "s (m)": "the lap",
+            "as published: east (m)": got.east_m,
+            "north (m)": got.north_m,
+            "left after the move: east (m)": left.east_m,
+            "north (m) ": left.north_m,
+        }
+    )
+    return GateItem(
+        "the orthophoto on the LiDAR (#572)",
+        bool(np.isfinite(rest) and rest < SHIFT_TOL_M),
+        f"as published E {got.east_m:+.2f}, N {got.north_m:+.2f} m (windows P10-P90: E "
+        f"{pe[0]:+.2f} to {pe[1]:+.2f}, N {pn[0]:+.2f} to {pn[1]:+.2f}, {int(ok.sum())} of "
+        f"{len(win)} with a peak); moved E {move[0]:+.2f}, N {move[1]:+.2f} m; left E "
+        f"{left.east_m:+.3f}, N {left.north_m:+.3f} m ({rest:.3f} m)",
+        f"what is left, measured again on the moved photo, under {SHIFT_TOL_M} m",
+        "The kerbs, the islands, the red check and the figures read the 0.2 m orthophoto; the "
+        "edges, heights and paint come from the LiDAR. Their shift: the photo's luminance, "
+        f"averaged over each 0.5 m intensity cell within {SHIFT_HALF_M:.0f} m of the walk's "
+        "middle line and moved by a trial shift, correlated with the ground points' intensity "
+        f"in windows of {SHIFT_WINDOW_M:.0f} m (a grid {SHIFT_COARSE_M} m apart, then "
+        f"{SHIFT_FINE_M} m apart about the best, the peak placed by a quadratic fitted to the "
+        "5 × 5 about it). Positive: the "
+        "photo puts things east or north of where the LiDAR does. The photo is moved by the "
+        f"lap's shift's opposite rounded to {SHIFT_ROUND_M} m, by its corner only (no pixel "
+        "is resampled; reading stays the nearest pixel, so a point is read to ± 0.1 m as "
+        "before), and that one moved photo is read everywhere. Correlation at the lap's "
+        f"peak {got.corr:.2f} (after the move {left.corr:.2f}).\n\n"
+        + md_table(pd.DataFrame(rows), floats="{:+.3f}"),
+    )
+
+
+def kerb_heading(c: dict[str, np.ndarray]) -> dict[str, float]:
+    """Kerb widths (the kerb's outer side less the edge, both sides) against
+    the east and north parts of that side's outward normal: least squares,
+    ``width = a + b_e·n_e + b_n·n_n``, with standard errors robust to the
+    stations of one kerb being alike (clustered by kerb). A photo lying
+    ``(e, n)`` off the LiDAR gives ``b ≈ (e, n)``."""
+    hd = c["heading_rad"]
+    xs, ys, groups = [], [], []
+    g0 = 0
+    for side, sign in (("left", 1.0), ("right", -1.0)):
+        kerb = c[f"{side}_kerb_m"]
+        width = kerb - c[f"{side}_m"]
+        ne, nn = -sign * np.sin(hd), sign * np.cos(hd)
+        for a, b in runs(np.isfinite(kerb)):
+            k = np.arange(a, b) % len(kerb)
+            xs.append(np.c_[np.ones(len(k)), ne[k], nn[k]])
+            ys.append(width[k])
+            groups.append(np.full(len(k), g0))
+            g0 += 1
+    if g0 < 4:
+        nan = float("nan")
+        return {"b_e": nan, "se_e": nan, "b_n": nan, "se_n": nan, "stations": 0.0, "kerbs": g0}
+    x, y, g = np.concatenate(xs), np.concatenate(ys), np.concatenate(groups)
+    xtx_inv = np.linalg.inv(x.T @ x)
+    beta = xtx_inv @ x.T @ y
+    r = y - x @ beta
+    meat = np.zeros((3, 3))
+    for q in range(g0):
+        sel = g == q
+        u = x[sel].T @ r[sel]
+        meat += np.outer(u, u)
+    cov = xtx_inv @ meat @ xtx_inv * g0 / (g0 - 1)
+    se = np.sqrt(np.diag(cov))
+    return {
+        "b_e": float(beta[1]),
+        "se_e": float(se[1]),
+        "b_n": float(beta[2]),
+        "se_n": float(se[2]),
+        "stations": float(len(y)),
+        "kerbs": float(g0),
+    }
+
+
+def kerb_heading_item(c: dict[str, np.ndarray], expected: tuple[float, float] | None) -> Any:
+    """The gate's reported item: :func:`kerb_heading` on the table, and what
+    a photo left at ``expected`` (the shift as published) would have
+    given."""
+    from .gates import GateItem
+
+    k = kerb_heading(c)
+    exp = (
+        f"; a photo left where it was published would give about E {expected[0]:+.2f}, N "
+        f"{expected[1]:+.2f}"
+        if expected is not None
+        else ""
+    )
+    return GateItem(
+        "kerbs' width against the heading (#572)",
+        None,
+        f"width = a + b·outward normal: b east {k['b_e']:+.3f} ± {k['se_e']:.3f} m, north "
+        f"{k['b_n']:+.3f} ± {k['se_n']:.3f} m ({k['stations']:.0f} stations, {k['kerbs']:.0f} "
+        "kerbs)" + exp,
+        "reported",
+        "Each side's kerb width (outer side less edge) against the east and north parts of "
+        "that side's outward normal, least squares with the standard error clustered by kerb. "
+        "Kerbs differ from corner to corner, so the slope is only as good as the kerbs are "
+        "alike: it shows a shift common to all of them, not each kerb's own.",
+    )
 
 
 # ------------------------------------------------------------------ the whole run
@@ -3962,8 +4429,25 @@ def run_survey(
     walk = refine_walk(coarse, las_files, dem, gains)
     gate = VENUES["fuji"].gates["sf"]
     ge, gn = latlon_to_jpc(np.array([gate.lat]), np.array([gate.lon]))
-    ortho = ortho_mosaic(root, codes, fetch=fetch)
+    # the photo moved onto the LiDAR (#572), and that one moved photo read
+    # everywhere: the kerbs, the islands, the red check, the paint, the figures
+    raw = ortho_mosaic(root, codes, fetch=fetch)
+    le, ln, re, rn = walk.edge_points()
+    mid_e, mid_n = 0.5 * (le + re), 0.5 * (ln + rn)
+    measured = photo_shift(raw, intensity, mid_e, mid_n)
+    move = applied_shift(measured)
+    ortho = raw.moved(*move)
+    left = photo_shift(ortho, intensity, mid_e, mid_n)
+    logger.info(
+        "photo: E %+.3f N %+.3f m off the LiDAR; moved E %+.2f N %+.2f; left E %+.3f N %+.3f",
+        measured.east_m,
+        measured.north_m,
+        *move,
+        left.east_m,
+        left.north_m,
+    )
     survey = derive_table(dem, walk, float(ge[0]), float(gn[0]), ortho=ortho)
+    survey.meta["photo_shift"] = {"measured": measured, "applied": move, "left": left}
     # the heights and the bank again on the ground points, the strips levelled
     from . import survey_strips
 
@@ -4020,10 +4504,20 @@ def run_survey(
         "between the opening's ends), so it bends with neither; the reference line is fitted "
         "to it with a low weight within 10 m of an opening or a bridge, and left_m and right_m "
         "are not equal there.",
+        PHOTO_MOVE_LINE.format(
+            east=move[0],
+            north=move[1],
+            got_e=measured.east_m,
+            got_n=measured.north_m,
+            windows=len(measured.windows),
+            window=SHIFT_WINDOW_M,
+            left_e=left.east_m,
+            left_n=left.north_m,
+        ),
         "Built by `just tire-lapsim survey-fuji`; the gate's report: "
         "workspace/lapsim/reports/SV_survey_fuji.md.",
     ]
-    out = write_table(survey, table_path or default_table_path(), header)
+    out = write_table(survey, table_path or default_table_path(), header, columns=FUJI_COLUMNS)
     report.notes.append(f"Table: {out}")
     # the pit lane, between the mouths just found
     from . import survey_pit

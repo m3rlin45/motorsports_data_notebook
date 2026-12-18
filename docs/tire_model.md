@@ -2789,7 +2789,8 @@ the raw points, 2026-12-11, below):
    `bank.py`); grade over ± 5 m. Kerbs are the orthophoto's red (R − G >
    35) beginning within 0.9 m outside the edge, joined over ± 5 stations;
    the column is the outer side (the red-and-white hatched areas at the
-   pit lanes read as kerbs too).
+   pit lanes read as kerbs too). Since #572 the photo is first moved onto
+   the LiDAR and a kerb's outer side must lie beyond the edge (below).
 
 The gate (report `workspace/lapsim/reports/SV_survey_fuji.md`; the
 grade and altitude tolerances were set before the numbers were read).
@@ -3132,7 +3133,8 @@ checked against the data before it was fixed. The table is format 3 now
   +4.8, then −0.1 beyond (+4.6, −0.4); the last
   corner (left 3,770–3,860) flat, a drain −5.0 beyond (−5); the hairpin's
   entry and the 13th +1.3 and +1.2 (+1–2); the island +0.4 (0). All
-  within 1 cm.
+  within 1 cm. (Those readings were made at the shifted photo's widths;
+  #572 re-read them over the painted part, below.)
 - *Pit joins*: the lane's plane is fitted over at least 4 m (at a mouth
   carried on over the track's asphalt: the first 13 stations had a frozen
   cross-slope of 0.0146; they now read 0.017–0.032, fitted 0.019–0.027,
@@ -3275,6 +3277,67 @@ datum.
   there is that strip's (uncertain by ±2–3 cm), and at the exit's mouth
   (pit s 740–752) the lane's surface lies 8–19 mm above its plane, which
   is held to the track's on the line they share.
+
+**The photo moved onto the LiDAR (#572, 2026-12-17).** The orthophoto
+as published lies about half a metre west of the LiDAR, so every kerb was
+read about 0.45 m too far out where the road runs north (left) or south
+(right), and as far in on the other side. `survey-fuji` now measures the
+shift on every run: the photo's brightness, averaged over each 0.5 m
+intensity cell, correlated with the ground points' intensity in 77
+windows of 60 m along the lap (`photo_shift`; a 0.2 m grid, then 0.1 m
+about the best, the peak placed by a quadratic fitted to the 5 × 5 about
+it). It reads E −0.48, N −0.08 m (the 70 windows with a clear peak P10–P90
+E −0.57 to −0.36, N −0.18 to +0.07; each fifth of the lap E −0.45 to
+−0.54, N −0.05 to −0.13). The photo is moved by the opposite, rounded to
+the centimetre, by its corner only (no pixel is resampled), and that one
+moved photo is read for the kerbs, the islands, the red check, the paint
+and the figures. Measured again on it, 0.001 m is left over the lap and at
+most 0.06 m in any fifth (the gate's new item asks under 0.1 m). The
+header states the move; `scripts/survey_flythrough.py` reads it and
+rebuilds a photo cache made at another placement.
+
+- *What changed.* The kerbs' outer side and the limits a kerb sets (1,500
+  stations left, 1,188 right), the islands' (62), the kerbs' kind and
+  heights, and the residual grid's cells where those moved. The kerbs'
+  width against the east part of the outward normal (clustered by kerb,
+  27 kerbs): −0.60 ± 0.07 m before, −0.15 ± 0.07 now; the change itself
+  regresses to E +0.45, N +0.08 m on the normal. Kerbs differ from corner
+  to corner, so what is left is no measure of the photo. The kerbs' ends
+  moved by 1 m at most (14 left, 13 right, as before); the paint reads
+  0.40 m wide on the photo, as before. The edges, width, centre and
+  reference line, curvature, heights, grade, bank and the pit lane's
+  table are unchanged to the character, and so are Okayama's tables (its
+  cross-check of Fuji reads the photo as published).
+- *A kerb's outer side lies beyond the edge.* On the moved photo the red
+  fringe of a line painted across the pit straight (right, s 297–307)
+  read as a kerb 0.25 m inside the edge, and the red check failed on it.
+  Red that ends at or inside the edge is no kerb now; that removes those
+  11 stations and nothing else, and the red check passes (0 runs of 5 m
+  or more disagree).
+- *The reader's bias* (#627, not fixed here). The outer side is the last
+  red pixel over ± 5 stations plus half a bin, so it lies past the
+  half-rise of the red across by a median of 0.16 m on the left and
+  0.10 m on the right (the same before the move: 0.16 and 0.11).
+- *The kerbs' heights re-read.* `KERB_REFERENCE` held the readiness
+  review's readings, made at the widths of the shifted photo. They were
+  re-read over each kerb's painted part only, as `kerb_profile` reads a
+  piece, on the ground points with each strip less its own asphalt level.
+  The painted part's outer side comes from the LiDAR intensity, not the
+  reader: where the spread of the intensity along the stretch (the red and
+  white blocks) falls most, from 0.3 m outward. Re-read (review's in
+  brackets; table's after): Dunlop's apex 1.3 m painted, middle +0.5 (+2.8;
+  +0.6), top +3.4 (+7.6; +6.9); before T1 1.0 m, +2.7 (+4.0; +3.1) and +4.4
+  (+5.4; +4.9); 100R 1.0 m, lip +4.5 (+4.6; +4.8), beyond −0.2 (−0.4;
+  −0.1); the last corner 1.3 m, drain −5.2 (−5; −5.1); the hairpin 1.0 m,
+  +0.8 (+1.5; +0.8); the 13th 1.3 m, +1.5 (+1.5; +1.5). The island stays at
+  the review's 0 (table +0.3): its hatching shows no blocks in the
+  intensity. The table misses one figure: Dunlop's top, by 3.5 cm, where
+  the reader's 1.55–1.65 m reaches the raised verge (#627). The owner
+  accepted it as a known miss (`KNOWN_MISSES` in `survey.py`, the
+  mechanism of Okayama's gate, now in `gates.py`): it fails if it gets
+  worse or any other figure misses 1 cm. The gate: "pass with 1 known miss
+  (kerbs' heights)". Dunlop's top at 1.2 or 1.4 m painted would read
+  +1.7 or +5.6, so the size of the miss rests on the 1.3 m.
 
 What is left for whoever builds the simulation: a line optimiser and the
 solver reading `path()` (the solver takes the track's 2 m nodes; κ must be
