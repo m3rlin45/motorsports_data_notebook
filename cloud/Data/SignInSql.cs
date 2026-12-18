@@ -809,16 +809,17 @@ internal static class SignInSql
     );
 
     /// <summary>
-    /// Every pending invitation of the team (not accepted, not revoked, unexpired, and never an
-    /// owner's, as <see cref="RevokeInvitation"/> says) to or by a member removed, revoked: each
-    /// that names the person, and each to the account's address as it is now, whomever it names or
-    /// if it names nobody, so that none brings the account straight back; and each the person made,
-    /// whomever it is to (#433, ruling 104). The caller holds the account, so its address does not
-    /// change meanwhile; where the account is gone it has no address, and the person alone decides.
-    /// The address is read here and goes nowhere else. An invitation that matches more than once is
-    /// one row, revoked and answered once. Its address stays on each invitation: a revoked
-    /// invitation is still counted against its address's day. It answers each, with its role, for
-    /// the team's audit row the caller writes for it (<see cref="AuditRevocation"/>).
+    /// Every pending invitation of the team (not accepted, not revoked, unexpired, still holding
+    /// its address, and never an owner's, as <see cref="RevokeInvitation"/> says) to or by a member
+    /// removed, revoked: each that names the person, and each to the account's address as it is
+    /// now, whomever it names or if it names nobody, so that none brings the account straight back;
+    /// and each the person made, whomever it is to (#433, ruling 104). The caller holds the
+    /// account, so its address does not change meanwhile; where the account is gone it has no
+    /// address, and the person alone decides. The address is read here and goes nowhere else. An
+    /// invitation that matches more than once is one row, revoked and answered once. Its address
+    /// stays on each invitation: a revoked invitation is still counted against its address's day.
+    /// It answers each, with its role, for the team's audit row the caller writes for it
+    /// (<see cref="AuditRevocation"/>).
     /// </summary>
     internal static readonly Statement<MemberInvitations, RevokedInvitation> RevokeInvitationsOfMember = Statement<MemberInvitations, RevokedInvitation>.Of(
         """
@@ -829,7 +830,7 @@ internal static class SignInSql
                 or invited_by = @Person
                 or email = (select a.email from account.user_account a where a.id = @User)
             )
-            and role <> 'owner' and accepted_at is null and revoked_at is null and expires_at > now()
+            and role <> 'owner' and accepted_at is null and revoked_at is null and expires_at > now() and email is not null
         returning id, role
         """
     );
@@ -880,13 +881,14 @@ internal static class SignInSql
     );
 
     /// <summary>
-    /// Every pending invitation of the team (not accepted, not revoked, unexpired) that the person
-    /// made for a role not among those kept, revoked (#433, ruling 104): a member whose role is
-    /// lowered keeps only those their new role could have made
+    /// Every pending invitation of the team (not accepted, not revoked, unexpired, still holding
+    /// its address) that the person made for a role not among those kept, revoked (#433, ruling
+    /// 104): a member whose role is lowered keeps only those their new role could have made
     /// (<see cref="SignInDatabase.RolesInvitedBy"/>); an account deleted keeps none, in each of its
-    /// teams (<see cref="SignInDatabase.DeleteAccountAsync"/>). Never an owner's, which names nobody who
-    /// invited anyway. Its address stays on each, as every revocation keeps it. It answers each,
-    /// with its role, for the team's audit row the caller writes for it (<see cref="AuditRevocation"/>).
+    /// teams (<see cref="SignInDatabase.DeleteAccountAsync"/>). Never an owner's, which names
+    /// nobody who invited anyway. Its address stays on each, as every revocation keeps it. It
+    /// answers each, with its role, for the team's audit row the caller writes for it
+    /// (<see cref="AuditRevocation"/>).
     /// </summary>
     internal static readonly Statement<InvitationsMadeBy, RevokedInvitation> RevokeInvitationsMadeBy = Statement<
         InvitationsMadeBy,
@@ -895,7 +897,7 @@ internal static class SignInSql
         """
         update team.invitation set revoked_at = now()
         where team_id = @team and invited_by = @Person and role <> 'owner' and not (role = any(@Kept))
-            and accepted_at is null and revoked_at is null and expires_at > now()
+            and accepted_at is null and revoked_at is null and expires_at > now() and email is not null
         returning id, role
         """
     );

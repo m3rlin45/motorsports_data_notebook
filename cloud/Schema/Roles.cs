@@ -65,7 +65,9 @@ public static class Roles
     /// <summary>
     /// The role of the job runner (#434 B8): it deletes what has expired or been used in the
     /// account tables, past its age, and reads of them only the columns that say so: no hash,
-    /// address or owner of a row. The runner's login takes it.
+    /// address or owner of a row. It clears the address of an invitation closed over 25 hours ago,
+    /// the only invitations it sees, and reads the registry's ids to go through the teams. The
+    /// runner's login takes it.
     /// </summary>
     public const string System = "system_role";
 

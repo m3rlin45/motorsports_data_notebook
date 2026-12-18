@@ -211,11 +211,13 @@ public sealed class PolicyTests(TestCluster cluster)
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema team to guard_owner",
                 SupportUsesTeam,
+                "each role that works in a schema of migrator's may use it: grant usage on schema team to system_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to guard_owner",
                 "each role that works in a schema of migrator's may use it: grant usage on schema account to system_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to guard_owner",
+                "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
                 SupportUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
@@ -311,7 +313,7 @@ public sealed class PolicyTests(TestCluster cluster)
             Cancel
         );
         Assert.Equal(
-            "functions 0, default rights 0, schema rights 9, support role 0",
+            "functions 0, default rights 0, schema rights 11, support role 0",
             await look.ScalarAsync<string>(
                 $"""
                 select format('functions %s, default rights %s, schema rights %s, support role %s',
@@ -681,6 +683,11 @@ public sealed class PolicyTests(TestCluster cluster)
         "system_role may select the column expires_at on account.auth_code: grant select (expires_at) on account.auth_code to system_role",
         "system_role may select the column used_at on account.auth_code: grant select (used_at) on account.auth_code to system_role",
         "system_role may delete on account.auth_code: grant delete on account.auth_code to system_role",
+        "system_role may select the column team_id on team.invitation: grant select (team_id) on team.invitation to system_role",
+        "system_role may select the column created_at on team.invitation: grant select (created_at) on team.invitation to system_role",
+        "system_role may select the column expires_at on team.invitation: grant select (expires_at) on team.invitation to system_role",
+        "system_role may select the column accepted_at on team.invitation: grant select (accepted_at) on team.invitation to system_role",
+        "system_role may update the column email on team.invitation: grant update (email) on team.invitation to system_role",
         .. new[] { "team_id", "id", "email", "role", "person_id", "token_hash", "created_at", "expires_at", "accepted_at" }.Select(column =>
             $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
         ),
@@ -890,6 +897,11 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0007_admin_unscoped.",
                 "Applying 0008_support_person.",
                 "Applying 0009_passkey_labels.",
+                "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
+                    + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
+                "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
+                    + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours' and email is not null) "
+                    + "with check (email is null)",
                 "team_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to team_role",
                 "team_role may update every column but a row's team on every table of team the web server writes: "
@@ -902,11 +914,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 "signin_role may update the column revoked_at on team.invitation: grant update (revoked_at) on team.invitation to signin_role",
                 "support_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
+                "system_role may select the column revoked_at on team.invitation: grant select (revoked_at) on team.invitation to system_role",
                 .. new[] { ("invitation", "invited_by"), ("invitation", "revoked_at"), ("invitation", "scoped"), ("invitation", "guardian_consent_at"),
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 19 change(s).",
+                "The policy script made 22 change(s).",
                 "The catalog test passed.",
                 "The database is at version 9.",
             ],
@@ -1155,7 +1168,14 @@ public sealed class PolicyTests(TestCluster cluster)
 
         string[] given =
         [
+            "each role that works in a schema of migrator's may use it: grant usage on schema team to system_role",
             "each role that works in a schema of migrator's may use it: grant usage on schema account to system_role",
+            "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
+            "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
+            + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
+            "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
+            + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours' and email is not null) "
+            + "with check (email is null)",
             .. new (string Table, string[] Columns)[]
             {
                 ("webauthn_ceremony", ["id", "expires_at", "used_at"]),
@@ -1171,6 +1191,108 @@ public sealed class PolicyTests(TestCluster cluster)
                     .Append($"system_role may delete on account.{read.Table}: grant delete on account.{read.Table} to system_role")
             ),
             "system_role may select the column id on account.sign_in: grant select (id) on account.sign_in to system_role",
+            .. new[] { "team_id", "created_at", "expires_at", "accepted_at", "revoked_at" }.Select(column =>
+                $"system_role may select the column {column} on team.invitation: grant select ({column}) on team.invitation to system_role"
+            ),
+            "system_role may update the column email on team.invitation: grant update (email) on team.invitation to system_role",
+            "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 9, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// A policy that waits for a column a later file adds (<see cref="TablePolicy.Later"/>) waits
+    /// only until the database is at that file: there, a column it names that is not there (here
+    /// dropped by hand, with the policies that named it, as a misnamed one would be) is the
+    /// migration's finding, and the deploy changes nothing, where the policy script alone would
+    /// leave the table without the policies.
+    /// </summary>
+    [Fact]
+    public async Task APolicyHeldBackPastItsFileIsAFinding()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            "drop policy system_read on team.invitation; drop policy system_clear on team.invitation; alter table team.invitation drop column revoked_at cascade",
+            Cancel
+        );
+
+        var failed = await Assert.ThrowsAsync<MigrationException>(() => Migrate(MigrationFile.Shipped()));
+
+        Assert.Equal(
+            "The policy script holds back 2 policy(ies) for a column that is not there, though the database is at the file that adds it: "
+                + "system_read on team.invitation lacks revoked_at, which file 0006 adds; "
+                + "system_clear on team.invitation lacks revoked_at, which file 0006 adds. Nothing is changed.",
+            failed.Message
+        );
+    }
+
+    /// <summary>
+    /// The job runner's clearing of closed invitations' addresses: an instance as the sweep left it
+    /// (the job runner's role and grants, the policy script of 9ca46aff97f4 recorded), holding
+    /// teams, takes the clearing's rights and policies in one deploy that changes no row and no
+    /// right of any other role, and the next deploy changes nothing. That state is made by a deploy
+    /// of this release, less what the clearing adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheSweepTakesTheClearingInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop policy system_read on team.invitation;
+            drop policy system_clear on team.invitation;
+            revoke select (team_id, created_at, expires_at, accepted_at, revoked_at), update (email) on team.invitation from {Roles.System};
+            revoke select (id) on operator.team from {Roles.System};
+            revoke usage on schema {Roles.TeamSchema}, {Roles.OperatorSchema} from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of 9ca46aff97f4';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.System);
+        var rows = await EveryRowAsync(look);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            "each role that works in a schema of migrator's may use it: grant usage on schema team to system_role",
+            "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
+            "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
+            + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
+            "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
+            + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours' and email is not null) "
+            + "with check (email is null)",
+            .. new[] { "team_id", "created_at", "expires_at", "accepted_at", "revoked_at" }.Select(column =>
+                $"system_role may select the column {column} on team.invitation: grant select ({column}) on team.invitation to system_role"
+            ),
+            "system_role may update the column email on team.invitation: grant update (email) on team.invitation to system_role",
+            "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
         ];
         Assert.Equal(
             [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 9, as the files are."],
@@ -1541,6 +1663,8 @@ public sealed class PolicyTests(TestCluster cluster)
         await look.RunAsync(
             $"""
             alter table account.user_account drop column birth_date, drop column country;
+            drop policy system_read on team.invitation;
+            drop policy system_clear on team.invitation;
             alter table team.invitation drop column invited_by, drop column revoked_at, drop column scoped, drop column guardian_consent_at;
             alter table team.membership drop column guardian_consent_at, drop column guardian_consent_by, drop constraint membership_admin_unscoped;
             alter table account.credential drop column label;

@@ -201,6 +201,16 @@ public static class Migrator
             throw new MigrationException($"The policy script does not settle. After it ran twice, {left}. Nothing is changed.");
         }
 
+        // A policy waits for the columns a later file adds; once the database is at that file it
+        // waits no more, and one still held back is a column misnamed, renamed or dropped.
+        if (await HeldBackAsync(connection, files.Count, cancel) is { Count: > 0 } held)
+        {
+            throw new MigrationException(
+                $"The policy script holds back {held.Count} policy(ies) for a column that is not there, though the "
+                    + $"database is at the file that adds it: {string.Join("; ", held)}. Nothing is changed."
+            );
+        }
+
         // The test is of the database as this release leaves it, and of nothing less: it runs
         // inside the transaction, and what it finds keeps the release from being committed.
         var findings = await Catalog.FindingsAsync(connection, logins, admin, cancel);
@@ -239,6 +249,46 @@ public static class Migrator
                 ? $"The database is at version {applied.Count}, as the files are."
                 : $"The database is at version {files.Count}."
         );
+    }
+
+    /// <summary>
+    /// The policies of the policy script (<see cref="Policies.TablePolicies"/>) that wait for a
+    /// later file's columns (<see cref="TablePolicy.Later"/>), with the database at or past that
+    /// file, and whose table lacks one of them: each named, with the columns it lacks.
+    /// </summary>
+    private static async Task<List<string>> HeldBackAsync(NpgsqlConnection connection, int version, CancellationToken cancel)
+    {
+        var held = new List<string>();
+        foreach (var policy in Policies.TablePolicies)
+        {
+            if (policy.Later is not { } later || later.File > version)
+            {
+                continue;
+            }
+
+            await using var command = new NpgsqlCommand(
+                """
+                select coalesce(string_agg(need.name, ', ' order by need.name), '')
+                from unnest(@columns) as need (name)
+                where not exists (
+                    select from pg_attribute a
+                    join pg_class c on c.oid = a.attrelid
+                    join pg_namespace n on n.oid = c.relnamespace
+                    where n.nspname = @team and c.relname = @table and a.attname = need.name and a.attnum > 0 and not a.attisdropped
+                )
+                """,
+                connection
+            );
+            command.Parameters.AddWithValue("columns", later.Names);
+            command.Parameters.AddWithValue("team", Roles.TeamSchema);
+            command.Parameters.AddWithValue("table", policy.Table);
+            if (await command.ExecuteScalarAsync(cancel) is string { Length: > 0 } missing)
+            {
+                held.Add($"{policy.Name} on {Roles.TeamSchema}.{policy.Table} lacks {missing}, which file {later.File:0000} adds");
+            }
+        }
+
+        return held;
     }
 
     /// <summary>One pass of the policy script, as the tables' owner.</summary>
