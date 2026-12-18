@@ -455,7 +455,7 @@ and nothing of ours can read one.
 | Where the key is | Secret Manager, in the environment's project: the secret `resend-api-key`, whose container OpenTofu declares with no version (a version there would put the value in the state). Of the services' accounts only the sign-in service's may read it, by a grant on that secret alone; the project's Owner (the owner's login, and the pipeline) can read any secret of the project. The owner adds the value by hand (`infra/bootstrap/mail_key.sh`); it is never in the repository, the state, an environment variable, a job's arguments or a log |
 | What a program is told | the secret's name, `MAIL_KEY_SECRET`, with the database's settings: the sign-in service's revisions by the deploy step, its two jobs by OpenTofu, the web server never. The sender reads the latest version at its first send, keeps it in memory, and reads it again when Resend refuses the key it holds, so a new key needs no deploy |
 | Limits | Resend's free plan: 100 messages a day (a UTC day) and 3,000 a month, for staging and production together; over it a send is refused (429) and nothing is queued. Resend keeps each message's body and metadata for 30 days |
-| Each environment's day | `cloud/SignIn/MailDay.cs` (#433, rulings 84 and 98), each kind counted in the UTC day: production 40 recoveries (20 past an address's first link of its 24 hours), 5 changes of address with their 5 notices, 30 invitations; staging 10 (5), 2 with 2, 6. The two at every count send 80 + 20 = 100 a day, the plan's whole day; a month at that rate would pass the 3,000 |
+| Each environment's day | `cloud/SignIn/MailDay.cs` (#433, rulings 84 and 98), each kind counted in the UTC day: production 40 recoveries (20 past an address's first link of its 24 hours), 5 changes of address with their 5 notices, 30 invitations, the owners and admins told of a break-glass counted among them; staging 10 (5), 2 with 2, 6. The two at every count send 80 + 20 = 100 a day, the plan's whole day; a month at that rate would pass the 3,000 |
 
 The steps by hand, in order (the first three were done on 2026-12-12):
 
@@ -1097,7 +1097,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   (an engineer's page offers none, and a request from one that names a person is refused), by the
   role read there, so that an admin lowered while the step waits is held to the new one. Then **the counts** (ruling 98; `cloud/SignIn/Invitations.cs`): the
   team's 10 in the UTC day, exact under the team's lock; the environment's day (`MailDay.cs`, 30
-  and 6), every team's and `make-team`'s together; and the address's 3 in 24 hours, every team's
+  and 6, with the owners and admins told of a break-glass), every team's and `make-team`'s together; and the address's 3 in 24 hours, every team's
   invitations to it. Every invitation made counts whatever came of it but an acceptance, which
   clears the address: a revoked one keeps its address and still counts, so an address replaced
   three times is not invited a fourth. The two counts that cross teams read invitations of every
@@ -1290,7 +1290,7 @@ infra/bootstrap/support_person.sh staging list
   15): the team tells support where it asked for help.
 - **What ends it**: its end (the guard refuses from the next statement, and the team chooser drops
   the team); "End now" on the members page, which is the removal (`/api/members/remove`: the owner
-  or an admin, a support membership being a viewer's), ending its sign-ins, passes and codes there;
+  or an admin, a support membership being a viewer's; never a break-glass, below), ending its sign-ins, passes and codes there;
   the person taken off the list (`remove`: the account held where it exists, the list's row `for
   update`, the account's support memberships read across teams, each team's lock in team order,
   then, as the operator, every one removed with the account's passes, codes and sign-ins in that
@@ -1302,9 +1302,11 @@ infra/bootstrap/support_person.sh staging list
   What they are to look at, For how long (hours, 24 first), then the question "Let NAME see TEAM
   until TIME?" before anything is sent. A support membership is shown as "Inferno Racing support:
   NAME. Why: REASON. Ends TIME." with "End now", labelled from the membership's own columns
-  (`support_reason`, and `by_operator`, which reads "let in by Inferno Racing and not by your
-  team") and named by the list's latest row for the account, never by the person's name, which the
-  web server can write; the account's address is shown as for any member.
+  (`support_reason`, and `by_operator`) and named by the list's latest row for the account, never
+  by the person's name, which the web server can write; the account's address is shown as for any
+  member. A break-glass (`by_operator`, below) reads "Inferno Racing support: NAME, let in by
+  Inferno Racing without your team's consent." and "Only Inferno Racing can end it.", with no
+  "End now".
 - **Races, tested with real concurrency** (`SupportLockTests`): two grants of one account (one
   grants, one is refused); a grant against the person's removal from the list, both orders (never
   a live membership of a person off the list); against the support account's deletion; against
@@ -1321,6 +1323,90 @@ infra/bootstrap/support_person.sh staging list
   changed, it makes the next grant make a new person. Neither changes what anyone may see: the
   label "Inferno Racing support" comes from the membership, which only the sign-in service writes,
   never from this column or a name.
+
+**The break-glass** (#434 B9; #433, rulings 72 and 110). For abuse, security or a legal demand, the
+operator lets a person of the support list into a team as a viewer **without the team's consent**,
+for 1 to 72 hours with a reason, by a command; the team's owner and admins are mailed, the members
+page shows it, the team's audit log has it "by the operator", and the **operator's log** (below)
+has an entry the sign-in service can add and never replace. Only the operator ends it before its
+time. Not here: a break-glass on a suspended or deleted team (the guard, the chooser and the pick
+admit active teams only; a later piece adds those).
+
+```bash
+infra/bootstrap/break_glass.sh staging open TEAM SUPPORT-PERSON-ID HOURS "REASON"
+infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
+```
+
+- **The command `break-glass`** (`cloud/SignIn/BreakGlassCommand.cs`), a job of the set in
+  `modules/platform/sign_in.tf`, told the operator's log's bucket (`INFERNO_OPERATOR_LOG`) beside
+  what every command is told; the script starts it under the operator's login, never prints the
+  reason, and refuses production. TEAM is the team's id and SUPPORT-PERSON-ID the list's
+  (`support_person.sh list`). The reason is held as a team's grant holds it, and also refused
+  where a mail program could read it as an address or a link (`MailText`), since it is mailed.
+  What the job prints holds no address and no reason.
+- **Open** (`SignInDatabase.OpenBreakGlassAsync`), in one transaction named as the operator: plain
+  read of the list's row (naming its account); the support account held (`for no key update`);
+  the list's row read again, shared; the team in the registry (active, or refused); the team's
+  lock (`HoldTeam`: a team with no owner has none and is refused, as it could take no member);
+  the account's membership of the team `for update`: live refuses (the account is in already, by
+  the team's grant or a break-glass), an ended support membership is removed. Then the team's
+  live owner and admins with a verified address are read, and the day's count checked (below),
+  before anything is written. Then the account's passes, codes and sign-ins for the team ended (as
+  a grant ends them); the team's person for that support person found or made as a grant finds it
+  (one per team, whichever made the membership); the membership (`viewer`, not scoped,
+  `by_operator`, `ends_at` the transaction's start plus the hours, by the database); the support
+  account's event `let in by the operator`, and an event `told of a break-glass` for each owner
+  and admin mailed. Last, before the commit, **the log's entry and then the mail**: what fails
+  rolls it all back. Every message is composed before the entry is written, so a stored name the
+  mail refuses stops the opening with nothing logged. An entry left for an opening rolled back
+  names an opening begun; the team's audit log has no membership made for it, and the run's last
+  line says so. A team none of whose owner and admins has a verified address is refused. A send
+  that fails after another leaves those mailed told of what was not made, and the run says how
+  many.
+- **The mail** (`cloud/SignIn/BreakGlassMail.cs`; ruling 110), one message to each owner and
+  admin: who of Inferno Racing, the team, until when, why, without the team's consent, and that
+  only Inferno Racing ends it sooner. **No link.** It **counts against the day's mail**: each
+  owner or admin told is counted as an invitation, inside `MailDay.Invitations` (production 30,
+  staging 6), from the `told of a break-glass` events of the UTC day, and the environment's count
+  of invitations (`SignInAcrossTeamsSql.Invitations`) counts them too; an opening whose
+  recipients would pass the day is refused, nothing made.
+- **Built without a ruling**, to be put to the owner:
+  - The notices share the invitations' ceiling, as no ruling gives them one and rulings 84 and 98
+    fix the others. What it costs: a day full of invitations refuses a break-glass until the next
+    UTC day, and each owner or admin told is one invitation fewer that day for every team. A
+    ceiling of its own takes numbers from another kind, which is the owner's to set.
+  - Two openings at once can run the day over: each reads the count before the other commits.
+    By how many: the owners and admins of every opening that ran beside another, each its own
+    team's, and the invitations made meanwhile (below).
+  - The operator's log keeps each entry 180 days, unlocked: #433 gives no figure for it, and 180
+    is the team audit log's (ruling 39).
+- **Shown only on staging**, after the first deploy:
+  - The entry's upload with `ifGenerationMatch=0` under the sign-in service's own token, and that
+    `roles/storage.objectCreator` lets it create an entry and refuses a second of the same name
+    (the tests answer for Storage with a stand-in).
+  - The day's count when openings overlap: two run at once (two operators, or a job started
+    while another runs) each read the count before the other commits, so each can pass it. The
+    day then runs over by the owners and admins of every opening that ran beside another (each
+    mails its own team's), and by the invitations made meanwhile, as invitations' own count
+    already can; the script waits for its job, so one operator alone never overlaps.
+- **End** (`SignInDatabase.EndBreakGlassAsync`), in one transaction named as the operator: the
+  support account held, the team's lock, the account's membership `for update`, which must be the
+  operator's and live (a team's own grant is the team's to end, and refused here); it is removed,
+  with the account's passes, codes and sign-ins for the team, and the event `support ended`; the
+  log's entry before the commit. Pending invitations to the account are not revoked, as a removal
+  revokes them: a support person's team person is never invited.
+- **The team cannot end it**: the removal (`/api/members/remove`) refuses a `by_operator`
+  membership, for the owner and an admin alike, and the page offers no button. Taking the person
+  off the support list still ends it, with every other support membership of theirs, and writes
+  no entry in the operator's log. **Stated**: the guard, the chooser and the pick refuse a
+  membership whose person is removed, and the web server may set a person's `removed_at` (it
+  writes every column of `team.person` but the team), so a taken-over web server, or a later page
+  of the web app, could end a break-glass that way. Nothing of today's web app writes a person.
+- **Races, tested with real concurrency** (`BreakGlassLockTests`): an opening and a team's grant of
+  the same account, both orders (the second finds the first live and is refused); an opening
+  while the team removes that account's ended membership (it opens after); an end while the
+  support account picks the team (the pick then finds nothing, and a pass taken before the end
+  ends with it). Every one takes the support account first and the team's lock after.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
@@ -1668,6 +1754,31 @@ reached by IAM alone, and is never public whatever a rule grants.
   Organization policies in effect limit no retention period, soft delete or location. Production's
   have not been read: the bootstrap does not show the Organization's storage policies, and one
   that limits retention periods would refuse the apply that makes the bucket.
+- It holds a few kilobytes: nothing a month.
+
+## The operator's log
+
+A bucket, `<project>-operator-log` in Tokyo (`modules/platform/operator_log.tf`, behind the switch;
+#434 B9, #443 K2), for what the operator did to a team by command: today the break-glass's
+opening and end, one JSON object each (`break-glass/<membership>-opening.json`, `-ending.json`)
+with the action, the team, the support person, the account, the membership, when, the end and
+the job's execution: ids and times, never a reason, a name or an address. An entry is written
+before its transaction commits, so it names an act begun: the team's audit row (the membership
+made or removed "by the operator") says whether it was made, as the run's last line does. Reached by IAM alone,
+never public.
+
+- **The sign-in service's account may create objects and nothing more**
+  (`roles/storage.objectCreator` on this bucket): it neither reads, replaces nor deletes an entry.
+  Each upload names `ifGenerationMatch=0`, so a name taken is refused (`412`) rather than
+  written over (`cloud/SignIn/OperatorLog.cs`), with the program's own token from the metadata
+  server; no package is added.
+- **Every entry is kept 180 days**, as the team's audit log keeps its rows (ruling 39), where the
+  same break-glass is seen with its reason; one lifecycle rule deletes each the day after.
+- **The policy is not locked**, as the ledger's is not: until it is, the pipeline and the owner's
+  login can take the policy away and delete entries, so the log is evidence against everyone else
+  and not yet against the owner. Locking cannot be undone; whether to lock production's is the
+  owner's question at production's switch. A break-glass made around the command (the owner
+  acting as the sign-in service) leaves no entry, until #442 splits the identity.
 - It holds a few kilobytes: nothing a month.
 
 ## Where things are

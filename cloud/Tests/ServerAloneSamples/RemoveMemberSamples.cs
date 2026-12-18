@@ -15,7 +15,7 @@ internal sealed class RemoveMemberSamples : SampleFile
         var owner = new AccountInTeam(a.Team, a.Owner);
         return
         [
-            Reads(SignInSql.TargetMembership, new MembershipOf(a.Team, world.FirstMembership), new TargetRow(world.First, world.FirstPerson, "driver", a.Name)),
+            Reads(SignInSql.TargetMembership, new MembershipOf(a.Team, world.FirstMembership), new TargetRow(world.First, world.FirstPerson, "driver", false, a.Name)),
             Writes(SignInSql.RemoveMembership, new MembershipGone(a.Team, world.FirstMembership, world.First, "driver"), Actor.Person(world.OwnerPerson), 1),
             Reads(SignInSql.RemoveTeamPasses, owner, new RowId(a.TeamPass)),
             Reads(SignInSql.EndTeamCodes, owner, new RowId(a.Code)),

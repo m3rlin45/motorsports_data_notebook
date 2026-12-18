@@ -42,6 +42,8 @@ const kinds = {
   "team handed over": "A team was handed over",
   "let in as support": "Let in to a team as Inferno Racing support",
   "support ended": "Your access to a team as Inferno Racing support ended",
+  "let in by the operator": "Let in to a team by Inferno Racing, without the team's consent",
+  "told of a break-glass": "Told that Inferno Racing let its support into your team",
 };
 
 // The service takes a pass for five minutes; the page holds it for a little less.

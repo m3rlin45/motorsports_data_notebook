@@ -376,13 +376,14 @@ const supportRules = { reasonLeast: 10, reasonMost: 500, hoursMost: 72, hoursUsu
 // A support membership, labelled from the membership itself (its reason, and whether the operator
 // opened it), never from its person's name, which the web server can write; and named by the
 // support list, or by that person's name only where the list has no row for the account:
-// "Inferno Racing support: <name>. Why: <reason>. Ends <time>." A support membership the operator
-// opened, not the team, says so. The button ends it now, as a removal.
+// "Inferno Racing support: <name>. Why: <reason>. Ends <time>." The button ends it now, as a
+// removal. A break-glass, which the operator opened without the team's consent, says so, and has
+// no button: only Inferno Racing ends it, and the service refuses its removal.
 function supportItem(member, role) {
   const who = member.supportName ?? member.name;
   const label = document.createElement("strong");
   label.textContent = member.byOperator
-    ? "Inferno Racing support, let in by Inferno Racing and not by your team: " + who + "."
+    ? "Inferno Racing support: " + who + ", let in by Inferno Racing without your team's consent."
     : "Inferno Racing support: " + who + ".";
   const item = document.createElement("li");
   item.className = "support";
@@ -395,7 +396,9 @@ function supportItem(member, role) {
     item.append(line(member.address));
   }
   item.append(member.lastActive === null ? line("Not yet active in this team") : line("Last active ", time(member.lastActive)));
-  if (mayRemove(role, member)) {
+  if (member.byOperator) {
+    item.append(line("Only Inferno Racing can end it."));
+  } else if (mayRemove(role, member)) {
     item.append(endSupportButton(item, member, who));
   }
   return item;

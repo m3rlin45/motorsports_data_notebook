@@ -875,7 +875,7 @@ public sealed partial class InviteMemberApiTests(TestCluster cluster)
         var mark = site.Log.Lines.Count;
         var day = await site.PostAsync(SignInApi.InviteMemberPath, Body(pass, "viewer", "dee@example.com", name: "Dee Driver"));
         Assert.Equal((HttpStatusCode.TooManyRequests, NotNowBody, true), (day.Status, day.Body, day.NoStore));
-        Assert.Equal(["Warning: An invitation was not made now: this environment has made 6 invitations in the UTC day."], site.Log.Since(mark).Where(line => line.StartsWith("Warning", StringComparison.Ordinal)));
+        Assert.Equal(["Warning: An invitation was not made now: this environment has made 6 invitations and break-glass notices in the UTC day."], site.Log.Since(mark).Where(line => line.StartsWith("Warning", StringComparison.Ordinal)));
 
         await HandAsync("update team.invitation set created_at = created_at - interval '25 hours'");
         var twice = await PlantedInvitationAsync(bravo.Team, "dee@example.com", "viewer", bravo.Person, "23 hours");
