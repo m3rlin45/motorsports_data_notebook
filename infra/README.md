@@ -109,9 +109,9 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | `dbsetup@…` | the `guard` step | Cloud SQL's admin role, `cloudsqlsuperuser`: it makes roles and is not a superuser. Nothing else uses it. One connection |
 | `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables, and `guard_owner`, which owns the guard's functions; cannot make a role or a membership. One connection |
 | `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
-| `signin@…` | the sign-in service | takes `signin_role`: the accounts, and what a way in rests on. Eight connections |
+| `signin@…` | the sign-in service, and the operator's commands, `operator-action` among them | takes `signin_role`: the accounts, and what a way in rests on; of the operator's actions, how each ended ("The operator's actions" below). Eight connections |
 | `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, going through every team's id. One connection |
-| `master@…` | the master tool and its command `master-enrol` (below) | takes `master_role`: the operator's own accounts, keys, enrolments, sessions and ceremonies in `operator`, and reads the registry. Two connections (one instance, a pool of one, and a command) |
+| `master@…` | the master tool and its command `master-enrol` (below) | takes `master_role`: the operator's own accounts, keys, enrolments, sessions and ceremonies in `operator`, the actions it asks for and their approval, and reads the registry and the support list. Its account may start the job `operator-action` and no other. Two connections (one instance, a pool of one, and a command) |
 
 | the support reader's | a person, by hand (below) | takes `support_role`: reads one team's rows after an entry, writes nothing. One connection. Not made by OpenTofu: it is a database user of the owner's own Google account, made by `bootstrap/support_reader.sh`, and its address is in no file |
 
@@ -2157,8 +2157,97 @@ users' but the passkey library:
     `master-enrol` and the keys' ceremonies. Accepted by the lead for the lock.
   - *The connection limits.* The master tool's two take the sum to 22 against the 19 that are ours
     (the table of logins above): over on purpose, as ruling 82 allows.
-- **Not yet.** Used and ended ceremonies, enrolments and sessions are never deleted; the job
-  runner's sweep does not reach `operator` yet (#674, for piece C of #434 or after).
+- **Not yet.** Used and ended ceremonies, enrolments and sessions are never deleted, nor are the
+  operator's actions never approved (part C below), whose address and owner's name stay with them,
+  or approved and never started; the job runner's sweep does not reach `operator` yet (#674, a
+  commit of its own above part C).
+
+**The operator's actions** (slice 8, part C; #434 B9). With two keys, an operator asks the tool
+for an action, reads the one sentence the service made of it, and approves it with a touch of a
+key; the job `operator-action` does it, and the tool shows how it ended
+(`cloud/Schema/migrations/0012_operator_actions.sql`, `cloud/Data/MasterDatabase.Actions.cs`,
+`cloud/Master/MasterApi.Actions.cs`, `cloud/SignIn/OperatorActionCommand.cs`). The kinds built are
+three: make a team and mail its owner an invitation (as `make-team` does), put an account on the
+support list, and take someone off it (as `support-person` does, writing the operator's log an
+entry of each break-glass the removal ends; the job is told the log's bucket as every command is).
+Break-glass, opened for a team with a reason and a number of hours and ended, is in the table's
+kinds and its checks and built nowhere: the routes take no such action and the command ends one
+refused. The operator's mark and restore of a team with no owner will be another kind, added by
+replacing the check of the kinds.
+
+- **Who may do what.**
+
+  | Who | May | Held by |
+  |---|---|---|
+  | `master_role` | insert an action with what it is asked with (the columns of `Policies.ActionAsked`; never `asked_at`, which is 0012's default, the database's clock), and its address; update `approved_at` and `approved_with` alone; read the support list | column grants (`Policies.cs`) |
+  | `signin_role` | update `execution`, `started_at`, `ended_at` and `outcome` alone; read an action and its address, and delete the address; read whether an operator and a key are live (`id`, `removed_at`, `operator_id`), nothing else of them | column grants |
+  | the master tool's account (`master@…`) | start the job `operator-action`, and no other job: `roles/run.invoker` on that job alone (`master.tf`), which carries `run.jobs.run` and not `run.jobs.runWithOverrides`; the service is told the job's name (`OPERATOR_ACTION_JOB`) | OpenTofu; the staging test asserts the grant, on that job alone, and no Cloud Run role among the account's roles of the project |
+  | the job `operator-action` | run under the sign-in service's account and login, with no arguments | `sign_in.tf` |
+
+- **What the sentence is made of cannot change before the touch.** The tool renders it, when the
+  action is asked for and again on the record, from the action's own row (kind, name, team, support
+  person), its address row (the address and the owner's name) and the support person's listed name.
+  `master_role` cannot update any of those columns, `signin_role` cannot update any of them either
+  (it writes how an action ended, and deletes an address, never changes one), and nobody may update
+  `support_person.name` (`OperatorActionTests` holds each). The approval re-reads the action under
+  a row lock and asks that its address and the person it names are still there.
+- **A touch approves one action, once.** The assertion's challenge is the action's own, kept on its
+  row, in the session of the operator's it was asked in (another session of the same operator's is
+  refused); an answer made for one action is refused for any other, the same content included, and
+  an approved action is not approved again. The action lasts five minutes from `asked_at`, which
+  the database writes and the tool may not, by the database's clock.
+- **What a held master service could make the job do.** A master service taken over holds
+  `master_role`, which writes an action and its approval: it can approve an action with no touch.
+  The touch holds against a stolen session or a Google identity IAP lets through, not against the
+  service itself. What the service cannot do is give the job anything but rows: the job is started
+  with no override and takes no arguments, takes only an action approved within the hour whose
+  `approved_with` is, when it runs, a live key of a live operator, and does each by the kind's
+  command, held to that command's rules. So a held service can have exactly the three kinds done,
+  with any content those rules accept (a team made and its owner's invitation mailed to an address
+  of its choosing, an account put on the support list, someone taken off it), twenty an execution
+  at most, and never another program, another step or free input.
+- **At most once.** The command takes an action in a transaction of its own (oldest approval
+  first, `for update skip locked`) and writes its start and the execution's name; the step runs in
+  the command's own transaction, as it does by hand; the outcome is written in a third, and the
+  address deleted with it. An execution that stops between leaves the action started with no
+  outcome, shown as running, and never taken again: the job's log says how far it went. This is
+  not one transaction with the step, as the plan had it: the step's command keeps its own, as
+  reviewed, and a team's owner is not mailed twice. Two executions at once take an action each.
+- **The approval starts the job.** The tool asks Cloud Run's API (`POST …/jobs/operator-action:run`,
+  the token its account's from the metadata server) and answers whether it started; one that did
+  not start leaves the action approved and waiting, and the page offers to start the job again
+  (`/api/actions/run`). Nothing in the tool waits for the job: the page reads the record every three
+  seconds until the action has ended.
+- **The record.** The operator's own latest fifty actions, with what each was for (the
+  sentence's part with no address), how it stands and how it ended. No address is kept once an
+  action has ended, nor shown before. Another operator's actions are not the tool's to read: the
+  tool is held to its operator, as its statements are (`ServerAloneTests`); every operator's go in
+  the operator's log, from the second part of C.
+- **The log.** The command is the one writer of the operator's log for these actions (#653's
+  `OperatorLog`), from the second part of C; until then the job's log has a line an action. The
+  master tool writes no log entry and has no right on the log's bucket.
+- **Not yet: a touch that binds the master service itself** (#694). The tool writes the approval
+  (`master_role` updates `approved_at` and `approved_with`), and it also makes keys (it inserts
+  `operator_credential` and `operator_enrolment`, and `master-enrol` runs as its login). So a held
+  master service can approve with no touch, and the job checking the stored assertion would not stop it:
+  the service could enrol a key of its own first. It can have the three kinds done, with what their
+  commands accept; it cannot have anything else done. It can also cancel an execution of
+  `operator-action`: `roles/run.invoker` carries `run.executions.cancel` with `run.jobs.run`.
+  Cancelled before it takes an action, the action waits for the next start within its hour;
+  cancelled after, the action stays started with no outcome and is never taken again, so a
+  cancel can stop an action, never repeat or change one. It cannot write when an action was
+  asked, and so cannot stretch the five minutes it waits for its touch: that time is the
+  database's own, and the approval counts the minutes from it. For the touch to bind it, `master-enrol` would
+  run under a login of its own, a further key and every approval would be assertions verified by a
+  verifier the service does not hold, which writes the key and the approval, and `master_role`
+  would lose those rights: the issue lists the steps and their price.
+- **Built without a ruling** (agreed with the lead for slice 8):
+  - *An hour to start.* An approval not started within an hour is ended refused; a job that did not
+    start is started again from the page within that hour.
+  - *Five minutes to touch.* As a sign-in's ceremony lasts; counted by the database from the time
+    it wrote as the action was asked (`asked_at`'s default). An action keeps no time it expires at.
+  - *Entries of the master tool's own in the operator's log* (asked, approved): not built; the
+    record is the action's row.
 
 ## Where things are
 

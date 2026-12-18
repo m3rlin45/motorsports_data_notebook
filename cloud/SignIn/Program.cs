@@ -15,7 +15,7 @@ namespace InfernoCloud.SignIn;
 /// <para>
 /// The same program holds the operator's commands (#434 B9, B10), each started by its name as the
 /// first argument and ended when it is done: <c>make-team</c> (<see cref="MakeTeamCommand"/>),
-/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), <c>break-glass</c> (<see cref="BreakGlassCommand"/>), and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
+/// <c>support-person</c> (<see cref="SupportPersonCommand"/>), <c>break-glass</c> (<see cref="BreakGlassCommand"/>), <c>operator-action</c> (<see cref="OperatorActionCommand"/>), which the master tool starts, and <c>prove-mail</c> (<see cref="ProveMailCommand"/>, TEMPORARY). Started with no command, it is
 /// the service.
 /// </para>
 /// </summary>
@@ -35,6 +35,22 @@ public sealed class SignInService
             {
                 return Command(cancel =>
                     MakeTeamCommand.RunAsync(arguments, told, CommandDatabase, mail, Console.Out, TimeProvider.System, InvitationLink.NewToken, cancel)
+                );
+            }
+        }
+
+        if (args is [OperatorActionCommand.Name, .. var none])
+        {
+            // As make-team: the environment's sender, made from what the job was told.
+            var told = Deployment.FromEnvironment();
+            var mail = MailSenders.For(told, MailKeySecret.FromEnvironment(), Console.Out);
+            var execution = Environment.GetEnvironmentVariable(OperatorActionCommand.ExecutionVariable) is { Length: > 0 } named ? named : "a run by hand";
+            // The operator's log, which a support person's removal that ends a break-glass writes to.
+            using var log = StorageOperatorLog.FromEnvironment();
+            using (mail as IDisposable)
+            {
+                return Command(cancel =>
+                    OperatorActionCommand.RunAsync(none, execution, told, CommandDatabase, mail, log, Console.Out, TimeProvider.System, InvitationLink.NewToken, cancel)
                 );
             }
         }

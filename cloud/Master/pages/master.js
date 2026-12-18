@@ -1,6 +1,7 @@
-// The master tool's page (#434 B9; slice 8, piece B2): an operator's enrolment from the link the
-// master-enrol script printed, sign-in with a security key, the home page, and a further key added
-// under a touch of one the operator has. One page, at /, for all of them.
+// The master tool's page (#434 B9; slice 8, pieces B2 and C): an operator's enrolment from the link
+// the master-enrol script printed, sign-in with a security key, the home page, a further key added
+// under a touch of one the operator has, and the operator's actions, each asked for, shown as the
+// one sentence the service made of it, and done on a touch of a key. One page, at /, for all of them.
 //
 // Nothing is kept in storage. The session is a cookie the page never sees (HttpOnly), sent with the
 // page's own requests alone (same-origin); IAP's own cookie goes with them the same way. Every
@@ -19,6 +20,11 @@ const texts = {
   newKey: "Now touch the new security key.",
   added: "The new key is enrolled.",
   signedOut: "You are signed out.",
+  asked: "Read what it will do, then touch your security key to do it.",
+  approved: "Approved. The action is being done.",
+  approvedOnly: "Approved.",
+  notStartedAgain: "The job did not start again. The action still waits for it, for an hour from its approval.",
+  waiting: "The action has not ended yet. Its line below says how it stands.",
 };
 
 // The request every write of the page makes: JSON, the write header the service holds every page's
@@ -134,6 +140,22 @@ function homeView(home) {
   };
 }
 
+// An action's line in the record: what it was for, who asked and when, how it stands, and how it
+// ended where it has.
+function actionLine(action) {
+  const line = action.what + ": asked by " + action.operator + ", " + when(action.askedAt) + "; " + action.stands;
+  return action.outcome === null ? line : line + ". " + action.outcome;
+}
+
+// What a form sends: its fields by name, as typed.
+function fieldsOf(entries) {
+  const fields = {};
+  for (const [name, value] of entries) {
+    fields[name] = String(value);
+  }
+  return fields;
+}
+
 if (typeof document !== "undefined") {
   const say = (text) => {
     const element = document.getElementById("said");
@@ -154,6 +176,64 @@ if (typeof document !== "undefined") {
   let signingIn = null;
   let approving = null;
   let registering = null;
+  let asking = null;
+
+  // The actions' section: the support list, each with its own way off, and the record.
+  async function openActions() {
+    const answer = await post("/api/actions", {});
+    if (answer.status !== 200) {
+      document.getElementById("actions").hidden = true;
+      return null;
+    }
+    const list = document.getElementById("support-list");
+    list.replaceChildren(
+      ...answer.body.supportList.map((person) => {
+        const item = Object.assign(document.createElement("li"), { textContent: person.name + " " });
+        const off = Object.assign(document.createElement("button"), { type: "button", textContent: "Take off the list" });
+        off.addEventListener("click", () => ask("/api/actions/support-person/remove", { supportPerson: person.id }));
+        item.append(off);
+        return item;
+      }),
+    );
+    document
+      .getElementById("actions-list")
+      .replaceChildren(...answer.body.actions.map((action) => Object.assign(document.createElement("li"), { textContent: actionLine(action) })));
+    document.getElementById("actions").hidden = false;
+    return answer.body.actions;
+  }
+
+  // An action asked for: the service's sentence shown, and the next press is the touch.
+  async function ask(route, body) {
+    const answer = await post(route, body);
+    if (answer.status === 401) {
+      await openSignIn();
+      return;
+    }
+    if (answer.status !== 200) {
+      say(answer.status === 400 ? texts.refused : texts.lost);
+      return;
+    }
+    asking = answer.body;
+    document.getElementById("sentence").textContent = asking.sentence;
+    document.getElementById("confirm").hidden = false;
+    document.getElementById("not-started").hidden = true;
+    press("touch-action", true);
+    say(texts.asked);
+  }
+
+  // After the approval, the record read again every three seconds, for two minutes at most, until the action has ended.
+  async function follow(id) {
+    for (let tries = 0; tries < 40; tries++) {
+      const actions = await openActions();
+      const action = (actions ?? []).find((each) => each.id === id);
+      if (action !== undefined && action.stands === "ended") {
+        say(action.outcome);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+    say(texts.waiting);
+  }
 
   async function openHome() {
     const answer = await post("/api/home", {});
@@ -179,6 +259,9 @@ if (typeof document !== "undefined") {
     press("approve-key", false);
     press("new-key", false);
     show("home");
+    if (view.teams !== null) {
+      await openActions();
+    }
   }
 
   async function openSignIn() {
@@ -293,6 +376,62 @@ if (typeof document !== "undefined") {
       (credential) => finish("/api/keys/add/finish", ceremony, credential, () => { say(texts.added); return openHome(); }),
       () => say(texts.refused),
     );
+  });
+
+  for (const [form, route] of [
+    ["make-team", "/api/actions/make-team"],
+    ["support-add", "/api/actions/support-person/add"],
+  ]) {
+    document.getElementById(form).addEventListener("submit", (event) => {
+      event.preventDefault();
+      ask(route, fieldsOf(new FormData(event.target).entries()));
+    });
+  }
+
+  document.getElementById("touch-action").addEventListener("click", () => {
+    if (asking === null) {
+      return;
+    }
+    const { action, options } = asking;
+    asking = null;
+    press("touch-action", false);
+    navigator.credentials.get({ publicKey: requestOptions(options) }).then(
+      async (credential) => {
+        const answer = await post("/api/actions/approve", { action, credential: credentialJson(credential) });
+        document.getElementById("confirm").hidden = true;
+        if (answer.status === 401) {
+          await openSignIn();
+        } else if (answer.status !== 200) {
+          say(answer.status === 400 ? texts.refused : texts.lost);
+        } else if (!answer.body.started) {
+          say(texts.approvedOnly);
+          document.getElementById("not-started").hidden = false;
+          await openActions();
+        } else {
+          say(texts.approved);
+          await follow(action);
+        }
+      },
+      () => say(texts.refused),
+    );
+  });
+
+  document.getElementById("cancel-action").addEventListener("click", () => {
+    asking = null;
+    press("touch-action", false);
+    document.getElementById("confirm").hidden = true;
+    say(null);
+  });
+
+  document.getElementById("run-again").addEventListener("click", async () => {
+    const answer = await post("/api/actions/run", {});
+    if (answer.status === 200 && answer.body.started) {
+      document.getElementById("not-started").hidden = true;
+      say(texts.approved);
+      await openActions();
+    } else {
+      say(answer.status === 200 ? texts.notStartedAgain : texts.lost);
+    }
   });
 
   document.getElementById("sign-out").addEventListener("click", async () => {

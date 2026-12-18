@@ -38,7 +38,7 @@ public static class MakeTeamCommand
     public static readonly TimeSpan InvitationLifetime = TimeSpan.FromDays(7);
 
     /// <summary>The longest name a team or a person is given here.</summary>
-    public const int NameLength = 100;
+    public const int NameLength = MailText.NameLength;
 
     /// <summary>The longest address there is (RFC 5321: a path of 256 octets, less its brackets).</summary>
     public const int AddressLength = MailAddresses.Length;
@@ -219,15 +219,6 @@ public static class MakeTeamCommand
             : $"the owner's address is not one that is mailed: ASCII letters, digits and . _ + - before one @, a domain of two or more labels after it, at most {AddressLength} characters";
     }
 
-    /// <summary>
-    /// A name's own limits, then what keeps it out of a message's text and what keeps it from being
-    /// read as an address or a link (<see cref="MailText"/>): a name goes into an invitation as it is written, the owner's here and a member's from the
-    /// members page (<see cref="MemberInvitationMail"/>).
-    /// </summary>
-    internal static string? NameRefusal(string name) =>
-        name.Length == 0 || string.IsNullOrWhiteSpace(name) ? "is empty"
-        : name.Length > NameLength ? $"is longer than {NameLength} characters"
-        : name.Trim().Length != name.Length ? "begins or ends with a space"
-        : name.Any(char.IsControl) ? "holds a control character"
-        : MailText.Refusal(name) ?? MailText.LinkRefusal(name);
+    /// <summary>A name's own limits and what keeps it out of mail (<see cref="MailText.NameRefusal"/>).</summary>
+    internal static string? NameRefusal(string name) => MailText.NameRefusal(name);
 }

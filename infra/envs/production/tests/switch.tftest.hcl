@@ -221,6 +221,7 @@ run "off_means_absent" {
       && length(google_service_account.master) == 0
       && length(google_cloud_run_v2_service.master) == 0
       && length(google_cloud_run_v2_job.master_enrol) == 0
+      && length(google_cloud_run_v2_job_iam_member.master_starts_operator_action) == 0
       && length(google_cloud_run_v2_service_iam_member.iap_invokes_master) == 0
       && length(google_iap_web_cloud_run_service_iam_member.pipeline_through_iap) == 0
       && length(google_service_account_iam_member.pipeline_signs_as_itself) == 0
