@@ -120,6 +120,7 @@ case "$*" in
   "output -raw database") echo -n "project:region:main" ;;
   "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging" ;;
   "output -raw commands") echo -n "make-team prove-mail support-person" ;;
+  "output -raw scheduled") echo -n "jobs" ;;
 esac
 STUB
 # The Firebase CLI: the call, and the sites it would find each target to mean.
@@ -177,6 +178,7 @@ fresh() {
       echo -n "server signin" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-staging signin=inferno-racing-staging-auth" > "$work/workspace/run/sites"
       echo -n "make-team prove-mail support-person" > "$work/workspace/run/commands"
+      echo -n "jobs" > "$work/workspace/run/scheduled"
       echo "signin-00007 https://candidate.signin.example https://signin.example" > "$work/workspace/run/revision.signin"
       ;;
     production)
@@ -185,6 +187,7 @@ fresh() {
       echo -n "server" > "$work/workspace/run/services"
       echo -n "server=inferno-racing-prod" > "$work/workspace/run/sites"
       echo -n "" > "$work/workspace/run/commands"
+      echo -n "" > "$work/workspace/run/scheduled"
       ;;
   esac
   echo "server-00007 https://candidate.server.example https://server.example" > "$work/workspace/run/revision.server"
@@ -232,7 +235,7 @@ expect "check passes in production, where no service has a database to sign in t
 # --- What the environment has ---------------------------------------------------------------------
 
 fresh staging
-rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands"
+rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands" "$work/workspace/run/scheduled"
 expect "infra applies the environment's infrastructure" step infra
 expect "  with no approval" called "tofu apply -input=false -no-color -auto-approve -lock-timeout=120s"
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
@@ -240,6 +243,7 @@ expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=sit
 expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
 expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging"
 expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "make-team prove-mail support-person"
+expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
 
 # --- The database's two steps ----------------------------------------------------------------------
 
@@ -351,7 +355,35 @@ expect_not "  without updating it" called "run jobs update other"
 for environment in staging production; do
   steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/$environment.yaml" | tr '\n' ' ')"
   expect "$environment's run gives the commands their image once the traffic has moved" grep --quiet " traffic commands " <<< " $steps"
+  expect "$environment's run gives the scheduled jobs theirs after that, past the migrate step" grep --quiet " migrate .* traffic commands scheduled " <<< " $steps"
 done
+
+# --- The scheduled jobs ------------------------------------------------------------------------------
+
+fresh staging
+expect "scheduled runs in staging" step scheduled
+expect "  giving the job runner this run's image and its command" called "run jobs update jobs --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=jobs/InfernoCloud.Jobs.dll,run"
+expect_not "  and starting nothing" called "run jobs execute"
+
+fresh production
+expect "scheduled passes in production, which has none" step scheduled
+expect "  saying that there was nothing to do" said "this environment has no scheduled jobs; nothing to do"
+expect_not "  and asking Google Cloud for nothing" called "gcloud"
+
+fresh staging
+rm "$work/workspace/run/scheduled"
+expect_not "scheduled fails when the infra step left no word of the scheduled jobs" step scheduled
+expect_not "  and asks Google Cloud for nothing" called "gcloud"
+
+fresh staging
+echo -n "jobs other" > "$work/workspace/run/scheduled"
+expect_not "scheduled fails on a job the image has no command for" step scheduled
+expect_not "  without updating it" called "run jobs update other"
+
+fresh staging
+echo "$COMMIT_B is serving" > "$work/workspace/run/superseded"
+expect "a superseded run's scheduled step passes" step scheduled
+expect_not "  and updates no job" called "gcloud"
 
 fresh staging
 expect "mark tags the image as the one staging ran" step mark

@@ -1669,6 +1669,136 @@ SignInSql.UseRecovery
     | where id = @Id and user_id = @User and used_at is null and ended_at is null and expires_at > now()
     | returning id
 
+SystemSql.SweepAddressChange
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from account.address_change
+    |     where (used_at is not null or ended_at is not null or expires_at < now())
+    |         and now() - created_at > interval '48 hours'
+    |     order by id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.address_change
+    |     where id = (select id from picked)
+    |         and (used_at is not null or ended_at is not null or expires_at < now())
+    |         and now() - created_at > interval '48 hours'
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
+SystemSql.SweepCeremony
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from account.webauthn_ceremony
+    |     where now() - expires_at > interval '1 hour' or now() - used_at > interval '1 hour'
+    |     order by id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.webauthn_ceremony
+    |     where id = (select id from picked)
+    |         and (now() - expires_at > interval '1 hour' or now() - used_at > interval '1 hour')
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
+SystemSql.SweepCode
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from account.auth_code
+    |     where now() - expires_at > interval '1 hour' or now() - used_at > interval '1 hour'
+    |     order by id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.auth_code
+    |     where id = (select id from picked)
+    |         and (now() - expires_at > interval '1 hour' or now() - used_at > interval '1 hour')
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
+SystemSql.SweepPass
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from account.page_pass
+    |     where now() - expires_at > interval '1 hour'
+    |     order by id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.page_pass
+    |     where id = (select id from picked)
+    |         and now() - expires_at > interval '1 hour'
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
+SystemSql.SweepRecovery
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from account.recovery
+    |     where (used_at is not null or ended_at is not null or expires_at < now())
+    |         and now() - created_at > interval '48 hours'
+    |     order by id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.recovery
+    |     where id = (select id from picked)
+    |         and (used_at is not null or ended_at is not null or expires_at < now())
+    |         and now() - created_at > interval '48 hours'
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
+SystemSql.SweepSignInUse
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select u.sign_in_id from account.sign_in_use u
+    |     where not exists (select from account.sign_in s where s.id = u.sign_in_id)
+    |     order by u.sign_in_id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.sign_in_use u
+    |     where u.sign_in_id = (select sign_in_id from picked)
+    |         and not exists (select from account.sign_in s where s.id = u.sign_in_id)
+    |     returning u.sign_in_id
+    | )
+    | select (select sign_in_id from picked) as picked, (select sign_in_id from gone) as gone
+
 TeamSql.PersonName
   file Data/TeamSql.cs
   arguments PersonAt

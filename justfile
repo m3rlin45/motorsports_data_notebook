@@ -280,7 +280,7 @@ cloud-check-references:
     published="$(mktemp -d)"
     trap 'rm -rf "$published"' EXIT
     cd cloud
-    for program in Server SignIn Schema; do
+    for program in Server SignIn Schema Jobs; do
         dotnet publish "$program/InfernoCloud.$program.csproj" -c Release -o "$published/$program" > /dev/null
     done
     dotnet run --project Check/InfernoCloud.Check.csproj -c Release -- Check/shipped.txt "$published"/*
@@ -345,6 +345,7 @@ cloud-infra-check:
     shellcheck -x infra/bootstrap/*.sh cloud/deploy/steps/*.sh cloud/deploy/github/*.sh cloud/deploy/tests/*.sh cloud/Tests/*.sh
     infra/bootstrap/frame_test.sh
     infra/bootstrap/support_reader_test.sh
+    infra/bootstrap/owner_alerts_test.sh
     infra/bootstrap/make_team_test.sh
     infra/bootstrap/support_person_test.sh
     infra/bootstrap/prove_mail_test.sh
