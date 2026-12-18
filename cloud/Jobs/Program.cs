@@ -4,10 +4,11 @@ using InfernoCloud.Data;
 // The job runner (#434 B8): a Cloud Run job of the one image, started every hour by Cloud
 // Scheduler or by hand (gcloud run jobs execute jobs), under its own login:
 //   jobs/InfernoCloud.Jobs.dll run
-// A run is the sweep of the account tables. A kind of row that fails, or gives up waiting for a row
-// a person's step holds, is told and the next is still swept; the run fails, by a code that is not
-// 0, if any kind failed (giving up is not failing: the next run goes on). What it prints is the
-// job's log, which stays in the project.
+// A run is the sweep of the account tables, then the clearing of closed invitations' addresses,
+// team by team. A kind of row that fails, or gives up waiting for a row a person's step holds, is
+// told and the next is still done; the run fails, by a code that is not 0, if any kind failed
+// (giving up is not failing: the next run goes on). What it prints is the job's log, which stays
+// in the project.
 
 if (args is not ["run"])
 {
@@ -36,15 +37,19 @@ var commit = typeof(SystemDatabase)
     .Value;
 Console.WriteLine($"run: commit {commit}.");
 
-var swept = await new SystemDatabase(database).SweepAsync(stop.Token);
+var runner = new SystemDatabase(database);
+var swept = await runner.SweepAsync(stop.Token);
 foreach (var kind in swept)
 {
     Console.WriteLine($"sweep: {kind}");
 }
 
-if (swept.Any(kind => kind.End == SweepEnd.Failed))
+var cleared = await runner.ClearAddressesAsync(stop.Token);
+Console.WriteLine($"clear: {cleared}");
+
+if (swept.Append(cleared).Any(kind => kind.End == SweepEnd.Failed))
 {
-    Console.WriteLine("run failed: the sweep did not finish every kind; the next run takes what is left.");
+    Console.WriteLine("run failed: a kind did not finish; the next run takes what is left.");
     return 1;
 }
 
