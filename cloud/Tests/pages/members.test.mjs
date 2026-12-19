@@ -1309,6 +1309,178 @@ test("a ceremony four minutes old is not used: the dialog is not opened and the 
   assert.equal(page.text("problem"), "Press the button again to sign in.");
 });
 
+// --- Deleting the team (#433, ruling 107) ---
+
+const deleteEntry = (page) => page.found.get("delete-entry");
+
+test("the owner alone is offered the team's deletion; an admin and an engineer are not", async () => {
+  const owner = await handOverPage("owner");
+  assert.equal(owner.shown("delete-part"), true);
+  assert.deepEqual(deleteEntry(owner).children.map((each) => [each.textContent, each.className]), [["Delete this team…", "second"]]);
+  for (const role of ["admin", "engineer"]) {
+    const page = await handOverPage(role, role === "engineer" ? { "/api/members/read": answer(200, own) } : {});
+    assert.equal(page.shown("delete-part"), false, role);
+    assert.deepEqual(deleteEntry(page).children, [], role);
+  }
+});
+
+test("Delete this team asks in the part, saying what happens and what can be undone; its button shows once the name is typed as it is; the press asks for the passkey again, makes the team's pass afresh, sends the deletion with it and the name, and takes the team off the page", async () => {
+  const page = await handOverPage("owner", { "/api/members/delete-team": answer(200, { deleted: true }) });
+  const entry = deleteEntry(page);
+  const begins = page.paths().filter((path) => path === "/api/sign-in/begin").length;
+
+  await pressIn(entry, "Delete this team…");
+  assert.equal(page.paths().filter((path) => path === "/api/sign-in/begin").length, begins + 1);
+  const [words, label, typed, yes, no] = question(entry).children;
+  assert.equal(
+    words.textContent,
+    "Delete Alpha Racing? Everyone in it loses it at once, you included: nobody can open it, its invitations cannot be taken up, " +
+      "and its data cannot be reached. Nobody is told by mail. You can restore it on your account page for 14 days; " +
+      "after that it is purged with everything in it. Your passkey is asked for again."
+  );
+  assert.deepEqual([label.textContent, label.htmlFor, typed.id], ["Type the team's name to delete it.", "delete-name", "delete-name"]);
+  assert.equal(focused, typed);
+  assert.deepEqual([yes.textContent, yes.hidden, no.textContent, no.className], ["Delete Alpha Racing", true, "Leave it", "second"]);
+
+  for (const almost of ["alpha racing", "Alpha Racing ", "Alpha", ""]) {
+    typed.value = almost;
+    typed.fire("input");
+    assert.equal(yes.hidden, true, almost);
+  }
+  typed.value = "Alpha Racing";
+  typed.fire("input");
+  assert.equal(yes.hidden, false);
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.paths().includes("/api/members/delete-team"), false);
+
+  yes.fire("click");
+  assert.equal(page.asked.length, 2);
+  await settle();
+
+  assert.deepEqual(page.paths().slice(-3), ["/api/sign-in/finish", "/api/sign-in/team", "/api/members/delete-team"]);
+  assert.deepEqual(page.sent.at(-2).body, { pass, team: alpha });
+  assert.deepEqual(page.sent.at(-1).body, { pass: newTeamPass, name: "Alpha Racing" });
+  assert.equal(page.shown("team"), false);
+  assert.equal(page.shown("problem"), false);
+  assert.equal(page.shown("team-deleted"), true);
+  assert.equal(page.text("team-deleted-text"), "Alpha Racing is being deleted. Nobody can open it now.");
+});
+
+test("Leave it takes the question away and sends nothing", async () => {
+  const page = await handOverPage("owner");
+  const entry = deleteEntry(page);
+  await pressIn(entry, "Delete this team…");
+  question(entry).children[4].fire("click");
+  await settle();
+
+  assert.equal(question(entry), undefined);
+  assert.equal(page.paths().includes("/api/members/delete-team"), false);
+  assert.equal(page.shown("team"), true);
+});
+
+test("a deletion refused is told as every refused step is, with the way to sign in again", async () => {
+  const page = await handOverPage("owner", { "/api/members/delete-team": answer(400) });
+  const entry = deleteEntry(page);
+  await pressIn(entry, "Delete this team…");
+  const [, , typed, yes] = question(entry).children;
+  typed.value = "Alpha Racing";
+  typed.fire("input");
+  yes.fire("click");
+  await settle();
+
+  assert.equal(page.shown("team"), false);
+  assert.equal(page.shown("team-deleted"), false);
+  assert.equal(page.text("problem"), "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(page.paths().at(-1), "/api/sign-in/begin");
+});
+
+test("a deletion the service could not answer says so, and the team is read again", async () => {
+  const page = await handOverPage("owner", { "/api/members/delete-team": answer(503) });
+  const entry = deleteEntry(page);
+  await pressIn(entry, "Delete this team…");
+  const [, , typed, yes] = question(entry).children;
+  typed.value = "Alpha Racing";
+  typed.fire("input");
+  yes.fire("click");
+  await settle();
+
+  assert.equal(page.paths().at(-1), "/api/members/read");
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.shown("team-deleted"), false);
+  assert.equal(page.text("problem"), "Something went wrong on our side. Wait a minute, then try again.");
+});
+
+test("a passkey cancelled before the deletion sends nothing and leaves the team shown, saying nothing changed", async () => {
+  const page = await handOverPage("owner", {}, { get: () => Promise.reject(Object.assign(new Error("no"), { name: "NotAllowedError" })) });
+  const entry = deleteEntry(page);
+  await pressIn(entry, "Delete this team…");
+  const finishes = page.paths().filter((path) => path === "/api/sign-in/finish").length;
+  const [, , typed, yes] = question(entry).children;
+  typed.value = "Alpha Racing";
+  typed.fire("input");
+  yes.fire("click");
+  await settle();
+
+  assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, finishes);
+  assert.equal(page.paths().includes("/api/members/delete-team"), false);
+  assert.equal(page.shown("team"), true);
+  assert.equal(page.text("problem"), "The team was not deleted: the passkey was cancelled, or took too long. Nothing changed.");
+});
+
+test("a deletion's ceremony four minutes old is not used: the dialog is not opened and the person presses again", async () => {
+  let clock = 0;
+  const page = await handOverPage("owner", {}, { now: () => clock });
+  const entry = deleteEntry(page);
+  await pressIn(entry, "Delete this team…");
+  const [, , typed, yes] = question(entry).children;
+  typed.value = "Alpha Racing";
+  typed.fire("input");
+  clock = 4 * 60 * 1000;
+  yes.fire("click");
+  await settle();
+
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.paths().includes("/api/members/delete-team"), false);
+  assert.equal(page.text("problem"), "Press the button again to sign in.");
+});
+
+test("the teams being deleted are listed under those the page opens, as text, and cannot be read: their owner is sent to the account page", async () => {
+  const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "owner" }], {
+    "/api/sign-in/finish": answer(200, {
+      pass,
+      teams: [{ id: alpha, name: "Alpha Racing", role: "owner" }],
+      deleting: [
+        { name: markup, own: true },
+        { name: "Bravo Racing", own: false },
+      ],
+    }),
+  });
+
+  assert.equal(page.shown("teams"), true);
+  assert.equal(page.shown("teams-question"), true);
+  const items = page.found.get("team-list").children;
+  assert.equal(items.length, 3);
+  assert.deepEqual(items.slice(1).map((item) => [item.className, textOf(item)]), [
+    ["deleting", markup + ": you are deleting it. Restore it on your account page."],
+    ["deleting", "Bravo Racing: being deleted by its owner."],
+  ]);
+  assert.equal(items[1].children[0].textContent, markup);
+  assert.equal(items[1].children[2].href, "/account");
+  assert.equal(page.paths().includes("/api/sign-in/team"), false);
+});
+
+test("an account whose only teams are being deleted is shown them, with no question, and nothing is read", async () => {
+  const page = await signedIn([], {
+    "/api/sign-in/finish": answer(200, { pass, teams: [{ id: bravo, name: "Bravo Racing", role: "driver" }], deleting: [{ name: "Alpha Racing", own: true }] }),
+  });
+
+  assert.equal(page.shown("no-team"), false);
+  assert.equal(page.shown("teams"), true);
+  assert.equal(page.shown("teams-question"), false);
+  assert.equal(page.text("team-list"), "Alpha Racing: you are deleting it. Restore it on your account page.");
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+});
+
 // --- Inferno Racing support (#434 B9) ---
 
 const supportPeople = [
