@@ -98,6 +98,8 @@ public static class Policies
         (Roles.OperatorSchema, Roles.SignIn),
         (Roles.OperatorSchema, Roles.GuardOwner),
         (Roles.OperatorSchema, Roles.System),
+        // The master tool names its own tables and the registry, and nothing in account or team.
+        (Roles.OperatorSchema, Roles.Master),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Support),
         // The tables' owner writes the policies, which name the guard's function; it is given
@@ -365,6 +367,32 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.System, "select", "revoked_at"),
         new(Roles.TeamSchema, "invitation", Roles.System, "update", "email"),
         new(Roles.OperatorSchema, "team", Roles.System, "select", "id"),
+        // The master tool (#434 B9; slice 8): its own accounts, keys, enrolments, sessions and
+        // ceremonies, and the registry of teams to read. An account is made by its command, and
+        // of it the tool may update one column, removed_at, which no statement writes yet: a step
+        // holds the account (select ... for update) before its keys, sessions and enrolments, and
+        // a row lock asks for an update right on a column. A key is added, its counter and last use moved, and removed only when an
+        // enrolment replaces the account's keys; an enrolment, a ceremony and a session are made
+        // and then only used or ended. Nothing of an account, of a team's rows or of a way into
+        // either is the tool's.
+        new(Roles.OperatorSchema, "operator_account", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "operator_account", Roles.Master, "insert"),
+        new(Roles.OperatorSchema, "operator_account", Roles.Master, "update", "removed_at"),
+        new(Roles.OperatorSchema, "operator_credential", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "operator_credential", Roles.Master, "insert"),
+        new(Roles.OperatorSchema, "operator_credential", Roles.Master, "update", "sign_count"),
+        new(Roles.OperatorSchema, "operator_credential", Roles.Master, "update", "last_used_at"),
+        new(Roles.OperatorSchema, "operator_credential", Roles.Master, "delete"),
+        new(Roles.OperatorSchema, "operator_enrolment", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "operator_enrolment", Roles.Master, "insert"),
+        new(Roles.OperatorSchema, "operator_enrolment", Roles.Master, "update", "used_at"),
+        new(Roles.OperatorSchema, "operator_session", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "operator_session", Roles.Master, "insert"),
+        new(Roles.OperatorSchema, "operator_session", Roles.Master, "update", "ended_at"),
+        new(Roles.OperatorSchema, "operator_ceremony", Roles.Master, "select"),
+        new(Roles.OperatorSchema, "operator_ceremony", Roles.Master, "insert"),
+        new(Roles.OperatorSchema, "operator_ceremony", Roles.Master, "update", "used_at"),
+        new(Roles.OperatorSchema, "team", Roles.Master, "select"),
     ];
 
     /// <summary>

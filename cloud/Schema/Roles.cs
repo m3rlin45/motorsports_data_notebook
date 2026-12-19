@@ -13,13 +13,14 @@ namespace InfernoCloud.Schema;
 /// <param name="Server">The web server's login.</param>
 /// <param name="SignIn">The sign-in service's login.</param>
 /// <param name="Jobs">The job runner's login (#434 B8).</param>
-public sealed record Logins(string Setup, string Migrator, string Server, string SignIn, string Jobs)
+/// <param name="Master">The master tool's login (#434 B9; slice 8).</param>
+public sealed record Logins(string Setup, string Migrator, string Server, string SignIn, string Jobs, string Master)
 {
     /// <summary>Every login that is not the setup login.</summary>
-    public string[] Others => [Migrator, Server, SignIn, Jobs];
+    public string[] Others => [Migrator, Server, SignIn, Jobs, Master];
 
     /// <summary>Every login.</summary>
-    public string[] All => [Setup, Migrator, Server, SignIn, Jobs];
+    public string[] All => [Setup, Migrator, Server, SignIn, Jobs, Master];
 }
 
 /// <summary>
@@ -71,8 +72,15 @@ public static class Roles
     /// </summary>
     public const string System = "system_role";
 
+    /// <summary>
+    /// The role of the master tool (#434 B9; slice 8): the operator's own accounts, keys, ceremonies
+    /// and sessions, and the registry of teams to read. The master tool's login takes it, in the
+    /// service and in its master-enrol command.
+    /// </summary>
+    public const string Master = "master_role";
+
     /// <summary>Every role of ours. None can sign in.</summary>
-    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System];
+    public static readonly string[] All = [Migrator, GuardOwner, Team, SignIn, Support, System, Master];
 
     /// <summary>The roles that own something, which the setup's role must be able to become.</summary>
     public static readonly string[] Owners = [Migrator, GuardOwner];
@@ -109,6 +117,7 @@ public static class Roles
             (Team, logins.Server),
             (SignIn, logins.SignIn),
             (System, logins.Jobs),
+            (Master, logins.Master),
         ];
 
     /// <summary>
@@ -122,6 +131,7 @@ public static class Roles
             (logins.Server, ConnectionBudget.ServiceLogin),
             (logins.SignIn, ConnectionBudget.ServiceLogin),
             (logins.Jobs, ConnectionBudget.Job),
+            (logins.Master, ConnectionBudget.MasterLogin),
         ];
 
     /// <summary>

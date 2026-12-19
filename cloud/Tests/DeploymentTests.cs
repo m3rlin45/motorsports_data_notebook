@@ -45,6 +45,30 @@ public sealed class DeploymentTests
         static string Domain(string address) => address[(address.IndexOf('@', StringComparison.Ordinal) + 1)..];
     }
 
+    /// <summary>
+    /// The master tool's origin is its Cloud Run service's own address, in the form Cloud Run gives
+    /// every service, and its relying-party ID is that host (#434 B9; slice 8): each environment's
+    /// is its own project's, and neither is under a domain of ours.
+    /// </summary>
+    [Fact]
+    public void TheMasterToolIsItsServicesOwnAddress()
+    {
+        foreach (var here in new[] { Deployment.Staging, Deployment.Production })
+        {
+            var origin = new Uri(here.MasterOrigin);
+            Assert.Equal("https", origin.Scheme);
+            Assert.Equal(here.MasterOrigin, origin.GetLeftPart(UriPartial.Authority));
+            Assert.Equal(origin.Host, here.MasterRelyingPartyId);
+            Assert.Matches("^master-[0-9]+\\.asia-northeast1\\.run\\.app$", here.MasterRelyingPartyId);
+            Assert.DoesNotContain("inferno.racing", here.MasterRelyingPartyId, StringComparison.Ordinal);
+            // IAP's audience names the same project and the same service, in the same region.
+            var number = here.MasterRelyingPartyId["master-".Length..here.MasterRelyingPartyId.IndexOf('.', StringComparison.Ordinal)];
+            Assert.Equal($"/projects/{number}/locations/asia-northeast1/services/master", here.MasterIapAudience);
+        }
+
+        Assert.NotEqual(Deployment.Staging.MasterRelyingPartyId, Deployment.Production.MasterRelyingPartyId);
+    }
+
     /// <summary>Production runs the image told nothing until its switch is on.</summary>
     [Fact]
     public void WithNoNameToldThereIsNone() => Assert.Null(Deployment.From(Told(null)));
@@ -57,7 +81,10 @@ public sealed class DeploymentTests
                 "https://auth.staging.inferno.racing",
                 "auth.staging.inferno.racing",
                 Deployment.Staging.SenderAddress,
-                "Inferno Racing (staging)"
+                "Inferno Racing (staging)",
+                "https://master-883572809751.asia-northeast1.run.app",
+                "master-883572809751.asia-northeast1.run.app",
+                "/projects/883572809751/locations/asia-northeast1/services/master"
             ),
             Deployment.From(Told("staging"))
         );
@@ -65,7 +92,16 @@ public sealed class DeploymentTests
     [Fact]
     public void ProductionIsProductionsAddresses() =>
         Assert.Equal(
-            new Deployment("https://inferno.racing", "https://auth.inferno.racing", "auth.inferno.racing", Deployment.Production.SenderAddress, "Inferno Racing"),
+            new Deployment(
+                "https://inferno.racing",
+                "https://auth.inferno.racing",
+                "auth.inferno.racing",
+                Deployment.Production.SenderAddress,
+                "Inferno Racing",
+                "https://master-113795248249.asia-northeast1.run.app",
+                "master-113795248249.asia-northeast1.run.app",
+                "/projects/113795248249/locations/asia-northeast1/services/master"
+            ),
             Deployment.From(Told("production"))
         );
 
@@ -74,7 +110,16 @@ public sealed class DeploymentTests
     [Fact]
     public void LocalIsTheDesksAddresses() =>
         Assert.Equal(
-            new Deployment("http://localhost:8080", "http://localhost:8081", "localhost", Deployment.Local.SenderAddress, "Inferno Racing (desk)"),
+            new Deployment(
+                "http://localhost:8080",
+                "http://localhost:8081",
+                "localhost",
+                Deployment.Local.SenderAddress,
+                "Inferno Racing (desk)",
+                "http://localhost:8082",
+                "localhost",
+                null
+            ),
             Deployment.From(Told("local"))
         );
 

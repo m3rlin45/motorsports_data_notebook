@@ -151,6 +151,85 @@ account.webauthn_ceremony
   constraint webauthn_ceremony_recovery_fkey FOREIGN KEY (recovery_id) REFERENCES account.recovery(id) ON DELETE CASCADE
   constraint webauthn_ceremony_user_id_fkey FOREIGN KEY (user_id) REFERENCES account.user_account(id) ON DELETE CASCADE
 
+operator.operator_account
+  column id uuid not null default uuidv7()
+  column name text not null
+  column created_at timestamp with time zone not null default now()
+  column removed_at timestamp with time zone
+  constraint operator_account_name_length CHECK (((char_length(name) >= 1) AND (char_length(name) <= 100)))
+  constraint operator_account_pkey PRIMARY KEY (id)
+  CREATE UNIQUE INDEX operator_account_live_name_key ON operator.operator_account USING btree (name) WHERE (removed_at IS NULL)
+
+operator.operator_ceremony
+  column id uuid not null default uuidv7()
+  column kind text not null
+  column state text not null
+  column operator_id uuid
+  column enrolment_id uuid
+  column session_id uuid
+  column approval_id uuid
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column used_at timestamp with time zone
+  constraint operator_ceremony_approval CHECK (((kind = 'key registration'::text) = (approval_id IS NOT NULL)))
+  constraint operator_ceremony_approval_id_fkey FOREIGN KEY (approval_id) REFERENCES operator.operator_ceremony(id) ON DELETE CASCADE
+  constraint operator_ceremony_enrolment CHECK (((kind = 'enrolment'::text) = (enrolment_id IS NOT NULL)))
+  constraint operator_ceremony_enrolment_id_fkey FOREIGN KEY (enrolment_id) REFERENCES operator.operator_enrolment(id) ON DELETE CASCADE
+  constraint operator_ceremony_kind CHECK ((kind = ANY (ARRAY['enrolment'::text, 'sign-in'::text, 'key approval'::text, 'key registration'::text])))
+  constraint operator_ceremony_lifetime CHECK ((expires_at = (created_at + '00:05:00'::interval)))
+  constraint operator_ceremony_operator CHECK (((kind = 'sign-in'::text) = (operator_id IS NULL)))
+  constraint operator_ceremony_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES operator.operator_account(id) ON DELETE CASCADE
+  constraint operator_ceremony_pkey PRIMARY KEY (id)
+  constraint operator_ceremony_session CHECK (((kind = ANY (ARRAY['key approval'::text, 'key registration'::text])) = (session_id IS NOT NULL)))
+  constraint operator_ceremony_session_id_fkey FOREIGN KEY (session_id) REFERENCES operator.operator_session(id) ON DELETE CASCADE
+
+operator.operator_credential
+  column id uuid not null default uuidv7()
+  column operator_id uuid not null
+  column place smallint not null
+  column credential_id bytea not null
+  column public_key bytea not null
+  column sign_count bigint not null
+  column is_backup_eligible boolean not null
+  column transports text[]
+  column created_at timestamp with time zone not null default now()
+  column last_used_at timestamp with time zone
+  constraint operator_credential_credential_id_key UNIQUE (credential_id)
+  constraint operator_credential_credential_id_length CHECK (((octet_length(credential_id) >= 1) AND (octet_length(credential_id) <= 1023)))
+  constraint operator_credential_device_bound CHECK ((NOT is_backup_eligible))
+  constraint operator_credential_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES operator.operator_account(id) ON DELETE CASCADE
+  constraint operator_credential_operator_id_place_key UNIQUE (operator_id, place)
+  constraint operator_credential_pkey PRIMARY KEY (id)
+  constraint operator_credential_place_range CHECK (((place >= 1) AND (place <= 4)))
+  constraint operator_credential_sign_count_range CHECK (((sign_count >= 0) AND (sign_count <= '4294967295'::bigint)))
+
+operator.operator_enrolment
+  column id uuid not null default uuidv7()
+  column operator_id uuid not null
+  column token_hash bytea not null
+  column replaces_keys boolean not null
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column used_at timestamp with time zone
+  constraint operator_enrolment_lifetime CHECK ((expires_at = (created_at + '00:15:00'::interval)))
+  constraint operator_enrolment_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES operator.operator_account(id) ON DELETE CASCADE
+  constraint operator_enrolment_pkey PRIMARY KEY (id)
+  constraint operator_enrolment_token_hash_key UNIQUE (token_hash)
+  constraint operator_enrolment_token_hash_length CHECK ((octet_length(token_hash) = 32))
+
+operator.operator_session
+  column id uuid not null default uuidv7()
+  column operator_id uuid not null
+  column token_hash bytea not null
+  column created_at timestamp with time zone not null default now()
+  column expires_at timestamp with time zone not null
+  column ended_at timestamp with time zone
+  constraint operator_session_lifetime CHECK ((expires_at = (created_at + '00:10:00'::interval)))
+  constraint operator_session_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES operator.operator_account(id) ON DELETE CASCADE
+  constraint operator_session_pkey PRIMARY KEY (id)
+  constraint operator_session_token_hash_key UNIQUE (token_hash)
+  constraint operator_session_token_hash_length CHECK ((octet_length(token_hash) = 32))
+
 operator.policy_script
   column one boolean not null default true
   column hash text not null

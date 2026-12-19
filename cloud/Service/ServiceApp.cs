@@ -24,7 +24,9 @@ public static class ServiceApp
     /// own object and never a connection or a pool: the reference check refuses a service that
     /// refers to the database's driver.
     /// </summary>
-    public static WebApplicationBuilder CreateBuilder(string[] args)
+    /// <param name="args">The program's arguments.</param>
+    /// <param name="pool">The connections one instance may hold to the database (<see cref="ConnectionBudget"/>).</param>
+    public static WebApplicationBuilder CreateBuilder(string[] args, int pool = ConnectionBudget.ServicePool)
     {
         var builder = WebApplication.CreateSlimBuilder(args);
         builder.Services.ConfigureHttpJsonOptions(options =>
@@ -52,7 +54,7 @@ public static class ServiceApp
 
         // Production runs this image with no database until its switch is on (#433, ruling 57):
         // without the settings nothing is registered, and the service starts and answers as before.
-        if (DatabaseOf(deployment) is { } database)
+        if (DatabaseOf(deployment, pool) is { } database)
         {
             builder.Services.AddSingleton(database);
         }
@@ -81,16 +83,16 @@ public static class ServiceApp
     /// The database Cloud Run's settings name; in a Debug build told the local environment, the one
     /// a run at a desk names by host and port (<c>DatabaseSettings.FromLocal</c>).
     /// </summary>
-    private static MainDatabase? DatabaseOf(Deployment? deployment)
+    private static MainDatabase? DatabaseOf(Deployment? deployment, int pool)
     {
 #if DEBUG
         if (deployment == Deployment.Local)
         {
-            return MainDatabase.FromLocalEnvironment();
+            return MainDatabase.FromLocalEnvironment(pool);
         }
 #endif
         _ = deployment;
-        return MainDatabase.FromEnvironment();
+        return MainDatabase.FromEnvironment(pool);
     }
 
     /// <summary>

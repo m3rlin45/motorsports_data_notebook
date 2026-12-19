@@ -11,8 +11,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace InfernoCloud.Tests;
 
 /// <summary>
-/// The master tool's whole surface today (#434 B9; slice 8, piece B1): the pipeline's two routes
-/// and its own page, which it serves itself under the sign-in host's headers, and nothing else.
+/// The master tool's surface without its database (#434 B9; slice 8, pieces B1 and B2): the
+/// pipeline's two routes and its own page, which it serves itself under the sign-in host's headers,
+/// and nothing else. Its API, which needs the database, is <see cref="MasterApiTests"/>'.
 /// </summary>
 public sealed class MasterServiceTests(WebApplicationFactory<MasterService> factory) : IClassFixture<WebApplicationFactory<MasterService>>
 {
@@ -91,14 +92,16 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         Assert.Equal(MasterPages.ContentPolicy, policy);
     }
 
-    /// <summary>The check on the page says what it does not do, and its script and style are the service's own.</summary>
+    /// <summary>The page's script and style are the service's own, and every element the script names is on the page.</summary>
     [Fact]
-    public async Task ThePageSaysItSendsNothingAndAsksTheKeyToKeepNothing()
+    public async Task ThePageHasEveryElementItsScriptNamesAndNoScriptOrStyleOfItsOwn()
     {
         var page = await File.ReadAllTextAsync(PageFile("index.html"), Cancel);
+        var script = await File.ReadAllTextAsync(PageFile("master.js"), Cancel);
 
-        Assert.Contains("The check sends nothing, and asks the key not to keep what it makes.", page, StringComparison.Ordinal);
-        Assert.Contains("one left over is registered nowhere and opens nothing.", page, StringComparison.Ordinal);
+        var named = System.Text.RegularExpressions.Regex.Matches(script, "getElementById\\(\"([a-z-]+)\"\\)").Select(match => match.Groups[1].Value).Distinct().ToList();
+        Assert.Contains("said", named);
+        Assert.All(named, id => Assert.Contains($"id=\"{id}\"", page, StringComparison.Ordinal));
         Assert.Contains("<script src=\"/master.js\"></script>", page, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"stylesheet\" href=\"/master.css\" />", page, StringComparison.Ordinal);
         Assert.DoesNotContain("<script>", page, StringComparison.Ordinal);
@@ -133,17 +136,27 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
         Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
     }
 
-    /// <summary>Told its environment, as the deploy tells it, the service answers exactly as told nothing.</summary>
+    /// <summary>
+    /// Told its environment, as the deploy tells it, the service answers a request IAP let through
+    /// exactly as told nothing (with no database, it has no API); one that came round IAP is
+    /// <see cref="IapAssertionSiteTests"/>'.
+    /// </summary>
     [Fact]
-    public async Task InStagingItAnswersExactlyAsToldNothing()
+    public async Task InStagingItAnswersThroughIapExactlyAsToldNothing()
     {
         await using var staging = new WebApplicationFactory<MasterService>().WithWebHostBuilder(host =>
-            host.ConfigureTestServices(services => services.AddSingleton(Deployment.Staging))
+            host.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(Deployment.Staging);
+                services.AddSingleton(IapSigner.Shared.Keys);
+            })
         );
+        using var told = factory.CreateClient();
+        using var throughIap = staging.CreateDefaultClient(new ThroughIap(IapSigner.Shared));
 
         foreach (var path in new[] { "/", "/master.js", "/master.css", "/health", "/version", "/no-such-path" })
         {
-            Assert.Equal(await Answer(factory, path), await Answer(staging, path));
+            Assert.Equal(await Answer(told, path), await Answer(throughIap, path));
         }
     }
 
@@ -156,9 +169,9 @@ public sealed class MasterServiceTests(WebApplicationFactory<MasterService> fact
     }
 
     /// <summary>The status, every header but the date, and the body.</summary>
-    private static async Task<string> Answer(WebApplicationFactory<MasterService> hosted, string path)
+    private static async Task<string> Answer(HttpClient client, string path)
     {
-        using var response = await hosted.CreateClient().GetAsync(path, Cancel);
+        using var response = await client.GetAsync(path, Cancel);
         var headers = response
             .Headers.Concat(response.Content.Headers)
             .Where(header => header.Key != "Date")

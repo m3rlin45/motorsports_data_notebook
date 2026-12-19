@@ -10,8 +10,10 @@
 # is made by hand (infra/bootstrap/master_access.sh), so that no person's address is in the
 # repository or in this state; the one grant declared here is the pipeline's own, for its check.
 #
-# Today the service is its shell: the pipeline's two routes and its page (cloud/Master). It has no
-# database and no command yet.
+# The service signs in to the database as itself (database.tf's list of programs; the role
+# master_role, cloud/Schema/Roles.cs), and is given Cloud Run's socket to it by the deploy step as
+# the other services are. Its one command, master-enrol, lets an operator's first key in
+# (infra/bootstrap/master_enrol.sh; cloud/Master/MasterEnrolCommand.cs).
 
 # IAP's API, switched on with the service, and IAP's own identity, which reaches the service on the
 # operator's behalf and is asked for by name: turning an API on does not make it at once.
@@ -53,13 +55,14 @@ data "google_project" "master" {
   project_id = var.project_id
 }
 
-# The service runs as an account of its own, with no role at all: it reaches nothing yet.
+# The service runs as an account of its own, which holds a database login's two roles
+# (database.tf) and nothing else.
 resource "google_service_account" "master" {
   count = var.identity ? 1 : 0
 
   project      = var.project_id
   account_id   = "master"
-  display_name = "The master tool (no roles)"
+  display_name = "The master tool"
 }
 
 resource "google_cloud_run_v2_service" "master" {
@@ -165,13 +168,88 @@ resource "google_service_account_iam_member" "pipeline_signs_as_itself" {
   member             = "serviceAccount:${local.pipeline}"
 }
 
+# master-enrol (#434 B9; slice 8, piece B2): how an operator's first key is let in, a job of the
+# master tool's code under its account and database login. The owner starts it by a script under
+# their Google login (infra/bootstrap/master_enrol.sh), giving it a name and the SHA-256 of a token
+# made on their own machine: the execution keeps those, and never the token. A run gives the job
+# its image and its command once the services serve that image (cloud/deploy/steps/commands.sh);
+# nothing starts it by itself.
+resource "google_cloud_run_v2_job" "master_enrol" {
+  count = var.identity ? 1 : 0
+
+  project  = var.project_id
+  location = var.region
+  name     = "master-enrol"
+
+  # The job holds nothing; the pipeline's identity may replace it.
+  deletion_protection = false
+
+  template {
+    template {
+      service_account = google_service_account.master[0].email
+
+      # One transaction; its refusal is for the person who started it to read.
+      max_retries = 0
+      timeout     = "300s"
+
+      containers {
+        # Google's sample job, until a run sets the image and the command (see ignore_changes).
+        image = "us-docker.pkg.dev/cloudrun/container/job"
+
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "512Mi"
+          }
+        }
+
+        # What the service is told: the database, the master tool's login, the environment.
+        dynamic "env" {
+          for_each = local.program_settings["master"]
+
+          content {
+            name  = env.key
+            value = env.value
+          }
+        }
+
+        volume_mounts {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+
+      volumes {
+        name = "cloudsql"
+
+        cloud_sql_instance {
+          instances = [google_sql_database_instance.main[0].connection_name]
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      client,
+      client_version,
+      template[0].template[0].containers[0].args,
+      template[0].template[0].containers[0].image,
+      template[0].labels,
+    ]
+  }
+
+  depends_on = [
+    google_project_service.api,
+    google_project_iam_member.database_access,
+    google_sql_user.login,
+  ]
+}
+
 locals {
-  # What each service's revisions are told (the `settings` output): those that sign in to the
-  # database, as database.tf has it, and the master tool its environment alone.
-  service_settings = merge(
-    local.program_settings,
-    var.identity ? { master = { INFERNO_ENVIRONMENT = var.environment } } : {},
-  )
+  # What each service's revisions are told (the `settings` output): what each program that signs
+  # in to the database is told (database.tf), the master tool among them.
+  service_settings = local.program_settings
 
   # The pipeline's identity, which infra/bootstrap/bootstrap.sh makes (PIPELINE_NAME) and this
   # configuration never declares.

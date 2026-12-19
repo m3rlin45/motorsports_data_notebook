@@ -9,13 +9,35 @@
   <body>
     <main>
       <h1>Inferno Racing: operator</h1>
-      <p>The master tool is not built yet. This page only checks that this browser and a security key can make a passkey for this address, which is what the tool will ask of them.</p>
+      <p id="said" aria-live="polite" hidden></p>
 
-      <h2>Check a security key</h2>
-      <p>The check sends nothing, and asks the key not to keep what it makes. The key makes a credential for this address, the page shows what the browser said, and the page forgets the credential when it is closed or reloaded. No request leaves this page. A phone or a password manager may keep the credential all the same; one left over is registered nowhere and opens nothing.</p>
-      <p><button type="button" id="make">Make a credential with my key</button></p>
-      <p><button type="button" id="use" disabled>Touch the key again to use it</button></p>
-      <pre id="outcome" aria-live="polite"></pre>
+      <section id="enrolment" hidden>
+        <h2>Enrol a security key</h2>
+        <p>Enrol your security key. It is the first of two: the second is enrolled once you are signed in.</p>
+        <p><button type="button" id="enrol-key" disabled>Touch my security key</button></p>
+      </section>
+
+      <section id="sign-in" hidden>
+        <h2>Sign in</h2>
+        <p>Touch your security key.</p>
+        <p><button type="button" id="sign-in-key" disabled>Sign in with my security key</button></p>
+      </section>
+
+      <section id="home" hidden>
+        <p>Signed in as <span id="name"></span>. <button type="button" id="sign-out">Sign out</button></p>
+        <p id="notice" hidden></p>
+        <h2>Security keys</h2>
+        <ul id="keys"></ul>
+        <p>
+          <button type="button" id="add-key" disabled>Enrol another key</button>
+          <button type="button" id="approve-key" disabled>Touch a key I have</button>
+          <button type="button" id="new-key" disabled>Touch the new key</button>
+        </p>
+        <section id="registry" hidden>
+          <h2>Teams</h2>
+          <ul id="teams"></ul>
+        </section>
+      </section>
     </main>
     <script src="/master.js"></script>
   </body>

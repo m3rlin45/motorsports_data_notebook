@@ -19,6 +19,52 @@ internal enum Sender
 
     /// <summary>The job runner: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>, as <see cref="SystemDatabase"/> takes one.</summary>
     System,
+
+    /// <summary>
+    /// The master tool: its login and role, in a transaction of <see cref="MainDatabase.InTransactionAsync{T}"/>,
+    /// as <see cref="MasterDatabase"/> takes one; held to its operator (<see cref="TwoTeams.OtherOf"/>).
+    /// </summary>
+    Master,
+}
+
+/// <summary>
+/// One operator of the planted world (#434 B9; slice 8): their account, a key, an enrolment still
+/// open, a live session, and a ceremony of each kind that names them: a key's approval and its
+/// registration in the session, and the enrolment's.
+/// </summary>
+internal sealed record OperatorSide(
+    string Name,
+    Guid Account,
+    Guid Key,
+    byte[] CredentialId,
+    byte[] PublicKey,
+    Guid Enrolment,
+    byte[] EnrolmentHash,
+    Guid Session,
+    byte[] SessionHash,
+    Guid Approval,
+    Guid Registration,
+    Guid Enrolling
+)
+{
+    public static OperatorSide Of(string name) =>
+        new(
+            name,
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            World.MadeUp(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7()
+        );
+
+    /// <summary>What the passkey library's state is planted as in each of the operator's ceremonies.</summary>
+    public string State => $"state of {Name}";
 }
 
 /// <summary>
@@ -127,7 +173,9 @@ internal sealed record TwoTeams(
     Guid SupportPerson,
     Guid SupportTeamPerson,
     Guid SupportMembership,
-    Guid SupportEndedPerson
+    Guid SupportEndedPerson,
+    OperatorSide OperatorOne,
+    OperatorSide OperatorTwo
 )
 {
     /// <summary>When what is planted to be open ends: an hour after <see cref="When"/>.</summary>
@@ -159,7 +207,9 @@ internal sealed record TwoTeams(
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
-            Guid.CreateVersion7()
+            Guid.CreateVersion7(),
+            OperatorSide.Of("Operator one"),
+            OperatorSide.Of("Operator two")
         );
 
     /// <summary>
@@ -290,6 +340,42 @@ internal sealed record TwoTeams(
             );
         }
 
+        // The master tool's two operators (#434 B9; slice 8), each with what a step of theirs rests
+        // on: what is open is open from now, as the database holds its ends to its start (0011).
+        foreach (var side in new[] { OperatorOne, OperatorTwo })
+        {
+            await connection.RunAsync(
+                """
+                insert into operator.operator_account (id, name, created_at) values (@account, @name, @when);
+                insert into operator.operator_credential (id, operator_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports, created_at)
+                values (@key, @account, 1, @credentialId, @publicKey, 5, false, '{usb}', @when);
+                insert into operator.operator_enrolment (id, operator_id, token_hash, replaces_keys, created_at, expires_at)
+                values (@enrolment, @account, @enrolmentHash, false, now(), now() + interval '15 minutes');
+                insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at)
+                values (@session, @account, @sessionHash, now(), now() + interval '10 minutes');
+                insert into operator.operator_ceremony (id, kind, state, operator_id, enrolment_id, session_id, approval_id, created_at, expires_at) values
+                    (@approval, 'key approval', @state, @account, null, @session, null, now(), now() + interval '5 minutes'),
+                    (@registration, 'key registration', @state, @account, null, @session, @approval, now(), now() + interval '5 minutes'),
+                    (@enrolling, 'enrolment', @state, @account, @enrolment, null, null, now(), now() + interval '5 minutes');
+                """,
+                cancel,
+                ("account", side.Account),
+                ("name", side.Name),
+                ("when", When),
+                ("key", side.Key),
+                ("credentialId", side.CredentialId),
+                ("publicKey", side.PublicKey),
+                ("enrolment", side.Enrolment),
+                ("enrolmentHash", side.EnrolmentHash),
+                ("session", side.Session),
+                ("sessionHash", side.SessionHash),
+                ("approval", side.Approval),
+                ("registration", side.Registration),
+                ("enrolling", side.Enrolling),
+                ("state", side.State)
+            );
+        }
+
         // The second account's person is removed in A and not in B: a membership asked of A that
         // found its person by id alone would find B's twin, who is not removed.
         await connection.RunAsync(
@@ -305,10 +391,13 @@ internal sealed record TwoTeams(
     /// <summary>
     /// The other side of a statement's run: for one held to its team, team B (its rows in the team
     /// tables, and every row elsewhere that names B or an account of B's alone); for one of the file
-    /// that crosses teams, held to its account, the second account and every row that names it.
+    /// that crosses teams, held to its account, the second account and every row that names it; for
+    /// the master tool's, held to its operator, the second operator and every row that names them.
     /// </summary>
-    public OtherSide OtherOf(bool crossesTeams) =>
-        crossesTeams ? new OtherSide(null, [Second]) : new OtherSide(B.Team, [B.Team, B.Owner, B.Joiner]);
+    public OtherSide OtherOf(bool crossesTeams, Sender sender) =>
+        sender == Sender.Master ? new OtherSide(null, [OperatorTwo.Account])
+        : crossesTeams ? new OtherSide(null, [Second])
+        : new OtherSide(B.Team, [B.Team, B.Owner, B.Joiner]);
 }
 
 /// <summary>
@@ -463,7 +552,15 @@ internal sealed record Answered(IReadOnlyList<string> Rows, IReadOnlyList<string
 /// The services' ways to the database, one pool of one connection each, as a run sends a statement;
 /// and the superuser, for what a sample must find before its statement is sent.
 /// </summary>
-internal sealed class Senders(MainDatabase server, MainDatabase signIn, MainDatabase system, NpgsqlDataSource superuser, byte[] hash, CancellationToken cancel)
+internal sealed class Senders(
+    MainDatabase server,
+    MainDatabase signIn,
+    MainDatabase system,
+    MainDatabase master,
+    NpgsqlDataSource superuser,
+    byte[] hash,
+    CancellationToken cancel
+)
 {
     /// <summary>A request of the web server's: its role, the guard entered with the planted sign-in's hash, as <see cref="TeamDatabase"/> does it.</summary>
     public async Task<T> AsServerAsync<T>(Func<TeamRequest, Task<T>> work) =>
@@ -478,6 +575,9 @@ internal sealed class Senders(MainDatabase server, MainDatabase signIn, MainData
 
     /// <summary>A transaction of the job runner's, as <see cref="SystemDatabase"/> takes one.</summary>
     public Task<T> AsSystemAsync<T>(Func<Transaction, Task<T>> work) => system.InTransactionAsync(SystemDatabase.Role, work, cancel);
+
+    /// <summary>A transaction of the master tool's, as <see cref="MasterDatabase"/> takes one.</summary>
+    public Task<T> AsMasterAsync<T>(Func<Transaction, Task<T>> work) => master.InTransactionAsync(MasterDatabase.Role, work, cancel);
 
     /// <summary>A change to the planted world, made and committed by the superuser before a statement is sent.</summary>
     public Task AsSuperuserAsync(string text, params (string Name, object Value)[] arguments) => superuser.RunAsync(text, cancel, arguments);
@@ -510,6 +610,7 @@ internal static class ServerAlone
         : statement.File == Path.Combine("Data", "TeamSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "SignInSql.cs") ? Sender.SignIn
         : statement.File == Path.Combine("Data", "SystemSql.cs") ? Sender.System
+        : statement.File == Path.Combine("Data", "MasterSql.cs") ? Sender.Master
         : null;
 
     /// <summary>The name of the field of our assemblies that holds a statement, as the scan names it; null where none does.</summary>
@@ -582,7 +683,7 @@ internal static class ServerAlone
         var policies = on is null ? "policies on" : "policies off";
         void Problem(int run, string what) => problems.Add($"{name} (run {run + 1}, {policies}): {what}");
 
-        var other = world.OtherOf(crossesTeams);
+        var other = world.OtherOf(crossesTeams, sender);
         var ran = new List<Ran>();
         var reached = false;
         for (var run = 0; run < sample.Runs; run++)

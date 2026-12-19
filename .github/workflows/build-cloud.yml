@@ -269,6 +269,9 @@ jobs:
       - name: Test the master tool's access script against stand-ins
         run: infra/bootstrap/master_access_test.sh
 
+      - name: Test the master-enrol script against stand-ins
+        run: infra/bootstrap/master_enrol_test.sh
+
       - name: Test the make-team script against stand-ins
         run: infra/bootstrap/make_team_test.sh
 

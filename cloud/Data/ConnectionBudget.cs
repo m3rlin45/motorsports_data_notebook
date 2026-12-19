@@ -11,8 +11,8 @@ namespace InfernoCloud.Data;
 /// </para>
 /// <para>
 /// As measured on staging's instance, the smallest size (2026-12-10): 25 connections, 3 kept for
-/// superusers and 2 to 3 held by Cloud SQL's own agent, so 19 are ours; the six limits add up to
-/// 20 (<see cref="Job"/>).
+/// superusers and 2 to 3 held by Cloud SQL's own agent, so 19 are ours; the seven limits add up to
+/// 22 (<see cref="Job"/>, <see cref="MasterLogin"/>).
 /// </para>
 /// </summary>
 public static class ConnectionBudget
@@ -47,4 +47,19 @@ public static class ConnectionBudget
     /// takes it.
     /// </summary>
     public const int Job = 1;
+
+    /// <summary>
+    /// The connections one instance of the master tool may hold (#434 B9; slice 8): one operator,
+    /// one request at a time.
+    /// </summary>
+    public const int MasterPool = 1;
+
+    /// <summary>
+    /// The most the master tool's login may hold: two revisions side by side during a rollout, one
+    /// instance of each (the service's <c>max_instance_count</c>, master.tf), a pool in each. Its
+    /// master-enrol command takes one more (<see cref="Command"/>), which is not added: a command
+    /// started while the service holds both is refused (ruling 82). With it the limits add up to
+    /// 22 against the 19 that are ours.
+    /// </summary>
+    public const int MasterLogin = 2 * 1 * MasterPool;
 }

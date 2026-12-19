@@ -42,7 +42,7 @@ output "database" {
 }
 
 output "settings" {
-  description = "What each service's revisions are told of the database, of the environment and (the sign-in service's) of where the mail key is kept, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off. The master tool has no database yet, and is told its environment alone."
+  description = "What each service's revisions are told of the database, of the environment and (the sign-in service's) of where the mail key is kept, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
   value = join(" ", [
     for service in ["server", "signin", "master"] :
     "${service}=${join(",", [for name, value in local.service_settings[service] : "${name}=${value}"])}"
@@ -61,8 +61,8 @@ output "ledger_bucket" {
 }
 
 output "commands" {
-  description = "The operator's commands (#434 B9), each a Cloud Run job that a run gives its image once the services serve it; empty where the switch is off."
-  value       = join(" ", keys(google_cloud_run_v2_job.command))
+  description = "The operator's commands (#434 B9), each a Cloud Run job that a run gives its image once the services serve it: the sign-in service's, then the master tool's; empty where the switch is off."
+  value       = join(" ", concat(keys(google_cloud_run_v2_job.command), [for job in google_cloud_run_v2_job.master_enrol : job.name]))
 }
 
 output "scheduled" {

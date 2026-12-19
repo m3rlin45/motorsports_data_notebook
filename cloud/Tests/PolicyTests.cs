@@ -167,6 +167,53 @@ public sealed class PolicyTests(TestCluster cluster)
 
     private const string SupportUsesTeam =
         "each role that works in a schema of migrator's may use it: grant usage on schema team to support_role";
+    /// <summary>
+    /// What 0011 adds to a deploy (slice 8, piece B2): the file, and the master tool's rights on its
+    /// five tables, in the policy script's order. The stack below it (0008 to 0010) adds its own
+    /// lines between 0007's and these.
+    /// </summary>
+    private static readonly string[] OperatorAccountsTaken =
+    [
+        "Applying 0011_operator_accounts.",
+        .. new[]
+        {
+            ("select", "operator_account"),
+            ("insert", "operator_account"),
+            ("update (removed_at)", "operator_account"),
+            ("select", "operator_credential"),
+            ("insert", "operator_credential"),
+            ("update (sign_count)", "operator_credential"),
+            ("update (last_used_at)", "operator_credential"),
+            ("delete", "operator_credential"),
+            ("select", "operator_enrolment"),
+            ("insert", "operator_enrolment"),
+            ("update (used_at)", "operator_enrolment"),
+            ("select", "operator_session"),
+            ("insert", "operator_session"),
+            ("update (ended_at)", "operator_session"),
+            ("select", "operator_ceremony"),
+            ("insert", "operator_ceremony"),
+            ("update (used_at)", "operator_ceremony"),
+        }.Select(grant =>
+            grant.Item1.StartsWith("update (", StringComparison.Ordinal)
+                ? $"master_role may update the column {grant.Item1[8..^1]} on operator.{grant.Item2}: grant {grant.Item1} on operator.{grant.Item2} to master_role"
+                : $"master_role may {grant.Item1} on operator.{grant.Item2}: grant {grant.Item1} on operator.{grant.Item2} to master_role"
+        ),
+    ];
+
+    /// <summary>Every row, less 0011's tables, which a deploy that applies it makes empty.</summary>
+    private static string OperatorAccountsAside(string rows) =>
+        string.Join(
+            '\n',
+            rows.Split('\n')
+                .Where(line =>
+                    line is not ("operator.operator_account: " or "operator.operator_ceremony: " or "operator.operator_credential: "
+                        or "operator.operator_enrolment: " or "operator.operator_session: ")
+                )
+        );
+
+    private const string MasterUsesOperator =
+        "each role that works in a schema of migrator's may use it: grant usage on schema operator to master_role";
     private const string SupportUsesGuard =
         "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to support_role";
 
@@ -219,6 +266,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to signin_role",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to guard_owner",
                 "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
+                MasterUsesOperator,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role",
                 SupportUsesGuard,
                 "each role that works in a schema of guard_owner's may use it: grant usage on schema guard to migrator",
@@ -263,11 +311,12 @@ public sealed class PolicyTests(TestCluster cluster)
                     + $"revoke all on database {TestCluster.Database} from public",
                 $"{connect} {TestCluster.Database} to {Catalog.PersonLogins}",
                 $"{connect} {TestCluster.Database} to \"{Logins.Jobs}\"",
+                $"{connect} {TestCluster.Database} to \"{Logins.Master}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.Migrator}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.Server}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.Setup}\"",
                 $"{connect} {TestCluster.Database} to \"{Logins.SignIn}\"",
-                "The roles script is new to this database: 12 change(s) made.",
+                "The roles script is new to this database: 13 change(s) made.",
                 "The policy script is new to this database: the migrate step applies it.",
             ],
             guard.Lines
@@ -323,11 +372,12 @@ public sealed class PolicyTests(TestCluster cluster)
                         + $"revoke all on database {rehearsal} from public",
                     $"{connect} {rehearsal} to {Catalog.PersonLogins}",
                     $"{connect} {rehearsal} to \"{Logins.Jobs}\"",
+                    $"{connect} {rehearsal} to \"{Logins.Master}\"",
                     $"{connect} {rehearsal} to \"{Logins.Migrator}\"",
                     $"{connect} {rehearsal} to \"{Logins.Server}\"",
                     $"{connect} {rehearsal} to \"{Logins.Setup}\"",
                     $"{connect} {rehearsal} to \"{Logins.SignIn}\"",
-                    "The roles script is new to this database: 12 change(s) made.",
+                    "The roles script is new to this database: 13 change(s) made.",
                     "The policy script is new to this database: the migrate step applies it.",
                 ],
                 guard.Lines
@@ -374,7 +424,7 @@ public sealed class PolicyTests(TestCluster cluster)
             Cancel
         );
         Assert.Equal(
-            "functions 0, default rights 0, schema rights 11, support role 0",
+            "functions 0, default rights 0, schema rights 12, support role 0",
             await look.ScalarAsync<string>(
                 $"""
                 select format('functions %s, default rights %s, schema rights %s, support role %s',
@@ -486,7 +536,7 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(
             "version 1, support role 0, support functions 0, support policies 0, guard_owner on the outbox 0, "
-                + "people connect f, limits jobrunner 1, migrator 1, server 8, setup 1, signin 8",
+                + "people connect f, limits jobrunner 1, master 2, migrator 1, server 8, setup 1, signin 8",
             await look.ScalarAsync<string>(
                 $"""
                 select format('version %s, support role %s, support functions %s, support policies %s, guard_owner on the outbox %s, '
@@ -965,6 +1015,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0008_support_person.",
                 "Applying 0009_passkey_labels.",
                 "Applying 0010_team_deletion.",
+                OperatorAccountsTaken[0],
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
                 "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
@@ -984,13 +1035,14 @@ public sealed class PolicyTests(TestCluster cluster)
                 "support_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
                 "system_role may select the column revoked_at on team.invitation: grant select (revoked_at) on team.invitation to system_role",
+                .. OperatorAccountsTaken[1..],
                 .. new[] { ("invitation", "invited_by"), ("invitation", "revoked_at"), ("invitation", "scoped"), ("invitation", "guardian_consent_at"),
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 30 change(s).",
+                "The policy script made 47 change(s).",
                 "The catalog test passed.",
-                "The database is at version 10.",
+                "The database is at version 11.",
             ],
             lines
         );
@@ -1135,7 +1187,7 @@ public sealed class PolicyTests(TestCluster cluster)
         var lines = await Migrate(MigrationFile.Shipped());
 
         Assert.Equal([.. BirthDateAndCountryTakenBack, .. TheSupportListTaken], lines);
-        Assert.Equal(rows, await EveryRowAsync(look, "operator.support_person"));
+        Assert.Equal(rows, OperatorAccountsAside(await EveryRowAsync(look, "operator.support_person")));
         Assert.Equal(
             "0 on the list, 0 people of one",
             await look.ScalarAsync<string>(
@@ -1162,8 +1214,9 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>
     /// What a deploy from the members tables says once it has taken back the release before's
     /// update of a birth date and of a country: 0007, then the support list (#434 B9) and its rights,
-    /// and a person's support person (0008), the web server's to write as the rest of a person, and
-    /// a passkey's name (0009), the sign-in service's to write.
+    /// and a person's support person (0008), the web server's to write as the rest of a person,
+    /// a passkey's name (0009), the sign-in service's to write; then the master tool's operator
+    /// accounts (0011) and its rights on them.
     /// </summary>
     private static readonly string[] TheSupportListTaken =
     [
@@ -1171,6 +1224,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "Applying 0008_support_person.",
         "Applying 0009_passkey_labels.",
         "Applying 0010_team_deletion.",
+        OperatorAccountsTaken[0],
         "team_role may update every column but a row's team on every table of team the web server writes: "
             + "grant update (support_person_id) on team.person to team_role",
         LabelGiven,
@@ -1178,10 +1232,11 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may select on operator.support_person: grant select on operator.support_person to signin_role",
         "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
         "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
+        .. OperatorAccountsTaken[1..],
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
-        "The policy script made 11 change(s).",
+        "The policy script made 28 change(s).",
         "The catalog test passed.",
-        "The database is at version 10.",
+        "The database is at version 11.",
     ];
 
     /// <summary>
@@ -1273,7 +1328,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 10, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 11, as the files are."],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1370,7 +1425,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 10, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 11, as the files are."],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1436,6 +1491,7 @@ public sealed class PolicyTests(TestCluster cluster)
             alter table account.credential drop column label;
             alter table account.webauthn_ceremony drop column user_id;
             {TeamMarksTakenAway}
+            {OperatorAccountsTakenAway}
             delete from {Migrator.VersionTable} where version >= 9;
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
             """,
@@ -1465,11 +1521,13 @@ public sealed class PolicyTests(TestCluster cluster)
                 MarksHeld,
                 "Applying 0009_passkey_labels.",
                 "Applying 0010_team_deletion.",
+                OperatorAccountsTaken[0],
                 LabelGiven,
                 .. MarkColumnsGiven,
-                "The policy script made 9 change(s).",
+                .. OperatorAccountsTaken[1..],
+                "The policy script made 26 change(s).",
                 "The catalog test passed.",
-                "The database is at version 10.",
+                "The database is at version 11.",
             ],
             lines
         );
@@ -1517,6 +1575,13 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>What a deploy says as it gives the sign-in service the update of a passkey's name (0009).</summary>
     private const string LabelGiven =
         "signin_role may update the column label on account.credential: grant update (label) on account.credential to signin_role";
+
+    /// <summary>
+    /// What 0011 adds, taken away by hand: the master tool's operator accounts, which an instance of
+    /// the release before does not hold.
+    /// </summary>
+    private const string OperatorAccountsTakenAway =
+        "drop table operator.operator_ceremony, operator.operator_session, operator.operator_enrolment, operator.operator_credential, operator.operator_account;";
 
     /// <summary>
     /// What 0010 and this release's policy script add, taken away by hand: the columns of a team's
@@ -1597,6 +1662,7 @@ public sealed class PolicyTests(TestCluster cluster)
             insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
             values (@team, uuidv7(), 'invited@alpha.example', 'driver', @person, @by, sha256(@person::text::bytea), now() + interval '7 days');
             {TeamMarksTakenAway}
+            {OperatorAccountsTakenAway}
             delete from {Migrator.VersionTable} where version >= 10;
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
             """,
@@ -1631,10 +1697,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 StatusGiven,
                 MarksHeld,
                 "Applying 0010_team_deletion.",
+                OperatorAccountsTaken[0],
                 .. MarkColumnsGiven,
-                "The policy script made 8 change(s).",
+                .. OperatorAccountsTaken[1..],
+                "The policy script made 25 change(s).",
                 "The catalog test passed.",
-                "The database is at version 10.",
+                "The database is at version 11.",
             ],
             lines
         );
@@ -1784,7 +1852,7 @@ public sealed class PolicyTests(TestCluster cluster)
             first = connection.RunAsync(SignInSql.HoldTeam.Text, Cancel, ("team", alpha.Team));
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding!.RollbackAsync(Cancel);
-            Assert.Equal("The database is at version 10.", (await migrating)[^1]);
+            Assert.Equal("The database is at version 11.", (await migrating)[^1]);
         }
 
         string ended;
@@ -1827,21 +1895,21 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (changeFirst)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 10.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 11.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 10."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 11."), (ended, migrated));
         }
 
         Assert.Equal(
             ended == "committed" ? "engineer" : "viewer",
             await look.ScalarAsync<string>("select role from team.membership where id = @id", Cancel, ("id", viewer))
         );
-        if (migrated != "The database is at version 10.")
+        if (migrated != "The database is at version 11.")
         {
             Assert.Equal(6, await look.ScalarAsync<int>($"select max(version) from {Migrator.VersionTable}", Cancel));
-            Assert.Equal("The database is at version 10.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 11.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -1918,6 +1986,7 @@ public sealed class PolicyTests(TestCluster cluster)
             drop table operator.support_person;
             alter table team.person drop column support_person_id;
             {TeamMarksTakenAway}
+            {OperatorAccountsTakenAway}
             delete from {Migrator.VersionTable} where version >= 6;
             {(audit with { Body = MastersMembershipAudit }).Create};
             revoke update on account.user_account from {Roles.SignIn};
@@ -2069,11 +2138,11 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (deadlock)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 10.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 11.") });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 10."), (ended, migrated));
+            Assert.Equal(("committed", "The database is at version 11."), (ended, migrated));
         }
 
         await using var look = cluster.AsSuperuser();
@@ -2085,7 +2154,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
         }
 
-        if (migrated != "The database is at version 10.")
+        if (migrated != "The database is at version 11.")
         {
             Assert.Equal(
                 "version 5, no birth date",
@@ -2098,7 +2167,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     Cancel
                 )
             );
-            Assert.Equal("The database is at version 10.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal("The database is at version 11.", (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -2136,7 +2205,7 @@ public sealed class PolicyTests(TestCluster cluster)
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding.RollbackAsync(Cancel);
 
-            Assert.Equal("The database is at version 10.", (await migrating.WaitAsync(TimeSpan.FromMinutes(2), Cancel))[^1]);
+            Assert.Equal("The database is at version 11.", (await migrating.WaitAsync(TimeSpan.FromMinutes(2), Cancel))[^1]);
             await first.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
             foreach (var statement in statements.Skip(1))
             {

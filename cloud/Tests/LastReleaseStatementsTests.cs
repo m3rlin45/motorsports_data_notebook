@@ -229,6 +229,7 @@ internal static class Released
         ["Data/SignInAcrossTeamsSql.cs"] = SignInDatabase.Role,
         ["Data/TeamSql.cs"] = TeamDatabase.Role,
         ["Data/SystemSql.cs"] = SystemDatabase.Role,
+        ["Data/MasterSql.cs"] = MasterDatabase.Role,
     };
 
     /// <summary>

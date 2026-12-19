@@ -46,6 +46,7 @@ internal sealed class Sample<TArguments, TRow>(Statement<TArguments, TRow> state
                 {
                     Sender.Server => await senders.AsServerAsync(request => request.RunAsync(writes, arguments)),
                     Sender.SignIn => await senders.AsSignInAsync(transaction => transaction.RunAsync(writes, arguments)),
+                    Sender.Master => await senders.AsMasterAsync(transaction => transaction.RunAsync(writes, arguments)),
                     _ => await senders.AsSystemAsync(transaction => transaction.RunAsync(writes, arguments)),
                 }
             );
@@ -56,6 +57,7 @@ internal sealed class Sample<TArguments, TRow>(Statement<TArguments, TRow> state
             {
                 Sender.Server => await senders.AsServerAsync(request => request.ReadAsync(statement, arguments)),
                 Sender.SignIn => await senders.AsSignInAsync(transaction => transaction.ReadAsync(statement, arguments)),
+                Sender.Master => await senders.AsMasterAsync(transaction => transaction.ReadAsync(statement, arguments)),
                 _ => await senders.AsSystemAsync(transaction => transaction.ReadAsync(statement, arguments)),
             }
         );

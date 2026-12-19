@@ -1,113 +1,314 @@
-// The master tool's page (#434 B9; slice 8, piece B1): a throwaway check, until the tool's own
-// sign-in replaces it, that this browser and a security key make a credential whose relying-party ID
-// is this page's host (the service's run.app address), with the user verified. It sends nothing
-// and keeps nothing: the credential lives in this page's memory alone and the page makes no
-// request. The key is asked not to keep a discoverable credential, which is a request and not a
-// guarantee: a phone over hybrid or a password manager may keep one, registered nowhere.
+// The master tool's page (#434 B9; slice 8, piece B2): an operator's enrolment from the link the
+// master-enrol script printed, sign-in with a security key, the home page, and a further key added
+// under a touch of one the operator has. One page, at /, for all of them.
+//
+// Nothing is kept in storage. The session is a cookie the page never sees (HttpOnly), sent with the
+// page's own requests alone (same-origin); IAP's own cookie goes with them the same way. Every
+// WebAuthn call is made in a press itself, with nothing awaited before it: Safari asks for a user's
+// gesture. Every text the service sends (an operator's name, a team's) is put in as text.
 "use strict";
 
-// What the authenticator data's flags byte says (WebAuthn, section 6.1): user present, user
-// verified, backup eligible, backed up.
-function flagsOf(authenticatorData) {
-  const flags = new Uint8Array(authenticatorData)[32];
+const texts = {
+  touch: "Inferno Racing: operator. Touch your security key.",
+  secondKey: "Enrol your second security key before anything else. Keep the two apart.",
+  enrol: "Enrol your security key. It is the first of two: the second is enrolled once you are signed in.",
+  enrolGone: "This enrolment link has been used, has expired, or is not one. Ask for a new one.",
+  refused: "That did not work. Nothing was changed.",
+  lost: "The service did not answer. Reload the page; if Google asks you to sign in again, do.",
+  approve: "Touch a security key you have already enrolled, to let the new one in.",
+  newKey: "Now touch the new security key.",
+  added: "The new key is enrolled.",
+  signedOut: "You are signed out.",
+};
+
+// The request every write of the page makes: JSON, the write header the service holds every page's
+// write to, the page's cookies (the session's and IAP's) and nothing cached.
+function requestOf(body) {
   return {
-    userPresent: (flags & 0x01) !== 0,
-    userVerified: (flags & 0x04) !== 0,
-    backupEligible: (flags & 0x08) !== 0,
-    backedUp: (flags & 0x10) !== 0,
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Inferno": "1" },
+    body: JSON.stringify(body),
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
   };
 }
 
-function random(length) {
-  return crypto.getRandomValues(new Uint8Array(length));
+// A write to the service. The body of an answer other than 200 is not read: a refusal says nothing
+// of why. Status 0 where the service did not answer (or IAP sent the request elsewhere).
+async function post(path, body) {
+  try {
+    const response = await fetch(path, requestOf(body));
+    return { status: response.status, body: response.ok ? await response.json() : null };
+  } catch {
+    return { status: 0, body: null };
+  }
 }
 
-// The options of the check's credential: for this host, a hardware key, the user verified.
-function creationOptions(host) {
+// The enrolment's token in an address's fragment (#enrol=TOKEN): base64url of 32 bytes, or null.
+function enrolmentToken(hash) {
+  const match = /^#enrol=([A-Za-z0-9_-]{43})$/.exec(hash);
+  return match === null ? null : match[1];
+}
+
+function fromBase64Url(text) {
+  const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+function toBase64Url(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// The options of a registration in WebAuthn's JSON form, as the browser's create() takes them.
+function creationOptions(json) {
+  if (typeof PublicKeyCredential !== "undefined" && typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function") {
+    return PublicKeyCredential.parseCreationOptionsFromJSON(json);
+  }
   return {
-    rp: { id: host, name: "Inferno Racing operator (check)" },
-    user: { id: random(16), name: "check", displayName: "Security key check" },
-    challenge: random(32),
-    pubKeyCredParams: [
-      { type: "public-key", alg: -7 },
-      { type: "public-key", alg: -8 },
-      { type: "public-key", alg: -257 },
-    ],
-    authenticatorSelection: {
-      authenticatorAttachment: "cross-platform",
-      residentKey: "discouraged",
-      requireResidentKey: false,
-      userVerification: "required",
-    },
-    hints: ["security-key"],
-    attestation: "none",
-    timeout: 120000,
+    ...json,
+    challenge: fromBase64Url(json.challenge),
+    user: { ...json.user, id: fromBase64Url(json.user.id) },
+    excludeCredentials: (json.excludeCredentials ?? []).map((c) => ({ ...c, id: fromBase64Url(c.id) })),
   };
 }
 
-function describe(error) {
-  return error && error.name ? error.name + ": " + error.message : String(error);
+// The options of an assertion in WebAuthn's JSON form, as the browser's get() takes them.
+function requestOptions(json) {
+  if (typeof PublicKeyCredential !== "undefined" && typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function") {
+    return PublicKeyCredential.parseRequestOptionsFromJSON(json);
+  }
+  return {
+    ...json,
+    challenge: fromBase64Url(json.challenge),
+    allowCredentials: (json.allowCredentials ?? []).map((c) => ({ ...c, id: fromBase64Url(c.id) })),
+  };
+}
+
+// A credential in WebAuthn's JSON form, as the browser's toJSON() writes it; written from its
+// members where there is no toJSON().
+function credentialJson(credential) {
+  if (typeof credential.toJSON === "function") {
+    return credential.toJSON();
+  }
+  const response = credential.response;
+  const json = {
+    id: credential.id,
+    rawId: toBase64Url(credential.rawId),
+    type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment ?? undefined,
+    clientExtensionResults: credential.getClientExtensionResults ? credential.getClientExtensionResults() : {},
+    response: { clientDataJSON: toBase64Url(response.clientDataJSON) },
+  };
+  if (response.attestationObject !== undefined) {
+    json.response.attestationObject = toBase64Url(response.attestationObject);
+    json.response.transports = response.getTransports ? response.getTransports() : [];
+  } else {
+    json.response.authenticatorData = toBase64Url(response.authenticatorData);
+    json.response.signature = toBase64Url(response.signature);
+    json.response.userHandle = response.userHandle ? toBase64Url(response.userHandle) : undefined;
+  }
+  return json;
+}
+
+// A time the service sent, as the operator's browser writes it; "never" for none.
+function when(text) {
+  return text === null ? "never" : new Date(text).toLocaleString();
+}
+
+// What the home page shows of an answer: the lines of the keys, whether a second key is asked for
+// before anything else, and the teams, where there are any to show.
+function homeView(home) {
+  return {
+    name: home.name,
+    keys: home.keys.map((key) => "Key " + key.place + ": enrolled " + when(key.createdAt) + ", last used " + when(key.lastUsedAt)),
+    notice: home.secondKeyNeeded ? texts.secondKey : null,
+    teams: home.secondKeyNeeded || home.teams === null ? null : home.teams.map((team) => team.name + " (" + team.status + ")"),
+    canAddKey: home.keys.length < 4,
+  };
 }
 
 if (typeof document !== "undefined") {
-  const host = window.location.hostname;
-  const outcome = document.getElementById("outcome");
-  const use = document.getElementById("use");
-  let made = null;
+  const say = (text) => {
+    const element = document.getElementById("said");
+    element.textContent = text ?? "";
+    element.hidden = text === null;
+  };
+  const show = (id) => {
+    for (const section of ["enrolment", "sign-in", "home"]) {
+      document.getElementById(section).hidden = section !== id;
+    }
+  };
+  const press = (id, enabled) => {
+    document.getElementById(id).disabled = !enabled;
+  };
 
-  // Each ceremony is started in the click itself, with nothing awaited first: Safari asks for a
-  // user's gesture.
-  document.getElementById("make").addEventListener("click", () => {
-    outcome.textContent = "Touch your security key.";
-    made = null;
-    use.disabled = true;
-    navigator.credentials.create({ publicKey: creationOptions(host) }).then(
-      (credential) => {
-        made = credential.rawId;
-        const flags = credential.response.getAuthenticatorData ? flagsOf(credential.response.getAuthenticatorData()) : null;
-        const transports = credential.response.getTransports ? credential.response.getTransports().join(", ") : "not said";
-        outcome.textContent = [
-          "Made a credential for " + host + ".",
-          "User verified: " + (flags ? (flags.userVerified ? "yes" : "NO") : "not said"),
-          "Backup eligible (a synced passkey, not a hardware key): " + (flags ? (flags.backupEligible ? "YES" : "no") : "not said"),
-          "Transports: " + transports,
-          "Nothing was sent. Touch the key again to check that it signs for this address.",
-        ].join("\n");
-        use.disabled = false;
-      },
-      (error) => {
-        outcome.textContent = "No credential was made for " + host + ".\n" + describe(error);
-      },
+  // A ceremony the next press answers: its id and its options, made before the press.
+  let enrolling = null;
+  let signingIn = null;
+  let approving = null;
+  let registering = null;
+
+  async function openHome() {
+    const answer = await post("/api/home", {});
+    if (answer.status === 401) {
+      await openSignIn();
+      return;
+    }
+    if (answer.status !== 200) {
+      say(texts.lost);
+      return;
+    }
+    const view = homeView(answer.body);
+    document.getElementById("name").textContent = view.name;
+    const keys = document.getElementById("keys");
+    keys.replaceChildren(...view.keys.map((line) => Object.assign(document.createElement("li"), { textContent: line })));
+    const notice = document.getElementById("notice");
+    notice.textContent = view.notice ?? "";
+    notice.hidden = view.notice === null;
+    const teams = document.getElementById("teams");
+    document.getElementById("registry").hidden = view.teams === null;
+    teams.replaceChildren(...(view.teams ?? []).map((line) => Object.assign(document.createElement("li"), { textContent: line })));
+    press("add-key", view.canAddKey);
+    press("approve-key", false);
+    press("new-key", false);
+    show("home");
+  }
+
+  async function openSignIn() {
+    show("sign-in");
+    press("sign-in-key", false);
+    const opened = await post("/api/sign-in/begin", {});
+    if (opened.status !== 200) {
+      say(texts.lost);
+      return;
+    }
+    signingIn = opened.body;
+    say(null);
+    press("sign-in-key", true);
+  }
+
+  async function openEnrolment(token) {
+    show("enrolment");
+    press("enrol-key", false);
+    const opened = await post("/api/enrol/begin", { token });
+    if (opened.status !== 200) {
+      say(opened.status === 400 ? texts.enrolGone : texts.lost);
+      return;
+    }
+    enrolling = opened.body;
+    say(null);
+    press("enrol-key", true);
+  }
+
+  // The answer to a ceremony, sent to its route; then the home page, or what went wrong.
+  async function finish(route, ceremony, credential, then) {
+    const answer = await post(route, { ceremony, credential: credentialJson(credential) });
+    if (answer.status === 200) {
+      await then(answer.body);
+    } else if (answer.status === 401) {
+      await openSignIn();
+    } else {
+      say(answer.status === 400 ? texts.refused : texts.lost);
+    }
+  }
+
+  document.getElementById("enrol-key").addEventListener("click", () => {
+    if (enrolling === null) {
+      return;
+    }
+    const { ceremony, options } = enrolling;
+    enrolling = null;
+    press("enrol-key", false);
+    say(texts.touch);
+    navigator.credentials.create({ publicKey: creationOptions(options) }).then(
+      (credential) => finish("/api/enrol/finish", ceremony, credential, () => { say(null); return openHome(); }),
+      () => say(texts.enrolGone),
     );
   });
 
-  use.addEventListener("click", () => {
-    if (made === null) {
+  document.getElementById("sign-in-key").addEventListener("click", () => {
+    if (signingIn === null) {
       return;
     }
-    outcome.textContent = "Touch your security key again.";
-    navigator.credentials
-      .get({
-        publicKey: {
-          rpId: host,
-          challenge: random(32),
-          allowCredentials: [{ type: "public-key", id: made }],
-          userVerification: "required",
-          timeout: 120000,
-        },
-      })
-      .then(
-        (assertion) => {
-          const flags = flagsOf(assertion.response.authenticatorData);
-          outcome.textContent = [
-            "The key signed for " + host + ".",
-            "User verified: " + (flags.userVerified ? "yes" : "NO"),
-            "Nothing was sent. Reload the page and the page forgets the credential.",
-          ].join("\n");
-        },
-        (error) => {
-          outcome.textContent = "The key did not sign for " + host + ".\n" + describe(error);
-        },
-      );
+    const { ceremony, options } = signingIn;
+    signingIn = null;
+    press("sign-in-key", false);
+    say(texts.touch);
+    navigator.credentials.get({ publicKey: requestOptions(options) }).then(
+      (credential) => finish("/api/sign-in/finish", ceremony, credential, () => { say(null); return openHome(); }),
+      () => { say(texts.refused); return openSignIn(); },
+    );
   });
+
+  // Adding a key: the approval's options first (no WebAuthn call), then a press for each touch.
+  document.getElementById("add-key").addEventListener("click", async () => {
+    press("add-key", false);
+    const opened = await post("/api/keys/add/begin", {});
+    if (opened.status === 401) {
+      await openSignIn();
+      return;
+    }
+    if (opened.status !== 200) {
+      say(opened.status === 400 ? texts.refused : texts.lost);
+      return;
+    }
+    approving = opened.body;
+    say(texts.approve);
+    press("approve-key", true);
+  });
+
+  document.getElementById("approve-key").addEventListener("click", () => {
+    if (approving === null) {
+      return;
+    }
+    const { ceremony, options } = approving;
+    approving = null;
+    press("approve-key", false);
+    navigator.credentials.get({ publicKey: requestOptions(options) }).then(
+      (credential) =>
+        finish("/api/keys/add/approve", ceremony, credential, (opened) => {
+          registering = opened;
+          say(texts.newKey);
+          press("new-key", true);
+        }),
+      () => say(texts.refused),
+    );
+  });
+
+  document.getElementById("new-key").addEventListener("click", () => {
+    if (registering === null) {
+      return;
+    }
+    const { ceremony, options } = registering;
+    registering = null;
+    press("new-key", false);
+    navigator.credentials.create({ publicKey: creationOptions(options) }).then(
+      (credential) => finish("/api/keys/add/finish", ceremony, credential, () => { say(texts.added); return openHome(); }),
+      () => say(texts.refused),
+    );
+  });
+
+  document.getElementById("sign-out").addEventListener("click", async () => {
+    await post("/api/sign-out", {});
+    say(texts.signedOut);
+    await openSignIn();
+  });
+
+  // The enrolment's token leaves the address bar before anything else: a link is used once.
+  const token = enrolmentToken(window.location.hash);
+  if (window.location.hash !== "") {
+    history.replaceState(null, "", window.location.pathname);
+  }
+  if (token !== null) {
+    openEnrolment(token);
+  } else {
+    openHome();
+  }
 }
