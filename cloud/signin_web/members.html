@@ -65,6 +65,18 @@
           <h2>Invite someone</h2>
           <ul class="people"><li id="invite-entry"></li></ul>
         </section>
+
+        <section id="audit-part" hidden>
+          <h2>What was done in this team</h2>
+          <p>
+            Who changed the team's members, invitations and support, and when, newest first. It goes
+            back 180 days: older entries are deleted. The owner and admins see it.
+          </p>
+          <button id="audit-show" type="button">Show what was done</button>
+          <p id="audit-none" hidden>Nothing yet.</p>
+          <ul id="audit" class="people"></ul>
+          <button id="audit-more" type="button" hidden>Show older</button>
+        </section>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>

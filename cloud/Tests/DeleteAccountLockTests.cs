@@ -369,6 +369,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
     public async Task ARoleChangeFirstIsWaitedForAndTheAccountThenDeleted()
     {
         var scene = await SceneAsync();
+        var deesPerson = await Look<Guid>("select person_id from team.membership where id = @id", ("id", scene.InAlpha));
         var ownersPass = await OwnersPassAsync(scene.Alpha);
         Task<SignInStep<RoleChanged>> changing;
         Task<SignInStep<AccountDeletion>> deleting;
@@ -389,7 +390,7 @@ public sealed class DeleteAccountLockTests(TestCluster cluster)
         Assert.Equal(("driver", "viewer"), Done(await changing.WaitAsync(Ends, Cancel)) is var changed ? (changed.From, changed.To) : default);
         Assert.Equal(2, Done(await deleting.WaitAsync(Ends, Cancel)).Memberships);
         Assert.Equal(
-            "membership removed membership " + scene.InAlpha + ", user " + scene.Dee + ", role viewer",
+            "membership removed membership " + scene.InAlpha + ", user " + scene.Dee + ", person " + deesPerson + ", role viewer",
             await Look<string>(
                 "select action || ' ' || target_kind || ' ' || target_id || ', ' || detail from team.audit_outbox where team_id = @team and target_id = @target and action = 'membership removed'",
                 ("team", scene.Alpha.Team),

@@ -1504,3 +1504,204 @@ test("End now that is done says the support person can no longer see the team", 
 
   assert.equal(page.text("done"), "Sam Support can no longer see Alpha Racing.");
 });
+
+// --- The team's audit log ---
+
+const auditEntry = (id, action, actorKind, more = {}) => ({
+  id,
+  at: "2026-12-17T09:00:00+00:00",
+  actorKind,
+  actorName: null,
+  action,
+  target: null,
+  details: [],
+  ...more,
+});
+
+const part = (kind, more = {}) => ({ kind, text: null, name: null, at: null, ...more });
+
+const auditEntries = [
+  auditEntry("a-9", "support reader entered", "support reader", { details: [part("why", { text: markup })] }),
+  auditEntry("a-8", "address changed", "user", {
+    actorName: "Dan Driver",
+    target: "Dan Driver",
+    details: [part("text", { text: "from dan@example.com to dan@example.org" })],
+  }),
+  auditEntry("a-7", "membership made", "operator", {
+    target: "Inferno Racing support (Bo)",
+    details: [
+      part("member", { name: "Inferno Racing support (Bo)" }),
+      part("role", { text: "viewer" }),
+      part("until", { at: "2026-12-19T14:51:34.432419+00:00" }),
+      part("support", { text: "An outage, again" }),
+      part("by the operator"),
+    ],
+  }),
+  auditEntry("a-6", "invitation made", "person", {
+    actorName: markup,
+    target: "Pat Engineer",
+    details: [part("role", { text: "engineer" }), part("person", { name: "Pat Engineer" }), part("scoped"), part("guardian's consent")],
+  }),
+  auditEntry("a-5", "membership removed", "user", { details: [part("member"), part("role", { text: "driver" })] }),
+  auditEntry("a-4", "something new", "database role", { details: [part("other", { text: "a thing, an id" })] }),
+  auditEntry("a-3", "team made", "a kind not known", { details: [part("owner", { name: "Hana Mori" }), part("by invitation")] }),
+  auditEntry("a-2", "membership changed", "person", {
+    actorName: "Hana Mori",
+    target: "Kid Driver",
+    details: [
+      part("member", { name: "Kid Driver" }),
+      part("role", { text: "driver" }),
+      part("guardian's consent", { at: "2026-12-01T10:00:00+00:00" }),
+      part("confirmed by"),
+      part("a kind the page does not know", { text: "what it says" }),
+    ],
+  }),
+  auditEntry("a-1", "account recovered", "user", { actorName: markup, target: markup, details: [] }),
+  auditEntry("a-0", "membership removed", "person", {
+    actorName: "Hana Mori",
+    target: "Kenji Sato",
+    details: [part("member", { name: "Kenji Sato" }), part("role", { text: "driver" })],
+  }),
+];
+
+// A line's pieces as text, a time as the instant it holds.
+const pieces = (shown) =>
+  shown.children.map((each) => (typeof each === "string" ? each : each.tag === "time" ? `<${each.dateTime}>` : textOf(each))).join("");
+
+// The log's entries as the page shows them: what was done, by whom (without the time), and what it says besides.
+const auditShown = (page) =>
+  page.found.get("audit").children.map((item) => [
+    textOf(item.children[0]) + item.children.slice(1).filter((each) => typeof each === "string").join(""),
+    item.children
+      .find((each) => each.className === "detail")
+      .children.filter((each) => typeof each === "string")
+      .join("")
+      .replace(/, $/, ""),
+    ((detail) => (detail === undefined ? null : pieces(detail)))(item.children.filter((each) => each.className === "detail")[1]),
+  ]);
+
+test("the log is offered to an owner and an admin, closed, and read only when asked for; an engineer's page has none", async () => {
+  for (const role of ["owner", "admin"]) {
+    const page = await openedAsRole(role);
+    assert.equal(page.shown("audit-part"), true);
+    assert.deepEqual([page.shown("audit-show"), page.shown("audit-more"), page.shown("audit-none")], [true, false, false]);
+    assert.equal(page.found.get("audit").children.length, 0);
+    assert.ok(!page.paths().includes("/api/members/audit"));
+  }
+  const engineer = await signedIn([{ id: alpha, name: "Alpha Racing", role: "engineer" }], { "/api/members/read": answer(200, own) });
+  assert.equal(engineer.shown("audit-part"), false);
+});
+
+test("Show what was done reads the newest page with the team's pass, newest first, every entry put in as text in the page's words; an action or a kind it has no words for is shown as written; support is never named but as Inferno Racing support; what an entry says besides is put part by part in the page's words, a role as the members list says it, a time in the reader's clock, a person the team has no more as a former member, the person the entry names not said twice, and a part it has no words for labelled", async () => {
+  const page = await openedAsRole("owner", { "/api/members/audit": answer(200, { entries: auditEntries, more: false }) });
+  page.found.get("audit-show").fire("click");
+  await settle();
+
+  assert.equal(page.paths().at(-1), "/api/members/audit");
+  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: null });
+  assert.deepEqual(auditShown(page), [
+    ["Support read the team's data", "By Inferno Racing support", "Why: " + markup],
+    ["Email address changed: Dan Driver", "By Dan Driver", "From dan@example.com to dan@example.org"],
+    [
+      "Member added: Inferno Racing support (Bo)",
+      "By Inferno Racing support",
+      "As a viewer; until <2026-12-19T14:51:34.432419+00:00>; why: An outage, again; let in by Inferno Racing",
+    ],
+    ["Invitation sent: Pat Engineer", "By " + markup, "As an engineer; scoped; with a guardian's consent"],
+    ["Member removed", "By someone no longer in the team", "Member: a former member; as a driver"],
+    ["something new", "By the service", "Also recorded: a thing, an id"],
+    ["The team was made", "By a kind not known", "Owner: Hana Mori; invited by email"],
+    [
+      "Membership changed: Kid Driver",
+      "By Hana Mori",
+      "As a driver; a guardian's consent confirmed <2026-12-01T10:00:00+00:00>; confirmed by a former member; also recorded: a kind the page does not know what it says",
+    ],
+    ["Account recovered by email: " + markup, "By " + markup, null],
+    ["Member removed: Kenji Sato", "By Hana Mori", "As a driver"],
+  ]);
+  const time = page.found.get("audit").children[0].children.find((each) => each.className === "detail").children.find((each) => each.tag === "time");
+  assert.equal(time.dateTime, "2026-12-17T09:00:00+00:00");
+  assert.deepEqual([page.shown("audit-show"), page.shown("audit-more"), page.shown("audit-none")], [false, false, false]);
+  assert.equal(page.shown("team"), true);
+});
+
+test("Show older asks for the page after the last entry shown and adds it below, and is offered only while there are older ones", async () => {
+  let reads = 0;
+  const page = await openedAsRole("admin", {
+    "/api/members/audit": () =>
+      reads++ === 0
+        ? answer(200, { entries: auditEntries.slice(0, 2), more: true })
+        : answer(200, { entries: auditEntries.slice(2, 3), more: false }),
+  });
+  page.found.get("audit-show").fire("click");
+  await settle();
+  assert.equal(page.shown("audit-more"), true);
+
+  page.found.get("audit-more").fire("click");
+  await settle();
+
+  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: "a-8" });
+  assert.deepEqual(
+    auditShown(page).map((each) => each[0]),
+    ["Support read the team's data", "Email address changed: Dan Driver", "Member added: Inferno Racing support (Bo)"],
+  );
+  assert.equal(page.shown("audit-more"), false);
+});
+
+test("a log with no entry says so", async () => {
+  const page = await openedAsRole("owner", { "/api/members/audit": answer(200, { entries: [], more: false }) });
+  page.found.get("audit-show").fire("click");
+  await settle();
+
+  assert.equal(page.shown("audit-none"), true);
+  assert.equal(page.found.get("audit").children.length, 0);
+});
+
+test("a read of the log refused takes the team off the page and asks to sign in again; one the service could not answer says so and leaves the team shown", async () => {
+  const refused = await openedAsRole("owner", { "/api/members/audit": answer(400, { error: "refused" }) });
+  refused.found.get("audit-show").fire("click");
+  await settle();
+  assert.equal(refused.shown("team"), false);
+  assert.equal(refused.text("problem"), "This team's members cannot be shown. Sign in again to go on.");
+
+  const failed = await openedAsRole("owner", { "/api/members/audit": answer(503, { error: "unavailable" }) });
+  failed.found.get("audit-show").fire("click");
+  await settle();
+  assert.equal(failed.shown("team"), true);
+  assert.equal(failed.text("problem"), "Something went wrong on our side. Wait a minute, then try again.");
+  assert.equal(failed.shown("audit-show"), true);
+});
+
+test("a pass at its end is not sent for the log: the team is taken off the page", async () => {
+  let clock = 0;
+  const page = await opened({ "/api/members/audit": answer(200, { entries: [], more: false }) }, () => clock);
+  clock = 5 * 60 * 1000;
+  page.found.get("audit-show").fire("click");
+  await settle();
+
+  assert.ok(!page.paths().includes("/api/members/audit"));
+  assert.equal(page.shown("team"), false);
+});
+
+test("an open log is read again from its newest entry when the team is shown afresh after a step; a closed one is not read", async () => {
+  const page = await openedAsRole("owner", {
+    "/api/members/remove": answer(200, { removed: true }),
+    "/api/members/audit": answer(200, { entries: auditEntries.slice(0, 1), more: false }),
+  });
+  const end = async () => {
+    const entry = roleEntry(page, "Sam Support");
+    await pressIn(actionsOf(entry), "End now");
+    question(entry).children[1].fire("click");
+    await settle();
+  };
+  await end();
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/members/read"]);
+
+  page.found.get("audit-show").fire("click");
+  await settle();
+  await end();
+
+  assert.deepEqual(page.paths().slice(-3), ["/api/members/remove", "/api/members/read", "/api/members/audit"]);
+  assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: null });
+  assert.equal(page.text("done"), "Sam Support can no longer see Alpha Racing.");
+});
