@@ -3170,6 +3170,9 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, Assert.IsType<PostgresException>(failure.InnerException).SqlState);
         await using var look = cluster.AsSuperuser();
-        Assert.Equal("postgres", await look.ScalarAsync<string>("select proowner::regrole::text from pg_proc where proname = 'touch'", Cancel));
+        Assert.Equal(
+            await cluster.SuperuserAsync(Cancel),
+            await look.ScalarAsync<string>("select pg_get_userbyid(proowner)::text from pg_proc where proname = 'touch'", Cancel)
+        );
     }
 }

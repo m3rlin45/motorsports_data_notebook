@@ -347,12 +347,17 @@ public sealed class MembersTablesTests(TestCluster cluster)
 
     /// <summary>
     /// A driver's invitation of the team, written as the members tool will write it, naming a
-    /// person of its own and the owner as who invited; then changed by
-    /// <paramref name="change"/>, if any.
+    /// person of its own and the owner as who invited, with the id <paramref name="id"/> if one is
+    /// given; then changed by <paramref name="change"/>, if any.
     /// </summary>
-    private async Task<(Guid Invitation, Guid Person, byte[] Link)> DriverInvitationAsync(TeamOf team, string address, string? change = null)
+    private async Task<(Guid Invitation, Guid Person, byte[] Link)> DriverInvitationAsync(
+        TeamOf team,
+        string address,
+        string? change = null,
+        Guid? id = null
+    )
     {
-        var (invitation, person, link) = (Guid.CreateVersion7(), Guid.CreateVersion7(), World.MadeUp());
+        var (invitation, person, link) = (id ?? Guid.CreateVersion7(), Guid.CreateVersion7(), World.MadeUp());
         await SignIn(async connection =>
         {
             await connection.RunAsync("insert into team.person (team_id, id, name) values (@team, @id, 'A driver')", Cancel, ("team", team.Team), ("id", person));
@@ -405,6 +410,59 @@ public sealed class MembersTablesTests(TestCluster cluster)
             new PassToMake(World.MadeUp(), DateTimeOffset.UtcNow.AddMinutes(5)),
             Cancel
         );
+
+    /// <summary>
+    /// An acceptance answered with another team's link is refused: the ceremony was opened for one
+    /// team's invitation, and the link names another team's, whether that one has an id of its own
+    /// or the same id (an invitation's id is its team's alone: the table's key is the team and the
+    /// id, so only the team tells the two apart). The ceremony is used and nothing else is written:
+    /// no account, no membership, both invitations still pending.
+    /// </summary>
+    [Theory]
+    [InlineData("an id of its own")]
+    [InlineData("the same id")]
+    public async Task AnAcceptanceAnsweredWithAnotherTeamsLinkIsRefused(string bravosId)
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var b = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await using var database = cluster.Service(TestCluster.Logins.SignIn);
+        var signIn = new SignInDatabase(database);
+
+        var (alphas, alphasPerson, alphasLink) = await DriverInvitationAsync(a, "driver@alpha.example");
+        var (bravos, bravosPerson, bravosLink) = await DriverInvitationAsync(
+            b,
+            "driver@bravo.example",
+            id: bravosId == "the same id" ? alphas : null
+        );
+        Assert.Equal(bravosId == "the same id", alphas == bravos);
+        var opened = Assert.IsType<InvitationOpening.Opened>(await OpenAsync(signIn, new InvitationKey(a.Team, alphasLink)));
+
+        Assert.IsType<InvitationAcceptance.Refused>(await AcceptAsync(signIn, new InvitationKey(b.Team, bravosLink), opened.Ceremony));
+
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(
+            "accounts 0, memberships 0, invitations pending 2; ceremony used",
+            await look.ScalarAsync<string>(
+                """
+                select format('accounts %s, memberships %s, invitations pending %s; ceremony %s',
+                    (select count(*) from account.user_account where email in ('driver@alpha.example', 'driver@bravo.example')),
+                    (select count(*) from team.membership where person_id in (@alphasPerson, @bravosPerson)),
+                    (select count(*) from team.invitation
+                        where ((team_id = @alpha and id = @alphas) or (team_id = @bravo and id = @bravos)) and accepted_at is null and email is not null),
+                    (select case when used_at is null then 'unused' else 'used' end from account.webauthn_ceremony where id = @ceremony))
+                """,
+                Cancel,
+                ("alphasPerson", alphasPerson),
+                ("bravosPerson", bravosPerson),
+                ("alpha", a.Team),
+                ("alphas", alphas),
+                ("bravo", b.Team),
+                ("bravos", bravos),
+                ("ceremony", opened.Ceremony)
+            )
+        );
+    }
 
     /// <summary>
     /// An invitation revoked is not accepted: its link does not open, and one opened before it was
