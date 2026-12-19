@@ -383,9 +383,10 @@ public static class Policies
         // and is past its age is found and deleted; a sign-in's last use is deleted where no
         // sign-in has its id, which is all the runner reads of a sign-in. It reads only the columns
         // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
-        // runner taken over learns nothing of whose a row is. Nothing is updated or added here,
-        // and no account, passkey or event is read; of the team tables and the operator's
-        // records, only what the clearing below reads.
+        // runner taken over learns nothing of whose a row is. Each delete is on the whole table, and
+        // a trigger on each (Functions.cs, #702, #709) refuses it any row the sweep would not take.
+        // Nothing is updated or added here, and no account, passkey or event is read; of the team
+        // tables and the operator's records, only what the clearing below reads.
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),

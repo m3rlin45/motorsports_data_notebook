@@ -43,8 +43,9 @@ public sealed record Function(
         + $"security {(Definer ? "definer" : "invoker")} set search_path = pg_catalog, pg_temp as $function${Body}$function$";
 
     /// <summary>
-    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9), and the
-    /// one on a person that a break-glass names (#434 B9).
+    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9), the one
+    /// on a person that a break-glass names (#434 B9), and the six that bound the job runner's
+    /// deletions to the rows its sweep takes (#702, #709).
     /// </summary>
     public static readonly Function[] All =
     [
@@ -637,6 +638,152 @@ public sealed record Function(
 
             """
         ),
+        // Which ceremonies the job runner deletes: those its sweep takes (SystemSql.SweepCeremony),
+        // expired over an hour ago or used over an hour ago, and no other, so that a runner taken
+        // over cannot end a sign-in, a registration or a recovery under way (#702). The runner's
+        // delete right on ceremonies is held by this alone, as the table has no row-level security;
+        // the condition is the sweep's own, column for column, and a null admits nothing. A
+        // recovery's deletion takes its ceremonies by the key's cascade, which runs as the tables'
+        // owner. Any other role is as it was.
+        new(
+            Roles.AccountSchema,
+            "webauthn_ceremony_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour' or now() - old.used_at > interval '1 hour', false) then
+                    raise exception 'ceremony %: not expired or used over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which passes the job runner deletes: those its sweep takes (SystemSql.SweepPass), expired
+        // over an hour ago, and no other, so that a runner taken over cannot end every sitting on
+        // the sign-in host (#702). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "page_pass_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour', false) then
+                    raise exception 'pass %: not expired over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which codes the job runner deletes: those its sweep takes (SystemSql.SweepCode), expired over
+        // an hour ago or used over an hour ago, and no other, so that a runner taken over cannot
+        // break a sign-in on its way to the web app (#702). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "auth_code_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour' or now() - old.used_at > interval '1 hour', false) then
+                    raise exception 'code %: not expired or used over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which recoveries the job runner deletes: those its sweep takes (SystemSql.SweepRecovery),
+        // used, ended or expired and made over 48 hours ago, when no count reads them, and no
+        // other, so that a runner taken over cannot end a recovery under way, nor its ceremony with
+        // it by the key's cascade, nor start an account's count of recoveries again (#709). As for
+        // ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "recovery_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce((old.used_at is not null or old.ended_at is not null or old.expires_at < now()) and now() - old.created_at > interval '48 hours', false) then
+                    raise exception 'recovery %: not used, ended or expired and made over 48 hours ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which changes of address the job runner deletes: those its sweep takes
+        // (SystemSql.SweepAddressChange), used, ended or expired and asked for over 48 hours ago,
+        // and no other, so that a runner taken over cannot end a change under way nor start an
+        // account's count of changes again (#709). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "address_change_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce((old.used_at is not null or old.ended_at is not null or old.expires_at < now()) and now() - old.created_at > interval '48 hours', false) then
+                    raise exception 'change of address %: not used, ended or expired and asked for over 48 hours ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which sign-ins' last uses the job runner deletes: those its sweep takes
+        // (SystemSql.SweepSignInUse), whose sign-in is gone, and no other, so that a runner taken
+        // over cannot sign every browser out, as the guard admits a sign-in only with its last use
+        // (#709). It reads of a sign-in only its id, as the sweep does. As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "sign_in_use_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(not exists (select from account.sign_in s where s.id = old.sign_in_id), false) then
+                    raise exception 'last use of sign-in %: its sign-in is still there, so not the job runner''s to delete', old.sign_in_id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
     ];
 }
 
@@ -692,6 +839,48 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
             "team_mark_audit",
             "create trigger team_mark_audit after update on operator.team for each row execute function operator.team_mark_audit()",
             "CREATE TRIGGER team_mark_audit AFTER UPDATE ON operator.team FOR EACH ROW EXECUTE FUNCTION operator.team_mark_audit()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "webauthn_ceremony",
+            "webauthn_ceremony_delete",
+            "create trigger webauthn_ceremony_delete before delete on account.webauthn_ceremony for each row execute function account.webauthn_ceremony_delete()",
+            "CREATE TRIGGER webauthn_ceremony_delete BEFORE DELETE ON account.webauthn_ceremony FOR EACH ROW EXECUTE FUNCTION account.webauthn_ceremony_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "page_pass",
+            "page_pass_delete",
+            "create trigger page_pass_delete before delete on account.page_pass for each row execute function account.page_pass_delete()",
+            "CREATE TRIGGER page_pass_delete BEFORE DELETE ON account.page_pass FOR EACH ROW EXECUTE FUNCTION account.page_pass_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "auth_code",
+            "auth_code_delete",
+            "create trigger auth_code_delete before delete on account.auth_code for each row execute function account.auth_code_delete()",
+            "CREATE TRIGGER auth_code_delete BEFORE DELETE ON account.auth_code FOR EACH ROW EXECUTE FUNCTION account.auth_code_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "recovery",
+            "recovery_delete",
+            "create trigger recovery_delete before delete on account.recovery for each row execute function account.recovery_delete()",
+            "CREATE TRIGGER recovery_delete BEFORE DELETE ON account.recovery FOR EACH ROW EXECUTE FUNCTION account.recovery_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "address_change",
+            "address_change_delete",
+            "create trigger address_change_delete before delete on account.address_change for each row execute function account.address_change_delete()",
+            "CREATE TRIGGER address_change_delete BEFORE DELETE ON account.address_change FOR EACH ROW EXECUTE FUNCTION account.address_change_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "sign_in_use",
+            "sign_in_use_delete",
+            "create trigger sign_in_use_delete before delete on account.sign_in_use for each row execute function account.sign_in_use_delete()",
+            "CREATE TRIGGER sign_in_use_delete BEFORE DELETE ON account.sign_in_use FOR EACH ROW EXECUTE FUNCTION account.sign_in_use_delete()"
         ),
     ];
 }

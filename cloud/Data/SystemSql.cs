@@ -23,12 +23,14 @@ namespace InfernoCloud.Data;
 /// row's own ceremonies, which a recovery's deletion takes with it by the key's cascade; one of the
 /// clearing's holds the closed invitations of one team whose address it clears (the table has no
 /// trigger, and an address is in no key). The role reads only the columns these statements test,
-/// and no address (Policies.cs). A runner taken over could
-/// delete rows that are still live, which signs people out and starts the counts of recoveries
-/// and changes of address again, and clear the address of an invitation closed a day ago, which
-/// this does anyway; it can make nothing, change nothing else, read no address and see no open
-/// invitation, and only the runner's own account, or the pipeline that builds its image, reaches
-/// it.
+/// and no address (Policies.cs). Its delete of each kind is held by a trigger on its table to the
+/// rows the statement here would take (Functions.cs, #702, #709), the condition written there
+/// column for column, so a runner taken over signs nobody out, ends no sitting on the sign-in host,
+/// breaks no ceremony, recovery or change of address under way and starts no count again. It could
+/// still clear the address of an invitation closed a day ago, which this does anyway; it can make
+/// nothing, change nothing else,
+/// read no address and see no open invitation, and only the runner's own account, or the pipeline
+/// that builds its image, reaches it.
 /// </para>
 /// <para>
 /// Picking rows under <c>for update skip locked</c> would keep the sweep from waiting, but
