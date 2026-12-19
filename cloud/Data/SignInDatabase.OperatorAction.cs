@@ -66,7 +66,11 @@ public sealed partial class SignInDatabase
                     waiting.Hours,
                     refusal is null ? waiting.Email : null,
                     refusal is null ? waiting.OwnerName : null,
-                    refusal
+                    refusal,
+                    waiting.OperatorId,
+                    waiting.ApprovedWith,
+                    new DateTimeOffset(waiting.AskedAt, TimeSpan.Zero),
+                    new DateTimeOffset(waiting.ApprovedAt, TimeSpan.Zero)
                 );
             },
             cancel
@@ -90,7 +94,8 @@ public sealed partial class SignInDatabase
 
 /// <summary>
 /// An action the command took and started: its kind's columns, its address where it has one, and,
-/// where it was ended without its step, why (<see cref="Refused"/>; its address is then gone).
+/// where it was ended without its step, why (<see cref="Refused"/>; its address is then gone); and
+/// who asked for it, the key that approved it and when each was (UTC), for the operator's log.
 /// </summary>
 public sealed record ActionTaken(
     Guid Id,
@@ -102,5 +107,9 @@ public sealed record ActionTaken(
     short? Hours,
     string? Email,
     string? OwnerName,
-    string? Refused
+    string? Refused,
+    Guid Operator,
+    Guid ApprovedWith,
+    DateTimeOffset AskedAt,
+    DateTimeOffset ApprovedAt
 );

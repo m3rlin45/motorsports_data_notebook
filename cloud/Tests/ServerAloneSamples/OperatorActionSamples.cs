@@ -18,7 +18,23 @@ internal sealed class OperatorActionSamples : SampleFile
             Reads(
                 SignInSql.TakeAction,
                 None.Value,
-                new ActionWaiting(one.Waiting, "support person remove", null, null, world.SupportPerson, null, null, null, null, true, true)
+                new ActionWaiting(
+                    one.Waiting,
+                    "support person remove",
+                    null,
+                    null,
+                    world.SupportPerson,
+                    null,
+                    null,
+                    null,
+                    null,
+                    true,
+                    true,
+                    one.Account,
+                    one.Key,
+                    world.When.AddMinutes(-1),
+                    world.When
+                )
             ),
             Writes(SignInSql.StartAction, new ActionStart(one.Waiting, "execution of the sample"), 1),
             Writes(SignInSql.EndAction, new ActionEnd(one.Running, "support-person: done."), 1),

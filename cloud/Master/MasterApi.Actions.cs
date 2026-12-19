@@ -102,6 +102,57 @@ public static partial class MasterApi
             }
         );
 
+        // A person of the support list let into a team without its consent, by break-glass open.
+        api.MapPost(
+            BreakGlassOpenRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, MasterJson.Strict.BreakGlassOpenRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "actions/break-glass/open", "not the route's request");
+                }
+
+                // Kept as the command reads it, trimmed, so that the sentence says what is mailed.
+                var reason = request.Reason.Trim();
+                if (BreakGlassReason.Refusal(reason, request.Hours) is { } refused)
+                {
+                    return RefusedFor(logger, "actions/break-glass/open", refused);
+                }
+
+                return await AskAsync(
+                    http,
+                    logger,
+                    keys,
+                    master,
+                    "actions/break-glass/open",
+                    new ActionAsked(OperatorActions.BreakGlassOpen, request.Team, request.SupportPerson, null, null, null, reason, (short)request.Hours),
+                    cancel
+                );
+            }
+        );
+
+        // A break-glass ended, with every way in it gave, by break-glass end.
+        api.MapPost(
+            BreakGlassEndRoute,
+            async (HttpContext http, CancellationToken cancel) =>
+            {
+                if (await StrictJson.ReadAsync(http.Request, MasterJson.Strict.BreakGlassEndRequest, cancel) is not { } request)
+                {
+                    return RefusedFor(logger, "actions/break-glass/end", "not the route's request");
+                }
+
+                return await AskAsync(
+                    http,
+                    logger,
+                    keys,
+                    master,
+                    "actions/break-glass/end",
+                    new ActionAsked(OperatorActions.BreakGlassEnd, request.Team, request.SupportPerson, null, null, null, null, null),
+                    cancel
+                );
+            }
+        );
+
         // The touch's answer: the action approved, and the job started.
         api.MapPost(
             ActionApproveRoute,
@@ -267,7 +318,7 @@ public static partial class MasterApi
         new(
             row.Id,
             row.Kind,
-            OperatorActions.What(row.Kind, row.Name, row.ListedName),
+            OperatorActions.What(new OperatorActions.Stored(row.Kind, row.Name, null, null, null, row.ListedName, row.TeamId, row.TeamName, row.Hours, row.Reason)),
             row.OperatorName,
             Utc(row.AskedAt),
             row.ApprovedAt is { } approved ? Utc(approved) : null,
@@ -293,6 +344,12 @@ internal sealed record SupportAddRequest(string Email, string Name);
 
 /// <summary>A person to take off the support list, by the list's id.</summary>
 internal sealed record SupportRemoveRequest(Guid SupportPerson);
+
+/// <summary>A break-glass to open: the team, the person of the support list, its hours and its reason.</summary>
+internal sealed record BreakGlassOpenRequest(Guid Team, Guid SupportPerson, int Hours, string Reason);
+
+/// <summary>A break-glass to end: the team and the person of the support list.</summary>
+internal sealed record BreakGlassEndRequest(Guid Team, Guid SupportPerson);
 
 /// <summary>The touch's answer to an action's assertion.</summary>
 internal sealed record ActionAnswerRequest(Guid Action, JsonElement Credential);
@@ -330,6 +387,8 @@ internal sealed record ActionsAnswer(IReadOnlyList<ActionAnswer> Actions, IReadO
 [JsonSerializable(typeof(MakeTeamRequest))]
 [JsonSerializable(typeof(SupportAddRequest))]
 [JsonSerializable(typeof(SupportRemoveRequest))]
+[JsonSerializable(typeof(BreakGlassOpenRequest))]
+[JsonSerializable(typeof(BreakGlassEndRequest))]
 [JsonSerializable(typeof(ActionAnswerRequest))]
 [JsonSerializable(typeof(AskedAnswer))]
 [JsonSerializable(typeof(ApprovedAnswer))]
