@@ -23,13 +23,12 @@ namespace InfernoCloud.Data;
 /// row's own ceremonies, which a recovery's deletion takes with it by the key's cascade; one of the
 /// clearing's holds the closed invitations of one team whose address it clears (the table has no
 /// trigger, and an address is in no key). The role reads only the columns these statements test,
-/// and no address (Policies.cs). Its delete of a ceremony, a pass or a code is held by a trigger on
-/// each table to the rows the statement here would take (Functions.cs, #702), the condition
-/// written there column for column, so a runner taken over ends no sitting on the sign-in host and
-/// breaks no ceremony under way. It could still delete recoveries and changes of address that are
-/// live, which starts their counts again (a recovery's ceremonies going with it), and the last use
-/// of a live sign-in, which the guard then refuses (it joins the use), and clear the address of an
-/// invitation closed a day ago, which this does anyway; it can make nothing, change nothing else,
+/// and no address (Policies.cs). Its delete of each kind is held by a trigger on its table to the
+/// rows the statement here would take (Functions.cs, #702, #709), the condition written there
+/// column for column, so a runner taken over signs nobody out, ends no sitting on the sign-in host,
+/// breaks no ceremony, recovery or change of address under way and starts no count again. It could
+/// still clear the address of an invitation closed a day ago, which this does anyway; it can make
+/// nothing, change nothing else,
 /// read no address and see no open invitation, and only the runner's own account, or the pipeline
 /// that builds its image, reaches it.
 /// </para>
