@@ -163,6 +163,7 @@ command_of() {
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
     break-glass) echo "signin/InfernoCloud.SignIn.dll,break-glass" ;;
     master) echo "master/InfernoCloud.Master.dll" ;;
+    master-enrol) echo "master/InfernoCloud.Master.dll,enrol" ;;
     # TEMPORARY (#434, slice 5): proves mail in staging; goes once mail is proved there.
     prove-mail) echo "signin/InfernoCloud.SignIn.dll,prove-mail" ;;
     *)
@@ -172,17 +173,15 @@ command_of() {
   esac
 }
 
-# serves URL SERVICE [HEADER]: whether URL/health answers as that service and, where the service is
-# told of the environment's database, as signed in to it; HEADER is a file of authorization's, for
+# serves URL SERVICE [HEADER]: whether URL/health answers as that service and, where the environment
+# has a database, as signed in to it; HEADER is a file of authorization's, for
 # a service behind IAP. Every service of the image answers the same commit; its name is what tells
 # one from another. (With no run around it, as in CI's check of the image, there is no database to
 # ask of.)
 serves() {
   signed_in=""
   if [ -s "$RUN_DIR/database" ]; then
-    case ",$(settings_of "$2")," in
-      *",DATABASE_INSTANCE="*) signed_in=',"database":"ok"' ;;
-    esac
+    signed_in=',"database":"ok"'
   fi
   test "$(curl --silent --fail --max-time 30 ${3:+--header "@$3"} "$1/health")" = "{\"status\":\"ok\",\"service\":\"$2\"$signed_in}"
 }

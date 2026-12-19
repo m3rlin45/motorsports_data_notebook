@@ -106,9 +106,9 @@ cat > "$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 url="${*: -1}"
 # The master tool is behind IAP: asked with a header file that holds the stand-in JWT it answers
-# as itself (with no database); asked with none, a request that writes out its code is answered
-# $UNASKED (IAP's 401 by default), redirected to $UNASKED_TO, and with IAP's header where
-# $UNASKED_IAP is set (into the file of --dump-header); any other fails.
+# as itself (with $SIGNED_IN, as the other services); asked with none, a request that writes out
+# its code is answered $UNASKED (IAP's 401 by default), redirected to $UNASKED_TO, and with IAP's
+# header where $UNASKED_IAP is set (into the file of --dump-header); any other fails.
 if [[ "$url" == *master* ]]; then
   authorized=""
   dumped=""
@@ -133,7 +133,7 @@ if [[ "$url" == *master* ]]; then
   fi
   case "$url" in
     */version) printf '{"commit":"%s"}' "$SERVING" ;;
-    */health) [[ "$*" == *--write-out* ]] || printf '{"status":"ok","service":"master"}' ;;
+    */health) [[ "$*" == *--write-out* ]] || printf '{"status":"ok","service":"master"%s}' "${SIGNED_IN:-}" ;;
   esac
   exit 0
 fi
@@ -258,11 +258,12 @@ fresh() {
   echo "asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234" > "$work/workspace/run/image"
 }
 
-# with_master: staging as fresh leaves it, with the master tool too, behind IAP: told its environment
-# alone, as OpenTofu's `settings` has it.
-readonly SETTINGS_MASTER="INFERNO_ENVIRONMENT=staging"
+# with_master: staging as fresh leaves it, with the master tool too, behind IAP: told the database,
+# its own login and the environment, as OpenTofu's `settings` has it, and with its command.
+readonly SETTINGS_MASTER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=master@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging"
 with_master() {
   echo -n "server signin master" > "$work/workspace/run/services"
+  echo -n "make-team prove-mail master-enrol" > "$work/workspace/run/commands"
   echo -n "server=$SETTINGS_SERVER signin=$SETTINGS_SIGNIN master=$SETTINGS_MASTER" > "$work/workspace/run/settings"
   echo -n "master" > "$work/workspace/run/iap"
   echo "master-00007 https://candidate.master.example https://master.example" > "$work/workspace/run/revision.master"
@@ -317,7 +318,7 @@ expect "  by IAP's 401" said "master: the refusal is IAP's (401)"
 expect "  having asked it through IAP, with a JWT the pipeline signs for that address" called 'claims {"iss":"pipeline@inferno-racing-staging.iam.gserviceaccount.com","sub":"pipeline@inferno-racing-staging.iam.gserviceaccount.com","aud":"https://candidate.master.example/*"'
 expect "  as the pipeline's own account" called "iam service-accounts sign-jwt"
 expect "  answering this commit" said "https://candidate.master.example/version answers $COMMIT_A"
-expect "  as the master tool, with no database" said "https://candidate.master.example/health answers as master"
+expect "  as the master tool, signed in to the database" said "https://candidate.master.example/health answers as master"
 expect "  the others as before, with theirs" said "https://candidate.signin.example/health answers as signin"
 expect_not "  never printing the token" said "stand-in-jwt"
 expect_not "  nor leaving it behind" test -e "$work/workspace/run/authorization.master"
@@ -491,8 +492,7 @@ expect "  and leaves each revision where the later steps read it" grep --quiet "
 fresh staging
 with_master
 expect "deploy runs in staging with the master tool" step deploy
-expect "  the master tool, from the same image, by its own command, told its environment alone and given no socket" called "run deploy master --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll --no-traffic --tag=candidate --update-env-vars=$SETTINGS_MASTER"
-expect_not "  (no socket)" grep --quiet "run deploy master .*cloudsql" "$CALLS"
+expect "  the master tool, from the same image, by its own command, with the database's socket, its own login and the environment's name" called "run deploy master --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_MASTER"
 expect "  the web server as before" called "run deploy server --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=server/InfernoCloud.Server.dll --no-traffic --tag=candidate --set-cloudsql-instances=inferno-racing-staging:asia-northeast1:main --update-env-vars=$SETTINGS_SERVER"
 
 fresh production
@@ -553,6 +553,12 @@ expect "  giving make-team this run's image and its command, from the sign-in se
 expect "  and prove-mail (TEMPORARY) the same, with its own command" called "run jobs update prove-mail --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,prove-mail"
 expect "  and support-person the same, with its own command" called "run jobs update support-person --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,support-person"
 expect "  and break-glass the same, with its own command" called "run jobs update break-glass --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,break-glass"
+expect_not "  and starting nothing" called "run jobs execute"
+
+fresh staging
+with_master
+expect "commands runs in staging with the master tool's command" step commands
+expect "  giving master-enrol this run's image and its command, from the master tool's program" called "run jobs update master-enrol --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll,enrol"
 expect_not "  and starting nothing" called "run jobs execute"
 
 fresh production

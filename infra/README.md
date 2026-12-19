@@ -111,6 +111,7 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
 | `signin@…` | the sign-in service | takes `signin_role`: the accounts, and what a way in rests on. Eight connections |
 | `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, going through every team's id. One connection |
+| `master@…` | the master tool and its command `master-enrol` (below) | takes `master_role`: the operator's own accounts, keys, enrolments, sessions and ceremonies in `operator`, and reads the registry. Two connections (one instance, a pool of one, and a command) |
 
 | the support reader's | a person, by hand (below) | takes `support_role`: reads one team's rows after an entry, writes nothing. One connection. Not made by OpenTofu: it is a database user of the owner's own Google account, made by `bootstrap/support_reader.sh`, and its address is in no file |
 
@@ -119,7 +120,8 @@ connection. The limits are ceilings and not connections held: a pool opens one w
 needs it and closes it idle, and staging's services held none in most minutes of the day this
 was measured. **Their sum is not held to what the instance has** (#433, ruling 82): with no
 traffic the instance is overcommitted on purpose, and a shortage is put right when use shows
-one. With the job runner's one the limits add up to 20 against the 19 that are ours, over by one.
+one. With the job runner's one and the master tool's two the limits add up to 22 against the 19 that
+are ours, over by three.
 The other logins of #434 B4 come with what uses them.
 
 **What a login may do is its role's.** A role of ours cannot sign in; a login takes its role
@@ -414,6 +416,7 @@ makes can be run by nobody until the script says who.
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
 | `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
 | `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or function of the guard's |
+| `master_role` (the master tool) | in `operator` alone: its own five tables (`operator_account`, `operator_credential`, `operator_enrolment`, `operator_session`, `operator_ceremony`), adding rows; of an account, the update right on `removed_at` alone, which no statement uses yet but which a row lock asks for (a step holds the account first); of a key, moving its counter and last use, and deleting it (an enrolment that replaces the keys); of an enrolment, a session and a ceremony, marking it used or ended and nothing else. Reads the registry (`operator.team`). Nothing in `account` or `team`, no function of the guard's |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row) |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
@@ -1981,10 +1984,11 @@ Reached by IAM alone, never public.
 ## The master tool
 
 The operator's service (#434 B9; slice 8): `cloud/Master/`, the Cloud Run service `master` of the
-one image (`modules/platform/master.tf`, behind the switch). So far it is its shell: the pipeline's
-two routes and its own page, which it serves itself (`MasterPages.cs`, the files of
-`cloud/Master/pages/` compiled into the program), under the sign-in host's headers. It has no
-database, is told its environment alone and runs as an account with no role.
+one image (`modules/platform/master.tf`, behind the switch). It serves the pipeline's two routes
+and its own page itself (`MasterPages.cs`, the files of `cloud/Master/pages/` compiled into the
+program), under the sign-in host's headers, and its JSON API (`MasterApi.cs`): an operator's
+enrolment, sign-in with a security key, and their keys. It signs in to the database as `master@…`
+(the table of logins above), and its one command, `master-enrol`, lets an operator's first key in.
 
 - **Behind Identity-Aware Proxy, on its own `run.app` address.** IAP is on the Cloud Run service
   itself (generally available since 2026-03-13; no load balancer, no charge), with Google's
@@ -2033,11 +2037,7 @@ database, is told its environment alone and runs as an account with no role.
   | `master-<hash>-an.a.run.app` (the older form) | create, the host / `a.run.app` | made / `SecurityError` |
 
   Not measured: a hardware key's enrolment through IAP on staging, and Safari's and Firefox's
-  answers. The page's throwaway check (a button that makes a credential for the page's host with
-  the user verified, and uses it once) sends nothing and asks the key not to keep what it makes: a
-  request, not a guarantee, since a phone over hybrid or a password manager may keep a
-  discoverable credential all the same, which is then registered nowhere and opens nothing. It is
-  there to make that measurement with the owner's key.
+  answers (below, what staging shows).
 - If IAP cannot hold it, the runner-up is `gcloud run services proxy` to a service with no public
   ingress, reached on `localhost`.
 - **What the pages say, and what staging measures.** Read from Google's pages on IAP for Cloud
@@ -2063,6 +2063,102 @@ database, is told its environment alone and runs as an account with no role.
     later run of staging with it. Revert the commit: the revert's run destroys what the apply made
     (the service, its account, the three grants), leaving IAP's API on and its agent, which cost
     nothing. The fix then comes back as a new commit.
+
+
+**Operators' accounts and sign-in** (slice 8, piece B2; #433, ruling 112: the owner's two
+physical security keys, one in use and one to spare). The master tool's accounts are its own, in
+`operator` (`cloud/Schema/migrations/0011_operator_accounts.sql`), and share nothing with the
+users' but the passkey library:
+
+- **Tables.** `operator_account` (a name, live names unique), `operator_credential` (a key in place
+  1 to 4 of its operator; a key that may be copied to another device cannot be written),
+  `operator_enrolment` (a token's SHA-256, good for 15 minutes), `operator_session` (a token's
+  SHA-256, 10 minutes) and `operator_ceremony` (the library's state, 5 minutes; what it names is
+  held by its kind). The tool writes when each was made and when it ends, from its own clock (the
+  statement check admits no `now() + interval` in a statement), and a check holds the end to the
+  row's own start, so no row is written to last longer; whether it has ended is read against the
+  database's `now()`. A service clock ahead of the database's would lengthen each by the gap;
+  Cloud Run's and Cloud SQL's clocks are both Google's.
+- **The first key: `master-enrol`.** `infra/bootstrap/master_enrol.sh staging "NAME" [replace]`
+  makes a token on the operator's machine, starts the job (`master.tf`; the master tool's code,
+  account and login) with the name and the token's SHA-256 alone, and once the job says the
+  enrolment is made prints the link, `https://master-…run.app/#enrol=TOKEN`, nowhere but there. The
+  link opens once, within 15 minutes, and a later enrolment closes it. The page takes the token out
+  of the address bar before anything else. An operator who has keys is enrolled again only with
+  `replace`, the way back when both are lost: the keys are removed and the sessions ended in the
+  same transaction. Whoever holds the project's Owner role can run the job, and the Owner can do
+  anything in the project already (#433, rulings 79 and 81): the tool adds no way round that.
+- **Keys.** WebAuthn with the service's host as the relying-party ID (above; compiled into
+  `cloud/Service/Deployment.cs` as `MasterRelyingPartyId`, beside `MasterOrigin`), the origin
+  matched exactly, never in a frame; the user verified (the key's PIN); the credential
+  discoverable, so that signing in names nobody; no attestation asked for. A credential the
+  authenticator says may be copied to another device (backup eligible: a synced passkey) is
+  refused (what that proves is below). An operator has four keys at most and must have two before the tool does anything else: until then
+  its home page shows the keys and asks for the second (`KeysBeforeAnything`). A further key is
+  added in a session under a touch of a key the operator has: an assertion by one of their keys,
+  then the new key's registration, each a ceremony bound to the session.
+- **IAP's assertion first** (review of B1; the condition before the tool has any power). Told its
+  environment, the service takes no request, its page and the pipeline's two routes included,
+  without the JWT IAP signs for it in `x-goog-iap-jwt-assertion` (`cloud/Master/IapAssertion.cs`),
+  checked as Google's page on signed headers says: ES256 under a key of IAP's published set
+  (`https://www.gstatic.com/iap/verify/public_key-jwk`, fetched when first needed and kept an
+  hour; Google is asked at most once a minute, for an id the set lacks or after a failure; a
+  failure, ten seconds without an answer or a document with no P-256 key included, leaves the set
+  kept in place and is answered 503, Google's fault and not the caller's), the signature that key's, the
+  issuer `https://cloud.google.com/iap`, the audience the service's own
+  (`/projects/<number>/locations/asia-northeast1/services/master`, `MasterIapAudience` in
+  `Deployment.cs`, beside the origin it names the same project of), issued no later than now and
+  not expired, 30 seconds of skew either way, and lasting no more than IAP's ten minutes. The
+  caller is taken from it alone. Anything else is answered 403 with nothing more, and the log says
+  why without the address. An enrolment's or a sign-in's session is logged with its account and
+  IAP's subject (`sub`, Google's stable id of the identity), not the address. Nothing binds an
+  operator's account to that subject, and no piece planned so far does: any Google identity IAP
+  lets through may use any operator's key it holds, and the log is the only record of which did. A service account's assertion (the pipeline's, for its check) reaches
+  `GET /health` and `GET /version` alone. A request that comes round IAP (IAP turned off by
+  mistake, a grant on the project that lets a caller to `run.app` directly) thus reaches nothing,
+  and the key's touch is still asked on top. At a desk there is no IAP and no check.
+- **The session.** A cookie, `__Host-operator`: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`,
+  `Max-Age=600`; set by this host alone, sent by no other site's page, read by no script. The
+  database keeps its SHA-256 and ends it ten minutes after it began, however it is used; sign-out
+  ends it at once. Every request passes IAP first, so a session is no use without the Google
+  identity IAP lets through. Every API route is a POST of the pages' group, held to the tool's own
+  origin and the write header (`ApiRoutes`), and answers `no-store`.
+- **Locks.** A step holds the operator's account before any row of its keys, sessions or
+  enrolments, and `master-enrol` holds it before it removes keys or ends sessions, so the two take
+  turns (`MasterDatabase.cs`). An enrolment or a sign-in spends its ceremony before that hold, as
+  only the ceremony names the account; a key's approval or registration after it. Nothing else
+  locks a ceremony, so the two orders do not wait on each other.
+- **What only staging shows.** An enrolment and a sign-in through IAP in Chrome, Safari and
+  Firefox with the owner's keys; the backup flag and the PIN as those keys report them; that IAP
+  passes the `__Host-` cookie on to the service; what the page's request gets once IAP's own
+  session has ended (a redirect to Google's sign-in, which the page, following no redirect, reads
+  as no answer and asks for a reload); and whether the link's `#enrol=` fragment survives IAP's
+  Google sign-in when the operator is not signed in to IAP yet (if it does not, open the tool's
+  address first, then the link); that the assertion IAP signs for a request to the service has the
+  audience `MasterIapAudience` says (the page names the form; staging shows it).
+- **Built without a ruling of #433's** (agreed with the lead for slice 8):
+  - *A hardware key, as far as the tool can tell.* A credential whose authenticator data says it is
+    backup eligible is refused, at enrolment and for every further key; no attestation is asked
+    for and there is no list of key models. That proves the authenticator said, signed with the
+    new credential's own key, that the credential cannot be copied to another device. It does not
+    prove the authenticator is a security key, nor which: an authenticator is trusted for its own
+    flags, a platform authenticator that keeps its credential to itself (a laptop's, a phone's)
+    passes, and software made to lie about the flag passes too. Attestation with a list of models
+    would prove the model, at the cost of the list's upkeep and of the keys that send none.
+  - *The hosts compiled in.* The origin, the relying-party ID and IAP's audience are in
+    `Deployment.cs`, read there and nowhere else; if the owner rules otherwise, the deploy step
+    tells the revision its own address and that one place reads it.
+  - *The account's removal right.* `master_role` may update `removed_at` on `operator_account`
+    and no other column (`MasterApiTests` holds it): a step holds the operator's account with
+    `select ... for update`, and PostgreSQL grants a row lock only to a role with an update right on
+    some column of the table. No statement writes it. A master service taken over could use it to
+    mark an operator removed, which shuts that operator out (no step takes a removed account); it
+    cannot let anyone in, since an account, its keys and its sessions are made only through
+    `master-enrol` and the keys' ceremonies. Accepted by the lead for the lock.
+  - *The connection limits.* The master tool's two take the sum to 22 against the 19 that are ours
+    (the table of logins above): over on purpose, as ruling 82 allows.
+- **Not yet.** Used and ended ceremonies, enrolments and sessions are never deleted; the job
+  runner's sweep does not reach `operator` yet (#674, for piece C of #434 or after).
 
 ## Where things are
 

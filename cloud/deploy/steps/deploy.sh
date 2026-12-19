@@ -3,9 +3,7 @@
 # and is reachable at an address of its own. One image; the command makes it that service.
 # Where the environment has a database the revision is also given Cloud Run's socket to it and
 # told which it is, as whom to sign in and which environment it is in (OpenTofu's `settings`: the
-# environment's name is behind the same switch as the database, so the two come together). A
-# service that does not sign in to the database (the master tool, today) is told its environment
-# alone, and given no socket. That is
+# environment's name is behind the same switch as the database, so the two come together). That is
 # set here and not by OpenTofu: a deploy names its revision, and Cloud Run refuses a change to the
 # service that carries that name with other settings, so an apply cannot add them to a service
 # that has been deployed.
@@ -23,11 +21,7 @@ for service in $services; do
   database_flags=()
   if [[ -n "$instance" ]]; then
     [[ -n "$settings" ]] || { echo "$service has no settings for the environment's database"; exit 1; }
-    if [[ ",$settings," == *",DATABASE_INSTANCE="* ]]; then
-      database_flags=(--set-cloudsql-instances="$instance" --update-env-vars="$settings")
-    else
-      database_flags=(--update-env-vars="$settings")
-    fi
+    database_flags=(--set-cloudsql-instances="$instance" --update-env-vars="$settings")
   fi
 
   gcloud run deploy "$service" --project="$PROJECT_ID" --region="$REGION" --quiet \

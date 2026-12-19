@@ -144,6 +144,27 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                     '2026-01-24 00:00+00', '00000000-0000-7000-8000-0000000000a1');
             insert into team.team (team_id) values ('00000000-0000-7000-8000-0000000000e2');
             """,
+        [11] = """
+            insert into operator.operator_account (id, name) values ('00000000-0000-7000-8000-0000000000a3', 'Seeded operator');
+            insert into operator.operator_credential (operator_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports)
+                values ('00000000-0000-7000-8000-0000000000a3', 1, decode(repeat('0c', 16), 'hex'), decode(repeat('0d', 64), 'hex'),
+                    0, false, '{usb}');
+            insert into operator.operator_enrolment (id, operator_id, token_hash, replaces_keys, created_at, expires_at, used_at)
+                values ('00000000-0000-7000-8000-0000000000f3', '00000000-0000-7000-8000-0000000000a3', decode(repeat('0e', 32), 'hex'),
+                    false, '2026-01-11 00:00+00', '2026-01-11 00:15+00', '2026-01-11 00:01+00');
+            insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at)
+                values ('00000000-0000-7000-8000-0000000000f4', '00000000-0000-7000-8000-0000000000a3', decode(repeat('0f', 32), 'hex'),
+                    '2026-01-11 00:01+00', '2026-01-11 00:11+00');
+            insert into operator.operator_ceremony (id, kind, state, operator_id, enrolment_id, created_at, expires_at, used_at)
+                values ('00000000-0000-7000-8000-0000000000f5', 'enrolment', '{}', '00000000-0000-7000-8000-0000000000a3',
+                    '00000000-0000-7000-8000-0000000000f3', '2026-01-11 00:00+00', '2026-01-11 00:05+00', '2026-01-11 00:01+00');
+            insert into operator.operator_ceremony (id, kind, state, operator_id, session_id, created_at, expires_at)
+                values ('00000000-0000-7000-8000-0000000000f6', 'key approval', '{}', '00000000-0000-7000-8000-0000000000a3',
+                    '00000000-0000-7000-8000-0000000000f4', '2026-01-11 00:02+00', '2026-01-11 00:07+00');
+            insert into operator.operator_ceremony (kind, state, operator_id, session_id, approval_id, created_at, expires_at)
+                values ('key registration', '{}', '00000000-0000-7000-8000-0000000000a3', '00000000-0000-7000-8000-0000000000f4',
+                    '00000000-0000-7000-8000-0000000000f6', '2026-01-11 00:03+00', '2026-01-11 00:08+00');
+            """,
     };
 
     /// <summary>
