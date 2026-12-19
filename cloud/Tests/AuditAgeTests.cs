@@ -1,6 +1,7 @@
 using InfernoCloud.Data;
 using InfernoCloud.Schema;
 using Npgsql;
+using Holding = InfernoCloud.Tests.ClearAddressLockTests.Holding;
 
 namespace InfernoCloud.Tests;
 
@@ -76,11 +77,11 @@ public sealed class AuditAgeTests(TestCluster cluster)
             await undone.RollbackAsync(Cancel);
         }
 
-        Assert.Equal("audit entries past 180 days: 4 deleted, none left; teams: 2 finished, 0 given up, 0 failed", await DeleteAsync());
+        Assert.Equal("audit entries past 180 days: 4 deleted, none left; teams: 2 finished, 0 at the most, 0 given up, 0 failed", await DeleteAsync());
         Assert.Equal(expected, await ClearAddressTests.EveryRowAsync(look));
         Assert.Equal(0L, await look.ScalarAsync<long>("select count(*) from team.audit_outbox where detail like '%@example.com%'", Cancel));
 
-        Assert.Equal("audit entries past 180 days: 0 deleted, none left; teams: 2 finished, 0 given up, 0 failed", await DeleteAsync());
+        Assert.Equal("audit entries past 180 days: 0 deleted, none left; teams: 2 finished, 0 at the most, 0 given up, 0 failed", await DeleteAsync());
         Assert.Equal(expected, await ClearAddressTests.EveryRowAsync(look));
     }
 
@@ -112,7 +113,7 @@ public sealed class AuditAgeTests(TestCluster cluster)
 
         var said = await DeleteAsync();
         Assert.Equal(
-            "audit entries past 180 days: 1 deleted, then failed: the database refused (P0001 the test refuses this team); teams: 1 finished, 0 given up, 1 failed",
+            "audit entries past 180 days: 1 deleted, then failed: the database refused (P0001 the test refuses this team); teams: 1 finished, 0 at the most, 0 given up, 1 failed",
             said
         );
         Assert.DoesNotContain(alpha.Team.ToString(), said, StringComparison.OrdinalIgnoreCase);
@@ -122,44 +123,125 @@ public sealed class AuditAgeTests(TestCluster cluster)
         Assert.Equal(1L, await look.ScalarAsync<long>(Left, Cancel, ("id", refused)));
 
         await look.RunAsync("drop trigger refuse_a_team on team.audit_outbox; drop function public.refuse_a_team()", Cancel);
-        Assert.Equal("audit entries past 180 days: 1 deleted, none left; teams: 2 finished, 0 given up, 0 failed", await DeleteAsync());
+        Assert.Equal("audit entries past 180 days: 1 deleted, none left; teams: 2 finished, 0 at the most, 0 given up, 0 failed", await DeleteAsync());
         Assert.Equal(0L, await look.ScalarAsync<long>(Left, Cancel, ("id", refused)));
     }
 
     /// <summary>
-    /// A team's entries past 180 days go by the one statement a run sends it, however many, and the
-    /// sweep's most of a kind (<see cref="SystemDatabase.MostOfAKind"/>) does not apply; the next
-    /// run finds none.
+    /// A team's entries past 180 days go a thousand a statement, the statement sent again while it
+    /// deletes a thousand, at most twenty times a team in a run: alpha's backlog of 20,001 leaves
+    /// one for the next run, which the run says, and bravo, after or before it, is still done in
+    /// the same run. The next run takes the one left and finds no more.
     /// </summary>
     [Fact]
-    public async Task ATeamsOldEntriesGoInOneStatement()
+    public async Task ABacklogGoesAThousandAStatementAndTwentyStatementsATeamARun()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await using var source = cluster.AsSuperuser();
+        await using var look = await source.OpenConnectionAsync(Cancel);
+        const int Backlog = SystemDatabase.MostAuditEntriesAStatement * SystemDatabase.MostAuditStatementsATeam + 1;
+        foreach (var (team, count) in new[] { (alpha.Team, Backlog), (bravo.Team, 3) })
+        {
+            await look.RunAsync(
+                $"""
+                insert into team.audit_outbox (team_id, at, actor_kind, action, target_id, target_kind, detail)
+                select @team, now() - interval '200 days' + n * interval '1 second', '{Actor.OperatorKind}', 'test entry', @team, 'team', 'entry ' || n
+                from generate_series(1, @count) n
+                """,
+                Cancel,
+                ("team", team),
+                ("count", count)
+            );
+        }
+
+        Assert.Equal(20_001, Backlog);
+        Assert.Equal(
+            $"audit entries past 180 days: {Backlog - 1 + 3} deleted, the most a run tries; the next run goes on; "
+                + "teams: 1 finished, 1 at the most, 0 given up, 0 failed",
+            await DeleteAsync()
+        );
+        const string Left = "select count(*) from team.audit_outbox where action = 'test entry' and team_id = @team";
+        Assert.Equal(1L, await look.ScalarAsync<long>(Left, Cancel, ("team", alpha.Team)));
+        Assert.Equal(0L, await look.ScalarAsync<long>(Left, Cancel, ("team", bravo.Team)));
+        Assert.Equal("audit entries past 180 days: 1 deleted, none left; teams: 2 finished, 0 at the most, 0 given up, 0 failed", await DeleteAsync());
+        Assert.Equal(0L, await look.ScalarAsync<long>(Left, Cancel, ("team", alpha.Team)));
+        Assert.Equal("audit entries past 180 days: 0 deleted, none left; teams: 2 finished, 0 at the most, 0 given up, 0 failed", await DeleteAsync());
+    }
+
+    /// <summary>
+    /// A statement deletes at most the number it is given, however many are due: the cap is in the
+    /// statement, not only in the loop that sends it.
+    /// </summary>
+    [Fact]
+    public async Task AStatementDeletesAtMostItsNumber()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using (var source = cluster.AsSuperuser())
+        await using (var hand = await source.OpenConnectionAsync(Cancel))
+        {
+            for (var n = 0; n < 5; n++)
+            {
+                await PlantAsync(hand, alpha.Team, "181 days");
+            }
+        }
+
+        await using var deleting = await Holding.BeginAsync(cluster, Logins.Jobs, SystemDatabase.Role);
+        Assert.Equal(3, await deleting.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team), ("Most", 3)));
+        Assert.Equal(2, await deleting.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team), ("Most", 3)));
+        Assert.Equal(0, await deleting.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team), ("Most", 3)));
+    }
+
+    /// <summary>
+    /// When an entry was written is the database's own: the web server's, the sign-in service's
+    /// and the guard's roles add every column of an entry but its time, so none can backdate an
+    /// entry into the deletion or postdate one past its 180 days. Each may insert every other
+    /// column, and none holds the insert of the whole table; each is refused an entry that names
+    /// its time, by the right and not by a policy.
+    /// </summary>
+    [Fact]
+    public async Task NoWriterOfAnEntryWritesItsTime()
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         await using var source = cluster.AsSuperuser();
         await using var look = await source.OpenConnectionAsync(Cancel);
-        await look.RunAsync(
-            $"""
-            insert into team.audit_outbox (team_id, at, actor_kind, action, target_id, target_kind, detail)
-            select @team, now() - interval '200 days' + n * interval '1 second', '{Actor.OperatorKind}', 'test entry', @team, 'team', 'entry ' || n
-            from generate_series(1, @count) n
-            """,
-            Cancel,
-            ("team", alpha.Team),
-            ("count", SystemDatabase.MostOfAKind + 1)
-        );
+        foreach (var role in new[] { Roles.Team, Roles.SignIn, Roles.GuardOwner })
+        {
+            Assert.Equal(
+                $"{role}: table f, at f, team_id t, id t, actor_id t, actor_kind t, action t, target_id t, target_kind t, detail t",
+                await look.ScalarAsync<string>(
+                    """
+                    select format('%s: table %s, at %s, ', @role, has_table_privilege(@role, 'team.audit_outbox', 'insert'),
+                            has_column_privilege(@role, 'team.audit_outbox', 'at', 'insert'))
+                        || string_agg(format('%s %s', a.attname, has_column_privilege(@role, 'team.audit_outbox', a.attname, 'insert')), ', ' order by a.attnum)
+                    from pg_attribute a
+                    where a.attrelid = 'team.audit_outbox'::regclass and a.attnum > 0 and not a.attisdropped and a.attname <> 'at'
+                    """,
+                    Cancel,
+                    ("role", role)
+                )
+            );
 
-        Assert.Equal(
-            $"audit entries past 180 days: {SystemDatabase.MostOfAKind + 1} deleted, none left; teams: 1 finished, 0 given up, 0 failed",
-            await DeleteAsync()
-        );
-        Assert.Equal(0L, await look.ScalarAsync<long>("select count(*) from team.audit_outbox where action = 'test entry'", Cancel));
-        Assert.Equal("audit entries past 180 days: 0 deleted, none left; teams: 1 finished, 0 given up, 0 failed", await DeleteAsync());
+            await using var transaction = await look.BeginTransactionAsync(Cancel);
+            await look.RunAsync($"set local role {role}", Cancel);
+            var refused = await Assert.ThrowsAsync<PostgresException>(() =>
+                look.RunAsync(
+                    $"insert into team.audit_outbox (team_id, at, actor_kind, action) values (@team, now() - interval '1 year', '{Actor.OperatorKind}', 'backdated')",
+                    Cancel,
+                    ("team", alpha.Team)
+                )
+            );
+            Assert.Equal((PostgresErrorCodes.InsufficientPrivilege, "permission denied for table audit_outbox"), (refused.SqlState, refused.MessageText));
+            await transaction.RollbackAsync(Cancel);
+        }
     }
 
     /// <summary>
     /// The runner's role sees, of the audit entries, those written over 180 days ago, and of those
-    /// the team and the time, and nothing an entry says; it may delete them and do nothing else,
+    /// the team, the id and the time, and nothing an entry says; it may delete them and do nothing else,
     /// and delete no younger entry, even by a delete that names no column, which needs no right to
     /// read one and to which only the delete's own policy applies. Its login, without the role,
     /// reads and deletes nothing.
@@ -222,7 +304,6 @@ public sealed class AuditAgeTests(TestCluster cluster)
             "select actor_kind from team.audit_outbox",
             "select target_id from team.audit_outbox",
             "select target_kind from team.audit_outbox",
-            "select id from team.audit_outbox",
             "select * from team.audit_outbox",
             "select count(*) from team.audit_outbox where detail like '%@%'",
             "delete from team.audit_outbox where detail is not null",
@@ -240,7 +321,7 @@ public sealed class AuditAgeTests(TestCluster cluster)
         // Of every team's entries it sees the two written over 180 days ago.
         Assert.Equal(2L, (await AsRole("select count(*) from team.audit_outbox")).Answer);
         Assert.Equal(1L, (await AsRole("select count(*) from team.audit_outbox where team_id = @team")).Answer);
-        Assert.Null((await AsRole("select team_id, at from team.audit_outbox")).Refused);
+        Assert.Null((await AsRole("select team_id, id, at from team.audit_outbox")).Refused);
 
         // A delete that names no column: the delete's own policy alone keeps it to the old entries,
         // across the teams, and every younger one stays.

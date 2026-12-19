@@ -2625,11 +2625,14 @@ SystemSql.ClearInvitationAddresses
 
 SystemSql.DeleteAgedAuditEntries
   file Data/SystemSql.cs
-  arguments None
+  arguments AtMost
+    @Most integer
     @team uuid
   row None
   text
-    | delete from team.audit_outbox where team_id = @team and now() - at > interval '180 days'
+    | delete from team.audit_outbox
+    | where team_id = @team and now() - at > interval '180 days'
+    |     and id in (select id from team.audit_outbox where team_id = @team and now() - at > interval '180 days' limit @Most)
 
 SystemSql.NextTeam
   file Data/SystemSql.cs
