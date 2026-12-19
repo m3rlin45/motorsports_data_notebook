@@ -126,7 +126,7 @@ internal sealed record Finding(FoundStatement Statement, StatementRule Rule, str
 /// round the data layer.</para>
 /// <para>What it does not hold, by ruling: the way in's own texts (<see cref="TeamDatabase"/>'s
 /// <c>guard.enter</c>, <c>guard.team_id()</c>, <c>guard.team_name()</c>, and
-/// <see cref="SystemDatabase"/>'s <c>guard.operator_forget()</c>, #674) are no statements. The data
+/// <see cref="SystemDatabase"/>'s <c>guard.operator_forget()</c> and <c>guard.support_forget()</c>, #674, #678) are no statements. The data
 /// layer sends them through <c>Transaction.WayInAsync</c> beside <c>set local role</c>, so the
 /// function rule never meets them and none is exempted; what holds them is the list of the data
 /// layer's doors (<see cref="StatementScan.DoorsOfTheBuild"/>): the way in called by
