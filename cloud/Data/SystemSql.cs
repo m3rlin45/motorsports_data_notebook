@@ -4,7 +4,8 @@ namespace InfernoCloud.Data;
 /// The statements of the job runner (#434 B8), sent as its role (<see cref="SystemDatabase.Role"/>).
 /// None acts for a team or an account: the sweep crosses every account by design and reads or
 /// writes no team table; the clearing of closed invitations' addresses goes through the teams one
-/// at a time, each statement bound to its team.
+/// at a time, each statement bound to its team. The operator's records past their ages are
+/// deleted by a function of the guard's, which the runner calls by the way in (SystemDatabase).
 /// </summary>
 /// <remarks>
 /// <para>

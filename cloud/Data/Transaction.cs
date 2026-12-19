@@ -139,7 +139,7 @@ internal sealed class Transaction
 
     /// <summary>
     /// Runs one of the way in's own statements, which answers exactly one row: the guard's calls,
-    /// constants of <see cref="TeamDatabase"/> as a role is one of
+    /// constants of <see cref="TeamDatabase"/>, and the job runner's one (<see cref="SystemDatabase"/>), as a role is one of
     /// <see cref="MainDatabase.InTransactionAsync{T}"/>'s. Nothing else sends text that is not a
     /// <see cref="Statement{TArguments, TRow}"/>.
     /// </summary>
