@@ -299,12 +299,13 @@ test("an owner's one team is read with its pass, and every member and invitation
   assert.equal(members[1].children[0].tag, "strong");
   assert.equal(members[1].children[0].textContent, markup);
   assert.match(textOf(members[1]), /, scoped/);
-  assert.match(textOf(members[1]), /Not yet active in this team/);
+  assert.match(textOf(members[1]), /Not active in the last 30 days/);
   assert.match(textOf(members[1]), /Account recovered by email /);
   // A support membership is labelled from the membership and named by the support list.
   assert.equal(members[2].children[0].textContent, "Inferno Racing support: Sam.");
   assert.match(textOf(members[2]), /^Inferno Racing support: Sam\. Why: <b>Looking<\/b> into a report\. Ends .+\.sam@example\.com/);
   assert.doesNotMatch(textOf(members[2]), /Inferno Racing support \(Sam\)/);
+  assert.match(textOf(members[2]), /Not active in the last 30 days/);
 
   const invitations = page.found.get("invitations").children;
   assert.equal(invitations.length, 2);
