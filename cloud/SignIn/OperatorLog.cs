@@ -269,6 +269,55 @@ public static class OperatorActionEntry
     }
 }
 
+/// <summary>The entries of the operator's mark and restore of a team with no owner (<see cref="DeleteTeamCommand"/>).</summary>
+public static class TeamDeletionLogEntry
+{
+    /// <summary>
+    /// The entry, as JSON, of a team with no owner being marked for deletion or restored by the
+    /// operator (#433, ruling 108), and its name: the team, the act, and a fresh id of the attempt,
+    /// as a mark or restore rolled back after its entry was written is run again under a name of its
+    /// own, and the log never replaces an entry. It is written before the transaction commits, so it
+    /// names an act begun, not one made: the team's audit row (the mark or the restore, by the
+    /// operator) says whether it was, and the run's last line says so too. The team's name is not in
+    /// it: ids and times alone.
+    /// </summary>
+    /// <param name="action">"mark" or "restore".</param>
+    /// <param name="team">The team.</param>
+    /// <param name="markedAt">When the team was marked: by this mark, or by the one a restore takes away.</param>
+    /// <param name="purgeAfter">When the mark's 14 days end.</param>
+    /// <param name="attempt">The run's own id, which the name carries.</param>
+    /// <param name="execution">The job's execution, where it runs as one.</param>
+    public static (string Name, byte[] Entry) Of(string action, Guid team, DateTimeOffset markedAt, DateTimeOffset purgeAfter, Guid attempt, string? execution)
+    {
+        if (action is not ("mark" or "restore"))
+        {
+            throw new ArgumentException("The action is not a team's mark or restore.", nameof(action));
+        }
+
+        using var buffer = new MemoryStream();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("action", $"team {action}");
+            json.WriteString("team", team);
+            json.WriteString("markedAt", markedAt.ToUniversalTime());
+            json.WriteString("purgeAfter", purgeAfter.ToUniversalTime());
+            json.WriteString("attempt", attempt);
+            if (execution is not null)
+            {
+                json.WriteString("execution", execution);
+            }
+
+            json.WriteEndObject();
+        }
+
+        return (NameOf(action, team, attempt), buffer.ToArray());
+    }
+
+    /// <summary>The entry's name: the command's folder, the team, the act and the attempt.</summary>
+    public static string NameOf(string action, Guid team, Guid attempt) => $"{DeleteTeamCommand.Folder}/{team:D}-{action}-{attempt:D}.json";
+}
+
 /// <summary>The metadata server's answer to a token's request.</summary>
 internal sealed record LogToken([property: JsonPropertyName("access_token")] string? AccessToken);
 

@@ -184,11 +184,13 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
 # The operator's commands (#434 B9, B10): programs of the sign-in service's code, each a Cloud Run
 # job of the one image under the service's own account and database login, so that memberships
 # keep one writer (#433, ruling 70): make-team; support-person, which keeps the support list a
-# team lets Inferno Racing support in from; and break-glass, which lets a person of that list into
-# a team without its consent and writes the operator's log (operator_log.tf). The owner may start
-# one by a script under their Google login (infra/bootstrap/make_team.sh, support_person.sh,
-# break_glass.sh), the fallback while one identity is the project's owner, giving it its
-# arguments; the execution keeps them, which is where the owner's address stays (#434 B9).
+# team lets Inferno Racing support in from; break-glass, which lets a person of that list into
+# a team without its consent and writes the operator's log (operator_log.tf); and delete-team, which
+# marks for deletion a team with no owner, or restores one it marked, and writes that log too. The
+# owner may start one by a script under their Google login (infra/bootstrap/make_team.sh,
+# support_person.sh, break_glass.sh, delete_team.sh), the fallback while one identity is the
+# project's owner, giving it its arguments; the execution keeps them, which is where the owner's
+# address stays (#434 B9).
 # operator-action (slice 8, part C) is the one the master tool starts, with no arguments and
 # nothing overridden (master.tf): it does the actions an operator approved there, by the same
 # steps, writes the operator's log an entry of each, and the address stays in the action's row
@@ -200,7 +202,7 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
 # (infra/bootstrap/prove_mail.sh), opens no database, and stays until production's switch decides
 # whether production's key is proved with it.
 resource "google_cloud_run_v2_job" "command" {
-  for_each = var.identity ? toset(["break-glass", "make-team", "operator-action", "prove-mail", "support-person"]) : toset([])
+  for_each = var.identity ? toset(["break-glass", "delete-team", "make-team", "operator-action", "prove-mail", "support-person"]) : toset([])
 
   project  = var.project_id
   location = var.region
@@ -242,8 +244,9 @@ resource "google_cloud_run_v2_job" "command" {
           }
         }
 
-        # The operator's log's bucket, which break-glass writes its entries to, and
-        # support-person remove an entry of each break-glass it ends
+        # The operator's log's bucket, which break-glass writes its entries to,
+        # support-person remove an entry of each break-glass it ends, and delete-team one of
+        # each mark and restore
         # (cloud/SignIn/OperatorLog.cs); told to every command, as the rest is.
         env {
           name  = "INFERNO_OPERATOR_LOG"
