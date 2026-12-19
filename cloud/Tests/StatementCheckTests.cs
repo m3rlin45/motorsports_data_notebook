@@ -125,6 +125,7 @@ public sealed class StatementCheckTests(TestCluster cluster)
                 "role | SystemDatabase | system_role",
                 "role | TeamDatabase | team_role",
                 "way in | SystemDatabase | select guard.operator_forget() as deleted",
+                "way in | SystemDatabase | select guard.support_forget() as deleted",
                 "way in | TeamDatabase | select guard.team_id() as team_id, guard.team_name() as team_name",
                 "way in | TeamDatabase | select person_id, role, scoped, fresh from guard.enter(@Hash)",
             ],
