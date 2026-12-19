@@ -27,7 +27,7 @@ namespace InfernoCloud.Data;
 /// </remarks>
 /// <param name="database">The main database, signed in to as the master tool's login.</param>
 /// <param name="clock">When a row is made, and so when it ends: the system's, or a test's.</param>
-public sealed class MasterDatabase(MainDatabase database, TimeProvider? clock = null)
+public sealed partial class MasterDatabase(MainDatabase database, TimeProvider? clock = null)
 {
     /// <summary>How long an enrolment's link opens (0011's check).</summary>
     public static readonly TimeSpan EnrolmentLifetime = TimeSpan.FromMinutes(15);

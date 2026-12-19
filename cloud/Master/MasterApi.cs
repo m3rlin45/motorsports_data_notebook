@@ -29,7 +29,7 @@ namespace InfernoCloud.Master;
 /// a route that needs a session and is sent none answers 401 <c>{"error":"signed-out"}</c>.
 /// </para>
 /// </remarks>
-public static class MasterApi
+public static partial class MasterApi
 {
     /// <summary>The session's cookie.</summary>
     public const string SessionCookie = "__Host-operator";
@@ -46,10 +46,32 @@ public static class MasterApi
     public const string KeyBeginRoute = "/keys/add/begin";
     public const string KeyApproveRoute = "/keys/add/approve";
     public const string KeyFinishRoute = "/keys/add/finish";
+    public const string ActionsRoute = "/actions";
+    public const string MakeTeamRoute = "/actions/make-team";
+    public const string SupportAddRoute = "/actions/support-person/add";
+    public const string SupportRemoveRoute = "/actions/support-person/remove";
+    public const string ActionApproveRoute = "/actions/approve";
+    public const string ActionRunRoute = "/actions/run";
 
     /// <summary>Every route of the API, under <see cref="ApiRoutes.PagesPrefix"/>.</summary>
     public static IReadOnlyList<string> Routes { get; } =
-        [EnrolBeginRoute, EnrolFinishRoute, SignInBeginRoute, SignInFinishRoute, SignOutRoute, HomeRoute, KeyBeginRoute, KeyApproveRoute, KeyFinishRoute];
+        [
+            EnrolBeginRoute,
+            EnrolFinishRoute,
+            SignInBeginRoute,
+            SignInFinishRoute,
+            SignOutRoute,
+            HomeRoute,
+            KeyBeginRoute,
+            KeyApproveRoute,
+            KeyFinishRoute,
+            ActionsRoute,
+            MakeTeamRoute,
+            SupportAddRoute,
+            SupportRemoveRoute,
+            ActionApproveRoute,
+            ActionRunRoute,
+        ];
 
     /// <summary>Adds the API. Call it after <c>MapPipelineRoutes</c>.</summary>
     /// <param name="app">The service's application.</param>
@@ -60,6 +82,7 @@ public static class MasterApi
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("InfernoCloud.Master.Api");
         var keys = new OperatorKeys(deployment, logger);
         var master = new MasterDatabase(database);
+        var job = app.Services.GetService<IOperatorActionJob>();
 
         app.UseApiChecks(deployment.MasterOrigin);
         var api = app.MapPagesGroup();
@@ -309,6 +332,8 @@ public static class MasterApi
                 );
             }
         );
+
+        MapActions(api, logger, keys, master, job);
     }
 
     /// <summary>The cookie's settings: this host alone, every path, sent by no other site's page and read by no script.</summary>

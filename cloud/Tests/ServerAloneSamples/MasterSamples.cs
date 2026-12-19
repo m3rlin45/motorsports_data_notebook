@@ -71,6 +71,58 @@ internal sealed class MasterSamples : SampleFile
             Reads(MasterSql.SessionOf, new TokenHash(one.SessionHash), new SessionRow(one.Session, one.Account, one.Name)),
             Writes(MasterSql.EndSession, new TokenHash(one.SessionHash), 1),
             Reads(MasterSql.Teams, None.Value, new RegisteredTeam(world.A.Team, "alpha", "active"), new RegisteredTeam(world.B.Team, "bravo", "active")),
+            // The operator's actions (part C): the support list is the tool's to read whole, as the registry is.
+            Reads(MasterSql.NameOnList, new SupportPersonOnList(world.SupportPerson), new ListedName("Support of the list")),
+            Reads(MasterSql.SupportList, None.Value, new ListedPerson(world.SupportPerson, "Support of the list")),
+            Writes(
+                MasterSql.AskAction,
+                new NewAction(Guid.CreateVersion7(), one.Account, one.Session, "make team", null, null, "Team three", null, null, "a new state"),
+                1
+            ),
+            Writes(MasterSql.AskAddress, new NewActionAddress(one.Waiting, "owner@three.example", "Owner of three"), 1),
+            Reads(
+                MasterSql.HoldActionToApprove,
+                new ActionToApprove(one.Action, one.Account, one.Session),
+                new ActionHeld("make team", one.State, one.TeamName, null, one.Address, "Owner of the team", null)
+            ),
+            Writes(MasterSql.ApproveAction, new ActionApproval(one.Action, one.Key), 1),
+            Reads(
+                MasterSql.Actions,
+                account,
+                new ActionRow(one.Action, "make team", one.Name, one.TeamName, null, null, null, null, world.Later.AddMinutes(-5), true, null, null, null, null),
+                new ActionRow(
+                    one.Waiting,
+                    "support person remove",
+                    one.Name,
+                    null,
+                    null,
+                    "Support of the list",
+                    null,
+                    null,
+                    world.When.AddMinutes(-1),
+                    false,
+                    world.When,
+                    null,
+                    null,
+                    null
+                ),
+                new ActionRow(
+                    one.Running,
+                    "support person add",
+                    one.Name,
+                    $"Support of {one.Name}",
+                    null,
+                    null,
+                    null,
+                    null,
+                    world.When.AddMinutes(-3),
+                    false,
+                    world.When.AddMinutes(-2),
+                    world.When.AddMinutes(-1),
+                    null,
+                    null
+                )
+            ),
         ];
     }
 
