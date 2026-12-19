@@ -392,23 +392,23 @@ public sealed class CatalogTests(TestCluster cluster)
     // The functions.
     [InlineData(
         "create function guard.open() returns integer language sql security definer as 'select 1'",
-        "a function that is not on the list, or not as listed: guard.open() of postgres, which runs with its owner's rights"
+        "a function that is not on the list, or not as listed: guard.open() of {superuser}, which runs with its owner's rights"
     )]
     [InlineData(
         "create function public.add(a integer, b integer) returns integer language sql as 'select a + b'",
-        "a function that is not on the list, or not as listed: public.add(a integer, b integer) of postgres"
+        "a function that is not on the list, or not as listed: public.add(a integer, b integer) of {superuser}"
     )]
     [InlineData(
         "create function team.helper() returns integer language sql as 'select 1'",
-        "a function that is not on the list, or not as listed: team.helper() of postgres"
+        "a function that is not on the list, or not as listed: team.helper() of {superuser}"
     )]
     [InlineData(
         "create function guard.resolve(hash text) returns uuid language sql as 'select null::uuid'",
-        "a function that is not on the list, or not as listed: guard.resolve(hash text) of postgres"
+        "a function that is not on the list, or not as listed: guard.resolve(hash text) of {superuser}"
     )]
     [InlineData(
-        "alter function guard.stamp() owner to postgres",
-        "a function that is not on the list, or not as listed: guard.stamp() of postgres"
+        "alter function guard.stamp() owner to current_user",
+        "a function that is not on the list, or not as listed: guard.stamp() of {superuser}"
     )]
     [InlineData(
         "alter function guard.resolve(bytea) owner to migrator",
@@ -669,6 +669,8 @@ public sealed class CatalogTests(TestCluster cluster)
     public async Task AThingOnNoListKeepsTheReleaseFromBeingCommitted(string planted, string finding)
     {
         await World.DeployAsync(cluster, Cancel);
+        // What the superuser plants is its own, under whatever name the server gave it.
+        finding = finding.Replace("{superuser}", await cluster.SuperuserAsync(Cancel), StringComparison.Ordinal);
         await using (var superuser = cluster.AsSuperuser())
         {
             await superuser.RunAsync(planted, Cancel);
