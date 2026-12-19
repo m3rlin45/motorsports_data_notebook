@@ -898,7 +898,7 @@ public sealed class PolicyTests(TestCluster cluster)
         .. new[] { "team_id", "id", "email", "role", "person_id", "token_hash", "created_at", "expires_at", "accepted_at" }.Select(column =>
             $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
         ),
-        .. Trigger.All.Where(trigger => trigger.Schema == Roles.AccountSchema).Select(trigger =>
+        .. Trigger.All.Where(trigger => trigger.Table is "webauthn_ceremony" or "page_pass" or "auth_code").Select(trigger =>
             $"account.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"
         ),
     ];
@@ -961,7 +961,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 "system_role may select the column used_at on account.recovery: grant select (used_at) on account.recovery to system_role",
                 "system_role may select the column ended_at on account.recovery: grant select (ended_at) on account.recovery to system_role",
                 "system_role may delete on account.recovery: grant delete on account.recovery to system_role",
-                "The policy script made 12 change(s).",
+                $"account.recovery has the trigger recovery_delete, as written: {Trigger.All.Single(trigger => trigger.Name == "recovery_delete").Create}",
+                "The policy script made 13 change(s).",
                 "The catalog test passed.",
                 "The database is at version 4.",
             ],
@@ -1029,7 +1030,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 "system_role may select the column used_at on account.address_change: grant select (used_at) on account.address_change to system_role",
                 "system_role may select the column ended_at on account.address_change: grant select (ended_at) on account.address_change to system_role",
                 "system_role may delete on account.address_change: grant delete on account.address_change to system_role",
-                "The policy script made 11 change(s).",
+                $"account.address_change has the trigger address_change_delete, as written: {Trigger.All.Single(trigger => trigger.Name == "address_change_delete").Create}",
+                "The policy script made 12 change(s).",
                 "The catalog test passed.",
                 "The database is at version 5.",
             ],
@@ -1451,14 +1453,17 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// The bounds of the job runner's deletes (#702): an instance as the sweep left it, with an
-    /// account signed in and a ceremony, a pass and a code of its own, takes the three triggers'
-    /// functions and the three triggers in one deploy that changes no row and no right of any role,
-    /// and the next deploy changes nothing. That state is made by a deploy of this release, less
-    /// what the bounds add.
+    /// The bounds of the job runner's deletes: an instance as the sweep left it, which takes those
+    /// of ceremonies, passes and codes (#702), and one with those, which takes those of recoveries,
+    /// changes of address and sign-ins' last uses (#709). With an account signed in and a row of
+    /// its own in each table, it takes the triggers' functions and the triggers in one deploy that
+    /// changes no row and no right of any role, and the next deploy changes nothing. That state is
+    /// made by a deploy of this release, less what the bounds add.
     /// </summary>
-    [Fact]
-    public async Task AnInstanceWithTheSweepTakesTheBoundsOfItsDeletesInOneDeploy()
+    [Theory]
+    [InlineData("webauthn_ceremony page_pass auth_code")]
+    [InlineData("recovery address_change sign_in_use")]
+    public async Task AnInstanceTakesTheBoundsOfTheSweepsDeletesInOneDeploy(string taken)
     {
         await cluster.ResetAsync(Cancel);
         Assert.True((await RunGuard()).Passed);
@@ -1470,14 +1475,18 @@ public sealed class PolicyTests(TestCluster cluster)
             insert into account.webauthn_ceremony (kind, state, expires_at) values ('authentication', 'a made-up state', now() + interval '5 minutes');
             insert into account.page_pass (user_id, team_id, pass_hash, expires_at) values (@user, @team, @pass, now() + interval '5 minutes');
             insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at) values (@user, @team, 'web', @code, @code, now() + interval '5 minutes');
+            insert into account.recovery (user_id, token_hash, expires_at) values (@user, @recovery, now() + interval '30 minutes');
+            insert into account.address_change (user_id, new_email, token_hash, expires_at) values (@user, 'new@alpha.example', @change, now() + interval '30 minutes');
             """,
             Cancel,
             ("user", alpha.User),
             ("team", alpha.Team),
             ("pass", World.MadeUp()),
-            ("code", World.MadeUp())
+            ("code", World.MadeUp()),
+            ("recovery", World.MadeUp()),
+            ("change", World.MadeUp())
         );
-        string[] bounded = ["webauthn_ceremony", "page_pass", "auth_code"];
+        var bounded = taken.Split(' ');
         foreach (var table in bounded)
         {
             await look.RunAsync($"drop trigger {table}_delete on account.{table}; drop function account.{table}_delete();", Cancel);
