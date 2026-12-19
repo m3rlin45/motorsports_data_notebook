@@ -1684,6 +1684,27 @@ internal static class SignInSql
         """
     );
 
+    /// <summary>
+    /// A team marked for deletion: `deleted`, marked now, purged 14 days on, as the trigger's first
+    /// move has it, by the owner's account (ruling 107), or by nobody's for the operator's mark of a
+    /// team with no owner (ruling 108), which shares this statement. One row, or none where the team
+    /// is not active. The caller holds the registry's row, found active, so one row is what it
+    /// finds. The 14 days are counted in UTC, as the trigger counts them, so that the mark is the
+    /// same in a session of any time zone, and by functions the statement check takes.
+    /// </summary>
+    internal static readonly Statement<TeamMark, None> MarkTeam = Statement<TeamMark, None>.Of(
+        """
+        update operator.team set status = 'deleted', deleted_at = now(),
+            purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC', deleted_by = @User
+        where id = @team and status = 'active'
+        """
+    );
+
+    /// <summary>The owner's account's security event for a team it marked for deletion; its detail names the team by id.</summary>
+    internal static readonly Statement<SecurityEvent, None> RecordTeamDeleted = Statement<SecurityEvent, None>.Of(
+        "insert into account.user_security_event (id, user_id, kind, detail) values (@Id, @User, 'team deleted', @Detail)"
+    );
+
     // --- The operator's actions (#434 B9; slice 8, part C) -----------------------------------------
 
     /// <summary>
@@ -2182,6 +2203,9 @@ internal sealed record NoticeRecipientRow(Guid UserId, string Email);
 /// <param name="Status">Its status.</param>
 /// <param name="IsRestorable">Whether it is marked and its 14 days still run: false for a team that is not marked.</param>
 internal sealed record RegistryHold(string Name, string Status, bool IsRestorable);
+
+/// <summary>A team's mark: the team, and the account of its owner, who marks it; none for the operator's mark of a team with no owner.</summary>
+internal sealed record TeamMark(Guid Team, Guid? User);
 
 /// <summary>An approved action waiting for the command, as it takes it.</summary>
 internal sealed record ActionWaiting(
