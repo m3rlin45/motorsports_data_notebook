@@ -268,7 +268,7 @@ public sealed class CatalogTests(TestCluster cluster)
     )]
     [InlineData(
         "alter role \"server@example.iam\" set search_path = public",
-        "(\"no login has a stored setting\" asks for: alter role \"server@example.iam\" reset all)"
+        "(\"each login has exactly its listed settings\" asks for: alter role \"server@example.iam\" reset all)"
     )]
     [InlineData(
         "grant pg_read_all_data to \"server@example.iam\"",
