@@ -61,6 +61,30 @@ public sealed partial class AuditDetailsTests
         Assert.Equal([Part(AuditDetails.Person), Part(AuditDetails.Role, "admin")], Of("invitation made", $"person {Kenji}, role admin"));
     }
 
+    /// <summary>
+    /// A membership's account and its person, as the trigger names both, are one part: the member,
+    /// named by the person, whom the team keeps after the membership is gone, and else by the
+    /// account. An entry written before the trigger named the person has only the account.
+    /// </summary>
+    [Fact]
+    public void AMembershipsPersonNamesItsMemberAfterTheMembershipIsGone()
+    {
+        Assert.Equal(
+            [Part(AuditDetails.Member, name: "Kenji Sato"), Part(AuditDetails.Role, "driver")],
+            Of("membership removed", $"user {Gone}, person {KenjisPerson}, role driver")
+        );
+        Assert.Equal(
+            [Part(AuditDetails.Member, name: "Kenji Sato"), Part(AuditDetails.Role, "driver")],
+            Of("membership made", $"user {Kenji}, person {Gone}, role driver")
+        );
+        Assert.Equal(
+            [Part(AuditDetails.Member, name: "Hana Mori"), Part(AuditDetails.Role, "driver")],
+            Of("membership changed", $"user {Kenji}, person {Hana}, role driver")
+        );
+        Assert.Equal([Part(AuditDetails.Member), Part(AuditDetails.Role, "driver")], Of("membership removed", $"user {Gone}, person {Gone}, role driver"));
+        Assert.Equal([Part(AuditDetails.Person, name: "Kenji Sato"), Part(AuditDetails.Role, "driver")], Of("membership removed", $"person {KenjisPerson}, role driver"));
+    }
+
     [Fact]
     public void ASupportReasonIsKeptWholeAndTheOperatorsMarkIsReadOnlyWhereTheOperatorWroteTheEntry()
     {
