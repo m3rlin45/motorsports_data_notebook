@@ -88,24 +88,28 @@ async function finish(used, credential) {
     problem(answered.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
-  const { pass, teams } = answered.body;
+  // The teams being deleted come apart, and are none where the answer has no list of them.
+  const { pass, teams, deleting = [] } = answered.body;
   const offered = teams.filter((team) => opensFor.includes(team.role));
   show("ready", false);
-  if (offered.length === 0) {
+  if (offered.length === 0 && deleting.length === 0) {
     show("no-team", true);
     return undefined;
   }
-  if (offered.length === 1) {
+  if (offered.length === 1 && deleting.length === 0) {
     return read(pass, offered[0]);
   }
-  list(pass, [...offered.filter((team) => team.id === hint), ...offered.filter((team) => team.id !== hint)]);
+  list(pass, [...offered.filter((team) => team.id === hint), ...offered.filter((team) => team.id !== hint)], deleting);
   return undefined;
 }
 
-// The teams offered, one button each; a press reads one.
-function list(pass, teams) {
+// The teams offered, one button each; a press reads one. A team being deleted is shown under them
+// with what is happening to it, as the sign-in page shows it, and cannot be read: its owner is
+// sent to the account page, where it can be restored.
+function list(pass, teams, deleting) {
   const items = document.getElementById("team-list");
   items.replaceChildren();
+  show("teams-question", teams.length > 0);
   const buttons = [];
   for (const team of teams) {
     const name = document.createElement("strong");
@@ -125,6 +129,21 @@ function list(pass, teams) {
     buttons.push(button);
     const item = document.createElement("li");
     item.append(button);
+    items.append(item);
+  }
+  for (const team of deleting) {
+    const name = document.createElement("strong");
+    name.textContent = team.name;
+    const item = document.createElement("li");
+    item.className = "deleting";
+    if (team.own) {
+      const link = document.createElement("a");
+      link.href = "/account";
+      link.textContent = "Restore it on your account page.";
+      item.append(name, ": you are deleting it. ", link);
+    } else {
+      item.append(name, ": being deleted by its owner.");
+    }
     items.append(item);
   }
   show("teams", true);
@@ -1173,6 +1192,168 @@ document.getElementById("audit-more").addEventListener("click", () => {
   readAudit(true);
 });
 
+// --- Deleting the team ---
+
+const deleteSays = {
+  cancelled: "The team was not deleted: the passkey was cancelled, or took too long. Nothing changed.",
+  question: (name) =>
+    "Delete " + name + "? Everyone in it loses it at once, you included: nobody can open it, its invitations cannot be taken up, " +
+    "and its data cannot be reached. Nobody is told by mail. You can restore it on your account page for 14 days; " +
+    "after that it is purged with everything in it. Your passkey is asked for again.",
+  typeName: "Type the team's name to delete it.",
+  doIt: (name) => "Delete " + name,
+  done: (name) => name + " is being deleted. Nobody can open it now.",
+};
+
+// The owner's part of the page (#433, ruling 107): the owner alone deletes the team, as the
+// service holds it.
+function showDelete(page) {
+  const entry = document.getElementById("delete-entry");
+  entry.replaceChildren();
+  if (page.role !== "owner") {
+    show("delete-part", false);
+    return;
+  }
+  entry.append(deleteButton(entry));
+  show("delete-part", true);
+}
+
+// The button that begins a team's deletion. Its press gets a passkey's ceremony ready, then asks
+// once more in the entry, saying what happens and what can be undone, with a box for the team's
+// name: the red button shows once the name is typed as it is. Its press asks for the passkey again
+// (the service marks the team only with a pass the passkey made in the last two minutes, and the
+// name typed), with nothing awaited before the browser's dialog; then the team's pass is made
+// afresh from it and the deletion sent with that pass and the name.
+function deleteButton(entry) {
+  const begin = stepButton(
+    "Delete this team…",
+    async () => {
+      begin.disabled = true;
+      problem(null);
+      let ceremony;
+      try {
+        ceremony = await open();
+      } catch {
+        begin.disabled = false;
+        problem(messages.unavailable);
+        return;
+      }
+      begin.disabled = false;
+      askDelete(entry, ceremony, Date.now());
+    },
+    true,
+  );
+  return begin;
+}
+
+function askDelete(entry, ceremony, openedAt) {
+  if (closeQuestion !== null) {
+    closeQuestion();
+  }
+  const name = opened.team.name;
+  const question = document.createElement("div");
+  question.className = "question";
+  const text = document.createElement("p");
+  text.textContent = deleteSays.question(name);
+  const label = document.createElement("label");
+  label.htmlFor = "delete-name";
+  label.textContent = deleteSays.typeName;
+  const typed = document.createElement("input");
+  typed.id = "delete-name";
+  typed.type = "text";
+  typed.autocomplete = "off";
+  typed.autocapitalize = "none";
+  typed.spellcheck = false;
+  typed.maxLength = 200;
+  const close = () => {
+    question.remove();
+    if (closeQuestion === close) {
+      closeQuestion = null;
+    }
+  };
+  const yes = stepButton(deleteSays.doIt(name), () => {
+    yes.disabled = true;
+    no.disabled = true;
+    typed.disabled = true;
+    closeQuestion = null;
+    // Four minutes, as the page holds a sign-in's ceremony: past them it is not used.
+    if (Date.now() - openedAt >= 4 * 60 * 1000) {
+      problem(messages.pressAgain);
+      return reread();
+    }
+    let asking;
+    try {
+      asking = navigator.credentials.get({ publicKey: requestOptions(ceremony.options) });
+    } catch (error) {
+      asking = Promise.reject(error);
+    }
+    return deleteTeam(name, typed.value, ceremony, asking);
+  });
+  yes.hidden = true;
+  const no = stepButton("Leave it", close, true);
+  typed.addEventListener("input", () => {
+    yes.hidden = typed.value !== name;
+  });
+  question.append(text, label, typed, yes, no);
+  entry.append(question);
+  closeQuestion = close;
+  typed.focus();
+}
+
+// The passkey's answer: the account's pass, the team's from it, then the deletion with that pass
+// and the name typed. Done, the team is taken off the page, its pass forgotten (the service takes
+// it for nothing now), and the page says where it can be restored.
+async function deleteTeam(name, typed, ceremony, asking) {
+  let credential = null;
+  try {
+    credential = await asking;
+  } catch {
+    credential = null;
+  }
+  if (credential === null) {
+    note(null);
+    await reread();
+    problem(deleteSays.cancelled);
+    return undefined;
+  }
+  note(null);
+  const unanswered = async () => {
+    await reread();
+    problem(messages.unavailable);
+  };
+  const sent = async (path, body) => {
+    try {
+      return await post(path, body);
+    } catch {
+      return null;
+    }
+  };
+  const signed = await sent("/api/sign-in/finish", { ceremony: ceremony.id, credential: credentialJson(credential) });
+  if (signed === null || signed.status !== 200) {
+    return signed?.status === 400 ? lost(messages.notDone) : unanswered();
+  }
+  const picked = await sent("/api/sign-in/team", { pass: signed.body.pass, team: opened.team.id });
+  if (picked === null || picked.status !== 200) {
+    return picked?.status === 400 ? lost(messages.notDone) : unanswered();
+  }
+  keep(picked.body.pass, opened.team);
+  const deleted = await sent("/api/members/delete-team", { pass: opened.pass, name: typed });
+  if (deleted !== null && deleted.status === 400) {
+    return lost(messages.notDone);
+  }
+  if (deleted === null || deleted.status !== 200) {
+    return unanswered();
+  }
+  opened = null;
+  closeQuestion = null;
+  show("team", false);
+  note(null);
+  problem(null);
+  document.getElementById("team-deleted-text").textContent = deleteSays.done(name);
+  show("team-deleted", true);
+  return undefined;
+}
+
 // The team as the service answered: an owner's or an admin's page has members; an engineer's has
 // only the invitations they made.
 function showTeam(name, page) {
@@ -1192,6 +1373,7 @@ function showTeam(name, page) {
   } else {
     closeAudit();
   }
+  showDelete(page);
   show("team", true);
 }
 
