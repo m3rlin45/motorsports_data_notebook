@@ -27,7 +27,7 @@ internal sealed class MasterSite : IAsyncDisposable
     private readonly WebApplicationFactory<MasterService> factory;
     private readonly MainDatabase database;
 
-    public MasterSite(TestCluster cluster)
+    public MasterSite(TestCluster cluster, IOperatorActionJob? job = null)
     {
         database = cluster.Service(TestCluster.Logins.Master, pool: ConnectionBudget.MasterPool);
         factory = new WebApplicationFactory<MasterService>().WithWebHostBuilder(host =>
@@ -37,6 +37,10 @@ internal sealed class MasterSite : IAsyncDisposable
                 services.AddSingleton(database);
                 services.AddSingleton<ILoggerProvider>(Log);
                 services.AddSingleton(IapSigner.Shared.Keys);
+                if (job is not null)
+                {
+                    services.AddSingleton(job);
+                }
             })
         );
         // Every request as IAP passes it on, with its assertion for the person (ThroughIap); no cookie jar.
