@@ -454,6 +454,8 @@ public sealed record Function(
         // audit.actor_kind and audit.actor_id); without that, the database role that wrote. For any
         // other role the entry names that role and no actor id, whatever the role has set: any
         // login can set a setting, and a membership is the sign-in service's to write. The detail
+        // names the membership's person by id, as well as its account, so that the log can name
+        // whom a membership was of once it is gone (a removal), as the person stays in the team; it
         // says a guardian's consent, when and by whom, so that giving one and losing one are both
         // in the log.
         new(
@@ -499,6 +501,7 @@ public sealed record Function(
                     concat_ws(
                         ', ',
                         'user ' || m.user_id,
+                        'person ' || m.person_id,
                         'role ' || m.role,
                         case when m.scoped then 'scoped' end,
                         'until ' || m.ends_at,

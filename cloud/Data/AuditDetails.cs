@@ -18,12 +18,15 @@ public sealed record AuditDetail(string Kind, string? Text, string? Name, DateTi
 /// <summary>
 /// An audit entry's detail, read into parts by its action (#434 B9). The writers' shapes are fixed:
 /// <list type="bullet">
-/// <item>a membership's trigger: <c>user &lt;account&gt;, role &lt;role&gt;[, scoped][, until &lt;time&gt;][, support: &lt;reason&gt;][, by the operator][, guardian's consent &lt;time&gt;][, confirmed by &lt;person&gt;]</c>;</item>
+/// <item>a membership's trigger: <c>user &lt;account&gt;[, person &lt;person&gt;], role &lt;role&gt;[, scoped][, until &lt;time&gt;][, support: &lt;reason&gt;][, by the operator][, guardian's consent &lt;time&gt;][, confirmed by &lt;person&gt;]</c>;</item>
 /// <item>an invitation made: <c>role &lt;role&gt;, person &lt;person&gt;[, scoped][, a guardian's consent]</c>; one revoked: <c>role &lt;role&gt;</c>;</item>
 /// <item>a team made: <c>owner's person &lt;person&gt;, invited by invitation &lt;invitation&gt;</c>;</item>
 /// <item>a change of address, an account recovered: a free text; the support reader's entry: its reason.</item>
 /// </list>
-/// Any other action's detail is one part not known. A part of a known shape that does not read as
+/// A membership's account and its person (written since the trigger names the person) are one
+/// part, the member, named by the person where the team has them, which it does after the
+/// membership is gone, and else by the account's membership. Any other action's detail is one part
+/// not known. A part of a known shape that does not read as
 /// one is a part not known too, so nothing is left out and nothing throws. A support reason is free
 /// text and may hold ", ": it runs to the end of the detail, but for a last "by the operator",
 /// which is read as the operator's only where the operator wrote the entry, so that a reason typed
@@ -111,12 +114,27 @@ internal static partial class AuditDetails
 
         return action switch
         {
-            "membership made" or "membership changed" or "membership removed" => Fields(detail, actorKind, names, supportIn: true),
+            "membership made" or "membership changed" or "membership removed" => OneMember(Fields(detail, actorKind, names, supportIn: true)),
             "invitation made" or "invitation revoked" or "team made" => Fields(detail, actorKind, names, supportIn: false),
             "address changed" or "account recovered" => [new(Text, Scrubbed(detail, names), null, null)],
             "support reader entered" => [new(Why, Scrubbed(detail, names), null, null)],
             _ => [new(Other, Scrubbed(detail, names), null, null)],
         };
+    }
+
+    /// <summary>A membership's parts with its account and its person as one part, the member, where both are written.</summary>
+    private static List<AuditDetail> OneMember(List<AuditDetail> parts)
+    {
+        var account = parts.FindIndex(part => part.Kind == Member);
+        var person = parts.FindIndex(part => part.Kind == Person);
+        if (account < 0 || person < 0)
+        {
+            return parts;
+        }
+
+        parts[account] = parts[account] with { Name = parts[person].Name ?? parts[account].Name };
+        parts.RemoveAt(person);
+        return parts;
     }
 
     private static List<AuditDetail> Fields(string detail, string actorKind, IReadOnlyDictionary<(string Kind, Guid Id), string> names, bool supportIn)
