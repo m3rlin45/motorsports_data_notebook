@@ -916,12 +916,19 @@ public sealed class PolicyTests(TestCluster cluster)
         "system_role may select the column expires_at on team.invitation: grant select (expires_at) on team.invitation to system_role",
         "system_role may select the column accepted_at on team.invitation: grant select (accepted_at) on team.invitation to system_role",
         "system_role may update the column email on team.invitation: grant update (email) on team.invitation to system_role",
+        .. new[] { "webauthn_ceremony", "page_pass", "auth_code" }.Select(table =>
+            $"system_role may select the column team_id on account.{table}: grant select (team_id) on account.{table} to system_role"
+        ),
+        .. new[] { "id", "user_id", "kind", "detail" }.Select(column =>
+            $"system_role may insert the column {column} on account.user_security_event: grant insert ({column}) on account.user_security_event to system_role"
+        ),
         .. new[] { "team_id", "id", "email", "role", "person_id", "token_hash", "created_at", "expires_at", "accepted_at" }.Select(column =>
             $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
         ),
         .. Trigger.All.Where(trigger => trigger.Table is "webauthn_ceremony" or "page_pass" or "auth_code").Select(trigger =>
             $"account.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"
         ),
+        $"account.user_security_event has the trigger security_event_insert, as written: {Trigger.All.Single(trigger => trigger.Name == "security_event_insert").Create}",
     ];
 
     /// <summary>
@@ -1093,7 +1100,8 @@ public sealed class PolicyTests(TestCluster cluster)
                     (select string_agg(a::text, ',') from pg_class c cross join lateral unnest(c.relacl) a
                         where c.oid = 'account.user_account'::regclass and a::text like '{Roles.SignIn}=%'),
                     (select coalesce(nullif(count(*), 0)::text, 'none') from pg_attribute a
-                        where a.attrelid = 'account.user_account'::regclass and a.attacl is not null))
+                        where a.attrelid = 'account.user_account'::regclass
+                            and exists (select from aclexplode(a.attacl) x where x.grantee = '{Roles.SignIn}'::regrole)))
                 """,
                 Cancel
             )
@@ -1159,11 +1167,13 @@ public sealed class PolicyTests(TestCluster cluster)
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
                 "system_role may select the column revoked_at on team.invitation: grant select (revoked_at) on team.invitation to system_role",
                 .. OperatorAccountsTaken[2..],
+                .. MarkColumnsRead,
+                SupportPersonRead,
                 .. new[] { ("invitation", "invited_by"), ("invitation", "revoked_at"), ("invitation", "scoped"), ("invitation", "guardian_consent_at"),
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 92 change(s).",
+                "The policy script made 98 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -1366,8 +1376,10 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
         "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
         .. OperatorAccountsTaken[2..],
+        .. MarkColumnsRead,
+        SupportPersonRead,
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
-        "The policy script made 69 change(s).",
+        "The policy script made 73 change(s).",
         "The catalog test passed.",
         "The database is at version 12.",
     ];
@@ -1448,6 +1460,11 @@ public sealed class PolicyTests(TestCluster cluster)
             + "using (now() - at > interval '180 days')",
             "team.audit_outbox has the policy system_delete, as written: create policy system_delete on team.audit_outbox for delete to system_role "
             + "using (now() - at > interval '180 days')",
+            $"team.team has the policy system_read, as written: create policy system_read on team.team for select to system_role using ({Policies.PurgingTeam})",
+            $"team.team has the policy system_delete, as written: create policy system_delete on team.team for delete to system_role using ({Policies.PurgingTeam})",
+            $"team.membership has the policy system_read, as written: create policy system_read on team.membership for select to system_role using ({Policies.PurgingTeam})",
+            $"team.person has the policy system_read, as written: create policy system_read on team.person for select to system_role using ({Policies.PurgingTeam})",
+            $"team.audit_outbox has the policy system_insert, as written: create policy system_insert on team.audit_outbox for insert to system_role with check ({Policies.ClaimEntry})",
             .. new (string Table, string[] Columns)[]
             {
                 ("webauthn_ceremony", ["id", "expires_at", "used_at"]),
@@ -1473,6 +1490,31 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
             "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
             "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
+            .. new[] { "status", "deleted_at", "purge_after", "deleted_by" }.Select(column =>
+                $"system_role may select the column {column} on operator.team: grant select ({column}) on operator.team to system_role"
+            ),
+            "system_role may update the column status on operator.team: grant update (status) on operator.team to system_role",
+            "system_role may delete on operator.team: grant delete on operator.team to system_role",
+            "system_role may select the column team_id on team.team: grant select (team_id) on team.team to system_role",
+            "system_role may delete on team.team: grant delete on team.team to system_role",
+            .. new (string Table, string Right, string[] Columns)[]
+            {
+                ("audit_outbox", "insert", ["team_id", "actor_id", "actor_kind", "action", "target_id", "target_kind", "detail"]),
+                ("membership", "select", ["team_id", "id", "person_id", "user_id", "by_operator", "ends_at"]),
+                ("person", "select", ["team_id", "id", "support_person_id"]),
+            }.SelectMany(given =>
+                given.Columns.Select(column =>
+                    $"system_role may {given.Right} the column {column} on team.{given.Table}: grant {given.Right} ({column}) on team.{given.Table} to system_role"
+                )
+            ),
+            "system_role may select the column team_id on account.sign_in: grant select (team_id) on account.sign_in to system_role",
+            .. new[] { "webauthn_ceremony", "page_pass", "auth_code" }.Select(table =>
+                $"system_role may select the column team_id on account.{table}: grant select (team_id) on account.{table} to system_role"
+            ),
+            "system_role may select the column id on account.user_account: grant select (id) on account.user_account to system_role",
+            .. new[] { "id", "user_id", "kind", "detail" }.Select(column =>
+                $"system_role may insert the column {column} on account.user_security_event: grant insert ({column}) on account.user_security_event to system_role"
+            ),
         ];
         Assert.Equal(
             [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
@@ -2092,7 +2134,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 LabelGiven,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 69 change(s).",
+                .. MarkColumnsRead,
+                "The policy script made 74 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -2168,6 +2211,7 @@ public sealed class PolicyTests(TestCluster cluster)
         {ReleaseBeforesGuard()}
         drop function {Roles.OperatorSchema}.team_status_moves() cascade;
         drop function {Roles.OperatorSchema}.team_mark_audit() cascade;
+        drop function {Roles.OperatorSchema}.team_registry_delete() cascade;
         alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
         revoke update (status) on operator.team from {Roles.SignIn};
         """;
@@ -2202,18 +2246,25 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>What a deploy says as it gives the sign-in service the update of a team's status, a column the registry had before 0010.</summary>
     private const string StatusGiven = "signin_role may update the column status on operator.team: grant update (status) on operator.team to signin_role";
 
-    /// <summary>What a deploy says as it makes the registry's two triggers, on the registry it finds: the one that holds the moves of a team's mark, and the one that writes their audit rows.</summary>
+    /// <summary>
+    /// What a deploy says as it makes the registry's three triggers, on the registry it finds: the
+    /// one that holds the moves of a team's mark, the one that writes their audit rows, and the one
+    /// that keeps a registry row the job runner deletes to the end of its purge.
+    /// </summary>
     private static string[] MarksHeld =>
         [
-            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+            .. new[] { "team_status_moves", "team_mark_audit", "team_registry_delete" }.Select(name =>
                 $"operator.team has the trigger {name}, as written: {Trigger.All.Single(trigger => trigger.Name == name).Create}"
             ),
         ];
 
-    /// <summary>What a deploy says as it writes the two functions of the registry's triggers: the moves of a mark, and their audit rows.</summary>
+    /// <summary>
+    /// What a deploy says as it writes the three functions of the registry's triggers: the moves of
+    /// a mark, their audit rows, and the end of a purge.
+    /// </summary>
     private static string[] MarkFunctionsWritten =>
         [
-            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+            .. new[] { "team_status_moves", "team_mark_audit", "team_registry_delete" }.Select(name =>
                 $"the function operator.{name} is as written: {Function.All.Single(function => function.Name == name).Create}"
             ),
         ];
@@ -2223,6 +2274,18 @@ public sealed class PolicyTests(TestCluster cluster)
         [
             .. new[] { "deleted_at", "purge_after", "deleted_by" }.Select(column =>
                 $"signin_role may update the column {column} on operator.team: grant update ({column}) on operator.team to signin_role"
+            ),
+        ];
+
+    /// <summary>The job runner's read of a team person's place on the support list, given once the column is there (0008).</summary>
+    private const string SupportPersonRead =
+        "system_role may select the column support_person_id on team.person: grant select (support_person_id) on team.person to system_role";
+
+    /// <summary>What a deploy says as it gives the job runner the read of the columns 0010 adds, which its purge reads.</summary>
+    private static string[] MarkColumnsRead =>
+        [
+            .. new[] { "deleted_at", "purge_after", "deleted_by" }.Select(column =>
+                $"system_role may select the column {column} on operator.team: grant select ({column}) on operator.team to system_role"
             ),
         ];
 
@@ -2293,7 +2356,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. OperatorAccountsTaken[..2],
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 68 change(s).",
+                .. MarkColumnsRead,
+                "The policy script made 73 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],

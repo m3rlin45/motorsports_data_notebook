@@ -206,6 +206,7 @@ public sealed class SweepLockTests(TestCluster cluster)
                 "recoveries: 0 deleted, none left",
                 "changes of address: 0 deleted, none left",
                 "sign-ins ended over 30 days ago: 0 deleted, none left",
+                "sign-ins of a team that is gone: 0 deleted, none left",
                 "uses of a sign-in that is gone: 0 deleted, none left",
             ],
             swept[3..]
@@ -221,6 +222,7 @@ public sealed class SweepLockTests(TestCluster cluster)
                 "recoveries: 0 deleted, none left",
                 "changes of address: 0 deleted, none left",
                 "sign-ins ended over 30 days ago: 0 deleted, none left",
+                "sign-ins of a team that is gone: 0 deleted, none left",
                 "uses of a sign-in that is gone: 0 deleted, none left",
             ],
             await SweepAsync()

@@ -10,7 +10,9 @@
 #
 # The sign-in service's account may create objects here and nothing more: it neither reads,
 # replaces nor deletes an entry, and an upload names ifGenerationMatch=0, so a name taken is
-# refused rather than written over (cloud/SignIn/OperatorLog.cs).
+# refused rather than written over (cloud/SignIn/OperatorLog.cs). The job runner's account may do
+# the same (jobs.tf): its purge writes the ending of a break-glass still live in a team it purges,
+# in the same form (cloud/Data/Ledger.cs).
 #
 # Storage's API is on in every project: the bootstrap turns it on, for the state bucket.
 

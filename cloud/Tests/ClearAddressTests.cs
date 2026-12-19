@@ -311,13 +311,20 @@ public sealed class ClearAddressTests(TestCluster cluster)
             "update team.invitation set accepted_at = now(), email = null where team_id = @team",
             "delete from team.invitation where team_id = @team",
             "insert into team.invitation (team_id, email, role, token_hash, expires_at) values (@team, null, 'owner', sha256('x'), now())",
+            // Of the registry, the purge's columns alone (PurgeTests): never a name or why a team
+            // was suspended, and no column written but the status, by the one move its trigger
+            // allows the runner.
             "select name from operator.team",
-            "select status from operator.team",
+            "select status_reason from operator.team",
+            "select * from operator.team",
             "update operator.team set status = 'active'",
-            // The ids alone: no row of the registry locked.
-            "select id from operator.team for key share",
-            "select from team.person",
-            "select from team.membership",
+            "update operator.team set purge_after = now()",
+            "update operator.team set name = 'x'",
+            // Of people and memberships, the purge's columns alone, and those of a team being
+            // purged (PurgeTests).
+            "select name from team.person",
+            "select role from team.membership",
+            "select support_reason from team.membership",
             // A row the policies let it write must leave no address: one put back is refused.
             "update team.invitation set email = 'someone@example.com'",
         ];
