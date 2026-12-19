@@ -26,7 +26,7 @@ public sealed class JobRunTests(TestCluster cluster)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        var code = await JobRun.RunAsync(args, () => cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job), output, error, Cancel);
+        var code = await JobRun.RunAsync(args, () => cluster.Service(Logins.Jobs, pool: ConnectionBudget.Job), new StoodInLedger(), new StoodInLedger(), output, error, Cancel);
         return (code, [.. (output + error.ToString()).Split('\n', StringSplitOptions.RemoveEmptyEntries)]);
     }
 
@@ -97,11 +97,13 @@ public sealed class JobRunTests(TestCluster cluster)
                     "sweep: recoveries: 0 deleted, none left",
                     "sweep: changes of address: 0 deleted, none left",
                     "sweep: sign-ins ended over 30 days ago: 1 deleted, none left",
+                    "sweep: sign-ins of a team that is gone: 0 deleted, none left",
                     "sweep: uses of a sign-in that is gone: 1 deleted, none left",
                     "clear: addresses of closed invitations: 1 cleared, none left; teams: 1 finished, 0 given up, 0 failed",
                     "audit: audit entries past 180 days: 1 deleted, none left; teams: 1 finished, 0 at the most, 0 given up, 0 failed",
                     "support: support reader's entries past 180 days: 1 deleted, none left",
                     "operator: operator's records past their ages: 0 deleted, none left",
+                    "purge: teams: 0 purged, 0 found kept, 0 given up, 0 failed",
                     "run: done.",
             ],
             said
@@ -116,9 +118,10 @@ public sealed class JobRunTests(TestCluster cluster)
                 "audit: audit entries past 180 days: 0 deleted, none left; teams: 1 finished, 0 at the most, 0 given up, 0 failed",
                 "support: support reader's entries past 180 days: 0 deleted, none left",
                 "operator: operator's records past their ages: 0 deleted, none left",
+                "purge: teams: 0 purged, 0 found kept, 0 given up, 0 failed",
                 "run: done.",
             ],
-            said[^5..]
+            said[^6..]
         );
     }
 
@@ -154,18 +157,25 @@ public sealed class JobRunTests(TestCluster cluster)
                     + "teams: 0 finished, 0 at the most, 0 given up, 1 failed",
                 "support: support reader's entries past 180 days: 1 deleted, none left",
                 "operator: operator's records past their ages: 0 deleted, none left",
-                "run failed: a kind did not finish; the next run takes what is left.",
+                "purge: teams: 0 purged, 0 found kept, 0 given up, 0 failed",
+                "run failed: a kind or the purge did not finish; the next run takes what is left.",
             ],
-            said[^5..]
+            said[^6..]
         );
         Assert.Equal("pass f, sign-in f, its use f, address f, audit entry t, support entry f", await LeftAsync(planted));
     }
 
-    /// <summary>A command line that is not <c>run</c> is refused, with code 2, before any database is opened.</summary>
+    /// <summary>
+    /// A command line that is not <c>run</c>, or <c>run</c> with a purge's figure from 1 to 100, is
+    /// refused, with code 2, before any database is opened.
+    /// </summary>
     [Theory]
     [InlineData]
     [InlineData("sweep")]
     [InlineData("run", "now")]
+    [InlineData("run", "--purge-up-to=0")]
+    [InlineData("run", "--purge-up-to=101")]
+    [InlineData("run", "--purge-up-to=+5")]
     public async Task OnlyRunIsACommand(params string[] args)
     {
         var opened = false;
@@ -178,10 +188,12 @@ public sealed class JobRunTests(TestCluster cluster)
                 opened = true;
                 return null;
             },
+            null,
+            null,
             output,
             error,
             Cancel
         );
-        Assert.Equal((2, "", "usage: InfernoCloud.Jobs run" + Environment.NewLine, false), (code, output.ToString(), error.ToString(), opened));
+        Assert.Equal((2, "", JobRun.Usage + Environment.NewLine, false), (code, output.ToString(), error.ToString(), opened));
     }
 }

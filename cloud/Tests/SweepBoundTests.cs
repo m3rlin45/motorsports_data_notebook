@@ -22,16 +22,22 @@ public sealed class SweepBoundTests(TestCluster cluster)
     /// <summary>Each table bounded, what its trigger says of a row it refuses (the row's key for {0}), and the sweep's statement for it.</summary>
     internal static readonly (string Table, string Says, Statement<None, SweptRow> Sweep)[] Bounded =
     [
-        ("webauthn_ceremony", "ceremony {0}: not expired or used over an hour ago", SystemSql.SweepCeremony),
-        ("page_pass", "pass {0}: not expired over an hour ago", SystemSql.SweepPass),
-        ("auth_code", "code {0}: not expired or used over an hour ago", SystemSql.SweepCode),
+        ("webauthn_ceremony", "ceremony {0}: not expired or used over an hour ago, nor of a team being purged", SystemSql.SweepCeremony),
+        ("page_pass", "pass {0}: not expired over an hour ago, nor of a team being purged", SystemSql.SweepPass),
+        ("auth_code", "code {0}: not expired or used over an hour ago, nor of a team being purged", SystemSql.SweepCode),
         ("recovery", "recovery {0}: not used, ended or expired and made over 48 hours ago", SystemSql.SweepRecovery),
         ("address_change", "change of address {0}: not used, ended or expired and asked for over 48 hours ago", SystemSql.SweepAddressChange),
         ("sign_in_use", "last use of sign-in {0}: its sign-in is still there", SystemSql.SweepSignInUse),
     ];
 
-    /// <summary>The tables whose rows go an hour after their end.</summary>
+    /// <summary>The tables whose rows go an hour after their end, and with a team the purge takes (<see cref="PurgingArm"/>).</summary>
     private static readonly string[] Hourly = ["webauthn_ceremony", "page_pass", "auth_code"];
+
+    /// <summary>
+    /// The arm of the hourly tables' triggers that lets the purge delete a row of a team being
+    /// purged (#434 B8): that team's rows, and nothing wider (PurgeTests holds it).
+    /// </summary>
+    internal const string PurgingArm = "and not exists (select from operator.team o where o.id = old.team_id and o.status = 'purging') ";
 
     /// <summary>What the trigger says as it refuses the runner a row.</summary>
     internal static string Refused(string table, Guid id) =>
@@ -127,7 +133,7 @@ public sealed class SweepBoundTests(TestCluster cluster)
             var function = Function.All.Single(function => function.Schema == Roles.AccountSchema && function.Name == $"{table}_delete");
             var body = Flat(function.Body);
             Assert.Contains(
-                $"if current_user = '{Roles.System}' and not coalesce({onOld}, false) then "
+                $"if current_user = '{Roles.System}' and not coalesce({onOld}, false) {(Hourly.Contains(table) ? PurgingArm : "")}then "
                     + $"raise exception '{string.Format(CultureInfo.InvariantCulture, says, "%")}, so not the job runner''s to delete', old.{key} using errcode = '42501';",
                 body,
                 StringComparison.Ordinal
