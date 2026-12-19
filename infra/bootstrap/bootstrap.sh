@@ -288,20 +288,14 @@ fi
 
 # --- 9. The Organization's policies, read and not changed ----------------------------------------
 
-# What the Organization enforces on this project decides how the service is made public and
-# whether GitHub's link is allowed (#449, to verify). Shown for the record; nothing is changed.
+# What the Organization enforces on this project decides how the service is made public, whether
+# GitHub's link is allowed and whether the first apply can make what it makes (policies.sh).
+# Shown for the record; nothing is changed. One that could not be read is said to be so, and the
+# rest of the bootstrap goes on.
 say "Organization policies in effect (read only)"
-for constraint in \
-  iam.allowedPolicyMemberDomains \
-  run.managed.requireInvokerIam \
-  iam.workloadIdentityPoolProviders \
-  iam.disableServiceAccountKeyCreation \
-  iam.automaticIamGrantsForDefaultServiceAccounts \
-  cloudbuild.useBuildServiceAccount; do
-  printf -- '-- %s\n' "$constraint"
-  g org-policies describe "$constraint" --project="$PROJECT_ID" --effective \
-    --format='yaml(spec.rules)' 2>&1 | sed 's/^/   /' || true
-done
+if ! "${HERE}/policies.sh" "$ENVIRONMENT"; then
+  echo "Read those as the owner before a release: infra/bootstrap/policies.sh ${ENVIRONMENT}"
+fi
 
 # --- What to do next -----------------------------------------------------------------------------
 
