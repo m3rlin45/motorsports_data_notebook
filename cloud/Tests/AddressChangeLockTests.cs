@@ -408,6 +408,47 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The confirmation's one lock on the account is taken whole at its start and never raised: a
+    /// row of the test's that points at the account (a security event, which takes the key share
+    /// of the account's row), held open, keeps the confirmation waiting on its hold of the account,
+    /// its first statement that locks, and not on the address's update. A hold that let such a row
+    /// in would get past it and wait at the update, raising its lock part-way through the step.
+    /// </summary>
+    [Fact]
+    public async Task AConfirmationWaitsForARowThatPointsAtTheAccountAtItsHoldNotAtTheUpdate()
+    {
+        var team = await OneTeam();
+        var link = await MadeAsync(team);
+        var confirmer = await PassAsync(team);
+        Task<SignInStep<AddressChanged>> confirmed;
+        await using (
+            await RecoveryLockTests.Held.BeginAsync(
+                cluster,
+                "insert into account.user_security_event (id, user_id, kind, detail) values (@id, @user, 'address changed', 'held by the test')",
+                ("id", Guid.CreateVersion7()),
+                ("user", team.User)
+            )
+        )
+        {
+            confirmed = World.ConfirmAddressAsync(cluster, confirmer, link, Cancel);
+            await WaitingAsync(1);
+            Assert.Equal(
+                SignInSql.HoldAccountWhole.Text.Replace("@Id", "$1", StringComparison.Ordinal),
+                await Look<string>(
+                    """
+                    select string_agg(distinct a.query, ' | ')
+                    from pg_locks l join pg_stat_activity a on a.pid = l.pid
+                    where not l.granted and a.datname = current_database()
+                    """
+                )
+            );
+        }
+
+        Assert.IsType<SignInStep<AddressChanged>.Done>(await confirmed.WaitAsync(Ends, Cancel));
+        Assert.Equal(NewAddress, await Look<string>("select email from account.user_account where id = @user", ("user", team.User)));
+    }
+
+    /// <summary>
     /// An ask for a recovery of the old address behind a confirmation: it waits for the account's
     /// row, and finds no account once the confirmation commits (the row it waited for no longer
     /// has the address), or finds it where the confirmation's notice failed and it rolled back.
