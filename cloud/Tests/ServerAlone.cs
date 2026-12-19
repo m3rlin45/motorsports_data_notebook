@@ -282,7 +282,10 @@ internal sealed record TwoTeams(
                     'Looking at ' || @name || '''s lap times', true, @when - interval '1 day');
                 insert into team.invitation (team_id, id, email, role, person_id, invited_by, token_hash, expires_at)
                 values (@team, @invitation, 'invited@' || @name || '.example', @invitedRole, @invitedPerson, @ownerPerson, @invitationHash, @later);
-                insert into team.audit_outbox (team_id, id, actor_kind, action, detail) values (@team, @audit, 'operator', 'team made', @name);
+                -- The trigger's entries for the memberships planted go: the log holds the one entry
+                -- the samples know (ServerAloneSamples/AuditLogSamples.cs).
+                delete from team.audit_outbox where team_id = @team;
+                insert into team.audit_outbox (team_id, id, at, actor_kind, action, detail) values (@team, @audit, @when, 'operator', 'team made', @name);
                 insert into account.credential (id, user_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports, created_at)
                 values (@credential, @owner, 1, @credentialId, @publicKey, 5, true, '{internal}', @when);
                 insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)

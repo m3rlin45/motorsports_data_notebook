@@ -782,6 +782,100 @@ SignInSql.AuditInvitation
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @Person, 'person', 'invitation made', @Invitation, 'invitation', @Detail)
 
+SignInSql.AuditLog
+  file Data/SignInSql.cs
+  arguments AuditPageAt
+    @Before uuid
+    @Team uuid
+    @User uuid
+  row AuditEntryRow
+    id uuid
+    at timestamp with time zone
+    actor_kind text
+    actor_name text
+    action text
+    target_name text
+    detail text
+  text
+    | select a.id, a.at, a.actor_kind,
+    |     case
+    |         when a.actor_kind = 'person' then (
+    |             select p.name from team.person p where p.team_id = @team and p.id = a.actor_id
+    |         )
+    |         when a.actor_kind = 'user' then (
+    |             select p.name
+    |             from team.membership m
+    |             join team.person p on p.team_id = @team and p.id = m.person_id
+    |             where m.team_id = @team and m.user_id = a.actor_id
+    |         )
+    |     end as actor_name,
+    |     a.action,
+    |     case
+    |         when a.target_kind = 'membership' then (
+    |             select p.name
+    |             from team.membership m
+    |             join team.person p on p.team_id = @team and p.id = m.person_id
+    |             where m.team_id = @team and m.id = a.target_id
+    |         )
+    |         when a.target_kind = 'invitation' then (
+    |             select p.name
+    |             from team.invitation i
+    |             join team.person p on p.team_id = @team and p.id = i.person_id
+    |             where i.team_id = @team and i.id = a.target_id
+    |         )
+    |     end as target_name,
+    |     a.detail
+    | from team.audit_outbox a
+    | where a.team_id = @team
+    |     and exists (
+    |         select
+    |         from team.membership r
+    |         join team.person rp on rp.team_id = @team and rp.id = r.person_id and rp.removed_at is null
+    |         join operator.team o on o.id = @team and o.status = 'active'
+    |         where r.team_id = @team and r.user_id = @User and r.role in ('owner', 'admin')
+    |             and (r.ends_at is null or r.ends_at > now())
+    |     )
+    |     and (@Before is null or a.id < @Before)
+    | order by a.id desc
+    | limit 51
+
+SignInSql.AuditNames
+  file Data/SignInSql.cs
+  arguments AuditNamesAt
+    @Ids uuid[]
+    @Team uuid
+    @User uuid
+  row AuditNameRow
+    id uuid
+    kind text
+    name text
+  text
+    | select p.id, 'person' as kind, p.name
+    | from team.person p
+    | where p.team_id = @team and p.id = any(@Ids)
+    |     and exists (
+    |         select
+    |         from team.membership r
+    |         join team.person rp on rp.team_id = @team and rp.id = r.person_id and rp.removed_at is null
+    |         join operator.team o on o.id = @team and o.status = 'active'
+    |         where r.team_id = @team and r.user_id = @User and r.role in ('owner', 'admin')
+    |             and (r.ends_at is null or r.ends_at > now())
+    |     )
+    | union all
+    | select m.user_id, 'account', p.name
+    | from team.membership m
+    | join team.person p on p.team_id = @team and p.id = m.person_id
+    | where m.team_id = @team and m.user_id = any(@Ids)
+    |     and exists (
+    |         select
+    |         from team.membership r
+    |         join team.person rp on rp.team_id = @team and rp.id = r.person_id and rp.removed_at is null
+    |         join operator.team o on o.id = @team and o.status = 'active'
+    |         where r.team_id = @team and r.user_id = @User and r.role in ('owner', 'admin')
+    |             and (r.ends_at is null or r.ends_at > now())
+    |     )
+    | order by 2, 1
+
 SignInSql.AuditOperator
   file Data/SignInSql.cs
   arguments OperatorAudit
