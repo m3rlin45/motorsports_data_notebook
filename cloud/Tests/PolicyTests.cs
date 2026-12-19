@@ -1359,6 +1359,7 @@ public sealed class PolicyTests(TestCluster cluster)
             drop role {Roles.System};
             revoke connect on database {TestCluster.Database} from "{Logins.Jobs}";
             alter role "{Logins.Jobs}" connection limit -1 inherit;
+            alter role "{Logins.Jobs}" reset all;
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
             update setup.script set hash = 'the roles script of the release before';
             """,
@@ -1386,6 +1387,7 @@ public sealed class PolicyTests(TestCluster cluster)
             $"each login may connect to the database: grant connect on database {TestCluster.Database} to \"{Logins.Jobs}\"",
             $"each login has its connection limit: alter role \"{Logins.Jobs}\" connection limit {ConnectionBudget.Job}",
             $"no login but the setup's inherits from a role it is given: alter role \"{Logins.Jobs}\" noinherit",
+            .. Roles.Settings(Logins).Select(setting => $"each login has exactly its listed settings: alter role \"{Logins.Jobs}\" set {setting.Name} = '{setting.Value}'"),
         ];
         Assert.Equal([.. roles, $"The roles script has changed since the last run: {roles.Length} change(s) made.", PoliciesChanged], guard.Lines);
 
