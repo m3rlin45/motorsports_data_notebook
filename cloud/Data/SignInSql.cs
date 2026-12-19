@@ -1498,6 +1498,17 @@ internal static class SignInSql
     );
 
     /// <summary>
+    /// The team in the registry, by its id, shared until the transaction ends: its name and the
+    /// status read under the hold. An opening of a break-glass takes it after the support account
+    /// and before the team's lock, the order a team's deletion mark takes it in (the row for
+    /// update, then the team's lock), so a mark under way is waited for and its status read, and a
+    /// mark that comes later waits for the opening.
+    /// </summary>
+    internal static readonly Statement<TeamAt, RegisteredTeamRow> HoldTeamInRegistry = Statement<TeamAt, RegisteredTeamRow>.Of(
+        "select name, status from operator.team where id = @team for share"
+    );
+
+    /// <summary>
     /// The account's membership of the team, live or ended, held for update, with what an end of a
     /// break-glass asks of it: whether the operator opened it, and whether it is still live.
     /// </summary>

@@ -243,4 +243,41 @@ public sealed class BreakGlassLockTests(TestCluster cluster)
         Assert.Equal($"42501: person {person} is let in by a break-glass, which only the operator ends", await RemoveAsServerAsync(person));
         Assert.Equal("1 live, 1 by the operator", await LiveAsync(sam.User, alpha.Team));
     }
+
+    /// <summary>
+    /// A team's deletion mark under way while the operator opens: a stand-in for the mark holds the
+    /// team's registry row for update and moves its status; the opening holds the support account
+    /// and waits on the row. Once the stand-in commits, the opening reads the status under its hold
+    /// and is refused, with nothing made and nobody mailed.
+    /// </summary>
+    [Fact]
+    public async Task AnOpeningWaitsForAMarkUnderWayAndIsRefused()
+    {
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        var mail = new RecordingMail();
+        var log = new BreakGlassTests.RecordingLog();
+
+        Task<(int Code, string Said)> opening;
+        await using (var mark = cluster.AsSuperuser())
+        {
+            await using var connection = await mark.OpenConnectionAsync(Cancel);
+            await using var transaction = await connection.BeginTransactionAsync(Cancel);
+            await connection.RunAsync("select from operator.team where id = @team for update", Cancel, ("team", alpha.Team));
+            opening = BreakGlassTests.RunAsync(cluster, BreakGlassTests.Opening(alpha.Team, sam.Id), mail, log, Deployment.Staging, Cancel);
+            await RecoveryLockTests.WaitingAsync(cluster, 1);
+            await connection.RunAsync(
+                "update operator.team set status = 'suspended', status_reason = 'A stand-in for the mark' where id = @team",
+                Cancel,
+                ("team", alpha.Team)
+            );
+            await transaction.CommitAsync(Cancel);
+        }
+
+        Assert.Equal(
+            (1, "break-glass: refused: the team is suspended, and a break-glass is opened on an active team only. Nothing is made.\n"),
+            await opening.WaitAsync(Ends, Cancel)
+        );
+        Assert.Equal((0, 0), (mail.Sent.Count, log.Written.Count));
+        Assert.Equal("0 live, 0 by the operator", await LiveAsync(sam.User, alpha.Team));
+    }
 }
