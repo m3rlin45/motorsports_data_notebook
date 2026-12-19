@@ -845,6 +845,7 @@ Object.assign(kinds, {
   "team deleted": "You deleted a team: it can be restored for 14 days",
   "team restored": "A team you were deleting was restored",
   "team to be purged": "A team you were deleting was set to be purged within the hour",
+  "team purged": "A team you were deleting was purged",
 });
 
 const teamMessages = {

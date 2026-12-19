@@ -78,7 +78,7 @@ public sealed class SignInAgeTests(TestCluster cluster)
         var before = await ClearAddressTests.EveryRowAsync(look);
         Assert.All(gone, id => Assert.Equal(2, before.Count(row => row.Contains(id.ToString("D"), StringComparison.Ordinal))));
 
-        Assert.Equal(["sign-ins ended over 30 days ago: 3 deleted, none left", "uses of a sign-in that is gone: 3 deleted, none left"], await SweepAsync());
+        Assert.Equal(["sign-ins ended over 30 days ago: 3 deleted, none left", "sign-ins of a team that is gone: 0 deleted, none left", "uses of a sign-in that is gone: 3 deleted, none left"], await SweepAsync());
         Assert.Equal(
             before.Where(row => !gone.Any(id => row.Contains(id.ToString("D"), StringComparison.Ordinal))),
             await ClearAddressTests.EveryRowAsync(look)
@@ -88,7 +88,7 @@ public sealed class SignInAgeTests(TestCluster cluster)
             (await look.ScalarAsync<Guid[]>("select array_agg(s.id order by s.id) from account.sign_in s join account.sign_in_use u on u.sign_in_id = s.id", Cancel)).Order()
         );
 
-        Assert.Equal(["sign-ins ended over 30 days ago: 0 deleted, none left", "uses of a sign-in that is gone: 0 deleted, none left"], await SweepAsync());
+        Assert.Equal(["sign-ins ended over 30 days ago: 0 deleted, none left", "sign-ins of a team that is gone: 0 deleted, none left", "uses of a sign-in that is gone: 0 deleted, none left"], await SweepAsync());
     }
 
     /// <summary>
@@ -144,7 +144,6 @@ public sealed class SignInAgeTests(TestCluster cluster)
             "update account.sign_in set revoked_at = now() - interval '31 days' where id = @id",
             "update account.sign_in set expires_at = now() - interval '31 days' where id = @id",
             "select user_id from account.sign_in where id = @id",
-            "select team_id from account.sign_in where id = @id",
             "select credential_hash from account.sign_in where id = @id",
             "select created_at from account.sign_in where id = @id",
             "select device_name from account.sign_in where id = @id",

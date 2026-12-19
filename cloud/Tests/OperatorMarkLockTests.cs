@@ -12,7 +12,9 @@ namespace InfernoCloud.Tests;
 /// once; and an acceptance while the operator restores the team. Each step is the data layer's own method on a way to the database of
 /// its own; the first is stopped inside it, by its stood-in log or by a row the test holds, and the
 /// second sent to wait on what the first holds. Then the test lets go, and what each found is
-/// asserted. The job runner does not yet claim a team for its purge, so it has no case here.
+/// asserted. The job runner's claim against a restore is PurgeLockTests', by the owner's restore,
+/// which sends the same statement (SignInSql.RestoreTeam) on the same held registry row; the
+/// operator's restore against the claim has no case of its own.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class OperatorMarkLockTests(TestCluster cluster)

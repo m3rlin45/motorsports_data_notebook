@@ -295,6 +295,8 @@ jobs:
 
       - name: Test the Organization policies' script against stand-ins
         run: infra/bootstrap/policies_test.sh
+      - name: Test the release of the purge's tripwire against stand-ins
+        run: infra/bootstrap/purge_up_to_test.sh
 
       - name: Test the steps and the issue script against stand-ins
         run: cloud/deploy/tests/deploy_test.sh
