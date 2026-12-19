@@ -24,7 +24,7 @@ internal sealed record Door(string Kind, string Caller, string Text)
 /// <list type="bullet">
 /// <item><b>The way in</b> (<see cref="Transaction.WayInAsync{TRow}"/>): called only from
 /// <see cref="TeamDatabase"/>, and from <see cref="SystemDatabase"/> for the one function of the
-/// guard's the job runner runs (#674), with text that is a literal at the call. Its texts call the
+/// guard's the job runner runs (#674, #678), with text that is a literal at the call. Its texts call the
 /// guard's functions, which the statement check refuses in a statement; by ruling they are not
 /// statements, and this list is what holds them.</item>
 /// <item><b>The role a transaction takes</b> (<see cref="MainDatabase.InTransactionAsync{T}"/>): a
