@@ -34,26 +34,26 @@ public sealed class OperatorMarkTests(TestCluster cluster)
 
     private MainDatabase? Open() => cluster.Service(TestCluster.Logins.SignIn, ConnectionBudget.Command);
 
-    /// <summary>The operator's log, stood in for: what was written, by name; each write waits for <paramref name="during"/> first.</summary>
-    internal sealed class RecordingLog(Func<Task>? during = null) : IOperatorMarkLog
+    /// <summary>The operator's log, stood in for: what was written, by name, as text; each write waits for <paramref name="during"/> first.</summary>
+    internal sealed class RecordingLog(Func<Task>? during = null) : IOperatorLog
     {
         public List<(string Name, string Entry)> Written { get; } = [];
 
-        public async Task WriteAsync(string name, string entry, CancellationToken cancel)
+        public async Task WriteAsync(string name, byte[] entry, CancellationToken cancel)
         {
             if (during is not null)
             {
                 await during();
             }
 
-            Written.Add((name, entry));
+            Written.Add((name, System.Text.Encoding.UTF8.GetString(entry)));
         }
     }
 
     /// <summary>A log that writes nothing.</summary>
-    private sealed class FailingLog : IOperatorMarkLog
+    private sealed class FailingLog : IOperatorLog
     {
-        public Task WriteAsync(string name, string entry, CancellationToken cancel) => throw new OperatorMarkLogFailed("the bucket refused the write (403)");
+        public Task WriteAsync(string name, byte[] entry, CancellationToken cancel) => throw new OperatorLogFailed("Storage answered 403 to the entry's upload");
     }
 
     /// <summary>A team with no owner, as make-team leaves one whose owner has not accepted: the team, and its owner's invitation's token's hash, which its key holds.</summary>
@@ -73,7 +73,7 @@ public sealed class OperatorMarkTests(TestCluster cluster)
 
     private sealed record Ran(int Exit, string[] Lines, RecordingLog Log);
 
-    private async Task<Ran> RunAsync(string[] arguments, Guid? attempt = null, IOperatorMarkLog? log = null, bool noLog = false)
+    private async Task<Ran> RunAsync(string[] arguments, Guid? attempt = null, IOperatorLog? log = null, bool noLog = false)
     {
         var recording = new RecordingLog();
         await using var output = new StringWriter();
@@ -162,12 +162,12 @@ public sealed class OperatorMarkTests(TestCluster cluster)
         Assert.Contains(name, ran.Lines[^1], StringComparison.Ordinal);
         var json = JsonNode.Parse(entry)!.AsObject();
         Assert.Equal(
-            ["action", "attempt", "command", "execution", "markedAt", "purgeAfter", "team"],
+            ["action", "attempt", "execution", "markedAt", "purgeAfter", "team"],
             json.Select(pair => pair.Key).Order(StringComparer.Ordinal)
         );
         Assert.Equal(
-            ("delete-team", "mark", alpha, attempt, Execution),
-            (json["command"]!.GetValue<string>(), json["action"]!.GetValue<string>(), json["team"]!.GetValue<Guid>(), json["attempt"]!.GetValue<Guid>(), json["execution"]!.GetValue<string>())
+            ("team mark", alpha, attempt, Execution),
+            (json["action"]!.GetValue<string>(), json["team"]!.GetValue<Guid>(), json["attempt"]!.GetValue<Guid>(), json["execution"]!.GetValue<string>())
         );
         Assert.Equal((deletedAt, purgeAfter), (json["markedAt"]!.GetValue<DateTimeOffset>(), json["purgeAfter"]!.GetValue<DateTimeOffset>()));
         Assert.DoesNotContain("alpha", entry, StringComparison.Ordinal);
@@ -210,7 +210,7 @@ public sealed class OperatorMarkTests(TestCluster cluster)
         var (name, entry) = Assert.Single(ran.Log.Written);
         Assert.Equal($"team-delete/{alpha:D}-restore-{attempt:D}.json", name);
         var json = JsonNode.Parse(entry)!.AsObject();
-        Assert.Equal(("restore", alpha), (json["action"]!.GetValue<string>(), json["team"]!.GetValue<Guid>()));
+        Assert.Equal(("team restore", alpha), (json["action"]!.GetValue<string>(), json["team"]!.GetValue<Guid>()));
         Assert.Equal(new DateTimeOffset(DateTime.SpecifyKind(marked, DateTimeKind.Utc)), json["markedAt"]!.GetValue<DateTimeOffset>());
 
         var again = await RunAsync(["restore", alpha.ToString("D")]);
@@ -320,7 +320,7 @@ public sealed class OperatorMarkTests(TestCluster cluster)
         var unlogged = await RunAsync(["mark", alpha.ToString("D"), "alpha"], noLog: true);
         Assert.Equal(1, unlogged.Exit);
         Assert.Equal(
-            $"{DeleteTeamCommand.Name}: refused: this environment keeps no operator's log, so the mark could not be recorded. Nothing is changed.",
+            $"{DeleteTeamCommand.Name}: refused: this environment names no operator's log (INFERNO_OPERATOR_LOG), so the mark could not be recorded. Nothing is changed.",
             Assert.Single(unlogged.Lines)
         );
 
@@ -347,7 +347,7 @@ public sealed class OperatorMarkTests(TestCluster cluster)
             var ran = await RunAsync(arguments, log: new FailingLog());
             Assert.Equal(1, ran.Exit);
             Assert.Equal(
-                $"{DeleteTeamCommand.Name}: failed: the operator's log's entry was not written (the bucket refused the write (403)). Nothing is changed.",
+                $"{DeleteTeamCommand.Name}: failed: the operator's log's entry was not written (Storage answered 403 to the entry's upload). Nothing is changed.",
                 Assert.Single(ran.Lines)
             );
         }
@@ -384,5 +384,35 @@ public sealed class OperatorMarkTests(TestCluster cluster)
         );
         Assert.Equal("23514", refused.SqlState);
         Assert.Equal(0L, await Look<long>("select count(*) from team.membership where team_id = @team", ("team", alpha)));
+    }
+
+    /// <summary>
+    /// An entry's name is the folder, the team, the act and the attempt; a run told no execution
+    /// writes none; and nothing but a mark or a restore has an entry.
+    /// </summary>
+    [Fact]
+    public void AnEntryNamesItsTeamActAndAttemptAndHoldsNoExecutionItWasNotTold()
+    {
+        var team = Guid.CreateVersion7();
+        var attempt = Guid.CreateVersion7();
+        var at = new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero);
+        var (name, entry) = TeamDeletionLogEntry.Of("restore", team, at, at.AddDays(14), attempt, null);
+        Assert.Equal($"team-delete/{team:D}-restore-{attempt:D}.json", name);
+        var json = JsonNode.Parse(entry)!.AsObject();
+        Assert.Equal(["action", "attempt", "markedAt", "purgeAfter", "team"], json.Select(pair => pair.Key).Order(StringComparer.Ordinal));
+        Assert.Throws<ArgumentException>(() => TeamDeletionLogEntry.Of("purge", team, at, at.AddDays(14), attempt, null));
+    }
+
+    /// <summary>
+    /// The program starts the command by its name: with no arguments, the usage (2); with its
+    /// arguments, where the environment names no operator's log (as the tests' does not), refused
+    /// before the database is opened (1).
+    /// </summary>
+    [Fact]
+    public void TheProgramStartsTheCommandByItsName()
+    {
+        Assert.Null(StorageOperatorLog.FromEnvironment());
+        Assert.Equal(2, SignInService.Main([DeleteTeamCommand.Name]));
+        Assert.Equal(1, SignInService.Main([DeleteTeamCommand.Name, "mark", Guid.CreateVersion7().ToString("D"), "alpha"]));
     }
 }
