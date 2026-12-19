@@ -50,6 +50,8 @@ public static partial class MasterApi
     public const string MakeTeamRoute = "/actions/make-team";
     public const string SupportAddRoute = "/actions/support-person/add";
     public const string SupportRemoveRoute = "/actions/support-person/remove";
+    public const string BreakGlassOpenRoute = "/actions/break-glass/open";
+    public const string BreakGlassEndRoute = "/actions/break-glass/end";
     public const string ActionApproveRoute = "/actions/approve";
     public const string ActionRunRoute = "/actions/run";
 
@@ -69,6 +71,8 @@ public static partial class MasterApi
             MakeTeamRoute,
             SupportAddRoute,
             SupportRemoveRoute,
+            BreakGlassOpenRoute,
+            BreakGlassEndRoute,
             ActionApproveRoute,
             ActionRunRoute,
         ];

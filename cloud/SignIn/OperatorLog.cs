@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using InfernoCloud.Data;
 
 namespace InfernoCloud.SignIn;
 
@@ -209,6 +210,62 @@ public static class OperatorLogEntry
         };
         var name = suffix == "ending" ? $"break-glass/{membership:D}-ending-{Guid.CreateVersion7():D}.json" : $"break-glass/{membership:D}-opening.json";
         return (name, buffer.ToArray());
+    }
+}
+
+/// <summary>An entry of the operator's log of an action of the master tool's that the job operator-action took.</summary>
+public static class OperatorActionEntry
+{
+    /// <summary>
+    /// The entry, as JSON, of an action the command took (slice 8, part C), and its name: the
+    /// action's id, which is taken once and never again. Written before the action's step, so it
+    /// names an act begun, as the break-glass's do: the action's row says how it ended, and a
+    /// break-glass's step writes its own entries besides. An action ended at its taking, never
+    /// done, has its entry too, with the command's own words for why. Ids, the kind, the hours and
+    /// times: never a name, a reason or an address.
+    /// </summary>
+    /// <param name="action">The action, as the command took it.</param>
+    /// <param name="at">When the command wrote it.</param>
+    /// <param name="execution">The job's execution.</param>
+    public static (string Name, byte[] Entry) Of(ActionTaken action, DateTimeOffset at, string execution)
+    {
+        using var buffer = new MemoryStream();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("action", action.Refused is null ? "operator action begun" : "operator action refused");
+            json.WriteString("id", action.Id);
+            json.WriteString("kind", action.Kind);
+            json.WriteString("operator", action.Operator);
+            json.WriteString("approvedWith", action.ApprovedWith);
+            if (action.TeamId is { } team)
+            {
+                json.WriteString("team", team);
+            }
+
+            if (action.SupportPersonId is { } person)
+            {
+                json.WriteString("supportPerson", person);
+            }
+
+            if (action.Hours is { } hours)
+            {
+                json.WriteNumber("hours", hours);
+            }
+
+            json.WriteString("askedAt", action.AskedAt.ToUniversalTime());
+            json.WriteString("approvedAt", action.ApprovedAt.ToUniversalTime());
+            json.WriteString("at", at.ToUniversalTime());
+            json.WriteString("execution", execution);
+            if (action.Refused is { } refused)
+            {
+                json.WriteString("refused", refused);
+            }
+
+            json.WriteEndObject();
+        }
+
+        return ($"actions/{action.Id:D}.json", buffer.ToArray());
     }
 }
 

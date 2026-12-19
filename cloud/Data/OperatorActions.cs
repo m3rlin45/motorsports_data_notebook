@@ -19,14 +19,14 @@ public static class OperatorActions
     /// <summary>A person taken off the support list, and out of every team: support-person remove's step.</summary>
     public const string SupportPersonRemove = "support person remove";
 
-    /// <summary>A break-glass opened: a kind the table has room for, which the tool does not yet ask (it waits for the break-glass's command).</summary>
+    /// <summary>A break-glass opened: a person of the support list let into a team without its consent, its owner and admins mailed (break-glass open's step).</summary>
     public const string BreakGlassOpen = "break-glass open";
 
-    /// <summary>A break-glass ended: as <see cref="BreakGlassOpen"/>.</summary>
+    /// <summary>A break-glass ended, with every way in it gave (break-glass end's step).</summary>
     public const string BreakGlassEnd = "break-glass end";
 
-    /// <summary>The kinds the tool asks for and the command does now.</summary>
-    public static IReadOnlyList<string> Built { get; } = [MakeTeam, SupportPersonAdd, SupportPersonRemove];
+    /// <summary>The kinds the tool asks for and the command does now: every kind of the table's (0012).</summary>
+    public static IReadOnlyList<string> Built { get; } = [MakeTeam, SupportPersonAdd, SupportPersonRemove, BreakGlassOpen, BreakGlassEnd];
 
     /// <summary>
     /// How long an approved action waits for the command: one not started within it is ended
@@ -39,26 +39,61 @@ public static class OperatorActions
 
     /// <summary>
     /// The sentence the operator approves with a touch, made from the action's stored row, its
-    /// address's and the support list's name, and from nothing the page sent: what the touch
-    /// approves is what the command will read.
+    /// address's, the support list's and the registry's names, and from nothing the page sent: what
+    /// the touch approves is what the command will read. A break-glass's says the whole reason, which
+    /// the team's owner and admins are mailed, and the team's and the person's ids beside their
+    /// names, which nothing holds unique.
     /// </summary>
-    public static string Sentence(string kind, string? name, string? ownerName, string? email, string? listedName) =>
-        kind switch
+    public static string Sentence(Stored action) =>
+        action.Kind switch
         {
-            MakeTeam => $"Make the team “{name}”, and mail its owner, {ownerName}, an invitation at {email}.",
+            MakeTeam => $"Make the team “{action.Name}”, and mail its owner, {action.OwnerName}, an invitation at {action.Email}.",
             SupportPersonAdd =>
-                $"Put the account of {email} on the support list as “{name}”: a team's owner or admin may then let them see that team for up to 72 hours.",
-            SupportPersonRemove => $"Take “{listedName}” off the support list, and end at once every team's support membership of theirs.",
-            _ => throw new InvalidOperationException($"No sentence for the kind {kind}."),
+                $"Put the account of {action.Email} on the support list as “{action.Name}”: a team's owner or admin may then let them see that team for up to 72 hours.",
+            SupportPersonRemove => $"Take “{action.ListedName}” off the support list, and end at once every team's support membership of theirs.",
+            BreakGlassOpen =>
+                $"Open the team “{action.TeamName}” ({action.TeamId:D}) to “{action.ListedName}” of the support list ({action.SupportPersonId:D}), as a viewer, "
+                    + $"for {Hours(action.Hours)}, without the team's consent, ending first every sign-in, pass and code of theirs there and taking the place of an ended "
+                    + $"support membership of theirs; its owner and admins are mailed that it is open, until when, and why: “{action.Reason}”.",
+            BreakGlassEnd =>
+                $"End the break-glass of “{action.ListedName}” of the support list ({action.SupportPersonId:D}) in the team “{action.TeamName}” ({action.TeamId:D}) now, "
+                    + "with every sign-in, pass and code of theirs there.",
+            _ => throw new InvalidOperationException($"No sentence for the kind {action.Kind}."),
         };
 
-    /// <summary>What an action was for, as the tool's record shows it after: never an address.</summary>
-    public static string What(string kind, string? name, string? listedName) =>
-        kind switch
+    /// <summary>What an action was for, as the tool's record shows it after: never an address, nor a break-glass's reason.</summary>
+    public static string What(Stored action) =>
+        action.Kind switch
         {
-            MakeTeam => $"Make the team “{name}”",
-            SupportPersonAdd => $"Put “{name}” on the support list",
-            SupportPersonRemove => $"Take “{listedName}” off the support list",
-            _ => kind,
+            MakeTeam => $"Make the team “{action.Name}”",
+            SupportPersonAdd => $"Put “{action.Name}” on the support list",
+            SupportPersonRemove => $"Take “{action.ListedName}” off the support list",
+            BreakGlassOpen => $"Open {TeamOf(action)} to “{action.ListedName}” for {Hours(action.Hours)}, without its consent",
+            BreakGlassEnd => $"End the break-glass of “{action.ListedName}” in {TeamOf(action)}",
+            _ => action.Kind,
         };
+
+    /// <summary>A break-glass's length, said.</summary>
+    private static string Hours(short? hours) => hours == 1 ? "1 hour" : $"{hours} hours";
+
+    /// <summary>The team an action names, as the record says it: by its name, or as gone where the registry no longer has it.</summary>
+    private static string TeamOf(Stored action) => action.TeamName is { } name ? $"“{name}”" : "a team gone from the registry";
+
+    /// <summary>
+    /// An action as the tool reads it back to say it: its kind, its columns, its address and owner's
+    /// name (null once gone), the support person's name on the list and the team's in the registry
+    /// (null where it names none, or they are gone).
+    /// </summary>
+    public sealed record Stored(
+        string Kind,
+        string? Name,
+        string? OwnerName,
+        string? Email,
+        Guid? SupportPersonId,
+        string? ListedName,
+        Guid? TeamId,
+        string? TeamName,
+        short? Hours,
+        string? Reason
+    );
 }

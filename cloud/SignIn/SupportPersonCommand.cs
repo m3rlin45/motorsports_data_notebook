@@ -8,7 +8,8 @@ namespace InfernoCloud.SignIn;
 /// people of Inferno Racing a team's owner or admin may let in from the members page. A program of
 /// the sign-in service's code, run as a Cloud Run job under the service's own login, as make-team
 /// is (<see cref="MakeTeamCommand"/>), so that the list and memberships keep one writer. Started by
-/// hand (<c>infra/bootstrap/support_person.sh</c>) until the master tool exists:
+/// the master tool's job operator-action for an action an operator approved there
+/// (<see cref="OperatorActionCommand"/>), or by hand (<c>infra/bootstrap/support_person.sh</c>):
 /// <code>
 /// signin/InfernoCloud.SignIn.dll support-person add ADDRESS NAME
 /// signin/InfernoCloud.SignIn.dll support-person remove ID
