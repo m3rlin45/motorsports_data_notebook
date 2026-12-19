@@ -1422,6 +1422,10 @@ public sealed class PolicyTests(TestCluster cluster)
             "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
             + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours' and email is not null) "
             + "with check (email is null)",
+            "team.audit_outbox has the policy system_read, as written: create policy system_read on team.audit_outbox for select to system_role "
+            + "using (now() - at > interval '180 days')",
+            "team.audit_outbox has the policy system_delete, as written: create policy system_delete on team.audit_outbox for delete to system_role "
+            + "using (now() - at > interval '180 days')",
             .. new (string Table, string[] Columns)[]
             {
                 ("webauthn_ceremony", ["id", "expires_at", "used_at"]),
@@ -1442,6 +1446,9 @@ public sealed class PolicyTests(TestCluster cluster)
             ),
             "system_role may update the column email on team.invitation: grant update (email) on team.invitation to system_role",
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
+            "system_role may select the column team_id on team.audit_outbox: grant select (team_id) on team.audit_outbox to system_role",
+            "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
+            "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
         ];
         Assert.Equal(
             [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
@@ -1707,6 +1714,68 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(rows, await EveryRowAsync(look));
         Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.GuardOwner));
         Assert.Equal(14L, await look.ScalarAsync<long>(GuardOnRecords, Cancel));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// The job runner's deletion of audit entries past their 180 days: an instance as the clearing
+    /// left it (the policy script of the release before recorded), holding teams and their audit
+    /// entries, takes the deletion's rights and policies in one deploy that changes no row and no
+    /// right of any other role, and the next deploy changes nothing. That state is made by a deploy
+    /// of this release, less what the deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheClearingTakesTheDeletionOfOldAuditEntriesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop policy system_read on team.audit_outbox;
+            drop policy system_delete on team.audit_outbox;
+            revoke select (team_id, at), delete on team.audit_outbox from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.System);
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("team.audit_outbox: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            "team.audit_outbox has the policy system_read, as written: create policy system_read on team.audit_outbox for select to system_role "
+            + "using (now() - at > interval '180 days')",
+            "team.audit_outbox has the policy system_delete, as written: create policy system_delete on team.audit_outbox for delete to system_role "
+            + "using (now() - at > interval '180 days')",
+            "system_role may select the column team_id on team.audit_outbox: grant select (team_id) on team.audit_outbox to system_role",
+            "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
+            "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
         await NothingToChange();
     }
 
