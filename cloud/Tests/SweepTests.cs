@@ -175,6 +175,7 @@ public sealed class SweepTests(TestCluster cluster)
                 "codes: 2 deleted, none left",
                 "recoveries: 3 deleted, none left",
                 "changes of address: 3 deleted, none left",
+                "sign-ins ended over 30 days ago: 0 deleted, none left",
                 "uses of a sign-in that is gone: 1 deleted, none left",
             ],
             Said(swept)
@@ -187,6 +188,7 @@ public sealed class SweepTests(TestCluster cluster)
                 "codes: 0 deleted, none left",
                 "recoveries: 0 deleted, none left",
                 "changes of address: 0 deleted, none left",
+                "sign-ins ended over 30 days ago: 0 deleted, none left",
                 "uses of a sign-in that is gone: 0 deleted, none left",
             ],
             Said(await SweepAsync())
@@ -303,11 +305,14 @@ public sealed class SweepTests(TestCluster cluster)
 
     /// <summary>
     /// The runner's role reads, of the rows its sweep deletes, only the columns its statements
-    /// test, and deletes them, and reads the id of a sign-in and of a team; no pending address, hash
-    /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests), no
-    /// function of the guard's but the deletion of the operator's records past their ages
+    /// test, and deletes them, and reads of a sign-in its id, when it was revoked and when it ends,
+    /// and the id of a team; no pending address, hash or owner of a row, nothing else of any table
+    /// but a closed invitation (ClearAddressTests) and an audit entry past its 180 days
+    /// (AuditAgeTests), no function of the guard's but the deletions of the support reader's entries
+    /// past theirs (SupportAgeTests) and of the operator's records past their ages
     /// (OperatorAgeTests), and no row written but by a deletion and a closed invitation's address
-    /// cleared. Its login, without the role, can do nothing of it.
+    /// cleared. It deletes no sign-in but one ended over 30 days ago (SignInAgeTests). Its login,
+    /// without the role, can do nothing of it.
     /// </summary>
     [Fact]
     public async Task TheRunnersRoleCanDoNothingElse()
@@ -364,6 +369,11 @@ public sealed class SweepTests(TestCluster cluster)
             "select from account.user_security_event",
             "select user_id from account.sign_in",
             "select credential_hash from account.sign_in",
+            "update account.sign_in set revoked_at = now() - interval '31 days'",
+            "update account.sign_in set expires_at = now() - interval '31 days'",
+            "select created_at from account.sign_in",
+            "select team_id from account.sign_in",
+            // Held by the trigger on the table to sign-ins ended over 30 days ago (SignInAgeTests).
             "delete from account.sign_in",
             "delete from account.user_account",
             "insert into account.page_pass (user_id, pass_hash, expires_at) values (@user, @hash, now())",
@@ -380,8 +390,9 @@ public sealed class SweepTests(TestCluster cluster)
             "select from operator.schema_version",
             "select from operator.policy_script",
             "select guard.team_id()",
-            // Of the team tables it reads only closed invitations (ClearAddressTests).
-            .. teamTables.Where(table => table != "team.invitation").Select(table => $"select from {table}"),
+            // Of the team tables it reads only closed invitations (ClearAddressTests) and old audit
+            // entries (AuditAgeTests).
+            .. teamTables.Where(table => table is not ("team.invitation" or "team.audit_outbox")).Select(table => $"select from {table}"),
         ];
         foreach (var statement in refused)
         {
@@ -390,7 +401,7 @@ public sealed class SweepTests(TestCluster cluster)
 
         string[] allowed =
         [
-            "select id from account.sign_in",
+            "select id, revoked_at, expires_at from account.sign_in",
             "select id from operator.team",
             "select id, expires_at, used_at from account.webauthn_ceremony",
             "select id, expires_at from account.page_pass",

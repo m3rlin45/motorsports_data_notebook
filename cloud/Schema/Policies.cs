@@ -89,8 +89,9 @@ public static class Policies
         // The support reader names the team tables and the guard's two functions of its own, and
         // nothing in account or operator: its entries are the guard's to write and read.
         (Roles.TeamSchema, Roles.Support),
-        // The job runner sweeps the account tables, clears the address of a closed invitation in
-        // team, and reads the registry's ids in operator to go through the teams one by one.
+        // The job runner sweeps the account tables, clears the address of a closed invitation and
+        // deletes the audit entries past their 180 days in team, and reads the registry's ids in
+        // operator to go through the teams one by one.
         (Roles.TeamSchema, Roles.System),
         (Roles.AccountSchema, Roles.SignIn),
         (Roles.AccountSchema, Roles.GuardOwner),
@@ -102,8 +103,9 @@ public static class Policies
         (Roles.OperatorSchema, Roles.Master),
         (Roles.GuardSchema, Roles.Team),
         (Roles.GuardSchema, Roles.Support),
-        // The job runner names one function of the guard's, which deletes the operator's records
-        // past their ages (#674); it is given nothing on them.
+        // The job runner names two functions of the guard's, which delete the operator's records
+        // past their ages (#674) and the support reader's entries past their 180 days (#678); it
+        // is given nothing on them.
         (Roles.GuardSchema, Roles.System),
         // The tables' owner writes the policies, which name the guard's function; it is given
         // no right to run one.
@@ -171,6 +173,16 @@ public static class Policies
     /// <summary>The same as PostgreSQL prints it.</summary>
     private const string ClearedPrinted = "(email IS NULL)";
 
+    /// <summary>
+    /// An audit entry written over 180 days ago, which the audit log keeps no longer (#433, ruling
+    /// 39), by the database's own clock, which wrote it: all the job runner sees of the audit
+    /// outbox, and all it may delete.
+    /// </summary>
+    private const string Aged = "now() - at > interval '180 days'";
+
+    /// <summary>The same as PostgreSQL prints it.</summary>
+    private const string AgedPrinted = "((now() - at) > '180 days'::interval)";
+
     /// <summary>Every policy: the exact list.</summary>
     public static readonly TablePolicy[] TablePolicies =
     [
@@ -215,6 +227,12 @@ public static class Policies
         // no right to read it, and the select policy does not apply to it.
         new("invitation", "system_read", "select", Roles.System, Closed, null, new(6, "revoked_at")),
         new("invitation", "system_clear", "update", Roles.System, ClosedWithAddress, Cleared, new(6, "revoked_at")),
+        // It sees, of every team's audit entries, those written over 180 days ago, and only
+        // deletes them. Its delete's policy is all that keeps a younger entry from a delete that
+        // names no column, which needs no right to read one, and to which the select policy does
+        // not apply.
+        new("audit_outbox", "system_read", "select", Roles.System, Aged, null),
+        new("audit_outbox", "system_delete", "delete", Roles.System, Aged, null),
     ];
 
     /// <summary>
@@ -253,7 +271,7 @@ public static class Policies
         new(Roles.TeamSchema, Written, Roles.Team, "insert"),
         new(Roles.TeamSchema, Written, Roles.Team, "delete"),
         new(Roles.TeamSchema, Written, Roles.Team, "update", NotTeam),
-        new(Roles.TeamSchema, "audit_outbox", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.Team, "insert", AllBut("at")),
         // The sign-in service: the accounts, and what a way in rests on.
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "select"),
         new(Roles.AccountSchema, "user_account", Roles.SignIn, "insert"),
@@ -349,7 +367,7 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "accepted_at"),
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "email"),
         new(Roles.TeamSchema, "invitation", Roles.SignIn, "update", "revoked_at"),
-        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert", AllBut("at")),
         // The audit log on the members page (#434 B9): the columns the page shows or the statement
         // reads to show them (who acted and the person it was done to, by id, to find their names),
         // each by name, so that a column added to the table is not read until it is listed here.
@@ -374,7 +392,10 @@ public static class Policies
         // entry (#434 B9).
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "select"),
         new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "insert"),
-        new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert"),
+        // The guard's deletion of the entries past their 180 days, which the job runner runs (#678):
+        // the right is on the whole table, and the age is the function's alone.
+        new(Roles.OperatorSchema, "support_entry", Roles.GuardOwner, "delete"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert", AllBut("at")),
         // The support reader reads every team table, its policy the entered team's rows, as the
         // web server reads them, without a token's hash; and writes nothing anywhere.
         new(Roles.TeamSchema, Open, Roles.Support, "select"),
@@ -383,10 +404,11 @@ public static class Policies
         // and is past its age is found and deleted; a sign-in's last use is deleted where no
         // sign-in has its id, which is all the runner reads of a sign-in. It reads only the columns
         // its statements test (SystemSql.cs): no hash, address, account or team of a row, so a
-        // runner taken over learns nothing of whose a row is. Each delete is on the whole table, and
-        // a trigger on each (Functions.cs, #702, #709) refuses it any row the sweep would not take.
-        // Nothing is updated or added here, and no account, passkey or event is read; of the team
-        // tables and the operator's records, only what the clearing below reads.
+        // runner taken over learns nothing of whose a row is. Each delete of the account tables is
+        // on the whole table, and a trigger on each (Functions.cs, #702, #709) refuses it any row
+        // the sweep would not take. Nothing is updated or added here, and no account, passkey or
+        // event is read; of the team tables and the operator's records, only what the clearing and
+        // the deletion of old audit entries below read.
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),
@@ -413,6 +435,12 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "select", "sign_in_id"),
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.System, "select", "id"),
+        // Its deletion of sign-ins ended over 30 days ago (#615): of a sign-in when it was revoked
+        // and when it ends, which its statement tests, and the delete, which the trigger on the
+        // table (sign_in_delete) holds to those rows alone. No account, team, hash or device.
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "revoked_at"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "delete"),
         // Its clearing of a closed invitation's address (its policies above): of an invitation
         // what tells it is closed, and its address, which it may only clear and not read; of the
         // registry the teams' ids, which it goes through one by one. No address, token's hash,
@@ -424,6 +452,14 @@ public static class Policies
         new(Roles.TeamSchema, "invitation", Roles.System, "select", "revoked_at"),
         new(Roles.TeamSchema, "invitation", Roles.System, "update", "email"),
         new(Roles.OperatorSchema, "team", Roles.System, "select", "id"),
+        // Its deletion of the audit entries past their 180 days (its policies above): of an entry
+        // its team and when it was written, which its statement tests, and its id, by which a
+        // statement takes at most a thousand; nothing of what it says, who acted or on what, and no
+        // entry added.
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "team_id"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "id"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "select", "at"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.System, "delete"),
         // The master tool (#434 B9; slice 8): its own accounts, keys, enrolments, sessions and
         // ceremonies, and the registry of teams to read. An account is made by its command, and
         // of it the tool may update one column, removed_at, which no statement writes yet: a step
@@ -517,6 +553,13 @@ public static class Policies
         // membership's account would have given the team to another account (review P3-1).
         new(Roles.TeamSchema, "membership", Roles.SignIn, "update"),
         new(Roles.AccountSchema, "sign_in", Roles.SignIn, "update"),
+        // An audit entry's time is the database's own (#643): the roles that add entries were given
+        // the insert of the whole outbox, and so could write an entry's time, backdating it into
+        // the job runner's deletion or postdating it past its 180 days. Each now adds every column
+        // but the time (above), which the database writes.
+        new(Roles.TeamSchema, "audit_outbox", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.SignIn, "insert"),
+        new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert"),
     ];
 
     /// <summary>The rules, in the order they are put right.</summary>
@@ -828,6 +871,7 @@ public static class Policies
             Closed => ClosedPrinted,
             Cleared => ClearedPrinted,
             ClosedWithAddress => ClosedWithAddressPrinted,
+            Aged => AgedPrinted,
             _ => throw new ArgumentOutOfRangeException(nameof(written), written, "No printed form is known for this."),
         };
 
