@@ -39,7 +39,7 @@ internal sealed class AuditAgeSamples : SampleFile
                 """,
                 ("team", team)
             );
-            return Answered.OfWritten(await senders.AsSystemAsync(transaction => transaction.RunAsync(SystemSql.DeleteAgedAuditEntries, None.Value, team)));
+            return Answered.OfWritten(await senders.AsSystemAsync(transaction => transaction.RunAsync(SystemSql.DeleteAgedAuditEntries, new AtMost(SystemDatabase.MostAuditEntriesAStatement), team)));
         }
     }
 }
