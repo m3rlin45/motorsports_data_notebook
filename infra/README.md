@@ -1051,7 +1051,8 @@ while the 14 days run (below). Its rows stay until the purge.
   (`operator.team_status_moves`, in the policy script): a mark is whole or absent, a team is
   made unmarked, and a move into, within or out of a mark is one of three, by the sign-in
   service's role and no other (the superuser's and the migrator's included): `active` to
-  `deleted` (now, purged 14 days on); `deleted` to `active` while the 14 days run (the restore,
+  `deleted` (now, purged 14 days on, counted in UTC as the statements count them, so that a
+  session whose zone changes its clocks within them agrees); `deleted` to `active` while the 14 days run (the restore,
   the mark emptied); `deleted` kept while they run with `purge_after` brought to now (purge now).
   The sign-in service's role writes the row by these alone (its `update` is on the four columns);
   a status that is not a mark (a team suspended by hand) moves as before. The moves to `purging`
@@ -1067,14 +1068,26 @@ while the 14 days run (below). Its rows stay until the purge.
   (`for update`), which must be `deleted` with its 14 days running; the team's lock (the owner's
   membership, as every members step takes it, asked again where the owner changed while it
   waited); the account's own owner membership of the team (`for share`): an admin or anyone else
-  is refused; for purge now, the name typed; then the move, the team's audit row (`team
-  restored`, `team to be purged now`, by the account as `user`) and the account's event.
+  is refused; for purge now, the name typed; then the move, with the account named as the
+  transaction's actor, and the account's event. The team's audit row is the registry's trigger's
+  (below).
   Every step that takes the registry row and the team's lock takes the row first, so none waits
   on another in a cycle; the members page's steps take the team's lock and never the row.
-- **An acceptance of an invitation** shares the registry row (`for key share`) before the
-  invitation and the team's lock, and accepts only into an `active` team: a mark, which holds
-  the row, waits for an acceptance under way, or the acceptance waits for the mark and is
-  refused. A plain change of the row (a status by hand) does not wait on the share.
+- **Every move of a mark is in the team's audit log**: a trigger on `operator.team`
+  (`operator.team_mark_audit`, in the policy script, after the row is written) writes the team's
+  audit row for the mark (`team marked for deletion`), the restore (`team restored`) and purge
+  now (`team to be purged now`), whatever statement made it, a bare update included, as
+  `team.membership_audit` does for a membership. It names the actor the sign-in service set for
+  the transaction (the owner's account, as `user`), or else the role that wrote; its detail is the
+  status before and after and the mark. A change that moves no mark (a status set by hand) writes
+  nothing there. The steps write no audit row of their own.
+- **An acceptance of an invitation** shares the registry row (`for share`) before the
+  invitation and the team's lock, and accepts only into an `active` team: any change of the
+  row, a mark or a plain change of its status by hand, waits for an acceptance under way, or the
+  acceptance waits for the change and reads the status it left. No step waits in a cycle: every
+  step that takes the row takes it before the team's lock (the mark, the restore, purge now, an
+  acceptance), the job runner's claim takes the row alone, and nothing that holds the team's
+  lock changes the row.
 - **Deleting an owner's account** is refused while it owns a team, marked or not: the page says,
   for a team being deleted, to purge it now and come back after the purge, or to restore it and
   hand it over.
