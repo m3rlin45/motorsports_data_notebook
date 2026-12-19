@@ -66,7 +66,7 @@ public sealed class ChangeRoleTests(TestCluster cluster)
                 || '; audited: ' || coalesce((
                     select string_agg(a.actor_kind || ' ' || coalesce(a.actor_id::text, '-') || ' ' || substring(a.detail from 'role ([a-z]+)'), ', ' order by a.at)
                     from team.audit_outbox a
-                    where a.target_id = m.id and a.action = 'membership changed' and a.actor_kind <> 'database role postgres'), 'none')
+                    where a.target_id = m.id and a.action = 'membership changed' and a.actor_kind <> ('database role ' || current_user)), 'none')
                 || '; told: ' || coalesce((
                     select string_agg(e.detail, ', ' order by e.at)
                     from account.user_security_event e where e.user_id = m.user_id and e.kind = 'role changed'), 'none')
