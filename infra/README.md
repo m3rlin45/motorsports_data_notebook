@@ -171,8 +171,13 @@ execution's log, one line a kind.
   unknown one is); a recovery or a change of address used, ended or expired, 48 hours after it was
   made, when neither the account's last 24 hours nor the environment's day counts it; a sign-in's
   last use whose sign-in is gone. One row a statement, each in a transaction of its own, the
-  oldest first, at most 5,000 statements of a kind a run (the next run takes the rest, and the log
-  says so); the condition is written on the delete too, so that a row that stopped being due
+  oldest first, at most 5,000 statements of a kind a run and 20,000 of ceremonies (the next run
+  takes the rest, and the log says so). Anyone may make a ceremony by `begin`, and its limit (below:
+  2 a second and a burst of 20 on each of the two instances) lets 14,440 be made in the hour between
+  two runs, so a run takes more than that: a flood held at the limit is bounded at about 30,000 rows
+  (a ceremony lives 5 minutes, the hour after it expired, and up to an hour to the next run).
+  `SweepTests` holds the run's most above the limit's hour, from `Begins.PerSecond` and
+  `Begins.Burst` and the two instances of `sign_in.tf`; the condition is written on the delete too, so that a row that stopped being due
   while the sweep waited for it stays, and a kind is said to be empty only when a statement finds
   nothing due. A statement waits at most 200 ms for a row another transaction holds, against the
   database's one second before it looks for a deadlock: the sweep holds a row only inside the
@@ -859,14 +864,13 @@ and links to the app.
   many people are signing in right now" for it. The bucket is not the asks' gate (`Asks.AtOnce`):
   neither is taken for the other, so a begin turned away tells nothing of the asks in hand, and
   begin's answer depends on no account to begin with (`BeginLimitTests`).
-  - **What it bounds, and what it does not**: the service's two instances at most write begin's
-    ceremonies at 2 x 2 a second, 14,400 an hour, and two bursts of 20. The sweep (#629) runs
-    hourly (`jobs.tf`, at :07) and removes a ceremony an hour after its five minutes, but at most
-    5,000 of a kind a run (`SystemDatabase.MostOfAKind`). So a flood held at the bucket's rate
-    grows the ceremonies by about 9,400 an hour, some 225,000 a day, with no bound while it lasts;
-    once it stops, the sweep takes 5,000 an hour. Were the sweep not capped, a ceremony would live
-    up to five minutes, an hour and the hour to the next run, and they would stay under about
-    30,000.
+  - **What it bounds**: the service's two instances at most write begin's ceremonies at 2 x 2 a
+    second, 14,400 an hour, and two bursts of 20, 14,440 in the hour between two runs. The sweep
+    (#629) runs hourly (`jobs.tf`, at :07) and removes a ceremony an hour after its five minutes,
+    up to 20,000 of them a run (`SystemDatabase.MostCeremonies`, above the 5,000 of every other
+    kind), more than that hour makes. So under a flood held at the bucket's rate a ceremony lives
+    at most five minutes, an hour and the hour to the next run, and they stay under about 30,000;
+    `SweepTests` holds the run's most above the buckets' hour from these numbers.
   - **What it costs**: while a flood lasts, every begin on its instance is "busy", a real
     person's among them; begin names nobody, so no one can be counted apart, and an address
     behind Google's front end is not one to trust.
@@ -881,9 +885,9 @@ and links to the app.
     is put under the bucket or named as one of the other two.
   - **Built without a ruling**, to be put to the owner: the bucket per instance, and its numbers
     (`Begins.PerSecond`, `Begins.Burst`, in one place). To bound the ceremonies under a held
-    flood, one of two: a larger cap for the sweep's ceremonies (over 14,400 a run, with its time
-    to match), or a begin rate the sweep keeps up with (under 5,000 an hour across both
-    instances, about 0.6 a second each). The other way, for later, if staging's
+    flood, the larger cap for the sweep's ceremonies (20,000 a run, its run the longer while a
+    flood lasts), of two ways: the other was a begin rate the sweep keeps up with at its 5,000
+    (under 5,000 an hour across both instances, about 0.6 a second each). The other way, for later, if staging's
     log shows floods the bucket lets through: a ceiling in the database on live sign-in
     ceremonies, checked by begin before its insert, exact across instances, at a read per begin,
     and shutting sign-in out until the flood's ceremonies expire. Cloud Armor's rate limits need
