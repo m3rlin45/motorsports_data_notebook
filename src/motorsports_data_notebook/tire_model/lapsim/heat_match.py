@@ -316,6 +316,7 @@ ARM_NAMES = {
 #: the car's typical use of its limit (what is carried to a layout it has
 #: not run), on the arm's car and track.
 CARRIED = {"A*": "A", "B*": "B", "D*": "D"}
+_TRANSFER_TITLE = "Per-tyre heat on a track from other cars (gate E2 of #207, arms C and D)"
 
 
 def fold_track_name(car: str, layout_id: str) -> str:
@@ -890,7 +891,7 @@ def transfer_item(
         )
     return [
         GateItem(
-            "Per-tyre heat on a track from other cars (gate E2 of #207, arms C and D)",
+            _TRANSFER_TITLE,
             None,
             measured,
             "a score in gate C3's form (owner, 2026-11-24: no fixed limits; paired against "
@@ -1031,6 +1032,7 @@ def report_items(
         folds_dir = Path(tracks_dir) / "folds"
     if transfer is not None and folds_dir is not None:
         parts, donor_rows = [], []
+        missing_track = False
         for car, full in transfer["full"].items():
             try:
                 share = ho.share_for(car, shares)
@@ -1041,18 +1043,20 @@ def report_items(
             others = {}
             for layout_id in transfer["tracks"]:
                 path = Path(folds_dir) / f"{fold_track_name(car, layout_id)}.json"
-                if path.exists():
-                    others[layout_id] = trk.TrackModel.load(path)
-                    built = others[layout_id].meta.get("built_from") or {}
-                    donor_rows.append(
-                        {
-                            "car": car,
-                            "layout_id": layout_id,
-                            "donor_laps": int(built.get("n_laps") or 0),
-                            "donor_days": int(built.get("n_days") or 0),
-                            "donor_cars": ", ".join(built.get("cars") or []),
-                        }
-                    )
+                if not path.exists():
+                    missing_track = True
+                    continue
+                others[layout_id] = trk.TrackModel.load(path)
+                built = others[layout_id].meta.get("built_from") or {}
+                donor_rows.append(
+                    {
+                        "car": car,
+                        "layout_id": layout_id,
+                        "donor_laps": int(built.get("n_laps") or 0),
+                        "donor_days": int(built.get("n_days") or 0),
+                        "donor_cars": ", ".join(built.get("cars") or []),
+                    }
+                )
             if not others:
                 continue
             parts.append(
@@ -1072,6 +1076,15 @@ def report_items(
         if parts:
             arm_laps = pd.concat(parts, ignore_index=True)
             items += transfer_item(arm_laps, obs, yard, laps, pd.DataFrame(donor_rows))
+        elif missing_track:
+            items.append(
+                GateItem(
+                    _TRANSFER_TITLE,
+                    None,
+                    "not run: no saved tracks from other cars",
+                    detail="Run `lapsim check-track-holdout` first to save the tracks for these arms.",
+                )
+            )
     if len(bands) and transfer is not None:
         items += band_item(band_heat(bands, transfer["tracks"], transfer["full"], shares), obs)
     return items

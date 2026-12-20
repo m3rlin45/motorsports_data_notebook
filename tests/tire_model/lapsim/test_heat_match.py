@@ -263,6 +263,57 @@ class TestTransfers:
         assert hm.fold_track_name("KK-SII", "tsukuba_2000") == "tsukuba_2000__without_FJ__rung5"
         assert hm.fold_track_name("Inferno 86", "fuji_gp") == "fuji_gp__without_Inferno-86__rung5"
 
+    def test_the_report_says_when_tracks_from_other_cars_are_missing(self, tmp_path, monkeypatch):
+        from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
+
+        from .test_car_gate import _oval_track
+        from .test_holdout import SHARE
+
+        rng = np.random.default_rng(7)
+        obs = pd.concat([_obs(rng, "a", f"d{k}", 10) for k in range(3)], ignore_index=True)
+        laps = _laps(obs, "day")
+        lap_time = pd.Series(
+            60.0 + 0.1 * obs["lap_num"].to_numpy(),
+            index=pd.MultiIndex.from_frame(obs[["session_id", "lap_num"]]),
+        )
+        track = _oval_track("a")
+        transfer = {"tracks": {"a": track}, "full": {"car": object()}, "shifts": {}, "gears": {}}
+        monkeypatch.setattr(hm, "observed", lambda *args, **kwargs: obs)
+        other_items = hm.report_items(tmp_path, laps, {"car": SHARE}, lap_time)
+
+        skipped = hm.report_items(
+            tmp_path, laps, {"car": SHARE}, lap_time, tracks_dir=tmp_path, transfer=transfer
+        )
+        assert other_items and skipped[:-1] == other_items
+        assert skipped[-1].passed is None
+        report = GateReport("C3", "car holdout", skipped).to_markdown()
+        assert f"## {skipped[-1].name}" in report and "arms C and D" in skipped[-1].name
+        assert "not run: no saved tracks from other cars" in report
+        assert "`lapsim check-track-holdout`" in report
+
+        track.save(tmp_path / "folds" / f"{hm.fold_track_name('car', 'a')}.json")
+        no_fit = hm.report_items(
+            tmp_path,
+            laps,
+            {"car": SHARE},
+            lap_time,
+            tracks_dir=tmp_path,
+            transfer={**transfer, "full": {"car": None}},
+        )
+        assert no_fit == other_items
+        arms = _arm_laps(obs, {"A": 1.0, "B": 1.01, "C": 1.015, "D": 1.01 * 1.015})
+        monkeypatch.setattr(hm, "transfer_laps", lambda *args, **kwargs: arms)
+        complete = hm.report_items(
+            tmp_path,
+            laps,
+            {"car": SHARE},
+            lap_time,
+            tracks_dir=tmp_path,
+            transfer={**transfer, "tables": {}, "rows": laps},
+        )
+        assert complete[:-1] == other_items and complete[-1].name == skipped[-1].name
+        assert "A 12 of 12" in complete[-1].measured and "not run" not in complete[-1].measured
+
 
 class TestTransferLaps:
     def test_four_arms_and_the_lap_time_not_given_on_simulated_laps(self, monkeypatch):
