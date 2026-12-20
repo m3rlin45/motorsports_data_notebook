@@ -157,10 +157,10 @@ class TestBinsBeforeTheShares:
         b = heat.lap_heat(bins[("s", 3)][0], other)
         assert np.abs(np.log(a / b)).max() > 0.02
 
-    def test_in_the_tyres_frame_the_kind_is_the_sensor_verdicts_label(self, monkeypatch):
+    @pytest.mark.parametrize("source", ["imu", "imu_rotated"])
+    def test_in_the_tyres_frame_the_kind_is_the_sensor_verdicts_label(self, monkeypatch, source):
         kin = _kin(discard=(545.0, 548.0))
-        kin["sensor_source"] = kin["lat_source"].where(kin["lat_source"] != "discard", "imu")
-        kin["sensor_source"] = kin["sensor_source"].astype(object)
+        kin["sensor_source"] = source
         kin.loc[kin["lap_num"] == 4, "sensor_source"] = "gps_channel"
         kin["lat_source"] = np.where(kin["lat_source"] == "discard", "discard", "tyres")
         monkeypatch.setattr(
