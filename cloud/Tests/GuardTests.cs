@@ -87,7 +87,7 @@ public sealed class GuardTests(TestCluster cluster)
     [Fact]
     public async Task EachLoginsLimitIsItsConstant()
     {
-        await World.DeployAsync(cluster, Cancel, reader: true);
+        await World.DeployFreshAsync(cluster, Cancel, reader: true);
         await using var look = cluster.AsSuperuser();
 
         var limits = await look.ScalarAsync<string>(
