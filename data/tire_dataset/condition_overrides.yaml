@@ -44,3 +44,18 @@ days:
       so the label is dry without this entry too. On the station's record
       (the AMeDAS gauge at Gotemba) the film is 0 mm in every session of the
       day.
+  - track: fuji
+    date: 2026-11-28
+    condition: wet
+    evidence: >-
+      The owner (issue #640): the day was wet, the KK-F-V2's first wet day.
+      The circuit's record (the AMeDAS gauge at Gotemba) has 14.0 mm between
+      23 JST on 2026-11-27 and 10 JST on 2026-11-28 and none after. The water
+      balance has the film at 1.00 mm for the two qualifying recordings
+      (a0448 at 08:29 JST, a0450 at 08:35), wet without this entry, and at
+      0.84 mm for the race (a0453 at 11:17 JST), under the wet threshold of
+      0.98 mm, so the race is labelled dry without it. The race's eleven
+      flying laps are 125.1–128.3 s against 113.4–117.9 s on 2026-11-27,
+      which the record has dry (no film). No run notes for the day were
+      read; the files' comments are "qualifying disaster" (a0448, a0450) and
+      none (a0453).

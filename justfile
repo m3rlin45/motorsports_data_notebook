@@ -235,11 +235,13 @@ cloud-build:
 
 # The tests of the roles script and of the migration runner need a real PostgreSQL 18: this starts
 # a throwaway one (cloud/Tests/postgres.sh; needs initdb and pg_ctl), runs the tests and stops it.
+# Set INFERNO_TEST_POSTGRES_PORT to give another worktree a different port from the default, 54518.
 cloud-test:
     #!/usr/bin/env bash
     set -euo pipefail
+    INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
     trap 'cloud/Tests/postgres.sh stop' EXIT
-    export INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
+    export INFERNO_TEST_POSTGRES
     (cd cloud && dotnet test InfernoCloud.slnx)
 
 # The committed snapshot of the schema and of the statements (cloud/Snapshot; #443 K10.4, K10.5), written
@@ -249,8 +251,9 @@ cloud-test:
 cloud-snapshot:
     #!/usr/bin/env bash
     set -euo pipefail
+    INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
     trap 'cloud/Tests/postgres.sh stop' EXIT
-    export INFERNO_TEST_POSTGRES="$(cloud/Tests/postgres.sh start)"
+    export INFERNO_TEST_POSTGRES
     (cd cloud && INFERNO_WRITE_SNAPSHOT=1 dotnet run --project Tests -- -class InfernoCloud.Tests.SnapshotTests)
 
 # The additive gate (cloud/deploy/github/additive.sh) at a desk: the working copy's snapshot of the
@@ -295,7 +298,8 @@ cloud-run:
     set -euo pipefail
     cd cloud
     if [ -z "${DATABASE_HOST:-}" ]; then
-        export DATABASE_HOST=127.0.0.1 DATABASE_PORT=54518 DATABASE_NAME=inferno_test DATABASE_USER=server@example.iam
+        export DATABASE_HOST=127.0.0.1 DATABASE_PORT="${INFERNO_TEST_POSTGRES_PORT:-54518}" \
+            DATABASE_NAME=inferno_test DATABASE_USER=server@example.iam
     fi
     INFERNO_ENVIRONMENT=local INFERNO_PAGES="$PWD/web" PORT=8080 \
         dotnet run --project Server/InfernoCloud.Server.csproj
@@ -309,8 +313,9 @@ cloud-run-signin:
     set -euo pipefail
     cd cloud
     if [ -z "${DATABASE_HOST:-}" ]; then
+        INFERNO_TEST_POSTGRES="$(Tests/postgres.sh start)"
         trap 'Tests/postgres.sh stop' EXIT
-        export INFERNO_TEST_POSTGRES="$(Tests/postgres.sh start)"
+        export INFERNO_TEST_POSTGRES
         dotnet run --project Tests -- -class InfernoCloud.Tests.LocalRunTests
         export DATABASE_HOST=127.0.0.1 DATABASE_NAME=inferno_test DATABASE_USER=signin@example.iam
         DATABASE_PORT="$(sed -n 's/.*Port=\([0-9]*\).*/\1/p' <<<"$INFERNO_TEST_POSTGRES")"
@@ -327,7 +332,8 @@ cloud-local-make-team TEAM OWNER ADDRESS:
     set -euo pipefail
     cd cloud
     # The defaults are the throwaway server's (cloud/Tests/postgres.sh), as cloud-run-signin deploys it.
-    INFERNO_ENVIRONMENT=local DATABASE_HOST="${DATABASE_HOST:-127.0.0.1}" DATABASE_PORT="${DATABASE_PORT:-54518}" \
+    INFERNO_ENVIRONMENT=local DATABASE_HOST="${DATABASE_HOST:-127.0.0.1}" \
+        DATABASE_PORT="${DATABASE_PORT:-${INFERNO_TEST_POSTGRES_PORT:-54518}}" \
         DATABASE_NAME="${DATABASE_NAME:-inferno_test}" DATABASE_USER="${DATABASE_USER:-signin@example.iam}" \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}}
 
