@@ -45,6 +45,20 @@ simulated on these tracks, and anything computed from one (a pace table, a
 simulated entry of the tire pressure model), carries the bank in it and
 the same attribution.
 
+## `exports/`
+
+`just tire-lapsim export-entries` solves pace tables on the committed
+tracks using the car models fitted on the full dataset. Each
+`<raw_car>__<layout>.json` uses the raw car's latest powertrain and
+contains the flying lap and out-lap in one-second bins, the fed use, the
+supported pace range and the solver assumptions. The numbers are rounded
+to seven significant digits. A retrain reads the export as it stands and
+computes heat from the bins using the newly fitted force shares.
+
+`index.json` lists the files and records the export's date, commit and
+dataset size. It carries the Japanese and English GSI attribution for
+the processed elevation tiles used to bank the tracks.
+
 ## `cars/`
 
 One file per car, `<car>.json` (`Inferno_86.json`, `KK-F.json`,

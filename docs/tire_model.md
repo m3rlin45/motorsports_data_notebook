@@ -7693,11 +7693,12 @@ paired per lap and tyre, ± session / date-clustered SE:
 | damp (4) | 72.29 | 42.83 | 42.64 | −0.19 ± 0.25 / 0.27 |
 | wet (24) | 38.22 | 40.76 | 39.16 | −1.60 ± 0.59 / 0.68 (15 of 24 nearer) |
 
-- **The shipped arm is at parity with the calculator** pooled and in the
-  dry, and better in the wet. On that the lead set `SIM_CONDITIONS` to
-  all three. Its value beyond the holdout is coverage: 7 car × track
-  pairs answer from the simulation alone (the FJ raw cars at Motegi and
-  Sodegaura, the Inferno 86 at Suzuka).
+- **The shipped arm is at parity with the calculator** pooled and better
+  in the wet. In the dry it trailed by 0.24 ± 0.21 mbar (date-clustered
+  SE), within the noise, and was nearer on 41 of 100 sessions. The lead
+  set `SIM_CONDITIONS` to all three. Seven car × track pairs answer from
+  the simulation alone (the FJ raw cars at Motegi and Sodegaura, and the
+  Inferno 86 at Suzuka).
 - **Against master**, the calculator is −6.25 ± 1.71 mbar (date SE;
   nearer on 91 of 128) and the shipped arm −6.31.
   - The scores are on identical pressure readings. The gain is mostly the
