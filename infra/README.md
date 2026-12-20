@@ -813,7 +813,9 @@ equal, so that it can say which rule before a passkey is made.
   build only: the published programs stop at start on `INFERNO_ENVIRONMENT=local` like any name
   they do not know, and the reference check refuses a published assembly that holds a desk-only
   name. At a desk nothing is mailed: `make-team` prints the invitation, link included, in place
-  of sending it. Do not run `just cloud-test` while it is up: it resets the same database.
+  of sending it. If you override the throwaway database port with `INFERNO_TEST_POSTGRES_PORT`,
+  set it for all three recipes. Do not run `just cloud-test` in the same checkout while it is up:
+  it resets the same database.
 
 **Signing in** (#434 B2; slice 4). The sign-in host's page `/` is opened by the web app with a
 PKCE challenge and the app's own state in the fragment; the person signs in with a passkey,
@@ -2788,6 +2790,9 @@ the owner twice, and changes nothing but the scheduler's pause, which step 4 und
   issue: the repository is public, and a plan names every account and bucket.
 
 ## Checks without Google Cloud
+
+The throwaway PostgreSQL listens on `127.0.0.1:54518` by default. To run cloud checks in another
+worktree at the same time, choose an unused port, for example `INFERNO_TEST_POSTGRES_PORT=54519 just cloud-test`.
 
 ```bash
 just cloud-test          # the services' tests

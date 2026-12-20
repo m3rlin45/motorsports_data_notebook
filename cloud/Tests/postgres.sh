@@ -3,14 +3,14 @@
 # runner): `just cloud-test` starts it, runs the tests and stops it. CI uses a container instead
 # (build-cloud.yml); either way the tests find it by INFERNO_TEST_POSTGRES.
 #
-#   postgres.sh start    start it on 127.0.0.1:54518 and print the connection string
+#   postgres.sh start    start it on 127.0.0.1 and print the connection string
 #   postgres.sh stop     stop it and delete its data
 #
+# Set INFERNO_TEST_POSTGRES_PORT to use a different port from the default, 54518.
 # It needs PostgreSQL 18's own programs (initdb, pg_ctl), from the PATH or where Debian and Ubuntu
 # put them. It listens on the loopback address only and trusts every connection: it holds nothing.
 set -euo pipefail
 
-port=54518
 data="$(cd "$(dirname "$0")" && pwd)/.postgres"
 
 bin=""
@@ -29,10 +29,22 @@ fi
 
 case "${1:-}" in
   start)
+    port=${INFERNO_TEST_POSTGRES_PORT:-54518}
+    if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+      echo "postgres.sh: INFERNO_TEST_POSTGRES_PORT must be a decimal port from 1 to 65535" >&2
+      exit 2
+    fi
     if [ ! -d "$data" ]; then
       "$bin/initdb" -D "$data" -U postgres --auth=trust -E UTF8 --locale=C > /dev/null
     fi
-    if ! "$bin/pg_ctl" -D "$data" status > /dev/null; then
+    if "$bin/pg_ctl" -D "$data" status > /dev/null; then
+      # The fourth line of postmaster.pid is the running server's port.
+      running_port="$(sed -n '4p' "$data/postmaster.pid")"
+      if [ "$running_port" != "$port" ]; then
+        echo "postgres.sh: this checkout's PostgreSQL is already running on port $running_port. Use that port or stop it before starting it on port $port." >&2
+        exit 1
+      fi
+    else
       "$bin/pg_ctl" -D "$data" -l "$data/server.log" -w \
         -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c max_connections=25" \
         start > /dev/null
