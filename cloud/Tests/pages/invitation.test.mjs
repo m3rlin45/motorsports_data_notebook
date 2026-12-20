@@ -510,7 +510,7 @@ test("every country where the service is not offered is refused, and others are 
   }
 });
 
-// Each age on the day before and on the day, by the page's clock in UTC, the 29th of February too.
+// The service's birthday cases from DeclareAgeTests, by the page's clock in UTC.
 const onTheDay = [
   // 13, for any invitation (a guardian's consent given, so that 16 does not decide).
   { rule: "underAccount", birthDate: "2013-07-01", guardianConsent: true, before: Date.UTC(2026, 5, 30, 23, 59), on: Date.UTC(2026, 6, 1, 0, 0) },
@@ -519,7 +519,7 @@ const onTheDay = [
   // 16, by an invitation that carries no guardian's consent.
   { rule: "underConsent", birthDate: "2010-07-01", before: Date.UTC(2026, 5, 30, 12), on: Date.UTC(2026, 6, 1, 0, 0) },
   // Born on the 29th of February: 16 on the 29th in a year that has one.
-  { rule: "underConsent", birthDate: "2008-02-29", before: Date.UTC(2024, 1, 28, 12), on: Date.UTC(2024, 1, 29, 0, 0) },
+  { rule: "underConsent", birthDate: "2008-02-29", role: "viewer", before: Date.UTC(2024, 1, 28, 12), on: Date.UTC(2024, 1, 29, 0, 0) },
   // 18, by an owner's invitation.
   { rule: "underOwner", birthDate: "2008-07-01", role: "owner", before: Date.UTC(2026, 5, 30, 12), on: Date.UTC(2026, 6, 1, 0, 0) },
   // Born on the 29th of February: 18 on the 1st of March of a year without one.

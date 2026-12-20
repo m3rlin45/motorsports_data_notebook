@@ -221,31 +221,21 @@ public sealed class MasterApiTests(TestCluster cluster)
         );
     }
 
-    /// <summary>With its database, the pages and the pipeline's routes are answered as before: the write check is the API's alone.</summary>
-    [Theory]
-    [InlineData("/")]
-    [InlineData("/master.js")]
-    [InlineData("/master.css")]
-    [InlineData("/version")]
-    public async Task ThePagesAreAnsweredWithTheApiBesideThem(string path)
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-
-        using var response = await site.Client.GetAsync(path, Cancel);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
+    /// <summary>The master tool serves its pages and pipeline routes with the API enabled.</summary>
     [Fact]
-    public async Task HealthSaysTheDatabaseAnswers()
+    public async Task HealthSaysTheDatabaseAnswersAndThePagesAreServed()
     {
         await World.DeployAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster);
 
-        using var response = await site.Client.GetAsync("/health", Cancel);
+        using var health = await site.Client.GetAsync("/health", Cancel);
+        Assert.Equal("""{"status":"ok","service":"master","database":"ok"}""", await health.Content.ReadAsStringAsync(Cancel));
 
-        Assert.Equal("""{"status":"ok","service":"master","database":"ok"}""", await response.Content.ReadAsStringAsync(Cancel));
+        foreach (var path in new[] { "/", "/master.js", "/master.css", "/version" })
+        {
+            using var response = await site.Client.GetAsync(path, Cancel);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {path} returned {(int)response.StatusCode}, expected 200.");
+        }
     }
 
     /// <summary>
@@ -611,27 +601,6 @@ public sealed class MasterApiTests(TestCluster cluster)
         Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_account"));
     }
 
-    [Theory]
-    [InlineData(new string[0], 2)]
-    [InlineData(new[] { "Ada Operator" }, 2)]
-    [InlineData(new[] { "Ada Operator", "00", "replace", "x" }, 2)]
-    [InlineData(new[] { "Ada Operator", "not hex" }, 1)]
-    [InlineData(new[] { "Ada Operator", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, 1)]
-    [InlineData(new[] { "ada@example.com", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
-    [InlineData(new[] { " Ada", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
-    [InlineData(new[] { "", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
-    [InlineData(new[] { "Ada Operator", "0000000000000000000000000000000000000000000000000000000000000000", "Replace" }, 2)]
-    public async Task TheCommandRefusesWhatItCannotTakeAndMakesNothing(string[] arguments, int code)
-    {
-        await World.DeployAsync(cluster, Cancel);
-
-        var (exit, said) = await CommandAsync(arguments);
-
-        Assert.Equal(code, exit);
-        Assert.DoesNotContain("example.com", said, StringComparison.Ordinal);
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_account"));
-    }
-
     public static readonly TheoryData<string?, string?> NotTheMasterToolsPage = new()
     {
         { null, ApiRoutes.WriteHeaderValue },
@@ -731,5 +700,33 @@ public sealed class MasterApiTests(TestCluster cluster)
         await connection.RunAsync($"set local role {Roles.Master}", Cancel);
         var failed = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => connection.RunAsync(statement, Cancel));
         Assert.Equal(Npgsql.PostgresErrorCodes.InsufficientPrivilege, failed.SqlState);
+    }
+}
+
+/// <summary>The master-enrol command refuses bad arguments before opening the database.</summary>
+public sealed class MasterEnrolValidationTests
+{
+    [Theory]
+    [InlineData(new string[0], 2)]
+    [InlineData(new[] { "Ada Operator" }, 2)]
+    [InlineData(new[] { "Ada Operator", "00", "replace", "x" }, 2)]
+    [InlineData(new[] { "Ada Operator", "not hex" }, 1)]
+    [InlineData(new[] { "Ada Operator", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, 1)]
+    [InlineData(new[] { "ada@example.com", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
+    [InlineData(new[] { " Ada", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
+    [InlineData(new[] { "", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
+    [InlineData(new[] { "Ada Operator", "0000000000000000000000000000000000000000000000000000000000000000", "Replace" }, 2)]
+    public async Task TheCommandRefusesInvalidArgumentsBeforeTheDatabase(string[] arguments, int code)
+    {
+        using var output = new StringWriter();
+        var exit = await MasterEnrolCommand.RunAsync(
+            arguments,
+            () => throw new InvalidOperationException("master-enrol opened its database before rejecting the input."),
+            output,
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(code, exit);
+        Assert.DoesNotContain("example.com", output.ToString(), StringComparison.Ordinal);
     }
 }

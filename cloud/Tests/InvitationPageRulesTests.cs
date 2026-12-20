@@ -37,16 +37,6 @@ public sealed partial class InvitationPageRulesTests
         Assert.Subset(Countries.Assigned.ToHashSet(), Countries.NotOffered.Keys.ToHashSet());
     }
 
-    [Fact]
-    public void ThePagesAgesAreTheServices()
-    {
-        Assert.Contains(
-            $"const ages = {{ account: {Ages.Account}, withoutConsent: {Ages.WithoutConsent}, owner: {Ages.Owner} }};",
-            Page,
-            StringComparison.Ordinal
-        );
-    }
-
     /// <summary>
     /// The service's day of an age, as the page works it out (<c>bornBy</c>): the same day of the
     /// month, the 28th of February for the 29th in a year with none.

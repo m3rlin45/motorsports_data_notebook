@@ -218,103 +218,6 @@ public sealed class MakeTeamTests(TestCluster cluster)
     }
 #endif
 
-    public static readonly TheoryData<string?, bool, string> NotWhatItNeeds = new()
-    {
-        { null, true, "make-team: refused: this environment is not named (INFERNO_ENVIRONMENT), so the owner's invitation cannot be mailed. Nothing is made.\n" },
-        { null, false, "make-team: refused: this environment is not named (INFERNO_ENVIRONMENT), so the owner's invitation cannot be mailed. Nothing is made.\n" },
-        { "staging", false, "make-team: refused: this environment keeps no mail key (MAIL_KEY_SECRET), so the owner's invitation cannot be mailed. Nothing is made.\n" },
-        { "production", false, "make-team: refused: this environment keeps no mail key (MAIL_KEY_SECRET), so the owner's invitation cannot be mailed. Nothing is made.\n" },
-    };
-
-    /// <summary>
-    /// What an environment that mails has: its name, then its mail key (no sender is made without
-    /// it, <see cref="MailSenders.For"/>). Told either not, the command says which and does nothing
-    /// at all: no token, no database opened, nothing mailed.
-    /// </summary>
-    [Theory]
-    [MemberData(nameof(NotWhatItNeeds))]
-    public async Task WithoutAnEnvironmentOrAMailKeyItRefusesBeforeTheDatabase(string? environment, bool sender, string refused)
-    {
-        await World.DeployAsync(cluster, Cancel);
-        var deployment = Deployment.From(name => name == Deployment.Variable ? environment : null);
-        var opened = false;
-        var mail = new RecordingMail();
-        await using var output = new StringWriter();
-
-        var code = await MakeTeamCommand.RunAsync(
-            ["Alpha", "Ada Owner", Address],
-            deployment,
-            () =>
-            {
-                opened = true;
-                return Open();
-            },
-            sender ? mail : null,
-            output,
-            TimeProvider.System,
-            NewToken,
-            Cancel
-        );
-
-        Assert.Equal((1, refused), (code, output.ToString().ReplaceLineEndings("\n")));
-        Assert.False(opened);
-        Assert.Empty(tokens);
-        Assert.Empty(mail.Sent);
-        Assert.Equal(Nothing, await Rows());
-    }
-
-    /// <summary>What is refused before the database is asked; the output never holds the address.</summary>
-    [Theory]
-    [InlineData("", "Ada Owner", Address, "the team's name is empty")]
-    [InlineData("   ", "Ada Owner", Address, "the team's name is empty")]
-    [InlineData(" Alpha", "Ada Owner", Address, "the team's name begins or ends with a space")]
-    [InlineData("Alpha\nBeta", "Ada Owner", Address, "the team's name holds a control character")]
-    [InlineData("Alpha", "", Address, "the owner's name is empty")]
-    [InlineData("Alpha", "Ada\u0000", Address, "the owner's name holds a control character")]
-    [InlineData("Alpha\u2028Beta", "Ada Owner", Address, "the team's name holds a control character or a line break")]
-    [InlineData("Alpha", "Ada\u2029Owner", Address, "the owner's name holds a control character or a line break")]
-    [InlineData("Alpha\u202Eateb", "Ada Owner", Address, "the team's name holds a character that turns the direction of the text")]
-    [InlineData("Alpha", "Ada\u2066Owner", Address, "the owner's name holds a character that turns the direction of the text")]
-    [InlineData("Alpha", "Ada Owner", "ada!x@example.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "ada@-example.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", ".ada@example.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "ada", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "ada@example", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "@example.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "ada@@example.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "ada@exa mple.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "ada@example..com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", " ada@example.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "adé@example.com", "the owner's address is not one")]
-    [InlineData("Alpha", "Ada Owner", "Ada Owner <ada@example.com>", "the owner's address is not one")]
-    public async Task ArgumentsThatAreNotPlainAreRefusedWithNothingWritten(string team, string owner, string address, string why)
-    {
-        await World.DeployAsync(cluster, Cancel);
-
-        var (code, said) = await Run(Deployment.Staging, team, owner, address);
-
-        Assert.Equal(1, code);
-        Assert.StartsWith($"make-team: refused: {why}", said);
-        Assert.EndsWith(". Nothing is made.\n", said);
-        Assert.DoesNotContain(address, said, StringComparison.Ordinal);
-        Assert.Empty(tokens);
-        Assert.Equal(Nothing, await Rows());
-    }
-
-    public static readonly TheoryData<string[]> NotThree = new([], ["Alpha", "Ada Owner"], ["Alpha", "Ada Owner", Address, "more"]);
-
-    [Theory]
-    [MemberData(nameof(NotThree))]
-    public async Task NotThreeArgumentsIsAUsageAndWritesNothing(string[] arguments)
-    {
-        await World.DeployAsync(cluster, Cancel);
-
-        var (code, said) = await Run(Deployment.Staging, arguments);
-
-        Assert.Equal((2, "usage: make-team TEAM OWNER-NAME ADDRESS\n"), (code, said));
-        Assert.Equal(Nothing, await Rows());
-    }
-
     [Fact]
     public async Task LongNamesAndAddressesAreRefused()
     {
@@ -343,7 +246,11 @@ public sealed class MakeTeamTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
 
-        Assert.Equal(0, (await Run(Deployment.Staging, "Bravo", "Bo Owner", "Owner@Alpha.Example")).Code);
+        var mail = new RecordingMail();
+        var (code, _) = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", "Owner@Alpha.Example"], Cancel);
+        Assert.Equal(0, code);
+        Assert.Equal("owner@alpha.example", (await DecodedMail.PostedAsync(Assert.Single(mail.Sent))).To);
+
         Assert.Equal(0, (await Run(Deployment.Staging, "Charlie", "Cy Owner", Address)).Code);
         Assert.Equal(0, (await Run(Deployment.Staging, "Delta", "Di Owner", "ADA@example.com")).Code);
 
@@ -520,20 +427,6 @@ public sealed class MakeTeamTests(TestCluster cluster)
         Assert.Equal(MailTests.Longest, read.To);
         Assert.StartsWith($"Hello {owner},\n", read.Text);
         Assert.Contains($"\"{team}\"", read.Text);
-    }
-
-    /// <summary>An address that has an account is mailed its invitation as any other (#434 slice 6).</summary>
-    [Fact]
-    public async Task AnAddressThatHasAnAccountIsMailed()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await World.MakeTeamAsync(cluster, "alpha", Cancel);
-        var mail = new RecordingMail();
-
-        var (code, _) = await Run(mail, Deployment.Staging, ["Bravo", "Bo Owner", "owner@alpha.example"], Cancel);
-
-        Assert.Equal(0, code);
-        Assert.Equal("owner@alpha.example", (await DecodedMail.PostedAsync(Assert.Single(mail.Sent))).To);
     }
 
     /// <summary>A send that fails (here at reading the key) rolls everything back, and says the mail failed, with nothing of the mail in it.</summary>
@@ -741,5 +634,102 @@ public sealed class MakeTeamTests(TestCluster cluster)
         var factory = Assert.Single(type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
         Assert.Equal("Of", factory.Name);
         Assert.NotNull(Assert.Single(factory.GetParameters()).GetCustomAttribute<ConstantExpectedAttribute>());
+    }
+}
+
+/// <summary>The make-team command refuses bad configuration or arguments before opening the database.</summary>
+public sealed class MakeTeamValidationTests
+{
+    private const string Address = "ada@example.com";
+
+    private static async Task<(int Code, string Said)> RunAsync(string[] arguments, Deployment? deployment, bool sender = true)
+    {
+        var mail = new RecordingMail();
+        using var output = new StringWriter();
+        var code = await MakeTeamCommand.RunAsync(
+            arguments,
+            deployment,
+            () => throw new InvalidOperationException("make-team opened its database before rejecting the input."),
+            sender ? mail : null,
+            output,
+            TimeProvider.System,
+            () => throw new InvalidOperationException("make-team made a token before rejecting the input."),
+            TestContext.Current.CancellationToken
+        );
+
+        var said = output.ToString().ReplaceLineEndings("\n");
+        Assert.DoesNotContain(Address, said, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"{InvitationLink.Path}#", said, StringComparison.Ordinal);
+        Assert.Empty(mail.Sent);
+        return (code, said);
+    }
+
+    public static readonly TheoryData<string?, bool, string> NotWhatItNeeds = new()
+    {
+        { null, true, "make-team: refused: this environment is not named (INFERNO_ENVIRONMENT), so the owner's invitation cannot be mailed. Nothing is made.\n" },
+        { null, false, "make-team: refused: this environment is not named (INFERNO_ENVIRONMENT), so the owner's invitation cannot be mailed. Nothing is made.\n" },
+        { "staging", false, "make-team: refused: this environment keeps no mail key (MAIL_KEY_SECRET), so the owner's invitation cannot be mailed. Nothing is made.\n" },
+        { "production", false, "make-team: refused: this environment keeps no mail key (MAIL_KEY_SECRET), so the owner's invitation cannot be mailed. Nothing is made.\n" },
+    };
+
+    /// <summary>
+    /// What an environment that mails has: its name, then its mail key (no sender is made without
+    /// it, <see cref="MailSenders.For"/>). Told either not, the command says which and does nothing
+    /// at all: no token, no database opened, nothing mailed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotWhatItNeeds))]
+    public async Task WithoutAnEnvironmentOrAMailKeyItRefusesBeforeTheDatabase(string? environment, bool sender, string refused)
+    {
+        var deployment = Deployment.From(name => name == Deployment.Variable ? environment : null);
+
+        var (code, said) = await RunAsync(["Alpha", "Ada Owner", Address], deployment, sender);
+
+        Assert.Equal((1, refused), (code, said));
+    }
+
+    /// <summary>What is refused before the database is asked; the output never holds the address.</summary>
+    [Theory]
+    [InlineData("", "Ada Owner", Address, "the team's name is empty")]
+    [InlineData("   ", "Ada Owner", Address, "the team's name is empty")]
+    [InlineData(" Alpha", "Ada Owner", Address, "the team's name begins or ends with a space")]
+    [InlineData("Alpha\nBeta", "Ada Owner", Address, "the team's name holds a control character")]
+    [InlineData("Alpha", "", Address, "the owner's name is empty")]
+    [InlineData("Alpha", "Ada\u0000", Address, "the owner's name holds a control character")]
+    [InlineData("Alpha\u2028Beta", "Ada Owner", Address, "the team's name holds a control character or a line break")]
+    [InlineData("Alpha", "Ada\u2029Owner", Address, "the owner's name holds a control character or a line break")]
+    [InlineData("Alpha\u202Eateb", "Ada Owner", Address, "the team's name holds a character that turns the direction of the text")]
+    [InlineData("Alpha", "Ada\u2066Owner", Address, "the owner's name holds a character that turns the direction of the text")]
+    [InlineData("Alpha", "Ada Owner", "ada!x@example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "ada@-example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", ".ada@example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "ada", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "ada@example", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "@example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "ada@@example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "ada@exa mple.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "ada@example..com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", " ada@example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "adé@example.com", "the owner's address is not one")]
+    [InlineData("Alpha", "Ada Owner", "Ada Owner <ada@example.com>", "the owner's address is not one")]
+    public async Task ArgumentsThatAreNotPlainAreRefusedBeforeTheDatabase(string team, string owner, string address, string why)
+    {
+        var (code, said) = await RunAsync([team, owner, address], Deployment.Staging);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith($"make-team: refused: {why}", said);
+        Assert.EndsWith(". Nothing is made.\n", said);
+        Assert.DoesNotContain(address, said, StringComparison.Ordinal);
+    }
+
+    public static readonly TheoryData<string[]> NotThree = new([], ["Alpha", "Ada Owner"], ["Alpha", "Ada Owner", Address, "more"]);
+
+    [Theory]
+    [MemberData(nameof(NotThree))]
+    public async Task WrongArgumentCountPrintsUsageBeforeTheDatabase(string[] arguments)
+    {
+        var (code, said) = await RunAsync(arguments, Deployment.Staging);
+
+        Assert.Equal((2, "usage: make-team TEAM OWNER-NAME ADDRESS\n"), (code, said));
     }
 }

@@ -60,13 +60,13 @@ public sealed class CatalogTests(TestCluster cluster)
         return failure;
     }
 
-    /// <summary>A release refused by the catalog test on the finding given, and not committed.</summary>
-    private async Task Refused(MigrationFile[] release, string finding, params string[] notMade)
+    /// <summary>A release refused by the catalog test on the findings given, and not committed.</summary>
+    private async Task Refused(MigrationFile[] release, string[] findings, params string[] notMade)
     {
         var failure = await NotCommitted(release, notMade);
 
         Assert.StartsWith("The catalog test refuses the database as this release leaves it, on ", failure.Message);
-        Assert.Contains(finding, failure.Message);
+        Assert.All(findings, finding => Assert.Contains(finding, failure.Message), throwIfEmpty: true);
     }
 
     [Fact]
@@ -119,6 +119,16 @@ public sealed class CatalogTests(TestCluster cluster)
         );
         await using var look = cluster.AsSuperuser();
         Assert.Equal(
+            "account:false,guard:true,operator:false,public:false,setup:false,team:true",
+            await look.ScalarAsync<string>(
+                $"""
+                select string_agg(nspname || ':' || has_schema_privilege('{Roles.Team}', nspname, 'usage'), ',' order by nspname)
+                from pg_namespace where nspname !~ '^pg_' and nspname <> 'information_schema'
+                """,
+                Cancel
+            )
+        );
+        Assert.Equal(
             Policies.Hash(Policies.Script()),
             await look.ScalarAsync<string>($"select hash from {Migrator.PolicyTable}", Cancel)
         );
@@ -131,25 +141,6 @@ public sealed class CatalogTests(TestCluster cluster)
                 "The database is at version 0, as the files are.",
             ],
             await Migrate()
-        );
-    }
-
-    [Fact]
-    public async Task TheWebServersRoleIsGivenNothingOnAccountsOrTheOperatorsRecords()
-    {
-        await SetUp();
-        await Migrate();
-
-        await using var look = cluster.AsSuperuser();
-        Assert.Equal(
-            "account:false,guard:true,operator:false,public:false,setup:false,team:true",
-            await look.ScalarAsync<string>(
-                $"""
-                select string_agg(nspname || ':' || has_schema_privilege('{Roles.Team}', nspname, 'usage'), ',' order by nspname)
-                from pg_namespace where nspname !~ '^pg_' and nspname <> 'information_schema'
-                """,
-                Cancel
-            )
         );
     }
 
@@ -289,11 +280,7 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData(
         "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
             + "create role \"second@example.com\" login; grant cloudsqliamuser to \"second@example.com\"",
-        "a role in cloudsqliamuser that is not the support reader's one login: \"owner@example.com\", one of 2"
-    )]
-    [InlineData(
-        "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
-            + "create role \"second@example.com\" login; grant cloudsqliamuser to \"second@example.com\"",
+        "a role in cloudsqliamuser that is not the support reader's one login: \"owner@example.com\", one of 2",
         "a role in cloudsqliamuser that is not the support reader's one login: \"second@example.com\", one of 2"
     )]
     [InlineData(
@@ -302,10 +289,7 @@ public sealed class CatalogTests(TestCluster cluster)
     )]
     [InlineData(
         "grant cloudsqliamuser to \"server@example.iam\"",
-        "a role in cloudsqliamuser that is not the support reader's one login: \"server@example.iam\", which is a login of ours or a service account's"
-    )]
-    [InlineData(
-        "grant cloudsqliamuser to \"server@example.iam\"",
+        "a role in cloudsqliamuser that is not the support reader's one login: \"server@example.iam\", which is a login of ours or a service account's",
         "a login that holds a role it is not listed with: \"server@example.iam\" holds cloudsqliamuser"
     )]
     [InlineData(
@@ -349,11 +333,7 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData(
         "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
             + $"grant connect on database {TestCluster.Database} to \"owner@example.com\"",
-        "a right on the database that is not on the list: CONNECT to \"owner@example.com\""
-    )]
-    [InlineData(
-        "create role \"owner@example.com\" login; grant cloudsqliamuser to \"owner@example.com\"; "
-            + $"grant connect on database {TestCluster.Database} to \"owner@example.com\"",
+        "a right on the database that is not on the list: CONNECT to \"owner@example.com\"",
         "(\"no person's login holds a right on the database by name\" asks for: "
             + $"revoke all on database {TestCluster.Database} from \"owner@example.com\")"
     )]
@@ -391,8 +371,8 @@ public sealed class CatalogTests(TestCluster cluster)
     )]
     [InlineData("alter table team.person owner to signin_role", "a table that is not its schema's owner's: team.person of signin_role")]
     [InlineData("alter table account.sign_in owner to guard_owner", "a table that is not its schema's owner's: account.sign_in of guard_owner")]
-    public Task AnUnlistedRoleSchemaOrRelationKeepsTheReleaseFromBeingCommitted(string planted, string finding) =>
-        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, finding);
+    public Task AnUnlistedRoleSchemaOrRelationKeepsTheReleaseFromBeingCommitted(string planted, params string[] findings) =>
+        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, findings);
 
     [Theory]
     // The functions.
@@ -484,31 +464,22 @@ public sealed class CatalogTests(TestCluster cluster)
     // tables are written only as its flows write them.
     [InlineData(
         "grant select (token_hash) on team.invitation to team_role",
-        "a right on a table that is not on the list: SELECT (token_hash) on team.invitation to team_role"
-    )]
-    [InlineData(
-        "grant select (token_hash) on team.invitation to team_role",
+        "a right on a table that is not on the list: SELECT (token_hash) on team.invitation to team_role",
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
     )]
-    [InlineData("grant select on team.invitation to team_role", "a right on a table that is not on the list: SELECT on team.invitation to team_role")]
     [InlineData(
         "grant select on team.invitation to team_role",
+        "a right on a table that is not on the list: SELECT on team.invitation to team_role",
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
     )]
     [InlineData(
         "grant select (token_hash) on team.invitation to support_role",
-        "a right on a table that is not on the list: SELECT (token_hash) on team.invitation to support_role"
-    )]
-    [InlineData(
-        "grant select (token_hash) on team.invitation to support_role",
+        "a right on a table that is not on the list: SELECT (token_hash) on team.invitation to support_role",
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role"
     )]
     [InlineData(
         "grant select on team.invitation to support_role",
-        "a right on a table that is not on the list: SELECT on team.invitation to support_role"
-    )]
-    [InlineData(
-        "grant select on team.invitation to support_role",
+        "a right on a table that is not on the list: SELECT on team.invitation to support_role",
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role"
     )]
     [InlineData(
@@ -538,8 +509,8 @@ public sealed class CatalogTests(TestCluster cluster)
         "a right on a table that is not on the list: UPDATE (token_hash) on team.invitation to signin_role"
     )]
     [InlineData("grant delete on team.invitation to signin_role", "a right on a table that is not on the list: DELETE on team.invitation to signin_role")]
-    public Task AnUnlistedFunctionOrGrantKeepsTheReleaseFromBeingCommitted(string planted, string finding) =>
-        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, finding);
+    public Task AnUnlistedFunctionOrGrantKeepsTheReleaseFromBeingCommitted(string planted, params string[] findings) =>
+        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, findings);
 
     [Theory]
     // Slice 6's columns (0006): an invitation's revocation is the sign-in service's to write, and
@@ -692,16 +663,17 @@ public sealed class CatalogTests(TestCluster cluster)
         "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: person_id_excl on team.person"
     )]
     public Task AnUnlistedPolicyConstraintOrGrantKeepsTheReleaseFromBeingCommitted(string planted, string finding) =>
-        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, finding);
+        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, [finding]);
 
-    private async Task AThingOnNoListKeepsTheReleaseFromBeingCommitted(string planted, string finding)
+    private async Task AThingOnNoListKeepsTheReleaseFromBeingCommitted(string planted, string[] findings)
     {
         await World.DeployAsync(cluster, Cancel);
         // What the superuser plants is its own, under whatever name the server gave it.
         const string superuserName = "{superuser}";
-        if (finding.Contains(superuserName, StringComparison.Ordinal))
+        if (findings.Any(finding => finding.Contains(superuserName, StringComparison.Ordinal)))
         {
-            finding = finding.Replace(superuserName, await cluster.SuperuserAsync(Cancel), StringComparison.Ordinal);
+            var name = await cluster.SuperuserAsync(Cancel);
+            findings = [.. findings.Select(finding => finding.Replace(superuserName, name, StringComparison.Ordinal))];
         }
 
         await using (var superuser = cluster.AsSuperuser())
@@ -711,7 +683,7 @@ public sealed class CatalogTests(TestCluster cluster)
 
         // The release's file is not applied, and what was planted is as it was: nothing is put
         // right silently.
-        await Refused(ShippedAnd("extra", TestFiles.TeamTable("extra")), finding, "team.extra");
+        await Refused(ShippedAnd("extra", TestFiles.TeamTable("extra")), findings, "team.extra");
     }
 
     /// <summary>
@@ -815,7 +787,7 @@ public sealed class CatalogTests(TestCluster cluster)
 
         await Refused(
             ShippedAnd("broken", text.Replace("{0}", TestFiles.TeamTable("extra"), StringComparison.Ordinal)),
-            finding,
+            [finding],
             "team.extra",
             "team.more",
             "team.peek",
