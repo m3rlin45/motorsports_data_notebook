@@ -30,15 +30,17 @@ ATTRIBUTION = (
 )
 
 
-def seed_line(seed_path: Path) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """Project the repository's B2 line into plane IX to guide the image search."""
+def seed_line(
+    seed_path: Path, *, plane: tuple[float, float] = PLANE
+) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """Project the repository's B2 line into a local plane to guide the image search."""
     seed = json.loads(seed_path.read_text(encoding="utf-8"))
     gate = seed["sf_gate"]
     lat, lon = local_lat_lon(
         np.asarray(seed["x_m"], float), np.asarray(seed["y_m"], float), gate["lat"], gate["lon"]
     )
-    east, north = sv.latlon_to_jpc(lat, lon, PLANE)
-    ge, gn = sv.latlon_to_jpc(np.array([gate["lat"]]), np.array([gate["lon"]]), PLANE)
+    east, north = sv.latlon_to_jpc(lat, lon, plane)
+    ge, gn = sv.latlon_to_jpc(np.array([gate["lat"]]), np.array([gate["lon"]]), plane)
     return east, north, float(ge[0]), float(gn[0])
 
 
@@ -63,8 +65,9 @@ def ortho_mosaic(
     *,
     fetch: bool = True,
     margin_m: float = PHOTO_MARGIN_M,
+    plane: tuple[float, float] = PLANE,
 ) -> sv.Ortho:
-    """Read the public Web Mercator JPEGs into a half-metre plane-IX raster."""
+    """Read the public Web Mercator JPEGs into a half-metre raster."""
     from scipy.ndimage import map_coordinates
 
     west = math.floor(float(np.min(east)) - margin_m)
@@ -73,7 +76,7 @@ def ortho_mosaic(
     height = math.ceil((top - float(np.min(north)) + margin_m) / PHOTO_CELL_M)
     pe = west + (np.arange(width) + 0.5) * PHOTO_CELL_M
     pn = top - (np.arange(height) + 0.5) * PHOTO_CELL_M
-    lat, lon = sv.jpc_to_latlon(pe[None, :], pn[:, None], PLANE)
+    lat, lon = sv.jpc_to_latlon(pe[None, :], pn[:, None], plane)
     tx, ty = tile_coordinates(lat, lon, PHOTO_ZOOM)
     # Include both neighbouring pixels for bilinear interpolation at tile seams.
     x0, y0 = math.floor(float(tx.min()) - 0.5 / TILE), math.floor(float(ty.min()) - 0.5 / TILE)
@@ -159,7 +162,12 @@ def _centre_path(score: np.ndarray) -> np.ndarray:
 
 
 def _guide(
-    photo: sv.Ortho, east: np.ndarray, north: np.ndarray, nominal_width_m: float
+    photo: sv.Ortho,
+    east: np.ndarray,
+    north: np.ndarray,
+    nominal_width_m: float,
+    *,
+    ordered: bool = False,
 ) -> survey_line.SmoothLine:
     """Locate a road-width strip even where the seed leaves the pavement."""
     from scipy.ndimage import gaussian_filter1d
@@ -176,7 +184,7 @@ def _guide(
         scores += _section_score(_departure(rgb, asphalt))[:, 6:-6][:, ::sign]
     shift = gaussian_filter1d(shifts[_centre_path(scores)], 3.0, mode="wrap")
     return survey_line.fit_line(
-        e - tn * shift, n + te * shift, order=1, mu=55, k0=0.02, rounds=3, irls=25
+        e - tn * shift, n + te * shift, order=1, mu=55, k0=0.02, rounds=3, irls=25, ordered=ordered
     )
 
 
