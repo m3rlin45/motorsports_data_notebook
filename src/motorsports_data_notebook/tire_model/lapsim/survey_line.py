@@ -210,13 +210,14 @@ def _along(
     values: list[np.ndarray],
     s_b: np.ndarray,
     *,
+    ordered: bool = False,
     closed: bool,
 ) -> list[np.ndarray]:
     """Per-point values (``None``: the points' signed offsets, left
     positive) read at the base's stations ``s_b`` by the points' feet."""
     from .survey import project_closed
 
-    ps, pd = project_closed(bx, by, px, py, closed=closed)
+    ps, pd = project_closed(bx, by, px, py, closed=closed, ordered=ordered)
     order = np.argsort(ps)
     ps = ps[order]
     out = []
@@ -267,6 +268,7 @@ def fit_line(
     rounds: int = LINE_ROUNDS,
     irls: int = LINE_IRLS,
     order: int = LINE_ORDER,
+    ordered: bool = False,
 ) -> SmoothLine:
     """Fit a smooth line to a measured one (its points about ``ds`` apart,
     closed or open) and return it every ``ds`` from the measured line's
@@ -304,7 +306,7 @@ def fit_line(
         kb, th, seg = chord_geometry(bx, by, closed=closed)
         h = float(seg.mean())
         s_b = np.r_[0.0, np.cumsum(seg)[: n - 1]]
-        r, w = _along(bx, by, x0, y0, [None, w0], s_b, closed=closed)  # type: ignore[list-item]
+        r, w = _along(bx, by, x0, y0, [None, w0], s_b, closed=closed, ordered=ordered)  # type: ignore[list-item]
         kbar = _smooth_abs(kb, closed=closed)
         d2 = _diff(n, 2, closed=closed)
         dq = _diff(n, order, closed=closed)
@@ -330,7 +332,7 @@ def fit_line(
     h = length / n if closed else length / (n - 1)
     th, kap = station_geometry(bx, by, h, closed=closed)
     s = np.arange(n) * h
-    (resid,) = _along(bx, by, x0, y0, [None], s, closed=closed)  # type: ignore[list-item]
+    (resid,) = _along(bx, by, x0, y0, [None], s, closed=closed, ordered=ordered)  # type: ignore[list-item]
     return SmoothLine(
         x=bx,
         y=by,

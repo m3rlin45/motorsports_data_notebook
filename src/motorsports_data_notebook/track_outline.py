@@ -215,10 +215,14 @@ class TrackOutline:
     sf_label: str = ""
     meta: dict[str, Any] = field(default_factory=dict)
     pit: PitLane | None = None
+    crossing: dict[str, Any] | None = None
     _indices: dict[str, tuple[Any, Any]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
     _pit_xy: Any = field(default=None, init=False, repr=False, compare=False)
+    _crossing_indices: dict[str, list[tuple[Any, Any]]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def pit_polygon_xy(self) -> np.ndarray | None:
         """The pit lane's polygon (:meth:`PitLane.path`) as ``(n, 2)``
@@ -235,6 +239,20 @@ class TrackOutline:
             left, right = self.rings_xy(which)
             self._indices[which] = (_RingIndex(left), _RingIndex(right))
         return self._indices[which]
+
+    def _crossing_edges(self, which: str) -> list[tuple[Any, Any]]:
+        if self.crossing is None:
+            return []
+        if which not in self._crossing_indices:
+
+            def index(path: dict[str, Any]) -> _RingIndex:
+                return _RingIndex(np.column_stack(self.to_xy(*decode_path(path))), closed=False)
+
+            self._crossing_indices[which] = [
+                (index(branch[f"{which}_left"]), index(branch[f"{which}_right"]))
+                for branch in self.crossing["branches"]
+            ]
+        return self._crossing_indices[which]
 
     # ------------------------------------------------------------- frame
 
@@ -276,8 +294,9 @@ class TrackOutline:
     def asphalt_path(self) -> Path2:
         """One path that fills the asphalt alone: the left ring, then the
         right ring the other way round, joined at their first points (the
-        two rings wind opposite ways, so the infield is a hole under both
-        the non-zero and the even-odd rule)."""
+        two rings wind opposite ways across each strip, so the infield is
+        a hole under the non-zero winding rule and both strips fill at
+        a crossover)."""
         (la, lo), (ra, ro) = self.edge_left, self.edge_right
         return (
             np.r_[la, la[:1], ra[::-1], ra[-1:], la[:1]],
@@ -298,7 +317,7 @@ class _RingIndex:
     driving direction, the closing point not repeated), with the side a
     point is on (+1 left of the ring's direction, -1 right, 0 on it)."""
 
-    def __init__(self, ring: np.ndarray, near_m: float = NEAR_M):
+    def __init__(self, ring: np.ndarray, near_m: float = NEAR_M, *, closed: bool = True):
         a = np.asarray(ring, dtype=np.float64)
         b = np.roll(a, -1, axis=0)
         self.ax, self.ay = a[:, 0], a[:, 1]
@@ -308,9 +327,12 @@ class _RingIndex:
         self.nx, self.ny = -self.dy / ln, self.dx / ln  # left normal of each segment
         # a vertex's normal: the mean of its two segments' (the pseudo-normal)
         vx, vy = self.nx + np.roll(self.nx, 1), self.ny + np.roll(self.ny, 1)
+        if not closed:
+            vx[0], vy[0] = self.nx[0], self.ny[0]
+            vx[-1], vy[-1] = self.nx[-2], self.ny[-2]
         vn = np.maximum(np.hypot(vx, vy), 1e-12)
         self.vx, self.vy = vx / vn, vy / vn
-        n = len(a)
+        n = len(a) if closed else len(a) - 1
         self.starts = np.arange(0, n, _CHUNK)
         x0, x1, y0, y1 = [], [], [], []
         for c in self.starts:
@@ -323,6 +345,7 @@ class _RingIndex:
             y1.append(ys.max() + near_m)
         self.box = (np.array(x0), np.array(x1), np.array(y0), np.array(y1))
         self.n = n
+        self.closed = closed
 
     def query(
         self, px: np.ndarray, py: np.ndarray
@@ -335,10 +358,11 @@ class _RingIndex:
         return d, qx, qy, side
 
     def locate(
-        self, px: np.ndarray, py: np.ndarray
+        self, px: np.ndarray, py: np.ndarray, *, allowed: np.ndarray | None = None
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """``(d, seg, t, side)``: distance to the ring (inf when far), the
-        nearest segment and the fraction along it, and the side."""
+        nearest segment and the fraction along it, and the side. With
+        ``allowed``, only search the selected segments."""
         m = len(px)
         d2 = np.full(m, np.inf)
         seg = np.zeros(m, dtype=np.int64)
@@ -349,12 +373,16 @@ class _RingIndex:
             pts = np.flatnonzero(inb[:, c])
             j0 = int(self.starts[c])
             j1 = min(j0 + _CHUNK, self.n)
+            if allowed is not None and not allowed[j0:j1].any():
+                continue
             ax, ay = self.ax[j0:j1], self.ay[j0:j1]
             dx, dy, ll = self.dx[j0:j1], self.dy[j0:j1], self.ll[j0:j1]
             x = px[pts, None]
             y = py[pts, None]
             t = np.clip(((x - ax) * dx + (y - ay) * dy) / ll, 0.0, 1.0)
             dd = (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2
+            if allowed is not None:
+                dd[:, ~allowed[j0:j1]] = np.inf
             k = np.argmin(dd, axis=1)
             r = np.arange(len(pts))
             best = dd[r, k]
@@ -370,7 +398,9 @@ class _RingIndex:
         start = tt <= 1e-9
         nx[start], ny[start] = self.vx[seg[start]], self.vy[seg[start]]
         end = tt >= 1.0 - 1e-9
-        nxt = (seg[end] + 1) % self.n
+        nxt = seg[end] + 1
+        if self.closed:
+            nxt %= self.n
         nx[end], ny[end] = self.vx[nxt], self.vy[nxt]
         side = np.sign((px - qx) * nx + (py - qy) * ny)
         side[~np.isfinite(d)] = 0.0
@@ -389,7 +419,30 @@ class _Where:
 
 
 def _where(outline: "TrackOutline", which: str, x: np.ndarray, y: np.ndarray) -> _Where:
-    left, right = outline._index(which)
+    result = _where_edges(*outline._index(which), x, y)
+    if outline.crossing is None:
+        return result
+    cx, cy = outline.to_xy(*outline.crossing["centre"])
+    near = np.hypot(x - cx, y - cy) < outline.crossing["radius_m"]
+    if near.any():
+        # Evaluate each branch against its own edge pair. Use the branch
+        # that contains the point most deeply, or the closest one outside.
+        a, b = [
+            _where_edges(left, right, x[near], y[near])
+            for left, right in outline._crossing_edges(which)
+        ]
+        pick = np.where(a.inside, a.d, -a.d) >= np.where(b.inside, b.d, -b.d)
+        for target, first, second in zip(
+            (result.inside, result.d, result.qx, result.qy),
+            (a.inside, a.d, a.qx, a.qy),
+            (b.inside, b.d, b.qx, b.qy),
+            strict=True,
+        ):
+            target[near] = np.where(pick, first, second)
+    return result
+
+
+def _where_edges(left: _RingIndex, right: _RingIndex, x: np.ndarray, y: np.ndarray) -> _Where:
     dl, qlx, qly, sl = left.query(x, y)
     dr, qrx, qry, sr = right.query(x, y)
     ok_l = sl <= 0  # the asphalt is right of the left edge
@@ -475,6 +528,7 @@ def outline_from_dict(doc: dict[str, Any]) -> TrackOutline:
         sf_line=decode_path(sf["path"]) if sf else None,
         sf_label=sf.get("label", "") if sf else "",
         meta=doc.get("meta", {}),
+        crossing=f.get("crossing"),
         pit=(
             PitLane(
                 edge_left=decode_path(pit["edge_left"]),
