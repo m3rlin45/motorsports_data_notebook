@@ -1,4 +1,4 @@
-"""Fly-along inspection video of a surveyed circuit: the lap, then the pit lane.
+"""Fly-along inspection video of a circuit's lap and, where surveyed, its pit lane.
 
 Every frame shows, at one station of the survey table (``data/lapsim/survey/``):
 
@@ -10,17 +10,19 @@ Every frame shows, at one station of the survey table (``data/lapsim/survey/``):
   profile and a north-up minimap;
 - right, a heading-up window of the orthophoto, 60 m across and 104 m along (travel up, the
   left of the road on the left), with the table's lines drawn on it, and beside it the same
-  window of a second raster: Fuji's LiDAR intensity, or where there is none (Okayama) a shaded
+  window of a second raster: Fuji's LiDAR intensity, or a shaded
   relief of the ground's heights; under them the legend, which lists only what the table has.
 
-The lap runs at 27 m of track a second (30 fps, 0.9 m a frame), then a one-second PIT LANE
-card, the pit lane at the same speed, and a card with the sources' full attribution. The
-titles and credits come from the circuit's :class:`Circuit` (``lapsim/survey_map.py``) and
-what is drawn from the table's columns; only where the photo and the rasters are read
-differs by circuit (:data:`IMAGERY`). Run from the repo root::
+The lap runs at 27 m of track a second (30 fps, 0.9 m a frame). Where surveyed, a one-second
+PIT LANE card and the pit lane at the same speed follow. A card with the sources' full
+attribution ends the video. The titles and credits come from the circuit's :class:`Circuit`
+(``lapsim/survey_map.py``). The survey tables supply the geometry and :data:`IMAGERY` names
+the photo and raster sources. Run from the repo root::
 
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py okayama_gp
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py fuji_gp --out f.mp4
+    uv run python scripts/survey_flythrough.py sodegaura --fetch-photo
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py sodegaura
     uv run python scripts/survey_flythrough.py okayama_gp --at track:260,pit:20,card,closing
 
 ``--at`` writes those frames as PNG (beside ``--out``, or in ``--png-dir``) and no video, so
@@ -30,8 +32,8 @@ is not a dependency of the project: hence ``uv run --with imageio-ffmpeg``.
 It reads the tables and the tiles the survey commands cached under ``workspace/lapsim/``,
 offline, and stops naming the command that fills a missing cache. The photo mosaic and the
 ground grids it makes from them are kept in ``workspace/lapsim/flythrough/<layout>/``
-(``--rebuild-cache`` remakes them). Where a credit or the attribution has Japanese (both
-circuits' do), it needs a font that draws it, Noto Sans CJK (``apt install
+(``--rebuild-cache`` remakes them). Where a credit or the attribution has Japanese,
+it needs a font that draws it, Noto Sans CJK (``apt install
 fonts-noto-cjk``), and stops naming that package if there is none; a credit in Latin
 letters alone is drawn without it.
 """
@@ -92,6 +94,13 @@ IMAGERY = {
         fill_photo="just tire-lapsim survey-okayama",
         fill_ground="just tire-lapsim survey-map-3d okayama_gp --terrain",
     ),
+    "sodegaura": Imagery(
+        photo="GSI June 2024 aerial imagery",
+        ground="GSI DEM1A (1 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py sodegaura --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d sodegaura --terrain",
+    ),
 }
 
 W, H = 1920, 1080
@@ -114,9 +123,11 @@ GROUND_REACH = 450.0  # m from the lines, the 3D ground drawn
 RELIEF_CELL = 0.5
 RELIEF_PAD = 130.0
 TILES_NEAR_M = 150.0  # GSI tiles within this of the lines must be cached
+SODEGAURA_PHOTO_MARGIN_M = 220.0  # room for the raster panel and near 3D terrain
 
 C_EDGE = (0, 229, 255)
 C_BRIDGED = (255, 32, 32)
+C_WEAK = (255, 182, 64)
 C_UNCERTAIN = (255, 150, 0)
 C_LIMIT = {
     "paint": (124, 252, 0),
@@ -130,6 +141,7 @@ C_CENTRE = (30, 90, 255)
 C_BLEND = (190, 0, 255)
 C_PITLINE = (170, 170, 170)
 C_ACROSS = (255, 255, 255)
+C_GATE = (225, 169, 255)
 C_MARK = (255, 255, 0)
 C_ASPHALT = (96, 100, 106)
 C_MERGE = (112, 104, 140)
@@ -159,18 +171,21 @@ class MissingCache(SystemExit):
 # ---------------------------------------------------------------- timeline
 
 
-def frame_specs(track_len: float, pit_len: float, closing: bool = True) -> list[tuple[str, float]]:
+def frame_specs(
+    track_len: float, pit_len: float | None, closing: bool = True
+) -> list[tuple[str, float]]:
     """The video's frames in order: ``(kind, s)`` with kind ``track`` (s on the
     lap), ``card`` (the PIT LANE card over the lane's first station), ``pit``
     (s on the lane) or ``closing``. Frame ``k`` is shown at ``k / FPS`` s."""
     nt = int(math.floor(track_len / STEP))
-    npit = int(math.floor(pit_len / STEP)) + 1
-    return (
-        [("track", k * STEP) for k in range(nt)]
-        + [("card", 0.0)] * int(round(CARD_S * FPS))
-        + [("pit", k * STEP) for k in range(npit)]
-        + ([("closing", 0.0)] * int(round(CLOSING_S * FPS)) if closing else [])
-    )
+    specs = [("track", k * STEP) for k in range(nt)]
+    if pit_len is not None:
+        npit = int(math.floor(pit_len / STEP)) + 1
+        specs.extend([("card", 0.0)] * int(round(CARD_S * FPS)))
+        specs.extend(("pit", k * STEP) for k in range(npit))
+    if closing:
+        specs.extend([("closing", 0.0)] * int(round(CLOSING_S * FPS)))
+    return specs
 
 
 def timeline(specs: list[tuple[str, float]]) -> dict[str, tuple[float, float]]:
@@ -363,9 +378,10 @@ def table_traits(t, p) -> SimpleNamespace:
         kerbs=any(any_finite(t, f"{sd}_kerb_m") for sd in sides),
         islands=any(any_finite(t, f"{sd}_island_m") for sd in sides),
         uncertain=any(any_finite(t, f"{sd}_uncertain_m") for sd in sides),
+        weak=any(f"{sd}_edge_weak" in t and any_set(t, f"{sd}_edge_weak") for sd in sides),
         blend=any(any_finite(t, f"{sd}_blend_m") for sd in sides),
         limit_types={text(v) for sd in sides for v in t[f"{sd}_limit_type"]} - {""},
-        pit_lines=bool((np.nan_to_num(column(p, "line_kind")) > 0).any()),
+        pit_lines=p is not None and any_set(p, "line_kind"),
     )
 
 
@@ -381,7 +397,12 @@ def cache_dir(layout: str) -> Path:
 
 
 def load_photo(
-    layout: str, root: Path, rebuild: bool, move: tuple[float, float] = (0.0, 0.0)
+    layout: str,
+    root: Path,
+    rebuild: bool,
+    move: tuple[float, float] = (0.0, 0.0),
+    *,
+    fetch: bool = False,
 ) -> tuple[np.ndarray, float, float, float]:
     """The orthophoto mosaic (memory-mapped from the cache), its north-west
     corner and its pixel's size. ``move``: how far the survey moved the
@@ -403,6 +424,16 @@ def load_photo(
                 if not any((root / "Ortho" / code).glob("*.tif")):
                     raise _missing(f"the orthophoto sheet {root / 'Ortho' / code}", img.fill_photo)
             o = sv.ortho_mosaic(root, codes, fetch=False)
+        elif layout == "sodegaura":
+            from motorsports_data_notebook.tire_model.lapsim import survey_sodegaura as ss
+
+            east, north, _, _ = ss.seed_line(REPO / "data/lapsim/tracks/sodegaura.json")
+            try:
+                o = ss.ortho_mosaic(
+                    root, east, north, fetch=fetch, margin_m=SODEGAURA_PHOTO_MARGIN_M
+                )
+            except FileNotFoundError as err:
+                raise _missing(f"the aerial photo tile {err.filename}", img.fill_photo) from None
         else:
             from motorsports_data_notebook.tire_model.lapsim import survey_okayama as so
 
@@ -587,7 +618,7 @@ def wrap(s: str, fnt: Any, width: float) -> list[str]:
 # ---------------------------------------------------------------- the scene
 
 
-def build_scene(t, p, sf_s: float):
+def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
     T = S.traits
     n = len(t["s_m"])
     polys_track = []
@@ -595,6 +626,9 @@ def build_scene(t, p, sf_s: float):
 
     def edge_cols(c, side, k):
         col = np.tile(np.array(C_EDGE, np.uint8), (k, 1))
+        weak = f"{side}_edge_weak"
+        if weak in c:
+            col[np.nan_to_num(column(c, weak)) > 0] = C_WEAK
         if f"{side}_uncertain_m" in c:
             col[np.isfinite(column(c, f"{side}_uncertain_m"))] = C_UNCERTAIN
         col[np.nan_to_num(column(c, f"{side}_bridged")) > 0] = C_BRIDGED
@@ -617,16 +651,6 @@ def build_scene(t, p, sf_s: float):
         )
     polys_track.append(Poly(offset_points(t, np.zeros(n)), C_REF, closed=True, dot=True))
     polys_track.append(Poly(offset_points(t, column(t, "centre_m")), C_CENTRE, closed=True))
-    m = len(p["s_m"])
-    plm, prm = column(p, "left_m"), column(p, "right_m")
-    polys_pit = [
-        Poly(offset_points(p, plm), edge_cols(p, "left", m)),
-        Poly(offset_points(p, -prm), edge_cols(p, "right", m)),
-        Poly(offset_points(p, np.zeros(m)), C_REF, dot=True),
-        Poly(offset_points(p, column(p, "centre_m")), C_CENTRE),
-        Poly(offset_points(p, -column(p, "lane_line_m")), C_PITLINE, dash=np.ones(m, bool)),
-    ]
-
     quads, cols = [], []
 
     def strip(c, da, db, colour, mask=None):
@@ -657,7 +681,7 @@ def build_scene(t, p, sf_s: float):
             sg * edge,
             sg * po,
             C_PAINT if T.paint_measured else C_PAINT_ASSUMED,
-            mask=paint > 0.01,
+            mask=(paint > 0.01) & S.show_paint_surface,
         )
         kerb = column(t, f"{side}_kerb_m")
         kind = np.array([text(v) for v in t[f"{side}_kerb_kind"]])
@@ -669,26 +693,45 @@ def build_scene(t, p, sf_s: float):
         strip(t, sg * po, sg * kerb, kc, mask=np.isfinite(kerb) & (kind != "island"))
         isl = column(t, f"{side}_island_m")
         strip(t, sg * po, sg * isl, C_ISLAND, mask=np.isfinite(isl))
-    strip(p, -prm, plm, C_PIT)
+    polys_pit = []
+    across_pit = []
+    if p is not None:
+        m = len(p["s_m"])
+        plm, prm = column(p, "left_m"), column(p, "right_m")
+        polys_pit = [
+            Poly(offset_points(p, plm), edge_cols(p, "left", m)),
+            Poly(offset_points(p, -prm), edge_cols(p, "right", m)),
+            Poly(offset_points(p, np.zeros(m)), C_REF, dot=True),
+            Poly(offset_points(p, column(p, "centre_m")), C_CENTRE),
+            Poly(offset_points(p, -column(p, "lane_line_m")), C_PITLINE, dash=np.ones(m, bool)),
+        ]
+        strip(p, -prm, plm, C_PIT)
+        for k in np.flatnonzero(np.nan_to_num(column(p, "line_kind")) > 0):
+            ls = float(p["line_s_m"][k])
+            ls = ls if np.isfinite(ls) else float(p["s_m"][k])
+            across_pit.append(
+                Poly(np.stack([at_s(p, ls, plm), at_s(p, ls, -prm)]), C_ACROSS, width=2)
+            )
     Q = np.concatenate(quads).astype(np.float64)
     QC = np.concatenate(cols).astype(np.uint8)
     lines3d = [polys_track[i] for i in (0, 1, 2, 4, 5, 7, 8, 9)] + polys_pit[:3]
-    # the painted lines across: the lap's (the circuit's) and the pit lane's
-    # (line_s_m where line_kind > 0), drawn edge to edge square to the line's
-    # reference line at that station. The table gives no angle, so where the
-    # lane's reference line runs across the paint at a slant (Okayama's lines
+    # The cross-track markers run edge to edge square to the route at each
+    # station. The table gives no angle, so where the pit lane's
+    # reference line runs across the paint at a slant (Okayama's lines
     # near track s 10 and 15) the drawn line is tilted against the painted one.
-    across = [np.stack([at_s(t, sf_s % S.track.L, lm), at_s(t, sf_s % S.track.L, -rm)])]
-    kinds = np.nan_to_num(column(p, "line_kind"))
-    for k in np.flatnonzero(kinds > 0):
-        ls = float(p["line_s_m"][k])
-        ls = ls if np.isfinite(ls) else float(p["s_m"][k])
-        across.append(np.stack([at_s(p, ls, plm), at_s(p, ls, -prm)]))
-    acr = [Poly(a, C_ACROSS, width=2) for a in across]
+    s = sf_s % S.track.L
+    across_track = np.stack([at_s(t, s, lm), at_s(t, s, -rm)])
+    if approximate_gate:
+        # A dashed coloured overlay identifies the approximate gate as a marker.
+        points = np.linspace(across_track[0], across_track[1], 13)
+        gate = Poly(points, C_GATE, dash=np.ones(len(points), bool), width=2)
+    else:
+        gate = Poly(across_track, C_ACROSS, width=2)
+    acr = [gate, *across_pit]
     return polys_track + polys_pit + acr, Q, QC, lines3d + acr
 
 
-def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts):
+def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts, untextured=0):
     """The 3D ground: :data:`GROUND_BLOCK` quads of the ground grid within
     :data:`GROUND_REACH` of the lines, in the photo's mean colour, shaded."""
     from scipy.spatial import cKDTree
@@ -708,7 +751,8 @@ def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts):
     c0 = int(round((dem.east0 - oe0) / ocell))
     bi0, bj0 = max(0, -(r0 // ko)), max(0, -(c0 // ko))
     bi1, bj1 = min(r, (rgb.shape[0] - r0) // ko), min(c, (rgb.shape[1] - c0) // ko)
-    col = np.zeros((r, c, 3))
+    col = np.empty((r, c, 3))
+    col[:] = untextured
     if bi1 > bi0 and bj1 > bj0:
         o = np.asarray(rgb[r0 + bi0 * ko : r0 + bi1 * ko, c0 + bj0 * ko : c0 + bj1 * ko])
         col[bi0:bi1, bj0:bj1] = (
@@ -743,27 +787,30 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     table_path = smap.default_table_path(c)
     t = sv.read_table(table_path)
     p = smap.read_pit(table_path)
-    if p is None:
-        raise SystemExit(f"{smap.pit_path(table_path)}: no pit lane's table beside the track's")
     S.layout, S.circuit, S.imagery = layout, c, IMAGERY[layout]
     S.t, S.p = t, p
-    S.track, S.pit = Route(t, True), Route(p, False)
+    S.track, S.pit = Route(t, True), Route(p, False) if p is not None else None
     S.traits = table_traits(t, p)
     S.direction = lap_direction(t["x_m"], t["y_m"])
-    S.pit_seed = c.pit_seed or smap.pit_seed_of(table_path)
+    S.pit_seed = (c.pit_seed or smap.pit_seed_of(table_path)) if p is not None else None
+    S.approximate_gate = layout == "sodegaura"
+    S.show_paint_surface = layout != "sodegaura"
     if not rasters:
         return
     root = WORK / smap3d.terrain_cache(layout)
-    xs, ys = np.r_[t["x_m"], p["x_m"]].astype(float), np.r_[t["y_m"], p["y_m"]].astype(float)
+    xs, ys = column(t, "x_m"), column(t, "y_m")
+    if p is not None:
+        xs, ys = np.r_[xs, column(p, "x_m")], np.r_[ys, column(p, "y_m")]
     header = [r for r in table_path.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
     move = sv.photo_move(header) or (0.0, 0.0)
     S.rgb, S.oe0, S.on1, S.ocell = load_photo(layout, root, rebuild, move)
     S.dem, S.right, (S.i_lo, S.i_hi, S.i_gamma) = load_ground(
         layout, root, S.oe0, S.on1, xs, ys, rebuild
     )
-    S.polys, S.Q, S.QC, S.lines3d = build_scene(t, p, c.sf_s_m)
+    S.polys, S.Q, S.QC, S.lines3d = build_scene(t, p, c.sf_s_m, S.approximate_gate)
     S.Qc = S.Q.mean(1)
-    S.TV, S.TC = build_terrain(S.dem, S.rgb, S.oe0, S.on1, S.ocell, np.c_[xs, ys])
+    untextured = C_FAR if layout == "sodegaura" else 0
+    S.TV, S.TC = build_terrain(S.dem, S.rgb, S.oe0, S.on1, S.ocell, np.c_[xs, ys], untextured)
     S.TVc = S.TV.mean(1)
     S.f_small, S.f_leg = font(15), font(14)
     S.f_mono, S.f_title = font(17, mono=True), font(20, bold=True)
@@ -815,14 +862,16 @@ def static_layer():
     d.rectangle(S.mm_box, outline=(70, 70, 70))
     xs, ys = mm_xy(np.r_[t["x_m"], t["x_m"][:1]], np.r_[t["y_m"], t["y_m"][:1]])
     d.line(list(zip(xs, ys)), fill=(200, 200, 200), width=2)
-    xs, ys = mm_xy(p["x_m"], p["y_m"])
-    d.line(list(zip(xs, ys)), fill=(110, 140, 200), width=1)
+    if p is not None:
+        xs, ys = mm_xy(p["x_m"], p["y_m"])
+        d.line(list(zip(xs, ys)), fill=(110, 140, 200), width=1)
     d.text((x0 + 6, y0 + 4), "N↑", font=S.f_small, fill=(180, 180, 180))
     for s0 in range(0, int(S.track.L), 500):
         q = S.track.at(float(s0))
         mx, my = mm_xy(q[0], q[1])
         d.ellipse((mx - 2, my - 2, mx + 2, my + 2), fill=(150, 150, 150))
-        d.text((mx + 4, my - 7), f"{s0}" if s0 else "S/F", font=font(11), fill=(150, 150, 150))
+        gate = "B2 gate" if S.approximate_gate else "S/F"
+        d.text((mx + 4, my - 7), f"{s0}" if s0 else gate, font=font(11), fill=(150, 150, 150))
     legend(d)
     return img
 
@@ -830,15 +879,21 @@ def static_layer():
 def legend_items():
     """The legend's lines and 3D surfaces: only what the tables have."""
     T = S.traits
+    edge_label = "asphalt edge (photo trace)" if T.weak else "asphalt edge (measured)"
     items = [
-        (C_EDGE, False, "asphalt edge (measured)"),
+        (C_EDGE, False, edge_label),
         (C_BRIDGED, False, "edge bridged (interpolated)"),
     ]
+    if T.weak:
+        items.append((C_WEAK, False, "edge weak or straight-fitted"))
     if T.uncertain:
         items.append((C_UNCERTAIN, False, "edge uncertain (*_uncertain_m)"))
-    paint = "limit: paint outer side" + (
-        "" if T.paint_measured else f" ({T.paint_m:.2f} m assumed)"
-    )
+    if not S.show_paint_surface:
+        paint = f"display limit ({T.paint_m:.2f} m allowance)"
+    else:
+        paint = "limit: paint outer side" + (
+            "" if T.paint_measured else f" ({T.paint_m:.2f} m assumed)"
+        )
     names = {
         "paint": paint,
         "kerb": "limit: kerb outer side",
@@ -848,21 +903,31 @@ def legend_items():
     }
     for k in ("paint", "kerb", "island", "merge", "mouth"):
         if k in T.limit_types:
-            items.append((C_LIMIT[k], k == "mouth", names[k]))
+            items.append((C_LIMIT[k], k == "mouth" or not S.show_paint_surface, names[k]))
     items.append(((200, 200, 200), True, "any limit dashed = limit_assumed"))
     if T.blend:
         items.append((C_BLEND, False, "pit blend line"))
     items += [
         (C_REF, True, "reference line (fitted)"),
         (C_CENTRE, False, "measured centre line"),
-        (C_PITLINE, True, "pit fast/working lane line"),
-        (C_ACROSS, False, "line across (lap line; pit lane's)" if T.pit_lines else "lap line"),
     ]
+    if S.pit is not None:
+        items.append((C_PITLINE, True, "pit fast/working lane line"))
+    if S.approximate_gate:
+        items.append((C_GATE, True, S.circuit.sf_label))
+    else:
+        items.append(
+            (C_ACROSS, False, "line across (lap line; pit lane's)" if T.pit_lines else "lap line")
+        )
     sw = [(C_ASPHALT, "asphalt")]
     if T.blend:
         sw.append((C_MERGE, "merge area"))
-    sw.append((C_PIT, "pit lane"))
-    sw.append((C_PAINT, "paint") if T.paint_measured else (C_PAINT_ASSUMED, "line (width assumed)"))
+    if S.pit is not None:
+        sw.append((C_PIT, "pit lane"))
+    if S.show_paint_surface and T.paint_m > 0.01:
+        sw.append(
+            (C_PAINT, "paint") if T.paint_measured else (C_PAINT_ASSUMED, "line (width assumed)")
+        )
     if T.kerb_kinds:
         sw += [(C_KERB_RAISED, "kerb raised"), (C_KERB_FLAT, "kerb flat")]
     elif T.kerbs:
@@ -1059,6 +1124,8 @@ def flags_of(c, k: int, is_pit: bool) -> list[tuple[str, bool]]:
     for lab, n in (
         ("L BRIDGED", "left_bridged"),
         ("R BRIDGED", "right_bridged"),
+        ("L WEAK/FITTED", "left_edge_weak"),
+        ("R WEAK/FITTED", "right_edge_weak"),
         ("L OPEN (pit blend)", "left_open"),
         ("R OPEN (pit blend)", "right_open"),
         ("L ASSUMED limit", "left_limit_assumed"),
@@ -1107,11 +1174,12 @@ def hud(img, route, s, is_pit):
             f"width         {L('width_m'):6.2f} m   left {L('left_m'):6.2f}  right {L('right_m'):6.2f}"
         )
     else:
-        lines.append(
-            f"width         {L('width_m'):6.2f} m   between lines {L('width_lines_m'):6.2f} m"
-        )
+        width = f"width         {L('width_m'):6.2f} m"
+        if S.show_paint_surface:
+            width += f"   between lines {L('width_lines_m'):6.2f} m"
+        lines.append(width)
         for side in ("left", "right"):
-            typ = text(c[f"{side}_limit_type"][k])
+            typ = f" {text(c[f'{side}_limit_type'][k]):6s}" if S.show_paint_surface else ""
             ass = " ASSUMED" if float(np.nan_to_num(c[f"{side}_limit_assumed"][k])) > 0 else ""
             kk = text(c[f"{side}_kerb_kind"][k])
             km = float(c[f"{side}_kerb_m"][k])
@@ -1124,7 +1192,7 @@ def hud(img, route, s, is_pit):
             elif np.isfinite(km):
                 kerb = f"  kerb to {km:5.2f} m"
             lines.append(
-                f"{side.upper():5s} edge {float(c[f'{side}_m'][k]):5.2f}  limit {typ:6s} "
+                f"{side.upper():5s} edge {float(c[f'{side}_m'][k]):5.2f}  limit{typ} "
                 f"{float(c[f'{side}_limit_m'][k]):5.2f} m{ass}{kerb}"
             )
     for n, ln in enumerate(lines):
@@ -1185,6 +1253,8 @@ def render_frame(spec: tuple[str, float]) -> Any:
     if kind == "closing":
         return closing_card()
     route = S.track if kind == "track" else S.pit
+    if route is None:
+        raise SystemExit(f"{S.layout} has no surveyed pit lane; use track:S or closing.")
     img = S.base.copy()
     img.paste(render_3d(route, s), (0, 0))
     d = ImageDraw.Draw(img, "RGBA")
@@ -1276,7 +1346,15 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument(
         "--rebuild-cache", action="store_true", help="Remake the photo and ground caches."
     )
+    ap.add_argument(
+        "--fetch-photo", action="store_true", help="Cache the wider GSI photo mosaic for Sodegaura."
+    )
     args = ap.parse_args(argv)
+    if args.fetch_photo:
+        if args.layout != "sodegaura":
+            ap.error("--fetch-photo is only available for sodegaura")
+        load_photo(args.layout, WORK / smap3d.terrain_cache(args.layout), True, fetch=True)
+        return
     out = args.out or DEFAULT_OUT_DIR / f"{args.layout}_flythrough.mp4"
     t0 = time.time()
     at = parse_at(args.at)
@@ -1292,7 +1370,7 @@ def main(argv: list[str] | None = None) -> None:
             render_frame((kind, s)).save(f)
             print(f)
         return
-    specs = frame_specs(S.track.L, S.pit.L)
+    specs = frame_specs(S.track.L, S.pit.L if S.pit is not None else None)
     for part, (a, b) in timeline(specs).items():
         print(f"{part}: {a:.2f}-{b:.2f} s")
     if args.frames:
