@@ -112,9 +112,8 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
             .Order()
             .ToArray();
 
-        Assert.Equal(["/health", "/version"], routes);
         // Cloud Run reserves some paths that end in "z" and recommends avoiding all of them.
-        Assert.DoesNotContain(routes, route => route!.EndsWith('z'));
+        Assert.Equal(["/health", "/version"], routes);
     }
 }
 

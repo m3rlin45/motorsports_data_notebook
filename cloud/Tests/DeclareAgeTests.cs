@@ -8,7 +8,7 @@ namespace InfernoCloud.Tests;
 /// layer's own acceptance, the passkey library stood in for, both ways of accepting: a new account
 /// declares its birth date and its country, and an account that exists is not asked, its stored
 /// birth date read as a bool for each age. Each age on the day before and on the day, by the
-/// day the step is given, the 29th of February too; every country refused, and some taken; a
+/// day the step is given, the 29th of February too; representative countries refused or taken; a
 /// refusal compared over every table; a scoped invitation and a guardian's consent arriving on
 /// the membership.
 /// </summary>
@@ -243,19 +243,24 @@ public sealed class DeclareAgeTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// Every country where the service is not offered is refused, as is a code ISO 3166-1 does not
-    /// assign (reserved, user-assigned or written otherwise), each with its reason for the log and
-    /// never the code; nothing but the ceremony's use written. Others are taken and kept: among
-    /// them other countries' territories, the states of their own among the EEA's (Andorra,
-    /// Monaco, San Marino, the Vatican) and Antarctica.
+    /// A new account's country is checked at signup. A refusal writes only the ceremony's use,
+    /// and its reason leaves out the code. An accepted account keeps the code it declared.
+    /// <see cref="CountryEligibilityTests"/> checks every exclusion directly.
     /// </summary>
     [Fact]
-    public async Task EveryCountryNotOfferedIsRefusedAndOthersAreTaken()
+    public async Task SignupRefusesExcludedAndInvalidCountriesAndStoresAcceptedCodes()
     {
         await World.DeployAsync(cluster, Cancel);
         var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
-        var refusals = Countries.NotOffered.Keys.Select(code => (code, "a country where the service is not offered"))
-            .Concat(new[] { "UK", "EU", "EL", "XK", "ZZ", "AA", "QM" }.Select(code => (code, "not a country")));
+        (string Code, string Why)[] refusals =
+        [
+            ("LI", "a country where the service is not offered"),
+            ("GB", "a country where the service is not offered"),
+            ("CH", "a country where the service is not offered"),
+            ("GF", "a country where the service is not offered"),
+            ("UK", "not a country"),
+            ("AA", "not a country"),
+        ];
         var n = 0;
         foreach (var (code, why) in refusals)
         {
@@ -269,7 +274,7 @@ public sealed class DeclareAgeTests(TestCluster cluster)
             Assert.Equal(before, await EveryRowAsync());
         }
 
-        foreach (var code in new[] { "JP", "US", "CA", "AU", "NZ", "KR", "BR", "TR", "UA", "GU", "HK", "AD", "MC", "SM", "VA", "AQ" })
+        foreach (var code in new[] { "JP", "GU", "HK", "AD", "MC", "SM", "VA", "AQ" })
         {
             var key = await InviteAsync(bravo.Team, $"made-up.{++n}@example.com", bravo.Person);
             var accepted = Assert.IsType<InvitationAcceptance.Accepted>(
