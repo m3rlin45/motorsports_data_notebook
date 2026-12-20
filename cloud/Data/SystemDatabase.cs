@@ -127,6 +127,53 @@ public sealed class SystemDatabase(MainDatabase database)
         TeamByTeamAsync("audit entries past 180 days", SystemSql.DeleteAgedAuditEntries, Deleted, cancel);
 
     /// <summary>
+    /// The support reader's entries whose hour ended over 180 days ago, deleted by the guard's
+    /// function (Functions.cs), which answers how many. An entry holds the reader's login, a
+    /// person's address, and the reason given, free text that may name a team's people. The role is
+    /// given nothing on the entries: the age is the function's, and nothing this sends widens it.
+    /// Not team by team: an entry's team is a bare id, and one whose team is purged stays all the
+    /// same. No step updates or deletes an entry, the guard's read takes no lock, and one being
+    /// added is no row the delete takes, so it waits only for another run's deletion. A call of the
+    /// guard's, which the statement check refuses in a statement, so it goes by the way in as the
+    /// web server's entry does (<see cref="Transaction.WayInAsync{TRow}"/>; #678).
+    /// </summary>
+    internal const string ForgetSupportEntries = "select guard.support_forget() as deleted";
+
+    /// <summary>
+    /// The deletion of the support reader's entries past their 180 days
+    /// (<see cref="ForgetSupportEntries"/>): one call of the guard's function for every
+    /// entry, in a transaction of its own, which gives up past <see cref="LongestWait"/> as every kind
+    /// does and is left to the next run, and fails the run where it fails otherwise.
+    /// </summary>
+    /// <param name="cancel">Stops the deletion before it is sent.</param>
+    /// <returns>How many entries were deleted, and how the deletion ended.</returns>
+    public async Task<Swept> DeleteAgedSupportEntriesAsync(CancellationToken cancel)
+    {
+        const string kind = "support reader's entries past 180 days";
+        try
+        {
+            var rows = await database.InTransactionAsync(
+                Role,
+                async transaction =>
+                {
+                    await transaction.WaitAtMostAsync(LongestWait);
+                    return (await transaction.WayInAsync<SupportForgotten>(ForgetSupportEntries, null)).Deleted;
+                },
+                cancel
+            );
+            return new Swept(kind, rows, SweepEnd.NoneLeft, null);
+        }
+        catch (DatabaseException waited) when (waited.SqlState is LockNotAvailable or DeadlockDetected)
+        {
+            return new Swept(kind, 0, SweepEnd.GaveUp, waited.Message);
+        }
+        catch (DatabaseException failed)
+        {
+            return new Swept(kind, 0, SweepEnd.Failed, failed.Message);
+        }
+    }
+
+    /// <summary>
     /// A kind that goes team by team through the registry, by id: one statement a team, bound to
     /// it, in a transaction of its own. A team whose row another transaction holds past
     /// <see cref="LongestWait"/> is given up, and one whose statement fails otherwise is failed;
@@ -265,6 +312,9 @@ public sealed class SystemDatabase(MainDatabase database)
 
 /// <summary>How many of the operator's records the guard's function deleted (<see cref="SystemDatabase.ForgetOperatorRecords"/>).</summary>
 internal sealed record OperatorForgotten(int Deleted);
+
+/// <summary>How many of the support reader's entries the guard's function deleted (<see cref="SystemDatabase.ForgetSupportEntries"/>).</summary>
+internal sealed record SupportForgotten(int Deleted);
 
 /// <summary>How a kind of the sweep ended in a run.</summary>
 public enum SweepEnd
