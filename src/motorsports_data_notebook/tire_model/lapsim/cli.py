@@ -287,7 +287,14 @@ def main(argv: list[str] | None = None) -> int:
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=("fuji_gp", "okayama_gp", "sodegaura"),
+        choices=(
+            "fuji_gp",
+            "motegi_full",
+            "okayama_gp",
+            "sodegaura",
+            "suzuka_full",
+            "tsukuba_2000",
+        ),
         help="The circuit (fuji_gp).",
     )
     p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
@@ -298,14 +305,20 @@ def main(argv: list[str] | None = None) -> int:
         "kerbs; the pit lane where its table is there) from data/lapsim/survey/LAYOUT.csv and "
         "LAYOUT_pit.csv, written to the package's data/track_outlines/3d/LAYOUT.json "
         "(committed); with --terrain also the terrain from the height model: Fuji's cached "
-        "ground model (workspace/lapsim/vshizuoka/), or GSI tiles for Okayama and Sodegaura "
-        "(workspace/lapsim/okayama_ibox/gsi/ and workspace/lapsim/sodegaura/gsi/).",
+        "ground model (workspace/lapsim/vshizuoka/), or GSI tiles in the circuit's workspace.",
     )
     p_map3.add_argument(
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=("fuji_gp", "okayama_gp", "sodegaura"),
+        choices=(
+            "fuji_gp",
+            "motegi_full",
+            "okayama_gp",
+            "sodegaura",
+            "suzuka_full",
+            "tsukuba_2000",
+        ),
         help="The circuit (fuji_gp).",
     )
     p_map3.add_argument("--table", type=Path, default=None, help="The survey table to read.")

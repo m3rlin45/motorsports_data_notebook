@@ -22,7 +22,8 @@ Two package assets per layout, beside the 2D outline
   road's edges.
   Made from the cached rasters or tiles, which are not committed.
 
-The layouts are ``fuji_gp``, ``okayama_gp`` and ``sodegaura``; each asset carries its own
+The surveyed layouts include Fuji GP, Okayama, Sodegaura and Suzuka's full course;
+each asset carries its own
 sources' attribution and credit lines.
 
 The road across a station is a plane: a point ``d`` metres left of the
@@ -477,6 +478,9 @@ class Track3D:
     sf_label: str = ""
     meta: dict[str, Any] = field(default_factory=dict)
     pit: PitLane3D | None = None
+    crossing: tuple[float, float] | None = None
+    crossing_half_m: float = 0.0
+    raised: list[tuple[float, float]] = field(default_factory=list)
     _centre_index: Any = field(default=None, init=False, repr=False, compare=False)
 
     # ------------------------------------------------------------- frame
@@ -673,8 +677,85 @@ class Track3D:
 
     # ------------------------------------------------------------- laps
 
-    def project(self, x: Any, y: Any) -> Projection:
-        """Points in the local frame against the track (:class:`Projection`)."""
+    def elevated(self, s: Any) -> np.ndarray:
+        """Stations where the road passes above the bare-earth terrain."""
+        pos = np.mod(np.asarray(s, float), self.lap_m)
+        out = np.zeros(pos.shape, bool)
+        for start, stop in self.raised:
+            out |= np.mod(pos - start, self.lap_m) <= stop - start
+        return out
+
+    def _locate_crossing(
+        self, x: np.ndarray, y: np.ndarray, good: np.ndarray, use_order: bool
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Project each crossover pass separately and resolve ambiguous
+        samples from their neighbouring lap stations when available."""
+        assert self.crossing is not None
+        mid = self.section(self.crossing[0])
+        idx = np.flatnonzero(good & (np.hypot(x - mid["cx"], y - mid["cy"]) < 25.0))
+        d, seg, t, side = self._centre_index.locate(x[good], y[good])
+        if idx.size == 0:
+            return d, seg, t, side
+        station_step = np.mod(np.roll(self.s, -1) - self.s, self.lap_m)
+        segment_mid = self.s + station_step * 0.5
+        candidates = []
+        for st in self.crossing:
+            delta = (segment_mid - st + self.lap_m / 2) % self.lap_m - self.lap_m / 2
+            candidates.append(
+                self._centre_index.locate(
+                    x[idx], y[idx], allowed=np.abs(delta) <= self.crossing_half_m
+                )
+            )
+        dist, segments, fractions, sides = (np.stack(v) for v in zip(*candidates, strict=True))
+        stations = self.s[segments] + fractions * station_step[segments]
+        sec = self.section(stations)
+        offs = sides * dist
+        edge_error = np.maximum(offs - sec["left"], -offs - sec["right"])
+        inside = edge_error <= 0
+        # Unordered XY has no deck identity in the overlap. Prefer asphalt
+        # containment and otherwise use the closest centre line.
+        choose = np.argmin(np.where(inside, dist, dist + PROJECT_NEAR_M), axis=0)
+        if use_order:
+            valid = np.flatnonzero(good)
+            near = np.searchsorted(valid, idx)
+            best_s = self.s[seg] + t * station_step[seg]
+            step_m = np.hypot(np.diff(x[idx]), np.diff(y[idx]))
+            breaks = np.flatnonzero((np.diff(near) > 1) | (step_m >= self.crossing_half_m)) + 1
+            for run in np.split(np.arange(len(idx)), breaks):
+                start, stop = run[0], run[-1]
+                cost = np.mean(dist[:, run], axis=1)
+                for boundary, step in ((start, -1), (stop, 1)):
+                    k = near[boundary] + step
+                    sample = idx[boundary]
+                    if 0 <= k < len(valid):
+                        anchor = valid[k]
+                        gap = np.hypot(x[sample] - x[anchor], y[sample] - y[anchor])
+                        if gap < self.crossing_half_m and np.isfinite(d[k]):
+                            delta = np.abs(stations[:, boundary] - best_s[k])
+                            cost += np.maximum(np.minimum(delta, self.lap_m - delta) - gap, 0)
+                # A sequence beginning and ending within the overlap can
+                # still identify the pass from its direction of travel.
+                vx, vy = x[idx[stop]] - x[idx[start]], y[idx[stop]] - y[idx[start]]
+                if np.hypot(vx, vy) > 2.0:
+                    k = segments[:, run[len(run) // 2]]
+                    tx, ty = self._centre_index.dx[k], self._centre_index.dy[k]
+                    cost -= (tx * vx + ty * vy) / np.hypot(tx, ty)
+                choose[run] = int(np.argmin(cost))
+        near = np.searchsorted(np.flatnonzero(good), idx)
+        cols = np.arange(len(idx))
+        for out, values in zip((d, seg, t, side), (dist, segments, fractions, sides), strict=True):
+            out[near] = values[choose, cols]
+        return d, seg, t, side
+
+    def project(
+        self, x: Any, y: Any, *, continuity: bool = False, grounded: bool = False
+    ) -> Projection:
+        """Points in the local frame against the track (:class:`Projection`).
+
+        Ordered samples can identify the pass through a crossover with
+        ``continuity``. Terrain construction uses ``grounded`` to project only
+        against portions of the road that meet the ground.
+        """
         x = np.asarray(x, dtype=np.float64).ravel()
         y = np.asarray(y, dtype=np.float64).ravel()
         if self._centre_index is None:
@@ -686,11 +767,21 @@ class Track3D:
         t = np.zeros(len(x))
         side = np.zeros(len(x))
         if good.any():
-            d[good], seg[good], t[good], side[good] = self._centre_index.locate(x[good], y[good])
+            if grounded and self.raised:
+                ds_seg = np.mod(np.roll(self.s, -1) - self.s, self.lap_m)
+                allowed = ~self.elevated(self.s + 0.5 * ds_seg)
+                hit = self._centre_index.locate(x[good], y[good], allowed=allowed)
+            elif self.crossing is not None:
+                hit = self._locate_crossing(x, y, good, continuity)
+            else:
+                hit = self._centre_index.locate(x[good], y[good])
+            d[good], seg[good], t[good], side[good] = hit
         far = ~np.isfinite(d)
         nxt = (seg + 1) % len(self.s)
         ds = np.mod(self.s[nxt] - self.s[seg], self.lap_m)
         s = np.mod(self.s[seg] + t * ds, self.lap_m)
+        if grounded and self.raised:
+            side = np.where(side == 0.0, 1.0, side)
         dd = side * np.where(far, 0.0, d)
         sec = self.section(s)
         lim = np.clip(dd, -sec["right"], sec["left"])
@@ -827,7 +918,7 @@ class Track3D:
         x, y = self.to_xy(np.where(bad, np.nan, lat), np.where(bad, np.nan, lon))
         if shift_m is not None:
             x, y = x + float(shift_m[0]), y + float(shift_m[1])
-        pr = self.project(x, y)
+        pr = self.project(x, y, continuity=continuity)
         return self.continuous(pr, x, y) if continuity else pr
 
 
@@ -878,6 +969,7 @@ def track3d_from_dict(doc: dict[str, Any]) -> Track3D:
     ]
     sf = doc.get("sf_line")
     pit = doc.get("pit_lane")
+    crossing = doc.get("crossing")
     pit3d = None
     if pit:
         ps = pit["stations"]
@@ -936,6 +1028,9 @@ def track3d_from_dict(doc: dict[str, Any]) -> Track3D:
         sf_label=sf.get("label", "") if sf else "",
         meta=doc.get("meta", {}),
         pit=pit3d,
+        crossing=(float(crossing["lower_s_m"]), float(crossing["upper_s_m"])) if crossing else None,
+        crossing_half_m=float(crossing["half_m"]) if crossing else 0.0,
+        raised=[(float(a), float(b)) for a, b in doc.get("raised", [])],
     )
 
 
@@ -1090,7 +1185,7 @@ def map_lap(
     x, y = found.to_xy(np.where(bad, np.nan, lat_a), np.where(bad, np.nan, lon_a))
     if shift is not None:
         x, y = x + shift[0], y + shift[1]
-    pr = found.project(x, y)
+    pr = found.project(x, y, continuity=continuity)
     if continuity:
         pr = found.continuous(pr, x, y)
     return MappedLap(found, x, y, pr, shift)
