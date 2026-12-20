@@ -70,7 +70,7 @@ def outline():
 class TestPackagedOutline:
 
     def test_loads_with_attribution(self, outline):
-        assert to.available_outlines() == ["fuji_gp", "okayama_gp", "sodegaura"]
+        assert to.available_outlines() == ["fuji_gp", "okayama_gp", "sodegaura", "suzuka_full"]
         assert "CC BY 4.0" in outline.credit and "Shizuoka" in outline.credit
         assert "VIRTUAL SHIZUOKA" in outline.attribution and "CC BY 4.0" in outline.attribution
         assert outline.kerbs and outline.paint and len(outline.openings) == 2
