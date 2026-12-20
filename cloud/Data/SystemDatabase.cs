@@ -42,6 +42,15 @@ public sealed class SystemDatabase(MainDatabase database)
     public static readonly TimeSpan LongestWait = TimeSpan.FromMilliseconds(200);
 
     /// <summary>
+    /// How long a sign-in is kept after it ended, revoked or past its end (#615), as PostgreSQL
+    /// reads an interval: the sweep's statement (<see cref="SystemSql.SweepSignIn"/>) and the
+    /// trigger that bounds the runner's delete (Functions.cs) are written with it, and the members
+    /// page says a member with no sign-in left was not active in that long (members.js, which a
+    /// test holds to it). Built without a ruling: 30 days are the logs' (#442 J3).
+    /// </summary>
+    public const string SignInKept = "30 days";
+
+    /// <summary>
     /// The sweep of the account tables: what has expired or been used and is past its age, of
     /// every account, deleted kind by kind (<see cref="SystemSql"/>).
     /// </summary>
@@ -55,6 +64,7 @@ public sealed class SystemDatabase(MainDatabase database)
         swept.Add(await SweepAsync("codes", SystemSql.SweepCode, MostOfAKind, cancel));
         swept.Add(await SweepAsync("recoveries", SystemSql.SweepRecovery, MostOfAKind, cancel));
         swept.Add(await SweepAsync("changes of address", SystemSql.SweepAddressChange, MostOfAKind, cancel));
+        swept.Add(await SweepAsync("sign-ins ended over 30 days ago", SystemSql.SweepSignIn, MostOfAKind, cancel));
         swept.Add(await SweepAsync("uses of a sign-in that is gone", SystemSql.SweepSignInUse, MostOfAKind, cancel));
         return swept;
     }

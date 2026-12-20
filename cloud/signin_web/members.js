@@ -28,6 +28,12 @@ const messages = {
 // The roles this page opens for; the service holds them too.
 const opensFor = ["owner", "admin", "engineer"];
 
+// A member none of whose sign-ins to the team is left: one never signed in, or one whose last
+// ended so long ago that the job runner has deleted it, which it does as long after the end as
+// this says (SystemDatabase.SignInKept, which a test holds this to). Both are true of it; the
+// page cannot tell the two apart, so it says what is true of either.
+const notActive = "Not active in the last 30 days";
+
 const hint = readHint();
 
 // The team the web app named in the fragment, if it names one as an id; null otherwise.
@@ -323,7 +329,7 @@ function memberItem(member, role) {
   if (member.endsAt !== null) {
     item.append(line("Ends ", time(member.endsAt)));
   }
-  item.append(member.lastActive === null ? line("Not yet active in this team") : line("Last active ", time(member.lastActive)));
+  item.append(member.lastActive === null ? line(notActive) : line("Last active ", time(member.lastActive)));
   if (member.lastRecovered !== null) {
     item.append(line("Account recovered by email ", time(member.lastRecovered)));
   }
@@ -392,7 +398,7 @@ function supportItem(member, role) {
   if (member.address !== null) {
     item.append(line(member.address));
   }
-  item.append(member.lastActive === null ? line("Not yet active in this team") : line("Last active ", time(member.lastActive)));
+  item.append(member.lastActive === null ? line(notActive) : line("Last active ", time(member.lastActive)));
   if (member.byOperator) {
     item.append(line("Only Inferno Racing can end it."));
   } else if (mayRemove(role, member)) {
