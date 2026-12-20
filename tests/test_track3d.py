@@ -7,8 +7,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from matplotlib.tri import LinearTriInterpolator, Triangulation
 
 from motorsports_data_notebook import track3d as t3
+from motorsports_data_notebook import track_outline as to
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
 from motorsports_data_notebook.tire_model.lapsim import survey_map3d as sm3
 from motorsports_data_notebook.visualization import plot_track_map, plot_track_map_3d
@@ -408,7 +410,7 @@ def fuji():
 class TestPackaged:
     def test_attribution(self, fuji):
         assert "CC BY 4.0" in fuji.credit and "Shizuoka" in fuji.attribution
-        assert t3.available_tracks3d() == ["fuji_gp", "okayama_gp", "sodegaura"]
+        assert t3.available_tracks3d() == ["fuji_gp", "okayama_gp", "sodegaura", "suzuka_full"]
 
     def test_meshes(self, fuji):
         _check_mesh(fuji.ribbon())
@@ -781,3 +783,70 @@ def test_sodegaura_3d_track_and_terrain(tmp_path):
     names = {trace.name for trace in figure.data}
     assert {"Terrain", "B2 timing gate (approximate)", "Pit lane (surveyed)"} <= names
     assert "国土地理院" in figure.layout.annotations[0].text
+
+
+def test_suzuka_crossover_keeps_the_lap_on_each_deck():
+    track = t3.load_track3d("suzuka_full")
+    assert track.crossing is not None
+    lower, upper = track.crossing
+    assert track.elevated([lower, upper]).tolist() == [False, True]
+    assert float(track.section(upper)["z"] - track.section(lower)["z"]) > 3.0
+    _check_mesh(track.ribbon())
+
+    outline = to.load_outline("suzuka_full")
+    offsets = np.arange(-38.0, 39.0)
+    for st in track.crossing:
+        # Exercise GPS offsets that make nearest XY alone select the
+        # other deck, and a missing sample in the crossover.
+        s = st + offsets
+        x, y, _ = track.point(s, np.ones_like(s))
+        lat, lon = track.to_latlon(x, y)
+        assert np.all(to.surface_labels(outline, lat, lon) == "track")
+        assert np.any(np.abs(track.project(x, y).s - s) > 1000.0)
+        lat[37] = np.nan
+        mapped = t3.map_lap(lat, lon, track=track)
+        assert mapped is not None
+        good = np.isfinite(lat)
+        p = mapped.projection
+        assert p.on_asphalt[good].all() and np.isnan(p.s[~good]).all()
+        assert np.max(np.abs(p.s[good] - s[good])) < 0.5
+        assert np.max(np.abs(p.z[good] - track.section(s[good])["z"])) < 0.2
+
+
+def test_suzuka_terrain_passes_beneath_the_upper_deck():
+    track = t3.load_track3d("suzuka_full")
+    terrain = t3.load_terrain("suzuka_full")
+    assert terrain is not None and terrain.meta["unfilled_points"] == 0
+    _check_mesh(terrain.mesh)
+    assert track.crossing is not None
+    lower, upper = track.crossing
+
+    x, y, _ = track.point(lower, 0.0)
+    p = track.project(x, y, grounded=True)
+    assert float(p.s[0]) == pytest.approx(lower, abs=0.3)
+    assert p.on_asphalt[0]
+
+    ground = terrain.mesh
+    terrain_height = LinearTriInterpolator(
+        Triangulation(ground.x, ground.y, np.c_[ground.i, ground.j, ground.k]), ground.z
+    )
+    road = track.ribbon()
+    triangles = np.c_[road.i, road.j, road.k]
+    stations = triangles % len(track.s)
+    # Select the upper ribbon triangles between the stations bracketing both patches.
+    first, last = np.searchsorted(track.s, [upper - 20.0, upper + 20.0])
+    near_upper = ((stations >= first - 1) & (stations <= last)).all(axis=1)
+    road_height = LinearTriInterpolator(
+        Triangulation(road.x, road.y, triangles[near_upper]), road.z
+    )
+
+    # Check vertical clearance across the asphalt on each side of the lower road.
+    for centre in (upper - 18.0, upper + 18.0):
+        s = np.linspace(centre - 2.0, centre + 2.0, 21)[:, None]
+        sec = track.section(s)
+        # Keep the samples just inside both edges.
+        d = -sec["right"] + (sec["left"] + sec["right"]) * np.linspace(0.025, 0.975, 37)
+        x, y, _ = track.point(s, d)
+        clearance = road_height(x, y) - terrain_height(x, y)
+        assert not np.ma.getmaskarray(clearance).any()
+        assert clearance.min() > 1.0

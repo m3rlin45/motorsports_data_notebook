@@ -8,10 +8,11 @@ Circuit surveys from public open data, in one table format (format
 | `fuji_gp.csv` (and `fuji_gp_pit.csv`) | Fuji Speedway, GP course | `just tire-lapsim survey-fuji` (`lapsim/survey.py`) | VIRTUAL SHIZUOKA 2019 LiDAR (Shizuoka Prefecture) | the LiDAR's ground points | the points' return intensity |
 | `okayama_gp.csv` (and `okayama_gp_pit.csv`) | Okayama International Circuit, full course | `just tire-lapsim survey-okayama` (`lapsim/survey_okayama.py`) | Okayama iBox orthophoto and ground model (Okayama Prefecture); GSI's elevation tiles | GSI's 1 m model | the orthophoto's colour |
 | `sodegaura.csv` and `sodegaura_pit.csv` | Sodegaura Forest Raceway, full course and pit lane | `lapsim/survey_sodegaura.py` and `survey_sodegaura_pit.py` | GSI June 2024 seamless aerial imagery and GSI DEM1A | GSI's 1 m model | the aerial imagery's colour |
+| `suzuka_full.csv` and `suzuka_full_pit.csv` | Suzuka Circuit, full car course and pit lane | `lapsim/survey_suzuka.py` and `survey_suzuka_pit.py` | GSI Oct–Dec 2023 imagery, GSI DEM5A and B2 GPS | 5 m grid, GPS profile on raised spans | image contrast and fitted gaps |
 
 The tables share the conventions described under Fuji. Each table's header
-describes the columns and flags. The [Okayama](#okayama-international-circuit-okayama_gpcsv)
-and [Sodegaura](#sodegaura-forest-raceway-sodegauracsv) sections document their sources and limits.
+describes the columns and flags. The [Okayama](#okayama-international-circuit-okayama_gpcsv),
+[Sodegaura](#sodegaura-forest-raceway-sodegauracsv) and [Suzuka](#suzuka-circuit--full-four-wheel-course) sections document their sources and limits.
 
 ## Fuji GP: `fuji_gp.csv`, `fuji_gp_pit.csv`
 
@@ -872,6 +873,71 @@ The map commands build the package's outline, 3D road and 5 m terrain mesh.
 The terrain fills one roughly 4,900 m² lined infield reservoir at 86.81 m.
 The CSV and generated assets carry GSI attribution.
 
+## Suzuka Circuit · full four-wheel course
+
+The road and pit lane use station distances along separate reference lines in
+JGD2011 plane rectangular VI (EPSG:6674). The start is the approximate B2
+timing gate. The [operator's 5,807 m lap](https://www.suzukacircuit.jp/eng/course_s/)
+and the 5,755 m median dry driving line follow different paths. The latter
+comes from 164 laps over 11 days and guides the search for the edges.
+The survey leaves the simulator's driving line and tyre model unchanged.
+
+**Photo date and edge checks.** The [GSI image index](https://maps.gsi.go.jp/xyz/seamlessphoto_spec/11/1800/812.geojson)
+dates the local government photography to October–December 2023. At zoom 18
+each displayed pixel spans about 0.49 m. The [2025 FIA event notes, section 25](https://www.fia.com/system/files/decision-document/2025_japanese_grand_prix_-_race_directors_event_notes_v3.pdf#page=7)
+describe changes to the exit markings at turns 1, 2, 8, 9, 13, 14 and 15.
+The [2026 notes, section 29](https://www.fia.com/system/files/decision-document/2026_japanese_grand_prix_-_race_directors_competition_notes_.pdf#page=8)
+also record resurfacing from turns 7 to 17. Treat the photo edges as
+historical estimates. No current race limits or kerb heights are inferred.
+
+**The crossover.** The GSI DEM5A laser elevation grid gives one ground
+height per location. It follows the lower road through the crossover.
+The model must keep the two visits to that point separate. The lower
+pass comes after Degner and the upper pass approaches 130R.
+
+A contrast detector samples the asphalt on each side of the reference line.
+The fit regularizes curvature and width taper, fits four straights and
+interpolates through hidden edges, shortcuts and pit openings. The
+`*_edge_weak` and `*_bridged` columns flag the affected sections. The
+nominal display limits add an assumed 0.26 m of paint. Widths refer to
+the estimated inner edges, so they may differ from the published widths.
+
+On the front straight the left stripe changes direction slightly between
+the timing gate and Turn 1. A single straight line ran into the verge by
+about 1.2 m near station 612 m. The survey now measures the point halfway
+up the brightness change from asphalt to paint. It fits the left stripe
+independently from 35 m before the gate to 335 m after it and again from
+360 to 620 m. A short fit to the paint from 325 to 375 m joins the two.
+The ends blend into the existing trace from −65 to −41 m and from 629 to
+654 m, matching slope and curvature. The gate position, reference line
+and surveyed right edge stay fixed.
+
+For the four raised sections (`raised=1`), the vertical profile follows
+the smoothed B2 GPS shape tied to the DEM heights on both approaches.
+This puts the two centre lines about 6.4 m apart vertically. The two
+passes through the crossing occur almost a minute apart. GPS drift and
+the overhead structure limit the precision of their height difference.
+Bridge thickness and clearance are unknown. The terrain follows the lower
+road. The 3D lap mapper uses the order of nearby GPS samples to keep the
+car on the correct road. A single point at the crossing is ambiguous.
+
+**Pit lane.** The entry follows the inside of the final bend to the pit
+wall. The open survey follows the garages and tapers onto the main straight.
+It excludes the access road. The solid blend marking continues inside the
+main track well beyond the end of the pit pavement. It is not a road edge.
+No speed line is inferred.
+
+**Rebuild** from the repository root with the same environment as Sodegaura.
+The builders cache the photo and elevation tiles under
+`workspace/lapsim/suzuka/`. Pass `--offline` to reuse cached inputs.
+
+```sh
+uv run python -m motorsports_data_notebook.tire_model.lapsim.survey_suzuka
+uv run python -m motorsports_data_notebook.tire_model.lapsim.survey_suzuka_pit
+just tire-lapsim survey-map suzuka_full
+just tire-lapsim survey-map-3d suzuka_full --terrain
+```
+
 ## The package's circuit maps
 
 `just tire-lapsim survey-map [LAYOUT]` and `just tire-lapsim survey-map-3d
@@ -879,15 +945,13 @@ The CSV and generated assets carry GSI attribution.
 (`lapsim/survey_map.py`, `lapsim/survey_map3d.py`; what differs between the
 circuits is a `Circuit` there: the plane, the attribution and credit lines,
 the line across the track, the texts). `LAYOUT` is `fuji_gp` (the default,
-so the commands without it build Fuji's as above), `okayama_gp` or
-`sodegaura`. Each reads its table and its pit lane's (`<table>_pit.csv`)
+so the commands without it build Fuji's as above), `okayama_gp`,
+`sodegaura` or `suzuka_full`. Each reads its table and its pit lane's (`<table>_pit.csv`)
 when present:
 with it the assets carry the pit lane, without it they are complete for the
 track alone. The readers (`track_outline.py`, `track3d.py`, numpy only)
 choose the circuit from a session's positions (`find_outline`: within 5 km
-of the asset's lap gate and on its asphalt), so a session at Fuji gets Fuji's
-outline, one at Okayama gets Okayama's, one at Sodegaura gets Sodegaura's,
-and one elsewhere gets none. The asset carries the text, credits and gate.
+of the asset's lap gate and on its asphalt). The asset carries the text, credits and gate.
 
 Okayama's assets (`okayama_gp.json`, `3d/okayama_gp.json`,
 `3d/okayama_gp_terrain.npz`) are made from `okayama_gp.csv` in plane
@@ -955,6 +1019,11 @@ tiles:
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py okayama_gp
     uv run python scripts/survey_flythrough.py sodegaura --fetch-photo
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py sodegaura
+    uv run python scripts/survey_flythrough.py suzuka_full --fetch-photo
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py suzuka_full
+
+At Suzuka the chase camera descends for the lower pass. Depth testing
+keeps the nearer road and its markings in front at the crossover.
 
 For Sodegaura, run `just tire-lapsim survey-map-3d sodegaura --terrain` first
 if the DEM1A tiles are missing. The `--fetch-photo` command caches a wider
@@ -971,12 +1040,12 @@ foot), the station's readout and the flags the table sets there, the
 elevation profile and a minimap, and a heading-up window of the orthophoto
 (60 m across by 104 m along, travel up, the road's left on the left) with the
 table's lines on it, beside the same window of Fuji's LiDAR intensity or of
-a shaded relief of GSI's heights at Okayama and Sodegaura. Fuji's photo is moved as the
+a shaded relief of GSI's heights at Okayama, Sodegaura and Suzuka. Fuji's photo is moved as the
 survey moved it (the move is read from the table's header; a cached mosaic
 made at another move, or before the move, is made again). The legend, the readout and the
 flags show only what the table has. Okayama's assumed limits are dashed.
-Sodegaura's dashed display limits add the nominal 0.26 m paint allowance.
-Its aerial and 3D overlays distinguish traced, weak or straight-fitted, and
+At Sodegaura and Suzuka the dashed display limits add the nominal 0.26 m paint allowance.
+The aerial and 3D overlays distinguish traced, weak or straight-fitted, and
 interpolated edges. A dashed violet marker identifies the approximate B2
 timing gate. Paint and kerb surfaces are omitted from the 3D view. The painted lines across
 (the lap's and the pit lane's) are drawn edge to edge square to the line's

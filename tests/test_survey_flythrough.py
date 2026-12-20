@@ -8,6 +8,7 @@ import importlib.util
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -94,6 +95,76 @@ class TestHeadingUpWindow:
         cols, rows = np.meshgrid(np.arange(60) + 0.5, np.arange(104) + 0.5)
         np.testing.assert_allclose(px, cols, atol=1e-9)
         np.testing.assert_allclose(py, rows, atol=1e-9)
+
+
+class TestRaisedRoad:
+    @pytest.mark.parametrize("near_first", [True, False])
+    def test_decks_and_overlays_obey_depth(self, near_first: bool) -> None:
+        rgb, depth = np.zeros((64, 64, 3), np.uint8), np.zeros((64, 64), np.float32)
+        square = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])
+        near = np.column_stack((3 * square, np.full(4, 4.0)))
+        far = np.column_stack((8 * square, np.full(4, 8.0)))
+        quads, colours = np.array([near, far]), np.array([[200, 0, 0], [0, 0, 200]], np.uint8)
+        if not near_first:
+            quads, colours = quads[::-1].copy(), colours[::-1].copy()
+        fly.depth_quads(rgb, depth, quads, colours, np.ones(2, bool), 30.0)
+        np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
+        assert depth[32, 32] == pytest.approx(0.25)
+
+        # A line on the distant deck is visible to each side of the near deck.
+        fly.depth_segments(
+            rgb,
+            depth,
+            np.array([[3.0, 32.0, 0.125], [61.0, 32.0, 0.125]]),
+            np.array([0]),
+            np.array([1]),
+            np.array([[0, 200, 0]], np.uint8),
+            np.array([2]),
+        )
+        np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
+        np.testing.assert_array_equal(rgb[32, 8], [0, 200, 0])
+
+        # At the same depth as the underside, the road's top markings are hidden.
+        rgb[32, 32] = [80, 80, 80]
+        depth[32, 32] = -0.25
+        fly.depth_segments(
+            rgb,
+            depth,
+            np.array([[3.0, 32.0, 0.25], [61.0, 32.0, 0.25]]),
+            np.array([0]),
+            np.array([1]),
+            np.array([[0, 200, 0]], np.uint8),
+            np.array([2]),
+        )
+        np.testing.assert_array_equal(rgb[32, 32], [80, 80, 80])
+
+    def test_near_plane_retains_visible_road(self) -> None:
+        rgb, depth = np.zeros((32, 32, 3), np.uint8), np.zeros((32, 32), np.float32)
+        quad = np.array([[[-2.0, -1.0, 0.5], [2.0, -1.0, 0.5], [2.0, 0.0, 2.0], [-2.0, 0.0, 2.0]]])
+        fly.depth_quads(rgb, depth, quad, np.array([[200, 0, 0]], np.uint8), np.ones(1, bool), 10.0)
+        assert np.count_nonzero(depth) > 0
+        assert np.max(depth) <= 1 / fly.NEAR_Z
+
+    def test_ground_and_chase_follow_lower_road_at_crossing(self) -> None:
+        c = {
+            "s_m": np.array([0.0, 200.0, 400.0]),
+            "x_m": np.array([0.0, 0.1, 100.0]),
+            "y_m": np.zeros(3),
+            "z_m": np.array([20.0, 26.0, 30.0]),
+            "heading_rad": np.zeros(3),
+            "bank_rad": np.zeros(3),
+            "left_m": np.full(3, 5.0),
+            "right_m": np.full(3, 5.0),
+            "raised": np.array([0, 1, 0]),
+        }
+        route = SimpleNamespace(c=c, s=c["s_m"], x=c["x_m"], y=c["y_m"], z=c["z_m"], L=600.0)
+        crossing = fly.lower_crossing_station(route)
+        assert crossing == 0.0
+        assert fly.chase_height(route, 599.0, crossing) == pytest.approx(2.8)
+        assert fly.chase_height(route, 200.0, crossing) == pytest.approx(10.0)
+        x, y = np.array([[0.08]]), np.array([[0.0]])
+        z = fly.ground_under_roads(x, y, np.array([[26.0]]), (c,))
+        assert z[0, 0] == pytest.approx(19.65)
 
 
 class TestPitLaneAcrossTheLapLine:
