@@ -34,6 +34,8 @@ from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
 from .survey_sodegaura import PLANE as SODEGAURA_PLANE
 from .survey_suzuka import ATTRIBUTION as SUZUKA_ATTRIBUTION
 from .survey_suzuka import PLANE as SUZUKA_PLANE
+from .survey_tsukuba import ATTRIBUTION as TSUKUBA_ATTRIBUTION
+from .survey_tsukuba import PLANE as TSUKUBA_PLANE
 
 #: Largest distance of a surveyed point from the simplified line.
 TOLERANCE_M = 0.05
@@ -236,8 +238,32 @@ MOTEGI = Circuit(
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
 )
 
+TSUKUBA = Circuit(
+    layout_id="tsukuba_2000",
+    venue="tsukuba_2000",
+    name="Tsukuba Circuit Course 2000 (surveyed)",
+    title="Tsukuba Circuit Course 2000",
+    plane=TSUKUBA_PLANE,
+    table="tsukuba_2000.csv",
+    attribution=TSUKUBA_ATTRIBUTION,
+    credit="Track outline: GSI seamless aerial imagery (May 2021), processed",
+    credit_3d=f"Track: GSI imagery; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="B2 timing gate (approximate)",
+    survey_flown="May 2021 (GSI seamless imagery); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "obscured edges are estimated",
+    limits="nominal display limits, each edge plus an assumed 0.26 m of paint",
+    contents="the Course 2000 car layout's edges and limits, with a marker at the B2 timing gate",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
+    "5 m model (DEM5A); height and bank are fitted along the road",
+    report="T",
+    paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+)
+
 #: The circuits by layout id; the first is the default.
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI)}
+CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA)}
 
 #: Half-length of each branch used to resolve ambiguous plan positions at the crossover.
 CROSSING_HALF_M = 40.0

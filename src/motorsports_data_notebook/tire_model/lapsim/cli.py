@@ -287,7 +287,14 @@ def main(argv: list[str] | None = None) -> int:
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=("fuji_gp", "motegi_full", "okayama_gp", "sodegaura", "suzuka_full"),
+        choices=(
+            "fuji_gp",
+            "motegi_full",
+            "okayama_gp",
+            "sodegaura",
+            "suzuka_full",
+            "tsukuba_2000",
+        ),
         help="The circuit (fuji_gp).",
     )
     p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
@@ -304,7 +311,14 @@ def main(argv: list[str] | None = None) -> int:
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=("fuji_gp", "motegi_full", "okayama_gp", "sodegaura", "suzuka_full"),
+        choices=(
+            "fuji_gp",
+            "motegi_full",
+            "okayama_gp",
+            "sodegaura",
+            "suzuka_full",
+            "tsukuba_2000",
+        ),
         help="The circuit (fuji_gp).",
     )
     p_map3.add_argument("--table", type=Path, default=None, help="The survey table to read.")
