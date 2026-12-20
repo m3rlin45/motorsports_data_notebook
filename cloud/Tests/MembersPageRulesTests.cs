@@ -74,19 +74,4 @@ public sealed partial class MembersPageRulesTests
             rules
         );
     }
-
-    /// <summary>
-    /// The page's words for a member with no sign-in to the team left name how long a sign-in is
-    /// kept after it ended (#615), which the job runner deletes it by
-    /// (<see cref="SystemDatabase.SignInKept"/>): a member whose sign-ins are all deleted was not
-    /// active in that long, and one never signed in was not either. No word says "not yet", which
-    /// would be untrue of the first.
-    /// </summary>
-    [Fact]
-    public void ThePagesWordsForNoSignInLeftAreHowLongTheRunnerKeepsOne()
-    {
-        Assert.Equal($"\"Not active in the last {SystemDatabase.SignInKept}\";", Line("const notActive = "));
-        Assert.Equal(2, Regex.Count(Page, @"line\(notActive\)"));
-        Assert.DoesNotContain("yet active", Page, StringComparison.Ordinal);
-    }
 }

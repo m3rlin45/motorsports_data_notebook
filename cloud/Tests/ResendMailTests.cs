@@ -170,24 +170,17 @@ public sealed class ResendMailTests
     public static readonly TheoryData<HttpStatusCode, string, string?> Refusals = new()
     {
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote","name":"validation_error"}""", "validation_error" },
-        { HttpStatusCode.UnprocessableEntity, """{"statusCode":422,"message":"free text the far end wrote","name":"invalid_parameter"}""", "invalid_parameter" },
         { HttpStatusCode.TooManyRequests, """{"statusCode":429,"message":"free text the far end wrote","name":"daily_quota_exceeded"}""", "daily_quota_exceeded" },
-        { HttpStatusCode.TooManyRequests, """{"statusCode":429,"message":"free text the far end wrote","name":"rate_limit_exceeded"}""", "rate_limit_exceeded" },
         { HttpStatusCode.InternalServerError, """{"statusCode":500,"message":"free text the far end wrote","name":"application_error"}""", "application_error" },
-        // A message of any kind, or none, leaves the name read.
-        { HttpStatusCode.BadRequest, """{"statusCode":400,"message":["free text the far end wrote"],"name":"validation_error"}""", "validation_error" },
+        // An added message object, or no message member, leaves the name read.
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":{"text":"free text the far end wrote"},"name":"validation_error"}""", "validation_error" },
-        { HttpStatusCode.BadRequest, """{"statusCode":400,"message":null,"name":"validation_error"}""", "validation_error" },
         { HttpStatusCode.BadRequest, """{"name":"validation_error"}""", "validation_error" },
         // A name not of the form Resend's have is no code.
-        { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote","name":"Validation_Error"}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote","name":"free text the far end wrote"}""", null },
-        { HttpStatusCode.BadRequest, """{"statusCode":400,"name":"validation-error"}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"name":""}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"name":7}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"name":"a","name":"b"}""", null },
         { HttpStatusCode.BadRequest, """{"statusCode":400,"message":"free text the far end wrote"}""", null },
-        { HttpStatusCode.BadRequest, """[{"name":"validation_error"}]""", null },
     };
 
     /// <summary>

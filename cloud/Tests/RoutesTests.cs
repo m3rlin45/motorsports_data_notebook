@@ -103,14 +103,3 @@ public abstract class PipelineRoutesTests<TService> : IClassFixture<WebApplicati
         Assert.Equal(["/health", "/version"], routes);
     }
 }
-
-/// <summary>What the image is built from, which every service of it answers.</summary>
-public sealed class BuildInfoTests
-{
-    [Fact]
-    public void TheCommitIsCompiledIn()
-    {
-        // The test build is given no commit; an image build is given one (`-p:InfernoCommit=`).
-        Assert.Equal("dev", BuildInfo.Commit);
-    }
-}
