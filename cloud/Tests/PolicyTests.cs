@@ -898,6 +898,9 @@ public sealed class PolicyTests(TestCluster cluster)
         .. new[] { "team_id", "id", "email", "role", "person_id", "token_hash", "created_at", "expires_at", "accepted_at" }.Select(column =>
             $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
         ),
+        .. Trigger.All.Where(trigger => trigger.Schema == Roles.AccountSchema).Select(trigger =>
+            $"account.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"
+        ),
     ];
 
     /// <summary>
@@ -1444,6 +1447,79 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(rows, await EveryRowAsync(look));
         Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// The bounds of the job runner's deletes (#702): an instance as the sweep left it, with an
+    /// account signed in and a ceremony, a pass and a code of its own, takes the three triggers'
+    /// functions and the three triggers in one deploy that changes no row and no right of any role,
+    /// and the next deploy changes nothing. That state is made by a deploy of this release, less
+    /// what the bounds add.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheSweepTakesTheBoundsOfItsDeletesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            """
+            insert into account.webauthn_ceremony (kind, state, expires_at) values ('authentication', 'a made-up state', now() + interval '5 minutes');
+            insert into account.page_pass (user_id, team_id, pass_hash, expires_at) values (@user, @team, @pass, now() + interval '5 minutes');
+            insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at) values (@user, @team, 'web', @code, @code, now() + interval '5 minutes');
+            """,
+            Cancel,
+            ("user", alpha.User),
+            ("team", alpha.Team),
+            ("pass", World.MadeUp()),
+            ("code", World.MadeUp())
+        );
+        string[] bounded = ["webauthn_ceremony", "page_pass", "auth_code"];
+        foreach (var table in bounded)
+        {
+            await look.RunAsync($"drop trigger {table}_delete on account.{table}; drop function account.{table}_delete();", Cancel);
+        }
+
+        await look.RunAsync($"update {Migrator.PolicyTable} set hash = 'the policy script of the release before'", Cancel);
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, "nobody");
+        var rows = await EveryRowAsync(look);
+        foreach (var table in bounded)
+        {
+            Assert.Contains($"account.{table}: {{", rows, StringComparison.Ordinal);
+        }
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            .. bounded.Select(table =>
+                $"the function account.{table}_delete is as written: {Function.All.Single(function => function.Name == $"{table}_delete").Create}"
+            ),
+            .. bounded.Select(table =>
+                $"account.{table} has the trigger {table}_delete, as written: {Trigger.All.Single(trigger => trigger.Name == $"{table}_delete").Create}"
+            ),
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", $"The database is at version {MigrationFile.Shipped().Count}, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, "nobody"));
         await NothingToChange();
     }
 
