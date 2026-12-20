@@ -16,6 +16,72 @@ public sealed class TestClusterTests(TestCluster cluster)
     /// <summary>The setup login, which has one connection.</summary>
     private static readonly string Setup = TestCluster.Logins.Setup;
 
+    [Fact]
+    public async Task ADeployedCloneKeepsGrantsAndRolesButStartsWithoutTheLastTestsChanges()
+    {
+        await cluster.ResetAsync(Cancel);
+        await World.DeployAsync(cluster, Cancel, reader: true);
+        var original = await DeployedStateAsync();
+        await World.MakeTeamAsync(cluster, "alpha", Cancel);
+
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                $"""
+                grant connect on database {TestCluster.Database} to public;
+                alter database {TestCluster.Database} set default_transaction_read_only = on;
+                """,
+                Cancel
+            );
+        }
+
+        await World.DeployAsync(cluster, Cancel, reader: true);
+        var restored = await DeployedStateAsync();
+        Assert.NotEqual(original.Database, restored.Database);
+        Assert.Equal(original.Reader, restored.Reader);
+        Assert.Equal(original.Acl, restored.Acl);
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(0L, await look.ScalarAsync<long>("select count(*) from team.team", Cancel));
+        Assert.Equal("off", await look.ScalarAsync<string>("show default_transaction_read_only", Cancel));
+    }
+
+    [Fact]
+    public async Task AnInstanceChangeOrDifferentReaderChoiceMakesADeployFresh()
+    {
+        await cluster.ResetAsync(Cancel);
+        await World.DeployAsync(cluster, Cancel, reader: true);
+        var original = await DeployedStateAsync();
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync($"alter role \"{TestCluster.Reader}\" connection limit 30", Cancel);
+        }
+
+        await World.DeployAsync(cluster, Cancel, reader: true);
+        var rebuilt = await DeployedStateAsync();
+        Assert.NotEqual(original.Reader, rebuilt.Reader);
+        Assert.Equal(original.Acl, rebuilt.Acl);
+
+        await World.DeployAsync(cluster, Cancel);
+        await using var look = cluster.AsSuperuser();
+        Assert.False(
+            await look.ScalarAsync<bool>(
+                "select exists (select from pg_roles where rolname = @reader)",
+                Cancel,
+                ("reader", TestCluster.Reader)
+            )
+        );
+    }
+
+    private async Task<(uint Database, uint Reader, string Acl)> DeployedStateAsync()
+    {
+        await using var look = cluster.AsSuperuser();
+        return (
+            await look.ScalarAsync<uint>("select oid from pg_database where datname = current_database()", Cancel),
+            await look.ScalarAsync<uint>("select oid from pg_roles where rolname = @reader", Cancel, ("reader", TestCluster.Reader)),
+            await look.ScalarAsync<string>("select datacl::text from pg_database where datname = current_database()", Cancel)
+        );
+    }
+
     /// <summary>
     /// A session of the setup login, closed while the superuser holds a lock on its temporary
     /// table: on the server it cannot end, since it waits to drop the table, and it still counts

@@ -21,7 +21,7 @@ namespace InfernoCloud.Tests;
 /// <remarks>
 /// Two changes a file may make carry the tag ALTER TABLE and are left to others: row-level
 /// security un-forced, which the policy script's rule forces again on each of migrate's passes
-/// (<see cref="PolicyTests.AChangeByHandIsPutBackByTheGuardAndFailsTheRun"/>), and a trigger
+/// (<see cref="PolicyTests.AChangeToTeamAccessByHandIsPutBackByTheGuardAndFailsTheRun"/>), and a trigger
 /// switched off, which the catalog test refuses
 /// (<see cref="CatalogTests.ATriggerSwitchedOffKeepsTheReleaseFromBeingCommitted"/>).
 /// </remarks>
@@ -272,6 +272,11 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
             await Migrator.RunAsync(migrator, files, TestCluster.Logins, TestCluster.Admin, _ => { }, Cancel);
         }
 
+        await SeedAsync(seeded);
+    }
+
+    private async Task SeedAsync(IEnumerable<int> seeded)
+    {
         // Written with the triggers off: the policy script's are written for the newest tables,
         // and a row here is written as the tables stand at its file.
         await using var look = cluster.AsSuperuser();
@@ -304,15 +309,6 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         }
 
         return string.Join(", ", empty);
-    }
-
-    /// <summary>A new instance with every shipped file applied, one release each, and each file's rows.</summary>
-    private async Task<IReadOnlyList<MigrationFile>> DeployAsync()
-    {
-        var shipped = MigrationFile.Shipped();
-        await StartAsync();
-        await AdvanceAsync(shipped, Enumerable.Range(1, shipped.Count));
-        return shipped;
     }
 
     /// <summary>
@@ -1048,7 +1044,9 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
     [MemberData(nameof(PlantedFiles))]
     public async Task APlantedFileIsFoundForWhatItDoes(string name)
     {
-        var shipped = await DeployAsync();
+        var shipped = MigrationFile.Shipped();
+        await World.DeployAsync(cluster, Cancel);
+        await SeedAsync(Enumerable.Range(1, shipped.Count));
         var (text, expected) = Planted[name];
 
         var findings = await JudgeAsync(new MigrationFile(shipped.Count + 1, "planted", text));
