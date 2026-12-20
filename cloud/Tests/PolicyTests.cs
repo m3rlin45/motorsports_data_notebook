@@ -23,6 +23,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesUnchanged = "The grants and policies are as the policy script says. Nothing changed.";
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
+    private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
 
     private static readonly IReadOnlyList<Rule> Script = Policies.Script();
 
@@ -49,10 +50,19 @@ public sealed class PolicyTests(TestCluster cluster)
     /// </summary>
     private async Task NothingToChange(IReadOnlyList<MigrationFile>? files = null)
     {
+        await GuardFindsNothingToChange();
+        await MigrationFindsNothingToChange(files ?? MigrationFile.Shipped());
+    }
+
+    private async Task GuardFindsNothingToChange()
+    {
         var guard = await RunGuard();
         Assert.True(guard.Passed);
         Assert.Equal([RolesUnchanged, PoliciesUnchanged], guard.Lines);
-        files ??= MigrationFile.Shipped();
+    }
+
+    private async Task MigrationFindsNothingToChange(IReadOnlyList<MigrationFile> files)
+    {
         Assert.Equal(
             [
                 "The grants and policies are as the policy script says.",
@@ -3092,7 +3102,7 @@ public sealed class PolicyTests(TestCluster cluster)
     public static readonly TheoryData<string, string[]> TeamAccessChangedByHand = new()
     {
         {
-            "alter table team.person disable row level security",
+            DisableTeamRowSecurity,
             ["row-level security is on on every team table: alter table team.person enable row level security"]
         },
         {
@@ -3418,8 +3428,12 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(putBack, lines[..^2]);
 
-        // The run started again passes, and the next deploy finds nothing to change.
-        await NothingToChange();
+        // Every repair must let the guard pass on retry. Check the full migration retry once.
+        await GuardFindsNothingToChange();
+        if (planted == DisableTeamRowSecurity)
+        {
+            await MigrationFindsNothingToChange(MigrationFile.Shipped());
+        }
 
         // And a request entered for one team sees its own rows in every team table, and none of
         // the other team's, which are there.

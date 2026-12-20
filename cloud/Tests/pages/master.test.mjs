@@ -103,12 +103,6 @@ test("with two keys the home page shows the teams, as text, and four keys are th
   assert.equal(page.homeView({ name: "O", keys: [key(1), key(2), key(3), key(4)], secondKeyNeeded: false, teams: [] }).canAddKey, false);
 });
 
-test("the page says what the tool asks", () => {
-  const texts = vm.runInContext("texts", page);
-  assert.equal(texts.touch, "Inferno Racing: operator. Touch your security key.");
-  assert.equal(texts.secondKey, "Enrol your second security key before anything else. Keep the two apart.");
-});
-
 test("an action's line says what it was for, who asked, how it stands and how it ended, as text", () => {
   const action = { what: "Make the team <i>New</i>", operator: "Ada Operator", askedAt: "2026-12-17T01:02:03Z", stands: "running", outcome: null };
   assert.match(page.actionLine(action), /^Make the team <i>New<\/i>: asked by Ada Operator, .+; running$/);

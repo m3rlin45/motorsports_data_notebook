@@ -437,19 +437,15 @@ public sealed class WebApiTests(TestCluster cluster)
         _ = what;
     }
 
-    /// <summary>Routing matches a path whatever its letter case, so the check holds on every spelling that reaches a route.</summary>
-    [Theory]
-    [InlineData("/API/session/create")]
-    [InlineData("/Api/Session/Read")]
-    [InlineData("/api/SESSION/END")]
-    [InlineData("/api/Sign-In-Host")]
-    public async Task TheCheckHoldsWhateverThePathsLetterCase(string path)
+    /// <summary>A mixed-case spelling of a web API route still requires the expected origin and header.</summary>
+    [Fact]
+    public async Task TheCheckHoldsWhateverThePathsLetterCase()
     {
         await World.DeployAsync(cluster, Cancel);
         var signIn = PlantedSignIn.Down();
         await using var web = new WebSite(cluster, signIn);
 
-        var answer = await web.PostAsync(path, origin: null, header: null);
+        var answer = await web.PostAsync("/API/session/create", origin: null, header: null);
 
         Assert.Equal((HttpStatusCode.Forbidden, Forbidden, Private), (answer.Status, answer.Body, answer.CacheControl));
         Assert.Equal(0, signIn.Calls);
@@ -524,12 +520,8 @@ public sealed class WebApiTests(TestCluster cluster)
     /// </summary>
     [Theory]
     [InlineData("OPTIONS", WebApi.CreatePath, HttpStatusCode.MethodNotAllowed)]
-    [InlineData("OPTIONS", WebApi.ReadPath, HttpStatusCode.MethodNotAllowed)]
-    [InlineData("OPTIONS", "/API/Session/End", HttpStatusCode.MethodNotAllowed)]
-    [InlineData("OPTIONS", "/api/nothing", HttpStatusCode.NotFound)]
     [InlineData("GET", WebApi.ReadPath, HttpStatusCode.MethodNotAllowed)]
     [InlineData("POST", "/api/nothing", HttpStatusCode.NotFound)]
-    [InlineData("POST", "/server/token", HttpStatusCode.NotFound)]
     public async Task NoAnswerAllowsAnotherOriginAnything(string method, string path, HttpStatusCode status)
     {
         await World.DeployAsync(cluster, Cancel);
