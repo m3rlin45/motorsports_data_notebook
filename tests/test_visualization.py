@@ -1,5 +1,7 @@
 """Tests for visualization module."""
 
+from functools import partial
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -12,11 +14,14 @@ from motorsports_data_notebook.channels import (
     get_best_lap_channels,
     get_top_laps,
 )
+from motorsports_data_notebook.track3d import load_track3d
 from motorsports_data_notebook.visualization import (
     format_lap_time,
     plot_corner_inputs,
     plot_gps_channels,
     plot_tire_thermography,
+    plot_track_map,
+    plot_track_map_3d,
     plot_track_segments,
 )
 from motorsports_data_notebook.corners import Corner
@@ -734,3 +739,53 @@ def test_plot_gps_channels_with_title(sample_channel_tables):
     )
 
     assert fig.layout.title.text == "Test Title"
+
+
+@pytest.fixture(params=["2d", "3d"])
+def track_map(request):
+    if request.param == "3d":
+        return partial(plot_track_map_3d, terrain=False)
+    return plot_track_map
+
+
+@pytest.mark.parametrize(
+    "fit_to_outline, message",
+    [(True, "Survey fit needed no shift"), ((0.0, 0.0), "No shift applied")],
+)
+def test_track_map_zero_shift_keeps_raw_gps(track_map, fit_to_outline, message):
+    track = load_track3d("fuji_gp")
+    lat, lon = track.to_latlon(track.cx[::75], track.cy[::75])
+    raw = track_map(lat, lon, outline=track.layout_id)
+    fitted = track_map(lat, lon, outline=track.layout_id, fit_to_outline=fit_to_outline)
+
+    assert fitted.layout.meta["shift_m"] == (0.0, 0.0)
+    assert raw.layout.meta["shift_m"] is None
+    assert f"{message}. Showing raw GPS positions" in fitted.layout.title.text
+    raw_lap, fitted_lap = raw.data[-1], fitted.data[-1]
+    assert fitted_lap.name == raw_lap.name == "Lap (GPS)"
+    np.testing.assert_array_equal(fitted_lap.x, raw_lap.x)
+    np.testing.assert_array_equal(fitted_lap.y, raw_lap.y)
+
+
+@pytest.mark.parametrize(
+    "layout, line_label",
+    [("fuji_gp", "line across the track (painted)"), ("okayama_gp", "control line (painted)")],
+)
+def test_track_map_painted_lines_have_visible_named_swatches(track_map, layout, line_label):
+    track = load_track3d(layout)
+    lat, lon = track.to_latlon(track.cx[::75], track.cy[::75])
+    fig = track_map(lat, lon, outline=layout)
+
+    for name in ("Pit lane: fast / working lane line", "Pit lane: line across", line_label):
+        traces = [trace for trace in fig.data if trace.name == name]
+        (swatch,) = [trace for trace in traces if trace.showlegend is not False]
+        assert swatch.line.color in {"#111111", "#333333", "#555555"}
+        if isinstance(swatch.x, tuple) and swatch.x == (None,):
+            painted = [trace for trace in traces if trace is not swatch]
+            assert painted
+            assert all(trace.legendgroup == swatch.legendgroup for trace in painted)
+            assert all(
+                (trace.color if trace.type == "mesh3d" else trace.line.color)
+                in {"#ffffff", "#f4f4f4"}
+                for trace in painted
+            )
