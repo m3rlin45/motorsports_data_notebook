@@ -151,17 +151,18 @@ public sealed class GuardEntryTests(TestCluster cluster)
         await Removed("null");
         Assert.Equal(2, await World.AsServerAsync(cluster, engineer, People, Cancel));
 
-        await World.AsSignInAsync(
-            cluster,
-            connection =>
-                connection.RunAsync(
-                    "update team.membership set ends_at = now() - interval '1 second' where team_id = @team and user_id = @user",
-                    Cancel,
-                    ("team", owner.Team),
-                    ("user", user)
-                ),
-            Cancel
-        );
+        // Ended by hand: no step changes a membership's end once it is made (a support
+        // membership's is written with it), and the sign-in service may not.
+        await using (var hand = cluster.AsSuperuser())
+        {
+            await hand.RunAsync(
+                "update team.membership set ends_at = now() - interval '1 second' where team_id = @team and user_id = @user",
+                Cancel,
+                ("team", owner.Team),
+                ("user", user)
+            );
+        }
+
         await Refused(engineer);
         await Removed("now()");
         await Refused(engineer);
