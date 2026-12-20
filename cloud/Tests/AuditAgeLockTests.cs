@@ -81,7 +81,7 @@ public sealed class AuditAgeLockTests(TestCluster cluster)
             await using var adding = await Holding.BeginAsync(cluster, Logins.SignIn, Roles.SignIn);
             Assert.Equal(1, await adding.RunAsync(SignInSql.AuditOperator.Text, entry));
             Assert.Equal(
-                "audit entries past 180 days: 1 deleted, none left; teams: 1 finished, 0 given up, 0 failed",
+                "audit entries past 180 days: 1 deleted, none left; teams: 1 finished, 0 at the most, 0 given up, 0 failed",
                 await DeleteAsync().WaitAsync(Unwaited, Cancel)
             );
             await adding.CommitAsync();
@@ -89,7 +89,7 @@ public sealed class AuditAgeLockTests(TestCluster cluster)
         else
         {
             await using var deleting = await Holding.BeginAsync(cluster, Logins.Jobs, SystemDatabase.Role);
-            Assert.Equal(1, await deleting.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team)));
+            Assert.Equal(1, await deleting.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team), ("Most", SystemDatabase.MostAuditEntriesAStatement)));
             await using (var adding = await Holding.BeginAsync(cluster, Logins.SignIn, Roles.SignIn))
             {
                 await adding.RunAsync($"set local lock_timeout = {(int)Unwaited.TotalMilliseconds}");
@@ -122,8 +122,8 @@ public sealed class AuditAgeLockTests(TestCluster cluster)
         Task<int> said;
         await using (var first = await Holding.BeginAsync(cluster, Logins.Jobs, SystemDatabase.Role))
         {
-            Assert.Equal(1, await first.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team)));
-            said = second.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team));
+            Assert.Equal(1, await first.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team), ("Most", SystemDatabase.MostAuditEntriesAStatement)));
+            said = second.RunAsync(SystemSql.DeleteAgedAuditEntries.Text, ("team", alpha.Team), ("Most", SystemDatabase.MostAuditEntriesAStatement));
             await RecoveryLockTests.WaitingAsync(cluster, 1);
             if (firstCommits)
             {
