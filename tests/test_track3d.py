@@ -20,7 +20,7 @@ ASSET = Path(t3.__file__).parent / "data" / "track_outlines" / "3d" / "fuji_gp.j
 TERRAIN = ASSET.with_name("fuji_gp_terrain.npz")
 TABLE = Path(__file__).resolve().parents[1] / "data" / "lapsim" / "survey" / "fuji_gp.csv"
 PIT_TABLE = TABLE.with_name("fuji_gp_pit.csv")
-TSUKUBA = (36.15010, 139.91944)
+UNSURVEYED = (36.30, 139.80)
 CENTRE = (35.3722, 138.9271)
 OK_ASSET = ASSET.with_name("okayama_gp.json")
 OK_TERRAIN = ASSET.with_name("okayama_gp_terrain.npz")
@@ -351,7 +351,7 @@ class TestPitLane:
 
 def test_no_track_elsewhere():
     a = np.linspace(0, 2 * np.pi, 200)
-    lat, lon = TSUKUBA[0] + 1e-3 * np.sin(a), TSUKUBA[1] + 1e-3 * np.cos(a)
+    lat, lon = UNSURVEYED[0] + 1e-3 * np.sin(a), UNSURVEYED[1] + 1e-3 * np.cos(a)
     assert t3.map_lap(lat, lon) is None
     with pytest.warns(UserWarning, match="No surveyed 3D track"):
         fig = plot_track_map_3d(lat, lon, [(np.arange(200.0), "Speed", "Viridis")])
@@ -416,6 +416,7 @@ class TestPackaged:
             "okayama_gp",
             "sodegaura",
             "suzuka_full",
+            "tsukuba_2000",
         ]
 
     def test_meshes(self, fuji):
@@ -882,3 +883,26 @@ def test_motegi_maps_keep_the_road_course_through_both_underpasses(tmp_path):
         projected = track.map_lap(lat, lon)
         np.testing.assert_allclose(projected.s, table["s_m"][use], atol=0.25)
         np.testing.assert_allclose(projected.z, table["z_m"][use], atol=0.06)
+
+
+def test_tsukuba_maps_follow_the_car_course_and_pit_lane(tmp_path):
+    from motorsports_data_notebook.tire_model.lapsim.survey_map import run_survey_map
+
+    layout = "tsukuba_2000"
+    path = TABLE.with_name(f"{layout}.csv")
+    outline_file, road_file = tmp_path / "outline.json", tmp_path / "track.json"
+    assert run_survey_map(path, outline_file, layout=layout).passed
+    assert sm3.run_survey_map3d(path, road_file, layout=layout).passed
+    outline, track = to.load_outline(outline_file), t3.load_track3d(road_file)
+    assert outline.layout_id == track.layout_id == layout
+    _check_mesh(track.ribbon())
+    assert track.pit is not None and outline.pit is not None
+    _check_mesh(track.pit.ribbon())
+    assert [join["name"] for join in track.pit.joins] == ["entry", "exit"]
+    assert [join["name"] for join in outline.pit.joins] == ["entry", "exit"]
+
+    table = sv.read_table(path)
+    assert track.lap_m == pytest.approx(table["s_m"][-1] + table["s_m"][1], abs=0.001)
+    mapped = track.map_lap(table["lat"], table["lon"])
+    assert mapped.on_asphalt.all()
+    np.testing.assert_allclose(mapped.z, table["z_m"], atol=0.07)

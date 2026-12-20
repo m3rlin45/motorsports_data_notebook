@@ -20,8 +20,8 @@ OK_TABLE = TABLE.with_name("okayama_gp.csv")
 OK_PIT = TABLE.with_name("okayama_gp_pit.csv")
 #: What belongs to Fuji's survey and must not be in Okayama's assets.
 FUJI_WORDS = ("Shizuoka", "静岡", "SHIZUOKA", "LiDAR", "VIII", "6676", "2020-01", "measured on")
-# a lap at Tsukuba: no outline there
-TSUKUBA = (36.15010, 139.91944)
+# Position well outside the packaged survey extents.
+UNSURVEYED = (36.30, 139.80)
 
 
 def _segments_cross(ring_a: np.ndarray, ring_b: np.ndarray, same: bool) -> int:
@@ -76,6 +76,7 @@ class TestPackagedOutline:
             "okayama_gp",
             "sodegaura",
             "suzuka_full",
+            "tsukuba_2000",
         ]
         assert "CC BY 4.0" in outline.credit and "Shizuoka" in outline.credit
         assert "VIRTUAL SHIZUOKA" in outline.attribution and "CC BY 4.0" in outline.attribution
@@ -130,12 +131,12 @@ class TestPackagedOutline:
         assert to.surface_labels(outline, lat, lon).tolist() == ["pit"]
 
     def test_no_outline_elsewhere(self):
-        lat = TSUKUBA[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
-        lon = TSUKUBA[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
+        lat = UNSURVEYED[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
+        lon = UNSURVEYED[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
         assert to.find_outline(lat, lon) is None
         assert to.find_outline([], []) is None
         with pytest.raises(KeyError):
-            to.load_outline("tsukuba_2000")
+            to.load_outline("unknown_layout")
 
 
 def test_encoding_round_trip():
@@ -295,7 +296,7 @@ class TestBuilder:
 
 def _plain_lap():
     a = np.linspace(0, 2 * np.pi, 300)
-    return TSUKUBA[0] + 1e-3 * np.sin(a), TSUKUBA[1] + 1e-3 * np.cos(a)
+    return UNSURVEYED[0] + 1e-3 * np.sin(a), UNSURVEYED[1] + 1e-3 * np.cos(a)
 
 
 def test_a_pit_lane_beside_the_ring():
@@ -459,8 +460,8 @@ class TestOkayamaOutline:
         if TABLE.exists():
             fuji = sv.read_table(TABLE)
             assert to.find_outline(fuji["lat"], fuji["lon"]).layout_id == "fuji_gp"
-        lat = TSUKUBA[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
-        lon = TSUKUBA[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
+        lat = UNSURVEYED[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
+        lon = UNSURVEYED[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
         assert to.find_outline(lat, lon) is None
         # 30 m off the course is not on it
         assert (
@@ -566,7 +567,7 @@ def test_the_pit_lanes_seed_from_its_table(tmp_path):
         == "as its table's attribution says: Derived from: y, seeded otherwise."
     )
     with pytest.raises(KeyError):
-        sm.circuit("tsukuba_2000")
+        sm.circuit("unknown_layout")
 
 
 @pytest.mark.skipif(
