@@ -152,10 +152,10 @@ public sealed class MembershipTests(TestCluster cluster)
         Assert.Equal(
             $"""
             operator | - | team made | team | owner's person {team.Person}, invited by invitation {team.Invitation}
-            user | {team.User} | membership made | membership | user {team.User}, role owner
-            user | {actor} | membership made | membership | user {user}, role driver, scoped
-            user | {actor} | membership changed | membership | user {user}, role engineer
-            database role signin_role | - | membership removed | membership | user {user}, role engineer
+            user | {team.User} | membership made | membership | user {team.User}, person {team.Person}, role owner
+            user | {actor} | membership made | membership | user {user}, person {person}, role driver, scoped
+            user | {actor} | membership changed | membership | user {user}, person {person}, role engineer
+            database role signin_role | - | membership removed | membership | user {user}, person {person}, role engineer
             """.ReplaceLineEndings("\n"),
             await Audit(team.Team)
         );

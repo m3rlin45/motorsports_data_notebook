@@ -163,7 +163,7 @@ public sealed class RemoveMemberApiTests(TestCluster cluster)
         );
         Assert.Equal(0L, await Look<long>("select count(*) from team.membership where id = @id", ("id", driver.Membership)));
         Assert.Equal(
-            $"person {alpha.Person}: membership removed, user {driver.User}, role driver",
+            $"person {alpha.Person}: membership removed, user {driver.User}, person {person}, role driver",
             await Look<string>(
                 "select format('%s %s: %s, %s', actor_kind, actor_id, action, detail) from team.audit_outbox where team_id = @team and target_id = @id and action = 'membership removed'",
                 ("team", alpha.Team),
