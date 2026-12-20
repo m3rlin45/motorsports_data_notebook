@@ -52,6 +52,12 @@ public sealed class TestCluster
 
     private readonly NpgsqlConnectionStringBuilder superuser;
 
+    private const string DeployedTemplate = "inferno_test_deployed";
+
+    private sealed record DeployedDatabase(bool Reader, byte[] InstanceState, string[] Access);
+
+    private DeployedDatabase? deployed;
+
     public TestCluster()
     {
         var text =
@@ -70,11 +76,13 @@ public sealed class TestCluster
     /// </summary>
     public async Task ResetAsync(CancellationToken cancel)
     {
+        deployed = null;
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        await using var connection = await server.OpenConnectionAsync(cancel);
 
         // Every role but the bootstrap superuser goes below, so it is the one the tests connect as.
-        var connectedAs = await server.ScalarAsync<string>("select current_user::text", cancel);
-        var bootstrap = await SuperuserAsync(cancel);
+        var connectedAs = await connection.ScalarAsync<string>("select current_user::text", cancel);
+        var bootstrap = await connection.ScalarAsync<string>("select rolname::text from pg_roles where oid = 10", cancel);
         if (connectedAs != bootstrap)
         {
             throw new InvalidOperationException(
@@ -83,21 +91,20 @@ public sealed class TestCluster
             );
         }
 
-        await using (var drop = server.CreateCommand($"drop database if exists {Database} with (force)"))
-        {
-            await drop.ExecuteNonQueryAsync(cancel);
-        }
+        await connection.RunAsync($"drop database if exists {Database} with (force)", cancel);
+        await connection.RunAsync($"drop database if exists {DeployedTemplate} with (force)", cancel);
 
         // Every role but the server's own goes, a test's planted ones included: roles belong to
         // the whole server and outlive the database.
         var statements = new List<string>();
         await using (
-            var roles = server.CreateCommand(
+            var roles = new NpgsqlCommand(
                 """
                 select format('drop role %I', r.rolname) from pg_roles r
                 where r.oid <> 10 and r.rolname !~ '^pg_'
                 order by r.rolcanlogin desc, r.rolname
-                """
+                """,
+                connection
             )
         )
         await using (var reader = await roles.ExecuteReaderAsync(cancel))
@@ -128,15 +135,93 @@ public sealed class TestCluster
         // staging's instance on 2026-12-10). PostgreSQL itself leaves that to a superuser, so
         // here the limit is as a run there would have left it.
         statements.Add($"alter role \"{Logins.Setup}\" connection limit {ConnectionBudget.Step}");
-        foreach (var statement in statements)
+        // Rebuild the roles in one round trip. Dropping and creating the database each
+        // have to run outside this transaction.
+        await RunBatchAsync(connection, statements, cancel);
+        await connection.RunAsync($"create database {Database} owner {Admin}", cancel);
+    }
+
+    /// <summary>Copies a pristine deploy into a new test database if its server-wide state still matches.</summary>
+    internal async Task<bool> RestoreDeployAsync(bool reader, CancellationToken cancel)
+    {
+        if (deployed is not { } saved || saved.Reader != reader)
         {
-            await using var command = server.CreateCommand(statement);
-            await command.ExecuteNonQueryAsync(cancel);
+            return false;
         }
 
-        await using var create = server.CreateCommand($"create database {Database} owner {Admin}");
-        await create.ExecuteNonQueryAsync(cancel);
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        await using var connection = await server.OpenConnectionAsync(cancel);
+        await connection.RunAsync($"drop database if exists {Database} with (force)", cancel);
+        var instance = await InstanceStateAsync(connection, cancel);
+        if (!instance.AsSpan().SequenceEqual(saved.InstanceState))
+        {
+            return false;
+        }
+
+        await connection.RunAsync($"create database {Database} owner {Admin} template {DeployedTemplate}", cancel);
+        if (saved.Access.Length > 0)
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancel);
+            await RunBatchAsync(connection, saved.Access, cancel);
+            await transaction.CommitAsync(cancel);
+        }
+
+        return true;
     }
+
+    /// <summary>Saves a deployment before a test can write to it.</summary>
+    internal async Task SaveDeployAsync(bool reader, CancellationToken cancel)
+    {
+        await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
+        // PostgreSQL does not clone database ACLs or settings. Capture the grants in their
+        // original order. If a deploy adds database settings or ACL grantors other than the
+        // owner, use fresh deployments until the fixture can reproduce them.
+        await using var connection = await server.OpenConnectionAsync(cancel);
+        var access = await connection.ScalarAsync<string[]?>(
+            $"""
+            select case when d.datacl is null then array[]::text[] else array[
+                'set local role {Admin}',
+                'revoke all on database {Database} from public, {Admin}'
+            ] || array(
+                select format('grant %s on database {Database} to %s%s', a.privilege_type,
+                    case when a.grantee = 0 then 'public' else quote_ident(r.rolname) end,
+                    case when a.is_grantable then ' with grant option' else '' end)
+                from aclexplode(d.datacl) with ordinality a
+                left join pg_roles r on r.oid = a.grantee
+                order by a.ordinality
+            ) end
+            from pg_database d
+            where d.datname = '{Database}' and pg_get_userbyid(d.datdba) = '{Admin}'
+                and d.datallowconn and not d.datistemplate and d.datconnlimit = -1
+                and not exists (select from pg_db_role_setting s where s.setdatabase = d.oid)
+                and not exists (select from aclexplode(d.datacl) a where a.grantor <> d.datdba)
+            """,
+            cancel
+        );
+        if (access is null)
+        {
+            return;
+        }
+
+        // Keep the template inaccessible and owned by the superuser. Roles referenced by
+        // its objects have to keep their OIDs as long as it exists.
+        await connection.RunAsync($"create database {DeployedTemplate} template {Database} allow_connections false", cancel);
+        deployed = new(reader, await InstanceStateAsync(connection, cancel), access);
+    }
+
+    private static Task<byte[]> InstanceStateAsync(NpgsqlConnection connection, CancellationToken cancel) =>
+        connection.ScalarAsync<byte[]>(
+            $"""
+            select sha256(convert_to(jsonb_build_array(
+                (select jsonb_agg(r order by r.oid) from pg_authid r),
+                (select jsonb_agg(m order by m.oid) from pg_auth_members m),
+                (select jsonb_agg(s order by s.setdatabase, s.setrole) from pg_db_role_setting s),
+                (select jsonb_agg(to_jsonb(d) - 'datfrozenxid' - 'datminmxid' order by d.oid)
+                    from pg_database d where d.datname <> '{Database}')
+            )::text, 'UTF8'))
+            """,
+            cancel
+        );
 
     /// <summary>
     /// The database dropped and made again (#433, ruling 80), as Cloud SQL makes a new one: owned
@@ -146,13 +231,9 @@ public sealed class TestCluster
     public async Task RemakeDatabaseAsync(CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
-        foreach (
-            var statement in new[] { $"drop database {Database} with (force)", $"create database {Database} owner {Admin}" }
-        )
-        {
-            await using var command = server.CreateCommand(statement);
-            await command.ExecuteNonQueryAsync(cancel);
-        }
+        await using var connection = await server.OpenConnectionAsync(cancel);
+        await connection.RunAsync($"drop database {Database} with (force)", cancel);
+        await connection.RunAsync($"create database {Database} owner {Admin}", cancel);
     }
 
     /// <summary>
@@ -182,18 +263,27 @@ public sealed class TestCluster
     public async Task AddReaderAsync(CancellationToken cancel, string login = Reader)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
-        foreach (
-            var statement in new[]
-            {
+        await using var connection = await server.OpenConnectionAsync(cancel);
+        await RunBatchAsync(
+            connection,
+            [
                 $"create role \"{login}\" login",
                 $"grant {Catalog.PersonLogins} to \"{login}\"",
                 $"grant \"{login}\" to {Admin} with admin true, inherit false, set false",
-            }
-        )
+            ],
+            cancel
+        );
+    }
+
+    private static async Task RunBatchAsync(NpgsqlConnection connection, IEnumerable<string> statements, CancellationToken cancel)
+    {
+        await using var batch = new NpgsqlBatch(connection);
+        foreach (var statement in statements)
         {
-            await using var command = server.CreateCommand(statement);
-            await command.ExecuteNonQueryAsync(cancel);
+            batch.BatchCommands.Add(new NpgsqlBatchCommand(statement));
         }
+
+        await batch.ExecuteNonQueryAsync(cancel);
     }
 
     /// <summary>How long <see cref="Admitted"/> waits for its login to have its connections free.</summary>
@@ -217,13 +307,39 @@ public sealed class TestCluster
         string database = Database
     )
     {
-        var pool = InfernoCloud.Data.Database.Open(
-            new DatabaseSettings(superuser.Host!, database, login, superuser.Port),
-            poolSize: 1,
-            commandTimeout: commandTimeout,
-            errorDetail: errorDetail
-        );
+        var pool = login == Logins.Migrator
+            ? MigratorPool(database, commandTimeout, errorDetail)
+            : InfernoCloud.Data.Database.Open(
+                new DatabaseSettings(superuser.Host!, database, login, superuser.Port),
+                poolSize: 1,
+                commandTimeout: commandTimeout,
+                errorDetail: errorDetail
+            );
         return signedIn ? Admitted(pool, login, 1, Admission) : pool;
+    }
+
+    private NpgsqlDataSource MigratorPool(string database, TimeSpan? commandTimeout, bool errorDetail)
+    {
+        var text = new NpgsqlConnectionStringBuilder
+        {
+            Host = superuser.Host,
+            Port = superuser.Port,
+            Database = database,
+            Username = Logins.Migrator,
+            MaxPoolSize = 1,
+            SslMode = SslMode.Disable,
+            NoResetOnClose = false,
+            IncludeErrorDetail = errorDetail,
+            // The policy passes repeat parameterized catalog queries in one session.
+            MaxAutoPrepare = 256,
+            AutoPrepareMinUsages = 2,
+        };
+        if (commandTimeout is { } timeout)
+        {
+            text.CommandTimeout = (int)timeout.TotalSeconds;
+        }
+
+        return NpgsqlDataSource.Create(text.ConnectionString);
     }
 
     /// <summary>The test server's host and port.</summary>
