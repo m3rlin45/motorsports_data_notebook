@@ -123,7 +123,12 @@ from __future__ import annotations
 # file says, and the manifest row records ``car_override`` so that editing
 # the file re-extracts the recording. Two sessions (three files) are
 # corrected. Schema 9 (added columns).
-EXTRACTOR_VERSION = "0.23.0"
+# 0.24.0: ``imu_rotated`` verdict for a rotated mount. After the raw and
+# exchanged channels fail, a fitted yaw correction within ±60° must pass
+# both axis checks. Session rows gain ``kin_imu_rot_deg`` and the rotated
+# regression metrics. The loader applies the correction in IMU windows,
+# and the lap dynamics use those corrected channels. Schema 9.
+EXTRACTOR_VERSION = "0.24.0"
 
 from .extract import extract_session, run_extract  # noqa: E402
 from .session_notes import run_enrich_notes  # noqa: E402

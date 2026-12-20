@@ -230,19 +230,31 @@ which sessions were corrected in the summary and the commit message.
 cd "$repo" && just tire-kinematics-audit --since YYYY-MM-DD 2>&1 | tail -40
 ```
 
-Every session's IMU was checked against GPS position + speed on its fastest
-full lap and the extractor recorded `accel_source` / `gyro_source` on the
-session row (`imu`, `imu_swapped`, `gps_channel`, `gps_position`); the audit prints the
-regression numbers behind each verdict and re-scores the *chosen* series
-against the reference (exit 1 when one is outside the gate bands: lateral
-slope 0.9–1.1 and corr ≥ 0.9, longitudinal slope 0.85–1.15 and corr ≥ 0.85 on
-braking samples, yaw slope 0.9–1.1). Expected (docs §1.0d has the numbers):
-Inferno 86, EK9, RX8, SFJ and the KK-F / KK-F-V2 on the SW4 → `imu`; the KK-F's 19 sessions on its two 2026-05/07 data loggers (profile `KK-F (data logger)`) → `gps_channel` (lateral
-at 0.25–0.62×); the KK-SII → `imu_swapped` on every session since 2026-03-18 (its dash
-logs the two horizontal channels exchanged; `imu_lat` reads `twisted`, the
-`imu_swapped_*` checks pass and the loader exchanges the columns); gyro → `gps_position` on the Inferno
-86 since 2025-06-09 and on the SFJ (0.87× scale). The audit's `win_imu` / `win_gps` /
-`win_discard` columns count the session's 20 s windows by source (extractor ≥ 0.21.0): a
+The extractor checks the IMU against GPS position and speed, using the
+fastest full lap with live IMU samples. It records `accel_source` and
+`gyro_source` on the session row. Acceleration verdicts include `imu`,
+`imu_swapped`, `imu_rotated`, `gps_channel` and `gps_position`.
+The audit prints the regression numbers behind each verdict and re-scores
+the chosen series against the reference. The gate bands (§1.0d) are lateral
+slope 0.9–1.1 and corr ≥ 0.9, longitudinal slope 0.85–1.15 and corr ≥ 0.85
+on braking samples, and yaw slope 0.9–1.1. The audit exits 1 when a scored
+session falls outside a band.
+
+- Expect `imu` on most Inferno 86, EK9, RX8, SFJ and SW4 KK-F / KK-F-V2
+  sessions. For `imu_rotated`, review `kin_imu_rot_deg` and the
+  `kin_imu_rot_*` checks. Compare the angle across sessions of the same
+  car and day. #247 identified candidates among EK9 sessions on
+  2025-09-13/14 and Inferno 86 sessions on 2025-03-08/20.
+- The two 2026-05/07 KK-F data loggers (profile `KK-F (data logger)`)
+  use `gps_channel`, with lateral IMU slopes of 0.25–0.62×.
+- Expect `imu_swapped` on the KK-SII since 2026-03-18. Its dash logs the
+  two horizontal channels exchanged. `imu_lat` reads `twisted`, the
+  `imu_swapped_*` checks pass and the loader exchanges the columns.
+- Expect `gps_position` for yaw on the Inferno 86 since 2025-06-09 and
+  on the SFJ, whose gyros read about 0.87× the reference.
+
+The audit's `win_imu`, `win_gps` and `win_discard` columns count the
+session's 20 s windows by source (extractor ≥ 0.21.0): a
 sound IMU is used in every window it has live samples for, the GPS fallback where it has
 none or is frozen, and a window is discarded when the GPS has a spike over 3 g with no IMU
 behind it. The Feb–May 2026 KK-SII sessions whose IMU/gyro stream stops part-way through

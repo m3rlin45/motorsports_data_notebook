@@ -103,7 +103,7 @@ class Inertial:
     speed: np.ndarray  # GPS speed as logged (on the velocity clock)
     lat_g: np.ndarray
     long_g: np.ndarray
-    source: np.ndarray  # per row: imu, imu_swapped, gps_channel, gps_position, discard
+    source: np.ndarray  # per row, the loader's sensor verdict or discard
 
     @property
     def is_imu(self) -> np.ndarray:

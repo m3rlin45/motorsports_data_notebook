@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
 import pytest
 
 from motorsports_data_notebook.tire_etl import kinematics as k
-from motorsports_data_notebook.tire_etl.dataset import build_timeseries_table
+from motorsports_data_notebook.tire_etl.dataset import (
+    build_timeseries_table,
+    read_timeseries,
+    write_timeseries,
+)
 
 G = k.G_MS2
 LAP_S = 60.0
@@ -55,6 +60,7 @@ def _session_table(
     long_scale: float = 1.0,
     flip_lat: bool = False,
     swap_axes: bool = False,
+    imu_yaw_deg: float = 0.0,
     flat_lat: bool = False,
     drop_imu: bool = False,
     yaw_scale: float = 1.0,
@@ -110,6 +116,10 @@ def _session_table(
             lat_i = -lat_i
         if swap_axes:
             lat_i, long_i = long_i, lat_i
+        if imu_yaw_deg:
+            angle = math.radians(imu_yaw_deg)
+            c, s = math.cos(angle), math.sin(angle)
+            lat_i, long_i = c * lat_i - s * long_i, s * lat_i + c * long_i
         if flat_lat:
             lat_i = np.full(len(t_imu), 0.02)
         yaw_i = np.interp(t_imu, t, yaw) * yaw_scale + rng.normal(0, 0.5, len(t_imu))
@@ -351,6 +361,45 @@ def test_swapped_and_scaled_imu_is_not_recovered() -> None:
     assert not verdict.checks["imu_swapped_lat"].passed
 
 
+@pytest.mark.parametrize("mount_deg", [-30, -15, 15, 30])
+def test_rotated_mount_is_recovered(mount_deg: float) -> None:
+    ts = _session_table(imu_yaw_deg=mount_deg)
+    verdict = k.validate_session(ts, ref_lap=1)
+    assert verdict.accel_source == "imu_rotated"
+    assert verdict.gyro_source == "imu"
+    assert verdict.imu_rot_deg == pytest.approx(-mount_deg, abs=1.0)
+    assert verdict.windows == "III"
+    row = verdict.to_row()
+    assert row["kin_imu_rot_deg"] == pytest.approx(-mount_deg, abs=1.0)
+    assert row["kin_imu_rot_lat_slope"] == pytest.approx(1.0, abs=0.05)
+    assert row["kin_imu_rot_lat_ok"] and row["kin_imu_rot_long_ok"]
+
+
+def test_rotation_fit_recovers_90_degrees_but_verdict_is_bounded() -> None:
+    ts = _session_table(imu_yaw_deg=90)
+    reference = k._gps_reference(ts)
+    assert reference is not None
+    assert k._fit_imu_rotation(ts, reference) == pytest.approx(-90, abs=1.0)
+    verdict = k.validate_session(ts, ref_lap=1)
+    assert verdict.accel_source == "gps_channel"
+    assert verdict.imu_rot_deg is None
+    back = k.KinematicsVerdict.from_json(verdict.to_json())
+    assert back.imu_rot_out_of_range_deg == pytest.approx(-90, abs=1.0)
+
+
+def test_rotation_cannot_rescue_an_imu_with_weak_gain() -> None:
+    ts = _session_table(imu_yaw_deg=30, lat_scale=0.5, long_scale=0.5)
+    verdict = k.validate_session(ts, ref_lap=1)
+    assert verdict.accel_source == "gps_channel"
+    assert verdict.imu_rot_deg is None
+    assert verdict.checks["imu_rot_lat"].reason == "slope"
+
+
+def test_rotated_verdict_without_angle_cannot_load_raw_as_rotated() -> None:
+    verdict = k.KinematicsVerdict.from_json({"accel_source": "imu_rotated"})
+    assert k.session_kinematics(_session_table(), verdict) is None
+
+
 # ------------------------------------------------------------ per-window source
 
 N_WIN = 15  # five 60 s laps in 20 s windows
@@ -361,6 +410,38 @@ def _sources(kin: pa.Table) -> dict[int, set[str]]:
     w = np.floor(kin.column("t_session_s").to_numpy() / k.WINDOW_S).astype(int)
     src = np.array(kin.column("lat_source").to_pylist())
     return {int(i): set(src[w == i]) for i in np.unique(w)}
+
+
+def test_load_kinematics_rotates_only_the_imu_windows(tmp_path: Path) -> None:
+    ts = _session_table(n_laps=3, imu_yaw_deg=30, imu_stops_at_s=1.5 * LAP_S, gps_spike_at_s=108)
+    verdict = k.validate_session(ts, ref_lap=3, ref_laps=[3, 2, 1])
+    assert verdict.accel_source == "imu_rotated" and verdict.imu_ref_lap == 1
+    assert verdict.windows == "IIIIGDGGG"
+    path = tmp_path / "timeseries" / "2025-03" / "s.parquet"
+    path.parent.mkdir(parents=True)
+    write_timeseries(ts, path, kinematics=verdict.to_json())
+
+    kin = k.load_kinematics(tmp_path, "s")
+    assert kin is not None
+    assert _sources(kin) == {
+        0: {"imu_rotated"},
+        1: {"imu_rotated"},
+        2: {"imu_rotated"},
+        3: {"imu_rotated"},
+        4: {"gps_channel"},
+        5: {"discard"},
+        6: {"gps_channel"},
+        7: {"gps_channel"},
+        8: {"gps_channel"},
+    }
+    t, _, _, _, a_lat, a_long, _, _ = _synthetic_lap()
+    t_kin = kin.column("t_session_s").to_numpy()
+    for axis, expected in (("lat_g", a_lat), ("long_g", a_long)):
+        values = kin.column(axis).to_numpy()
+        assert np.corrcoef(np.interp(t, t_kin, values), expected)[0, 1] > 0.99
+        assert np.isnan(values[(t_kin >= 100) & (t_kin < 120)]).all()
+        logged = read_timeseries(path, columns=[axis], families=["accel"]).column(axis)
+        assert logged.equals(ts.filter(ts.column(axis).is_valid()).column(axis))
 
 
 def test_healthy_session_uses_the_imu_in_every_window() -> None:

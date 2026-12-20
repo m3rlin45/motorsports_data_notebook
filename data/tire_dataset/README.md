@@ -28,13 +28,23 @@ deltas show up in PR diffs.
   0.14.0) adds `timebases` / `n_timebases` (the raw timebases the file
   carries, `name:rate:n`) and the **sensor verdict**: `accel_source`
   (`imu` / `imu_swapped` — the IMU's two horizontal channels exchanged in
-  the file, read back exchanged by the loader / `gps_channel` /
+  the file, read back exchanged by the loader / `imu_rotated` / `gps_channel` /
   `gps_position`) and `gyro_source` (`imu` /
   `gps_position`) with every regression number behind them
   (`kin_{imu,gps}_{lat,long,yaw}_{slope,corr,offset,coverage,std,cross,ok}`,
   `kin_ref_lap`, `kin_note`): the IMU is checked against GPS position + speed
   on the fastest full lap and the loaders use the chosen series
   (`tire_etl/kinematics.py`; review with `just tire-kinematics-audit`).
+  Extractor 0.24.0 tests for a rotated mount after the raw and exchanged
+  channels fail. A twisted axis or a slope failure with cross-correlation
+  of at least 0.45 triggers a signed yaw fit to the centered horizontal
+  accelerations on the IMU reference lap. A correction within ±60° that
+  passes both axis checks is recorded as `kin_imu_rot_deg`, with the
+  regression numbers in `kin_imu_rot_{lat,long}_{slope,corr,offset,coverage,std,cross,ok}`
+  and in the file's kinematics metadata. `load_kinematics` rotates the
+  logged accelerations at their native rate in each IMU window. Review
+  proposed verdicts and angles outside the limit with
+  `just tire-kinematics-audit --recheck`.
   Since extractor 0.21.0 every 20 s window of the run also has its own
   source, stored in the timeseries file's metadata (`kinematics.windows`,
   one code per window: `I` imu, `G` the GPS fallback named by

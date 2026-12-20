@@ -8,10 +8,10 @@ the session's fastest full lap and records **one verdict per session** for
 the accelerometer (``accel_source``: both axes together) and one for the
 gyro (``gyro_source``), with every regression number, on the session row and
 in the timeseries file's metadata. Fallback order: IMU → IMU with its two
-horizontal channels exchanged (``imu_swapped``, a dash whose LateralAcc is
-the car's longitudinal acceleration and vice versa) → the logger's own
-GPS-derived channels (validated the same way) → series derived here from
-position and speed. The raw channels are stored untouched; the verdict is
+horizontal channels exchanged (``imu_swapped``) → IMU corrected for a
+rotated mount (``imu_rotated``) → the logger's own GPS-derived channels
+(validated the same way) → series derived here from position and speed.
+The raw channels are stored untouched; the verdict is
 applied by :func:`load_kinematics`, which puts speed and the chosen
 lateral / longitudinal / yaw series on one clock for the consumers.
 
@@ -89,6 +89,9 @@ CORR_MIN = 0.9
 CORR_MIN_LONG = 0.85
 OFFSET_MAX = {"g": 0.4, "dps": 10.0}
 CROSS_CORR_MAX = 0.5
+# A slope failure near the cross-correlation limit may also be a rotation.
+ROTATION_SLOPE_CROSS_MIN = 0.45
+MAX_IMU_ROTATION_DEG = 60.0
 BRAKE_REF_G = -0.2
 MIN_BRAKE_SAMPLES = 50
 MIN_FIT_SAMPLES = 20
@@ -120,7 +123,8 @@ DISCARD = "discard"  # the lat_source / long_source of a discarded window's rows
 # (the KK-SII dash since 2026-03-18 logs the car's longitudinal acceleration
 # as LateralAcc and vice versa, both signs intact); the loader hands out the
 # columns exchanged, the stored channels stay as logged.
-ACCEL_SOURCES = ("imu", "imu_swapped", "gps_channel", "gps_position", "none")
+IMU_SOURCES = ("imu", "imu_swapped", "imu_rotated")
+ACCEL_SOURCES = (*IMU_SOURCES, "gps_channel", "gps_position", "none")
 GYRO_SOURCES = ("imu", "gps_position", "none")
 AXES = ("lat", "long", "yaw")
 CANDIDATES = {"imu", "gps"}
@@ -157,7 +161,10 @@ KIN_ROW_COLUMNS: list[tuple[str, pa.DataType]] = (
         ("kin_win_gps", pa.int32()),
         ("kin_win_discard", pa.int32()),
         ("kin_win_mismatch", pa.int32()),
+        ("kin_imu_rot_deg", pa.float32()),
     ]
+    + [(f"kin_imu_rot_{axis}_{m}", pa.float32()) for axis in ("lat", "long") for m in METRICS]
+    + [(f"kin_imu_rot_{axis}_ok", pa.bool_()) for axis in ("lat", "long")]
 )
 
 
@@ -201,10 +208,13 @@ class KinematicsVerdict:
     window_first: int = 0
     windows: str = ""
     n_mismatch: int = 0
+    # Signed correction from the logged (lateral, longitudinal) frame to the car.
+    imu_rot_deg: float | None = None
+    imu_rot_out_of_range_deg: float | None = None
 
     # -- serialisation ---------------------------------------------------
     def to_json(self) -> dict:
-        return {
+        data = {
             "accel_source": self.accel_source,
             "gyro_source": self.gyro_source,
             "ref_lap": self.ref_lap,
@@ -217,6 +227,11 @@ class KinematicsVerdict:
             "windows": self.windows,
             "n_mismatch": self.n_mismatch,
         }
+        if self.imu_rot_deg is not None:
+            data["imu_rot_deg"] = self.imu_rot_deg
+        if self.imu_rot_out_of_range_deg is not None:
+            data["imu_rot_out_of_range_deg"] = self.imu_rot_out_of_range_deg
+        return data
 
     @classmethod
     def from_json(cls, data: dict) -> "KinematicsVerdict":
@@ -237,6 +252,8 @@ class KinematicsVerdict:
             window_first=int(data.get("window_first", 0)),
             windows=str(data.get("windows", "")),
             n_mismatch=int(data.get("n_mismatch", 0)),
+            imu_rot_deg=data.get("imu_rot_deg"),
+            imu_rot_out_of_range_deg=data.get("imu_rot_out_of_range_deg"),
         )
 
     def window_codes(self, t_session_s: np.ndarray) -> np.ndarray:
@@ -267,8 +284,14 @@ class KinematicsVerdict:
             "gyro_source": self.gyro_source,
             "kin_ref_lap": self.ref_lap,
             "kin_note": self.note or None,
+            "kin_imu_rot_deg": self.imu_rot_deg,
         }
-        for cand, axes in (("imu", AXES), ("gps", AXES), ("imu_swapped", ("lat", "long"))):
+        for cand, axes in (
+            ("imu", AXES),
+            ("gps", AXES),
+            ("imu_swapped", ("lat", "long")),
+            ("imu_rot", ("lat", "long")),
+        ):
             for axis in axes:
                 chk = self.checks.get(f"{cand}_{axis}")
                 for m in METRICS:
@@ -582,18 +605,49 @@ def _on_clock(
     return np.interp(t_out, t_c, x_c), _nearest_distance(t_c, t_out) <= COVERAGE_TOL_S
 
 
+def _rotate_horizontal(
+    lat: np.ndarray, long: np.ndarray, degrees: float
+) -> tuple[np.ndarray, np.ndarray]:
+    angle = math.radians(degrees)
+    c, s = math.cos(angle), math.sin(angle)
+    return c * lat - s * long, s * lat + c * long
+
+
+def _fit_imu_rotation(lap: pa.Table, ref: dict) -> float | None:
+    """Least-squares correction in degrees on the jointly covered moving samples.
+
+    Centering each axis keeps constant offsets out of the angle estimate.
+    The subsequent axis checks still measure those offsets and the gain.
+    """
+    lat, c_lat = _on_clock(lap, "lat_g", ref["t"], smooth=True)
+    long, c_long = _on_clock(lap, "long_g", ref["t"], smooth=True)
+    pairs = np.array([lat, long, ref["lat"], ref["long"]])
+    valid = ref["moving"] & c_lat & c_long & np.isfinite(pairs).all(axis=0)
+    if valid.sum() < MIN_FIT_SAMPLES:
+        return None
+    pairs = pairs[:, valid]
+    lat, long, r_lat, r_long = pairs - pairs.mean(axis=1, keepdims=True)
+    dot = float(np.sum(lat * r_lat + long * r_long))
+    cross = float(np.sum(lat * r_long - long * r_lat))
+    if (dot == 0 and cross == 0) or not (math.isfinite(dot) and math.isfinite(cross)):
+        return None
+    return math.degrees(math.atan2(cross, dot))
+
+
 def _corr(a: np.ndarray, b: np.ndarray) -> float:
     if a.size < MIN_FIT_SAMPLES or not np.std(a) > 0 or not np.std(b) > 0:
         return float("nan")
     return float(np.corrcoef(a, b)[0, 1])
 
 
-def score_windows(ts: pa.Table, imu: str | None, gps_fallback: str) -> tuple[int, str, int]:
+def score_windows(
+    ts: pa.Table, imu: str | None, gps_fallback: str, *, imu_rot_deg: float | None = None
+) -> tuple[int, str, int]:
     """Source of every :data:`WINDOW_S` window of the session.
 
-    ``imu`` is the session's sound accelerometer (``"imu"`` /
-    ``"imu_swapped"``) or None; ``gps_fallback`` the GPS series used where
-    the IMU is not. Returns ``(window_first, codes, n_mismatch)``: one code
+    ``imu`` is the session's sound accelerometer source or None;
+    ``gps_fallback`` the GPS series used where the IMU is not.
+    Returns ``(window_first, codes, n_mismatch)``: one code
     per consecutive window from ``window_first`` (see
     :class:`KinematicsVerdict`) and the number of windows where a live IMU
     does not follow a sane, excited position reference.
@@ -626,10 +680,14 @@ def score_windows(ts: pa.Table, imu: str | None, gps_fallback: str) -> tuple[int
     )
     x: dict[str, np.ndarray] = {}
     live = np.zeros(t.shape, dtype=bool)
-    if imu in ("imu", "imu_swapped") and {"lat_g", "long_g"} <= names:
-        lat_col, long_col = ("lat_g", "long_g") if imu == "imu" else ("long_g", "lat_g")
+    if imu == "imu_rotated" and imu_rot_deg is None:
+        imu = None
+    if imu in IMU_SOURCES and {"lat_g", "long_g"} <= names:
+        lat_col, long_col = ("long_g", "lat_g") if imu == "imu_swapped" else ("lat_g", "long_g")
         x["lat"], k_lat = _on_clock(ts, lat_col, t, smooth=True)
         x["long"], k_long = _on_clock(ts, long_col, t, smooth=True)
+        if imu == "imu_rotated" and imu_rot_deg is not None:
+            x["lat"], x["long"] = _rotate_horizontal(x["lat"], x["long"], imu_rot_deg)
         live = k_lat & k_long
     codes: list[str] = []
     n_mismatch = 0
@@ -749,12 +807,42 @@ def validate_session(
         imu = "imu"
     elif _ok("imu_swapped_lat") and _ok("imu_swapped_long"):
         imu = "imu_swapped"
+    elif has_imu_acc and any(
+        check.reason == "twisted"
+        or (check.reason == "slope" and check.cross >= ROTATION_SLOPE_CROSS_MIN)
+        for check in (verdict.checks["imu_lat"], verdict.checks["imu_long"])
+    ):
+        angle = _fit_imu_rotation(imu_lap, imu_ref)
+        if angle is not None and abs(angle) <= MAX_IMU_ROTATION_DEG:
+            t_la, x_la = channel_series(imu_lap, "lat_g", "t_session_s")
+            t_lo, x_lo = channel_series(imu_lap, "long_g", "t_session_s")
+            x_lo = _imu_long_on_clock(t_la, t_lo, x_lo, require_nearby=True)
+            lat, long = _rotate_horizontal(x_la, x_lo, angle)
+            for axis, values, other_axis in (("lat", lat, "long"), ("long", long, "lat")):
+                verdict.checks[f"imu_rot_{axis}"] = check_axis(
+                    t_la,
+                    values,
+                    imu_ref["t"],
+                    imu_ref[axis],
+                    imu_ref["moving"],
+                    candidate="imu_rotated",
+                    axis=axis,
+                    other_ref=imu_ref[other_axis],
+                )
+            if _ok("imu_rot_lat") and _ok("imu_rot_long"):
+                imu = "imu_rotated"
+                verdict.imu_rot_deg = angle
+        elif angle is not None:
+            verdict.imu_rot_out_of_range_deg = angle
     verdict.gps_fallback = "gps_channel" if _ok("gps_lat") and _ok("gps_long") else "gps_position"
-    first, codes, n_mismatch = score_windows(ts, imu, verdict.gps_fallback)
+    first, codes, n_mismatch = score_windows(
+        ts, imu, verdict.gps_fallback, imu_rot_deg=verdict.imu_rot_deg
+    )
     if imu is not None and n_mismatch > MISMATCH_CAP:
         # The IMU passes on its reference lap but fails to follow GPS in too
         # many windows of the run to be the reference's fault.
         verdict.note = "imu_window_mismatch"
+        verdict.imu_rot_deg = None
         imu = None
         first, codes, _ = score_windows(ts, None, verdict.gps_fallback)
     verdict.accel_source = imu if imu is not None else verdict.gps_fallback
@@ -794,6 +882,18 @@ def _interp_series(t_out: np.ndarray, t_in: np.ndarray, x_in: np.ndarray) -> np.
     out = np.asarray(np.interp(t_out, t_in, x_in), dtype=float)
     out[(t_out < t_in[0]) | (t_out > t_in[-1])] = np.nan
     return out
+
+
+def _imu_long_on_clock(
+    t_lat: np.ndarray, t_long: np.ndarray, long: np.ndarray, *, require_nearby: bool
+) -> np.ndarray:
+    if np.array_equal(t_long, t_lat):
+        return long
+    aligned = _interp_series(t_lat, t_long, long)
+    if require_nearby:
+        t_long, _ = _sorted_series(t_long, long)
+        aligned[_nearest_distance(t_long, t_lat) > COVERAGE_TOL_S] = np.nan
+    return aligned
 
 
 def _repeated(value: str, n: int) -> pa.Array:
@@ -843,7 +943,7 @@ def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | N
 
     Each window of the session contributes rows from the source the verdict
     gave it (:func:`score_windows`): the IMU's own samples where it is
-    ``imu`` (the stored channels exchanged for ``imu_swapped``; longitudinal
+    ``imu`` (channels exchanged for ``imu_swapped`` or rotated for ``imu_rotated``; longitudinal
     interpolated onto the lateral channel's samples when they sit on another
     timebase), the GPS clock with the fallback series where it is ``gps``,
     and the GPS clock with NaN accelerations where it is ``discard`` — the
@@ -853,7 +953,7 @@ def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | N
 
     Columns ``t_session_s, lap_num, stint_id, t_lap_s, speed_ms, lat_g,
     long_g, yaw_rate_dps`` and per row ``lat_source / long_source``
-    (``imu``, ``imu_swapped``, ``gps_channel``, ``gps_position`` or
+    (``imu``, ``imu_swapped``, ``imu_rotated``, ``gps_channel``, ``gps_position`` or
     ``discard``) and ``yaw_source``.
     """
     names = set(ts.schema.names)
@@ -884,9 +984,11 @@ def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | N
     src = verdict.accel_source
     windowed = bool(verdict.windows)
     parts: list[pa.Table] = []
-    if src in ("imu", "imu_swapped") and {"lat_g", "long_g"} <= names:
-        # The stored channels as logged; ``imu_swapped`` reads them exchanged.
-        lat_col, long_col = ("lat_g", "long_g") if src == "imu" else ("long_g", "lat_g")
+    angle = verdict.imu_rot_deg if src == "imu_rotated" else None
+    if src == "imu_rotated" and (angle is None or not abs(angle) <= MAX_IMU_ROTATION_DEG):
+        return None
+    if src in IMU_SOURCES and {"lat_g", "long_g"} <= names:
+        lat_col, long_col = ("long_g", "lat_g") if src == "imu_swapped" else ("lat_g", "long_g")
         base = ts.filter(pc.is_valid(ts.column(lat_col)))
         if windowed and len(base):
             base = base.filter(pa.array(verdict.window_codes(_times(base)) == b"I"))
@@ -897,15 +999,16 @@ def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | N
             if windowed:
                 keep = verdict.window_codes(tl) == b"I"
                 tl, xl = tl[keep], xl[keep]
-            same = tl.shape == t_b.shape and np.array_equal(tl, t_b)
-            long = xl if same else _interp_series(t_b, tl, xl)
+            long = _imu_long_on_clock(t_b, tl, xl, require_nearby=angle is not None)
+            if angle is not None:
+                lat, long = _rotate_horizontal(lat, long, angle)
             parts.append(_kin_part(base, t_b, lat, long, src, speed, yaw_imu, gps))
         elif not windowed:
             return None
     if "speed_ms" in names and speed[0].size:
         base = ts.filter(pc.is_valid(ts.column("speed_ms")))
         codes = verdict.window_codes(_times(base)) if windowed else None
-        fallback = verdict.gps_fallback if src in ("imu", "imu_swapped") else src
+        fallback = verdict.gps_fallback if src in IMU_SOURCES else src
         wanted: list[tuple[bytes | None, str]] = []
         if windowed:
             wanted = [(b"G", fallback), (b"D", DISCARD)]
@@ -1074,6 +1177,7 @@ def kinematics_audit(
                 verdict.accel_source != stored.accel_source
                 or verdict.gyro_source != stored.gyro_source
                 or verdict.windows != stored.windows
+                or verdict.imu_rot_deg != stored.imu_rot_deg
             )
         if verdict is None:
             continue
@@ -1087,12 +1191,16 @@ def kinematics_audit(
             "accel_source": verdict.accel_source,
             "gyro_source": verdict.gyro_source,
             "ref_lap": verdict.ref_lap,
+            "imu_rot_deg": verdict.imu_rot_deg,
+            "imu_rot_out_of_range_deg": verdict.imu_rot_out_of_range_deg,
         }
-        for key in ("imu_lat", "imu_long", "imu_yaw"):
+        for key in ("imu_lat", "imu_long", "imu_yaw", "imu_rot_lat", "imu_rot_long"):
             chk = verdict.checks.get(key)
             row[f"{key}_slope"] = round(chk.slope, 3) if chk else float("nan")
             row[f"{key}_corr"] = round(chk.corr, 3) if chk else float("nan")
             row[f"{key}_why"] = chk.reason if chk else "absent"
+            if key.startswith("imu_rot_"):
+                row[f"{key}_cross"] = round(chk.cross, 3) if chk else float("nan")
         for axis in ("lat", "long", "yaw"):
             sc = scores.get(axis)
             row[f"chosen_{axis}_slope"] = round(sc.slope, 3) if sc else float("nan")
@@ -1116,6 +1224,7 @@ __all__ = [
     "AxisCheck",
     "KinematicsVerdict",
     "KIN_ROW_COLUMNS",
+    "IMU_SOURCES",
     "check_axis",
     "choose_reference_lap",
     "empty_verdict_row",
