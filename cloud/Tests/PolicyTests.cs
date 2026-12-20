@@ -258,6 +258,22 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string SystemMayRun =
         "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role";
 
+    /// <summary>The job runner's right to run the deletion of the support reader's entries past their 180 days (#678).</summary>
+    private const string SystemMayRunSupport =
+        "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role";
+
+    /// <summary>The guard's right to delete the support reader's entries, which only that function uses.</summary>
+    private const string GuardDeletesEntries =
+        "guard_owner may delete on operator.support_entry: grant delete on operator.support_entry to guard_owner";
+
+    /// <summary>The job runner's deletion of sign-ins ended over 30 days ago (#615): the two times it tests, and the delete, which the trigger on the table bounds.</summary>
+    private static readonly string[] SystemDeletesSignIns =
+    [
+        "system_role may select the column revoked_at on account.sign_in: grant select (revoked_at) on account.sign_in to system_role",
+        "system_role may select the column expires_at on account.sign_in: grant select (expires_at) on account.sign_in to system_role",
+        "system_role may delete on account.sign_in: grant delete on account.sign_in to system_role",
+    ];
+
     /// <summary>The functions as the first pass makes them, and the rights to run them.</summary>
     private static readonly string[] FunctionsMade =
     [
@@ -272,6 +288,7 @@ public sealed class PolicyTests(TestCluster cluster)
         TeamNameMayRun,
         .. SupportMayRun,
         SystemMayRun,
+        SystemMayRunSupport,
     ];
 
     /// <summary>Who may ask the name of the team entered: the web server's role.</summary>
@@ -386,7 +403,10 @@ public sealed class PolicyTests(TestCluster cluster)
     /// limits belong to the instance, so the rehearsal makes only what lives in a database (the
     /// schemas, who may connect) and migrates as a new instance does, line for line; and the real
     /// database's next deploy finds nothing to change, while the rehearsal's is there and after
-    /// it is gone.
+    /// it is gone. Every login may connect to the rehearsal, the job runner's too, as the guard
+    /// grants on a new instance: those rights are the rehearsal database's own and go with it.
+    /// The real database's rights are the same while the rehearsal is there, and what the instance
+    /// holds of who may do what is the same after the drop as before the rehearsal.
     /// </summary>
     [Fact]
     public async Task ARehearsalFromEmptyInASecondDatabaseLeavesTheRealOneAsItWas()
@@ -397,6 +417,9 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.True((await RunGuard()).Passed);
         var first = await Migrate(MigrationFile.Shipped());
         await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var look = cluster.AsSuperuser();
+        var before = await Rights();
+        var real = await RightsOf(TestCluster.Database);
 
         await cluster.MakeDatabaseAsync(rehearsal, Cancel);
         try
@@ -431,6 +454,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
 
             await NothingToChange();
+            Assert.Equal(real, await RightsOf(TestCluster.Database));
         }
         finally
         {
@@ -438,6 +462,34 @@ public sealed class PolicyTests(TestCluster cluster)
         }
 
         await NothingToChange();
+        Assert.Equal(before, await Rights());
+
+        // Who may do what on the instance: each database's own rights; every right, ownership
+        // and default right any database records against a role (pg_shdepend, which drop
+        // database clears of that database's); the memberships, and the logins' limits.
+        async Task<string[]> Rights() =>
+            await look.ScalarAsync<string[]>(
+                """
+                select array(
+                    select format('database %s: %s', datname, coalesce(datacl::text, 'its defaults')) from pg_database
+                    union all
+                    select format('%s in database %s: %s %s %s, of %s %s',
+                        deptype, dbid, classid::regclass, objid, objsubid, refclassid::regclass, refobjid)
+                    from pg_shdepend
+                    union all
+                    select format('%s in %s', member::regrole, roleid::regrole) from pg_auth_members
+                    union all
+                    select format('%s connects %s at once', rolname, rolconnlimit) from pg_roles
+                    order by 1)
+                """,
+                Cancel
+            );
+
+        async Task<string> RightsOf(string database) =>
+            await look.ScalarAsync<string>(
+                $"select coalesce(datacl::text, 'its defaults') from pg_database where datname = '{database}'",
+                Cancel
+            );
     }
 
     /// <summary>
@@ -564,7 +616,8 @@ public sealed class PolicyTests(TestCluster cluster)
         await using var look = cluster.AsSuperuser();
         await look.RunAsync(
             $"""
-            drop function guard.support_enter(uuid, text), guard.support_team_id() cascade;
+            drop function guard.support_enter(uuid, text), guard.support_team_id(), guard.support_forget() cascade;
+            revoke usage on schema {Roles.GuardSchema} from {Roles.System};
             drop policy guard_insert on team.audit_outbox;
             revoke insert on team.audit_outbox from {Roles.GuardOwner};
             revoke select on all tables in schema {Roles.TeamSchema} from {Roles.Support};
@@ -622,16 +675,18 @@ public sealed class PolicyTests(TestCluster cluster)
         [
             SupportUsesTeam,
             SupportUsesGuard,
+            SystemUsesGuard,
             .. Function.All.Where(function => function.Name.StartsWith("support_", StringComparison.Ordinal))
                 .Select(function => $"the function {function.Schema}.{function.Name} is as written: {function.Create}"),
             .. SupportMayRun,
+            SystemMayRunSupport,
             .. tables.Select(table =>
                 $"every team table has the policy support_p, as written: create policy support_p on team.{table} for select to support_role "
                 + "using (team_id = (select guard.support_team_id()))"
             ),
             "team.audit_outbox has the policy guard_insert, as written: create policy guard_insert on team.audit_outbox "
                 + "for insert to guard_owner with check (true)",
-            "guard_owner may insert on team.audit_outbox: grant insert on team.audit_outbox to guard_owner",
+            "guard_owner may insert every column but at on team.audit_outbox: grant insert (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail) on team.audit_outbox to guard_owner",
             .. tables.Select(table => $"support_role may select on every table of team with no column withheld: grant select on team.{table} to support_role"),
         ];
         Assert.Equal(
@@ -640,7 +695,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0002_support_entry.",
                 "guard_owner may select on operator.support_entry: grant select on operator.support_entry to guard_owner",
                 "guard_owner may insert on operator.support_entry: grant insert on operator.support_entry to guard_owner",
-                $"The policy script made {firstPass.Length + 2} change(s).",
+                GuardDeletesEntries,
+                $"The policy script made {firstPass.Length + 3} change(s).",
                 "The catalog test passed.",
                 "The database is at version 2.",
             ],
@@ -729,11 +785,11 @@ public sealed class PolicyTests(TestCluster cluster)
         await look.ScalarAsync<string>(
             """
             select string_agg(line, E'\n' order by line) from (
-                select format('%s: %s', c.oid::regclass, c.relacl) as line
+                select format('%s: %s', c.oid::regclass, (select array_agg(x::text order by x::text) from unnest(c.relacl) x)) as line
                 from pg_class c
                 where c.oid::regclass::text = any (@tables)
                 union all
-                select format('%s (%s): %s', c.oid::regclass, a.attname, a.attacl)
+                select format('%s (%s): %s', c.oid::regclass, a.attname, (select array_agg(x::text order by x::text) from unnest(a.attacl) x))
                 from pg_class c join pg_attribute a on a.attrelid = c.oid
                 where c.oid::regclass::text = any (@tables) and a.attacl is not null
             ) rights
@@ -863,6 +919,9 @@ public sealed class PolicyTests(TestCluster cluster)
         .. new[] { "team_id", "id", "email", "role", "person_id", "token_hash", "created_at", "expires_at", "accepted_at" }.Select(column =>
             $"no statistics are gathered on a column of a team table: alter table team.invitation alter column {column} set statistics 0"
         ),
+        .. Trigger.All.Where(trigger => trigger.Table is "webauthn_ceremony" or "page_pass" or "auth_code").Select(trigger =>
+            $"account.{trigger.Table} has the trigger {trigger.Name}, as written: {trigger.Create}"
+        ),
     ];
 
     /// <summary>
@@ -923,7 +982,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 "system_role may select the column used_at on account.recovery: grant select (used_at) on account.recovery to system_role",
                 "system_role may select the column ended_at on account.recovery: grant select (ended_at) on account.recovery to system_role",
                 "system_role may delete on account.recovery: grant delete on account.recovery to system_role",
-                "The policy script made 12 change(s).",
+                $"account.recovery has the trigger recovery_delete, as written: {Trigger.All.Single(trigger => trigger.Name == "recovery_delete").Create}",
+                "The policy script made 13 change(s).",
                 "The catalog test passed.",
                 "The database is at version 4.",
             ],
@@ -991,7 +1051,8 @@ public sealed class PolicyTests(TestCluster cluster)
                 "system_role may select the column used_at on account.address_change: grant select (used_at) on account.address_change to system_role",
                 "system_role may select the column ended_at on account.address_change: grant select (ended_at) on account.address_change to system_role",
                 "system_role may delete on account.address_change: grant delete on account.address_change to system_role",
-                "The policy script made 11 change(s).",
+                $"account.address_change has the trigger address_change_delete, as written: {Trigger.All.Single(trigger => trigger.Name == "address_change_delete").Create}",
+                "The policy script made 12 change(s).",
                 "The catalog test passed.",
                 "The database is at version 5.",
             ],
@@ -1019,7 +1080,6 @@ public sealed class PolicyTests(TestCluster cluster)
         var (alpha, _, _, _) = await AtTheChangeOfAddressAsync();
         await using var look = cluster.AsSuperuser();
         var audit = Function.All.Single(function => function.Name == "membership_audit");
-        var marks = Function.All.Single(function => function.Name == "team_status_moves");
         Assert.Equal(
             $"version 5; accounts 1, members 1 of 3 teams, pending 1; rights on the whole account {Roles.SignIn}=arwd/{Roles.Migrator}, on none of its columns",
             await look.ScalarAsync<string>(
@@ -1063,13 +1123,13 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 .. GuardStatusRuleWritten,
                 $"the function team.membership_audit is as written: {audit.Create}",
-                $"the function operator.team_status_moves is as written: {marks.Create}",
+                .. MarkFunctionsWritten,
                 "signin_role may not update the whole of account.user_account: revoke update on account.user_account from signin_role",
                 "signin_role may update the column email on account.user_account: grant update (email) on account.user_account to signin_role",
                 "signin_role may update the column email_verified_at on account.user_account: "
                     + "grant update (email_verified_at) on account.user_account to signin_role",
                 StatusGiven,
-                MarksHeld,
+                .. MarksHeld,
                 "Applying 0006_members.",
                 "Applying 0007_admin_unscoped.",
                 "Applying 0008_support_person.",
@@ -1091,6 +1151,9 @@ public sealed class PolicyTests(TestCluster cluster)
                 "signin_role may insert on operator.support_person: grant insert on operator.support_person to signin_role",
                 "signin_role may update the column removed_at on operator.support_person: "
                     + "grant update (removed_at) on operator.support_person to signin_role",
+                .. new[] { "guardian_consent_at", "guardian_consent_by" }.Select(column =>
+                    $"signin_role may update the column {column} on team.membership: grant update ({column}) on team.membership to signin_role"
+                ),
                 "signin_role may update the column revoked_at on team.invitation: grant update (revoked_at) on team.invitation to signin_role",
                 "support_role may select every column but token_hash on team.invitation: "
                     + "grant select (invited_by, revoked_at, scoped, guardian_consent_at) on team.invitation to support_role",
@@ -1100,13 +1163,23 @@ public sealed class PolicyTests(TestCluster cluster)
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 88 change(s).",
+                "The policy script made 92 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
             lines
         );
-        Assert.Equal(rightsBefore, BeforeTheSupportPerson(await RightsOn(look, untouched)));
+        // A membership's consent columns, which 0006 adds, are given to the sign-in service to
+        // write by a right on each; every other right is as it was.
+        Assert.Equal(
+            rightsBefore,
+            string.Join(
+                "\n",
+                BeforeTheSupportPerson(await RightsOn(look, untouched))
+                    .Split('\n')
+                    .Where(line => !line.StartsWith("team.membership (guardian_consent_", StringComparison.Ordinal))
+            )
+        );
         Assert.Equal(rowsBefore, await RowsOf(look, held));
         Assert.Equal(
             "accounts 1 of 1, invitations 3 of 3, memberships 1 of 1",
@@ -1324,6 +1397,7 @@ public sealed class PolicyTests(TestCluster cluster)
             drop role {Roles.System};
             revoke connect on database {TestCluster.Database} from "{Logins.Jobs}";
             alter role "{Logins.Jobs}" connection limit -1 inherit;
+            alter role "{Logins.Jobs}" reset all;
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
             update setup.script set hash = 'the roles script of the release before';
             """,
@@ -1351,6 +1425,7 @@ public sealed class PolicyTests(TestCluster cluster)
             $"each login may connect to the database: grant connect on database {TestCluster.Database} to \"{Logins.Jobs}\"",
             $"each login has its connection limit: alter role \"{Logins.Jobs}\" connection limit {ConnectionBudget.Job}",
             $"no login but the setup's inherits from a role it is given: alter role \"{Logins.Jobs}\" noinherit",
+            .. Roles.Settings(Logins).Select(setting => $"each login has exactly its listed settings: alter role \"{Logins.Jobs}\" set {setting.Name} = '{setting.Value}'"),
         ];
         Assert.Equal([.. roles, $"The roles script has changed since the last run: {roles.Length} change(s) made.", PoliciesChanged], guard.Lines);
 
@@ -1363,11 +1438,16 @@ public sealed class PolicyTests(TestCluster cluster)
             "each role that works in a schema of migrator's may use it: grant usage on schema operator to system_role",
             SystemUsesGuard,
             SystemMayRun,
+            SystemMayRunSupport,
             "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
             + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
             "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
             + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours' and email is not null) "
             + "with check (email is null)",
+            "team.audit_outbox has the policy system_read, as written: create policy system_read on team.audit_outbox for select to system_role "
+            + "using (now() - at > interval '180 days')",
+            "team.audit_outbox has the policy system_delete, as written: create policy system_delete on team.audit_outbox for delete to system_role "
+            + "using (now() - at > interval '180 days')",
             .. new (string Table, string[] Columns)[]
             {
                 ("webauthn_ceremony", ["id", "expires_at", "used_at"]),
@@ -1383,11 +1463,16 @@ public sealed class PolicyTests(TestCluster cluster)
                     .Append($"system_role may delete on account.{read.Table}: grant delete on account.{read.Table} to system_role")
             ),
             "system_role may select the column id on account.sign_in: grant select (id) on account.sign_in to system_role",
+            .. SystemDeletesSignIns,
             .. new[] { "team_id", "created_at", "expires_at", "accepted_at", "revoked_at" }.Select(column =>
                 $"system_role may select the column {column} on team.invitation: grant select ({column}) on team.invitation to system_role"
             ),
             "system_role may update the column email on team.invitation: grant update (email) on team.invitation to system_role",
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
+            "system_role may select the column team_id on team.audit_outbox: grant select (team_id) on team.audit_outbox to system_role",
+            "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
+            "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
+            "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
         ];
         Assert.Equal(
             [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
@@ -1395,6 +1480,86 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(rows, await EveryRowAsync(look));
         Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// The bounds of the job runner's deletes: an instance as the sweep left it, which takes those
+    /// of ceremonies, passes and codes (#702), and one with those, which takes those of recoveries,
+    /// changes of address and sign-ins' last uses (#709). With an account signed in and a row of
+    /// its own in each table, it takes the triggers' functions and the triggers in one deploy that
+    /// changes no row and no right of any role, and the next deploy changes nothing. That state is
+    /// made by a deploy of this release, less what the bounds add.
+    /// </summary>
+    [Theory]
+    [InlineData("webauthn_ceremony page_pass auth_code")]
+    [InlineData("recovery address_change sign_in_use")]
+    public async Task AnInstanceTakesTheBoundsOfTheSweepsDeletesInOneDeploy(string taken)
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            """
+            insert into account.webauthn_ceremony (kind, state, expires_at) values ('authentication', 'a made-up state', now() + interval '5 minutes');
+            insert into account.page_pass (user_id, team_id, pass_hash, expires_at) values (@user, @team, @pass, now() + interval '5 minutes');
+            insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge, expires_at) values (@user, @team, 'web', @code, @code, now() + interval '5 minutes');
+            insert into account.recovery (user_id, token_hash, expires_at) values (@user, @recovery, now() + interval '30 minutes');
+            insert into account.address_change (user_id, new_email, token_hash, expires_at) values (@user, 'new@alpha.example', @change, now() + interval '30 minutes');
+            """,
+            Cancel,
+            ("user", alpha.User),
+            ("team", alpha.Team),
+            ("pass", World.MadeUp()),
+            ("code", World.MadeUp()),
+            ("recovery", World.MadeUp()),
+            ("change", World.MadeUp())
+        );
+        var bounded = taken.Split(' ');
+        foreach (var table in bounded)
+        {
+            await look.RunAsync($"drop trigger {table}_delete on account.{table}; drop function account.{table}_delete();", Cancel);
+        }
+
+        await look.RunAsync($"update {Migrator.PolicyTable} set hash = 'the policy script of the release before'", Cancel);
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, "nobody");
+        var rows = await EveryRowAsync(look);
+        foreach (var table in bounded)
+        {
+            Assert.Contains($"account.{table}: {{", rows, StringComparison.Ordinal);
+        }
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            .. bounded.Select(table =>
+                $"the function account.{table}_delete is as written: {Function.All.Single(function => function.Name == $"{table}_delete").Create}"
+            ),
+            .. bounded.Select(table =>
+                $"account.{table} has the trigger {table}_delete, as written: {Trigger.All.Single(trigger => trigger.Name == $"{table}_delete").Create}"
+            ),
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", $"The database is at version {MigrationFile.Shipped().Count}, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, "nobody"));
         await NothingToChange();
     }
 
@@ -1577,6 +1742,263 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// The job runner's deletion of audit entries past their 180 days: an instance as the clearing
+    /// left it (the policy script of the release before recorded), holding teams and their audit
+    /// entries, takes the deletion's rights and policies in one deploy that changes no row and no
+    /// right of any other role, and the next deploy changes nothing. That state is made by a deploy
+    /// of this release, less what the deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheClearingTakesTheDeletionOfOldAuditEntriesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop policy system_read on team.audit_outbox;
+            drop policy system_delete on team.audit_outbox;
+            revoke select (team_id, id, at), delete on team.audit_outbox from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.System);
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("team.audit_outbox: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            "team.audit_outbox has the policy system_read, as written: create policy system_read on team.audit_outbox for select to system_role "
+            + "using (now() - at > interval '180 days')",
+            "team.audit_outbox has the policy system_delete, as written: create policy system_delete on team.audit_outbox for delete to system_role "
+            + "using (now() - at > interval '180 days')",
+            "system_role may select the column team_id on team.audit_outbox: grant select (team_id) on team.audit_outbox to system_role",
+            "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
+            "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
+            "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// The job runner's deletion of the support reader's entries past their 180 days (#678): an
+    /// instance as the deletion of old audit entries left it (the policy script of the release
+    /// before recorded, no such function, the runner given nothing in the guard's schema), holding
+    /// a team and an entry, takes the function, the runner's right to run it and the guard's right
+    /// to delete in one deploy that changes no row and no right of any role on a table but that
+    /// one of the guard's owner, and the next deploy changes nothing. That state is made by a
+    /// deploy of this release, less what the deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheAuditDeletionTakesTheDeletionOfOldSupportEntriesInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            insert into operator.support_entry (team_id, reason, login, entered_at, ends_at)
+            values ('{alpha.Team}', 'Looking into a report from the team', 'reader@example.com', now(), now() + interval '1 hour');
+            drop function guard.support_forget();
+            revoke usage on schema {Roles.GuardSchema} from {Roles.System};
+            revoke delete on operator.support_entry from {Roles.GuardOwner};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.GuardOwner);
+        const string GuardOnEntries =
+            $"""
+            select string_agg(a.privilege_type, ', ' order by a.privilege_type)
+            from pg_class c cross join lateral aclexplode(c.relacl) a
+            where c.oid = 'operator.support_entry'::regclass and a.grantee = '{Roles.GuardOwner}'::regrole
+            """;
+        Assert.Equal("INSERT, SELECT", await look.ScalarAsync<string>(GuardOnEntries, Cancel));
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("operator.support_entry: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] given =
+        [
+            SystemUsesGuard,
+            $"the function guard.support_forget is as written: {Function.All.Single(function => function.Name == "support_forget").Create}",
+            SystemMayRunSupport,
+            GuardDeletesEntries,
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.GuardOwner));
+        Assert.Equal("DELETE, INSERT, SELECT", await look.ScalarAsync<string>(GuardOnEntries, Cancel));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// An audit entry's time made the database's own (#643): an instance as the deletion of the
+    /// support reader's entries left it, where the web server's, the sign-in service's and the
+    /// guard's roles hold the insert of the whole outbox and the job runner reads no entry's id,
+    /// takes back each whole-table insert, gives each every column but the time, and gives the
+    /// runner the id, in one deploy that changes no row; every right on a table is then as this
+    /// release gives it, and the next deploy changes nothing. That state is made by a deploy of
+    /// this release, less what this change adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheSupportDeletionTakesTheOutboxsTimeInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, "nobody");
+        await look.RunAsync(
+            $"""
+            revoke insert on team.audit_outbox from {Roles.Team}, {Roles.SignIn}, {Roles.GuardOwner};
+            grant insert on team.audit_outbox to {Roles.Team}, {Roles.SignIn}, {Roles.GuardOwner};
+            revoke select (id) on team.audit_outbox from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        Assert.NotEqual(rights, await RightsOfOthersOn(look, found, "nobody"));
+        var rows = await EveryRowAsync(look);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] writers = [Roles.Team, Roles.SignIn, Roles.GuardOwner];
+        string[] given =
+        [
+            .. writers.Select(role =>
+                $"{role} may not insert the whole of team.audit_outbox: revoke insert on team.audit_outbox from {role}"
+            ),
+            .. writers.Select(role =>
+                $"{role} may insert every column but at on team.audit_outbox: grant insert (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail) on team.audit_outbox to {role}"
+            ),
+            "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, "nobody"));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// The deletion of sign-ins ended over 30 days ago (#615): an instance as the audit entry's
+    /// time left it, with an account signed in, takes the trigger's function, the trigger, and the
+    /// job runner's right to read a sign-in's two times and to delete one, in one deploy that
+    /// changes no row and no right of any role on a table but the runner's, and the next deploy
+    /// changes nothing. That state is made by a deploy of this release, less what the deletion adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheOutboxsTimeTakesTheDeletionOfOldSignInsInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        await look.RunAsync(
+            $"""
+            drop trigger sign_in_delete on account.sign_in;
+            drop function account.sign_in_delete();
+            revoke select (revoked_at, expires_at), delete on account.sign_in from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, Roles.System);
+        var rows = await EveryRowAsync(look);
+        Assert.Contains("account.sign_in: {", rows, StringComparison.Ordinal);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        var trigger = Trigger.All.Single(trigger => trigger.Name == "sign_in_delete");
+        string[] given =
+        [
+            $"the function account.sign_in_delete is as written: {Function.All.Single(function => function.Name == "sign_in_delete").Create}",
+            .. SystemDeletesSignIns,
+            $"account.sign_in has the trigger sign_in_delete, as written: {trigger.Create}",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.System));
+        await NothingToChange();
+    }
+
+    /// <summary>
     /// Every right on a table of ours and on each of its columns that a role other than the one
     /// named holds, as one line each: to see that a release changes none but that role's.
     /// </summary>
@@ -1660,17 +2082,17 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(
             [
                 .. GuardStatusRuleWritten,
-                $"the function operator.team_status_moves is as written: {Function.All.Single(function => function.Name == "team_status_moves").Create}",
+                .. MarkFunctionsWritten,
                 StatusGiven,
                 MasterReadsSupportList,
-                MarksHeld,
+                .. MarksHeld,
                 "Applying 0009_passkey_labels.",
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
                 LabelGiven,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 67 change(s).",
+                "The policy script made 69 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -1745,6 +2167,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private static string TeamMarksTakenAway => $"""
         {ReleaseBeforesGuard()}
         drop function {Roles.OperatorSchema}.team_status_moves() cascade;
+        drop function {Roles.OperatorSchema}.team_mark_audit() cascade;
         alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
         revoke update (status) on operator.team from {Roles.SignIn};
         """;
@@ -1779,9 +2202,21 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>What a deploy says as it gives the sign-in service the update of a team's status, a column the registry had before 0010.</summary>
     private const string StatusGiven = "signin_role may update the column status on operator.team: grant update (status) on operator.team to signin_role";
 
-    /// <summary>What a deploy says as it makes the trigger that holds the moves of a team's mark, on the registry it finds.</summary>
-    private static readonly string MarksHeld =
-        $"operator.team has the trigger team_status_moves, as written: {Trigger.All.Single(trigger => trigger.Name == "team_status_moves").Create}";
+    /// <summary>What a deploy says as it makes the registry's two triggers, on the registry it finds: the one that holds the moves of a team's mark, and the one that writes their audit rows.</summary>
+    private static string[] MarksHeld =>
+        [
+            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+                $"operator.team has the trigger {name}, as written: {Trigger.All.Single(trigger => trigger.Name == name).Create}"
+            ),
+        ];
+
+    /// <summary>What a deploy says as it writes the two functions of the registry's triggers: the moves of a mark, and their audit rows.</summary>
+    private static string[] MarkFunctionsWritten =>
+        [
+            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+                $"the function operator.{name} is as written: {Function.All.Single(function => function.Name == name).Create}"
+            ),
+        ];
 
     /// <summary>What a deploy says as it gives the sign-in service the update of the columns 0010 adds.</summary>
     private static string[] MarkColumnsGiven =>
@@ -1850,15 +2285,15 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(
             [
                 .. GuardStatusRuleWritten,
-                $"the function operator.team_status_moves is as written: {Function.All.Single(function => function.Name == "team_status_moves").Create}",
+                .. MarkFunctionsWritten,
                 StatusGiven,
                 MasterReadsSupportList,
-                MarksHeld,
+                .. MarksHeld,
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 66 change(s).",
+                "The policy script made 68 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -2550,6 +2985,105 @@ public sealed class PolicyTests(TestCluster cluster)
     }
 
     /// <summary>
+    /// Staging's and production's path to the narrowed rights on memberships and sign-ins (the
+    /// review before production, P3-1): an instance as the release before left it (its policy
+    /// script recorded, which gave the sign-in service the update of a membership's and a
+    /// sign-in's every column, and none of a column's; rows in the tables) takes them in one
+    /// deploy, with no file to apply: the policy script takes each whole right back and gives the
+    /// columns the statements write, the same rights a new instance is given; no row and no other
+    /// right is changed; every statement of the sign-in service is planned under its role, and its
+    /// flows that write a membership and end a sign-in run; and the next deploy changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceOfTheReleaseBeforeTakesTheColumnsOfAMembershipAndASignInInOneDeploy()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        string[] changed = ["account.sign_in", "team.membership"];
+        var given = await RightsOn(look, changed);
+        await look.RunAsync(
+            $"""
+            revoke update (role, scoped, guardian_consent_at, guardian_consent_by) on team.membership from {Roles.SignIn};
+            revoke update (revoked_at) on account.sign_in from {Roles.SignIn};
+            grant update on team.membership to {Roles.SignIn};
+            grant update on account.sign_in to {Roles.SignIn};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        Assert.Equal(
+            $"{Roles.SignIn}=arwd/{Roles.Migrator}; {Roles.SignIn}=arwd/{Roles.Migrator}; columns none",
+            await look.ScalarAsync<string>(
+                $"""
+                select format('%s; %s; columns %s',
+                    (select string_agg(a::text, ',') from pg_class c cross join lateral unnest(c.relacl) a
+                        where c.oid = 'account.sign_in'::regclass and a::text like '{Roles.SignIn}=%'),
+                    (select string_agg(a::text, ',') from pg_class c cross join lateral unnest(c.relacl) a
+                        where c.oid = 'team.membership'::regclass and a::text like '{Roles.SignIn}=%'),
+                    (select coalesce(nullif(count(*), 0)::text, 'none') from pg_attribute a cross join lateral unnest(a.attacl) x
+                        where a.attrelid in ('account.sign_in'::regclass, 'team.membership'::regclass) and x::text like '{Roles.SignIn}=%'))
+                """,
+                Cancel
+            )
+        );
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        string[] untouched = [.. found.Where(table => !changed.Contains(table))];
+        var rightsBefore = await RightsOn(look, untouched);
+        string[] held = [.. found.Where(table => table != Migrator.VersionTable && table != Migrator.PolicyTable)];
+        var rowsBefore = await RowsOf(look, held);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] made =
+        [
+            "signin_role may not update the whole of team.membership: revoke update on team.membership from signin_role",
+            "signin_role may not update the whole of account.sign_in: revoke update on account.sign_in from signin_role",
+            "signin_role may update the column revoked_at on account.sign_in: grant update (revoked_at) on account.sign_in to signin_role",
+            .. new[] { "role", "scoped", "guardian_consent_at", "guardian_consent_by" }.Select(column =>
+                $"signin_role may update the column {column} on team.membership: grant update ({column}) on team.membership to signin_role"
+            ),
+        ];
+        Assert.Equal(
+            [
+                .. made,
+                $"The policy script made {made.Length} change(s).",
+                "The catalog test passed.",
+                $"The database is at version {MigrationFile.Shipped().Count}, as the files are.",
+            ],
+            lines
+        );
+        Assert.Equal(given, await RightsOn(look, changed));
+        Assert.Equal(rightsBefore, await RightsOn(look, untouched));
+        Assert.Equal(rowsBefore, await RowsOf(look, held));
+
+        // The sign-in service as it is: every statement planned under its role, and the flows that
+        // write a membership (a team made and joined, a role changed) and end a sign-in (a
+        // recovery, which ends every sign-in of the account) run.
+        Assert.Empty(await MembersTablesTests.RefusedToTheSignInServiceAsync(cluster, Cancel));
+        var bravo = await World.MakeTeamAsync(cluster, "bravo", Cancel);
+        await World.AddMemberAsync(cluster, bravo, "Made-up Engineer", "engineer", Cancel);
+        await World.RecoverAsync(cluster, World.OwnerAddress("bravo"), RandomNumberGenerator.GetBytes(16), Cancel);
+        Assert.Equal(
+            0L,
+            await look.ScalarAsync<long>("select count(*) from account.sign_in where user_id = @user and revoked_at is null", Cancel, ("user", bravo.User))
+        );
+        await NothingToChange();
+    }
+
+    /// <summary>
     /// What a hand might change between deploys, each put back by the guard under the recorded
     /// script, with the line that puts it back. Done as the server's superuser.
     /// </summary>
@@ -2804,7 +3338,7 @@ public sealed class PolicyTests(TestCluster cluster)
         },
         {
             "revoke insert on team.audit_outbox from guard_owner",
-            ["guard_owner may insert on team.audit_outbox: grant insert on team.audit_outbox to guard_owner"]
+            ["guard_owner may insert every column but at on team.audit_outbox: grant insert (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail) on team.audit_outbox to guard_owner"]
         },
         {
             "revoke select, insert on operator.support_entry from guard_owner",
@@ -2822,6 +3356,24 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. new[] { "email", "email_verified_at" }.Select(column =>
                     $"signin_role may update the column {column} on account.user_account: grant update ({column}) on account.user_account to signin_role"
                 ),
+            ]
+        },
+        {
+            // The sign-in service would change every column of a membership, or of a sign-in: the
+            // right withdrawn is taken back, and the columns its statements write given again.
+            "grant update on team.membership to signin_role",
+            [
+                "signin_role may not update the whole of team.membership: revoke update on team.membership from signin_role",
+                .. new[] { "role", "scoped", "guardian_consent_at", "guardian_consent_by" }.Select(column =>
+                    $"signin_role may update the column {column} on team.membership: grant update ({column}) on team.membership to signin_role"
+                ),
+            ]
+        },
+        {
+            "grant update on account.sign_in to signin_role",
+            [
+                "signin_role may not update the whole of account.sign_in: revoke update on account.sign_in from signin_role",
+                "signin_role may update the column revoked_at on account.sign_in: grant update (revoked_at) on account.sign_in to signin_role",
             ]
         },
         {
@@ -3170,6 +3722,9 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, Assert.IsType<PostgresException>(failure.InnerException).SqlState);
         await using var look = cluster.AsSuperuser();
-        Assert.Equal("postgres", await look.ScalarAsync<string>("select proowner::regrole::text from pg_proc where proname = 'touch'", Cancel));
+        Assert.Equal(
+            await cluster.SuperuserAsync(Cancel),
+            await look.ScalarAsync<string>("select proowner::regrole::text from pg_proc where proname = 'touch'", Cancel)
+        );
     }
 }

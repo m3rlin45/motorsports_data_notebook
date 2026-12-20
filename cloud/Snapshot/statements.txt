@@ -782,6 +782,100 @@ SignInSql.AuditInvitation
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @Person, 'person', 'invitation made', @Invitation, 'invitation', @Detail)
 
+SignInSql.AuditLog
+  file Data/SignInSql.cs
+  arguments AuditPageAt
+    @Before uuid
+    @Team uuid
+    @User uuid
+  row AuditEntryRow
+    id uuid
+    at timestamp with time zone
+    actor_kind text
+    actor_name text
+    action text
+    target_name text
+    detail text
+  text
+    | select a.id, a.at, a.actor_kind,
+    |     case
+    |         when a.actor_kind = 'person' then (
+    |             select p.name from team.person p where p.team_id = @team and p.id = a.actor_id
+    |         )
+    |         when a.actor_kind = 'user' then (
+    |             select p.name
+    |             from team.membership m
+    |             join team.person p on p.team_id = @team and p.id = m.person_id
+    |             where m.team_id = @team and m.user_id = a.actor_id
+    |         )
+    |     end as actor_name,
+    |     a.action,
+    |     case
+    |         when a.target_kind = 'membership' then (
+    |             select p.name
+    |             from team.membership m
+    |             join team.person p on p.team_id = @team and p.id = m.person_id
+    |             where m.team_id = @team and m.id = a.target_id
+    |         )
+    |         when a.target_kind = 'invitation' then (
+    |             select p.name
+    |             from team.invitation i
+    |             join team.person p on p.team_id = @team and p.id = i.person_id
+    |             where i.team_id = @team and i.id = a.target_id
+    |         )
+    |     end as target_name,
+    |     a.detail
+    | from team.audit_outbox a
+    | where a.team_id = @team
+    |     and exists (
+    |         select
+    |         from team.membership r
+    |         join team.person rp on rp.team_id = @team and rp.id = r.person_id and rp.removed_at is null
+    |         join operator.team o on o.id = @team and o.status = 'active'
+    |         where r.team_id = @team and r.user_id = @User and r.role in ('owner', 'admin')
+    |             and (r.ends_at is null or r.ends_at > now())
+    |     )
+    |     and (@Before is null or a.id < @Before)
+    | order by a.id desc
+    | limit 51
+
+SignInSql.AuditNames
+  file Data/SignInSql.cs
+  arguments AuditNamesAt
+    @Ids uuid[]
+    @Team uuid
+    @User uuid
+  row AuditNameRow
+    id uuid
+    kind text
+    name text
+  text
+    | select p.id, 'person' as kind, p.name
+    | from team.person p
+    | where p.team_id = @team and p.id = any(@Ids)
+    |     and exists (
+    |         select
+    |         from team.membership r
+    |         join team.person rp on rp.team_id = @team and rp.id = r.person_id and rp.removed_at is null
+    |         join operator.team o on o.id = @team and o.status = 'active'
+    |         where r.team_id = @team and r.user_id = @User and r.role in ('owner', 'admin')
+    |             and (r.ends_at is null or r.ends_at > now())
+    |     )
+    | union all
+    | select m.user_id, 'account', p.name
+    | from team.membership m
+    | join team.person p on p.team_id = @team and p.id = m.person_id
+    | where m.team_id = @team and m.user_id = any(@Ids)
+    |     and exists (
+    |         select
+    |         from team.membership r
+    |         join team.person rp on rp.team_id = @team and rp.id = r.person_id and rp.removed_at is null
+    |         join operator.team o on o.id = @team and o.status = 'active'
+    |         where r.team_id = @team and r.user_id = @User and r.role in ('owner', 'admin')
+    |             and (r.ends_at is null or r.ends_at > now())
+    |     )
+    | order by 2, 1
+
 SignInSql.AuditOperator
   file Data/SignInSql.cs
   arguments OperatorAudit
@@ -833,28 +927,6 @@ SignInSql.AuditRevocationByAccount
   text
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @User, 'user', 'invitation revoked', @Invitation, 'invitation', @Detail)
-
-SignInSql.AuditTeamPurgeNow
-  file Data/SignInSql.cs
-  arguments TeamDeletionAudit
-    @Id uuid
-    @Team uuid
-    @User uuid
-  row None
-  text
-    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind)
-    | values (@team, @Id, @User, 'user', 'team to be purged now', @team, 'team')
-
-SignInSql.AuditTeamRestored
-  file Data/SignInSql.cs
-  arguments TeamDeletionAudit
-    @Id uuid
-    @Team uuid
-    @User uuid
-  row None
-  text
-    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind)
-    | values (@team, @Id, @User, 'user', 'team restored', @team, 'team')
 
 SignInSql.BeginAssertion
   file Data/SignInSql.cs
@@ -1269,6 +1341,16 @@ SignInSql.HoldTeam
     id uuid
   text
     | select id from team.membership where team_id = @team and role = 'owner' for no key update
+
+SignInSql.HoldTeamInRegistry
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row RegisteredTeamRow
+    name text
+    status text
+  text
+    | select name, status from operator.team where id = @team for share
 
 SignInSql.InsertOperatorMembership
   file Data/SignInSql.cs
@@ -2305,7 +2387,7 @@ SignInSql.ShareRegistryRow
   row Taken
     is_taken boolean
   text
-    | select status = 'active' as is_taken from operator.team where id = @team for key share
+    | select status = 'active' as is_taken from operator.team where id = @team for share
 
 SignInSql.SpendAssertion
   file Data/SignInSql.cs
@@ -2541,6 +2623,17 @@ SystemSql.ClearInvitationAddresses
     | where team_id = @team and accepted_at is null
     |     and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'
 
+SystemSql.DeleteAgedAuditEntries
+  file Data/SystemSql.cs
+  arguments AtMost
+    @Most integer
+    @team uuid
+  row None
+  text
+    | delete from team.audit_outbox
+    | where team_id = @team and now() - at > interval '180 days'
+    |     and id in (select id from team.audit_outbox where team_id = @team and now() - at > interval '180 days' limit @Most)
+
 SystemSql.NextTeam
   file Data/SystemSql.cs
   arguments TeamAfter
@@ -2656,6 +2749,27 @@ SystemSql.SweepRecovery
     |     where id = (select id from picked)
     |         and (used_at is not null or ended_at is not null or expires_at < now())
     |         and now() - created_at > interval '48 hours'
+    |     returning id
+    | )
+    | select (select id from picked) as picked, (select id from gone) as gone
+
+SystemSql.SweepSignIn
+  file Data/SystemSql.cs
+  arguments None
+    @team uuid
+  row SweptRow
+    picked uuid
+    gone uuid
+  text
+    | with picked as (
+    |     select id from account.sign_in
+    |     where now() - revoked_at > interval '30 days' or now() - expires_at > interval '30 days'
+    |     order by id
+    |     limit 1
+    | ), gone as (
+    |     delete from account.sign_in
+    |     where id = (select id from picked)
+    |         and (now() - revoked_at > interval '30 days' or now() - expires_at > interval '30 days')
     |     returning id
     | )
     | select (select id from picked) as picked, (select id from gone) as gone

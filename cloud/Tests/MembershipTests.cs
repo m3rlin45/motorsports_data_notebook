@@ -69,6 +69,11 @@ public sealed class MembershipTests(TestCluster cluster)
         });
     }
 
+    /// <summary>
+    /// A membership of a shape that means nothing is refused by the table, whoever writes it: by
+    /// the tables' owner here, since the sign-in service may change a membership's role and scope
+    /// but not its end or its operator's mark (MembersTablesTests).
+    /// </summary>
     [Theory]
     [InlineData("role", "'manager'", "membership_role")]
     [InlineData("scoped", "true", "membership_owner_shape")]
@@ -79,7 +84,13 @@ public sealed class MembershipTests(TestCluster cluster)
         var team = await OneTeam();
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() =>
-            SignIn(connection => connection.RunAsync($"update team.membership set {column} = {value} where id = @id", Cancel, ("id", team.Membership)))
+            World.AsAsync(
+                cluster,
+                TestCluster.Logins.Migrator,
+                Roles.Migrator,
+                connection => connection.RunAsync($"update team.membership set {column} = {value} where id = @id", Cancel, ("id", team.Membership)),
+                Cancel
+            )
         );
 
         Assert.Equal((PostgresErrorCodes.CheckViolation, constraint), (refused.SqlState, refused.ConstraintName));
@@ -152,10 +163,10 @@ public sealed class MembershipTests(TestCluster cluster)
         Assert.Equal(
             $"""
             operator | - | team made | team | owner's person {team.Person}, invited by invitation {team.Invitation}
-            user | {team.User} | membership made | membership | user {team.User}, role owner
-            user | {actor} | membership made | membership | user {user}, role driver, scoped
-            user | {actor} | membership changed | membership | user {user}, role engineer
-            database role signin_role | - | membership removed | membership | user {user}, role engineer
+            user | {team.User} | membership made | membership | user {team.User}, person {team.Person}, role owner
+            user | {actor} | membership made | membership | user {user}, person {person}, role driver, scoped
+            user | {actor} | membership changed | membership | user {user}, person {person}, role engineer
+            database role signin_role | - | membership removed | membership | user {user}, person {person}, role engineer
             """.ReplaceLineEndings("\n"),
             await Audit(team.Team)
         );

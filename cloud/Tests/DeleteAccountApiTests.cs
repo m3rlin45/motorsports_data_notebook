@@ -269,9 +269,9 @@ public sealed class DeleteAccountApiTests(TestCluster cluster)
         Assert.Equal(was.ToJsonString(), revoked.ToJsonString());
         Assert.Equal(
             [
-                $"{alpha.Team} user {dee.User}: membership removed membership {dee.Membership}, user {dee.User}, role driver",
+                $"{alpha.Team} user {dee.User}: membership removed membership {dee.Membership}, user {dee.User}, person {deeAlpha}, role driver",
                 $"{bravo.Team} user {dee.User}: invitation revoked invitation {pending}, role driver",
-                $"{bravo.Team} user {dee.User}: membership removed membership {deeInBravo}, user {dee.User}, role admin",
+                $"{bravo.Team} user {dee.User}: membership removed membership {deeInBravo}, user {dee.User}, person {deeBravo}, role admin",
             ],
             came.Where(each => each.Table == "team.audit_outbox")
                 .Select(each =>

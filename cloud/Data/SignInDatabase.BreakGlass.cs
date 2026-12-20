@@ -12,8 +12,9 @@ public sealed partial class SignInDatabase
     /// reason and the hours are held to <see cref="SupportGrants"/> first. A plain read of the list
     /// names the support person's account, which must exist. Then that account is held
     /// (<see cref="SignInSql.HoldAccount"/>), the person read again on the list, shared
-    /// (<see cref="SignInSql.HoldSupportPerson"/>), the team read in the registry (active only), and
-    /// the team's lock taken (<see cref="SignInSql.HoldTeam"/>): a team with no owner has none, and
+    /// (<see cref="SignInSql.HoldSupportPerson"/>), the team's row in the registry shared and its
+    /// status read under it (active only, <see cref="SignInSql.HoldTeamInRegistry"/>), and the
+    /// team's lock taken (<see cref="SignInSql.HoldTeam"/>): a team with no owner has none, and
     /// is refused. The account's membership of the team, live or ended, is held for update: a live
     /// one refuses (the account is in already, by the team's grant or the operator's); an ended
     /// support membership is removed, and every pass, code and sign-in the account still holds for
@@ -37,6 +38,10 @@ public sealed partial class SignInDatabase
     /// account and a break-glass are one after the other and the second finds the first's
     /// membership live. A step of the members page takes the team's lock first and its accounts
     /// after only when it names them, never the support account unless it removes that membership.
+    /// The registry's row is shared between the account and the team's lock, as a team's deletion
+    /// mark takes it for update before the team's lock: a mark and an opening are one after the
+    /// other, and no grant or step of the members page takes the registry's row, so it makes no
+    /// circle with them.
     /// </remarks>
     /// <param name="team">The team, by its id.</param>
     /// <param name="supportPerson">The person on the support list, by the list's id.</param>
@@ -81,7 +86,7 @@ public sealed partial class SignInDatabase
                     return Refuse<BreakGlassOpened>("the support person was taken off the list while the step took its locks");
                 }
 
-                if (await transaction.ReadOptionalAsync(SignInSql.TeamInRegistry, new TeamAt(team)) is not { } registered)
+                if (await transaction.ReadOptionalAsync(SignInSql.HoldTeamInRegistry, new TeamAt(team)) is not { } registered)
                 {
                     return Refuse<BreakGlassOpened>("no team has the id");
                 }

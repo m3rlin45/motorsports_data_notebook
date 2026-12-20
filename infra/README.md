@@ -110,7 +110,7 @@ roles script's (`cloud/Schema/Roles.cs`), not an access rule.
 | `migrator@…` | the `migrate` step | takes the role `migrator`, which owns the tables, and `guard_owner`, which owns the guard's functions; cannot make a role or a membership. One connection |
 | `server@…` | the web server | takes `team_role`: the team tables through the guard, and nothing in `account` or `operator`. Eight connections |
 | `signin@…` | the sign-in service, and the operator's commands, `operator-action` among them | takes `signin_role`: the accounts, and what a way in rests on; of the operator's actions, how each ended ("The operator's actions" below). Eight connections |
-| `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, going through every team's id; deletes the operator's records past their ages by the guard's function, and sees none of them. One connection |
+| `jobrunner@…` | the job runner (below) | takes `system_role`: deletes what has expired or been used in `account`, past its age, and reads of it only the columns that say so; clears the address of an invitation closed over 25 hours ago, the only invitations it sees, and deletes the audit entries written over 180 days ago, the only entries it sees, going through every team's id; deletes the support reader's entries past their 180 days and the operator's records past their ages by the guard's functions, and sees none of them. One connection. The one login with settings stored on it (#650): a statement is cancelled after 30 seconds and a transaction left idle ends after 10 (`statement_timeout`, `idle_in_transaction_session_timeout`), so that a runner that hangs lets go of the rows it locked; the roles script holds every login to exactly its listed settings, and these are its sessions' defaults, which a session may change for itself |
 | `master@…` | the master tool and its command `master-enrol` (below) | takes `master_role`: the operator's own accounts, keys, enrolments, sessions and ceremonies in `operator`, the actions it asks for and their approval, and reads the registry and the support list. Its account may start the job `operator-action` and no other. Two connections (one instance, a pool of one, and a command) |
 
 | the support reader's | a person, by hand (below) | takes `support_role`: reads one team's rows after an entry, writes nothing. One connection. Not made by OpenTofu: it is a database user of the owner's own Google account, made by `bootstrap/support_reader.sh`, and its address is in no file |
@@ -169,8 +169,9 @@ execution's log, one line a kind.
 - **The sweep of the account tables** (`cloud/Data/SystemSql.cs`): a ceremony or a code an hour
   after it expired or was used; a pass an hour after it expired (an expired pass is refused as an
   unknown one is); a recovery or a change of address used, ended or expired, 48 hours after it was
-  made, when neither the account's last 24 hours nor the environment's day counts it; a sign-in's
-  last use whose sign-in is gone. One row a statement, each in a transaction of its own, the
+  made, when neither the account's last 24 hours nor the environment's day counts it; a sign-in
+  revoked or past its end over 30 days ago (#615), and then, in the same run, a sign-in's last use
+  whose sign-in is gone. One row a statement, each in a transaction of its own, the
   oldest first, at most 5,000 statements of a kind a run and 20,000 of ceremonies (the next run
   takes the rest, and the log says so). Anyone may make a ceremony by `begin`, and its limit (below:
   2 a second and a burst of 20 on each of the two instances) lets 14,440 be made in the hour between
@@ -185,14 +186,49 @@ execution's log, one line a kind.
   gives up. A kind that gives up is logged and left to the next run and does not fail the run (no
   count is kept across runs: the role can write nothing to keep it in); a kind that fails is
   logged, the next kind still runs, and the execution fails. A transaction of the sweep's holds at
-  most one row and that row's own ceremonies (a recovery's, by the key's cascade). A runner taken
-  over could delete live rows too, which signs people out and starts the counts of recoveries and
-  changes of address again; it can make nothing, change nothing but the address of an invitation
-  closed a day ago (below), which the clearing does anyway, read no hash, open invitation's
-  address or owner of a row, and only the runner's own account or its image's pipeline reaches
-  it. (Picking rows with
+  most one row and that row's own ceremonies (a recovery's, by the key's cascade). The runner's
+  delete of each kind is on the whole table, none of which has row-level security; a trigger on
+  each (`webauthn_ceremony_delete`, `page_pass_delete`, `auth_code_delete`, #702;
+  `recovery_delete`, `address_change_delete`, `sign_in_use_delete`, #709; before each row's
+  delete) refuses the role any row the sweep would not take, its condition the sweep's own column
+  for column, and a null (a ceremony or a code never used) admits nothing. Every other role is as
+  it was, and a recovery's ceremonies, which go with it by the key's cascade, are deleted as the
+  tables' owner: a live recovery is refused the runner, and so its ceremony stays. A use that
+  holds a row (a ceremony or a code spent, a recovery or a change of address used, a last use
+  moved by the guard) makes a runner's delete of it wait, and the trigger then judges the row as
+  the use left it: refused; a runner's delete refused first holds nothing, and the use goes on. A
+  runner taken over signs nobody out, ends no sitting on the sign-in host, breaks no ceremony,
+  recovery or change of address under way and starts no count again; it can make nothing, change
+  nothing but the address of an invitation closed a day ago (below), which the clearing does
+  anyway, read no hash, open invitation's address or owner of a row, and only the runner's own
+  account or its image's pipeline reaches it. (Picking rows with
   `for update skip locked` would need an update right, and one on `used_at` or `expires_at`
   would let a runner taken over make a used or expired row good again; the role is given none.)
+- **Sign-ins ended over 30 days ago** (#615), a kind of the sweep: a sign-in revoked (signed out, or
+  ended by a recovery or a removal) or past its end, 30 days of 24 hours before, whatever the
+  session's time zone. One that only went unused, which the guard refuses 30 days after its last
+  use, waits for its end, at most 90 days after it was made, so the runner reads no last use. Its
+  last use goes by the next kind in the same run: deleted with the sign-in, the statement would hold
+  the sign-in and then wait for the use, where an account's deletion holds the uses and then waits
+  for the sign-ins. Nothing holds a key to a sign-in, and a pass is the account's, going by its own
+  age. The account's security events still say when it signed in and out. No step clears a
+  revocation or moves an end later, so a sign-in due stays due. The runner's delete is on the whole
+  table, which has no row-level security; a trigger (`sign_in_delete`, before each row's delete, an
+  arm a rule of what the runner may delete) refuses the role any sign-in not ended 30 days ago,
+  whatever it sends, and leaves every other role as it was: a runner taken over signs nobody out. A
+  sign-out or an account's deletion that holds a sign-in makes the kind give up after its 200 ms;
+  one that comes while the runner holds it waits for it, and finds it gone. The 30 days are one
+  constant (`SystemDatabase.SignInKept`) that the statement and the trigger are written with. The
+  members page's "Last active" is read from the member's sign-ins to the team, so of a member none
+  of whose is left it says "Not active in the last 30 days" (`members.js`, which
+  `MembersPageRulesTests` holds to the constant): true of one whose sign-ins the runner deleted,
+  each ended that long ago, and of one never signed in, which the page cannot tell apart without the
+  rows.
+  - **Built without a ruling**, the shorter choice, to be put to the owner: the 30 days, which are
+    the logs' (#442 J3); and with them, the members page's words above, which say less than a
+    date. The two other ways: keep each account's latest sign-in to each team and delete only the
+    others, one dead row a membership, at a harder condition and trigger; or a column on the
+    membership for its last activity, written when a sign-in is made, which is a migration.
 - **When it stops, the owner is mailed** (`infra/modules/platform/runner_alert.tf`, behind the
   switch): once when an execution fails, and once when none has finished for three and a half
   hours. The mail's channel is made by hand, once ("Made once by hand", step 6).
@@ -219,7 +255,55 @@ execution's log, one line a kind.
   by how they ended (finished, given up, failed) and names none, and a team that failed fails the
   run. A run sends one update a team and no more, and none counts to the sweep's 5,000: a team
   makes at most ten invitations a day, so what one update holds is bounded by that.
-- **The deletion of the operator's records past their ages** (#674), after the clearing: in
+- **The deletion of audit entries past their 180 days**, after the clearing: an entry of
+  `team.audit_outbox` written over 180 days ago, by the database's own clock, is deleted, so that
+  the audit log keeps its 180 days (#433, ruling 39) and an address a change of address wrote
+  (ruling 100) goes with its entry, after its account is deleted too (#643). Team by team as the
+  clearing goes, with the same wait, counts and failure: a delete takes at most 1,000 of the
+  team's entries, in a transaction of its own, and is sent again while it takes 1,000, at most 20
+  times a team in a run, so that a backlog never meets the runner's 30 seconds a statement; a team
+  left at its 20 is counted ("at the most") and its rest is the next run's, and the teams after it
+  are still done. The runner reads of an entry its team, its id (by which a delete takes its
+  1,000) and its time, and nothing it says, and its own policies on the table (`system_read`,
+  `system_delete`) show it and let it delete only the entries past their 180 days: the delete's
+  policy is all that keeps a younger entry from a delete that names no column, and a test sends
+  one. An entry's time is the database's own: the roles that add entries (the web server's, the
+  sign-in service's and the guard's) may insert every column but `at`, which its default writes,
+  so none can backdate an entry into the deletion or postdate one past its 180 days (a test sends
+  each one's); the insert of the whole table they were given before is taken back by the policy
+  script. A trigger or a step that adds an entry names its columns and never `at`. No step
+  updates or deletes an entry, and an entry being added is no row the delete takes, so the delete
+  and any step that writes an entry never wait for each other; only another delete of the same
+  entries does. The runner runs every hour, so a delete takes the entries that passed their 180
+  days since the run before, and it finds the team's entries by the key's team: no index on the
+  time is kept, and none is counted to the sweep's 5,000.
+- **The deletion of the support reader's entries past their 180 days** (#678), after the audit
+  entries': an entry of `operator.support_entry` whose hour ended over 180 days ago, by the
+  database's own clock, a day being 24 hours whatever the session's time zone, is deleted. An
+  entry holds the reader's login, a person's address, and the reason given, which may name a
+  team's people; 180 days is the audit log's, and the team's audit row of the same entry (which
+  says a support reader and the reason, never who) goes then too. No ruling gives the entries a
+  time: 180 days, and the deletion of the entries alone and not of anything else the reader
+  leaves, are the choices made here. The runner is given nothing on the table: it runs one
+  function of the guard's, `guard.support_forget()`, which runs as the guard's owner, deletes
+  every such entry in one statement, of every team, a purged team's among them (an entry's team
+  is a bare id), and answers how many; the age is fixed in its body, it takes no argument, and
+  its search path is fixed like every function of ours. The runner calls it as the web server
+  enters the guard, by the way in (`Transaction.WayInAsync`), whose texts are listed and held
+  exactly by the statement check's test of the data layer's doors: the check refuses a function
+  of ours in a statement, and makes no exception for this one. A test runs it in zones of both
+  hemispheres, an entry half an hour either side of 180 days. In one transaction with the same
+  wait, count and failure as the other kinds. The guard reads a login's latest entry, live for an
+  hour, and never one ended 180 days ago while the reader is in; adding an entry and reading one
+  take no lock the deletion takes, so they never wait for each other; only another deletion does.
+  For it `guard_owner` may delete the entries, on the whole table: the age is the function's
+  alone. A held guard login gains nothing by that right: the one login that takes `guard_owner`
+  is the `migrate` step's, which takes `migrator` too, the table's owner, and could delete any
+  entry already. What the right does change is what the guard's functions can do as their owner:
+  a test holds that no other function `guard_owner` owns deletes anything, and none of them
+  runs a statement it builds, so the deletion is the only way in, and the support reader, the
+  web server and the sign-in service cannot run it.
+- **The deletion of the operator's records past their ages** (#674), after the support reader's entries': in
   `operator`, by the database's own clock, a day being 24 hours whatever the session's time zone,
   an action's address and owner's name go a day after its approval, or, never approved, a day
   after its touch expired (an approved action starts within the hour or is ended refused, and
@@ -261,7 +345,18 @@ execution's log, one line a kind.
   `https://cloud.google.com/run/pricing`). Cloud Scheduler is $0.10 a job a month, with three
   jobs free per billing account (`https://cloud.google.com/scheduler/pricing`).
 - **Not yet**: the purge of what a team or an account leaves when it is deleted, and the ledger
-  of replays; each comes with its own piece and its own grants.
+  of replays; each comes with its own piece and its own grants. The purge's own deletes meet the
+  triggers that bound the runner's (above, #702, #709): it deletes a purging team's passes, codes
+  and ceremonies by team, which `page_pass_delete`, `auth_code_delete` and
+  `webauthn_ceremony_delete` refuse today, and its sign-ins, which the deletion of sign-ins ended
+  over 30 days ago (#705) bounds with a trigger of its own, `sign_in_delete`. Whichever lands
+  second adds to each of those four an arm that admits a row of a team that is purging and
+  nothing else, with a test. `sign_in_use_delete` owes none: the purge deletes the sign-ins first
+  and their last uses after, as uses whose sign-in is gone, which its rule admits, as it admits
+  the deletion of sign-ins ended over 30 days ago, whose last uses go after them. The purge
+  deletes no recovery or change of address. Nor the export of the audit log
+  to long-term storage, each team's BigQuery dataset (#434 B10; #443 K4): until it is built the
+  outbox is the log's only copy, and an entry is gone for good at 180 days.
 
 **Two scripts and a test.** A script is a list of rules, each a query that answers the statements
 that would make it hold, so a run changes only what differs and lists each change. The roles
@@ -273,7 +368,9 @@ function of ours that is no longer on the list (a release that changes a functio
 leaves the old one behind), and a right on a whole table or a column that an earlier release gave
 and the policy script names as withdrawn (`Policies.Withdrawn`), which it takes back before it
 gives the columns that are still given: the sign-in service's update of a whole account, and of
-an account's birth date and country, which no step changes once declared. The catalog test reads the database as the release leaves it and
+an account's birth date and country, which no step changes once declared, and its update of a
+whole membership and of a whole sign-in (a membership's role, scope and consent and a sign-in's
+end are given again). The catalog test reads the database as the release leaves it and
 holds it to exact lists: a role that is not ours or the instance's, a superuser beside the
 instance's own, a login holding a role it is not listed with, a schema or a grant on one, a right
 on the database beside connecting for each login, a table that is neither in `team` nor on the table
@@ -393,13 +490,13 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | Table | Holds |
 |---|---|
 | `account.user_account` | a user: one account per address, kept lower-case. Its birth date, from which 13, 16 and 18 are worked out, and its country of residence, two upper-case letters of ISO 3166-1 (`0006`): asked when an invitation is accepted. A birth date is 1900-01-01 or later. An account made before the column has none until it is given one |
-| `account.sign_in` | one user signed in to one team, found by the SHA-256 of its token; the token itself is never in the database |
+| `account.sign_in` | one user signed in to one team, found by the SHA-256 of its token; the token itself is never in the database. Kept until 30 days after it ended, revoked or past its end: the job runner deletes it then (below), and a trigger (`sign_in_delete`) refuses the runner any other |
 | `account.sign_in_use` | a sign-in's last use, in a row of its own with no key to the sign-in, so that a request held open does not keep the sign-in from being ended |
 | `operator.team` | the registry of teams, with the status the guard reads, which names each status it admits: `active`, to every member; `deleted` with its 14 days running, to a support membership alone, read-only (ruling 109); no other. A team its owner deletes is `deleted`, with its mark (`0010`): when, when its 14 days end (`purge_after`, after which it cannot be restored) and by whom, a plain id; `purging` once it is taken for the purge. The three are set together with either status and empty with any other, and how a mark moves is held by a trigger ("A team being deleted" below) |
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
 | `team.person` | the team's record of someone, with the name the team wrote |
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it. An admin's is never scoped (`0007`; #433, ruling 103) |
-| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log |
+| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It names the membership's account and its person by id, so that the members page's log names whom a removed membership was of (the person stays in the team; an entry written before the person was named reads "a former member"). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log. Kept 180 days: the job runner deletes an entry written before that (below), and nothing copies one anywhere yet |
 | `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day, until the job runner clears it 25 hours after the invitation was made). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent; both are carried to the membership ("Who may join" below). An owner's is never scoped and carries no consent, and an admin's is never scoped (`0007`). Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's. The name its user gave it, or none (`label`, `0009`): trimmed, 1 to 60 characters, no control or format character |
 | `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists; bound to an account, and to nothing else, where it adds a passkey to it (`user_id`, `0009`) |
@@ -452,11 +549,11 @@ makes can be run by nobody until the script says who.
 
 | Role | May |
 |---|---|
-| `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
-| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. In `guard`: run `guard.operator_forget`, which deletes the operator's records past their ages; nothing on the records themselves, not even to read one. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or other function of the guard's |
+| `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox, every column but when an entry was written. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed), and of a sign-in one (when it was ended); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65), of one changing its role, its scope and a guardian's consent only (whose it is, its team, its person, and a support membership's reason, mark and end are written when it is made, so that no statement moves a membership to another account); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries, every column but when one was written, and read them, column by column, for the members page's log. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
+| `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). Delete a sign-in revoked or past its end over 30 days ago, reading of it its id, when it was revoked and when it ends; never its account, team, hash or last use. Of each it deletes only those the sweep takes: the right is on the whole table, and a trigger on each (`webauthn_ceremony_delete`, `page_pass_delete`, `auth_code_delete`, `recovery_delete`, `address_change_delete`, `sign_in_delete`, `sign_in_use_delete`) refuses the role any other, as the tables have no row-level security. In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `team` too: delete an audit entry written over 180 days ago, and see only those, by its own policies (`system_read`, `system_delete`), reading of each its team, its id and when it was written and nothing it says, who acted or on what. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. In `guard`: run `guard.support_forget`, which deletes the support reader's entries whose hour ended over 180 days ago, and `guard.operator_forget`, which deletes the operator's records past their ages; nothing on the entries or the records themselves, not even to read one. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or other function of the guard's |
 | `master_role` (the master tool) | in `operator` alone: its own five tables (`operator_account`, `operator_credential`, `operator_enrolment`, `operator_session`, `operator_ceremony`), adding rows; of an account, the update right on `removed_at` alone, which no statement uses yet but which a row lock asks for (a step holds the account first); of a key, moving its counter and last use, and deleting it (an enrolment that replaces the keys); of an enrolment, a session and a ceremony, marking it used or ended and nothing else. Reads the registry (`operator.team`). Nothing in `account` or `team`, no function of the guard's |
-| `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row); reads the times of the operator's actions, ceremonies, enrolments and sessions (and an address's action) and deletes those past their ages (`guard.operator_forget`, the one function of its own that deletes: the right is on the whole tables) |
+| `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row); adds and reads the support reader's entries, and deletes those past their 180 days (`guard.support_forget`); adds a team's audit entry when the reader enters, every column but when it was written; reads the times of the operator's actions, ceremonies, enrolments and sessions (and an address's action) and deletes those past their ages (`guard.operator_forget`). These are the two functions of its own that delete, each on its own tables: the right is on the whole tables |
 | `migrator` | owns the tables. Row-level security is forced on it like on anyone; its policy sees every row |
 
 **Who acted** (#433, ruling 90). A membership's audit row, which the trigger writes, names the
@@ -1034,7 +1131,7 @@ them, a new address can be asked for.
   ceremonies) and changes of address. The two statements that cross teams are in
   `SignInAcrossTeamsSql.cs`, with their reasons. No mail is sent.
 - **What stays**: each team's person rows and their names (#434 B8), the team's data, its audit
-  rows (with an address, under ruling 100, for their 180 days), invitations to the account's
+  rows (with an address, under ruling 100, for their 180 days, when the job runner deletes them), invitations to the account's
   address and invitations its person made that were not pending (the job runner clears their
   address 25 hours after each was made). Those to the account's address
   or naming its person stay because invitations by mail make none for a live member or their
@@ -1053,7 +1150,8 @@ while the 14 days run (below). Its rows stay until the purge.
   (`operator.team_status_moves`, in the policy script): a mark is whole or absent, a team is
   made unmarked, and a move into, within or out of a mark is one of three, by the sign-in
   service's role and no other (the superuser's and the migrator's included): `active` to
-  `deleted` (now, purged 14 days on); `deleted` to `active` while the 14 days run (the restore,
+  `deleted` (now, purged 14 days on, counted in UTC as the statements count them, so that a
+  session whose zone changes its clocks within them agrees); `deleted` to `active` while the 14 days run (the restore,
   the mark emptied); `deleted` kept while they run with `purge_after` brought to now (purge now).
   The sign-in service's role writes the row by these alone (its `update` is on the four columns);
   a status that is not a mark (a team suspended by hand) moves as before. The moves to `purging`
@@ -1069,14 +1167,26 @@ while the 14 days run (below). Its rows stay until the purge.
   (`for update`), which must be `deleted` with its 14 days running; the team's lock (the owner's
   membership, as every members step takes it, asked again where the owner changed while it
   waited); the account's own owner membership of the team (`for share`): an admin or anyone else
-  is refused; for purge now, the name typed; then the move, the team's audit row (`team
-  restored`, `team to be purged now`, by the account as `user`) and the account's event.
+  is refused; for purge now, the name typed; then the move, with the account named as the
+  transaction's actor, and the account's event. The team's audit row is the registry's trigger's
+  (below).
   Every step that takes the registry row and the team's lock takes the row first, so none waits
   on another in a cycle; the members page's steps take the team's lock and never the row.
-- **An acceptance of an invitation** shares the registry row (`for key share`) before the
-  invitation and the team's lock, and accepts only into an `active` team: a mark, which holds
-  the row, waits for an acceptance under way, or the acceptance waits for the mark and is
-  refused. A plain change of the row (a status by hand) does not wait on the share.
+- **Every move of a mark is in the team's audit log**: a trigger on `operator.team`
+  (`operator.team_mark_audit`, in the policy script, after the row is written) writes the team's
+  audit row for the mark (`team marked for deletion`), the restore (`team restored`) and purge
+  now (`team to be purged now`), whatever statement made it, a bare update included, as
+  `team.membership_audit` does for a membership. It names the actor the sign-in service set for
+  the transaction (the owner's account, as `user`), or else the role that wrote; its detail is the
+  status before and after and the mark. A change that moves no mark (a status set by hand) writes
+  nothing there. The steps write no audit row of their own.
+- **An acceptance of an invitation** shares the registry row (`for share`) before the
+  invitation and the team's lock, and accepts only into an `active` team: any change of the
+  row, a mark or a plain change of its status by hand, waits for an acceptance under way, or the
+  acceptance waits for the change and reads the status it left. No step waits in a cycle: every
+  step that takes the row takes it before the team's lock (the mark, the restore, purge now, an
+  acceptance), the job runner's claim takes the row alone, and nothing that holds the team's
+  lock changes the row.
 - **Deleting an owner's account** is refused while it owns a team, marked or not: the page says,
   for a team being deleted, to purge it now and come back after the purge, or to restore it and
   hand it over.
@@ -1184,6 +1294,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
 | | |
 |---|---|
 | `POST /api/members/read` | given a team's pass: the pass's account's row shared and the pass read again (as `/account` does), then the account's live membership of the pass's team read again with its role, since a pass carries no role and `team` checks only that the membership is live. An owner or an admin is answered the role, every live member, every pending invitation, the team's people who may be invited again (not removed, with no membership, live or ended, and no pending invitation) and the support list's people whose accounts exist, by id and name ("Support let in by a team" below); an engineer, the role and the pending invitations they made, and no member at all (ruling 93). Everyone else is refused alike (`400 {"error":"refused"}`, the reason in the log): a driver, a viewer, a support membership, an account's pass, an expired pass, the pass of a team where the account is none of the three (whatever it is in another), a member removed or ended after the pass was given, a team no longer active |
+| `POST /api/members/audit` | given a team's pass and the id of the last entry of the page before (`null` for the first): a page of the team's audit log, newest first, to an owner or an admin (built without a ruling; "The team's audit log" below). Answers `{"entries":[…],"more":…}`: at most 50 entries, each with its id, when it was written, who acted by kind (`actorKind`) and, where that is a person of the team, by the person's name (`actorName`), the action, the person of the membership or invitation it names (`target`) and its detail in parts (`details`: each a `kind` with its `text`, the `name` of the team's person it names, or its time `at`; never an id); `more` says there are older ones, asked for with the last entry's id. Everyone else is refused alike, as by the read (`400 {"error":"refused"}`, the reason in the log) |
 | `POST /api/members/invite` | given a team's pass, a role, an address, and a new person's name or one of the team's people (the other null): the invitation made and mailed, by the owner or an admin to be an admin, an engineer, a driver or a viewer, by an engineer to be a driver or a viewer (rulings 93 and 102); `200 {"invited":true}`. Not made now, with nothing written or mailed, `429 {"error":"not-now"}`, one answer that says nothing of why or of another team (the reason in the log, without the address): a count reached, the address an account's with a membership of the team, an earlier invitation to it the actor may not revoke, a person who may not be invited. A mail that cannot be sent, or not within 5 seconds, leaves nothing and answers `503`. Refused alike (`400`): any other reader, a role that is not one of the four or that the actor's does not invite, a name that cannot be one, an address that is not plain, a request with both a name and a person or neither, and one that asks for more (an invitation scoped, or with a guardian's consent, or naming who invited) |
 | `POST /api/members/invitation/revoke` | given a team's pass and a pending invitation's id: the members step's locks (below), the invitation read again under them, then one update that finds it pending sets its `revoked_at`, and the team's audit row is written in the same transaction (`invitation revoked`, by the acting member's person, naming the invitation and its role, and not its address). Answers `{"revoked":true}`. Refused alike, nothing written: anyone the read refuses, an invitation of another team, one accepted, revoked, expired or that does not exist, and one the actor may not revoke |
 | `POST /api/members/remove` | given a team's pass and a membership of its team: the membership removed, with every way in its account had to the team (below); `200 {"removed":true}`. Refused alike (`400`, the reason in the log): the owner's membership, the actor's own, an admin's or any by an admin but an engineer's, a driver's or a viewer's (ruling 91), any by an engineer, a driver or a viewer, a membership of another team or of none, a pass that is not a team's and unexpired, and an actor no longer a live member |
@@ -1206,6 +1317,38 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   carries one.
 - **Every statement binds its team** (`SignInSql`, "The members page"); none crosses teams. The
   page puts every text in as text.
+- **The team's audit log** (#434 B9). **Built without a ruling: owner and admins.** They alone see
+  it, as they alone see members' addresses, which a change of address writes into the log
+  (#433, ruling 100); the owner may rule otherwise. The members page shows it in a section of its
+  own, closed until it is asked for and read again from its newest entry whenever the team is
+  shown afresh: newest first, 50 entries at a time, "Show older" asking for the page after the
+  last entry shown (by its id: an entry's id is a version 7 UUID, so the table's key reads the
+  entries in the order they were written, and no index is added); no search. The page puts words
+  to each action from a fixed table and shows an action it has none for as written, never leaving
+  one out. Who acted is the person's name where a member acted (`person`), or an account with a
+  membership of the team, live or ended (`user`); "Inferno Racing support" for the operator (a
+  team made, a break-glass) and for the support reader, whose login is never read; "the service"
+  for a database role (a job, a change made outside the services), which the service answers as
+  `database role` with no role's name, since a login can be a person's address. A detail is
+  answered in parts, read by the entry's action from the shapes its writers give it
+  (`AuditDetails`), and the page puts words to each: a member, a person, an owner or who confirmed
+  a guardian's consent by the name of the team's person their id is (a member by the person the
+  membership trigger names, else by the account's membership, ended or not; a person's whether
+  removed or not), and as "a former member" where the team has none; a removal, whose membership
+  is gone, is said to be of the member its detail names; a role as the members list says it; a time (when a membership ends, when a
+  guardian's consent was confirmed) in the reader's own clock; a support reason, a support
+  reader's reason and a free text (a change of address, its addresses included) as written; "let
+  in by Inferno Racing" only in an entry the operator wrote, so that a reason typed by a member
+  cannot claim it; and a part of no known shape, or any detail of an action not known, labelled
+  "Also recorded", never left out. No id is answered but an entry's own: an id in a text is the
+  name of the team's person it is, or "an id". The page says the log goes back 180 days, the
+  time it is kept (ruling 39). The statements hold the role as well as the step: sent for an
+  account that is no live owner or admin of the active team, the log's and the names' answer no
+  row. `signin_role` reads `team.audit_outbox` of every team by a policy of `true`, column by
+  column, and the statements bind the team, as for memberships.
+- **A team that is not active has no log shown**: the read refuses a team whose status is not
+  `active` as the members page is refused, and shows the log again once the status is `active`.
+  A purge takes the log with the team's rows (its key cascades from the anchor row).
 - **The read takes no lock but the account's share**, so a role changed while it reads can be
   answered once as it was when the read began.
 - **A members step that changes something takes its locks in one order**
@@ -1575,10 +1718,9 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   What the job prints holds no address and no reason.
 - **Open** (`SignInDatabase.OpenBreakGlassAsync`), in one transaction named as the operator: plain
   read of the list's row (naming its account); the support account held (`for no key update`);
-  the list's row read again, shared; the team in the registry, read unlocked (active, or
-  refused; not yet held: a team's deletion mark that commits between this read and the team's
-  lock is not seen, and a hold of the registry row comes with the mark's own guard on status
-  moves); the team's
+  the list's row read again, shared; the team's registry row, shared (`for share`, under the
+  sign-in service's right to update a team's status, which `team_status_moves` bounds) and its
+  status read under it (active, or refused); the team's
   lock (`HoldTeam`: a team with no owner has none and is refused, as it could take no member);
   the account's membership of the team `for update`: live refuses (the account is in already, by
   the team's grant or a break-glass), an ended support membership is removed. Then the team's
@@ -1645,8 +1787,12 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   while the team removes that account's ended membership (it opens after); an end while the
   support account picks the team (the pick then finds nothing, and a pass taken before the end
   ends with it); the web server removing an earlier break-glass's person while an opening is
-  under way (the opening's own person is untouched, and its removal refused once committed).
-  Every one takes the support account first and the team's lock after.
+  under way (the opening's own person is untouched, and its removal refused once committed); a
+  stand-in for a team's deletion mark holding the registry row and moving the status (the
+  opening waits, then is refused). Every one takes the support account first and the team's
+  lock after; the opening shares the registry row between the two, the order a deletion mark
+  takes it in (the row for update, then the team's lock), and no grant or step of the members
+  page takes that row, so there is no circle.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
 three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
@@ -1992,8 +2138,8 @@ rule grants.
 - The pipeline makes it as the project's owner (`bootstrap.sh`), and Storage's API is the one
   the bootstrap turns on for the state bucket, so nothing is granted for it. Staging's
   Organization policies in effect limit no retention period, soft delete or location. Production's
-  have not been read: the bootstrap does not show the Organization's storage policies, and one
-  that limits retention periods would refuse the apply that makes the bucket.
+  have not been read: `bootstrap/policies.sh production`, under the owner's login, shows them, and
+  one that limits retention periods would refuse the apply that makes the bucket.
 - It holds a few kilobytes: nothing a month.
 
 ## The operator's log
@@ -2361,7 +2507,7 @@ infra/
                           one right; the spend cap;
                           turning a disabled site back on; the DNS records a name needs;
                           making a team; the mail key and its proof; who passes IAP to the
-                          master tool
+                          master tool; the Organization's policies
   spend_caps.json         each project's Cloud Run spend cap, which spend_cap.sh sets and checks
 .github/workflows/
   build-cloud.yml               builds and tests; holds no identity in Google Cloud
@@ -2415,7 +2561,12 @@ infra/
      The jobs are the run's own, told the other database for that execution alone. Roles belong
      to the instance, so making them from nothing is not rehearsed; schemas, who may connect, the
      files, the policy script and the catalog test are. A failure is the commit's: it is not
-     marked, and the next commit that fixes it is. It adds a few minutes to a run;
+     marked, and the next commit that fixes it is. It adds a few minutes to a run. The database
+     is the run's own, `rehearsal_<when the step began>_<the build's id>`, so runs that overlap
+     never meet; before making it the step drops any other `rehearsal_` database made longer ago
+     than staging's timeout, whose run is over, and any named plainly `rehearsal` (which no run
+     makes now), and leaves the rest. One it could not drop, or
+     could not list, is said so in the log and left for a later run;
    - `mark` (staging): the image gets the tag `staging-<commit>`, which is what production
      looks for. It is last, so only a commit whose whole run passed can be released.
 4. **GitHub Actions reads the result**: the build's state and the step that failed, never its log.
@@ -2445,6 +2596,10 @@ repository either: pass them on the command line and do not commit what the scri
 The script makes the project, turns on the first APIs, and makes the state bucket, the pipeline's
 identity, GitHub's link, the topic, the trigger (with its one right, step 1b) and a budget alert (¥5,000 a month in staging,
 of which the database is about ¥2,000; ¥3,000 in production), held to that amount at each run.
+It ends by showing the Organization's policies in effect on the project (`bootstrap/policies.sh`,
+which changes nothing and can be run alone, as the owner, before a release that asks the project
+for something new). Each is limited, with its rules, or has no limit in effect, or could not be
+read, which says nothing of whether it is set.
 It can be run again at any time; it has to be run again after a change to `bootstrap/frame.yaml`
 or to the script, and after a deploy workflow is renamed.
 

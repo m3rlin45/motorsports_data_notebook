@@ -42,6 +42,15 @@ public sealed class SystemDatabase(MainDatabase database)
     public static readonly TimeSpan LongestWait = TimeSpan.FromMilliseconds(200);
 
     /// <summary>
+    /// How long a sign-in is kept after it ended, revoked or past its end (#615), as PostgreSQL
+    /// reads an interval: the sweep's statement (<see cref="SystemSql.SweepSignIn"/>) and the
+    /// trigger that bounds the runner's delete (Functions.cs) are written with it, and the members
+    /// page says a member with no sign-in left was not active in that long (members.js, which a
+    /// test holds to it). Built without a ruling: 30 days are the logs' (#442 J3).
+    /// </summary>
+    public const string SignInKept = "30 days";
+
+    /// <summary>
     /// The sweep of the account tables: what has expired or been used and is past its age, of
     /// every account, deleted kind by kind (<see cref="SystemSql"/>).
     /// </summary>
@@ -55,6 +64,7 @@ public sealed class SystemDatabase(MainDatabase database)
         swept.Add(await SweepAsync("codes", SystemSql.SweepCode, MostOfAKind, cancel));
         swept.Add(await SweepAsync("recoveries", SystemSql.SweepRecovery, MostOfAKind, cancel));
         swept.Add(await SweepAsync("changes of address", SystemSql.SweepAddressChange, MostOfAKind, cancel));
+        swept.Add(await SweepAsync("sign-ins ended over 30 days ago", SystemSql.SweepSignIn, MostOfAKind, cancel));
         swept.Add(await SweepAsync("uses of a sign-in that is gone", SystemSql.SweepSignInUse, MostOfAKind, cancel));
         return swept;
     }
@@ -105,31 +115,136 @@ public sealed class SystemDatabase(MainDatabase database)
     }
 
     /// <summary>
-    /// The clearing of closed invitations' addresses (<see cref="SystemSql.ClearInvitationAddresses"/>):
-    /// team by team through the registry, by id, one update a team in a transaction of its own. A
-    /// team whose invitation another transaction holds past <see cref="LongestWait"/> is given up,
-    /// and one whose update fails otherwise is failed; either is left to the next run, and the next
-    /// team is still cleared. A run sends one statement a team and no more: what one holds is
-    /// bounded by the invitations a team may make (<see cref="SystemSql.ClearInvitationAddresses"/>),
-    /// so <see cref="MostOfAKind"/> is not needed here. The teams are counted by how they ended,
-    /// and none is named: the log holds no team's id.
+    /// The clearing of closed invitations' addresses (<see cref="SystemSql.ClearInvitationAddresses"/>),
+    /// team by team (<see cref="TeamByTeamAsync"/>). What one update holds is bounded by the
+    /// invitations a team may make (<see cref="SystemSql.ClearInvitationAddresses"/>), so
+    /// <see cref="MostOfAKind"/> is not needed here.
     /// </summary>
     /// <param name="cancel">Stops the clearing between two teams.</param>
-    /// <returns>
-    /// How many addresses were cleared, how many teams ended each way, and how the clearing ended:
-    /// failed where any team failed, or the registry could not be read; given up where any was.
-    /// </returns>
-    public async Task<Swept> ClearAddressesAsync(CancellationToken cancel)
+    /// <returns>How many addresses were cleared, how many teams ended each way, and how the clearing ended.</returns>
+    public Task<Swept> ClearAddressesAsync(CancellationToken cancel) =>
+        TeamByTeamAsync("addresses of closed invitations", SystemSql.ClearInvitationAddresses, None.Value, null, Cleared, cancel);
+
+    /// <summary>
+    /// The most audit entries one statement deletes (<see cref="SystemSql.DeleteAgedAuditEntries"/>):
+    /// a team's backlog goes a thousand at a time, each in a transaction of its own, so that no
+    /// statement comes near the database's limit on one (30 seconds, the runner's login's).
+    /// </summary>
+    public const int MostAuditEntriesAStatement = 1000;
+
+    /// <summary>
+    /// The most statements of the deletion of audit entries a run sends a team: what is left of a
+    /// team's backlog past them the next run takes, and the run says so, so that one team's
+    /// backlog neither holds the teams after it nor runs the job past its time.
+    /// </summary>
+    public const int MostAuditStatementsATeam = 20;
+
+    /// <summary>
+    /// The deletion of audit entries past their 180 days (<see cref="SystemSql.DeleteAgedAuditEntries"/>),
+    /// team by team (<see cref="TeamByTeamAsync"/>): at most <see cref="MostAuditEntriesAStatement"/>
+    /// a statement, and the team's statement sent again while one deletes that many, at most
+    /// <see cref="MostAuditStatementsATeam"/> times a team.
+    /// </summary>
+    /// <param name="cancel">Stops the deletion between two statements.</param>
+    /// <returns>How many entries were deleted, how many teams ended each way, and how the deletion ended.</returns>
+    public Task<Swept> DeleteAgedAuditEntriesAsync(CancellationToken cancel) =>
+        TeamByTeamAsync(
+            "audit entries past 180 days",
+            SystemSql.DeleteAgedAuditEntries,
+            new AtMost(MostAuditEntriesAStatement),
+            MostAuditEntriesAStatement,
+            Deleted,
+            cancel
+        );
+
+    /// <summary>
+    /// The support reader's entries whose hour ended over 180 days ago, deleted by the guard's
+    /// function (Functions.cs), which answers how many. An entry holds the reader's login, a
+    /// person's address, and the reason given, free text that may name a team's people. The role is
+    /// given nothing on the entries: the age is the function's, and nothing this sends widens it.
+    /// Not team by team: an entry's team is a bare id, and one whose team is purged stays all the
+    /// same. No step updates or deletes an entry, the guard's read takes no lock, and one being
+    /// added is no row the delete takes, so it waits only for another run's deletion. A call of the
+    /// guard's, which the statement check refuses in a statement, so it goes by the way in as the
+    /// web server's entry does (<see cref="Transaction.WayInAsync{TRow}"/>; #678).
+    /// </summary>
+    internal const string ForgetSupportEntries = "select guard.support_forget() as deleted";
+
+    /// <summary>
+    /// The deletion of the support reader's entries past their 180 days
+    /// (<see cref="ForgetSupportEntries"/>): one call of the guard's function for every
+    /// entry, in a transaction of its own, which gives up past <see cref="LongestWait"/> as every kind
+    /// does and is left to the next run, and fails the run where it fails otherwise.
+    /// </summary>
+    /// <param name="cancel">Stops the deletion before it is sent.</param>
+    /// <returns>How many entries were deleted, and how the deletion ended.</returns>
+    public async Task<Swept> DeleteAgedSupportEntriesAsync(CancellationToken cancel)
     {
-        const string kind = "addresses of closed invitations";
-        var (rows, finished, gaveUp, failed) = (0, 0, 0, 0);
+        const string kind = "support reader's entries past 180 days";
+        try
+        {
+            var rows = await database.InTransactionAsync(
+                Role,
+                async transaction =>
+                {
+                    await transaction.WaitAtMostAsync(LongestWait);
+                    return (await transaction.WayInAsync<SupportForgotten>(ForgetSupportEntries, null)).Deleted;
+                },
+                cancel
+            );
+            return new Swept(kind, rows, SweepEnd.NoneLeft, null);
+        }
+        catch (DatabaseException waited) when (waited.SqlState is LockNotAvailable or DeadlockDetected)
+        {
+            return new Swept(kind, 0, SweepEnd.GaveUp, waited.Message);
+        }
+        catch (DatabaseException failed)
+        {
+            return new Swept(kind, 0, SweepEnd.Failed, failed.Message);
+        }
+    }
+
+    /// <summary>
+    /// A kind that goes team by team through the registry, by id: a statement a team, bound to it,
+    /// in a transaction of its own. A team whose row another transaction holds past
+    /// <see cref="LongestWait"/> is given up, and one whose statement fails otherwise is failed;
+    /// either is left to the next run, and the next team is still done. Where the statement writes
+    /// at most a given number of rows, it is sent again while it writes that many, at most
+    /// <see cref="MostAuditStatementsATeam"/> times a team; a team left so is counted, and the rest
+    /// of it is the next run's. Otherwise a run sends one statement a team. The teams are counted by
+    /// how they ended, and none is named: the log holds no team's id.
+    /// </summary>
+    /// <param name="kind">What the rows are, in words for the run's log.</param>
+    /// <param name="statement">The team's statement, which answers how many rows it wrote.</param>
+    /// <param name="arguments">Its arguments, beside the team.</param>
+    /// <param name="most">The most rows the statement writes; null where it is not bounded so.</param>
+    /// <param name="done">What it does to each row, in the run's log.</param>
+    /// <param name="cancel">Stops the kind between two statements.</param>
+    /// <returns>
+    /// How many rows the statements wrote, how many teams ended each way, and how the kind ended:
+    /// failed where any team failed, or the registry could not be read; given up where any was;
+    /// at the most where a team was left at its most statements.
+    /// </returns>
+    private async Task<Swept> TeamByTeamAsync<TArguments>(
+        string kind,
+        Statement<TArguments, None> statement,
+        TArguments arguments,
+        int? most,
+        string done,
+        CancellationToken cancel
+    )
+        where TArguments : notnull
+    {
+        var (rows, finished, atMost, gaveUp, failed) = (0, 0, 0, 0, 0);
         string? firstGaveUp = null, firstFailed = null;
         Swept Ended(SweepEnd end)
         {
-            var teams = $"teams: {finished} finished, {gaveUp} given up, {failed} failed";
+            var teams = most is null
+                ? $"teams: {finished} finished, {gaveUp} given up, {failed} failed"
+                : $"teams: {finished} finished, {atMost} at the most, {gaveUp} given up, {failed} failed";
             return failed > 0 || end == SweepEnd.Failed
-                ? new Swept(kind, rows, SweepEnd.Failed, firstFailed, Cleared, teams)
-                : new Swept(kind, rows, end, end == SweepEnd.GaveUp ? firstGaveUp : null, Cleared, teams);
+                ? new Swept(kind, rows, SweepEnd.Failed, firstFailed, done, teams)
+                : new Swept(kind, rows, end, end == SweepEnd.GaveUp ? firstGaveUp : null, done, teams);
         }
 
         try
@@ -139,22 +254,36 @@ public sealed class SystemDatabase(MainDatabase database)
                 var team = await database.InTransactionAsync(Role, transaction => transaction.ReadOptionalAsync(SystemSql.NextTeam, new TeamAfter(after)), cancel);
                 if (team is null)
                 {
-                    return Ended(gaveUp > 0 ? SweepEnd.GaveUp : SweepEnd.NoneLeft);
+                    return Ended(gaveUp > 0 ? SweepEnd.GaveUp : atMost > 0 ? SweepEnd.Most : SweepEnd.NoneLeft);
                 }
 
                 after = team.Id;
                 try
                 {
-                    rows += await database.InTransactionAsync(
-                        Role,
-                        async transaction =>
+                    for (var sent = 1; ; sent++)
+                    {
+                        var wrote = await database.InTransactionAsync(
+                            Role,
+                            async transaction =>
+                            {
+                                await transaction.WaitAtMostAsync(LongestWait);
+                                return await transaction.RunAsync(statement, arguments, team.Id);
+                            },
+                            cancel
+                        );
+                        rows += wrote;
+                        if (most is not { } bound || wrote < bound)
                         {
-                            await transaction.WaitAtMostAsync(LongestWait);
-                            return await transaction.RunAsync(SystemSql.ClearInvitationAddresses, None.Value, team.Id);
-                        },
-                        cancel
-                    );
-                    finished++;
+                            finished++;
+                            break;
+                        }
+
+                        if (sent == MostAuditStatementsATeam)
+                        {
+                            atMost++;
+                            break;
+                        }
+                    }
                 }
                 catch (DatabaseException waited) when (waited.SqlState is LockNotAvailable or DeadlockDetected)
                 {
@@ -231,6 +360,9 @@ public sealed class SystemDatabase(MainDatabase database)
     /// <summary>What the clearing does to a row, in the run's log.</summary>
     private const string Cleared = "cleared";
 
+    /// <summary>What the deletion of old audit entries does to a row, in the run's log.</summary>
+    private const string Deleted = "deleted";
+
     /// <summary>A statement waited past <see cref="LongestWait"/> for a row another transaction held.</summary>
     private const string LockNotAvailable = "55P03";
 
@@ -241,13 +373,20 @@ public sealed class SystemDatabase(MainDatabase database)
 /// <summary>How many of the operator's records the guard's function deleted (<see cref="SystemDatabase.ForgetOperatorRecords"/>).</summary>
 internal sealed record OperatorForgotten(int Deleted);
 
+/// <summary>How many of the support reader's entries the guard's function deleted (<see cref="SystemDatabase.ForgetSupportEntries"/>).</summary>
+internal sealed record SupportForgotten(int Deleted);
+
 /// <summary>How a kind of the sweep ended in a run.</summary>
 public enum SweepEnd
 {
     /// <summary>A statement found nothing of the kind due.</summary>
     NoneLeft,
 
-    /// <summary>The run sent the most statements of the kind it sends (<see cref="SystemDatabase.MostOfAKind"/>; of ceremonies <see cref="SystemDatabase.MostCeremonies"/>); the next run goes on.</summary>
+    /// <summary>
+    /// The run sent the most statements of a kind it sends (<see cref="SystemDatabase.MostOfAKind"/>;
+    /// of ceremonies <see cref="SystemDatabase.MostCeremonies"/>), or of a team
+    /// (<see cref="SystemDatabase.MostAuditStatementsATeam"/>); the next run goes on.
+    /// </summary>
     Most,
 
     /// <summary>
@@ -260,7 +399,7 @@ public enum SweepEnd
     Failed,
 }
 
-/// <summary>One kind of row the sweep deletes, or whose address the clearing clears, as a run left it.</summary>
+/// <summary>One kind of row the sweep or the deletion of old audit entries deletes, or whose address the clearing clears, as a run left it.</summary>
 /// <param name="Kind">What the rows are, in words for the run's log.</param>
 /// <param name="Rows">How many went, or were cleared.</param>
 /// <param name="End">How the kind ended.</param>

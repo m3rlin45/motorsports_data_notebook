@@ -109,7 +109,8 @@ public sealed class CatalogTests(TestCluster cluster)
                     + "guard.support_enter(team uuid, reason text) to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role",
-                "The policy script made 37 change(s).",
+                "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_forget() to system_role",
+                "The policy script made 47 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],
@@ -268,7 +269,7 @@ public sealed class CatalogTests(TestCluster cluster)
     )]
     [InlineData(
         "alter role \"server@example.iam\" set search_path = public",
-        "(\"no login has a stored setting\" asks for: alter role \"server@example.iam\" reset all)"
+        "(\"each login has exactly its listed settings\" asks for: alter role \"server@example.iam\" reset all)"
     )]
     [InlineData(
         "grant pg_read_all_data to \"server@example.iam\"",
@@ -392,23 +393,23 @@ public sealed class CatalogTests(TestCluster cluster)
     // The functions.
     [InlineData(
         "create function guard.open() returns integer language sql security definer as 'select 1'",
-        "a function that is not on the list, or not as listed: guard.open() of postgres, which runs with its owner's rights"
+        "a function that is not on the list, or not as listed: guard.open() of {superuser}, which runs with its owner's rights"
     )]
     [InlineData(
         "create function public.add(a integer, b integer) returns integer language sql as 'select a + b'",
-        "a function that is not on the list, or not as listed: public.add(a integer, b integer) of postgres"
+        "a function that is not on the list, or not as listed: public.add(a integer, b integer) of {superuser}"
     )]
     [InlineData(
         "create function team.helper() returns integer language sql as 'select 1'",
-        "a function that is not on the list, or not as listed: team.helper() of postgres"
+        "a function that is not on the list, or not as listed: team.helper() of {superuser}"
     )]
     [InlineData(
         "create function guard.resolve(hash text) returns uuid language sql as 'select null::uuid'",
-        "a function that is not on the list, or not as listed: guard.resolve(hash text) of postgres"
+        "a function that is not on the list, or not as listed: guard.resolve(hash text) of {superuser}"
     )]
     [InlineData(
-        "alter function guard.stamp() owner to postgres",
-        "a function that is not on the list, or not as listed: guard.stamp() of postgres"
+        "alter function guard.stamp() owner to current_user",
+        "a function that is not on the list, or not as listed: guard.stamp() of {superuser}"
     )]
     [InlineData(
         "alter function guard.resolve(bytea) owner to migrator",
@@ -563,6 +564,21 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant update (name) on account.user_account to signin_role",
         "a right on a table that is not on the list: UPDATE (name) on account.user_account to signin_role"
     )]
+    // Of a membership the sign-in service changes the role, the scope and a guardian's consent,
+    // and of a sign-in when it was ended (the review before production, P3-1): whose a
+    // membership or a sign-in is, and a support membership's mark, are not its to change.
+    [InlineData(
+        "grant update (user_id) on team.membership to signin_role",
+        "a right on a table that is not on the list: UPDATE (user_id) on team.membership to signin_role"
+    )]
+    [InlineData(
+        "grant update (by_operator) on team.membership to signin_role",
+        "a right on a table that is not on the list: UPDATE (by_operator) on team.membership to signin_role"
+    )]
+    [InlineData(
+        "grant update (user_id) on account.sign_in to signin_role",
+        "a right on a table that is not on the list: UPDATE (user_id) on account.sign_in to signin_role"
+    )]
     [InlineData(
         "grant update (kind) on account.user_security_event to signin_role",
         "a right on a table that is not on the list: UPDATE (kind) on account.user_security_event to signin_role"
@@ -669,6 +685,8 @@ public sealed class CatalogTests(TestCluster cluster)
     public async Task AThingOnNoListKeepsTheReleaseFromBeingCommitted(string planted, string finding)
     {
         await World.DeployAsync(cluster, Cancel);
+        // What the superuser plants is its own, under whatever name the server gave it.
+        finding = finding.Replace("{superuser}", await cluster.SuperuserAsync(Cancel), StringComparison.Ordinal);
         await using (var superuser = cluster.AsSuperuser())
         {
             await superuser.RunAsync(planted, Cancel);

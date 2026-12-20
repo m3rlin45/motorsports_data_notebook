@@ -1,3 +1,5 @@
+using InfernoCloud.Data;
+
 namespace InfernoCloud.Schema;
 
 /// <summary>
@@ -43,8 +45,10 @@ public sealed record Function(
         + $"security {(Definer ? "definer" : "invoker")} set search_path = pg_catalog, pg_temp as $function${Body}$function$";
 
     /// <summary>
-    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9), and the
-    /// one on a person that a break-glass names (#434 B9).
+    /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9), the one
+    /// on a person that a break-glass names (#434 B9), the six that bound the job runner's
+    /// deletions to the rows its sweep takes (#702, #709), and the one that bounds its deletion of
+    /// sign-ins (#615).
     /// </summary>
     public static readonly Function[] All =
     [
@@ -386,6 +390,34 @@ public sealed record Function(
             """,
             Roles.System
         ),
+        // The deletion of the support reader's entries whose hour ended over 180 days ago (#678),
+        // for the job runner, which is given nothing on the entries: one statement over every
+        // entry, a purged team's among them (an entry's team is a bare id). The age is fixed here
+        // and the caller gives nothing that widens it; it is counted from the entry's end by the
+        // database's clock, a day being 24 hours whatever the session's time zone. 180 days is the
+        // team's audit log's (#433, ruling 39), whose row of the same entry goes then. The guard
+        // reads a login's latest entry, live for an hour, which this never takes. It answers how
+        // many it deleted. Nothing else of the guard's deletes.
+        new(
+            Roles.GuardSchema,
+            "support_forget",
+            "",
+            "integer",
+            "volatile",
+            Definer: true,
+            """
+
+            declare
+                deleted integer;
+            begin
+                delete from operator.support_entry e where now() - e.ends_at > interval '180 days';
+                get diagnostics deleted = row_count;
+                return deleted;
+            end
+
+            """,
+            Roles.System
+        ),
         // "Exactly one owner while the team has members" (#434 B4), looked at when the
         // transaction commits: a hand-over demotes and then promotes inside one.
         new(
@@ -454,6 +486,8 @@ public sealed record Function(
         // audit.actor_kind and audit.actor_id); without that, the database role that wrote. For any
         // other role the entry names that role and no actor id, whatever the role has set: any
         // login can set a setting, and a membership is the sign-in service's to write. The detail
+        // names the membership's person by id, as well as its account, so that the log can name
+        // whom a membership was of once it is gone (a removal), as the person stays in the team; it
         // says a guardian's consent, when and by whom, so that giving one and losing one are both
         // in the log.
         new(
@@ -499,6 +533,7 @@ public sealed record Function(
                     concat_ws(
                         ', ',
                         'user ' || m.user_id,
+                        'person ' || m.person_id,
                         'role ' || m.role,
                         case when m.scoped then 'scoped' end,
                         'until ' || m.ends_at,
@@ -519,7 +554,8 @@ public sealed record Function(
         // a team is made unmarked. A move into, within or out of a mark is one of these, by the
         // sign-in service's role and no other, a hand's included, with the team's id, name, reason
         // and time of making unchanged:
-        // - active to deleted: the mark, now, purged 14 days on;
+        // - active to deleted: the mark, now, purged 14 days on, counted in UTC as the statements
+        //   count them, so that a session whose zone changes its clocks within them agrees;
         // - deleted to active, while the 14 days run: the restore;
         // - deleted to deleted, while they run: purge now, the purge brought to now and nothing else
         //   changed.
@@ -560,7 +596,7 @@ public sealed record Function(
                     is not distinct from (old.id, old.name, old.status_reason, old.created_at)
                    and current_user = '{Roles.SignIn}' then
                     if old.status = 'active' and new.status = 'deleted'
-                       and new.deleted_at = now() and new.purge_after = now() + interval '14 days' then
+                       and new.deleted_at = now() and new.purge_after = (now() at time zone 'UTC' + interval '14 days') at time zone 'UTC' then
                         return new;
                     end if;
                     if old.status = 'deleted' and new.status = 'active' and old.purge_after > now() then
@@ -574,6 +610,235 @@ public sealed record Function(
                 end if;
                 raise exception 'team %: % to % by % is not a move of a mark', old.id, old.status, new.status, current_user
                     using errcode = '42501';
+            end
+
+            """
+        ),
+        // Every move of a team's mark leaves the team's audit row in the same transaction, as every
+        // write to a membership does (membership_audit): the mark, the restore, and the purge
+        // brought to now, by whatever statement made it, a bare update included. Who acted is what
+        // the sign-in service says of itself for the transaction (audit.actor_kind and
+        // audit.actor_id); without that, or for any other role, the role that wrote. A change of
+        // the row that moves no mark (a team suspended by hand, a name) writes nothing here. The
+        // detail says the move: the status before and after, and the mark as it is after.
+        new(
+            Roles.OperatorSchema,
+            "team_mark_audit",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            declare
+                by_signin boolean := current_user = '{Roles.SignIn}';
+                what text;
+            begin
+                if (old.status not in ('deleted', 'purging') and new.status not in ('deleted', 'purging'))
+                   or (old.status, old.deleted_at, old.purge_after, old.deleted_by)
+                      is not distinct from (new.status, new.deleted_at, new.purge_after, new.deleted_by) then
+                    return null;
+                end if;
+                what := case
+                    when old.status not in ('deleted', 'purging') and new.status = 'deleted' then 'team marked for deletion'
+                    when old.status = 'deleted' and new.status not in ('deleted', 'purging') then 'team restored'
+                    when old.status = 'deleted' and new.status = 'deleted' then 'team to be purged now'
+                    else 'team mark changed'
+                end;
+                insert into team.audit_outbox (team_id, actor_id, actor_kind, action, target_id, target_kind, detail)
+                values (
+                    new.id,
+                    case when by_signin then nullif(current_setting('audit.actor_id', true), '')::uuid end,
+                    coalesce(
+                        case when by_signin then nullif(current_setting('audit.actor_kind', true), '') end,
+                        'database role ' || current_user
+                    ),
+                    what,
+                    new.id,
+                    'team',
+                    concat_ws(
+                        ', ',
+                        'status ' || old.status || ' to ' || new.status,
+                        'marked ' || new.deleted_at,
+                        'purged after ' || new.purge_after,
+                        'by ' || new.deleted_by
+                    )
+                );
+                return null;
+            end
+
+            """
+        ),
+        // Which ceremonies the job runner deletes: those its sweep takes (SystemSql.SweepCeremony),
+        // expired over an hour ago or used over an hour ago, and no other, so that a runner taken
+        // over cannot end a sign-in, a registration or a recovery under way (#702). The runner's
+        // delete right on ceremonies is held by this alone, as the table has no row-level security;
+        // the condition is the sweep's own, column for column, and a null admits nothing. A
+        // recovery's deletion takes its ceremonies by the key's cascade, which runs as the tables'
+        // owner. Any other role is as it was.
+        new(
+            Roles.AccountSchema,
+            "webauthn_ceremony_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour' or now() - old.used_at > interval '1 hour', false) then
+                    raise exception 'ceremony %: not expired or used over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which passes the job runner deletes: those its sweep takes (SystemSql.SweepPass), expired
+        // over an hour ago, and no other, so that a runner taken over cannot end every sitting on
+        // the sign-in host (#702). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "page_pass_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour', false) then
+                    raise exception 'pass %: not expired over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which codes the job runner deletes: those its sweep takes (SystemSql.SweepCode), expired over
+        // an hour ago or used over an hour ago, and no other, so that a runner taken over cannot
+        // break a sign-in on its way to the web app (#702). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "auth_code_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(now() - old.expires_at > interval '1 hour' or now() - old.used_at > interval '1 hour', false) then
+                    raise exception 'code %: not expired or used over an hour ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which recoveries the job runner deletes: those its sweep takes (SystemSql.SweepRecovery),
+        // used, ended or expired and made over 48 hours ago, when no count reads them, and no
+        // other, so that a runner taken over cannot end a recovery under way, nor its ceremony with
+        // it by the key's cascade, nor start an account's count of recoveries again (#709). As for
+        // ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "recovery_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce((old.used_at is not null or old.ended_at is not null or old.expires_at < now()) and now() - old.created_at > interval '48 hours', false) then
+                    raise exception 'recovery %: not used, ended or expired and made over 48 hours ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which changes of address the job runner deletes: those its sweep takes
+        // (SystemSql.SweepAddressChange), used, ended or expired and asked for over 48 hours ago,
+        // and no other, so that a runner taken over cannot end a change under way nor start an
+        // account's count of changes again (#709). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "address_change_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce((old.used_at is not null or old.ended_at is not null or old.expires_at < now()) and now() - old.created_at > interval '48 hours', false) then
+                    raise exception 'change of address %: not used, ended or expired and asked for over 48 hours ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which sign-ins' last uses the job runner deletes: those its sweep takes
+        // (SystemSql.SweepSignInUse), whose sign-in is gone, and no other, so that a runner taken
+        // over cannot sign every browser out, as the guard admits a sign-in only with its last use
+        // (#709). It reads of a sign-in only its id, as the sweep does. As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "sign_in_use_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(not exists (select from account.sign_in s where s.id = old.sign_in_id), false) then
+                    raise exception 'last use of sign-in %: its sign-in is still there, so not the job runner''s to delete', old.sign_in_id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which sign-ins the job runner may delete, an arm a rule, each letting the row through
+        // where its test is true; any other is refused it, one whose test is null among them. The runner's delete right on sign-ins is held by this alone, as
+        // the table has no row-level security. Any other role is as it was, and reads nothing here.
+        // A sign-in ended over 30 days ago, signed out or ended by a step (revoked) or past its
+        // end (#615); one that only went unused waits for its end.
+        new(
+            Roles.AccountSchema,
+            "sign_in_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}' then
+                    if now() - old.revoked_at > interval '{SystemDatabase.SignInKept}'
+                       or now() - old.expires_at > interval '{SystemDatabase.SignInKept}' then
+                        return old;
+                    end if;
+                    raise exception 'sign-in %: no rule lets % delete it', old.id, current_user
+                        using errcode = '42501';
+                end if;
+                return old;
             end
 
             """
@@ -626,6 +891,62 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
                 + "for each row execute function operator.team_status_moves()",
             "CREATE TRIGGER team_status_moves BEFORE INSERT OR UPDATE ON operator.team "
                 + "FOR EACH ROW EXECUTE FUNCTION operator.team_status_moves()"
+        ),
+        new(
+            Roles.OperatorSchema,
+            "team",
+            "team_mark_audit",
+            "create trigger team_mark_audit after update on operator.team for each row execute function operator.team_mark_audit()",
+            "CREATE TRIGGER team_mark_audit AFTER UPDATE ON operator.team FOR EACH ROW EXECUTE FUNCTION operator.team_mark_audit()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "webauthn_ceremony",
+            "webauthn_ceremony_delete",
+            "create trigger webauthn_ceremony_delete before delete on account.webauthn_ceremony for each row execute function account.webauthn_ceremony_delete()",
+            "CREATE TRIGGER webauthn_ceremony_delete BEFORE DELETE ON account.webauthn_ceremony FOR EACH ROW EXECUTE FUNCTION account.webauthn_ceremony_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "page_pass",
+            "page_pass_delete",
+            "create trigger page_pass_delete before delete on account.page_pass for each row execute function account.page_pass_delete()",
+            "CREATE TRIGGER page_pass_delete BEFORE DELETE ON account.page_pass FOR EACH ROW EXECUTE FUNCTION account.page_pass_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "auth_code",
+            "auth_code_delete",
+            "create trigger auth_code_delete before delete on account.auth_code for each row execute function account.auth_code_delete()",
+            "CREATE TRIGGER auth_code_delete BEFORE DELETE ON account.auth_code FOR EACH ROW EXECUTE FUNCTION account.auth_code_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "recovery",
+            "recovery_delete",
+            "create trigger recovery_delete before delete on account.recovery for each row execute function account.recovery_delete()",
+            "CREATE TRIGGER recovery_delete BEFORE DELETE ON account.recovery FOR EACH ROW EXECUTE FUNCTION account.recovery_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "address_change",
+            "address_change_delete",
+            "create trigger address_change_delete before delete on account.address_change for each row execute function account.address_change_delete()",
+            "CREATE TRIGGER address_change_delete BEFORE DELETE ON account.address_change FOR EACH ROW EXECUTE FUNCTION account.address_change_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "sign_in_use",
+            "sign_in_use_delete",
+            "create trigger sign_in_use_delete before delete on account.sign_in_use for each row execute function account.sign_in_use_delete()",
+            "CREATE TRIGGER sign_in_use_delete BEFORE DELETE ON account.sign_in_use FOR EACH ROW EXECUTE FUNCTION account.sign_in_use_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "sign_in",
+            "sign_in_delete",
+            "create trigger sign_in_delete before delete on account.sign_in for each row execute function account.sign_in_delete()",
+            "CREATE TRIGGER sign_in_delete BEFORE DELETE ON account.sign_in FOR EACH ROW EXECUTE FUNCTION account.sign_in_delete()"
         ),
     ];
 }
