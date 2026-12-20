@@ -1,4 +1,4 @@
-# Evaluating the calculator: the current model against the simulation-based one
+# Evaluating the tire pressure calculator
 
 How the tire pressure calculator's accuracy is measured, how the
 simulation-based calculator (issues #202–#208: a track model, a car
@@ -8,10 +8,10 @@ The numbers of the first runs (2026-11-24/25) and the reasoning behind
 each choice are in `docs/tire_model.md` §2.12 ("Gate F" onward); this
 page is the method and the commands.
 
-**Status.** The simulation-based calculator is not cut over. Everything
-here compares it with the current calculator without changing what ships:
-`tire_model.json`, `predict.py` and the two calculator heads are as they
-were, and nothing here writes under `data/`.
+The shipped calculator uses simulated entries in `tire_model.json`.
+The holdout's `served` arm applies the shipping rules and the
+`calculator` arm is the logged baseline. The comparisons write their
+reports and caches under `workspace/lapsim/`.
 
 ## One command
 
@@ -59,7 +59,7 @@ docs/weather_sources.md) moves sessions between buckets and so between
 folds: a before/after comparison of a label change is on different folds
 unless the folds are held fixed, and says which it is.
 
-Each fold is fitted once and scored by four calculators on the same rows:
+Each fold is fitted once and scored by five calculators on the same rows:
 
 | arm | what answers for the session's cell |
 |---|---|
@@ -67,6 +67,7 @@ Each fold is fitted once and scored by four calculators on the same rows:
 | `table` | the simulation, as a precomputed pace table read at the typed lap time |
 | `direct` | the simulation, the lap of the typed lap time driven for the asking, in the session's air |
 | `direct_setup` | the same with the day's logged shift point and gears |
+| `served` | the fold's simulated entries placed using the rules that ship |
 
 **The holdout is strict** (the owner's ruling of 2026-12-15, #448). A
 fold's held-out sessions, and only those, are out of everything the
@@ -315,9 +316,17 @@ Two arms are always compared on the stints both have.
   add a module to `pressure_gate._FIT_SOURCES` when the fit starts to
   depend on it). A change to the lap simulation or to the scoring does
   not refit.
-- A change to a track or to the car model: run the lap simulation's own
-  gates first (`check-track-truth`, `check-car-fit`, `check-car-holdout`),
-  then `just tire-sim-compare`.
+- When changing a track or car model, run the lap simulation's gates
+  (`check-track-truth` for tracks, `check-car-fit` and
+  `check-car-holdout` for cars), then `just tire-sim-compare`.
+  Run `check-track-holdout` before `check-car-holdout` to save the
+  tracks built from other cars' laps for the E2 heat comparison (#590).
+- After a tire dataset refresh or a change to a car model or track,
+  run `just tire-lapsim export-entries` before
+  `just tire-build-warmup-table`. The warmup build places the existing
+  export in `tire_model.json`. An ordinary data refresh at existing
+  layouts uses the committed tracks. When updating the tracks, review
+  the B2 output under `data/lapsim/tracks/` before exporting.
 - Write the numbers that matter into `docs/tire_model.md` §2.12: the
   reports live in `workspace/`, which is not committed.
 - Compare like with like: the same folds, the same rows (every table

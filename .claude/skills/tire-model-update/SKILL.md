@@ -6,21 +6,27 @@ description: Refresh the tire dataset from the AIM RaceStudio3 folder (new sessi
 # Tire Model Update
 
 End-to-end refresh of `data/tire_dataset/` and the fitted warmup model, ending in a
-single Sapling commit. Every step is a `just` recipe or a committed script — do not
-write ad-hoc data-processing code. Use `sl`, never `git`.
+single Sapling commit. Use the project recipes, CLI and committed scripts.
+Use `sl` for source control.
 
 ```
-/tire-model-update [--aim-root PATH]
+/tire-model-update [--aim-root PATH] [--notes-root PATH]
 ```
-
-Default AIM root is `/mnt/c/AIM_SPORT/RaceStudio3/user/data` (one `YYYY-MM-DD/`
-folder per track day). Run notes live in the OneDrive `Car Running Notes` folder
-and are picked up automatically by `just tire-notes`.
 
 ## 0. Preflight
 
+From the checkout or linked worktree being refreshed, set these paths once
+and use them in the commands below. The AIM root contains one `YYYY-MM-DD/`
+folder per track day. The notes root contains the `Car Running Notes` `.txt`
+files.
+
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && sl status && sl log -l 3 --template '{node|short} {desc|firstline}\n'
+repo=$(sl root)
+aim_root='/absolute/path/to/RaceStudio3/user/data'
+notes_root='/absolute/path/to/Car Running Notes'
+
+cd "$repo" && uv sync --extra app --extra tire-etl --extra tire-model
+cd "$repo" && sl status && sl log -l 3 --template '{node|short} {desc|firstline}\n'
 ```
 
 - The working copy must be clean apart from pending changes under
@@ -31,14 +37,40 @@ cd /home/m3rlin45/code/motorsports_data_notebook && sl status && sl log -l 3 --t
   date — the commit message needs the date range of what you add.
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && wc -l data/tire_dataset/MANIFEST.jsonl && ls /mnt/c/AIM_SPORT/RaceStudio3/user/data | tail -15
+cd "$repo" && wc -l data/tire_dataset/MANIFEST.jsonl && ls "$aim_root" | tail -15
 ```
+
+The strict standing holdout in step 5 reads the GSI elevation tiles from
+`workspace/lapsim/gsi/` in this worktree. Copy an existing tile cache there
+or fetch the tiles over the network with B2. Direct its track output to
+a temporary directory.
+
+```bash
+cd "$repo" &&
+    track_scratch=$(mktemp -d) &&
+    uv run python -m motorsports_data_notebook.tire_model.lapsim.cli \
+        --tracks-dir "$track_scratch" check-track-truth
+```
+
+Use the regular B2 recipe in step 5 when the refresh includes a track update.
 
 ## 1. Extract new sessions
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && LOG="${TMPDIR:-/tmp}/tire-etl.log" && just tire-etl > "$LOG" 2>&1; echo "exit=$?"; grep -E "^extract:|re-split|layout split|wall-clock|pruned" "$LOG" | tail -40
+cd "$repo" && {
+    LOG="${TMPDIR:-/tmp}/tire-etl.log"
+    uv run python -m motorsports_data_notebook.tire_etl.cli extract --aim-root "$aim_root" > "$LOG" 2>&1
+    echo "exit=$?"
+    grep -E "^extract:|re-split|layout split|wall-clock|pruned" "$LOG" | tail -40
+}
 ```
+
+The manifest identifies a recording by its absolute path, and the extract
+checks its size and mtime. For an additive refresh from a mirror, expose the
+recordings at the AIM path recorded in the manifest and append
+`--since YYYY-MM-DD` with the first date to import. A different root can
+add duplicate rows and a mirror can have different mtimes. See #670 for the
+portability work needed for a full refresh from another machine.
 
 (Use your session scratch directory for `LOG` if `/tmp` is not writable. A full
 re-extract takes 15–25 minutes: either give the command a 30-minute timeout, or
@@ -52,7 +84,8 @@ lines for some files; those are parser diagnostics, not errors.)
 Idempotent: only files that are new, changed, or extracted with an older
 `EXTRACTOR_VERSION` are processed. After a loader/merge/registry code fix
 *without* a version bump, nothing would be re-processed: use
-`just tire-etl --force` (everything) or `--force --since YYYY-MM-DD`. After an extractor bump **every** session is
+the extraction command above with `--force` (everything) or
+`--force --since YYYY-MM-DD`. After an extractor bump **every** session is
 re-extracted (~360 files, 15–25 minutes): run the command with a 30-minute
 timeout, or in the background and poll the `extracted=` counter in its log.
 Output ends with
@@ -66,7 +99,7 @@ re-extract that is ~70 of ~390 files. List them and confirm each has
 `n_laps = 0` — the message lives in the sessions table, not the manifest:
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-query "SELECT date, car, track, n_laps, error_msg FROM sessions WHERE status = 'error' AND date >= '<first new date>' ORDER BY date"
+cd "$repo" && just tire-query "SELECT date, car, track, n_laps, error_msg FROM sessions WHERE status = 'error' AND date >= '<first new date>' ORDER BY date"
 ```
 
 After an extractor bump run that query without the date filter (expect ~25
@@ -104,7 +137,7 @@ GP course (#209). Every session row records how it was resolved
 ## 2. Audit the reconciliation
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-track-audit --since <first new date>
+cd "$repo" && just tire-track-audit --since YYYY-MM-DD
 ```
 
 After an extractor bump the run **without** `--since` is mandatory —
@@ -136,7 +169,8 @@ Needs action:
   with gates + layouts to `src/motorsports_data_notebook/tire_etl/layouts.py`,
   add the name to `tire_etl/tracks.py` (weather coordinates + aliases), add a
   registry test in `tests/tire_etl/test_layouts.py`, then re-run
-  `just tire-etl --force --since <date>`. Road drives (no laps) are fine to leave.
+  the step 1 extraction with `--force --since YYYY-MM-DD`. Road drives
+  (no laps) are fine to leave.
 - **A re-split session whose lap times look wrong** (not ≈ the venue's normal lap
   time for that car): inspect with
   `just tire-query "SELECT lap_num, lap_time_s, is_outlap, is_inlap FROM laps WHERE session_id='<id>'"`.
@@ -154,7 +188,7 @@ the run notes. After step 3, check that every tire named in a new session's
 comment became a compound label (sidecar rows override):
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-query "SELECT s.date, s.car, s.n_laps, s.comment, m.tire_compound_fl, m.track_condition, m.note_session_index FROM sessions s LEFT JOIN read_parquet('data/tire_dataset/notes_matches.parquet') m USING (session_id) WHERE s.date >= '<first new date>' ORDER BY s.date, s.session_id"
+cd "$repo" && just tire-query "SELECT s.date, s.car, s.n_laps, s.comment, m.tire_compound_fl, m.track_condition, m.note_session_index FROM sessions s LEFT JOIN read_parquet('data/tire_dataset/notes_matches.parquet') m USING (session_id) WHERE s.date >= '<first new date>' ORDER BY s.date, s.session_id"
 ```
 
 A tire the model did not recognise: pin the session in
@@ -169,7 +203,7 @@ changed `session_id` in the manifest diff (step 5); spot-check one of each by
 confirming the files' lap times look like one continuous run.
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-query "SELECT date, car, track_canonical, layout_id, lap_source, n_laps, status, len(xrk_paths) n_files FROM sessions WHERE date >= '<first new date>' ORDER BY date, session_id"
+cd "$repo" && just tire-query "SELECT date, car, track_canonical, layout_id, lap_source, n_laps, status, len(xrk_paths) n_files FROM sessions WHERE date >= '<first new date>' ORDER BY date, session_id"
 ```
 
 **Car labels.** The KK-SII, the KK-F and the KK-F-V2 share one SW4 wheel and
@@ -181,19 +215,19 @@ new KK sessions and look for one with no `controls` timebase next to sessions
 of the same day that have one:
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-query "SELECT session_id, car, car_declared, profile_name, timebases FROM sessions WHERE car LIKE 'KK-%' AND date >= '<first new date>' ORDER BY session_id"
+cd "$repo" && just tire-query "SELECT session_id, car, car_declared, profile_name, timebases FROM sessions WHERE car LIKE 'KK-%' AND date >= '<first new date>' ORDER BY session_id"
 ```
 
 A mislabelled recording goes into `data/tire_dataset/session_overrides.yaml`
 (one entry per file: `date`, `file` without extension, `car`, `reason` with
-the evidence), then `just tire-etl` again — it re-extracts exactly the files
+the evidence), then repeat the step 1 extraction. It re-extracts the files
 whose entry changed, under the corrected car's session id and profile. Say
 which sessions were corrected in the summary and the commit message.
 
 ## 2b. Audit the sensor verdicts (schema ≥ 7)
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-kinematics-audit --since <first new date> 2>&1 | tail -40
+cd "$repo" && just tire-kinematics-audit --since YYYY-MM-DD 2>&1 | tail -40
 ```
 
 Every session's IMU was checked against GPS position + speed on its fastest
@@ -229,11 +263,17 @@ accelerometer fallback is worth a line; lateral slopes of 0.92–0.97 on an
 
 ## 3. Notes and weather
 
+Check that `notes_root` contains the full run notes. If they are unavailable,
+skip notes enrichment and report it. Running it with missing notes can
+replace or remove cached entries for earlier days (#670).
+
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-notes 2>&1 | tail -5 && just tire-weather 2>&1 | tail -3 && just tire-amedas 2>&1 | tail -3
+cd "$repo" && test -d "$notes_root" &&
+    uv run python -m motorsports_data_notebook.tire_etl.cli enrich-notes --notes-root "$notes_root"
+cd "$repo" && just tire-weather && just tire-amedas
 ```
 
-`tire-notes` makes one `claude -p` (Sonnet) call per track day that has run
+Notes enrichment makes one `claude -p` (Sonnet) call per track day that has run
 notes or a session comment: the day's `.txt` notes plus every logged session
 with its RaceStudio comment go in, one record per session comes out (notes
 block matched, cold pressures, tire compound, condition). Cached per day in
@@ -258,7 +298,7 @@ fetched again on the next run; report it and continue.
 ## 4. Sensor audit
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-sensor-audit 2>&1 | tail -30
+cd "$repo" && just tire-sensor-audit 2>&1 | tail -30
 ```
 
 Lists (session, corner) TPMS channels that look stuck. The audit's own
@@ -270,13 +310,36 @@ otherwise leave the file alone (it has needed no entry so far) and list any
 
 ## 5. Retrain and validate
 
+For an ordinary data refresh at existing layouts, use the committed tracks.
+When updating the track models, run B2 (`just tire-lapsim check-track-truth`)
+and review `data/lapsim/tracks/` before exporting. B2 writes that directory
+by default. See the [evaluation recipe](../../../docs/calculator_evaluation.md#changing-something-and-measuring-again)
+for the track and car gates.
+
+Run `just tire-lapsim export-entries` after the dataset, cars and tracks are
+ready and before building the warmup table. The export writes the latest
+simulated laps and their car models to `data/lapsim/exports/` and
+`data/lapsim/cars/`. The warmup build places the existing export in
+`tire_model.json`.
+
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && LOG="${TMPDIR:-/tmp}/tire-build.log" && just tire-build-warmup-table 2>&1 | grep -v "^DEBUG" > "$LOG"; tail -25 "$LOG"; grep "t_air_c by source" "$LOG" | tail -1
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-holdout --n-folds 5 2>&1 | tail -40
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-holdout --n-folds 5 --inputs oracle 2>&1 | tail -40
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-predict-validate 2>&1 | tail -20
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-pace-check 2>&1 | tail -22
+cd "$repo" && just tire-lapsim export-entries
 ```
+
+After the export succeeds, retrain and validate.
+
+```bash
+cd "$repo" && LOG="${TMPDIR:-/tmp}/tire-build.log" && just tire-build-warmup-table 2>&1 | grep -v "^DEBUG" > "$LOG"; tail -25 "$LOG"; grep "t_air_c by source" "$LOG" | tail -1
+cd "$repo" && just tire-predict-holdout --n-folds 5 2>&1 | tail -40
+cd "$repo" && just tire-predict-holdout --n-folds 5 --inputs oracle 2>&1 | tail -40
+cd "$repo" && just tire-predict-validate 2>&1 | tail -20
+cd "$repo" && just tire-pace-check 2>&1 | tail -22
+cd "$repo" && just tire-lapsim check-pressure-holdout --arms calculator served
+```
+
+The standing holdout compares the logged baseline and shipped rules on
+strict folds. If it reports `StrictInputError` for a missing elevation tile,
+check the tile cache from preflight in this worktree.
 
 `tire-pace-check` is the within-session test of the target-lap-time model
 (docs §2.10): observed vs simulated per-corner heat of each session's
@@ -348,7 +411,7 @@ typical lap time) are drifting, not the physics.
 Record for the commit message: per-car hot-temp MAE from the 5-fold CV, the
 notes-validation MAE in bar, and any bucket that moved from prior to fitted
 (or back). Compare against the previous dataset commit message
-(`sl log -r 'last(desc("tire dataset:"))' --template '{desc}\n'`). A jump of more
+(`sl log -r 'last(::. & desc("tire dataset:"))' --template '{desc}\n'`). A jump of more
 than ~1 °C MAE on a car with lots of data is a red flag — look at which new
 sessions dominate the new laps before committing. When the extractor version
 changed, also diff the manifest (`sl cat -r . data/tire_dataset/MANIFEST.jsonl`
@@ -357,11 +420,14 @@ whenever the car tag or the merge grouping changes, so compare by **file
 group** with the committed revision:
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-manifest-diff            # vs the current commit
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-manifest-diff --base 'last(desc("tire dataset:"))'
+cd "$repo" && just tire-manifest-diff  # vs the current commit
+cd "$repo" &&
+    base=$(sl log -r 'last(::. & desc("tire dataset:"))' --template '{node}') &&
+    test -n "$base" && just tire-manifest-diff --base "$base"
 ```
 
-It prints added / removed / regrouped file groups and status / `n_laps`
+Resolve the revset with Sapling first so the recipe receives a commit hash.
+The diff prints added / removed / regrouped file groups and status / `n_laps`
 changes inside identical groups. Explain every change for cars that got no new data — a
 systematic shift there is an extractor/loader change, not new data, and belongs
 in the commit message. Expect single-file groups to lose one lap and multi-file
@@ -371,10 +437,10 @@ fragments can lose everything (four such 2025 groups exist).
 ## 6. Keep the calculator ports in sync
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && uv run scripts/regen_tire_predict_fixture.py
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-web-test 2>&1 | tail -5
-cd /home/m3rlin45/code/motorsports_data_notebook && uv run pytest tests/tire_etl tests/tire_model -q --no-cov 2>&1 | tail -3
-cd /home/m3rlin45/code/motorsports_data_notebook && just lint && just typecheck
+cd "$repo" && uv run scripts/regen_tire_predict_fixture.py
+cd "$repo" && just tire-web-test 2>&1 | tail -5
+cd "$repo" && uv run pytest tests/tire_etl tests/tire_model -q --no-cov 2>&1 | tail -3
+cd "$repo" && just lint && just typecheck
 ```
 
 `just lint` (black) and `just typecheck` (mypy) must pass; if you edited anything
@@ -389,46 +455,46 @@ back); when one of those fails, verify the new fact in
 that still holds, and call the behavior change out explicitly in the commit
 message — it is a model change the reviewer must see, not a test bug.
 If `dotnet` is available, also run
-`cd /home/m3rlin45/code/motorsports_data_notebook/tire_pressure_calculator && dotnet test Tests 2>&1 | tail -5`;
+`cd "$repo/tire_pressure_calculator" && dotnet test Tests 2>&1 | tail -5`;
 if it is not installed or takes more than a few minutes, skip it and say so.
 
 ## 7. Review the diff and commit
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && sl status && sl diff data/tire_dataset/MANIFEST.jsonl | grep '^[+-]{' | head -40
+cd "$repo" && sl status && sl diff data/tire_dataset/MANIFEST.jsonl | grep '^[+-]{' | head -40
 ```
 
 Expected changes: new `MANIFEST.jsonl` lines, new/updated monthly `sessions/` and
 `laps/` partitions, new `timeseries/YYYY-MM/<id>.parquet` files, weather parquet
-for touched (track, year), `tire_model.json`, `warmup_table.parquet`, the parity
-fixture, and possibly `session_notes/*.json`. Anything under `src/` changing
-means you edited code in step 2; calculator test edits come from step 6 — keep
-both in the same commit and describe them.
+for touched (track, year), `data/lapsim/exports/` and `data/lapsim/cars/`,
+`tire_model.json`, `warmup_table.parquet`, the parity fixture, and possibly
+`session_notes/*.json`. Track files also change when this refresh updates B2.
+Changes under `src/` come from step 2 and calculator test edits come from
+step 6. Keep them in the same commit and describe them.
 
 Count what you are adding with a query, not by hand (sessions, laps and
 files per car and track — these are the commit message's first line):
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && just tire-query "SELECT car, track_canonical, count(*) sessions, sum(n_laps) laps, sum(len(xrk_paths)) files FROM sessions WHERE date >= '<first new date>' GROUP BY ALL ORDER BY 1, 2"
+cd "$repo" && just tire-query "SELECT car, track_canonical, count(*) sessions, sum(n_laps) laps, sum(len(xrk_paths)) files FROM sessions WHERE date >= '<first new date>' GROUP BY ALL ORDER BY 1, 2"
 ```
 
 Calculator test files relaxed in step 6 belong in this commit too (they are
 data-dependent assertions, not code); say so in the message.
 
 New timeseries files are untracked and dropped weather caches show as missing
-(`!`): `sl addremove data/tire_dataset` records both. Then commit on the current
+(`!`): `sl addremove data/tire_dataset data/lapsim` records these and any
+added or removed lap-simulation files. Then commit on the current
 draft (no version bump — versions are bumped only at release time):
 
 ```bash
-cd /home/m3rlin45/code/motorsports_data_notebook && sl addremove data/tire_dataset && sl commit -m "$(cat <<'EOF'
+cd "$repo" && sl addremove data/tire_dataset data/lapsim && sl commit -m "$(cat <<'EOF'
 tire dataset: extend through YYYY-MM-DD
 
 <N> new sessions (<car> <track> ...), <merged-file notes>, <notes/weather notes>.
 <Variant reconciliation: which sessions were coerced / re-split and why.>
 <Model effect: bucket lap counts, tau/K movements, 5-fold CV MAE per car, notes
 validation MAE.> Parity fixture regenerated.
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 EOF
 )"
 ```
