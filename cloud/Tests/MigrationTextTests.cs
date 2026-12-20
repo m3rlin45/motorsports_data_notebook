@@ -21,7 +21,7 @@ namespace InfernoCloud.Tests;
 /// <remarks>
 /// Two changes a file may make carry the tag ALTER TABLE and are left to others: row-level
 /// security un-forced, which the policy script's rule forces again on each of migrate's passes
-/// (<see cref="PolicyTests.AChangeByHandIsPutBackByTheGuardAndFailsTheRun"/>), and a trigger
+/// (<see cref="PolicyTests.AChangeToTeamAccessByHandIsPutBackByTheGuardAndFailsTheRun"/>), and a trigger
 /// switched off, which the catalog test refuses
 /// (<see cref="CatalogTests.ATriggerSwitchedOffKeepsTheReleaseFromBeingCommitted"/>).
 /// </remarks>
