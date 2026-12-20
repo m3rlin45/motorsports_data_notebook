@@ -88,11 +88,10 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
     }
 
     /// <summary>
-    /// Alpha, with Pat, a person of the team with no membership, and an invitation to Pat made 26
-    /// hours ago that expires three seconds from now: open for a step begun before then, closed
-    /// for the clearing after.
+    /// Alpha, with Pat, a person of the team with no membership, and an invitation to Pat made
+    /// 26 hours ago.
     /// </summary>
-    private async Task<(TeamOf Alpha, Guid Pat, Guid Invitation)> ClosingSoonAsync()
+    private async Task<(TeamOf Alpha, Guid Pat, Guid Invitation)> PlantInvitationAsync(bool open = true)
     {
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -100,19 +99,33 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
         await using var source = cluster.AsSuperuser();
         await using var hand = await source.OpenConnectionAsync(Cancel);
         await hand.RunAsync("insert into team.person (team_id, id, name) values (@team, @id, 'Pat Example')", Cancel, ("team", alpha.Team), ("id", pat));
-        await ClearAddressTests.PlantAsync(hand, alpha.Team, invitation, "pat@example.com", "26 hours", "3 seconds", person: pat);
+        await ClearAddressTests.PlantAsync(hand, alpha.Team, invitation, "pat@example.com", "26 hours", open ? "1 hour" : "-1 hour", person: pat);
         return (alpha, pat, invitation);
     }
 
-    /// <summary>Until the invitation has expired by the database's clock.</summary>
-    private async Task ExpiredAsync(Guid invitation)
+    /// <summary>
+    /// Expire the invitation between the two transaction starts. At read committed, the first
+    /// transaction sees the new expiry when it writes, with now() still set to its earlier start.
+    /// </summary>
+    private async Task ExpireAsync(Guid team, Guid invitation, Holding competing)
     {
-        var until = DateTime.UtcNow + Ends;
-        while (!await Look<bool>("select clock_timestamp() > expires_at from team.invitation where id = @id", ("id", invitation)))
-        {
-            Assert.True(DateTime.UtcNow < until, "the invitation did not expire");
-            await Task.Delay(50, Cancel);
-        }
+        var began = await competing.ScalarAsync<DateTime>("select now()");
+        await using var source = cluster.AsSuperuser();
+        await using var hand = await source.OpenConnectionAsync(Cancel);
+        Assert.Equal(
+            1,
+            await hand.RunAsync(
+                """
+                update team.invitation set expires_at = clock_timestamp()
+                where team_id = @team and id = @id and expires_at > statement_timestamp()
+                    and statement_timestamp() > @began
+                """,
+                Cancel,
+                ("team", team),
+                ("id", invitation),
+                ("began", began)
+            )
+        );
     }
 
     /// <summary>The clearing's statement for alpha, in a transaction of the runner's own held open: the clearing first.</summary>
@@ -137,10 +150,9 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
     [InlineData(false)]
     public async Task ARevocationAndTheClearingOfOneInvitation(bool revocationFirst)
     {
-        var (alpha, pat, invitation) = await ClosingSoonAsync();
+        var (alpha, pat, invitation) = await PlantInvitationAsync();
         await using var revoking = await Holding.BeginAsync(cluster, Logins.SignIn, Roles.SignIn);
-        await revoking.RunAsync("select 1");
-        await ExpiredAsync(invitation);
+        await ExpireAsync(alpha.Team, invitation, revoking);
         (string, object)[] of = [("team", alpha.Team), ("Invitation", invitation)];
 
         if (revocationFirst)
@@ -180,10 +192,9 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
     [InlineData(false)]
     public async Task AnAcceptanceAndTheClearingOfOneInvitation(bool acceptanceFirst)
     {
-        var (alpha, pat, invitation) = await ClosingSoonAsync();
+        var (alpha, pat, invitation) = await PlantInvitationAsync();
         await using var accepting = await Holding.BeginAsync(cluster, Logins.SignIn, Roles.SignIn);
-        await accepting.RunAsync("select 1");
-        await ExpiredAsync(invitation);
+        await ExpireAsync(alpha.Team, invitation, accepting);
         (string, object)[] of = [("team", alpha.Team), ("Invitation", invitation)];
 
         if (acceptanceFirst)
@@ -226,10 +237,9 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
     [InlineData("made by the member", false)]
     public async Task AMembersRevocationsAndTheClearingOfTheirInvitation(string which, bool revocationFirst)
     {
-        var (alpha, pat, invitation) = await ClosingSoonAsync();
+        var (alpha, pat, invitation) = await PlantInvitationAsync();
         await using var revoking = await Holding.BeginAsync(cluster, Logins.SignIn, Roles.SignIn);
-        await revoking.RunAsync("select 1");
-        await ExpiredAsync(invitation);
+        await ExpireAsync(alpha.Team, invitation, revoking);
         // The planted invitation was made by a person whose id is its own (ClearAddressTests).
         var (statement, of) = which == "naming the member"
             ? (SignInSql.RevokeInvitationsOfMember.Text, new (string, object)[] { ("team", alpha.Team), ("Person", pat), ("User", Guid.CreateVersion7()) })
@@ -270,8 +280,7 @@ public sealed class ClearAddressLockTests(TestCluster cluster)
     [InlineData(false)]
     public async Task APersonDeletedAndTheClearingOfTheirInvitation(bool deletionFirst)
     {
-        var (alpha, pat, invitation) = await ClosingSoonAsync();
-        await ExpiredAsync(invitation);
+        var (alpha, pat, invitation) = await PlantInvitationAsync(open: false);
         const string Delete = "delete from team.person where team_id = @team and id = @id";
 
         if (deletionFirst)
