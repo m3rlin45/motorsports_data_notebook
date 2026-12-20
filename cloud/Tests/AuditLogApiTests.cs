@@ -185,6 +185,9 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
             await World.EnterAsReaderAsync(reader, crew.Alpha.Team, Cancel, "Looking at the team's laps");
         }
 
+        // The viewer removed: the membership is gone, and the entry names its person, who stays.
+        await HandAsync("delete from team.membership where id = @id", ("id", crew.Viewer.Membership));
+
         // Bravo's entries, with alpha's ids: a statement that lost its team would show them.
         var alphas = await Look<Guid[]>("select array_agg(id) from team.audit_outbox where team_id = @team", ("team", crew.Alpha.Team));
         foreach (var id in alphas)
@@ -204,6 +207,7 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
         );
         Assert.Equal(
             [
+                "membership removed | database role - | Val Viewer | member:Val Viewer / role:viewer",
                 "support reader entered | support reader - | - | why:Looking at the team's laps",
                 "something else | operator - | - | other:about an id, Dan Driver and Owner of alpha",
                 "membership removed | operator - | - | member:(none) / role:driver / guardian's consent:(a time) / confirmed by:(none)",
@@ -219,7 +223,7 @@ public sealed partial class AuditLogApiTests(TestCluster cluster)
                 "membership made | database role - | Eve Engineer | member:Eve Engineer / role:engineer",
                 "membership made | database role - | Ada Admin | member:Ada Admin / role:admin",
             ],
-            entries.Take(14).Select(Line)
+            entries.Take(15).Select(Line)
         );
         Assert.Equal(alphas.Length, entries.Count);
         var ids = entries.Select(entry => entry.GetProperty("id").GetGuid()).ToList();
