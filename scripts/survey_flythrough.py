@@ -23,6 +23,8 @@ the photo and raster sources. Run from the repo root::
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py fuji_gp --out f.mp4
     uv run python scripts/survey_flythrough.py sodegaura --fetch-photo
     uv run --with imageio-ffmpeg python scripts/survey_flythrough.py sodegaura
+    uv run python scripts/survey_flythrough.py suzuka_full --fetch-photo
+    uv run --with imageio-ffmpeg python scripts/survey_flythrough.py suzuka_full
     uv run python scripts/survey_flythrough.py okayama_gp --at track:260,pit:20,card,closing
 
 ``--at`` writes those frames as PNG (beside ``--out``, or in ``--png-dir``) and no video, so
@@ -54,6 +56,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+from numba import njit  # type: ignore[import-not-found,unused-ignore]
 from PIL import Image, ImageDraw, ImageFont
 
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
@@ -77,6 +80,8 @@ class Imagery:
     intensity: bool
     fill_photo: str
     fill_ground: str
+    gsi_photo: bool = False
+    depth_scene: bool = False
 
 
 IMAGERY = {
@@ -100,6 +105,34 @@ IMAGERY = {
         intensity=False,
         fill_photo="uv run python scripts/survey_flythrough.py sodegaura --fetch-photo",
         fill_ground="just tire-lapsim survey-map-3d sodegaura --terrain",
+        gsi_photo=True,
+    ),
+    "suzuka_full": Imagery(
+        photo="GSI Oct–Dec 2023 aerial imagery",
+        ground="GSI DEM5A (5 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py suzuka_full --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d suzuka_full --terrain",
+        gsi_photo=True,
+        depth_scene=True,
+    ),
+    "motegi_full": Imagery(
+        photo="GSI May–July 2022 aerial imagery",
+        ground="GSI DEM5A (5 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py motegi_full --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d motegi_full --terrain",
+        gsi_photo=True,
+        depth_scene=True,
+    ),
+    "tsukuba_2000": Imagery(
+        photo="GSI May 2021 aerial imagery",
+        ground="GSI DEM5A (5 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py tsukuba_2000 --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d tsukuba_2000 --terrain",
+        gsi_photo=True,
+        depth_scene=True,
     ),
 }
 
@@ -123,7 +156,9 @@ GROUND_REACH = 450.0  # m from the lines, the 3D ground drawn
 RELIEF_CELL = 0.5
 RELIEF_PAD = 130.0
 TILES_NEAR_M = 150.0  # GSI tiles within this of the lines must be cached
-SODEGAURA_PHOTO_MARGIN_M = 220.0  # room for the raster panel and near 3D terrain
+GSI_PHOTO_MARGIN_M = 220.0  # room for the raster panel and near 3D terrain
+GSI_PHOTO_LAYOUTS = {layout for layout, img in IMAGERY.items() if img.gsi_photo}
+NEAR_Z = 0.8
 
 C_EDGE = (0, 229, 255)
 C_BRIDGED = (255, 32, 32)
@@ -151,6 +186,9 @@ C_PAINT_ASSUMED = (178, 178, 178)
 C_KERB_RAISED = (210, 30, 30)
 C_KERB_FLAT = (235, 150, 140)
 C_KERB_ANY = (215, 75, 75)
+C_KERB_RED = (218, 42, 49)
+C_KERB_WHITE = (248, 241, 227)
+KERB_BAND_M = 2.0  # illustrative, not sampled from the photo
 C_ISLAND = (200, 90, 200)
 C_SKY_TOP = (120, 160, 210)
 C_SKY_LOW = (205, 220, 235)
@@ -259,7 +297,7 @@ def any_finite(c: dict[str, Any], name: str) -> bool:
 
 
 def any_set(c: dict[str, Any], name: str) -> bool:
-    return bool((np.nan_to_num(column(c, name)) > 0).any())
+    return name in c and bool((np.nan_to_num(column(c, name)) > 0).any())
 
 
 class Route:
@@ -343,6 +381,7 @@ class Poly:
         if len(self.col) == 1:
             self.col = np.repeat(self.col, n, 0)
         self.dash = np.zeros(n, bool) if dash is None else np.asarray(dash, bool)
+        self.raised = np.zeros(n, bool)
         self.dot = dot
         self.width = width
         ok = np.all(np.isfinite(pts), axis=1)
@@ -364,23 +403,30 @@ class Poly:
 def table_traits(t, p) -> SimpleNamespace:
     """What the tables measure, which decides the legend, the readout and the flags."""
     sides = ("left", "right")
+    limits = [np.array([text(v) for v in t[f"{sd}_limit_type"]]) for sd in sides]
+    solid = [np.nan_to_num(column(t, f"{sd}_limit_assumed")) == 0 for sd in sides]
     paint_typed = [
-        (np.array([text(v) for v in t[f"{sd}_limit_type"]]) == "paint")
-        & (np.nan_to_num(column(t, f"{sd}_limit_assumed")) == 0)
-        for sd in sides
+        (kind == "paint") & measured for kind, measured in zip(limits, solid, strict=True)
     ]
     paint = np.concatenate([column(t, f"{sd}_paint_m") for sd in sides])
-    kinds = {text(v) for sd in sides for v in t[f"{sd}_kerb_kind"]} - {""}
+    kerbs = [np.isfinite(column(t, f"{sd}_kerb_m")) for sd in sides]
+    kinds = [np.array([text(v) for v in t[f"{sd}_kerb_kind"]]) for sd in sides]
     return SimpleNamespace(
         paint_measured=bool(any(m.any() for m in paint_typed)),
         paint_m=float(np.nanmedian(paint)) if np.isfinite(paint).any() else float("nan"),
-        kerb_kinds=bool(kinds - {"island"}),
-        kerbs=any(any_finite(t, f"{sd}_kerb_m") for sd in sides),
+        kerb_kinds=bool(set(np.concatenate(kinds)) - {"", "island"}),
+        kerbs=any(mask.any() for mask in kerbs),
+        photo_kerbs=any(
+            (mask & (kind == "")).any() for mask, kind in zip(kerbs, kinds, strict=True)
+        ),
         islands=any(any_finite(t, f"{sd}_island_m") for sd in sides),
         uncertain=any(any_finite(t, f"{sd}_uncertain_m") for sd in sides),
         weak=any(f"{sd}_edge_weak" in t and any_set(t, f"{sd}_edge_weak") for sd in sides),
         blend=any(any_finite(t, f"{sd}_blend_m") for sd in sides),
-        limit_types={text(v) for sd in sides for v in t[f"{sd}_limit_type"]} - {""},
+        limit_types=set(np.concatenate(limits)) - {""},
+        solid_limits={
+            k for kind, measured in zip(limits, solid, strict=True) for k in kind[measured]
+        },
         pit_lane_line=p is not None and bool(smap.pit_lane_runs(p)),
         pit_lines=p is not None and any_set(p, "line_kind"),
     )
@@ -425,13 +471,19 @@ def load_photo(
                 if not any((root / "Ortho" / code).glob("*.tif")):
                     raise _missing(f"the orthophoto sheet {root / 'Ortho' / code}", img.fill_photo)
             o = sv.ortho_mosaic(root, codes, fetch=False)
-        elif layout == "sodegaura":
-            from motorsports_data_notebook.tire_model.lapsim import survey_sodegaura as ss
+        elif layout in GSI_PHOTO_LAYOUTS:
+            from motorsports_data_notebook.tire_model.lapsim.survey_sodegaura import (
+                ortho_mosaic,
+                seed_line,
+            )
 
-            east, north, _, _ = ss.seed_line(REPO / "data/lapsim/tracks/sodegaura.json")
+            plane = smap.circuit(layout).plane
+            east, north, _, _ = seed_line(
+                REPO / "data/lapsim/tracks" / f"{layout}.json", plane=plane
+            )
             try:
-                o = ss.ortho_mosaic(
-                    root, east, north, fetch=fetch, margin_m=SODEGAURA_PHOTO_MARGIN_M
+                o = ortho_mosaic(
+                    root, east, north, fetch=fetch, margin_m=GSI_PHOTO_MARGIN_M, plane=plane
                 )
             except FileNotFoundError as err:
                 raise _missing(f"the aerial photo tile {err.filename}", img.fill_photo) from None
@@ -463,20 +515,21 @@ def ground_surface(layout: str, root: Path, xs: np.ndarray, ys: np.ndarray):
         raise _missing(f"the ground model ({err})", img.fill_ground) from None
     tiles = getattr(surf, "tiles", None)
     if tiles is not None:
-        from motorsports_data_notebook.tire_model.lapsim.dem import tile_coordinates
+        from motorsports_data_notebook.tire_model.lapsim.dem import GsiDem, tile_coordinates
 
         g = np.arange(-TILES_NEAR_M, TILES_NEAR_M + 1, 50.0)
         de, dn = np.meshgrid(g, g)
         pe = (xs[::10, None] + de.ravel()[None, :]).ravel()
         pn = (ys[::10, None] + dn.ravel()[None, :]).ravel()
-        lat, lon = sv.jpc_to_latlon(pe, pn, surf.plane)
-        tx, ty = tile_coordinates(lat, lon, tiles.zoom)
+        lat, lon = sv.jpc_to_latlon(pe, pn, smap.circuit(layout).plane)
+        text = isinstance(tiles, GsiDem)
+        zoom = 15 if text else tiles.zoom
+        tx, ty = tile_coordinates(lat, lon, zoom)
         need = set(zip(np.floor(tx).astype(int).tolist(), np.floor(ty).astype(int).tolist()))
-        gone = sorted(k for k in need if not tiles.path(*k).exists())
+        paths = (tiles._path("dem5a", zoom, *k) if text else tiles.path(*k) for k in need)
+        gone = sorted(p for p in paths if not p.exists() or p.stat().st_size == 0)
         if gone:
-            raise _missing(
-                f"GSI's tile {tiles.path(*gone[0])} (one of {len(gone)})", img.fill_ground
-            )
+            raise _missing(f"GSI's tile {gone[0]} (one of {len(gone)})", img.fill_ground)
     return surf
 
 
@@ -509,7 +562,10 @@ def load_ground(layout, root, oe0, on1, xs, ys, rebuild):
         EE, NN = np.meshgrid(
             e0 + (np.arange(cols) + 0.5) * GROUND_CELL, n1 - (np.arange(rows) + 0.5) * GROUND_CELL
         )
-        z = sample(surf, EE, NN)
+        try:
+            z = sample(surf, EE, NN)
+        except FileNotFoundError as err:
+            raise _missing(f"the ground model ({err})", img.fill_ground) from None
         if smap3d.TERRAIN_SOURCES[layout][1] == "water":
             z, _ = smap3d.fill_water(z)
         arrays: dict[str, Any] = dict(
@@ -639,10 +695,16 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
     polys_track.append(Poly(offset_points(t, -rm), edge_cols(t, "right", n), closed=True))
     for side, sg in (("left", 1), ("right", -1)):
         lim = column(t, f"{side}_limit_m")
-        typ = [text(v) for v in t[f"{side}_limit_type"]]
+        typ = np.array([text(v) for v in t[f"{side}_limit_type"]])
         col = np.array([C_LIMIT.get(k, (255, 0, 0)) for k in typ], np.uint8)
         ass = np.nan_to_num(column(t, f"{side}_limit_assumed")) > 0
-        polys_track.append(Poly(offset_points(t, sg * lim), col, dash=ass, closed=True))
+        limit = Poly(offset_points(t, sg * lim), col, dash=ass, closed=True)
+        if not S.show_paint_surface:
+            # Avoid a diagonal connector between the kerb and nominal limit.
+            kerb_limit = typ == "kerb"
+            same_boundary = kerb_limit[limit.a] == kerb_limit[limit.b]
+            limit.a, limit.b = limit.a[same_boundary], limit.b[same_boundary]
+        polys_track.append(limit)
         isl = column(t, f"{side}_island_m")
         polys_track.append(
             Poly(offset_points(t, sg * isl), C_LIMIT["island"], dash=np.ones(n, bool), closed=True)
@@ -652,7 +714,11 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         )
     polys_track.append(Poly(offset_points(t, np.zeros(n)), C_REF, closed=True, dot=True))
     polys_track.append(Poly(offset_points(t, column(t, "centre_m")), C_CENTRE, closed=True))
-    quads, cols = [], []
+    if "raised" in t:
+        raised = column(t, "raised") > 0
+        for poly in polys_track:
+            poly.raised = raised
+    quads, cols, kerb_overlays = [], [], []
 
     def strip(c, da, db, colour, mask=None):
         a0, b0 = offset_points(c, da), offset_points(c, db)
@@ -665,9 +731,12 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         ok = np.all(np.isfinite(q), axis=(1, 2))
         if mask is not None:
             ok &= mask[i] & mask[j]
-        quads.append(q[ok])
         col = np.asarray(colour, np.uint8)
-        cols.append(np.tile(col, (int(ok.sum()), 1)) if col.ndim == 1 else col[i][ok])
+        q = q[ok]
+        col = np.tile(col, (int(ok.sum()), 1)) if col.ndim == 1 else col[i][ok]
+        quads.append(q)
+        cols.append(col)
+        return q, col
 
     blend = column(t, "right_blend_m")
     has_b = np.isfinite(blend)
@@ -686,12 +755,21 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         )
         kerb = column(t, f"{side}_kerb_m")
         kind = np.array([text(v) for v in t[f"{side}_kerb_kind"]])
+        photo = (kind == "") & (not S.show_paint_surface)
+        if np.any(photo & (kerb > edge)):
+            # The GSI tables trace asphalt and the kerb's outer edge. The nominal
+            # paint allowance does not measure an inner kerb edge or a painted strip.
+            bands = (column(t, "s_m") // KERB_BAND_M).astype(int) % 2
+            palette = np.array([C_KERB_RED, C_KERB_WHITE], np.uint8)
+            kerb_overlays.append(
+                strip(t, sg * edge, sg * kerb, palette[bands], photo & (kerb > edge))
+            )
         if T.kerb_kinds:
             kc = np.tile(np.array(C_KERB_FLAT, np.uint8), (n, 1))
             kc[kind == "raised"] = C_KERB_RAISED
         else:
             kc = np.tile(np.array(C_KERB_ANY, np.uint8), (n, 1))
-        strip(t, sg * po, sg * kerb, kc, mask=np.isfinite(kerb) & (kind != "island"))
+        strip(t, sg * po, sg * kerb, kc, mask=np.isfinite(kerb) & (kind != "island") & ~photo)
         isl = column(t, f"{side}_island_m")
         strip(t, sg * po, sg * isl, C_ISLAND, mask=np.isfinite(isl))
     polys_pit = []
@@ -732,10 +810,69 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
     else:
         gate = Poly(across_track, C_ACROSS, width=2)
     acr = [gate, *across_pit]
-    return polys_track + polys_pit + acr, Q, QC, lines3d + acr
+    return polys_track + polys_pit + acr, Q, QC, lines3d + acr, kerb_overlays
 
 
-def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts, untextured=0):
+def ground_under_roads(EE, NN, zz, routes):
+    """Conform to ground-level road planes near the asphalt, including under a deck."""
+    from scipy.spatial import cKDTree
+
+    xy = np.column_stack((EE.ravel(), NN.ravel()))
+    result = zz.ravel().copy()
+    for c in routes:
+        if c is None:
+            continue
+        raised = np.asarray(c.get("raised", np.zeros(len(c["s_m"])))) > 0
+        ground = ~raised
+        road_xy = np.column_stack((column(c, "x_m")[ground], column(c, "y_m")[ground]))
+        if not len(road_xy):
+            continue
+        _, near = cKDTree(road_xy).query(xy)
+        index = np.flatnonzero(ground)[near]
+        heading = column(c, "heading_rad")[index]
+        delta = xy - road_xy[near]
+        side = -delta[:, 0] * np.sin(heading) + delta[:, 1] * np.cos(heading)
+        along = delta[:, 0] * np.cos(heading) + delta[:, 1] * np.sin(heading)
+        edge = np.where(side > 0, column(c, "left_m")[index], column(c, "right_m")[index])
+        outside = np.hypot(np.maximum(0, abs(side) - edge), np.maximum(0, abs(along) - 1.0))
+        weight = np.clip(1 - outside / GROUND_BLOCK, 0, 1)
+        floor = column(c, "z_m")[index] + np.tan(column(c, "bank_rad")[index]) * side
+        result -= weight * np.maximum(0, result - (floor - 0.35))
+    return result.reshape(zz.shape)
+
+
+def lower_crossing_station(route: Route) -> float | None:
+    """Find the ground-level branch passing under a distant raised station."""
+    from scipy.spatial import cKDTree
+
+    if not any_set(route.c, "raised"):
+        return None
+    raised = column(route.c, "raised") > 0
+    xy = np.column_stack((route.x, route.y))
+    lower = np.flatnonzero(~raised)
+    upper = np.flatnonzero(raised)
+    tree = cKDTree(xy[lower])
+    best_dist, crossing = 12.0, None
+    for i, hits in zip(upper, tree.query_ball_point(xy[upper], best_dist), strict=True):
+        j = lower[hits]
+        ds = np.abs(route.s[j] - route.s[i])
+        separate = (np.minimum(ds, route.L - ds) > 100.0) & (route.z[i] - route.z[j] > 3.0)
+        for k in j[separate]:
+            d = float(np.linalg.norm(xy[i] - xy[k]))
+            if d < best_dist:
+                best_dist, crossing = d, float(route.s[k])
+    return crossing
+
+
+def chase_height(route: Route, camera_s: float, crossing: float | None) -> float:
+    if crossing is None:
+        return 10.0
+    distance = abs((camera_s - crossing + route.L / 2) % route.L - route.L / 2)
+    f = float(np.clip((distance - 25.0) / 50.0, 0, 1))
+    return 2.8 + 7.2 * f * f * (3 - 2 * f)
+
+
+def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts, untextured=0, ground_routes=()):
     """The 3D ground: :data:`GROUND_BLOCK` quads of the ground grid within
     :data:`GROUND_REACH` of the lines, in the photo's mean colour, shaded."""
     from scipy.spatial import cKDTree
@@ -750,6 +887,8 @@ def build_terrain(dem, rgb, oe0, on1, ocell, centre_pts, untextured=0):
     EE, NN = np.meshgrid(
         dem.east0 + (np.arange(c) + 0.5) * cell, dem.north1 - (np.arange(r) + 0.5) * cell
     )
+    if ground_routes:
+        zz = ground_under_roads(EE, NN, zz, ground_routes)
     ko = int(round(cell / ocell))
     r0 = int(round((on1 - dem.north1) / ocell))
     c0 = int(round((dem.east0 - oe0) / ocell))
@@ -795,10 +934,14 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     S.t, S.p = t, p
     S.track, S.pit = Route(t, True), Route(p, False) if p is not None else None
     S.traits = table_traits(t, p)
-    S.direction = lap_direction(t["x_m"], t["y_m"])
+    S.depth_scene = S.imagery.depth_scene
+    S.lower_crossing = lower_crossing_station(S.track) if S.depth_scene else None
+    S.direction = (
+        "figure eight" if S.lower_crossing is not None else lap_direction(t["x_m"], t["y_m"])
+    )
     S.pit_seed = (c.pit_seed or smap.pit_seed_of(table_path)) if p is not None else None
-    S.approximate_gate = layout == "sodegaura"
-    S.show_paint_surface = layout != "sodegaura"
+    S.approximate_gate = layout in GSI_PHOTO_LAYOUTS
+    S.show_paint_surface = layout not in GSI_PHOTO_LAYOUTS
     if not rasters:
         return
     root = WORK / smap3d.terrain_cache(layout)
@@ -811,14 +954,45 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     S.dem, S.right, (S.i_lo, S.i_hi, S.i_gamma) = load_ground(
         layout, root, S.oe0, S.on1, xs, ys, rebuild
     )
-    S.polys, S.Q, S.QC, S.lines3d = build_scene(t, p, c.sf_s_m, S.approximate_gate)
+    S.polys, S.Q, S.QC, S.lines3d, S.kerb_overlays = build_scene(t, p, c.sf_s_m, S.approximate_gate)
     S.Qc = S.Q.mean(1)
-    untextured = C_FAR if layout == "sodegaura" else 0
-    S.TV, S.TC = build_terrain(S.dem, S.rgb, S.oe0, S.on1, S.ocell, np.c_[xs, ys], untextured)
+    untextured = C_FAR if layout in GSI_PHOTO_LAYOUTS else 0
+    S.TV, S.TC = build_terrain(
+        S.dem,
+        S.rgb,
+        S.oe0,
+        S.on1,
+        S.ocell,
+        np.c_[xs, ys],
+        untextured,
+        ground_routes=(t, p) if S.depth_scene else (),
+    )
     S.TVc = S.TV.mean(1)
+    if S.depth_scene:
+        # Compile once before fork so the encoder workers inherit both kernels.
+        rgb, depth = np.zeros((1, 1, 3), np.uint8), np.zeros((1, 1), np.float32)
+        colours = np.empty((0, 3), np.uint8)
+        indices = np.empty(0, np.int64)
+        depth_quads(rgb, depth, np.empty((0, 4, 3)), colours, np.empty(0, bool), 1.0)
+        depth_segments(rgb, depth, np.empty((0, 3)), indices, indices, colours, indices)
     S.f_small, S.f_leg = font(15), font(14)
     S.f_mono, S.f_title = font(17, mono=True), font(20, bold=True)
     S.closing = S.circuit.attribution + smap.pit_seed_sentence(S.pit_seed, "video")
+    if S.lower_crossing is not None:
+        limits = (
+            "The photo traces the kerb extents. Elsewhere limits use the nominal paint allowance."
+            if S.traits.photo_kerbs
+            else "Display limits use the nominal paint allowance."
+        )
+        S.closing += (
+            "\nThe figure-eight decks use fitted GPS elevations on the raised spans and "
+            f"interpolated bank. Ground heights use DEM5A. {limits} The B2 timing gate is approximate."
+        )
+    elif any_set(t, "height_interpolated"):
+        S.closing += (
+            "\nHeight and bank at the two oval underpasses are fitted from the adjoining road. "
+            "The 3D map follows the road course and pit lane. The aerial imagery shows the oval."
+        )
     S.f_credit = text_font(15, c.credit_3d, "credit (credit_3d)")
     S.f_card = text_font(20, S.closing, "attribution")
     S.f_card_title = text_font(30, S.closing, "attribution")
@@ -900,25 +1074,27 @@ def legend_items():
         )
     names = {
         "paint": paint,
-        "kerb": "limit: kerb outer side",
+        "kerb": "kerb outer side (photo trace)",
         "island": "limit: island (dashed: island outer)",
         "merge": "limit: merge area (opening)",
         "mouth": "limit: mouth taper",
     }
     for k in ("paint", "kerb", "island", "merge", "mouth"):
         if k in T.limit_types:
-            items.append((C_LIMIT[k], k == "mouth" or not S.show_paint_surface, names[k]))
+            items.append((C_LIMIT[k], k not in T.solid_limits, names[k]))
     items.append(((200, 200, 200), True, "any limit dashed = limit_assumed"))
     if T.blend:
         items.append((C_BLEND, False, "pit blend line"))
     items += [
         (C_REF, True, "reference line (fitted)"),
-        (C_CENTRE, False, "measured centre line"),
+        (C_CENTRE, False, "estimated centre line" if S.depth_scene else "measured centre line"),
     ]
     if T.pit_lane_line:
         items.append((C_PITLINE, True, "pit fast/working lane line"))
     if S.approximate_gate:
         items.append((C_GATE, True, S.circuit.sf_label))
+        if T.pit_lines:
+            items.append((C_ACROSS, False, "pit lane cross-line"))
     else:
         items.append(
             (C_ACROSS, False, "line across (lap line; pit lane's)" if T.pit_lines else "lap line")
@@ -934,7 +1110,9 @@ def legend_items():
         )
     if T.kerb_kinds:
         sw += [(C_KERB_RAISED, "kerb raised"), (C_KERB_FLAT, "kerb flat")]
-    elif T.kerbs:
+    if T.photo_kerbs and not S.show_paint_surface:
+        sw.append((C_KERB_RED, "kerb (photo trace)"))
+    elif T.kerbs and not T.kerb_kinds:
         sw.append((C_KERB_ANY, "kerb (no height/kind)"))
     if T.islands:
         sw.append((C_ISLAND, "island"))
@@ -944,11 +1122,24 @@ def legend_items():
 
 def legend_notes() -> list[str]:
     """The legend's notes, wrapped to its width."""
+    camera = (
+        "camera 25 m behind, 2.8–10 m up"
+        if S.lower_crossing is not None
+        else "camera 10 m up, 25 m behind"
+    )
     note = (
-        "3D 1:1 vertical (no exaggeration); camera 10 m up, 25 m behind; ground: "
+        f"3D 1:1 vertical (no exaggeration); {camera}; ground: "
         f"{S.imagery.ground} on an {GROUND_BLOCK:g} m grid, photo colours. "
         "Sources: the band under the 3D view; the closing card."
     )
+    if S.lower_crossing is not None:
+        note += " Raised road heights: GPS fit; bank interpolated."
+    elif any_set(S.t, "height_interpolated"):
+        note += " Underpass heights and bank fitted from adjoining road."
+    if S.traits.photo_kerbs and not S.show_paint_surface:
+        note += (
+            " Kerbs follow the road plane. Heights are unknown and band spacing is illustrative."
+        )
     return wrap(note, font(11), W - 1566 - 6)
 
 
@@ -971,11 +1162,18 @@ def legend(d):
             d.line((x, cy + 8, x + 28, cy + 8), fill=c, width=3)
         d.text((x + 36, cy), lab, font=S.f_leg, fill=(215, 215, 215))
     y2 = y + 21 + len(items) * row + 2
-    d.text((x, y2), "3D surfaces", font=S.f_small, fill=(230, 230, 230))
+    heading = (
+        "Surfaces (kerbs also on rasters)"
+        if S.traits.photo_kerbs and not S.show_paint_surface
+        else "3D surfaces"
+    )
+    d.text((x, y2), heading, font=S.f_small, fill=(230, 230, 230))
     for k, (c, lab) in enumerate(sw):
         xx = x + (k % 2) * 175
         yy = y2 + 20 + (k // 2) * (row + 2)
         d.rectangle((xx, yy + 1, xx + 16, yy + 15), fill=c, outline=(150, 150, 150))
+        if c == C_KERB_RED:
+            d.rectangle((xx + 6, yy + 2, xx + 10, yy + 14), fill=C_KERB_WHITE)
         d.text((xx + 22, yy), lab, font=S.f_leg, fill=(215, 215, 215))
     yn = y2 + 20 + ((len(sw) + 1) // 2) * (row + 2) + 6
     for k, nt in enumerate(notes):
@@ -1011,6 +1209,13 @@ def raster_panels(img, qx, qy, psi):
         over = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
         d = ImageDraw.Draw(over)
         reach = 0.75 * max(pw, ph) * res
+        for quads, colours in S.kerb_overlays:
+            near = (np.abs(quads[:, :, 0] - qx) < reach) & (np.abs(quads[:, :, 1] - qy) < reach)
+            visible = np.any(near, axis=1)
+            P = quads[visible]
+            px, py = panel_pixels(qx, qy, psi, pw, ph, res, P[:, :, 0], P[:, :, 1])
+            for xs, ys, colour in zip(px, py, colours[visible], strict=True):
+                d.polygon(list(zip(xs, ys, strict=True)), fill=(*map(int, colour), 145))
         for poly in S.polys:
             P = poly.p
             near = (np.abs(P[:, 0] - qx) < reach) & (np.abs(P[:, 1] - qy) < reach)
@@ -1035,11 +1240,96 @@ def raster_panels(img, qx, qy, psi):
         img.paste(pan.convert("RGB"), (x0, y0))
 
 
+@njit(cache=True)
+def depth_triangle(rgb, depth, p, color, top):
+    """Rasterize a projected triangle with reciprocal camera depth at the vertices."""
+    height, width = depth.shape
+    a, b, c = p
+    area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    if abs(area) < 1e-8:
+        return
+    x0, x1 = max(0, math.floor(min(a[0], b[0], c[0]))), min(width, math.ceil(max(a[0], b[0], c[0])))
+    y0, y1 = max(0, math.floor(min(a[1], b[1], c[1]))), min(
+        height, math.ceil(max(a[1], b[1], c[1]))
+    )
+    for y in range(y0, y1):
+        dy = y + 0.5 - a[1]
+        for x in range(x0, x1):
+            dx = x + 0.5 - a[0]
+            u = (dx * (c[1] - a[1]) - dy * (c[0] - a[0])) / area
+            v = ((b[0] - a[0]) * dy - (b[1] - a[1]) * dx) / area
+            if u >= -1e-8 and v >= -1e-8 and u + v <= 1 + 1e-8:
+                inv_z = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2])
+                if inv_z > abs(depth[y, x]):
+                    depth[y, x] = inv_z if top else -inv_z
+                    rgb[y, x] = color
+
+
+@njit(cache=True)
+def depth_quads(rgb, depth, quads, colours, tops, focal):
+    """Clip camera-space quads against the near plane and rasterize both sides."""
+    height, width = depth.shape
+    projected = np.empty((6, 3))
+    for i, quad in enumerate(quads):
+        n = 0
+        for j in range(4):
+            a, b = quad[j - 1], quad[j]
+            a_in, b_in = a[2] >= NEAR_Z, b[2] >= NEAR_Z
+            if a_in != b_in:
+                w = (NEAR_Z - a[2]) / (b[2] - a[2])
+                x = a[0] + w * (b[0] - a[0])
+                y = a[1] + w * (b[1] - a[1])
+                projected[n, 0] = width / 2 + focal * x / NEAR_Z
+                projected[n, 1] = height / 2 - focal * y / NEAR_Z
+                projected[n, 2] = 1 / NEAR_Z
+                n += 1
+            if b_in:
+                projected[n, 0] = width / 2 + focal * b[0] / b[2]
+                projected[n, 1] = height / 2 - focal * b[1] / b[2]
+                projected[n, 2] = 1 / b[2]
+                n += 1
+        # Fan triangulation retains the original diagonal for unclipped quads.
+        for j in range(1, n - 1):
+            triangle = np.stack((projected[0], projected[j], projected[j + 1]))
+            depth_triangle(rgb, depth, triangle, colours[i], tops[i])
+
+
+@njit(cache=True)
+def depth_segments(rgb, depth, points, starts, ends, colours, widths):
+    """Draw surveyed overlays only where the underlying surface is visible."""
+    height, width = depth.shape
+    for i, j, color, line_width in zip(starts, ends, colours, widths):
+        a, b = points[i], points[j]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length2 = dx * dx + dy * dy
+        if length2 == 0:
+            continue
+        radius = line_width / 2
+        x0 = max(0, math.floor(min(a[0], b[0]) - radius))
+        x1 = min(width, math.ceil(max(a[0], b[0]) + radius))
+        y0 = max(0, math.floor(min(a[1], b[1]) - radius))
+        y1 = min(height, math.ceil(max(a[1], b[1]) + radius))
+        for y in range(y0, y1):
+            py = y + 0.5 - a[1]
+            for x in range(x0, x1):
+                px = x + 0.5 - a[0]
+                t = min(1.0, max(0.0, (px * dx + py * dy) / length2))
+                inv_z = a[2] + t * (b[2] - a[2])
+                # Add a bias on top and require clearance under a deck.
+                surface = depth[y, x]
+                bias = 0.08 * inv_z**2
+                visible = inv_z + (bias if surface >= 0 else -bias) >= abs(surface)
+                if (px - t * dx) ** 2 + (py - t * dy) ** 2 <= radius**2 and visible:
+                    rgb[y, x] = color
+
+
 def render_3d(route, s):
     Wss, Hss = V3_W * SS, V3_H * SS
     img = Image.new("RGB", (Wss, Hss), C_SKY_LOW)
     d = ImageDraw.Draw(img)
-    cam = route.at(s - 25.0) + np.array([0, 0, 10.0])
+    camera_s = s - 25.0
+    height = chase_height(route, camera_s, S.lower_crossing if route is S.track else None)
+    cam = route.at(camera_s) + np.array([0, 0, height])
     f = route.at(s + 30.0) - cam
     f /= np.linalg.norm(f)
     r = np.cross(f, [0, 0, 1.0])
@@ -1067,10 +1357,24 @@ def render_3d(route, s):
             zc,
         )
 
+    depth = np.zeros((Hss, Wss), dtype=np.float32) if S.depth_scene else None
+    rgb = np.array(img) if depth is not None else None
+
     def draw_quads(V, C, Vc, reach):
         dist = np.linalg.norm(Vc - cam, axis=1)
         sel = np.flatnonzero(dist < reach)
         if not len(sel):
+            return
+        if depth is not None:
+            vertices = V[sel]
+            rel = vertices - cam
+            coords = np.stack((rel @ r, rel @ u, rel @ f), axis=-1)
+            normal = np.cross(vertices[:, 1] - vertices[:, 0], vertices[:, 3] - vertices[:, 0])
+            tops = (np.sum((cam - Vc[sel]) * normal, axis=1) * normal[:, 2]) >= 0
+            w = np.clip((dist[sel] - 250.0) / 900.0, 0, 0.75)[:, None]
+            colour = C[sel].astype(float) * np.where(tops, 1.0, 0.65)[:, None]
+            cols = (colour * (1 - w) + np.array(C_SKY_LOW) * w).astype(np.uint8)
+            depth_quads(rgb, depth, coords, cols, tops, F)
             return
         px, py, zc = project(V[sel])
         ok = np.all(zc > 0.8, axis=1)
@@ -1091,9 +1395,24 @@ def render_3d(route, s):
         dist = np.linalg.norm(P - cam, axis=1)
         px, py, zc = project(P)
         ok = (zc > 0.8) & (dist < 600)
+        if depth is not None:
+            ok &= ~poly.raised | (cam[2] >= P[:, 2])
         sel = ok[poly.a] & ok[poly.b]
         a_, b_ = poly.a[sel], poly.b[sel]
         keep = (dist[a_] <= 150) | (a_ % 3 == 0)
+        if depth is not None:
+            a, b = a_[keep], b_[keep]
+            widths = np.full(len(a), 2) if poly.dot else np.where(dist[a] < 120, 3, 2)
+            depth_segments(
+                rgb,
+                depth,
+                np.column_stack((px, py, 1 / np.maximum(zc, NEAR_Z))),
+                a,
+                b,
+                poly.col[a],
+                widths,
+            )
+            continue
         for i, j in zip(a_[keep], b_[keep]):
             w = 2 if poly.dot else (3 if dist[i] < 120 else 2)
             d.line((px[i], py[i], px[j], py[j]), fill=tuple(int(v) for v in poly.col[i]), width=w)
@@ -1108,7 +1427,20 @@ def render_3d(route, s):
     B = pnt - nrm * rm - np.array([0, 0, tb * rm])
     px, py, zc = project(np.stack([A, B]))
     if np.all(zc > 0.8):
-        d.line((px[0], py[0], px[1], py[1]), fill=C_MARK, width=5)
+        if depth is not None:
+            depth_segments(
+                rgb,
+                depth,
+                np.column_stack((px, py, 1 / zc)),
+                np.array([0]),
+                np.array([1]),
+                np.array([C_MARK], np.uint8),
+                np.array([5]),
+            )
+        else:
+            d.line((px[0], py[0], px[1], py[1]), fill=C_MARK, width=5)
+    if rgb is not None:
+        img = Image.fromarray(rgb)
     return img.resize((V3_W, V3_H), Image.Resampling.LANCZOS)
 
 
@@ -1130,6 +1462,8 @@ def flags_of(c, k: int, is_pit: bool) -> list[tuple[str, bool]]:
         ]
     out = []
     for lab, n in (
+        ("RAISED (GPS fit)", "raised"),
+        ("UNDERPASS (height fit)", "height_interpolated"),
         ("L BRIDGED", "left_bridged"),
         ("R BRIDGED", "right_bridged"),
         ("L WEAK/FITTED", "left_edge_weak"),
@@ -1166,6 +1500,11 @@ def hud(img, route, s, is_pit):
         title = f"{S.circuit.title.upper()} LAP ({S.direction})   s = {s:7.1f} m / {route.L:.1f}"
     d.text((x0, y0), title, font=S.f_title, fill=(255, 255, 255))
     kap = L("kappa_1_per_m")
+    estimated = "raised" in c and float(np.nan_to_num(c["raised"][k])) > 0
+    underpass = "height_interpolated" in c and float(np.nan_to_num(c["height_interpolated"][k])) > 0
+    slope_label = (
+        "est." if estimated else ("raw DEM" if underpass else ("DEM" if S.depth_scene else "meas."))
+    )
     rad = (
         f"R {1 / abs(kap):6.0f} m {'right' if kap > 0 else 'left '}"
         if abs(kap) > 1e-4
@@ -1174,7 +1513,7 @@ def hud(img, route, s, is_pit):
     lines = [
         f"elevation z   {L('z_m'):8.2f} m       grade  {100 * L('grade'):+6.2f} %",
         f"bank (fit)    {100 * math.tan(L('bank_rad')):+6.2f} %        "
-        f"cross-slope (meas.) {100 * L('cross_slope'):+6.2f} %",
+        f"cross-slope ({slope_label}) {100 * L('cross_slope'):+6.2f} %",
         f"curvature     {kap:+.4f} /m   {rad}",
     ]
     if is_pit:
@@ -1187,7 +1526,8 @@ def hud(img, route, s, is_pit):
             width += f"   between lines {L('width_lines_m'):6.2f} m"
         lines.append(width)
         for side in ("left", "right"):
-            typ = f" {text(c[f'{side}_limit_type'][k]):6s}" if S.show_paint_surface else ""
+            limit_kind = text(c[f"{side}_limit_type"][k])
+            typ = f" {limit_kind:6s}" if S.show_paint_surface or limit_kind == "kerb" else ""
             ass = " ASSUMED" if float(np.nan_to_num(c[f"{side}_limit_assumed"][k])) > 0 else ""
             kk = text(c[f"{side}_kerb_kind"][k])
             km = float(c[f"{side}_kerb_m"][k])
@@ -1197,7 +1537,7 @@ def hud(img, route, s, is_pit):
                 mid, top = float(c[f"{side}_kerb_mid_m"][k]), float(c[f"{side}_kerb_top_m"][k])
                 if np.isfinite(mid):
                     kerb += f" mid {100 * mid:+.1f} top {100 * top:+.1f} cm"
-            elif np.isfinite(km):
+            elif np.isfinite(km) and (S.show_paint_surface or limit_kind != "kerb"):
                 kerb = f"  kerb to {km:5.2f} m"
             lines.append(
                 f"{side.upper():5s} edge {float(c[f'{side}_m'][k]):5.2f}  limit{typ} "
@@ -1355,12 +1695,14 @@ def main(argv: list[str] | None = None) -> None:
         "--rebuild-cache", action="store_true", help="Remake the photo and ground caches."
     )
     ap.add_argument(
-        "--fetch-photo", action="store_true", help="Cache the wider GSI photo mosaic for Sodegaura."
+        "--fetch-photo",
+        action="store_true",
+        help="Cache the wider GSI photo mosaic for the selected circuit.",
     )
     args = ap.parse_args(argv)
     if args.fetch_photo:
-        if args.layout != "sodegaura":
-            ap.error("--fetch-photo is only available for sodegaura")
+        if args.layout not in GSI_PHOTO_LAYOUTS:
+            ap.error("--fetch-photo is available for " + ", ".join(sorted(GSI_PHOTO_LAYOUTS)))
         load_photo(args.layout, WORK / smap3d.terrain_cache(args.layout), True, fetch=True)
         return
     out = args.out or DEFAULT_OUT_DIR / f"{args.layout}_flythrough.mp4"

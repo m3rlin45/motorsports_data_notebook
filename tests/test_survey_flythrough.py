@@ -8,6 +8,7 @@ import importlib.util
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -96,6 +97,76 @@ class TestHeadingUpWindow:
         np.testing.assert_allclose(py, rows, atol=1e-9)
 
 
+class TestRaisedRoad:
+    @pytest.mark.parametrize("near_first", [True, False])
+    def test_decks_and_overlays_obey_depth(self, near_first: bool) -> None:
+        rgb, depth = np.zeros((64, 64, 3), np.uint8), np.zeros((64, 64), np.float32)
+        square = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])
+        near = np.column_stack((3 * square, np.full(4, 4.0)))
+        far = np.column_stack((8 * square, np.full(4, 8.0)))
+        quads, colours = np.array([near, far]), np.array([[200, 0, 0], [0, 0, 200]], np.uint8)
+        if not near_first:
+            quads, colours = quads[::-1].copy(), colours[::-1].copy()
+        fly.depth_quads(rgb, depth, quads, colours, np.ones(2, bool), 30.0)
+        np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
+        assert depth[32, 32] == pytest.approx(0.25)
+
+        # A line on the distant deck is visible to each side of the near deck.
+        fly.depth_segments(
+            rgb,
+            depth,
+            np.array([[3.0, 32.0, 0.125], [61.0, 32.0, 0.125]]),
+            np.array([0]),
+            np.array([1]),
+            np.array([[0, 200, 0]], np.uint8),
+            np.array([2]),
+        )
+        np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
+        np.testing.assert_array_equal(rgb[32, 8], [0, 200, 0])
+
+        # At the same depth as the underside, the road's top markings are hidden.
+        rgb[32, 32] = [80, 80, 80]
+        depth[32, 32] = -0.25
+        fly.depth_segments(
+            rgb,
+            depth,
+            np.array([[3.0, 32.0, 0.25], [61.0, 32.0, 0.25]]),
+            np.array([0]),
+            np.array([1]),
+            np.array([[0, 200, 0]], np.uint8),
+            np.array([2]),
+        )
+        np.testing.assert_array_equal(rgb[32, 32], [80, 80, 80])
+
+    def test_near_plane_retains_visible_road(self) -> None:
+        rgb, depth = np.zeros((32, 32, 3), np.uint8), np.zeros((32, 32), np.float32)
+        quad = np.array([[[-2.0, -1.0, 0.5], [2.0, -1.0, 0.5], [2.0, 0.0, 2.0], [-2.0, 0.0, 2.0]]])
+        fly.depth_quads(rgb, depth, quad, np.array([[200, 0, 0]], np.uint8), np.ones(1, bool), 10.0)
+        assert np.count_nonzero(depth) > 0
+        assert np.max(depth) <= 1 / fly.NEAR_Z
+
+    def test_ground_and_chase_follow_lower_road_at_crossing(self) -> None:
+        c = {
+            "s_m": np.array([0.0, 200.0, 400.0]),
+            "x_m": np.array([0.0, 0.1, 100.0]),
+            "y_m": np.zeros(3),
+            "z_m": np.array([20.0, 26.0, 30.0]),
+            "heading_rad": np.zeros(3),
+            "bank_rad": np.zeros(3),
+            "left_m": np.full(3, 5.0),
+            "right_m": np.full(3, 5.0),
+            "raised": np.array([0, 1, 0]),
+        }
+        route = SimpleNamespace(c=c, s=c["s_m"], x=c["x_m"], y=c["y_m"], z=c["z_m"], L=600.0)
+        crossing = fly.lower_crossing_station(route)
+        assert crossing == 0.0
+        assert fly.chase_height(route, 599.0, crossing) == pytest.approx(2.8)
+        assert fly.chase_height(route, 200.0, crossing) == pytest.approx(10.0)
+        x, y = np.array([[0.08]]), np.array([[0.0]])
+        z = fly.ground_under_roads(x, y, np.array([[26.0]]), (c,))
+        assert z[0, 0] == pytest.approx(19.65)
+
+
 class TestPitLaneAcrossTheLapLine:
     def test_synthetic_wrap(self) -> None:
         lap = 1000.0
@@ -121,6 +192,80 @@ class TestPitLaneAcrossTheLapLine:
 
 
 class TestWhatTheTablesDecide:
+    @pytest.mark.parametrize("layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura"])
+    def test_photo_kerbs_use_banked_road_plane_and_no_nominal_paint_surface(
+        self, layout: str
+    ) -> None:
+        fly.setup(layout, rasters=False)
+        state = fly.S
+        t = state.t.copy()
+        count = len(t["s_m"])
+        for side in ("left", "right"):
+            t[f"{side}_kerb_m"] = np.full(count, np.nan)
+            t[f"{side}_kerb_kind"] = np.full(count, "", dtype=object)
+            t[f"{side}_paint_m"] = np.full(count, 0.26)
+        rows = slice(50, 80)
+        t["left_kerb_m"][rows] = t["left_m"][rows] + 0.20
+        t["left_limit_m"] = t["left_m"] + t["left_paint_m"]
+        t["left_limit_m"][rows] = t["left_kerb_m"][rows]
+        t["left_limit_type"] = np.full(count, "paint", dtype=object)
+        t["left_limit_type"][rows] = "kerb"
+        t["left_limit_assumed"] = np.ones(count)
+        t["left_limit_assumed"][rows] = 0
+        state.traits = fly.table_traits(t, state.p)
+
+        polys, quads, colours, _, overlays = fly.build_scene(t, state.p, state.circuit.sf_s_m, True)
+        palette = {fly.C_KERB_RED, fly.C_KERB_WHITE}
+        assert not {fly.C_PAINT, fly.C_PAINT_ASSUMED} & {tuple(c) for c in colours}
+        assert len(overlays) == 1
+        overlay, bands = overlays[0]
+        assert len(overlay) == 29 and {tuple(c) for c in bands} == palette
+        is_band = np.all(colours == fly.C_KERB_RED, axis=1) | np.all(
+            colours == fly.C_KERB_WHITE, axis=1
+        )
+        np.testing.assert_array_equal(quads[is_band], overlay)
+        np.testing.assert_allclose(overlay[:, 0], fly.offset_points(t, t["left_m"])[50:79])
+        np.testing.assert_allclose(overlay[:, 3], fly.offset_points(t, t["left_kerb_m"])[50:79])
+        limit = polys[2]
+        assert not limit.dash[rows].any()
+        np.testing.assert_array_equal(t["left_limit_type"][limit.a], t["left_limit_type"][limit.b])
+        lines, surfaces = fly.legend_items()
+        kerb_label = "kerb outer side (photo trace)"
+        assert (fly.C_LIMIT["kerb"], False, kerb_label) in lines
+        assert (fly.C_KERB_RED, "kerb (photo trace)") in surfaces
+        assert "band spacing is illustrative" in " ".join(fly.legend_notes())
+
+        t["left_limit_assumed"][rows] = 1
+        state.traits = fly.table_traits(t, state.p)
+        assert (fly.C_LIMIT["kerb"], True, kerb_label) in fly.legend_items()[0]
+
+    def test_tsukuba_uses_gsi_and_shows_the_pit_in_the_lap_timeline(self) -> None:
+        fly.setup("tsukuba_2000", rasters=False)
+        state = fly.S
+        assert state.direction == "clockwise" and state.lower_crossing is None
+        assert state.imagery.photo == "GSI May 2021 aerial imagery"
+        assert state.imagery.ground == "GSI DEM5A (5 m)"
+        assert state.approximate_gate and not state.show_paint_surface
+        assert state.pit is not None
+        assert list(fly.timeline(fly.frame_specs(state.track.L, state.pit.L))) == [
+            "track",
+            "card",
+            "pit",
+            "closing",
+        ]
+
+    def test_motegi_flags_both_underpasses_in_a_clockwise_lap(self) -> None:
+        fly.setup("motegi_full", rasters=False)
+        state = fly.S
+        assert state.direction == "clockwise" and state.lower_crossing is None
+        assert state.depth_scene and state.approximate_gate and not state.show_paint_surface
+        assert state.imagery.photo == "GSI May–July 2022 aerial imagery"
+        assert state.imagery.ground == "GSI DEM5A (5 m)"
+        for s in (1780.0, 4150.0):
+            k = int(np.searchsorted(state.t["s_m"], s))
+            assert ("UNDERPASS (height fit)", True) in fly.flags_of(state.t, k, False)
+        assert ("UNDERPASS (height fit)", False) in fly.flags_of(state.t, 0, False)
+
     def test_okayama(self) -> None:
         fly.setup("okayama_gp", rasters=False)
         T = fly.S.traits
@@ -144,21 +289,24 @@ class TestWhatTheTablesDecide:
         assert state.pit is not None and not state.pit.closed and state.direction == "clockwise"
         assert state.pit_seed is None
         assert not state.traits.pit_lane_line and not state.traits.pit_lines
-        assert state.traits.weak and not state.traits.paint_measured and not state.traits.kerbs
-        polys, _, colours, _ = fly.build_scene(state.t, state.p, state.circuit.sf_s_m, True)
-        assert {tuple(c) for c in colours} == {fly.C_ASPHALT, fly.C_PIT}
+        assert state.traits.weak and not state.traits.paint_measured
+        polys, _, colours, _, _ = fly.build_scene(state.t, state.p, state.circuit.sf_s_m, True)
+        assert {fly.C_ASPHALT, fly.C_PIT} <= {tuple(c) for c in colours}
         assert not any(np.any(np.all(poly.col == fly.C_PITLINE, axis=1)) for poly in polys)
         assert {tuple(c) for c in polys[0].col} == {fly.C_EDGE, fly.C_WEAK, fly.C_BRIDGED}
-        assert polys[2].dash.all()
+        assert polys[2].dash[state.t["left_limit_type"] == "paint"].all()
         assert polys[-1].dash.all() and (polys[-1].col == fly.C_GATE).all()
         lines, surfaces = fly.legend_items()
         assert (fly.C_GATE, True, "B2 timing gate (approximate)") in lines
         assert not any(line[0] == fly.C_PITLINE for line in lines)
-        assert surfaces == [
-            (fly.C_ASPHALT, "asphalt"),
-            (fly.C_PIT, "pit lane"),
-            (fly.C_MARK, "current station"),
-        ]
+        assert all(
+            item in surfaces
+            for item in (
+                (fly.C_ASPHALT, "asphalt"),
+                (fly.C_PIT, "pit lane"),
+                (fly.C_MARK, "current station"),
+            )
+        )
         assert ("L WEAK/FITTED", True) in fly.flags_of(state.t, 0, False)
         specs = fly.frame_specs(state.track.L, state.pit.L)
         assert list(fly.timeline(specs)) == ["track", "card", "pit", "closing"]

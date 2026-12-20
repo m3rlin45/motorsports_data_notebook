@@ -26,10 +26,16 @@ import numpy as np
 from ...track_outline import FORMAT, encode_path, outline_from_dict
 from . import survey as sv
 from .gates import GateItem, GateReport
+from .survey_motegi import ATTRIBUTION as MOTEGI_ATTRIBUTION
+from .survey_motegi import PLANE as MOTEGI_PLANE
 from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
 from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
 from .survey_sodegaura import PLANE as SODEGAURA_PLANE
+from .survey_suzuka import ATTRIBUTION as SUZUKA_ATTRIBUTION
+from .survey_suzuka import PLANE as SUZUKA_PLANE
+from .survey_tsukuba import ATTRIBUTION as TSUKUBA_ATTRIBUTION
+from .survey_tsukuba import PLANE as TSUKUBA_PLANE
 
 #: Largest distance of a surveyed point from the simplified line.
 TOLERANCE_M = 0.05
@@ -54,6 +60,10 @@ NAME = "Fuji Speedway GP (surveyed)"
 GSI_CREDIT = (
     "出典：国土地理院ウェブサイト, "
     "地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
+)
+GSI_KERB_NOTE = "visible kerb footprints traced from GSI seamless imagery with unresolved profile type and height"
+GSI_PAINT_NOTE = (
+    "painted edge widths are unresolved, with an assumed allowance at limits away from kerbs"
 )
 _OKAYAMA_IBOX = "Okayama iBox (c) Okayama Prefecture (岡山県), CC BY 4.0, processed"
 
@@ -90,6 +100,7 @@ class Circuit:
     #: What the outline and the 3D track say of the painted edge line's width
     #: where none is measured (None: as Fuji's, no statement).
     paint_note: str | None = None
+    kerbs_from_gsi: bool = False
 
 
 FUJI = Circuit(
@@ -182,10 +193,115 @@ SODEGAURA = Circuit(
     heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
     report="S",
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+    kerbs_from_gsi=True,
+)
+
+SUZUKA = Circuit(
+    layout_id="suzuka_full",
+    venue="suzuka",
+    name="Suzuka Circuit (surveyed)",
+    title="Suzuka Circuit",
+    plane=SUZUKA_PLANE,
+    table="suzuka_full.csv",
+    attribution=SUZUKA_ATTRIBUTION,
+    credit="Track outline: GSI seamless aerial imagery (October–December 2023), processed",
+    credit_3d=f"Track: GSI imagery; heights: {GSI_CREDIT}; elevated road: fitted GPS heights",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="B2 timing gate (approximate)",
+    survey_flown="October–December 2023 (GSI seamless imagery); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "edges obscured by the crossover deck are estimated",
+    limits="nominal display limits with an assumed paint allowance",
+    contents="the table's edges and limits, with a marker across the road at the B2 timing gate",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
+    "5 m model (DEM5A); on elevated road, fitted GPS heights with bank interpolated along the lap",
+    report="Z",
+    paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
+    kerbs_from_gsi=True,
+)
+
+MOTEGI = Circuit(
+    layout_id="motegi_full",
+    venue="motegi",
+    name="Mobility Resort Motegi (surveyed)",
+    title="Mobility Resort Motegi",
+    plane=MOTEGI_PLANE,
+    table="motegi_full.csv",
+    attribution=MOTEGI_ATTRIBUTION,
+    credit="Track outline: GSI seamless aerial imagery (May–July 2022), processed",
+    credit_3d=f"Track: GSI imagery; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="B2 timing gate (approximate)",
+    survey_flown="May–July 2022 (GSI seamless imagery); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "edges obscured at the two oval underpasses are estimated",
+    limits="nominal display limits, each edge plus an assumed 0.26 m of paint",
+    contents="the full road course's edges and limits, with a marker at the B2 timing gate",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
+    "5 m model (DEM5A); height and bank are fitted through the two oval underpasses",
+    report="M",
+    paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+    kerbs_from_gsi=True,
+)
+
+TSUKUBA = Circuit(
+    layout_id="tsukuba_2000",
+    venue="tsukuba_2000",
+    name="Tsukuba Circuit Course 2000 (surveyed)",
+    title="Tsukuba Circuit Course 2000",
+    plane=TSUKUBA_PLANE,
+    table="tsukuba_2000.csv",
+    attribution=TSUKUBA_ATTRIBUTION,
+    credit="Track outline: GSI seamless aerial imagery (May 2021), processed",
+    credit_3d=f"Track: GSI imagery; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="B2 timing gate (approximate)",
+    survey_flown="May 2021 (GSI seamless imagery); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "obscured edges are estimated",
+    limits="nominal display limits, each edge plus an assumed 0.26 m of paint",
+    contents="the Course 2000 car layout's edges and limits, with a marker at the B2 timing gate",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
+    "5 m model (DEM5A); height and bank are fitted along the road",
+    report="T",
+    paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+    kerbs_from_gsi=True,
 )
 
 #: The circuits by layout id; the first is the default.
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA)}
+CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA)}
+
+#: Half-length of each branch used to resolve ambiguous plan positions at the crossover.
+CROSSING_HALF_M = 40.0
+
+
+def crossing_stations(table: dict[str, np.ndarray]) -> tuple[float, float]:
+    """Stations of Suzuka's two perpendicular centre-line passes (lower, upper)."""
+    s = table["s_m"]
+    p = np.column_stack([table["x_m"], table["y_m"]])
+    v = np.diff(p, axis=0)
+    # Restrict intersection checks to the neighbourhood of each pass.
+    i = np.flatnonzero((s[:-1] > 2400) & (s[:-1] < 2650))
+    j = np.flatnonzero((s[:-1] > 4750) & (s[:-1] < 5000))
+    a, b = v[i, None], v[None, j]
+    offset = p[None, j] - p[i, None]
+    det = a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = (offset[..., 0] * b[..., 1] - offset[..., 1] * b[..., 0]) / det
+        u = (offset[..., 0] * a[..., 1] - offset[..., 1] * a[..., 0]) / det
+    r, c = np.where((0 <= t) & (t < 1) & (0 <= u) & (u < 1))
+    if r.size != 1:
+        raise ValueError(
+            f"Expected one centre-line intersection at Suzuka's crossover, got {r.size}"
+        )
+    k, m = i[r[0]], j[c[0]]
+    return (
+        float(s[k] + t[r[0], c[0]] * (s[k + 1] - s[k])),
+        float(s[m] + u[r[0], c[0]] * (s[m + 1] - s[m])),
+    )
 
 
 def circuit(layout_id: "str | Circuit" = LAYOUT_ID) -> Circuit:
@@ -351,11 +467,17 @@ class Strip:
     widths: np.ndarray
 
 
-def strip_runs(table: dict[str, np.ndarray], frame: "_Frame | None" = None) -> list[Strip]:
+def strip_runs(
+    table: dict[str, np.ndarray],
+    frame: "_Frame | None" = None,
+    *,
+    kerbs_from_gsi: bool = False,
+) -> list[Strip]:
     """The painted lines where their outer side was measured (gaps of up to
     :data:`PAINT_JOIN` stations bridged, the width smoothed within the run)
-    and the kerbs (from the edge to the red's outer side), each side in
-    turn."""
+    and the kerbs (from the edge to the visible footprint's outer side),
+    each side in turn. Use the fitted GSI footprint widths as supplied.
+    The Fuji and Okayama tables are smoothed within each kerb run."""
     f = frame or _Frame(table)
     t = table
     n = f.n
@@ -372,7 +494,8 @@ def strip_runs(table: dict[str, np.ndarray], frame: "_Frame | None" = None) -> l
         ok = np.isfinite(extra) & (extra > 0.15)
         for a, b in _runs(ok, min_len=KERB_MIN):
             idx = np.arange(a, b) % n
-            out.append(Strip("kerb", side, idx, _running_median(extra[idx], 2)))
+            widths = extra[idx] if kerbs_from_gsi else _running_median(extra[idx], 2)
+            out.append(Strip("kerb", side, idx, widths))
     return out
 
 
@@ -576,7 +699,7 @@ def build_outline(
     paint: list[dict[str, Any]] = []
     kerbs: list[dict[str, Any]] = []
     extra = {"left": np.zeros(n), "right": np.zeros(n)}
-    for strip in strip_runs(table, f):
+    for strip in strip_runs(table, f, kerbs_from_gsi=c.kerbs_from_gsi):
         w = strip.widths
         doc = _strip_doc(
             f.out(strip.side, strip.idx, 0 * w),
@@ -591,11 +714,35 @@ def build_outline(
 
     # the limit: the table's (its definition in the table's header), else
     # the outer side of the paint or the kerb, else the edge
+    limits = {}
     for side in ("left", "right"):
         if f"{side}_limit_m" in t:
             extra[side] = np.maximum(t[f"{side}_limit_m"] - t[f"{side}_m"], 0.0)
         lx, ly = f.out(side, np.arange(n), extra[side])
+        limits[side] = (lx, ly)
         feats[f"limit_{side}"] = _ring_doc(lx, ly, tolerance_m, stats, plane)
+
+    if c.layout_id == SUZUKA.layout_id:
+        cross_s = crossing_stations(t)
+        s = t["s_m"]
+        lat, lon = sv.jpc_to_latlon(
+            np.interp(cross_s[0], s, t["x_m"]), np.interp(cross_s[0], s, t["y_m"]), plane
+        )
+        branches = []
+        for st in cross_s:
+            local = np.abs(s - st) <= CROSSING_HALF_M
+            branch = {}
+            for kind, sides in (("edge", f.edge), ("limit", limits)):
+                for side, (x, y) in sides.items():
+                    branch[f"{kind}_{side}"] = _line_doc(
+                        x[local], y[local], tolerance_m, stats, plane
+                    )
+            branches.append(branch)
+        feats["crossing"] = {
+            "centre": [float(lat), float(lon)],
+            "radius_m": 25.0,
+            "branches": branches,
+        }
 
     # the pit lanes' blend lines over a flagged opening (a marking on the
     # track: the asphalt beyond it is track, the edge is outside it)
@@ -658,6 +805,14 @@ def build_outline(
     }
     if c.paint_note:
         meta["paint"] = c.paint_note
+    contents = c.contents
+    if c.kerbs_from_gsi and kerbs:
+        meta["kerbs"] = GSI_KERB_NOTE
+        meta["paint"] = GSI_PAINT_NOTE
+        meta["limits"] = (
+            "the outer kerb edge where mapped, with an assumed paint allowance elsewhere"
+        )
+        contents += ", and visible kerb footprints traced from GSI seamless imagery"
     return {
         "format": FORMAT,
         "layout_id": c.layout_id,
@@ -665,7 +820,7 @@ def build_outline(
         "credit": c.credit,
         "attribution": c.attribution
         + (pit_seed_sentence(c.pit_seed or pit_seed, "outline") if pit is not None else "")
-        + f" This outline: {c.contents}"
+        + f" This outline: {contents}"
         + pit_description
         + f", simplified to {tolerance_m:.2f} m "
         "(src/motorsports_data_notebook/tire_model/lapsim/survey_map.py).",

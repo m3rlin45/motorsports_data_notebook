@@ -20,8 +20,8 @@ OK_TABLE = TABLE.with_name("okayama_gp.csv")
 OK_PIT = TABLE.with_name("okayama_gp_pit.csv")
 #: What belongs to Fuji's survey and must not be in Okayama's assets.
 FUJI_WORDS = ("Shizuoka", "静岡", "SHIZUOKA", "LiDAR", "VIII", "6676", "2020-01", "measured on")
-# a lap at Tsukuba: no outline there
-TSUKUBA = (36.15010, 139.91944)
+# Position well outside the packaged survey extents.
+UNSURVEYED = (36.30, 139.80)
 
 
 def _segments_cross(ring_a: np.ndarray, ring_b: np.ndarray, same: bool) -> int:
@@ -70,7 +70,14 @@ def outline():
 class TestPackagedOutline:
 
     def test_loads_with_attribution(self, outline):
-        assert to.available_outlines() == ["fuji_gp", "okayama_gp", "sodegaura"]
+        assert to.available_outlines() == [
+            "fuji_gp",
+            "motegi_full",
+            "okayama_gp",
+            "sodegaura",
+            "suzuka_full",
+            "tsukuba_2000",
+        ]
         assert "CC BY 4.0" in outline.credit and "Shizuoka" in outline.credit
         assert "VIRTUAL SHIZUOKA" in outline.attribution and "CC BY 4.0" in outline.attribution
         assert outline.kerbs and outline.paint and len(outline.openings) == 2
@@ -124,12 +131,12 @@ class TestPackagedOutline:
         assert to.surface_labels(outline, lat, lon).tolist() == ["pit"]
 
     def test_no_outline_elsewhere(self):
-        lat = TSUKUBA[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
-        lon = TSUKUBA[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
+        lat = UNSURVEYED[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
+        lon = UNSURVEYED[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
         assert to.find_outline(lat, lon) is None
         assert to.find_outline([], []) is None
         with pytest.raises(KeyError):
-            to.load_outline("tsukuba_2000")
+            to.load_outline("unknown_layout")
 
 
 def test_encoding_round_trip():
@@ -289,7 +296,7 @@ class TestBuilder:
 
 def _plain_lap():
     a = np.linspace(0, 2 * np.pi, 300)
-    return TSUKUBA[0] + 1e-3 * np.sin(a), TSUKUBA[1] + 1e-3 * np.cos(a)
+    return UNSURVEYED[0] + 1e-3 * np.sin(a), UNSURVEYED[1] + 1e-3 * np.cos(a)
 
 
 def test_a_pit_lane_beside_the_ring():
@@ -453,8 +460,8 @@ class TestOkayamaOutline:
         if TABLE.exists():
             fuji = sv.read_table(TABLE)
             assert to.find_outline(fuji["lat"], fuji["lon"]).layout_id == "fuji_gp"
-        lat = TSUKUBA[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
-        lon = TSUKUBA[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
+        lat = UNSURVEYED[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
+        lon = UNSURVEYED[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
         assert to.find_outline(lat, lon) is None
         # 30 m off the course is not on it
         assert (
@@ -560,7 +567,7 @@ def test_the_pit_lanes_seed_from_its_table(tmp_path):
         == "as its table's attribution says: Derived from: y, seeded otherwise."
     )
     with pytest.raises(KeyError):
-        sm.circuit("tsukuba_2000")
+        sm.circuit("unknown_layout")
 
 
 @pytest.mark.skipif(
@@ -608,3 +615,60 @@ def test_sodegaura_outline_from_survey(tmp_path):
     assert figure.layout.meta["outline"] == "sodegaura"
     names = {trace.name for trace in figure.data}
     assert {"Course edge", "B2 timing gate (approximate)", "Pit lane (surveyed)"} <= names
+
+
+@pytest.mark.parametrize(
+    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA)]
+)
+def test_gsi_outline_kerbs_match_the_survey_table(layout):
+    circuit = sm.circuit(layout)
+    table = sv.read_table(TABLE.with_name(circuit.table))
+    outline = to.load_outline(layout)
+    assert not outline.paint
+
+    frame = sm._Frame(table)
+    expected = []
+    for side in ("left", "right"):
+        width = table[f"{side}_kerb_m"] - table[f"{side}_m"]
+        for start, stop in sv.runs(np.isfinite(width)):
+            idx = np.arange(start, stop) % frame.n
+            expected.append((side, idx, width[idx]))
+
+    assert len(outline.kerbs) == len(expected)
+    for polygon, (side, idx, width) in zip(outline.kerbs, expected, strict=True):
+        xy = _xy(outline, polygon)
+        assert _segments_cross(xy, xy, same=True) == 0
+        ring = to._RingIndex(xy)
+        limit = to._RingIndex(_xy(outline, getattr(outline, f"limit_{side}")))
+        for offset in (np.zeros_like(width), width):
+            east, north = frame.out(side, idx, offset)
+            lat, lon = sv.jpc_to_latlon(east, north, circuit.plane)
+            distance, *_ = ring.query(*outline.to_xy(lat, lon))
+            assert distance.max() <= sm.TOLERANCE_M + 0.01
+        distance, *_ = limit.query(*outline.to_xy(lat, lon))
+        assert distance.max() <= sm.TOLERANCE_M + 0.01
+
+    if expected:
+        assert "GSI seamless imagery" in outline.meta["kerbs"]
+        assert "assumed paint allowance elsewhere" in outline.meta["limits"]
+
+
+def test_gsi_outline_uses_fitted_kerb_widths_without_smoothing_the_tip():
+    table = _ring_table(centre=(35.588, 140.048), plane=sm.SODEGAURA.plane)
+    table["left_line_m"][:] = np.nan
+    table["right_kerb_m"][:] = np.nan
+    idx = np.arange(120, 125)
+    widths = np.array([0.4, 0.6, 1.65, 0.6, 0.4])
+    table["right_kerb_m"][idx] = table["right_m"][idx] + widths
+    table["right_limit_m"] = np.where(
+        np.isfinite(table["right_kerb_m"]), table["right_kerb_m"], table["right_m"] + 0.26
+    )
+    doc = sm.build_outline(table, circuit=sm.SODEGAURA)
+    assert len(doc["features"]["kerbs"]) == 1
+    assert "GSI seamless imagery" in doc["meta"]["kerbs"]
+    outline = to.outline_from_dict(doc)
+    ring = to._RingIndex(_xy(outline, outline.kerbs[0]))
+    east, north = sm._Frame(table).out("right", idx, widths)
+    lat, lon = sv.jpc_to_latlon(east, north, sm.SODEGAURA.plane)
+    distance, *_ = ring.query(*outline.to_xy(lat, lon))
+    assert distance.max() <= sm.TOLERANCE_M + 0.01
