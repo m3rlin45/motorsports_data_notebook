@@ -30,6 +30,18 @@ internal static class World
     /// </param>
     public static async Task DeployAsync(TestCluster cluster, CancellationToken cancel, bool reader = false)
     {
+        if (await cluster.RestoreDeployAsync(reader, cancel))
+        {
+            return;
+        }
+
+        await DeployFreshAsync(cluster, cancel, reader);
+        await cluster.SaveDeployAsync(reader, cancel);
+    }
+
+    /// <summary>Runs the first deploy for tests that need to exercise it directly.</summary>
+    public static async Task DeployFreshAsync(TestCluster cluster, CancellationToken cancel, bool reader = false)
+    {
         await cluster.ResetAsync(cancel);
         if (reader)
         {
