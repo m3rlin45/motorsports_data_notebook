@@ -125,6 +125,15 @@ IMAGERY = {
         gsi_photo=True,
         depth_scene=True,
     ),
+    "tsukuba_2000": Imagery(
+        photo="GSI May 2021 aerial imagery",
+        ground="GSI DEM5A (5 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py tsukuba_2000 --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d tsukuba_2000 --terrain",
+        gsi_photo=True,
+        depth_scene=True,
+    ),
 }
 
 W, H = 1920, 1080
