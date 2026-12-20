@@ -292,15 +292,14 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
 
     /// <summary>
     /// The transaction that ends the change of a confirmation that lost its address to another
-    /// account's does not follow the confirmation's caller. It is made to wait on the change's row,
-    /// which the test takes as the first transaction lets it go. The caller gone while it waits,
-    /// it is not cut: once the row is let go the change is ended and the confirmation refused as
-    /// ever. The row held past <see cref="SignInDatabase.EndingTakes"/>, it is cut there, as a
-    /// database that failed, and the change is left pending.
+    /// account's does not follow the confirmation's caller. The test makes it wait for a table
+    /// lock. If the caller goes away while it waits, releasing the lock lets it end the change
+    /// and refuse the confirmation. If the test holds the lock past <see cref="SignInDatabase.EndingTakes"/>,
+    /// the transaction is canceled and the change stays pending.
     /// </summary>
     [Theory]
     [InlineData("the caller goes away")]
-    [InlineData("the row is held past the bound")]
+    [InlineData("the lock is held past the bound")]
     public async Task TheTransactionThatEndsALostChangeDoesNotFollowItsCaller(string what)
     {
         var alpha = await OneTeam();
@@ -312,13 +311,10 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         var second = World.ConfirmAddressAsync(cluster, await PassAsync(bravo), bravosLink, away.Token);
         await WaitingAsync(1);
 
-        // Bravo's change, asked for while bravo's first transaction holds it: taken once that one
-        // is rolled back, before bravo's second transaction asks for it.
-        var taking = RecoveryLockTests.Held.BeginAsync(
-            cluster,
-            "select from account.address_change where token_hash = @link for update",
-            ("link", bravosLink)
-        );
+        // Queue a share lock while the confirmations still hold their write locks. PostgreSQL
+        // queues the ending update's conflicting lock behind this request even if the update
+        // starts before the share lock is granted.
+        var taking = RecoveryLockTests.Held.BeginAsync(cluster, "lock table account.address_change in share mode");
         await WaitingAsync(2);
         gate.Go.SetResult();
         Assert.IsType<SignInStep<AddressChanged>.Done>(await first.WaitAsync(Ends, Cancel));
@@ -326,7 +322,7 @@ public sealed class AddressChangeLockTests(TestCluster cluster)
         try
         {
             await WaitingAsync(1);
-            if (what == "the row is held past the bound")
+            if (what == "the lock is held past the bound")
             {
                 var cut = await Assert.ThrowsAsync<DatabaseException>(() => second.WaitAsync(Ends, Cancel));
                 Assert.Equal($"the database did not end the change within {SignInDatabase.EndingTakes.TotalSeconds} seconds", cut.Message);
