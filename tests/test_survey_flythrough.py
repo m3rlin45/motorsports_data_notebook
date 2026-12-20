@@ -192,6 +192,21 @@ class TestPitLaneAcrossTheLapLine:
 
 
 class TestWhatTheTablesDecide:
+    def test_tsukuba_uses_gsi_and_shows_the_pit_in_the_lap_timeline(self) -> None:
+        fly.setup("tsukuba_2000", rasters=False)
+        state = fly.S
+        assert state.direction == "clockwise" and state.lower_crossing is None
+        assert state.imagery.photo == "GSI May 2021 aerial imagery"
+        assert state.imagery.ground == "GSI DEM5A (5 m)"
+        assert state.approximate_gate and not state.show_paint_surface
+        assert state.pit is not None
+        assert list(fly.timeline(fly.frame_specs(state.track.L, state.pit.L))) == [
+            "track",
+            "card",
+            "pit",
+            "closing",
+        ]
+
     def test_motegi_flags_both_underpasses_in_a_clockwise_lap(self) -> None:
         fly.setup("motegi_full", rasters=False)
         state = fly.S
