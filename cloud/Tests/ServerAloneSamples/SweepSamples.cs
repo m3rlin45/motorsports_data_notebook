@@ -45,6 +45,12 @@ internal sealed class SweepSamples : SampleFile
                 a.AddressChange,
                 new SweptRow(a.AddressChange, a.AddressChange)
             ),
+            new SweepSample(
+                SystemSql.SweepSignIn,
+                "update account.sign_in set revoked_at = now() - interval '31 days' where id = @id",
+                a.SignIn,
+                new SweptRow(a.SignIn, a.SignIn)
+            ),
             new SweepSample(SystemSql.SweepSignInUse, "delete from account.sign_in where id = @id", a.SignIn, new SweptRow(a.SignIn, a.SignIn)),
         ];
     }
