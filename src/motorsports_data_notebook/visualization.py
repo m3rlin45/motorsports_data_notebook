@@ -824,6 +824,23 @@ def _resolve_outline(outline: Any, lat: np.ndarray, lon: np.ndarray) -> Any:
     return to.load_outline(outline)
 
 
+def _painted_line_swatch(
+    name: str, legendgroup: str, *, in_3d: bool = False, dash: str = "solid"
+) -> go.Scatter | go.Scatter3d:
+    """Use a darker legend swatch linked to the white line drawn on the map."""
+    data = dict(
+        x=[None],
+        y=[None],
+        mode="lines",
+        line=dict(color="#555555", width=2, dash=dash),
+        name=name,
+        legendgroup=legendgroup,
+        showlegend=True,
+        hoverinfo="skip",
+    )
+    return go.Scatter3d(z=[None], **data) if in_3d else go.Scatter(**data)
+
+
 def _outline_traces(outline: Any) -> list[go.Scatter]:
     """The surveyed outline as Plotly traces, bottom to top."""
     st = _OUTLINE_STYLE
@@ -937,17 +954,20 @@ def _outline_traces(outline: Any) -> list[go.Scatter]:
             for lat_p, lon_p in pit.lane_line:
                 lx_ += list(lon_p) + [None]
                 ly_ += list(lat_p) + [None]
+            name = "Pit lane: fast / working lane line"
             traces.append(
                 go.Scatter(
                     x=lx_,
                     y=ly_,
                     mode="lines",
                     line=dict(width=1, color="#ffffff", dash="dot"),
-                    name="Pit lane: fast / working lane line",
+                    name=name,
                     hoverinfo="skip",
                     legendgroup="pit",
+                    showlegend=False,
                 )
             )
+            traces.append(_painted_line_swatch(name, "pit", dash="dot"))
         for i, ln in enumerate(pit.lines):
             lat_p, lon_p = ln.path
             traces.append(
@@ -987,11 +1007,23 @@ def _outline_traces(outline: Any) -> list[go.Scatter]:
                 y=lat_p,
                 mode="lines",
                 line=dict(width=3, color=st["sf"]),
-                name="Start/finish (painted line)",
+                name=outline.sf_label or "Start/finish (painted line)",
                 hovertemplate=f"{outline.sf_label}<extra></extra>",
             )
         )
     return traces
+
+
+def _lap_shift_subtitle(shift: tuple[float, float] | None, *, fitted: bool) -> str:
+    if shift is None:
+        return ""
+    if not any(shift):
+        message = "Survey fit needed no shift" if fitted else "No shift applied"
+        return f"<br><sup>{message}. Showing raw GPS positions</sup>"
+    return (
+        f"<br><sup>Laps shifted {math.hypot(*shift):.1f} m (E {shift[0]:+.1f}, "
+        f"N {shift[1]:+.1f}) onto the survey: not raw GPS positions</sup>"
+    )
 
 
 def plot_track_map(
@@ -1099,9 +1131,10 @@ def plot_track_map(
         shift = to.fit_shift(found, all_lat, all_lon).shift_m
     elif isinstance(fit_to_outline, tuple):
         shift = (float(fit_to_outline[0]), float(fit_to_outline[1]))
-    if shift is not None:
-        lat_a, lon_a = found.shift_latlon(lat_a, lon_a, shift)
-        others = {k: found.shift_latlon(v[0], v[1], shift) for k, v in others.items()}
+    applied_shift = shift if shift is not None and any(shift) else None
+    if applied_shift is not None:
+        lat_a, lon_a = found.shift_latlon(lat_a, lon_a, applied_shift)
+        others = {k: found.shift_latlon(v[0], v[1], applied_shift) for k, v in others.items()}
 
     fig = go.Figure()
     for tr in _outline_traces(found):
@@ -1118,7 +1151,7 @@ def plot_track_map(
                 hoverinfo="skip",
             )
         )
-    lap_name = "Lap" + (" (shifted onto the survey)" if shift is not None else " (GPS)")
+    lap_name = "Lap (shifted onto the survey)" if applied_shift is not None else "Lap (GPS)"
     if color_channels:
         n = len(color_channels)
         for idx, (values, label, colorscale) in enumerate(reversed(color_channels)):
@@ -1156,11 +1189,7 @@ def plot_track_map(
         )
 
     head = title or "Track map"
-    if shift is not None:
-        head += (
-            f"<br><sup>Laps shifted {math.hypot(*shift):.1f} m (E {shift[0]:+.1f}, "
-            f"N {shift[1]:+.1f}) onto the survey: not raw GPS positions</sup>"
-        )
+    head += _lap_shift_subtitle(shift, fitted=fit_to_outline is True)
     fig.update_layout(
         title=head,
         width=width,
@@ -1424,6 +1453,7 @@ def plot_track_map_3d(
                 showlegend=True,
             )
         )
+        name = "Pit lane: fast / working lane line"
         for idx, (x, y, z) in enumerate(pit.lane_line_points(_LIFT_M["paint"])):
             fig.add_trace(
                 go.Scatter3d(
@@ -1432,38 +1462,48 @@ def plot_track_map_3d(
                     z=z,
                     mode="lines",
                     line=dict(color=st["paint"], width=3),
-                    name="Pit lane: fast / working lane line",
-                    showlegend=idx == 0,
+                    name=name,
+                    showlegend=False,
                     legendgroup="pit_lane_line",
                     hoverinfo="skip",
                 )
             )
+            if idx == 0:
+                fig.add_trace(_painted_line_swatch(name, "pit_lane_line", in_3d=True))
+        name = "Pit lane: line across"
         for idx, ln in enumerate(pit.lines):
             fig.add_trace(
                 _mesh_trace(
                     pit.across(float(ln["s_m"]), 0.3, _LIFT_M["sf"]),
                     color=st["sf"],
-                    name="Pit lane: line across",
+                    name=name,
                     hovertext=f"{ln['label']} (pit s {float(ln['s_m']):.0f} m)",
                     hoverinfo="text",
-                    showlegend=idx == 0,
+                    showlegend=False,
                     legendgroup="pit_lines",
                 )
             )
+            if idx == 0:
+                fig.add_trace(_painted_line_swatch(name, "pit_lines", in_3d=True))
     if track.sf_s is not None:
+        name = track.sf_label or "Start/finish (painted line)"
         fig.add_trace(
             _mesh_trace(
                 track.across(track.sf_s, 0.3, _LIFT_M["sf"]),
                 color=st["sf"],
-                name="Start/finish (painted line)",
+                name=name,
                 hovertext=track.sf_label,
                 hoverinfo="text",
-                showlegend=True,
+                showlegend=False,
+                legendgroup="start_finish",
             )
         )
+        fig.add_trace(_painted_line_swatch(name, "start_finish", in_3d=True))
+
+    applied_shift = shift if shift is not None and any(shift) else None
 
     def lap_xyz(la: np.ndarray, lo: np.ndarray) -> tuple[Any, Any, Any, Any]:
-        m = t3.map_lap(la, lo, track=track, fit_to_outline=shift if shift else False)
+        m = t3.map_lap(la, lo, track=track, fit_to_outline=applied_shift or False)
         assert m is not None
         p = m.projection
         return m.x, m.y, p.z + _LIFT_M["lap"], p
@@ -1496,7 +1536,7 @@ def plot_track_map_3d(
         "road height %{customdata[2]:.2f} m<br>grade %{customdata[3]:.1f} %, "
         "cross-slope %{customdata[4]:.1f} %"
     )
-    lap_name = "Lap" + (" (shifted onto the survey)" if shift is not None else " (GPS)")
+    lap_name = "Lap (shifted onto the survey)" if applied_shift is not None else "Lap (GPS)"
     if color_channels:
         for idx, (values, label, colorscale) in enumerate(color_channels):
             v = np.asarray(values, dtype=np.float64)
@@ -1560,11 +1600,7 @@ def plot_track_map_3d(
         if exag != 1
         else "<br><sup>True scale</sup>"
     )
-    if shift is not None:
-        head += (
-            f"<br><sup>Laps shifted {math.hypot(*shift):.1f} m (E {shift[0]:+.1f}, "
-            f"N {shift[1]:+.1f}) onto the survey: not raw GPS positions</sup>"
-        )
+    head += _lap_shift_subtitle(shift, fitted=fit_to_outline is True)
     hidden = dict(visible=False, showspikes=False)
     fig.update_layout(
         title=head,
