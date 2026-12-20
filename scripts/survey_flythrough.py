@@ -80,6 +80,8 @@ class Imagery:
     intensity: bool
     fill_photo: str
     fill_ground: str
+    gsi_photo: bool = False
+    depth_scene: bool = False
 
 
 IMAGERY = {
@@ -103,6 +105,7 @@ IMAGERY = {
         intensity=False,
         fill_photo="uv run python scripts/survey_flythrough.py sodegaura --fetch-photo",
         fill_ground="just tire-lapsim survey-map-3d sodegaura --terrain",
+        gsi_photo=True,
     ),
     "suzuka_full": Imagery(
         photo="GSI Oct–Dec 2023 aerial imagery",
@@ -110,6 +113,17 @@ IMAGERY = {
         intensity=False,
         fill_photo="uv run python scripts/survey_flythrough.py suzuka_full --fetch-photo",
         fill_ground="just tire-lapsim survey-map-3d suzuka_full --terrain",
+        gsi_photo=True,
+        depth_scene=True,
+    ),
+    "motegi_full": Imagery(
+        photo="GSI May–July 2022 aerial imagery",
+        ground="GSI DEM5A (5 m)",
+        intensity=False,
+        fill_photo="uv run python scripts/survey_flythrough.py motegi_full --fetch-photo",
+        fill_ground="just tire-lapsim survey-map-3d motegi_full --terrain",
+        gsi_photo=True,
+        depth_scene=True,
     ),
 }
 
@@ -134,7 +148,7 @@ RELIEF_CELL = 0.5
 RELIEF_PAD = 130.0
 TILES_NEAR_M = 150.0  # GSI tiles within this of the lines must be cached
 GSI_PHOTO_MARGIN_M = 220.0  # room for the raster panel and near 3D terrain
-GSI_PHOTO_LAYOUTS = {"sodegaura", "suzuka_full"}
+GSI_PHOTO_LAYOUTS = {layout for layout, img in IMAGERY.items() if img.gsi_photo}
 NEAR_Z = 0.8
 
 C_EDGE = (0, 229, 255)
@@ -271,7 +285,7 @@ def any_finite(c: dict[str, Any], name: str) -> bool:
 
 
 def any_set(c: dict[str, Any], name: str) -> bool:
-    return bool((np.nan_to_num(column(c, name)) > 0).any())
+    return name in c and bool((np.nan_to_num(column(c, name)) > 0).any())
 
 
 class Route:
@@ -439,16 +453,19 @@ def load_photo(
                     raise _missing(f"the orthophoto sheet {root / 'Ortho' / code}", img.fill_photo)
             o = sv.ortho_mosaic(root, codes, fetch=False)
         elif layout in GSI_PHOTO_LAYOUTS:
-            from motorsports_data_notebook.tire_model.lapsim import survey_sodegaura
+            from motorsports_data_notebook.tire_model.lapsim.survey_sodegaura import (
+                ortho_mosaic,
+                seed_line,
+            )
 
-            gsi: Any = survey_sodegaura
-            if layout == "suzuka_full":
-                from motorsports_data_notebook.tire_model.lapsim import survey_suzuka
-
-                gsi = survey_suzuka
-            east, north, _, _ = gsi.seed_line(REPO / "data/lapsim/tracks" / f"{layout}.json")
+            plane = smap.circuit(layout).plane
+            east, north, _, _ = seed_line(
+                REPO / "data/lapsim/tracks" / f"{layout}.json", plane=plane
+            )
             try:
-                o = gsi.ortho_mosaic(root, east, north, fetch=fetch, margin_m=GSI_PHOTO_MARGIN_M)
+                o = ortho_mosaic(
+                    root, east, north, fetch=fetch, margin_m=GSI_PHOTO_MARGIN_M, plane=plane
+                )
             except FileNotFoundError as err:
                 raise _missing(f"the aerial photo tile {err.filename}", img.fill_photo) from None
         else:
@@ -478,21 +495,22 @@ def ground_surface(layout: str, root: Path, xs: np.ndarray, ys: np.ndarray):
     except FileNotFoundError as err:
         raise _missing(f"the ground model ({err})", img.fill_ground) from None
     tiles = getattr(surf, "tiles", None)
-    if tiles is not None and layout != "suzuka_full":
-        from motorsports_data_notebook.tire_model.lapsim.dem import tile_coordinates
+    if tiles is not None:
+        from motorsports_data_notebook.tire_model.lapsim.dem import GsiDem, tile_coordinates
 
         g = np.arange(-TILES_NEAR_M, TILES_NEAR_M + 1, 50.0)
         de, dn = np.meshgrid(g, g)
         pe = (xs[::10, None] + de.ravel()[None, :]).ravel()
         pn = (ys[::10, None] + dn.ravel()[None, :]).ravel()
-        lat, lon = sv.jpc_to_latlon(pe, pn, surf.plane)
-        tx, ty = tile_coordinates(lat, lon, tiles.zoom)
+        lat, lon = sv.jpc_to_latlon(pe, pn, smap.circuit(layout).plane)
+        text = isinstance(tiles, GsiDem)
+        zoom = 15 if text else tiles.zoom
+        tx, ty = tile_coordinates(lat, lon, zoom)
         need = set(zip(np.floor(tx).astype(int).tolist(), np.floor(ty).astype(int).tolist()))
-        gone = sorted(k for k in need if not tiles.path(*k).exists())
+        paths = (tiles._path("dem5a", zoom, *k) if text else tiles.path(*k) for k in need)
+        gone = sorted(p for p in paths if not p.exists() or p.stat().st_size == 0)
         if gone:
-            raise _missing(
-                f"GSI's tile {tiles.path(*gone[0])} (one of {len(gone)})", img.fill_ground
-            )
+            raise _missing(f"GSI's tile {gone[0]} (one of {len(gone)})", img.fill_ground)
     return surf
 
 
@@ -790,6 +808,8 @@ def lower_crossing_station(route: Route) -> float | None:
     """Find the ground-level branch passing under a distant raised station."""
     from scipy.spatial import cKDTree
 
+    if not any_set(route.c, "raised"):
+        return None
     raised = column(route.c, "raised") > 0
     xy = np.column_stack((route.x, route.y))
     lower = np.flatnonzero(~raised)
@@ -877,9 +897,11 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     S.t, S.p = t, p
     S.track, S.pit = Route(t, True), Route(p, False) if p is not None else None
     S.traits = table_traits(t, p)
-    S.depth_scene = layout == "suzuka_full"
+    S.depth_scene = S.imagery.depth_scene
     S.lower_crossing = lower_crossing_station(S.track) if S.depth_scene else None
-    S.direction = "figure eight" if S.depth_scene else lap_direction(t["x_m"], t["y_m"])
+    S.direction = (
+        "figure eight" if S.lower_crossing is not None else lap_direction(t["x_m"], t["y_m"])
+    )
     S.pit_seed = (c.pit_seed or smap.pit_seed_of(table_path)) if p is not None else None
     S.approximate_gate = layout in GSI_PHOTO_LAYOUTS
     S.show_paint_surface = layout not in GSI_PHOTO_LAYOUTS
@@ -919,11 +941,16 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     S.f_small, S.f_leg = font(15), font(14)
     S.f_mono, S.f_title = font(17, mono=True), font(20, bold=True)
     S.closing = S.circuit.attribution + smap.pit_seed_sentence(S.pit_seed, "video")
-    if S.depth_scene:
+    if S.lower_crossing is not None:
         S.closing += (
             "\nThe figure-eight decks use fitted GPS elevations on the raised spans and "
             "interpolated bank. Ground heights use DEM5A. Display limits use the nominal paint "
             "allowance. The B2 timing gate is approximate."
+        )
+    elif any_set(t, "height_interpolated"):
+        S.closing += (
+            "\nHeight and bank at the two oval underpasses are fitted from the adjoining road. "
+            "The 3D map follows the road course and pit lane. The aerial imagery shows the oval."
         )
     S.f_credit = text_font(15, c.credit_3d, "credit (credit_3d)")
     S.f_card = text_font(20, S.closing, "attribution")
@@ -1052,14 +1079,20 @@ def legend_items():
 
 def legend_notes() -> list[str]:
     """The legend's notes, wrapped to its width."""
-    camera = "camera 25 m behind, 2.8–10 m up" if S.depth_scene else "camera 10 m up, 25 m behind"
+    camera = (
+        "camera 25 m behind, 2.8–10 m up"
+        if S.lower_crossing is not None
+        else "camera 10 m up, 25 m behind"
+    )
     note = (
         f"3D 1:1 vertical (no exaggeration); {camera}; ground: "
         f"{S.imagery.ground} on an {GROUND_BLOCK:g} m grid, photo colours. "
         "Sources: the band under the 3D view; the closing card."
     )
-    if S.depth_scene:
+    if S.lower_crossing is not None:
         note += " Raised road heights: GPS fit; bank interpolated."
+    elif any_set(S.t, "height_interpolated"):
+        note += " Underpass heights and bank fitted from adjoining road."
     return wrap(note, font(11), W - 1566 - 6)
 
 
@@ -1369,6 +1402,7 @@ def flags_of(c, k: int, is_pit: bool) -> list[tuple[str, bool]]:
     out = []
     for lab, n in (
         ("RAISED (GPS fit)", "raised"),
+        ("UNDERPASS (height fit)", "height_interpolated"),
         ("L BRIDGED", "left_bridged"),
         ("R BRIDGED", "right_bridged"),
         ("L WEAK/FITTED", "left_edge_weak"),
@@ -1406,7 +1440,10 @@ def hud(img, route, s, is_pit):
     d.text((x0, y0), title, font=S.f_title, fill=(255, 255, 255))
     kap = L("kappa_1_per_m")
     estimated = "raised" in c and float(np.nan_to_num(c["raised"][k])) > 0
-    slope_label = "est." if estimated else ("DEM" if S.depth_scene else "meas.")
+    underpass = "height_interpolated" in c and float(np.nan_to_num(c["height_interpolated"][k])) > 0
+    slope_label = (
+        "est." if estimated else ("raw DEM" if underpass else ("DEM" if S.depth_scene else "meas."))
+    )
     rad = (
         f"R {1 / abs(kap):6.0f} m {'right' if kap > 0 else 'left '}"
         if abs(kap) > 1e-4
@@ -1603,7 +1640,7 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
     if args.fetch_photo:
         if args.layout not in GSI_PHOTO_LAYOUTS:
-            ap.error("--fetch-photo is available for sodegaura and suzuka_full")
+            ap.error("--fetch-photo is available for " + ", ".join(sorted(GSI_PHOTO_LAYOUTS)))
         load_photo(args.layout, WORK / smap3d.terrain_cache(args.layout), True, fetch=True)
         return
     out = args.out or DEFAULT_OUT_DIR / f"{args.layout}_flythrough.mp4"
