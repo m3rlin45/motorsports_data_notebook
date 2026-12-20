@@ -10,6 +10,7 @@ import numpy as np
 
 from ...tire_etl.paths import repo_root
 from . import survey as sv
+from . import survey_kerbs
 from . import survey_line
 from . import survey_okayama as so
 from . import survey_sodegaura as sd
@@ -253,6 +254,7 @@ def build_survey(root: Path, seed: Path, *, fetch: bool = True) -> tuple[sv.Surv
         cols[f"{side}_edge_weak"] = (weak_on_line | cols[f"{side}_bridged"].astype(bool)).astype(
             int
         )
+    survey_kerbs.read_kerbs(result, photo, "suzuka")
     return result, photo
 
 
@@ -282,8 +284,6 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
                 4,
             ),
             "left_line_m": ("empty: painted widths are unresolved in the photo", 3),
-            "left_kerb_m": ("empty: kerb extents are unresolved in the photo", 3),
-            "right_kerb_m": ("empty, as left_kerb_m", 3),
             "left_uncertain_m": ("empty: no numerical uncertainty assigned; see left_edge_weak", 2),
             "right_uncertain_m": (
                 "empty: no numerical uncertainty assigned; see right_edge_weak",
@@ -315,9 +315,7 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
         "GPS supplies the height profile over four lower roads or terrain cuts. Each end is "
         "leveled to the adjoining DEM5A road. The figure-eight crossing has two stations "
         "at the same plan position. Use lap order to distinguish the lower and upper roads.",
-        "The table follows the main racing loop through the junctions. It omits pit lane, "
-        "shortcut, blend and kerb geometry. Nominal display limits add the shared 0.26 m paint "
-        "allowance; all are assumed. Kerb heights, paint widths and residuals are unavailable.",
+        survey_kerbs.HEADER,
         "The repository B2 line supplies the initial search path and the station origin "
         "at its approximate timing gate. The station origin is independent of painted lines.",
         "Rebuild with uv run --extra tire-etl --extra tire-model --extra app python -m "

@@ -192,6 +192,53 @@ class TestPitLaneAcrossTheLapLine:
 
 
 class TestWhatTheTablesDecide:
+    @pytest.mark.parametrize("layout", ["suzuka_full", "motegi_full", "tsukuba_2000", "sodegaura"])
+    def test_photo_kerbs_use_banked_road_plane_and_no_nominal_paint_surface(
+        self, layout: str
+    ) -> None:
+        fly.setup(layout, rasters=False)
+        state = fly.S
+        t = state.t.copy()
+        count = len(t["s_m"])
+        for side in ("left", "right"):
+            t[f"{side}_kerb_m"] = np.full(count, np.nan)
+            t[f"{side}_kerb_kind"] = np.full(count, "", dtype=object)
+            t[f"{side}_paint_m"] = np.full(count, 0.26)
+        rows = slice(50, 80)
+        t["left_kerb_m"][rows] = t["left_m"][rows] + 0.20
+        t["left_limit_m"] = t["left_m"] + t["left_paint_m"]
+        t["left_limit_m"][rows] = t["left_kerb_m"][rows]
+        t["left_limit_type"] = np.full(count, "paint", dtype=object)
+        t["left_limit_type"][rows] = "kerb"
+        t["left_limit_assumed"] = np.ones(count)
+        t["left_limit_assumed"][rows] = 0
+        state.traits = fly.table_traits(t, state.p)
+
+        polys, quads, colours, _, overlays = fly.build_scene(t, state.p, state.circuit.sf_s_m, True)
+        palette = {fly.C_KERB_RED, fly.C_KERB_WHITE}
+        assert not {fly.C_PAINT, fly.C_PAINT_ASSUMED} & {tuple(c) for c in colours}
+        assert len(overlays) == 1
+        overlay, bands = overlays[0]
+        assert len(overlay) == 29 and {tuple(c) for c in bands} == palette
+        is_band = np.all(colours == fly.C_KERB_RED, axis=1) | np.all(
+            colours == fly.C_KERB_WHITE, axis=1
+        )
+        np.testing.assert_array_equal(quads[is_band], overlay)
+        np.testing.assert_allclose(overlay[:, 0], fly.offset_points(t, t["left_m"])[50:79])
+        np.testing.assert_allclose(overlay[:, 3], fly.offset_points(t, t["left_kerb_m"])[50:79])
+        limit = polys[2]
+        assert not limit.dash[rows].any()
+        np.testing.assert_array_equal(t["left_limit_type"][limit.a], t["left_limit_type"][limit.b])
+        lines, surfaces = fly.legend_items()
+        kerb_label = "kerb outer side (photo trace)"
+        assert (fly.C_LIMIT["kerb"], False, kerb_label) in lines
+        assert (fly.C_KERB_RED, "kerb (photo trace)") in surfaces
+        assert "band spacing is illustrative" in " ".join(fly.legend_notes())
+
+        t["left_limit_assumed"][rows] = 1
+        state.traits = fly.table_traits(t, state.p)
+        assert (fly.C_LIMIT["kerb"], True, kerb_label) in fly.legend_items()[0]
+
     def test_tsukuba_uses_gsi_and_shows_the_pit_in_the_lap_timeline(self) -> None:
         fly.setup("tsukuba_2000", rasters=False)
         state = fly.S
@@ -242,21 +289,24 @@ class TestWhatTheTablesDecide:
         assert state.pit is not None and not state.pit.closed and state.direction == "clockwise"
         assert state.pit_seed is None
         assert not state.traits.pit_lane_line and not state.traits.pit_lines
-        assert state.traits.weak and not state.traits.paint_measured and not state.traits.kerbs
-        polys, _, colours, _ = fly.build_scene(state.t, state.p, state.circuit.sf_s_m, True)
-        assert {tuple(c) for c in colours} == {fly.C_ASPHALT, fly.C_PIT}
+        assert state.traits.weak and not state.traits.paint_measured
+        polys, _, colours, _, _ = fly.build_scene(state.t, state.p, state.circuit.sf_s_m, True)
+        assert {fly.C_ASPHALT, fly.C_PIT} <= {tuple(c) for c in colours}
         assert not any(np.any(np.all(poly.col == fly.C_PITLINE, axis=1)) for poly in polys)
         assert {tuple(c) for c in polys[0].col} == {fly.C_EDGE, fly.C_WEAK, fly.C_BRIDGED}
-        assert polys[2].dash.all()
+        assert polys[2].dash[state.t["left_limit_type"] == "paint"].all()
         assert polys[-1].dash.all() and (polys[-1].col == fly.C_GATE).all()
         lines, surfaces = fly.legend_items()
         assert (fly.C_GATE, True, "B2 timing gate (approximate)") in lines
         assert not any(line[0] == fly.C_PITLINE for line in lines)
-        assert surfaces == [
-            (fly.C_ASPHALT, "asphalt"),
-            (fly.C_PIT, "pit lane"),
-            (fly.C_MARK, "current station"),
-        ]
+        assert all(
+            item in surfaces
+            for item in (
+                (fly.C_ASPHALT, "asphalt"),
+                (fly.C_PIT, "pit lane"),
+                (fly.C_MARK, "current station"),
+            )
+        )
         assert ("L WEAK/FITTED", True) in fly.flags_of(state.t, 0, False)
         specs = fly.frame_specs(state.track.L, state.pit.L)
         assert list(fly.timeline(specs)) == ["track", "card", "pit", "closing"]

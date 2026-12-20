@@ -9,6 +9,7 @@ import numpy as np
 
 from ...tire_etl.paths import repo_root
 from . import survey as sv
+from . import survey_kerbs
 from . import survey_line
 from . import survey_okayama as so
 from . import survey_sodegaura as sd
@@ -284,6 +285,7 @@ def build_survey(root: Path, seed: Path, *, fetch: bool = True) -> tuple[sv.Surv
         cols[f"{side}_edge_weak"] = (weak_on_line | cols[f"{side}_bridged"].astype(bool)).astype(
             int
         )
+    survey_kerbs.read_kerbs(result, photo, "tsukuba")
     return result, photo
 
 
@@ -308,8 +310,6 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
                 4,
             ),
             "left_line_m": ("empty: painted widths are unresolved in the photo", 3),
-            "left_kerb_m": ("empty: kerb extents are unresolved in the photo", 3),
-            "right_kerb_m": ("empty, as left_kerb_m", 3),
             "left_uncertain_m": ("empty: no numerical uncertainty assigned. See left_edge_weak", 2),
             "right_uncertain_m": (
                 "empty: no numerical uncertainty assigned. See right_edge_weak",
@@ -336,9 +336,7 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
         "Edges follow image contrast at the course marking, kerb or asphalt-verge transition. "
         "The photo fit penalizes changes of curvature and changes in width taper. "
         "The car course passes the motorcycle diversion along the blue island. The pit mouths, junction and interruptions in contrast are bridged and flagged.",
-        "The table follows the main racing loop through the junctions. It omits pit lane, "
-        "shortcut, blend and kerb geometry. Nominal display limits add the shared 0.26 m paint "
-        "allowance. All are assumed. Kerb heights, paint widths and residuals are unavailable.",
+        survey_kerbs.TSUKUBA_HEADER,
         "The repository B2 line supplies the initial search path and the station origin "
         "at its approximate timing gate. The station origin is independent of painted lines.",
         "Rebuild with uv run --extra tire-etl --extra tire-model --extra app python -m "

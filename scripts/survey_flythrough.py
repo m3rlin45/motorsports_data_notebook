@@ -186,6 +186,9 @@ C_PAINT_ASSUMED = (178, 178, 178)
 C_KERB_RAISED = (210, 30, 30)
 C_KERB_FLAT = (235, 150, 140)
 C_KERB_ANY = (215, 75, 75)
+C_KERB_RED = (218, 42, 49)
+C_KERB_WHITE = (248, 241, 227)
+KERB_BAND_M = 2.0  # illustrative, not sampled from the photo
 C_ISLAND = (200, 90, 200)
 C_SKY_TOP = (120, 160, 210)
 C_SKY_LOW = (205, 220, 235)
@@ -400,23 +403,30 @@ class Poly:
 def table_traits(t, p) -> SimpleNamespace:
     """What the tables measure, which decides the legend, the readout and the flags."""
     sides = ("left", "right")
+    limits = [np.array([text(v) for v in t[f"{sd}_limit_type"]]) for sd in sides]
+    solid = [np.nan_to_num(column(t, f"{sd}_limit_assumed")) == 0 for sd in sides]
     paint_typed = [
-        (np.array([text(v) for v in t[f"{sd}_limit_type"]]) == "paint")
-        & (np.nan_to_num(column(t, f"{sd}_limit_assumed")) == 0)
-        for sd in sides
+        (kind == "paint") & measured for kind, measured in zip(limits, solid, strict=True)
     ]
     paint = np.concatenate([column(t, f"{sd}_paint_m") for sd in sides])
-    kinds = {text(v) for sd in sides for v in t[f"{sd}_kerb_kind"]} - {""}
+    kerbs = [np.isfinite(column(t, f"{sd}_kerb_m")) for sd in sides]
+    kinds = [np.array([text(v) for v in t[f"{sd}_kerb_kind"]]) for sd in sides]
     return SimpleNamespace(
         paint_measured=bool(any(m.any() for m in paint_typed)),
         paint_m=float(np.nanmedian(paint)) if np.isfinite(paint).any() else float("nan"),
-        kerb_kinds=bool(kinds - {"island"}),
-        kerbs=any(any_finite(t, f"{sd}_kerb_m") for sd in sides),
+        kerb_kinds=bool(set(np.concatenate(kinds)) - {"", "island"}),
+        kerbs=any(mask.any() for mask in kerbs),
+        photo_kerbs=any(
+            (mask & (kind == "")).any() for mask, kind in zip(kerbs, kinds, strict=True)
+        ),
         islands=any(any_finite(t, f"{sd}_island_m") for sd in sides),
         uncertain=any(any_finite(t, f"{sd}_uncertain_m") for sd in sides),
         weak=any(f"{sd}_edge_weak" in t and any_set(t, f"{sd}_edge_weak") for sd in sides),
         blend=any(any_finite(t, f"{sd}_blend_m") for sd in sides),
-        limit_types={text(v) for sd in sides for v in t[f"{sd}_limit_type"]} - {""},
+        limit_types=set(np.concatenate(limits)) - {""},
+        solid_limits={
+            k for kind, measured in zip(limits, solid, strict=True) for k in kind[measured]
+        },
         pit_lane_line=p is not None and bool(smap.pit_lane_runs(p)),
         pit_lines=p is not None and any_set(p, "line_kind"),
     )
@@ -685,10 +695,16 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
     polys_track.append(Poly(offset_points(t, -rm), edge_cols(t, "right", n), closed=True))
     for side, sg in (("left", 1), ("right", -1)):
         lim = column(t, f"{side}_limit_m")
-        typ = [text(v) for v in t[f"{side}_limit_type"]]
+        typ = np.array([text(v) for v in t[f"{side}_limit_type"]])
         col = np.array([C_LIMIT.get(k, (255, 0, 0)) for k in typ], np.uint8)
         ass = np.nan_to_num(column(t, f"{side}_limit_assumed")) > 0
-        polys_track.append(Poly(offset_points(t, sg * lim), col, dash=ass, closed=True))
+        limit = Poly(offset_points(t, sg * lim), col, dash=ass, closed=True)
+        if not S.show_paint_surface:
+            # Avoid a diagonal connector between the kerb and nominal limit.
+            kerb_limit = typ == "kerb"
+            same_boundary = kerb_limit[limit.a] == kerb_limit[limit.b]
+            limit.a, limit.b = limit.a[same_boundary], limit.b[same_boundary]
+        polys_track.append(limit)
         isl = column(t, f"{side}_island_m")
         polys_track.append(
             Poly(offset_points(t, sg * isl), C_LIMIT["island"], dash=np.ones(n, bool), closed=True)
@@ -702,7 +718,7 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         raised = column(t, "raised") > 0
         for poly in polys_track:
             poly.raised = raised
-    quads, cols = [], []
+    quads, cols, kerb_overlays = [], [], []
 
     def strip(c, da, db, colour, mask=None):
         a0, b0 = offset_points(c, da), offset_points(c, db)
@@ -715,9 +731,12 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         ok = np.all(np.isfinite(q), axis=(1, 2))
         if mask is not None:
             ok &= mask[i] & mask[j]
-        quads.append(q[ok])
         col = np.asarray(colour, np.uint8)
-        cols.append(np.tile(col, (int(ok.sum()), 1)) if col.ndim == 1 else col[i][ok])
+        q = q[ok]
+        col = np.tile(col, (int(ok.sum()), 1)) if col.ndim == 1 else col[i][ok]
+        quads.append(q)
+        cols.append(col)
+        return q, col
 
     blend = column(t, "right_blend_m")
     has_b = np.isfinite(blend)
@@ -736,12 +755,21 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
         )
         kerb = column(t, f"{side}_kerb_m")
         kind = np.array([text(v) for v in t[f"{side}_kerb_kind"]])
+        photo = (kind == "") & (not S.show_paint_surface)
+        if np.any(photo & (kerb > edge)):
+            # The GSI tables trace asphalt and the kerb's outer edge. The nominal
+            # paint allowance does not measure an inner kerb edge or a painted strip.
+            bands = (column(t, "s_m") // KERB_BAND_M).astype(int) % 2
+            palette = np.array([C_KERB_RED, C_KERB_WHITE], np.uint8)
+            kerb_overlays.append(
+                strip(t, sg * edge, sg * kerb, palette[bands], photo & (kerb > edge))
+            )
         if T.kerb_kinds:
             kc = np.tile(np.array(C_KERB_FLAT, np.uint8), (n, 1))
             kc[kind == "raised"] = C_KERB_RAISED
         else:
             kc = np.tile(np.array(C_KERB_ANY, np.uint8), (n, 1))
-        strip(t, sg * po, sg * kerb, kc, mask=np.isfinite(kerb) & (kind != "island"))
+        strip(t, sg * po, sg * kerb, kc, mask=np.isfinite(kerb) & (kind != "island") & ~photo)
         isl = column(t, f"{side}_island_m")
         strip(t, sg * po, sg * isl, C_ISLAND, mask=np.isfinite(isl))
     polys_pit = []
@@ -782,7 +810,7 @@ def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
     else:
         gate = Poly(across_track, C_ACROSS, width=2)
     acr = [gate, *across_pit]
-    return polys_track + polys_pit + acr, Q, QC, lines3d + acr
+    return polys_track + polys_pit + acr, Q, QC, lines3d + acr, kerb_overlays
 
 
 def ground_under_roads(EE, NN, zz, routes):
@@ -926,7 +954,7 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     S.dem, S.right, (S.i_lo, S.i_hi, S.i_gamma) = load_ground(
         layout, root, S.oe0, S.on1, xs, ys, rebuild
     )
-    S.polys, S.Q, S.QC, S.lines3d = build_scene(t, p, c.sf_s_m, S.approximate_gate)
+    S.polys, S.Q, S.QC, S.lines3d, S.kerb_overlays = build_scene(t, p, c.sf_s_m, S.approximate_gate)
     S.Qc = S.Q.mean(1)
     untextured = C_FAR if layout in GSI_PHOTO_LAYOUTS else 0
     S.TV, S.TC = build_terrain(
@@ -951,10 +979,14 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     S.f_mono, S.f_title = font(17, mono=True), font(20, bold=True)
     S.closing = S.circuit.attribution + smap.pit_seed_sentence(S.pit_seed, "video")
     if S.lower_crossing is not None:
+        limits = (
+            "The photo traces the kerb extents. Elsewhere limits use the nominal paint allowance."
+            if S.traits.photo_kerbs
+            else "Display limits use the nominal paint allowance."
+        )
         S.closing += (
             "\nThe figure-eight decks use fitted GPS elevations on the raised spans and "
-            "interpolated bank. Ground heights use DEM5A. Display limits use the nominal paint "
-            "allowance. The B2 timing gate is approximate."
+            f"interpolated bank. Ground heights use DEM5A. {limits} The B2 timing gate is approximate."
         )
     elif any_set(t, "height_interpolated"):
         S.closing += (
@@ -1042,14 +1074,14 @@ def legend_items():
         )
     names = {
         "paint": paint,
-        "kerb": "limit: kerb outer side",
+        "kerb": "kerb outer side (photo trace)",
         "island": "limit: island (dashed: island outer)",
         "merge": "limit: merge area (opening)",
         "mouth": "limit: mouth taper",
     }
     for k in ("paint", "kerb", "island", "merge", "mouth"):
         if k in T.limit_types:
-            items.append((C_LIMIT[k], k == "mouth" or not S.show_paint_surface, names[k]))
+            items.append((C_LIMIT[k], k not in T.solid_limits, names[k]))
     items.append(((200, 200, 200), True, "any limit dashed = limit_assumed"))
     if T.blend:
         items.append((C_BLEND, False, "pit blend line"))
@@ -1078,7 +1110,9 @@ def legend_items():
         )
     if T.kerb_kinds:
         sw += [(C_KERB_RAISED, "kerb raised"), (C_KERB_FLAT, "kerb flat")]
-    elif T.kerbs:
+    if T.photo_kerbs and not S.show_paint_surface:
+        sw.append((C_KERB_RED, "kerb (photo trace)"))
+    elif T.kerbs and not T.kerb_kinds:
         sw.append((C_KERB_ANY, "kerb (no height/kind)"))
     if T.islands:
         sw.append((C_ISLAND, "island"))
@@ -1102,6 +1136,10 @@ def legend_notes() -> list[str]:
         note += " Raised road heights: GPS fit; bank interpolated."
     elif any_set(S.t, "height_interpolated"):
         note += " Underpass heights and bank fitted from adjoining road."
+    if S.traits.photo_kerbs and not S.show_paint_surface:
+        note += (
+            " Kerbs follow the road plane. Heights are unknown and band spacing is illustrative."
+        )
     return wrap(note, font(11), W - 1566 - 6)
 
 
@@ -1124,11 +1162,18 @@ def legend(d):
             d.line((x, cy + 8, x + 28, cy + 8), fill=c, width=3)
         d.text((x + 36, cy), lab, font=S.f_leg, fill=(215, 215, 215))
     y2 = y + 21 + len(items) * row + 2
-    d.text((x, y2), "3D surfaces", font=S.f_small, fill=(230, 230, 230))
+    heading = (
+        "Surfaces (kerbs also on rasters)"
+        if S.traits.photo_kerbs and not S.show_paint_surface
+        else "3D surfaces"
+    )
+    d.text((x, y2), heading, font=S.f_small, fill=(230, 230, 230))
     for k, (c, lab) in enumerate(sw):
         xx = x + (k % 2) * 175
         yy = y2 + 20 + (k // 2) * (row + 2)
         d.rectangle((xx, yy + 1, xx + 16, yy + 15), fill=c, outline=(150, 150, 150))
+        if c == C_KERB_RED:
+            d.rectangle((xx + 6, yy + 2, xx + 10, yy + 14), fill=C_KERB_WHITE)
         d.text((xx + 22, yy), lab, font=S.f_leg, fill=(215, 215, 215))
     yn = y2 + 20 + ((len(sw) + 1) // 2) * (row + 2) + 6
     for k, nt in enumerate(notes):
@@ -1164,6 +1209,13 @@ def raster_panels(img, qx, qy, psi):
         over = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
         d = ImageDraw.Draw(over)
         reach = 0.75 * max(pw, ph) * res
+        for quads, colours in S.kerb_overlays:
+            near = (np.abs(quads[:, :, 0] - qx) < reach) & (np.abs(quads[:, :, 1] - qy) < reach)
+            visible = np.any(near, axis=1)
+            P = quads[visible]
+            px, py = panel_pixels(qx, qy, psi, pw, ph, res, P[:, :, 0], P[:, :, 1])
+            for xs, ys, colour in zip(px, py, colours[visible], strict=True):
+                d.polygon(list(zip(xs, ys, strict=True)), fill=(*map(int, colour), 145))
         for poly in S.polys:
             P = poly.p
             near = (np.abs(P[:, 0] - qx) < reach) & (np.abs(P[:, 1] - qy) < reach)
@@ -1474,7 +1526,8 @@ def hud(img, route, s, is_pit):
             width += f"   between lines {L('width_lines_m'):6.2f} m"
         lines.append(width)
         for side in ("left", "right"):
-            typ = f" {text(c[f'{side}_limit_type'][k]):6s}" if S.show_paint_surface else ""
+            limit_kind = text(c[f"{side}_limit_type"][k])
+            typ = f" {limit_kind:6s}" if S.show_paint_surface or limit_kind == "kerb" else ""
             ass = " ASSUMED" if float(np.nan_to_num(c[f"{side}_limit_assumed"][k])) > 0 else ""
             kk = text(c[f"{side}_kerb_kind"][k])
             km = float(c[f"{side}_kerb_m"][k])
@@ -1484,7 +1537,7 @@ def hud(img, route, s, is_pit):
                 mid, top = float(c[f"{side}_kerb_mid_m"][k]), float(c[f"{side}_kerb_top_m"][k])
                 if np.isfinite(mid):
                     kerb += f" mid {100 * mid:+.1f} top {100 * top:+.1f} cm"
-            elif np.isfinite(km):
+            elif np.isfinite(km) and (S.show_paint_surface or limit_kind != "kerb"):
                 kerb = f"  kerb to {km:5.2f} m"
             lines.append(
                 f"{side.upper():5s} edge {float(c[f'{side}_m'][k]):5.2f}  limit{typ} "

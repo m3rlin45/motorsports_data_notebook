@@ -12,6 +12,7 @@ from matplotlib.tri import LinearTriInterpolator, Triangulation
 from motorsports_data_notebook import track3d as t3
 from motorsports_data_notebook import track_outline as to
 from motorsports_data_notebook.tire_model.lapsim import survey as sv
+from motorsports_data_notebook.tire_model.lapsim import survey_map as sm
 from motorsports_data_notebook.tire_model.lapsim import survey_map3d as sm3
 from motorsports_data_notebook.visualization import plot_track_map, plot_track_map_3d
 from tests._pit_ring import OKAYAMA, ring_pit, ring_xy_to_latlon
@@ -906,3 +907,93 @@ def test_tsukuba_maps_follow_the_car_course_and_pit_lane(tmp_path):
     mapped = track.map_lap(table["lat"], table["lon"])
     assert mapped.on_asphalt.all()
     np.testing.assert_allclose(mapped.z, table["z_m"], atol=0.07)
+
+
+@pytest.mark.parametrize(
+    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA)]
+)
+def test_gsi_track_kerbs_match_the_survey_table(layout):
+    circuit = sm.circuit(layout)
+    table = sv.read_table(TABLE.with_name(circuit.table))
+    track = t3.load_track3d(layout)
+    expected = []
+    s = table["s_m"]
+    for side in ("left", "right"):
+        width = table[f"{side}_kerb_m"] - table[f"{side}_m"]
+        for start, stop in sv.runs(np.isfinite(width)):
+            idx = np.arange(start, stop) % len(s)
+            stations = s[idx].copy()
+            stations[stations < stations[0]] += track.lap_m
+            expected.append((side, stations, width[idx]))
+
+    assert len(track.strips) == len(expected)
+    for strip, (side, stations, width) in zip(track.strips, expected, strict=True):
+        assert strip.kind == "kerb" and strip.side == side
+        np.testing.assert_allclose(strip.s[[0, -1]], stations[[0, -1]], atol=0.001)
+        np.testing.assert_allclose(
+            np.interp(stations, strip.s, strip.width),
+            width,
+            atol=sm3.WIDTH_TOLERANCE_M + 0.001,
+        )
+        mesh, _ = track.strip_mesh([strip])
+        _check_mesh(mesh)
+        count = len(mesh.x) // 2
+        ss = np.linspace(strip.s[0], strip.s[-1], count)
+        section = track.section(ss)
+        sign = 1.0 if side == "left" else -1.0
+        inner = sign * section[side]
+        outer = inner + sign * np.interp(ss, strip.s, strip.width)
+        for vertex_slice, offset in ((slice(None, count), inner), (slice(count, None), outer)):
+            np.testing.assert_allclose(
+                mesh.z[vertex_slice], section["z"] + section["cross_slope"] * offset
+            )
+
+    if expected:
+        assert "extended road plane" in track.meta["kerbs"]
+
+
+def test_gsi_track_keeps_variable_kerb_widths_without_changing_the_road_ribbon():
+    table = _slope_table(centre=(35.588, 140.048), plane=sm.SODEGAURA.plane)
+    table["left_line_m"][:] = np.nan
+    table["right_kerb_m"][:] = np.nan
+    before = sm3.build_track3d(table, circuit=sm.SODEGAURA)
+    idx = np.r_[len(table["s_m"]) - 2 : len(table["s_m"]), 0:4]
+    widths = np.array([0.4, 0.6, 1.65, 0.6, 0.4, 0.4])
+    table["right_kerb_m"][idx] = table["right_m"][idx] + widths
+    after = sm3.build_track3d(table, circuit=sm.SODEGAURA)
+    assert after["stations"] == before["stations"]
+    assert after["sf_line"] == before["sf_line"]
+    assert after["openings"] == before["openings"]
+    assert "extended road plane" in after["meta"]["kerbs"]
+    track = t3.track3d_from_dict(after)
+    assert len(track.strips) == 1
+    strip = track.strips[0]
+    assert strip.s[0] < track.lap_m < strip.s[-1]
+    # The endpoints are stored to a millimetre and can move either way.
+    np.testing.assert_allclose(strip.width[[0, -1]], widths[[0, -1]], atol=0.001)
+    np.testing.assert_allclose(
+        track.strip_extent("right", table["s_m"][idx[1:-1]]), widths[1:-1], atol=0.011
+    )
+
+
+def test_gsi_terrain_border_includes_a_kerb_width_knot_between_regular_samples():
+    centre = t3.load_track3d(sm.SODEGAURA.layout_id).gate
+    table = _slope_table(centre=centre, plane=sm.SODEGAURA.plane)
+    table["left_line_m"][:] = np.nan
+    table["right_kerb_m"][:] = np.nan
+    idx = np.arange(125, 132)
+    table["right_kerb_m"][idx] = table["right_m"][idx] + [0.4, 0.6, 2.0, 0.6, 0.4, 0.4, 0.4]
+    doc = sm3.build_track3d(table, circuit=sm.SODEGAURA)
+    track = t3.track3d_from_dict(doc)
+    strip = track.strips[0]
+    s = strip.s[np.argmax(strip.width)]
+    assert abs(s - round(s / sm3.RING_M) * sm3.RING_M) > 0.5
+    d = track.edge_offset("right", s) - strip.width.max()
+    x, y, z = track.point(s, d, -sm3.LIMIT_UNDER_M)
+    e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), sm.SODEGAURA.plane)
+    terrain = sm3.build_terrain(
+        doc, _Pond(float(e0[0]), float(n0[0])), circuit=sm.SODEGAURA, crop_m=40.0
+    )
+    meta = json.loads(bytes(terrain["meta"]).decode())
+    at_vertex = (terrain["x"] == round(float(x) * 10)) & (terrain["y"] == round(float(y) * 10))
+    np.testing.assert_allclose(terrain["z"][at_vertex] * 0.01 + meta["z_base_m"], [z], atol=0.005)
