@@ -1342,6 +1342,16 @@ SignInSql.HoldTeam
   text
     | select id from team.membership where team_id = @team and role = 'owner' for no key update
 
+SignInSql.HoldTeamInRegistry
+  file Data/SignInSql.cs
+  arguments TeamAt
+    @Team uuid
+  row RegisteredTeamRow
+    name text
+    status text
+  text
+    | select name, status from operator.team where id = @team for share
+
 SignInSql.InsertOperatorMembership
   file Data/SignInSql.cs
   arguments NewSupportMembership
