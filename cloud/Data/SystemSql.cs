@@ -215,27 +215,36 @@ internal static class SystemSql
     // --- Deleting audit entries past their 180 days (#433, rulings 39 and 100; #643) -------------
 
     /// <summary>
-    /// The team's audit entries written over 180 days ago, deleted in one statement. The audit log
-    /// keeps 180 days (#433, ruling 39), and an entry holds what it was written with: a change of
-    /// address holds the address the account had and the one it has (ruling 100), after the
-    /// account is deleted too. Nothing ships an entry anywhere yet (#643), so the outbox is the
-    /// only copy and its 180 days are the log's. An entry's time is the database's own, written
-    /// with it, and no role but the migrator's may change it. The role reads of an entry its team
-    /// and its time, and nothing it says (Policies.cs): its policies let it see and delete only
-    /// such entries, and the condition is written here as well, so that the statement says on its
-    /// own what it deletes. No step updates or deletes an entry, and one being added is no row the
-    /// delete takes, so the statement waits only for another delete of the same entries, another
-    /// run's or a team's deletion. It answers how many it deleted. The runner runs every hour, so
-    /// what one statement deletes is what passed its 180 days since the run before: an hour's
-    /// entries, and more after runs that did not finish the team, or at a run that finds a team's
-    /// entries already past their 180 days the first time, all of those. It finds the team's entries by
-    /// the key's team and tests each one's time, so it reads at most the team's 180 days and an
-    /// hour of entries; no index is kept for the time.
+    /// At most the given number of the team's audit entries written over 180 days ago, deleted in
+    /// one statement; the runner sends it again while a statement deletes that many
+    /// (<see cref="SystemDatabase.MostAuditEntriesAStatement"/>), so that no statement holds a
+    /// backlog long enough to meet the database's limit on a statement. The audit log keeps 180
+    /// days (#433, ruling 39), and an entry holds what it was written with: a change of address
+    /// holds the address the account had and the one it has (ruling 100), after the account is
+    /// deleted too. Nothing ships an entry anywhere yet (#643), so the outbox is the only copy and
+    /// its 180 days are the log's. An entry's time is the database's own, written with it: no role
+    /// that adds an entry may write it, and none but the migrator's may change it. The role reads of
+    /// an entry its team, its id and its time, and nothing it says (Policies.cs): its policies let it
+    /// see and delete only such entries, and the condition is written here as well, so that the
+    /// statement says on its own what it deletes. No step updates or deletes an entry, and one being
+    /// added is no row the delete takes, so the statement waits only for another delete of the same
+    /// entries, another run's or a team's deletion. It answers how many it deleted. The runner runs
+    /// every hour, so what a team's statements delete is what passed its 180 days since the run
+    /// before: an hour's entries, and more after runs that did not finish the team, or at a run that
+    /// finds a team's entries already past their 180 days the first time. It finds the team's entries
+    /// by the key's team and tests each one's time; no index is kept for the time.
     /// </summary>
-    internal static readonly Statement<None, None> DeleteAgedAuditEntries = Statement<None, None>.Of(
-        "delete from team.audit_outbox where team_id = @team and now() - at > interval '180 days'"
+    internal static readonly Statement<AtMost, None> DeleteAgedAuditEntries = Statement<AtMost, None>.Of(
+        """
+        delete from team.audit_outbox
+        where team_id = @team and now() - at > interval '180 days'
+            and id in (select id from team.audit_outbox where team_id = @team and now() - at > interval '180 days' limit @Most)
+        """
     );
 }
+
+/// <summary>The most rows a statement writes (<see cref="SystemSql.DeleteAgedAuditEntries"/>).</summary>
+internal sealed record AtMost(int Most);
 
 /// <summary>Where the clearing has gone through the registry to: the last team's id, or none at the start (<see cref="SystemSql.NextTeam"/>).</summary>
 internal sealed record TeamAfter(Guid After);
