@@ -435,6 +435,12 @@ public static class Policies
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "select", "sign_in_id"),
         new(Roles.AccountSchema, "sign_in_use", Roles.System, "delete"),
         new(Roles.AccountSchema, "sign_in", Roles.System, "select", "id"),
+        // Its deletion of sign-ins ended over 30 days ago (#615): of a sign-in when it was revoked
+        // and when it ends, which its statement tests, and the delete, which the trigger on the
+        // table (sign_in_delete) holds to those rows alone. No account, team, hash or device.
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "revoked_at"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "select", "expires_at"),
+        new(Roles.AccountSchema, "sign_in", Roles.System, "delete"),
         // Its clearing of a closed invitation's address (its policies above): of an invitation
         // what tells it is closed, and its address, which it may only clear and not read; of the
         // registry the teams' ids, which it goes through one by one. No address, token's hash,

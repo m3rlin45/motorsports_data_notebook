@@ -30,8 +30,8 @@ public sealed class JobRunTests(TestCluster cluster)
         return (code, [.. (output + error.ToString()).Split('\n', StringSplitOptions.RemoveEmptyEntries)]);
     }
 
-    /// <summary>One row each kind deletes or clears, due: an expired pass, a closed invitation, an audit entry and a support reader's entry past their 180 days.</summary>
-    private async Task<(Guid Pass, Guid Invitation, Guid Audit, Guid Support)> PlantAsync(TeamOf alpha)
+    /// <summary>One row each kind deletes or clears, due: an expired pass, a sign-in ended 31 days ago, a closed invitation, an audit entry and a support reader's entry past their 180 days.</summary>
+    private async Task<(Guid Pass, Guid SignIn, Guid Invitation, Guid Audit, Guid Support)> PlantAsync(TeamOf alpha)
     {
         await using var source = cluster.AsSuperuser();
         await using var hand = await source.OpenConnectionAsync(Cancel);
@@ -43,27 +43,31 @@ public sealed class JobRunTests(TestCluster cluster)
             ("user", alpha.User),
             ("hash", World.MadeUp())
         );
+        var signIn = await SignInAgeTests.PlantAsync(hand, alpha.User, alpha.Team, "31 days", "59 days", "32 days");
         var invitation = Guid.CreateVersion7();
         await ClearAddressTests.PlantAsync(hand, alpha.Team, invitation, "pat@example.com", "26 hours", "1 day", revoked: "25 hours");
         var audit = await AuditAgeTests.PlantAsync(hand, alpha.Team, "181 days");
         var support = await SupportAgeTests.PlantAsync(hand, alpha.Team, "181 days");
-        return (pass, invitation, audit, support);
+        return (pass, signIn, invitation, audit, support);
     }
 
     /// <summary>What is left of the planted rows: of each, whether it is there (the invitation: whether it holds its address).</summary>
-    private async Task<string> LeftAsync((Guid Pass, Guid Invitation, Guid Audit, Guid Support) planted)
+    private async Task<string> LeftAsync((Guid Pass, Guid SignIn, Guid Invitation, Guid Audit, Guid Support) planted)
     {
         await using var look = cluster.AsSuperuser();
         return await look.ScalarAsync<string>(
             """
-            select format('pass %s, address %s, audit entry %s, support entry %s',
+            select format('pass %s, sign-in %s, its use %s, address %s, audit entry %s, support entry %s',
                 exists (select from account.page_pass where id = @pass),
+                exists (select from account.sign_in where id = @signIn),
+                exists (select from account.sign_in_use where sign_in_id = @signIn),
                 exists (select from team.invitation where id = @invitation and email is not null),
                 exists (select from team.audit_outbox where id = @audit),
                 exists (select from operator.support_entry where id = @support))
             """,
             Cancel,
             ("pass", planted.Pass),
+            ("signIn", planted.SignIn),
             ("invitation", planted.Invitation),
             ("audit", planted.Audit),
             ("support", planted.Support)
@@ -80,7 +84,7 @@ public sealed class JobRunTests(TestCluster cluster)
         await World.DeployAsync(cluster, Cancel);
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         var planted = await PlantAsync(alpha);
-        Assert.Equal("pass t, address t, audit entry t, support entry t", await LeftAsync(planted));
+        Assert.Equal("pass t, sign-in t, its use t, address t, audit entry t, support entry t", await LeftAsync(planted));
 
         var (code, said) = await RunAsync("run");
         Assert.Equal(0, code);
@@ -92,7 +96,8 @@ public sealed class JobRunTests(TestCluster cluster)
                     "sweep: codes: 0 deleted, none left",
                     "sweep: recoveries: 0 deleted, none left",
                     "sweep: changes of address: 0 deleted, none left",
-                    "sweep: uses of a sign-in that is gone: 0 deleted, none left",
+                    "sweep: sign-ins ended over 30 days ago: 1 deleted, none left",
+                    "sweep: uses of a sign-in that is gone: 1 deleted, none left",
                     "clear: addresses of closed invitations: 1 cleared, none left; teams: 1 finished, 0 given up, 0 failed",
                     "audit: audit entries past 180 days: 1 deleted, none left; teams: 1 finished, 0 at the most, 0 given up, 0 failed",
                     "support: support reader's entries past 180 days: 1 deleted, none left",
@@ -101,7 +106,7 @@ public sealed class JobRunTests(TestCluster cluster)
             ],
             said
         );
-        Assert.Equal("pass f, address f, audit entry f, support entry f", await LeftAsync(planted));
+        Assert.Equal("pass f, sign-in f, its use f, address f, audit entry f, support entry f", await LeftAsync(planted));
 
         (code, said) = await RunAsync("run");
         Assert.Equal(0, code);
@@ -153,7 +158,7 @@ public sealed class JobRunTests(TestCluster cluster)
             ],
             said[^5..]
         );
-        Assert.Equal("pass f, address f, audit entry t, support entry f", await LeftAsync(planted));
+        Assert.Equal("pass f, sign-in f, its use f, address f, audit entry t, support entry f", await LeftAsync(planted));
     }
 
     /// <summary>A command line that is not <c>run</c> is refused, with code 2, before any database is opened.</summary>
