@@ -1265,8 +1265,9 @@ public sealed class PolicyTests(TestCluster cluster)
     /// tables given (which a later file makes, so that the rows before a deploy can be held to the
     /// rows after it).
     /// </summary>
-    private async Task<string> EveryRowAsync(NpgsqlDataSource look, params string[] made)
+    private async Task<string> EveryRowAsync(NpgsqlDataSource source, params string[] made)
     {
+        await using var look = await source.OpenConnectionAsync(Cancel);
         var tables = await look.ScalarAsync<string[]>(
             """
             select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
@@ -2894,8 +2895,9 @@ public sealed class PolicyTests(TestCluster cluster)
     /// Every row of the tables given, but for the columns 0006, 0008, 0009 and 0010 add to that table, as one
     /// line each: to see that a release changes no row it found.
     /// </summary>
-    private async Task<string> RowsOf(NpgsqlDataSource look, string[] tables)
+    private async Task<string> RowsOf(NpgsqlDataSource source, string[] tables)
     {
+        await using var look = await source.OpenConnectionAsync(Cancel);
         var lines = new List<string>();
         foreach (var table in tables)
         {
@@ -3087,7 +3089,7 @@ public sealed class PolicyTests(TestCluster cluster)
     /// What a hand might change between deploys, each put back by the guard under the recorded
     /// script, with the line that puts it back. Done as the server's superuser.
     /// </summary>
-    public static readonly TheoryData<string, string[]> ChangedByHand = new()
+    public static readonly TheoryData<string, string[]> TeamAccessChangedByHand = new()
     {
         {
             "alter table team.person disable row level security",
@@ -3253,6 +3255,10 @@ public sealed class PolicyTests(TestCluster cluster)
             "revoke usage on schema guard from team_role",
             ["each role that works in a schema of guard_owner's may use it: grant usage on schema guard to team_role"]
         },
+    };
+
+    public static readonly TheoryData<string, string[]> SupportAndSignInAccessChangedByHand = new()
+    {
         // The support reader's way in (#434 B9).
         {
             "drop policy support_p on team.person",
@@ -3383,8 +3389,16 @@ public sealed class PolicyTests(TestCluster cluster)
     };
 
     [Theory]
-    [MemberData(nameof(ChangedByHand))]
-    public async Task AChangeByHandIsPutBackByTheGuardAndFailsTheRun(string planted, string[] putBack)
+    [MemberData(nameof(TeamAccessChangedByHand))]
+    public Task AChangeToTeamAccessByHandIsPutBackByTheGuardAndFailsTheRun(string planted, string[] putBack) =>
+        AChangeByHandIsPutBackByTheGuardAndFailsTheRun(planted, putBack);
+
+    [Theory]
+    [MemberData(nameof(SupportAndSignInAccessChangedByHand))]
+    public Task AChangeToSupportAndSignInAccessByHandIsPutBackByTheGuardAndFailsTheRun(string planted, string[] putBack) =>
+        AChangeByHandIsPutBackByTheGuardAndFailsTheRun(planted, putBack);
+
+    private async Task AChangeByHandIsPutBackByTheGuardAndFailsTheRun(string planted, string[] putBack)
     {
         await World.DeployAsync(cluster, Cancel, reader: true);
         var a = await World.MakeTeamAsync(cluster, "alpha", Cancel);
