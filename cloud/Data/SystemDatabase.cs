@@ -105,31 +105,53 @@ public sealed class SystemDatabase(MainDatabase database)
     }
 
     /// <summary>
-    /// The clearing of closed invitations' addresses (<see cref="SystemSql.ClearInvitationAddresses"/>):
-    /// team by team through the registry, by id, one update a team in a transaction of its own. A
-    /// team whose invitation another transaction holds past <see cref="LongestWait"/> is given up,
-    /// and one whose update fails otherwise is failed; either is left to the next run, and the next
-    /// team is still cleared. A run sends one statement a team and no more: what one holds is
-    /// bounded by the invitations a team may make (<see cref="SystemSql.ClearInvitationAddresses"/>),
-    /// so <see cref="MostOfAKind"/> is not needed here. The teams are counted by how they ended,
-    /// and none is named: the log holds no team's id.
+    /// The clearing of closed invitations' addresses (<see cref="SystemSql.ClearInvitationAddresses"/>),
+    /// team by team (<see cref="TeamByTeamAsync"/>). What one update holds is bounded by the
+    /// invitations a team may make (<see cref="SystemSql.ClearInvitationAddresses"/>), so
+    /// <see cref="MostOfAKind"/> is not needed here.
     /// </summary>
     /// <param name="cancel">Stops the clearing between two teams.</param>
+    /// <returns>How many addresses were cleared, how many teams ended each way, and how the clearing ended.</returns>
+    public Task<Swept> ClearAddressesAsync(CancellationToken cancel) =>
+        TeamByTeamAsync("addresses of closed invitations", SystemSql.ClearInvitationAddresses, Cleared, cancel);
+
+    /// <summary>
+    /// The deletion of audit entries past their 180 days (<see cref="SystemSql.DeleteAgedAuditEntries"/>),
+    /// team by team (<see cref="TeamByTeamAsync"/>). What one statement holds is what passed its
+    /// 180 days since the run before (<see cref="SystemSql.DeleteAgedAuditEntries"/>), so
+    /// <see cref="MostOfAKind"/> is not needed here either.
+    /// </summary>
+    /// <param name="cancel">Stops the deletion between two teams.</param>
+    /// <returns>How many entries were deleted, how many teams ended each way, and how the deletion ended.</returns>
+    public Task<Swept> DeleteAgedAuditEntriesAsync(CancellationToken cancel) =>
+        TeamByTeamAsync("audit entries past 180 days", SystemSql.DeleteAgedAuditEntries, Deleted, cancel);
+
+    /// <summary>
+    /// A kind that goes team by team through the registry, by id: one statement a team, bound to
+    /// it, in a transaction of its own. A team whose row another transaction holds past
+    /// <see cref="LongestWait"/> is given up, and one whose statement fails otherwise is failed;
+    /// either is left to the next run, and the next team is still done. A run sends one statement
+    /// a team and no more. The teams are counted by how they ended, and none is named: the log
+    /// holds no team's id.
+    /// </summary>
+    /// <param name="kind">What the rows are, in words for the run's log.</param>
+    /// <param name="statement">The team's statement, which answers how many rows it wrote.</param>
+    /// <param name="done">What it does to each row, in the run's log.</param>
+    /// <param name="cancel">Stops the kind between two teams.</param>
     /// <returns>
-    /// How many addresses were cleared, how many teams ended each way, and how the clearing ended:
+    /// How many rows the statements wrote, how many teams ended each way, and how the kind ended:
     /// failed where any team failed, or the registry could not be read; given up where any was.
     /// </returns>
-    public async Task<Swept> ClearAddressesAsync(CancellationToken cancel)
+    private async Task<Swept> TeamByTeamAsync(string kind, Statement<None, None> statement, string done, CancellationToken cancel)
     {
-        const string kind = "addresses of closed invitations";
         var (rows, finished, gaveUp, failed) = (0, 0, 0, 0);
         string? firstGaveUp = null, firstFailed = null;
         Swept Ended(SweepEnd end)
         {
             var teams = $"teams: {finished} finished, {gaveUp} given up, {failed} failed";
             return failed > 0 || end == SweepEnd.Failed
-                ? new Swept(kind, rows, SweepEnd.Failed, firstFailed, Cleared, teams)
-                : new Swept(kind, rows, end, end == SweepEnd.GaveUp ? firstGaveUp : null, Cleared, teams);
+                ? new Swept(kind, rows, SweepEnd.Failed, firstFailed, done, teams)
+                : new Swept(kind, rows, end, end == SweepEnd.GaveUp ? firstGaveUp : null, done, teams);
         }
 
         try
@@ -150,7 +172,7 @@ public sealed class SystemDatabase(MainDatabase database)
                         async transaction =>
                         {
                             await transaction.WaitAtMostAsync(LongestWait);
-                            return await transaction.RunAsync(SystemSql.ClearInvitationAddresses, None.Value, team.Id);
+                            return await transaction.RunAsync(statement, None.Value, team.Id);
                         },
                         cancel
                     );
@@ -231,6 +253,9 @@ public sealed class SystemDatabase(MainDatabase database)
     /// <summary>What the clearing does to a row, in the run's log.</summary>
     private const string Cleared = "cleared";
 
+    /// <summary>What the deletion of old audit entries does to a row, in the run's log.</summary>
+    private const string Deleted = "deleted";
+
     /// <summary>A statement waited past <see cref="LongestWait"/> for a row another transaction held.</summary>
     private const string LockNotAvailable = "55P03";
 
@@ -260,7 +285,7 @@ public enum SweepEnd
     Failed,
 }
 
-/// <summary>One kind of row the sweep deletes, or whose address the clearing clears, as a run left it.</summary>
+/// <summary>One kind of row the sweep or the deletion of old audit entries deletes, or whose address the clearing clears, as a run left it.</summary>
 /// <param name="Kind">What the rows are, in words for the run's log.</param>
 /// <param name="Rows">How many went, or were cleared.</param>
 /// <param name="End">How the kind ended.</param>
