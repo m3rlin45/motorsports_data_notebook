@@ -678,7 +678,7 @@ public sealed class PolicyTests(TestCluster cluster)
             ),
             "team.audit_outbox has the policy guard_insert, as written: create policy guard_insert on team.audit_outbox "
                 + "for insert to guard_owner with check (true)",
-            "guard_owner may insert on team.audit_outbox: grant insert on team.audit_outbox to guard_owner",
+            "guard_owner may insert every column but at on team.audit_outbox: grant insert (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail) on team.audit_outbox to guard_owner",
             .. tables.Select(table => $"support_role may select on every table of team with no column withheld: grant select on team.{table} to support_role"),
         ];
         Assert.Equal(
@@ -1461,6 +1461,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may update the column email on team.invitation: grant update (email) on team.invitation to system_role",
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
             "system_role may select the column team_id on team.audit_outbox: grant select (team_id) on team.audit_outbox to system_role",
+            "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
             "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
             "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
         ];
@@ -1751,7 +1752,7 @@ public sealed class PolicyTests(TestCluster cluster)
             $"""
             drop policy system_read on team.audit_outbox;
             drop policy system_delete on team.audit_outbox;
-            revoke select (team_id, at), delete on team.audit_outbox from {Roles.System};
+            revoke select (team_id, id, at), delete on team.audit_outbox from {Roles.System};
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
             """,
             Cancel
@@ -1781,6 +1782,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "team.audit_outbox has the policy system_delete, as written: create policy system_delete on team.audit_outbox for delete to system_role "
             + "using (now() - at > interval '180 days')",
             "system_role may select the column team_id on team.audit_outbox: grant select (team_id) on team.audit_outbox to system_role",
+            "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
             "system_role may select the column at on team.audit_outbox: grant select (at) on team.audit_outbox to system_role",
             "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
         ];
@@ -1860,6 +1862,71 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(rows, await EveryRowAsync(look));
         Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.GuardOwner));
         Assert.Equal("DELETE, INSERT, SELECT", await look.ScalarAsync<string>(GuardOnEntries, Cancel));
+        await NothingToChange();
+    }
+
+    /// <summary>
+    /// An audit entry's time made the database's own (#643): an instance as the deletion of the
+    /// support reader's entries left it, where the web server's, the sign-in service's and the
+    /// guard's roles hold the insert of the whole outbox and the job runner reads no entry's id,
+    /// takes back each whole-table insert, gives each every column but the time, and gives the
+    /// runner the id, in one deploy that changes no row; every right on a table is then as this
+    /// release gives it, and the next deploy changes nothing. That state is made by a deploy of
+    /// this release, less what this change adds.
+    /// </summary>
+    [Fact]
+    public async Task AnInstanceWithTheSupportDeletionTakesTheOutboxsTimeInOneDeploy()
+    {
+        await cluster.ResetAsync(Cancel);
+        Assert.True((await RunGuard()).Passed);
+        await Migrate(MigrationFile.Shipped());
+        var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
+        await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
+        await using var look = cluster.AsSuperuser();
+        var found = await look.ScalarAsync<string[]>(
+            """
+            select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in ('team', 'account', 'operator') and c.relkind = 'r'
+            """,
+            Cancel
+        );
+        var rights = await RightsOfOthersOn(look, found, "nobody");
+        await look.RunAsync(
+            $"""
+            revoke insert on team.audit_outbox from {Roles.Team}, {Roles.SignIn}, {Roles.GuardOwner};
+            grant insert on team.audit_outbox to {Roles.Team}, {Roles.SignIn}, {Roles.GuardOwner};
+            revoke select (id) on team.audit_outbox from {Roles.System};
+            update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
+            """,
+            Cancel
+        );
+        Assert.NotEqual(rights, await RightsOfOthersOn(look, found, "nobody"));
+        var rows = await EveryRowAsync(look);
+
+        var guard = await RunGuard();
+        Assert.True(guard.Passed);
+        Assert.Equal([RolesUnchanged, PoliciesChanged], guard.Lines);
+
+        var lines = await Migrate(MigrationFile.Shipped());
+
+        string[] writers = [Roles.Team, Roles.SignIn, Roles.GuardOwner];
+        string[] given =
+        [
+            .. writers.Select(role =>
+                $"{role} may not insert the whole of team.audit_outbox: revoke insert on team.audit_outbox from {role}"
+            ),
+            .. writers.Select(role =>
+                $"{role} may insert every column but at on team.audit_outbox: grant insert (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail) on team.audit_outbox to {role}"
+            ),
+            "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
+        ];
+        Assert.Equal(
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            lines
+        );
+        Assert.Equal(rows, await EveryRowAsync(look));
+        Assert.Equal(rights, await RightsOfOthersOn(look, found, "nobody"));
         await NothingToChange();
     }
 
@@ -3203,7 +3270,7 @@ public sealed class PolicyTests(TestCluster cluster)
         },
         {
             "revoke insert on team.audit_outbox from guard_owner",
-            ["guard_owner may insert on team.audit_outbox: grant insert on team.audit_outbox to guard_owner"]
+            ["guard_owner may insert every column but at on team.audit_outbox: grant insert (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail) on team.audit_outbox to guard_owner"]
         },
         {
             "revoke select, insert on operator.support_entry from guard_owner",
