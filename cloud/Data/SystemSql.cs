@@ -3,9 +3,10 @@ namespace InfernoCloud.Data;
 /// <summary>
 /// The statements of the job runner (#434 B8), sent as its role (<see cref="SystemDatabase.Role"/>).
 /// None acts for a team or an account: the sweep crosses every account by design and reads or
-/// writes no team table; the clearing of closed invitations' addresses goes through the teams one
-/// at a time, each statement bound to its team. The operator's records past their ages are
-/// deleted by a function of the guard's, which the runner calls by the way in (SystemDatabase).
+/// writes no team table; the clearing of closed invitations' addresses and the deletion of audit
+/// entries past their 180 days go through the teams one at a time, each statement bound to its
+/// team. The operator's records past their ages are deleted by a function of the guard's, which
+/// the runner calls by the way in (SystemDatabase).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,15 +23,16 @@ namespace InfernoCloud.Data;
 /// A transaction of the sweep's holds at most one row, the one its statement deletes, and that
 /// row's own ceremonies, which a recovery's deletion takes with it by the key's cascade; one of the
 /// clearing's holds the closed invitations of one team whose address it clears (the table has no
-/// trigger, and an address is in no key). The role reads only the columns these statements test,
-/// and no address (Policies.cs). Its delete of each kind is held by a trigger on its table to the
-/// rows the statement here would take (Functions.cs, #702, #709), the condition written there
-/// column for column, so a runner taken over signs nobody out, ends no sitting on the sign-in host,
-/// breaks no ceremony, recovery or change of address under way and starts no count again. It could
-/// still clear the address of an invitation closed a day ago, which this does anyway; it can make
-/// nothing, change nothing else,
-/// read no address and see no open invitation, and only the runner's own account, or the pipeline
-/// that builds its image, reaches it.
+/// trigger, and an address is in no key); one of the deletion's holds one team's audit entries
+/// written over 180 days ago. The role reads only the columns these statements test, and no
+/// address or entry's content (Policies.cs). Its delete of each account kind is held by a trigger
+/// on its table to the rows the statement here would take (Functions.cs, #702, #709), the
+/// condition written there column for column, so a runner taken over signs nobody out, ends no
+/// sitting on the sign-in host, breaks no ceremony, recovery or change of address under way and
+/// starts no count again. It could still clear the address of an invitation closed a day ago and
+/// delete an audit entry past its 180 days, both of which this does anyway; it can make nothing,
+/// change nothing else, read no address and see no open invitation or younger entry, and only the
+/// runner's own account, or the pipeline that builds its image, reaches it.
 /// </para>
 /// <para>
 /// Picking rows under <c>for update skip locked</c> would keep the sweep from waiting, but
@@ -177,9 +179,10 @@ internal static class SystemSql
     // --- Clearing the address of a closed invitation (#434 B8, K3.3) -----------------------------
 
     /// <summary>
-    /// The registry's next team after the one given, by id: what the clearing goes through, one
-    /// team at a time; none after the last. Its id alone. A team that leaves the registry meanwhile
-    /// has nothing left to clear, and one that comes into it has no invitation old enough.
+    /// The registry's next team after the one given, by id: what the clearing and the deletion of
+    /// old audit entries go through, one team at a time; none after the last. Its id alone. A team
+    /// that leaves the registry meanwhile has nothing left to clear or delete, and one that comes
+    /// into it has no invitation or entry old enough.
     /// </summary>
     internal static readonly Statement<TeamAfter, RegistryTeam> NextTeam = Statement<TeamAfter, RegistryTeam>.Of(
         "select id from operator.team where id > @After order by id limit 1"
@@ -206,6 +209,30 @@ internal static class SystemSql
         where team_id = @team and accepted_at is null
             and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours'
         """
+    );
+
+    // --- Deleting audit entries past their 180 days (#433, rulings 39 and 100; #643) -------------
+
+    /// <summary>
+    /// The team's audit entries written over 180 days ago, deleted in one statement. The audit log
+    /// keeps 180 days (#433, ruling 39), and an entry holds what it was written with: a change of
+    /// address holds the address the account had and the one it has (ruling 100), after the
+    /// account is deleted too. Nothing ships an entry anywhere yet (#643), so the outbox is the
+    /// only copy and its 180 days are the log's. An entry's time is the database's own, written
+    /// with it, and no role but the migrator's may change it. The role reads of an entry its team
+    /// and its time, and nothing it says (Policies.cs): its policies let it see and delete only
+    /// such entries, and the condition is written here as well, so that the statement says on its
+    /// own what it deletes. No step updates or deletes an entry, and one being added is no row the
+    /// delete takes, so the statement waits only for another delete of the same entries, another
+    /// run's or a team's deletion. It answers how many it deleted. The runner runs every hour, so
+    /// what one statement deletes is what passed its 180 days since the run before: an hour's
+    /// entries, and more after runs that did not finish the team, or at a run that finds a team's
+    /// entries already past their 180 days the first time, all of those. It finds the team's entries by
+    /// the key's team and tests each one's time, so it reads at most the team's 180 days and an
+    /// hour of entries; no index is kept for the time.
+    /// </summary>
+    internal static readonly Statement<None, None> DeleteAgedAuditEntries = Statement<None, None>.Of(
+        "delete from team.audit_outbox where team_id = @team and now() - at > interval '180 days'"
     );
 }
 

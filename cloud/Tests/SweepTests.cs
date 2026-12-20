@@ -304,10 +304,11 @@ public sealed class SweepTests(TestCluster cluster)
     /// <summary>
     /// The runner's role reads, of the rows its sweep deletes, only the columns its statements
     /// test, and deletes them, and reads the id of a sign-in and of a team; no pending address, hash
-    /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests), no
-    /// function of the guard's but the deletion of the operator's records past their ages
-    /// (OperatorAgeTests), and no row written but by a deletion and a closed invitation's address
-    /// cleared. Its login, without the role, can do nothing of it.
+    /// or owner of a row, nothing else of any table but a closed invitation (ClearAddressTests) and
+    /// an audit entry past its 180 days (AuditAgeTests), no function of the guard's but the deletion
+    /// of the operator's records past their ages (OperatorAgeTests), and no row written but by a
+    /// deletion and a closed invitation's address cleared. Its login, without the role, can do
+    /// nothing of it.
     /// </summary>
     [Fact]
     public async Task TheRunnersRoleCanDoNothingElse()
@@ -380,8 +381,9 @@ public sealed class SweepTests(TestCluster cluster)
             "select from operator.schema_version",
             "select from operator.policy_script",
             "select guard.team_id()",
-            // Of the team tables it reads only closed invitations (ClearAddressTests).
-            .. teamTables.Where(table => table != "team.invitation").Select(table => $"select from {table}"),
+            // Of the team tables it reads only closed invitations (ClearAddressTests) and old audit
+            // entries (AuditAgeTests).
+            .. teamTables.Where(table => table is not ("team.invitation" or "team.audit_outbox")).Select(table => $"select from {table}"),
         ];
         foreach (var statement in refused)
         {
