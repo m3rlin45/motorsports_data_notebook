@@ -192,6 +192,18 @@ class TestPitLaneAcrossTheLapLine:
 
 
 class TestWhatTheTablesDecide:
+    def test_motegi_flags_both_underpasses_in_a_clockwise_lap(self) -> None:
+        fly.setup("motegi_full", rasters=False)
+        state = fly.S
+        assert state.direction == "clockwise" and state.lower_crossing is None
+        assert state.depth_scene and state.approximate_gate and not state.show_paint_surface
+        assert state.imagery.photo == "GSI May–July 2022 aerial imagery"
+        assert state.imagery.ground == "GSI DEM5A (5 m)"
+        for s in (1780.0, 4150.0):
+            k = int(np.searchsorted(state.t["s_m"], s))
+            assert ("UNDERPASS (height fit)", True) in fly.flags_of(state.t, k, False)
+        assert ("UNDERPASS (height fit)", False) in fly.flags_of(state.t, 0, False)
+
     def test_okayama(self) -> None:
         fly.setup("okayama_gp", rasters=False)
         T = fly.S.traits

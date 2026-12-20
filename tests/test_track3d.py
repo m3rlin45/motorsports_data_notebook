@@ -410,7 +410,13 @@ def fuji():
 class TestPackaged:
     def test_attribution(self, fuji):
         assert "CC BY 4.0" in fuji.credit and "Shizuoka" in fuji.attribution
-        assert t3.available_tracks3d() == ["fuji_gp", "okayama_gp", "sodegaura", "suzuka_full"]
+        assert t3.available_tracks3d() == [
+            "fuji_gp",
+            "motegi_full",
+            "okayama_gp",
+            "sodegaura",
+            "suzuka_full",
+        ]
 
     def test_meshes(self, fuji):
         _check_mesh(fuji.ribbon())
@@ -850,3 +856,29 @@ def test_suzuka_terrain_passes_beneath_the_upper_deck():
         clearance = road_height(x, y) - terrain_height(x, y)
         assert not np.ma.getmaskarray(clearance).any()
         assert clearance.min() > 1.0
+
+
+def test_motegi_maps_keep_the_road_course_through_both_underpasses(tmp_path):
+    layout = "motegi_full"
+    path = TABLE.with_name(f"{layout}.csv")
+    outline_file = tmp_path / "outline.json"
+    road_file = tmp_path / "track.json"
+    assert sm3.run_survey_map3d(path, road_file, layout=layout).passed
+    from motorsports_data_notebook.tire_model.lapsim.survey_map import run_survey_map
+
+    assert run_survey_map(path, outline_file, layout=layout).passed
+    outline, track = to.load_outline(outline_file), t3.load_track3d(road_file)
+    assert outline.layout_id == track.layout_id == layout
+    assert track.pit is not None and outline.pit is not None
+    assert track.crossing is None and not track.raised
+    _check_mesh(track.ribbon())
+    assert len(track.meta["height_interpolated"]) == 2
+
+    table = sv.read_table(path)
+    for a, b in track.meta["height_interpolated"]:
+        use = (table["s_m"] >= a - 2) & (table["s_m"] <= b + 2)
+        lat, lon = table["lat"][use], table["lon"][use]
+        assert np.all(to.surface_labels(outline, lat, lon) == "track")
+        projected = track.map_lap(lat, lon)
+        np.testing.assert_allclose(projected.s, table["s_m"][use], atol=0.25)
+        np.testing.assert_allclose(projected.z, table["z_m"][use], atol=0.06)

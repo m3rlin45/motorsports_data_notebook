@@ -26,6 +26,8 @@ import numpy as np
 from ...track_outline import FORMAT, encode_path, outline_from_dict
 from . import survey as sv
 from .gates import GateItem, GateReport
+from .survey_motegi import ATTRIBUTION as MOTEGI_ATTRIBUTION
+from .survey_motegi import PLANE as MOTEGI_PLANE
 from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
 from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
@@ -210,8 +212,32 @@ SUZUKA = Circuit(
     paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
 )
 
+MOTEGI = Circuit(
+    layout_id="motegi_full",
+    venue="motegi",
+    name="Mobility Resort Motegi (surveyed)",
+    title="Mobility Resort Motegi",
+    plane=MOTEGI_PLANE,
+    table="motegi_full.csv",
+    attribution=MOTEGI_ATTRIBUTION,
+    credit="Track outline: GSI seamless aerial imagery (May–July 2022), processed",
+    credit_3d=f"Track: GSI imagery; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="B2 timing gate (approximate)",
+    survey_flown="May–July 2022 (GSI seamless imagery); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless imagery; "
+    "edges obscured at the two oval underpasses are estimated",
+    limits="nominal display limits, each edge plus an assumed 0.26 m of paint",
+    contents="the full road course's edges and limits, with a marker at the B2 timing gate",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its bare-earth "
+    "5 m model (DEM5A); height and bank are fitted through the two oval underpasses",
+    report="M",
+    paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+)
+
 #: The circuits by layout id; the first is the default.
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA)}
+CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI)}
 
 #: Half-length of each branch used to resolve ambiguous plan positions at the crossover.
 CROSSING_HALF_M = 40.0
