@@ -30,7 +30,7 @@ def test_plane_ix_closed_loop_and_inferred_limits():
     for side in ("left", "right"):
         assert np.all(c[f"{side}_limit_assumed"] == 1)
         assert np.isnan(c[f"{side}_line_m"]).all()
-        assert np.isnan(c[f"{side}_kerb_m"]).all()
+        assert np.isfinite(c[f"{side}_kerb_m"]).any()
         assert c[f"{side}_edge_weak"][c[f"{side}_bridged"] == 1].all()
 
 

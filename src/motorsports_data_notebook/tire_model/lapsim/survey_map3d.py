@@ -48,6 +48,8 @@ from .gates import GateItem, GateReport
 from .survey_map import (
     CROSSING_HALF_M,
     FUJI,
+    GSI_KERB_NOTE,
+    GSI_PAINT_NOTE,
     LAYOUT_ID,
     MOTEGI,
     SUZUKA,
@@ -356,12 +358,17 @@ def build_track3d(
 
     strips = []
     width_err = 0.0
-    for st in strip_runs(table, f):
+    for st in strip_runs(table, f, kerbs_from_gsi=c.kerbs_from_gsi):
         su = _unwrapped_s(t["s_m"], st.idx, f.length)
         k = simplify(su, st.widths, WIDTH_TOLERANCE_M)
-        width_err = max(
-            width_err, float(np.abs(np.interp(su, su[k], st.widths[k]) - st.widths).max())
-        )
+        error = np.abs(np.interp(su, su[k], st.widths[k]) - st.widths)
+        if c.kerbs_from_gsi and st.kind == "kerb":
+            # Douglas-Peucker bounds perpendicular error, while the
+            # reconstructed width is interpolated along the station axis.
+            while (bad := np.flatnonzero(error > WIDTH_TOLERANCE_M)).size:
+                k = np.union1d(k, bad)
+                error = np.abs(np.interp(su, su[k], st.widths[k]) - st.widths)
+        width_err = max(width_err, float(error.max()))
         strips.append(
             {
                 "kind": st.kind,
@@ -417,6 +424,10 @@ def build_track3d(
             if strips
             else "painted edge widths and kerb footprints are unresolved in the imagery"
         )
+    if c.kerbs_from_gsi and any(st["kind"] == "kerb" for st in strips):
+        meta["kerbs"] = GSI_KERB_NOTE + ". The 3D surface follows the extended road plane"
+        meta["paint"] = GSI_PAINT_NOTE
+        strip_description = "visible kerb footprints from GSI imagery on the extended road plane"
     doc: dict[str, Any] = {
         "format": FORMAT_3D,
         "layout_id": c.layout_id,
@@ -672,10 +683,10 @@ def build_terrain(
     # the rings along the road
     rs = np.arange(0.0, lap, RING_M)
     xs, ys, zs, kind = [gx], [gy], [gz], [np.zeros(len(gx), np.int8)]
-    grounded = ~track.elevated(rs)
 
-    def add(d: np.ndarray, lift: float, k: int) -> None:
-        x, y, z = track.point(rs[grounded], d[grounded], lift)
+    def add(s: np.ndarray, d: np.ndarray, lift: float, k: int) -> None:
+        grounded = ~track.elevated(s)
+        x, y, z = track.point(s[grounded], d[grounded], lift)
         xs.append(x)
         ys.append(y)
         zs.append(z)
@@ -683,11 +694,18 @@ def build_terrain(
 
     for side, sign in (("left", 1.0), ("right", -1.0)):
         edge = track.edge_offset(side, rs)
-        # the outer side of the paint or kerb, on the road's plane (kind 1)
-        add(edge + sign * track.strip_extent(side, rs), -LIMIT_UNDER_M, 1)
+        # Add the fitted kerb's ends and width changes to its outer ring
+        # so the terrain meets the footprint at those stations too.
+        outer_s = rs
+        if circ.kerbs_from_gsi:
+            kerb_stations = [st.s for st in track.strips if st.kind == "kerb" and st.side == side]
+            if kerb_stations:
+                outer_s = np.unique(np.r_[rs, np.mod(np.concatenate(kerb_stations), lap)])
+        outer_d = track.edge_offset(side, outer_s) + sign * track.strip_extent(side, outer_s)
+        add(outer_s, outer_d, -LIMIT_UNDER_M, 1)
         # just inside the edge, under the road (kind 2)
-        add(edge - sign * 0.2, -UNDER_M, 2)
-    add(0.0 * rs, -UNDER_M, 2)
+        add(rs, edge - sign * 0.2, -UNDER_M, 2)
+    add(rs, 0.0 * rs, -UNDER_M, 2)
     if pit is not None:
         # the pit lane's edges the same way (its left edge across a mouth is
         # the track's right edge, which has its ring already)

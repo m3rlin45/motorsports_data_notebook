@@ -12,6 +12,7 @@ import numpy as np
 
 from ...tire_etl.paths import repo_root
 from . import survey as sv
+from . import survey_kerbs
 from . import survey_line
 from . import survey_okayama as so
 from .dem import TILE, GsiPngTiles, tile_coordinates
@@ -366,6 +367,7 @@ def build_survey(root: Path, seed: Path, *, fetch: bool = True) -> tuple[sv.Surv
         cols[f"{side}_edge_weak"] = (weak_on_line | cols[f"{side}_bridged"].astype(bool)).astype(
             int
         )
+    survey_kerbs.read_kerbs(result, photo, "sodegaura")
     return result, photo
 
 
@@ -376,8 +378,6 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
             "x_m": ("reference line, easting, JGD2011 plane rectangular IX (EPSG:6677), m", 6),
             "y_m": ("reference line, northing, EPSG:6677, m", 6),
             "left_line_m": ("empty: painted widths are unresolved in the photo", 3),
-            "left_kerb_m": ("empty: kerb extents are unresolved in the photo", 3),
-            "right_kerb_m": ("empty, as left_kerb_m", 3),
             "left_uncertain_m": ("empty: no numerical uncertainty assigned; see left_edge_weak", 2),
             "right_uncertain_m": (
                 "empty: no numerical uncertainty assigned; see right_edge_weak",
@@ -405,9 +405,7 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
         "The photo fit penalizes changes of curvature and changes in width taper. "
         "Three straights are fitted through visible sections, with a separate grass edge near the pit wall. The footbridge, "
         "shortcuts and interruptions in contrast are bridged and flagged.",
-        "The table follows the main racing loop through the junctions. It omits pit lane, "
-        "shortcut, blend and kerb geometry. Nominal display limits add the shared 0.26 m paint "
-        "allowance; all are assumed. Kerb heights, paint widths and residuals are unavailable.",
+        survey_kerbs.HEADER,
         "The repository B2 line supplies the initial search path and the station origin "
         "at its timing gate. A painted control line is unresolved in this image.",
         "Rebuild with uv run --extra tire-etl --extra tire-model --extra app python -m "
