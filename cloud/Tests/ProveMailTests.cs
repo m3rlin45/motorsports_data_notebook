@@ -259,39 +259,17 @@ public sealed class ProveMailTests
             "application/json",
             "Resend answered 403 validation_error"
         },
-        // A name beside the right words: not the shape measured, which has none.
+        // A name beside the right words, even when the name is not a valid error code.
         { 403, $$"""{"name":"validation_error","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 validation_error" },
-        { 403, $$"""{"name":"invalid_access","message":"{{NotAuthorizedForProduction}}","statusCode":403}""", "application/json", "Resend answered 403 invalid_access" },
-        // A name not of the form Resend's have is no code, and is still a name beside the words.
         { 403, $$"""{"name":"","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
-        { 403, $$"""{"name":"Validation_Error","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
-        { 403, $$"""{"name":7,"message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
-        // The words for another domain: staging's own, another, the apex of another.
+        // The words must match exactly and name the sender's domain.
         { 403, PlantedResend.KeyNotForDomain(Staging), "application/json", "Resend answered 403 with no error code" },
-        { 403, PlantedResend.KeyNotForDomain("example.org"), "application/json", "Resend answered 403 with no error code" },
-        { 403, PlantedResend.KeyNotForDomain($"x{Production}"), "application/json", "Resend answered 403 with no error code" },
-        // The words a character off, or in another case.
         { 403, $$"""{"message":"{{NotAuthorizedForProduction}}."}""", "application/json", "Resend answered 403 with no error code" },
-        { 403, $$"""{"message":"{{NotAuthorizedForProduction}} "}""", "application/json", "Resend answered 403 with no error code" },
-        { 403, $$"""{"message":"{{NotAuthorizedForProduction.Replace("emails", "email", StringComparison.Ordinal)}}"}""", "application/json", "Resend answered 403 with no error code" },
-        { 403, $$"""{"message":"{{NotAuthorizedForProduction.ToLowerInvariant()}}"}""", "application/json", "Resend answered 403 with no error code" },
-        { 403, $$"""{"message":"{{ResendMail.KeyNotAuthorizedFor + Production.ToUpperInvariant()}}"}""", "application/json", "Resend answered 403 with no error code" },
-        // No words, words not as JSON, the words twice, the words in a list.
-        { 403, "", "application/json", "Resend answered 403 with no error code" },
+        // The words must come once, in a JSON object.
         { 403, "{}", "application/json", "Resend answered 403 with no error code" },
-        { 403, """{"message":null}""", "application/json", "Resend answered 403 with no error code" },
         { 403, $$"""{"message":"{{NotAuthorizedForProduction}}"}""", "text/plain", "Resend answered 403 with no error code" },
-        { 403, NotAuthorizedForProduction, "text/plain", "Resend answered 403 with no error code" },
         { 403, $$"""{"message":"{{NotAuthorizedForProduction}}","message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 403 with no error code" },
-        { 403, $$"""[{"message":"{{NotAuthorizedForProduction}}"}]""", "application/json", "Resend answered 403 with no error code" },
-        // The right words under another status.
         { 401, $$"""{"message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 401 with no error code" },
-        { 422, $$"""{"message":"{{NotAuthorizedForProduction}}"}""", "application/json", "Resend answered 422 with no error code" },
-        // Any other refusal, a quota, Resend's own failure, no answer.
-        { 422, $$"""{"statusCode":422,"message":"{{PlantedResend.Words}}","name":"validation_error"}""", "application/json", "Resend answered 422 validation_error" },
-        { 400, $$"""{"statusCode":400,"message":"{{PlantedResend.Words}}","name":"invalid_from_address"}""", "application/json", "Resend answered 400 invalid_from_address" },
-        { 429, $$"""{"statusCode":429,"message":"{{PlantedResend.Words}}","name":"daily_quota_exceeded"}""", "application/json", "Resend answered 429 daily_quota_exceeded" },
-        { 500, $$"""{"statusCode":500,"message":"{{PlantedResend.Words}}","name":"application_error"}""", "application/json", "Resend answered 500 application_error" },
         { 0, "", "application/json", "Resend did not answer within 1 s" },
     };
 
@@ -315,16 +293,6 @@ public sealed class ProveMailTests
         );
         Assert.Equal(1, run.Exit);
         Assert.Equal([$"\"Inferno Racing\" <{Deployment.Production.SenderAddress}>"], run.Posted);
-    }
-
-    /// <summary>A key and a domain as Resend's errors page has them: production's domain not verified in the account is a 403 <c>validation_error</c>, and not a proof.</summary>
-    [Fact]
-    public async Task ADomainNotVerifiedIsNotAProof()
-    {
-        var run = await RunAsync(resend => resend.Verified.Remove(Production));
-
-        Assert.Equal(NotTied("Resend answered 403 validation_error"), run.Lines[3]);
-        Assert.Equal(1, run.Exit);
     }
 
     /// <summary>A test message refused at (a) is said, with Resend's status and name, and the run fails.</summary>

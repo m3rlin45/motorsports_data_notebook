@@ -371,7 +371,8 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         }
         catch (PostgresException failed)
         {
-            findings.Add($"fails ({failed.SqlState} {failed.MessageText})");
+            TestContext.Current.TestOutputHelper?.WriteLine($"PostgreSQL {failed.SqlState}: {failed.MessageText}");
+            findings.Add($"fails ({failed.SqlState})");
             return findings;
         }
 
@@ -965,7 +966,7 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
                 "has a statement that begins RESET",
                 "has a statement that begins ALTER EVENT",
                 "has a statement that begins DO",
-                "fails (42501 must be owner of event trigger text_gate_command)",
+                "fails (42501)",
             ]
         ),
         ["a U&'' string"] = ("comment on table team.person is U&'d\\0061ta';", ["holds a U&'' string, which takes escapes"]),
@@ -1001,24 +1002,24 @@ public sealed partial class MigrationTextTests(TestCluster cluster)
         ["an analyze"] = ("analyze team.person;", ["has a statement that begins ANALYZE"]),
         ["a comment that is not closed"] = (
             "/* one /* two */ do $$ begin null; end $$;",
-            ["holds a comment that is not closed", "fails (42601 unterminated /* comment at or near \"/* one /* two */ do $$ begin null; end $$;\")"]
+            ["holds a comment that is not closed", "fails (42601)"]
         ),
         ["a string that is not closed"] = (
             "comment on table team.person is 'one;",
-            ["holds a string that is not closed", "fails (42601 unterminated quoted string at or near \"'one;\")"]
+            ["holds a string that is not closed", "fails (42601)"]
         ),
         ["a quoted name that is not closed"] = (
             "comment on table team.\"person is 'one';",
-            ["holds a quoted name that is not closed", "fails (42601 unterminated quoted identifier at or near \"\"person is 'one';\")"]
+            ["holds a quoted name that is not closed", "fails (42601)"]
         ),
         ["a dollar quote that is not closed"] = (
             "comment on table team.person is $note$one;",
-            ["holds a dollar quote that is not closed", "fails (42601 unterminated dollar-quoted string at or near \"$note$one;\")"]
+            ["holds a dollar quote that is not closed", "fails (42601)"]
         ),
         ["an E'' string"] = ("comment on table team.person is E'one\\'; do $$ begin null; end $$; --';", ["holds an E'' string, whose backslash can escape a quote"]),
         ["a line of psql"] = (
             "\\set ON_ERROR_STOP on\ncomment on table team.person is 'one';",
-            ["holds a line that begins with a backslash, which is psql's", "fails (42601 syntax error at or near \"\\\")"]
+            ["holds a line that begins with a backslash, which is psql's", "fails (42601)"]
         ),
         ["a default that rewrites the rows"] = (
             "alter table team.person add column seen_at timestamptz default clock_timestamp();",
