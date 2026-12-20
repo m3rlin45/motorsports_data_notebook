@@ -109,7 +109,7 @@ public sealed class CatalogTests(TestCluster cluster)
                     + "guard.support_enter(team uuid, reason text) to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.support_team_id() to support_role",
                 "each role runs the functions of guard_owner's that name it: grant execute on function guard.operator_forget() to system_role",
-                "The policy script made 37 change(s).",
+                "The policy script made 38 change(s).",
                 "The catalog test passed.",
                 "The database is at version 0, as the files are.",
             ],

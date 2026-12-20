@@ -1054,7 +1054,6 @@ public sealed class PolicyTests(TestCluster cluster)
         var (alpha, _, _, _) = await AtTheChangeOfAddressAsync();
         await using var look = cluster.AsSuperuser();
         var audit = Function.All.Single(function => function.Name == "membership_audit");
-        var marks = Function.All.Single(function => function.Name == "team_status_moves");
         Assert.Equal(
             $"version 5; accounts 1, members 1 of 3 teams, pending 1; rights on the whole account {Roles.SignIn}=arwd/{Roles.Migrator}, on none of its columns",
             await look.ScalarAsync<string>(
@@ -1098,13 +1097,13 @@ public sealed class PolicyTests(TestCluster cluster)
             [
                 .. GuardStatusRuleWritten,
                 $"the function team.membership_audit is as written: {audit.Create}",
-                $"the function operator.team_status_moves is as written: {marks.Create}",
+                .. MarkFunctionsWritten,
                 "signin_role may not update the whole of account.user_account: revoke update on account.user_account from signin_role",
                 "signin_role may update the column email on account.user_account: grant update (email) on account.user_account to signin_role",
                 "signin_role may update the column email_verified_at on account.user_account: "
                     + "grant update (email_verified_at) on account.user_account to signin_role",
                 StatusGiven,
-                MarksHeld,
+                .. MarksHeld,
                 "Applying 0006_members.",
                 "Applying 0007_admin_unscoped.",
                 "Applying 0008_support_person.",
@@ -1135,7 +1134,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 88 change(s).",
+                "The policy script made 90 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -1697,17 +1696,17 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(
             [
                 .. GuardStatusRuleWritten,
-                $"the function operator.team_status_moves is as written: {Function.All.Single(function => function.Name == "team_status_moves").Create}",
+                .. MarkFunctionsWritten,
                 StatusGiven,
                 MasterReadsSupportList,
-                MarksHeld,
+                .. MarksHeld,
                 "Applying 0009_passkey_labels.",
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
                 LabelGiven,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 67 change(s).",
+                "The policy script made 69 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],
@@ -1782,6 +1781,7 @@ public sealed class PolicyTests(TestCluster cluster)
     private static string TeamMarksTakenAway => $"""
         {ReleaseBeforesGuard()}
         drop function {Roles.OperatorSchema}.team_status_moves() cascade;
+        drop function {Roles.OperatorSchema}.team_mark_audit() cascade;
         alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
         revoke update (status) on operator.team from {Roles.SignIn};
         """;
@@ -1816,9 +1816,21 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>What a deploy says as it gives the sign-in service the update of a team's status, a column the registry had before 0010.</summary>
     private const string StatusGiven = "signin_role may update the column status on operator.team: grant update (status) on operator.team to signin_role";
 
-    /// <summary>What a deploy says as it makes the trigger that holds the moves of a team's mark, on the registry it finds.</summary>
-    private static readonly string MarksHeld =
-        $"operator.team has the trigger team_status_moves, as written: {Trigger.All.Single(trigger => trigger.Name == "team_status_moves").Create}";
+    /// <summary>What a deploy says as it makes the registry's two triggers, on the registry it finds: the one that holds the moves of a team's mark, and the one that writes their audit rows.</summary>
+    private static string[] MarksHeld =>
+        [
+            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+                $"operator.team has the trigger {name}, as written: {Trigger.All.Single(trigger => trigger.Name == name).Create}"
+            ),
+        ];
+
+    /// <summary>What a deploy says as it writes the two functions of the registry's triggers: the moves of a mark, and their audit rows.</summary>
+    private static string[] MarkFunctionsWritten =>
+        [
+            .. new[] { "team_status_moves", "team_mark_audit" }.Select(name =>
+                $"the function operator.{name} is as written: {Function.All.Single(function => function.Name == name).Create}"
+            ),
+        ];
 
     /// <summary>What a deploy says as it gives the sign-in service the update of the columns 0010 adds.</summary>
     private static string[] MarkColumnsGiven =>
@@ -1887,15 +1899,15 @@ public sealed class PolicyTests(TestCluster cluster)
         Assert.Equal(
             [
                 .. GuardStatusRuleWritten,
-                $"the function operator.team_status_moves is as written: {Function.All.Single(function => function.Name == "team_status_moves").Create}",
+                .. MarkFunctionsWritten,
                 StatusGiven,
                 MasterReadsSupportList,
-                MarksHeld,
+                .. MarksHeld,
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 66 change(s).",
+                "The policy script made 68 change(s).",
                 "The catalog test passed.",
                 "The database is at version 12.",
             ],

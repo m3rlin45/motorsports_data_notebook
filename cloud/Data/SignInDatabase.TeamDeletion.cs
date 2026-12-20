@@ -68,7 +68,8 @@ public sealed partial class SignInDatabase
     /// changed while it waited, and the account's own owner membership of the team
     /// (<see cref="SignInSql.HoldOwnerOfMarkedTeam"/>): the owner alone acts (ruling 107);</item>
     /// <item>for purge now, the name typed, which must be the team's;</item>
-    /// <item>the move, one row; the team's audit row and the account's event.</item>
+    /// <item>the move, one row, with the actor named so that the registry's trigger writes the team's
+    /// audit row (<c>operator.team_mark_audit</c>); the account's event.</item>
     /// </list>
     /// </summary>
     /// <remarks>
@@ -124,24 +125,16 @@ public sealed partial class SignInDatabase
         }
 
         // Held since the registry's row was read, and found deleted with its 14 days running by the
-        // same clock: the one row moves.
+        // same clock: the one row moves, and the registry's trigger writes the team's audit row,
+        // naming the owner's account.
+        await transaction.ActAsAsync(Actor.User(user));
         if (await transaction.RunAsync(name is null ? SignInSql.RestoreTeam : SignInSql.PurgeTeamNow, at) != 1)
         {
             throw new DatabaseException($"the team held for its {step} did not move");
         }
 
-        var audit = new TeamDeletionAudit(team, Guid.CreateVersion7(), user);
         var recorded = new SecurityEvent(Guid.CreateVersion7(), user, $"team {team}");
-        if (name is null)
-        {
-            await transaction.RunAsync(SignInSql.AuditTeamRestored, audit);
-            await transaction.RunAsync(SignInSql.RecordTeamRestored, recorded);
-        }
-        else
-        {
-            await transaction.RunAsync(SignInSql.AuditTeamPurgeNow, audit);
-            await transaction.RunAsync(SignInSql.RecordTeamPurgeNow, recorded);
-        }
+        await transaction.RunAsync(name is null ? SignInSql.RecordTeamRestored : SignInSql.RecordTeamPurgeNow, recorded);
 
         return new SignInStep<MarkMoved>.Done(new MarkMoved(user, team));
     }
