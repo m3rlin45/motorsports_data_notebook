@@ -408,7 +408,7 @@ def fuji():
 class TestPackaged:
     def test_attribution(self, fuji):
         assert "CC BY 4.0" in fuji.credit and "Shizuoka" in fuji.attribution
-        assert t3.available_tracks3d() == ["fuji_gp", "okayama_gp"]
+        assert t3.available_tracks3d() == ["fuji_gp", "okayama_gp", "sodegaura"]
 
     def test_meshes(self, fuji):
         _check_mesh(fuji.ribbon())
@@ -737,3 +737,47 @@ def test_okayama_asset_is_reproducible_from_the_table(tmp_path):
     report = sm3.run_survey_map3d(OK_TABLE, tmp_path / "okayama_gp.json", layout="okayama_gp")
     assert report.passed and report.gate == "SM3O"
     assert (tmp_path / "okayama_gp.json").read_bytes() == OK_ASSET.read_bytes()
+
+
+def test_sodegaura_3d_track_and_terrain(tmp_path):
+    path = tmp_path / "sodegaura.json"
+    table_path = TABLE.with_name("sodegaura.csv")
+    report = sm3.run_survey_map3d(table_path, path, layout="sodegaura")
+    assert report.passed and path.read_bytes() == ASSET.with_name(path.name).read_bytes()
+
+    table = sv.read_table(table_path)
+    mapped = t3.map_lap(table["lat"], table["lon"])
+    assert mapped is not None and mapped.track.layout_id == "sodegaura"
+    assert mapped.projection.on_asphalt.all()
+    assert np.allclose(mapped.projection.z, table["z_m"], atol=0.07)
+    track = mapped.track
+    assert "国土地理院" in track.credit
+    assert track.sf_s == 0.0 and track.sf_label == "B2 timing gate (approximate)"
+    _check_mesh(track.ribbon())
+    pit = track.pit
+    assert pit is not None and not pit.lane_line and not pit.lines
+    assert [j["name"] for j in pit.joins] == ["entry", "exit"]
+    assert "sodegaura_pit.csv" in track.attribution and "OpenStreetMap" not in track.attribution
+    _check_mesh(pit.ribbon())
+    pit_table = sm3.read_pit(table_path)
+    assert pit_table is not None
+    assert np.allclose(pit.section(pit_table["s_m"])["z"], pit_table["z_m"], atol=0.052)
+    terrain = t3.load_terrain("sodegaura")
+    assert terrain is not None and terrain.meta["unfilled_points"] == 0
+    _check_mesh(terrain.mesh)
+    projected = track.project(terrain.x, terrain.y)
+    inside = projected.on_asphalt & (
+        np.minimum(projected.to_left_edge, projected.to_right_edge) > 0.3
+    )
+    assert (terrain.z[inside] <= projected.z[inside] + 0.02).all()
+    pit_ground = pit.project(terrain.x, terrain.y)
+    pit_inside = pit_ground.inside & (
+        np.minimum(pit_ground.to_left_edge, pit_ground.to_right_edge) > 0.3
+    )
+    assert (terrain.z[pit_inside] <= pit_ground.z[pit_inside] + 0.02).all()
+
+    figure = plot_track_map_3d(table["lat"][::10], table["lon"][::10])
+    assert figure.layout.meta["track3d"] == "sodegaura"
+    names = {trace.name for trace in figure.data}
+    assert {"Terrain", "B2 timing gate (approximate)", "Pit lane (surveyed)"} <= names
+    assert "国土地理院" in figure.layout.annotations[0].text

@@ -12,16 +12,17 @@ Two package assets per layout, beside the 2D outline
   cross-slope and the grade; the painted edge lines and the kerbs as runs of
   width outward of an edge; the pit lanes' blend lines (markings on the
   track: the asphalt beyond one is track, its edge the asphalt's physical
-  edge); the painted line across the track; the pit lane (:class:`PitLane3D`),
+  edge); the line across the track; the pit lane (:class:`PitLane3D`),
   its own stations along its own centre line from where it leaves the track
   to where it rejoins, with the lines painted on it. Made from the committed
   survey tables alone, so it is rebuilt byte for byte.
 - ``data/track_outlines/3d/<layout>_terrain.npz``, the ground round the
   track, optional: a triangulated surface from a height model (Fuji's
-  survey's ground model, Okayama's GSI tiles), joined to the road's edges.
+  survey's ground model, or GSI tiles at Okayama and Sodegaura), joined to the
+  road's edges.
   Made from the cached rasters or tiles, which are not committed.
 
-The layouts are ``fuji_gp`` and ``okayama_gp``; each asset carries its own
+The layouts are ``fuji_gp``, ``okayama_gp`` and ``sodegaura``; each asset carries its own
 sources' attribution and credit lines.
 
 The road across a station is a plane: a point ``d`` metres left of the

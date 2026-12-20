@@ -3,10 +3,11 @@
 A track outline is a small JSON asset shipped with the package
 (``data/track_outlines/<layout>.json``), made from a surveyed track table
 by ``just tire-lapsim survey-map [LAYOUT]``
-(:mod:`.tire_model.lapsim.survey_map`). There are two: Fuji Speedway's GP
+(:mod:`.tire_model.lapsim.survey_map`). The layouts are Fuji Speedway's GP
 course (``fuji_gp``, from Shizuoka Prefecture's VIRTUAL SHIZUOKA 2019
-LiDAR, CC BY 4.0) and Okayama International Circuit (``okayama_gp``, from
-the Okayama iBox orthophoto, CC BY 4.0, and GSI's elevation tiles). Each
+LiDAR, CC BY 4.0), Okayama International Circuit (``okayama_gp``, from
+the Okayama iBox orthophoto, CC BY 4.0, and GSI's elevation tiles), and
+Sodegaura Forest Raceway (``sodegaura``, from GSI's orthophoto and elevation tiles). Each
 asset carries its own sources' attribution and credit: anything drawn
 from it shows the asset's :attr:`TrackOutline.credit`, and its ``meta``
 says what was measured (Okayama's painted line was not: it has no
@@ -28,7 +29,8 @@ to within the decimetres of crustal motion since the frame's epoch):
   that line. It is a marking, not the edge: the asphalt beyond it (the
   merge area) is track, and the edge there is the asphalt's physical edge
   (closed across a lane's mouth by a taper from the separator's tip).
-- ``sf_line``: the painted line across the track at the lap gate, and
+- ``sf_line``: the marked line across the track (the painted control line
+  where identified, or the approximate lap gate), and
   ``gate``: the layout registry's lap gate (``tire_etl.layouts``).
 - ``pit``: the pit lane (:class:`PitLane`), where the outline has one: its
   two edges from where it leaves the track to where it rejoins (across
@@ -501,8 +503,7 @@ _CACHE: dict[str, TrackOutline] = {}
 
 
 def load_outline(layout_id: str | Path) -> TrackOutline:
-    """The packaged outline of ``layout_id`` (``"fuji_gp"``, ``"okayama_gp"``), or one
-    read from a file path."""
+    """The packaged outline of ``layout_id``, or one read from a file path."""
     if isinstance(layout_id, Path) or str(layout_id).endswith(".json"):
         doc = json.loads(Path(layout_id).read_text(encoding="utf-8"))
         return outline_from_dict(doc)

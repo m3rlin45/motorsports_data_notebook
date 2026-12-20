@@ -70,7 +70,7 @@ def outline():
 class TestPackagedOutline:
 
     def test_loads_with_attribution(self, outline):
-        assert to.available_outlines() == ["fuji_gp", "okayama_gp"]
+        assert to.available_outlines() == ["fuji_gp", "okayama_gp", "sodegaura"]
         assert "CC BY 4.0" in outline.credit and "Shizuoka" in outline.credit
         assert "VIRTUAL SHIZUOKA" in outline.attribution and "CC BY 4.0" in outline.attribution
         assert outline.kerbs and outline.paint and len(outline.openings) == 2
@@ -570,3 +570,41 @@ def test_okayama_asset_is_reproducible_from_the_table(tmp_path):
     report = sm.run_survey_map(OK_TABLE, tmp_path / "okayama_gp.json", "okayama_gp")
     assert report.passed and report.gate == "SMO"
     assert (tmp_path / "okayama_gp.json").read_bytes() == OK_ASSET.read_bytes()
+
+
+def test_sodegaura_outline_from_survey(tmp_path):
+    path = tmp_path / "sodegaura.json"
+    table_path = TABLE.with_name("sodegaura.csv")
+    report = sm.run_survey_map(table_path, path, "sodegaura")
+    assert report.passed and path.read_bytes() == ASSET.with_name(path.name).read_bytes()
+
+    outline = to.load_outline("sodegaura")
+    table = sv.read_table(table_path)
+    assert "国土地理院" in outline.credit and "seamless" in outline.meta["edges"]
+    assert not outline.paint
+    pit = outline.pit
+    assert pit is not None and not pit.lane_line and not pit.lines
+    assert [j["name"] for j in pit.joins] == ["entry", "exit"]
+    assert "sodegaura_pit.csv" in outline.attribution
+    assert outline.attribution.count(sm.SODEGAURA.attribution) == 1
+    assert "OpenStreetMap" not in outline.attribution
+    pit_table = sm.read_pit(table_path)
+    assert pit_table is not None
+    poly = outline.pit_polygon_xy()
+    assert poly is not None and _segments_cross(poly, poly, same=True) == 0
+    inside = (pit_table["left_m"] > 1.0) & (pit_table["right_m"] > 1.0)
+    assert inside.any()
+    assert (
+        to.surface_labels(outline, pit_table["lat"][inside], pit_table["lon"][inside]) == "pit"
+    ).all()
+    assert outline.sf_label == "B2 timing gate (approximate)"
+    assert to.find_outline(table["lat"], table["lon"]) is outline
+    for side in ("left", "right"):
+        lat, lon = sv.jpc_to_latlon(table[f"{side}_x_m"], table[f"{side}_y_m"], sm.SODEGAURA.plane)
+        ring = to._RingIndex(_xy(outline, getattr(outline, f"edge_{side}")))
+        d, *_ = ring.query(*outline.to_xy(lat, lon))
+        assert d.max() <= sm.TOLERANCE_M + 0.01
+    figure = plot_track_map(table["lat"][::10], table["lon"][::10])
+    assert figure.layout.meta["outline"] == "sodegaura"
+    names = {trace.name for trace in figure.data}
+    assert {"Course edge", "B2 timing gate (approximate)", "Pit lane (surveyed)"} <= names
