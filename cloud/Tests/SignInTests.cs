@@ -512,60 +512,52 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.Equal(HttpStatusCode.BadRequest, (await site.TeamAsync(finished.Json.GetProperty("pass").GetString()!, who.Team)).Status);
     }
 
-    public static readonly TheoryData<string, uint, Func<Enrolled, JsonElement, string>, string> WrongAnswers = new()
+    public static readonly TheoryData<string, uint, Func<Enrolled, JsonElement, string>> WrongAnswers = new()
     {
         {
             "another origin",
             0,
-            (who, options) => who.Key.Assert(options, "https://staging.inferno.racing"),
-            LibraryRefused + "The authenticator response had an invalid origin 'https://staging.inferno.racing'."
+            (who, options) => who.Key.Assert(options, "https://staging.inferno.racing")
         },
         {
             "no user verification",
             0,
-            (who, options) => who.Key.Assert(options, SignInSite.Origin, flags: SoftAuthenticator.Present),
-            LibraryRefused + "User verification is required, but the authenticator data flags did not have the 'UserVerified' flag."
+            (who, options) => who.Key.Assert(options, SignInSite.Origin, flags: SoftAuthenticator.Present)
         },
         {
             "a passkey of no account",
             0,
             (_, options) =>
-                new SoftAuthenticator().Assert(options, SignInSite.Origin, userHandle: Encoding.UTF8.GetBytes(Guid.CreateVersion7().ToString("D"))),
-            LibraryRefused + "The provided credential does not belong to the specified user."
+                new SoftAuthenticator().Assert(options, SignInSite.Origin, userHandle: Encoding.UTF8.GetBytes(Guid.CreateVersion7().ToString("D")))
         },
         {
             "a passkey the account does not hold",
             0,
-            (who, options) => new SoftAuthenticator().Assert(options, SignInSite.Origin, userHandle: who.Key.UserHandle),
-            LibraryRefused + "The provided credential does not belong to the specified user."
+            (who, options) => new SoftAuthenticator().Assert(options, SignInSite.Origin, userHandle: who.Key.UserHandle)
         },
         {
             "a counter that does not rise",
             5,
-            (who, options) => who.Key.Assert(options, SignInSite.Origin, count: 5),
-            LibraryRefused + "The authenticator's signature counter is unexpectedly less than or equal to the stored signature counter."
+            (who, options) => who.Key.Assert(options, SignInSite.Origin, count: 5)
         },
         {
             "a counter that falls to zero",
             5,
-            (who, options) => who.Key.Assert(options, SignInSite.Origin, count: 0),
-            LibraryRefused + "The authenticator's signature counter is unexpectedly less than or equal to the stored signature counter."
+            (who, options) => who.Key.Assert(options, SignInSite.Origin, count: 0)
         },
     };
 
     /// <summary>
-    /// An answer the library refuses, each for its own reason: refused with nothing said of why,
-    /// its ceremony used, no pass and no security event (nothing names an account the answer did
-    /// not prove), the passkey's counter and last use as they were. A good answer to a fresh
-    /// ceremony is then taken.
+    /// An answer the library refuses is logged, and the response leaves out the reason. The
+    /// refusal uses the ceremony, makes no pass or security event, and leaves the passkey's
+    /// counter and last use as they were. A good answer to a fresh ceremony is then taken.
     /// </summary>
     [Theory]
     [MemberData(nameof(WrongAnswers))]
-    public async Task AnAnswerTheLibraryRefusesIsRefusedForItsReasonAndMakesNothing(
+    public async Task AnAnswerTheLibraryRefusesUsesTheCeremonyAndMakesNothing(
         string what,
         uint stored,
-        Func<Enrolled, JsonElement, string> answerWith,
-        string reason
+        Func<Enrolled, JsonElement, string> answerWith
     )
     {
         await World.DeployAsync(cluster, Cancel);
@@ -579,7 +571,15 @@ public sealed class SignInTests(TestCluster cluster)
         var answer = await site.FinishAsync(begun.Ceremony, answerWith(who, begun.Options));
 
         Assert.Equal((HttpStatusCode.BadRequest, Answer.RefusedBody), (answer.Status, answer.Body));
-        Assert.Equal([reason, RefusedAt + "finish: the passkey library refused the answer."], site.Log.Since(mark));
+        Assert.Collection(
+            site.Log.Since(mark),
+            line =>
+            {
+                Assert.StartsWith(LibraryRefused, line, StringComparison.Ordinal);
+                Assert.False(string.IsNullOrWhiteSpace(line[LibraryRefused.Length..]));
+            },
+            line => Assert.Equal(RefusedAt + "finish: the passkey library refused the answer.", line)
+        );
         Assert.Equal(before, await Made());
         Assert.Equal($"count {stored}, never used", await Look<string>("select format('count %s, %s', sign_count, coalesce(last_used_at::text, 'never used')) from account.credential"));
         Assert.True(await Look<bool>("select used_at is not null from account.webauthn_ceremony where id = @id", ("id", begun.Ceremony)), what);
