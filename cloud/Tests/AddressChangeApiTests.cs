@@ -46,6 +46,16 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
 
     private static string RecoveryBody(string address) => new JsonObject { ["address"] = address }.ToJsonString();
 
+    /// <summary>Advances the service's time once the ask's work is done and it waits for its floor.</summary>
+    private static async Task<Answer> PostAskAsync(SignInSite site, ManualClock clock, string path, string body)
+    {
+        var floor = clock.GetUtcNow() + SignIn.Asks.Floor;
+        var answering = site.PostAsync(path, body);
+        await Until(() => answering.IsCompleted || clock.Waits(floor), () => $"the ask never came to wait for its floor{Logged(site)}");
+        clock.Advance(SignIn.Asks.Floor);
+        return await answering.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+    }
+
     /// <summary>An account's pass, unexpired, planted in the database: the token the page would hold.</summary>
     private async Task<string> PlantedPassAsync(Guid user)
     {
@@ -104,7 +114,8 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
     public async Task AChangeByTheRoutesMovesTheAddressAndTellsTheOldOne()
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var site = new SignInSite(cluster);
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        await using var site = new SignInSite(cluster, clock: clock);
         var mail = (RecordingMail)site.Mail;
         var (team, account, key) = await EnrolAsync(site);
         var pass = await PassAsync(site, key, 1);
@@ -124,7 +135,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         Assert.Equal(["kind", "at", "detail"], latest.EnumerateObject().Select(member => member.Name));
         Assert.Equal(TimeSpan.Zero, latest.GetProperty("at").GetDateTimeOffset().Offset);
 
-        var asked = await site.PostAsync(SignInApi.AskAddressPath, AskBody(pass, "Grace@Example.COM"));
+        var asked = await PostAskAsync(site, clock, SignInApi.AskAddressPath, AskBody(pass, "Grace@Example.COM"));
         Assert.Equal((HttpStatusCode.OK, "{}", true, "application/json"), (asked.Status, asked.Body, asked.NoStore, asked.MediaType));
         var linkMail = Assert.Single(mail.Sent);
         Assert.Equal((NewAddress, AddressChangeMail.LinkSubject), (linkMail.Recipient, linkMail.Subject));
@@ -167,9 +178,9 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         );
 
         // A recovery goes to the new address; one asked for the old address mails nothing.
-        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.AskRecoveryPath, new JsonObject { ["address"] = Address }.ToJsonString())).Status);
+        Assert.Equal(HttpStatusCode.OK, (await PostAskAsync(site, clock, SignInApi.AskRecoveryPath, RecoveryBody(Address))).Status);
         Assert.Equal(2, mail.Sent.Count);
-        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.AskRecoveryPath, new JsonObject { ["address"] = NewAddress }.ToJsonString())).Status);
+        Assert.Equal(HttpStatusCode.OK, (await PostAskAsync(site, clock, SignInApi.AskRecoveryPath, RecoveryBody(NewAddress))).Status);
         Assert.Equal((NewAddress, RecoveryMail.Subject), (mail.Sent[2].Recipient, mail.Sent[2].Subject));
 
         Assert.Contains(site.Log.Lines, line => line.StartsWith("Information: Change of address ", StringComparison.Ordinal) && line.EndsWith(" was made.", StringComparison.Ordinal));
@@ -642,11 +653,12 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
     public async Task ThePassTheChangeWasAskedWithDoesNotConfirmIt()
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var site = new SignInSite(cluster);
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        await using var site = new SignInSite(cluster, clock: clock);
         var mail = (RecordingMail)site.Mail;
         var (_, account, key) = await EnrolAsync(site);
         var pass = await PassAsync(site, key, 1);
-        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.AskAddressPath, AskBody(pass, NewAddress))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await PostAskAsync(site, clock, SignInApi.AskAddressPath, AskBody(pass, NewAddress))).Status);
         var token = LinkInText().Match(Assert.Single(mail.Sent).Text).Groups[1].Value;
 
         var mark = site.Log.Lines.Count;
@@ -732,10 +744,11 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         string token;
         SoftAuthenticator key;
         Guid account;
-        await using (var site = new SignInSite(cluster))
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        await using (var site = new SignInSite(cluster, clock: clock))
         {
             (_, account, key) = await EnrolAsync(site);
-            Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.AskAddressPath, AskBody(await PassAsync(site, key, 1), NewAddress))).Status);
+            Assert.Equal(HttpStatusCode.OK, (await PostAskAsync(site, clock, SignInApi.AskAddressPath, AskBody(await PassAsync(site, key, 1), NewAddress))).Status);
             token = LinkInText().Match(Assert.Single(((RecordingMail)site.Mail).Sent).Text).Groups[1].Value;
         }
 
@@ -755,7 +768,6 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
             Fails = when == "during a send that fails" ? new MailFailed(MailStep.Send, 503, null, "the mail service answered 503") : null,
         };
         var silent = new SilentMail();
-        var clock = new ManualClock(DateTimeOffset.UtcNow);
         await using var confirmingSite = new SignInSite(
             cluster,
             mail: when == "during a send that never answers" ? silent : held,
@@ -859,16 +871,16 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
         string token;
         SoftAuthenticator key;
         Guid account;
-        await using (var site = new SignInSite(cluster))
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        await using (var site = new SignInSite(cluster, clock: clock))
         {
             (_, account, key) = await EnrolAsync(site);
-            Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.AskAddressPath, AskBody(await PassAsync(site, key, 1), NewAddress))).Status);
+            Assert.Equal(HttpStatusCode.OK, (await PostAskAsync(site, clock, SignInApi.AskAddressPath, AskBody(await PassAsync(site, key, 1), NewAddress))).Status);
             token = LinkInText().Match(Assert.Single(((RecordingMail)site.Mail).Sent).Text).Groups[1].Value;
         }
 
         var silent = new SilentMail();
         IMailSender failing = neverAnswers ? silent : new RecordingMail { Fails = new MailFailed(MailStep.Send, 503, null, "the mail service answered 503") };
-        var clock = new ManualClock(DateTimeOffset.UtcNow);
         await using (var site = new SignInSite(cluster, mail: failing, clock: clock))
         {
             var confirming = site.PostAsync(SignInApi.ConfirmAddressPath, ConfirmBody(await PassAsync(site, key, 2), token));
@@ -902,7 +914,7 @@ public sealed partial class AddressChangeApiTests(TestCluster cluster)
             )
         );
 
-        await using (var site = new SignInSite(cluster))
+        await using (var site = new SignInSite(cluster, clock: clock))
         {
             Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(SignInApi.ConfirmAddressPath, ConfirmBody(await PassAsync(site, key, 3), token))).Status);
             Assert.Equal(Address, Assert.Single(((RecordingMail)site.Mail).Sent).Recipient);
