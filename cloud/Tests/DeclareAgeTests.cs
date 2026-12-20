@@ -120,7 +120,8 @@ public sealed class DeclareAgeTests(TestCluster cluster)
     /// </summary>
     private async Task<string> EveryRowAsync()
     {
-        await using var look = cluster.AsSuperuser();
+        await using var source = cluster.AsSuperuser();
+        await using var look = await source.OpenConnectionAsync(Cancel);
         var tables = await look.ScalarAsync<string[]>(
             """
             select array_agg(c.oid::regclass::text order by c.oid::regclass::text)
