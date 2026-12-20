@@ -287,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=("fuji_gp", "okayama_gp"),
+        choices=("fuji_gp", "okayama_gp", "sodegaura"),
         help="The circuit (fuji_gp).",
     )
     p_map.add_argument("--table", type=Path, default=None, help="The survey table to read.")
@@ -298,14 +298,14 @@ def main(argv: list[str] | None = None) -> int:
         "kerbs; the pit lane where its table is there) from data/lapsim/survey/LAYOUT.csv and "
         "LAYOUT_pit.csv, written to the package's data/track_outlines/3d/LAYOUT.json "
         "(committed); with --terrain also the terrain from the height model: Fuji's cached "
-        "ground model (workspace/lapsim/vshizuoka/), Okayama's GSI tiles "
-        "(workspace/lapsim/okayama_ibox/gsi/, missing tiles fetched).",
+        "ground model (workspace/lapsim/vshizuoka/), or GSI tiles for Okayama and Sodegaura "
+        "(workspace/lapsim/okayama_ibox/gsi/ and workspace/lapsim/sodegaura/gsi/).",
     )
     p_map3.add_argument(
         "layout",
         nargs="?",
         default="fuji_gp",
-        choices=("fuji_gp", "okayama_gp"),
+        choices=("fuji_gp", "okayama_gp", "sodegaura"),
         help="The circuit (fuji_gp).",
     )
     p_map3.add_argument("--table", type=Path, default=None, help="The survey table to read.")
@@ -317,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         "--terrain-out", type=Path, default=None, help="Where the terrain asset goes."
     )
     p_map3.add_argument(
-        "--offline", action="store_true", help="Fetch no GSI tile (Okayama's terrain)."
+        "--offline", action="store_true", help="Read GSI terrain tiles only from the cache."
     )
     p_tum = sub.add_parser(
         "survey-export-tum",
