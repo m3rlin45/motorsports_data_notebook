@@ -8,6 +8,7 @@ import importlib.util
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -96,6 +97,76 @@ class TestHeadingUpWindow:
         np.testing.assert_allclose(py, rows, atol=1e-9)
 
 
+class TestRaisedRoad:
+    @pytest.mark.parametrize("near_first", [True, False])
+    def test_decks_and_overlays_obey_depth(self, near_first: bool) -> None:
+        rgb, depth = np.zeros((64, 64, 3), np.uint8), np.zeros((64, 64), np.float32)
+        square = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])
+        near = np.column_stack((3 * square, np.full(4, 4.0)))
+        far = np.column_stack((8 * square, np.full(4, 8.0)))
+        quads, colours = np.array([near, far]), np.array([[200, 0, 0], [0, 0, 200]], np.uint8)
+        if not near_first:
+            quads, colours = quads[::-1].copy(), colours[::-1].copy()
+        fly.depth_quads(rgb, depth, quads, colours, np.ones(2, bool), 30.0)
+        np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
+        assert depth[32, 32] == pytest.approx(0.25)
+
+        # A line on the distant deck is visible to each side of the near deck.
+        fly.depth_segments(
+            rgb,
+            depth,
+            np.array([[3.0, 32.0, 0.125], [61.0, 32.0, 0.125]]),
+            np.array([0]),
+            np.array([1]),
+            np.array([[0, 200, 0]], np.uint8),
+            np.array([2]),
+        )
+        np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
+        np.testing.assert_array_equal(rgb[32, 8], [0, 200, 0])
+
+        # At the same depth as the underside, the road's top markings are hidden.
+        rgb[32, 32] = [80, 80, 80]
+        depth[32, 32] = -0.25
+        fly.depth_segments(
+            rgb,
+            depth,
+            np.array([[3.0, 32.0, 0.25], [61.0, 32.0, 0.25]]),
+            np.array([0]),
+            np.array([1]),
+            np.array([[0, 200, 0]], np.uint8),
+            np.array([2]),
+        )
+        np.testing.assert_array_equal(rgb[32, 32], [80, 80, 80])
+
+    def test_near_plane_retains_visible_road(self) -> None:
+        rgb, depth = np.zeros((32, 32, 3), np.uint8), np.zeros((32, 32), np.float32)
+        quad = np.array([[[-2.0, -1.0, 0.5], [2.0, -1.0, 0.5], [2.0, 0.0, 2.0], [-2.0, 0.0, 2.0]]])
+        fly.depth_quads(rgb, depth, quad, np.array([[200, 0, 0]], np.uint8), np.ones(1, bool), 10.0)
+        assert np.count_nonzero(depth) > 0
+        assert np.max(depth) <= 1 / fly.NEAR_Z
+
+    def test_ground_and_chase_follow_lower_road_at_crossing(self) -> None:
+        c = {
+            "s_m": np.array([0.0, 200.0, 400.0]),
+            "x_m": np.array([0.0, 0.1, 100.0]),
+            "y_m": np.zeros(3),
+            "z_m": np.array([20.0, 26.0, 30.0]),
+            "heading_rad": np.zeros(3),
+            "bank_rad": np.zeros(3),
+            "left_m": np.full(3, 5.0),
+            "right_m": np.full(3, 5.0),
+            "raised": np.array([0, 1, 0]),
+        }
+        route = SimpleNamespace(c=c, s=c["s_m"], x=c["x_m"], y=c["y_m"], z=c["z_m"], L=600.0)
+        crossing = fly.lower_crossing_station(route)
+        assert crossing == 0.0
+        assert fly.chase_height(route, 599.0, crossing) == pytest.approx(2.8)
+        assert fly.chase_height(route, 200.0, crossing) == pytest.approx(10.0)
+        x, y = np.array([[0.08]]), np.array([[0.0]])
+        z = fly.ground_under_roads(x, y, np.array([[26.0]]), (c,))
+        assert z[0, 0] == pytest.approx(19.65)
+
+
 class TestPitLaneAcrossTheLapLine:
     def test_synthetic_wrap(self) -> None:
         lap = 1000.0
@@ -121,6 +192,33 @@ class TestPitLaneAcrossTheLapLine:
 
 
 class TestWhatTheTablesDecide:
+    def test_tsukuba_uses_gsi_and_shows_the_pit_in_the_lap_timeline(self) -> None:
+        fly.setup("tsukuba_2000", rasters=False)
+        state = fly.S
+        assert state.direction == "clockwise" and state.lower_crossing is None
+        assert state.imagery.photo == "GSI May 2021 aerial imagery"
+        assert state.imagery.ground == "GSI DEM5A (5 m)"
+        assert state.approximate_gate and not state.show_paint_surface
+        assert state.pit is not None
+        assert list(fly.timeline(fly.frame_specs(state.track.L, state.pit.L))) == [
+            "track",
+            "card",
+            "pit",
+            "closing",
+        ]
+
+    def test_motegi_flags_both_underpasses_in_a_clockwise_lap(self) -> None:
+        fly.setup("motegi_full", rasters=False)
+        state = fly.S
+        assert state.direction == "clockwise" and state.lower_crossing is None
+        assert state.depth_scene and state.approximate_gate and not state.show_paint_surface
+        assert state.imagery.photo == "GSI May–July 2022 aerial imagery"
+        assert state.imagery.ground == "GSI DEM5A (5 m)"
+        for s in (1780.0, 4150.0):
+            k = int(np.searchsorted(state.t["s_m"], s))
+            assert ("UNDERPASS (height fit)", True) in fly.flags_of(state.t, k, False)
+        assert ("UNDERPASS (height fit)", False) in fly.flags_of(state.t, 0, False)
+
     def test_okayama(self) -> None:
         fly.setup("okayama_gp", rasters=False)
         T = fly.S.traits

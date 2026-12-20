@@ -46,12 +46,17 @@ from ...track_outline import encode_path
 from . import survey as sv
 from .gates import GateItem, GateReport
 from .survey_map import (
+    CROSSING_HALF_M,
     FUJI,
     LAYOUT_ID,
+    MOTEGI,
+    SUZUKA,
+    TSUKUBA,
     Circuit,
     blend_runs,
     _Frame,
     circuit,
+    crossing_stations,
     default_table_path,
     pit_joins,
     pit_lane_runs,
@@ -83,6 +88,23 @@ HOLE_M = 60.0
 GSI_TERRAIN_SOURCE = (
     "GSI's 1 m elevation model (dem1a_png, zoom 17: the tiles the table's heights come from)"
 )
+DEM5A_TERRAIN_SOURCE = "GSI's 5 m bare-earth elevation model (DEM5A, zoom 15)"
+#: Centres of DEM5A voids checked against Suzuka's orthophoto. The first
+#: pond is partly outside the terrain crop; the third is mostly dry in
+#: the photo. These points identify connected DEM voids, not waterlines.
+SUZUKA_PONDS = (
+    (34.837711, 136.543779),
+    (34.839847, 136.542778),
+    (34.841484, 136.540625),
+    (34.845364, 136.523674),
+)
+MOTEGI_PONDS = ((36.5338236, 140.2287542),)
+TSUKUBA_PONDS = ((36.1488647, 139.9245105),)
+PHOTO_CHECKED_PONDS = {
+    SUZUKA.layout_id: SUZUKA_PONDS,
+    MOTEGI.layout_id: MOTEGI_PONDS,
+    TSUKUBA.layout_id: TSUKUBA_PONDS,
+}
 #: Under the road the terrain is this far below the surface (it is hidden
 #: there), at the outer side of the paint or kerb this far below it.
 UNDER_M = 0.05
@@ -423,6 +445,27 @@ def build_track3d(
     }
     if pit is not None:
         doc["pit_lane"] = build_pit3d(pit, tolerance_m=tolerance_m, plane=plane, source=pit_source)
+    if "height_interpolated" in t:
+        meta["height_interpolated"] = [
+            [round(float(t["s_m"][a % n]), 3), round(float(t["s_m"][(b - 1) % n]), 3)]
+            for a, b in sv.runs(t["height_interpolated"] > 0)
+        ]
+    if c.layout_id == SUZUKA.layout_id:
+        lower, upper = crossing_stations(t)
+        doc["crossing"] = {
+            "lower_s_m": round(lower, 3),
+            "upper_s_m": round(upper, 3),
+            "half_m": CROSSING_HALF_M,
+        }
+        edges = (t["s_m"] + np.r_[t["s_m"][1:], f.length]) / 2
+        bounds = np.r_[0.0, edges[:-1], f.length]
+        doc["raised"] = [
+            [
+                round(float(bounds[a % f.n] + (a // f.n) * f.length), 3),
+                round(float(bounds[b % f.n] + (b // f.n) * f.length), 3),
+            ]
+            for a, b in sv.runs(t["raised"] > 0)
+        ]
     return doc
 
 
@@ -473,23 +516,27 @@ def fill_holes(z: np.ndarray, reach: int) -> np.ndarray:
     return np.where(hole, filled, z)
 
 
-def fill_water(z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def fill_water(
+    z: np.ndarray, *, seeds: list[tuple[int, int]] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """A grid's enclosed holes filled flat: each run of NaN cells (joined
     along the grid's rows and columns) that does not reach the grid's border
-    takes the lowest height of the cells round it. GSI's 1 m model has no
-    height over water (a pond), whose surface is level and no higher than its
+    takes the lowest height of the cells round it. GSI's model can omit
+    heights over water, whose surface is level and no higher than its
     lowest bank. A run that reaches the border (the edge of the data) is left
-    NaN. Returns the grid and the holes' labels (0 where nothing was
-    filled, k on hole k)."""
+    NaN. With ``seeds``, fill only components that contain one of those
+    (row, column) cells. Returns the grid and the holes' labels (0 where
+    nothing was filled, k on hole k)."""
     from scipy import ndimage
 
     nan = ~np.isfinite(z)
     lab, n = ndimage.label(nan)
     border = set(np.unique(np.r_[lab[0], lab[-1], lab[:, 0], lab[:, -1]]).tolist()) - {0}
+    selected = set(lab[row, col] for row, col in seeds) if seeds is not None else range(1, n + 1)
     out = z.copy()
     filled = np.zeros(z.shape, np.int32)
-    for k in range(1, n + 1):
-        if k in border:
+    for k in sorted(selected):
+        if k == 0 or k in border:
             continue
         m = lab == k
         rim = ndimage.binary_dilation(m) & ~m
@@ -519,6 +566,9 @@ TERRAIN_SOURCES = {
     "fuji_gp": ("the 0.5 m ground model of the LiDAR's ground points", "fill", "vshizuoka"),
     "okayama_gp": (GSI_TERRAIN_SOURCE, "water", "okayama_ibox"),
     "sodegaura": (GSI_TERRAIN_SOURCE, "water", "sodegaura"),
+    "suzuka_full": (DEM5A_TERRAIN_SOURCE, "water", "suzuka"),
+    "motegi_full": (DEM5A_TERRAIN_SOURCE, "water", "motegi"),
+    "tsukuba_2000": (DEM5A_TERRAIN_SOURCE, "water", "tsukuba"),
 }
 
 
@@ -541,7 +591,7 @@ def build_terrain(
     (:func:`fill_water`) are listed in ``meta["holes"]`` and the grid
     points within the crop left without a height counted in
     ``meta["unfilled_points"]``."""
-    from scipy.spatial import Delaunay
+    from scipy.spatial import Delaunay, cKDTree
 
     circ = _circuit(circuit if circuit is not None else track_doc["layout_id"])
     source, hole_rule, _ = TERRAIN_SOURCES[circ.layout_id]
@@ -549,8 +599,11 @@ def build_terrain(
     lap = track.lap_m
 
     # the grid, in the track's frame
-    x0, x1 = track.cx.min() - crop_m, track.cx.max() + crop_m
-    y0, y1 = track.cy.min() - crop_m, track.cy.max() + crop_m
+    # Sample past the crop at Suzuka so the full rim of its southeast
+    # pond is available for the water fill.
+    margin = crop_m + (100.0 if circ.layout_id == SUZUKA.layout_id else 0.0)
+    x0, x1 = track.cx.min() - margin, track.cx.max() + margin
+    y0, y1 = track.cy.min() - margin, track.cy.max() + margin
     mx, my = np.meshgrid(
         np.arange(np.floor(x0 / grid_m), np.ceil(x1 / grid_m) + 1) * grid_m,
         np.arange(np.floor(y0 / grid_m), np.ceil(y1 / grid_m) + 1) * grid_m,
@@ -558,7 +611,16 @@ def build_terrain(
     lat, lon = track.to_latlon(mx, my)
     pe, pn = sv.latlon_to_jpc(lat, lon, circ.plane)
     if hole_rule == "water":
-        mz, hole_id = fill_water(dem.sample(pe, pn))
+        seeds = None
+        if circ.layout_id in PHOTO_CHECKED_PONDS:
+            seeds = []
+            for plat, plon in PHOTO_CHECKED_PONDS[circ.layout_id]:
+                px, py = track.to_xy(plat, plon)
+                col = int(round(float(px - mx[0, 0]) / grid_m))
+                row = int(round(float(py - my[0, 0]) / grid_m))
+                if 0 <= row < mx.shape[0] and 0 <= col < mx.shape[1]:
+                    seeds.append((row, col))
+        mz, hole_id = fill_water(dem.sample(pe, pn), seeds=seeds)
     else:
         mz = fill_holes(dem.sample(pe, pn), int(round(HOLE_M / grid_m)))
         hole_id = np.zeros(mz.shape, np.int32)
@@ -566,14 +628,17 @@ def build_terrain(
     # crop: within crop_m of the densified centre line, or inside the lap
     ss = np.arange(0.0, lap, 1.0)
     sec = track.section(ss)
-    near = np.full(len(gx), np.inf)
-    for c in range(0, len(ss), 200):
-        dx = gx[:, None] - sec["cx"][None, c : c + 200]
-        dy = gy[:, None] - sec["cy"][None, c : c + 200]
-        near = np.minimum(near, np.sqrt(dx * dx + dy * dy).min(axis=1))
-    g = (near <= crop_m) | inside_ring(gx, gy, sec["cx"], sec["cy"])
+    near, _ = cKDTree(np.column_stack((sec["cx"], sec["cy"]))).query(np.column_stack((gx, gy)))
+    g = near <= crop_m
+    in_box = ~g & (
+        (gx >= sec["cx"].min())
+        & (gx <= sec["cx"].max())
+        & (gy >= sec["cy"].min())
+        & (gy <= sec["cy"].max())
+    )
+    g[in_box] = inside_ring(gx[in_box], gy[in_box], sec["cx"], sec["cy"])
     gx, gy, gz, gh = gx[g], gy[g], gz[g], gh[g]
-    pr = track.project(gx, gy)
+    pr = track.project(gx, gy, grounded=True)
     reach_l = track.edge_offset("left", np.nan_to_num(pr.s)) + track.strip_extent(
         "left", np.nan_to_num(pr.s)
     )
@@ -607,13 +672,14 @@ def build_terrain(
     # the rings along the road
     rs = np.arange(0.0, lap, RING_M)
     xs, ys, zs, kind = [gx], [gy], [gz], [np.zeros(len(gx), np.int8)]
+    grounded = ~track.elevated(rs)
 
     def add(d: np.ndarray, lift: float, k: int) -> None:
-        x, y, z = track.point(rs, d, lift)
+        x, y, z = track.point(rs[grounded], d[grounded], lift)
         xs.append(x)
         ys.append(y)
         zs.append(z)
-        kind.append(np.full(len(rs), k, np.int8))
+        kind.append(np.full(len(x), k, np.int8))
 
     for side, sign in (("left", 1.0), ("right", -1.0)):
         edge = track.edge_offset(side, rs)
@@ -676,8 +742,17 @@ def build_terrain(
         "road's edges"
         + (" and the pit lane's" if pit is not None else "")
         + (
-            "; where the model has no height (water: GSI's model leaves ponds empty), each "
-            "enclosed hole is filled flat at the lowest height round it (meta holes)"
+            " along ground-level sections; elevated road is above the terrain"
+            if track.raised
+            else ""
+        )
+        + (
+            (
+                "; photo-checked pond gaps are filled flat at the lowest height round each DEM void"
+                if circ.layout_id in PHOTO_CHECKED_PONDS
+                else "; where the model has no height (water: GSI's model leaves ponds empty), each "
+                "enclosed hole is filled flat at the lowest height round it (meta holes)"
+            )
             if hole_rule == "water"
             else ""
         )
@@ -697,6 +772,11 @@ def build_terrain(
             "the points round it; x_m, y_m: its centre in the frame; level_m: that height"
         )
         meta["unfilled_points"] = unfilled
+        if circ.layout_id in PHOTO_CHECKED_PONDS:
+            meta["holes_rule"] = (
+                "only DEM5A voids connected to pond locations checked in the orthophoto are "
+                "filled, flat at the lowest height on the DEM rim"
+            )
     return {
         "meta": np.frombuffer(json.dumps(meta, sort_keys=True).encode("utf-8"), dtype=np.uint8),
         "x": qx[used],
@@ -720,6 +800,18 @@ def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
     fetched here) or GSI's tiles (missing ones fetched unless ``fetch`` is
     False)."""
     circ = circuit(layout)
+    if circ.layout_id == SUZUKA.layout_id:
+        from .survey_suzuka import GsiSurface as SuzukaSurface
+
+        return SuzukaSurface(root, fetch=fetch)
+    if circ.layout_id == MOTEGI.layout_id:
+        from .survey_motegi import GsiSurface as MotegiSurface
+
+        return MotegiSurface(root, fetch=fetch)
+    if circ.layout_id == TSUKUBA.layout_id:
+        from .survey_tsukuba import GsiSurface as TsukubaSurface
+
+        return TsukubaSurface(root, fetch=fetch)
     if circ.layout_id in ("okayama_gp", "sodegaura"):
         from .dem import GsiPngTiles
         from .survey_okayama import GSI_LAYER, GSI_ZOOM, GsiSurface
@@ -769,6 +861,19 @@ def run_survey_map3d(
             passed=max(m["max_departure_m"], m["max_height_departure_m"]) <= TOLERANCE_M + 1e-9,
         )
     )
+    if track.crossing is not None:
+        section = track.section(track.crossing)
+        delta = section["z"][1] - section["z"][0]
+        report.items.append(
+            GateItem(
+                name="crossover",
+                threshold="over 3 m between road centres, with terrain joined only to the lower one",
+                measured=f"{delta:.2f} m between road centres",
+                passed=bool(
+                    delta > 3.0 and track.elevated(track.crossing).tolist() == [False, True]
+                ),
+            )
+        )
     report.items.append(
         GateItem(
             name="track asset",
@@ -813,7 +918,7 @@ def run_survey_map3d(
         )
         if missing:
             raise RuntimeError(
-                f"GSI has no {surface.tiles.layer} tile at {missing}: the terrain would have a hole "
+                f"GSI has missing tiles at {missing}: the terrain would have a hole "
                 "that is not water"
             )
         tpath = write_npz(

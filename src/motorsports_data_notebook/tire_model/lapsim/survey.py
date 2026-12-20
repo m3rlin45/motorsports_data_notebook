@@ -1510,18 +1510,40 @@ def project_closed(
     chunk: int = 512,
     *,
     closed: bool = True,
+    ordered: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Points onto a closed polyline (stations every metre or so): ``(s,
     d)``, the arc length of the foot of the perpendicular and the signed
     distance, positive to the **left** of the line's direction. With
     ``closed`` False the line is open (no segment from its last point back
-    to its first; a point beyond an end has its foot at that end)."""
+    to its first; a point beyond an end has its foot at that end). For two
+    laps sampled in the same direction from the same gate,
+    ordered=True restricts projection to a neighbourhood in lap order.
+    This keeps the two roads of a figure eight separate."""
     le, ln = np.asarray(line_e, float), np.asarray(line_n, float)
     seg_e = np.roll(le, -1) - le
     seg_n = np.roll(ln, -1) - ln
     seg_len = np.hypot(seg_e, seg_n)
     s0 = np.r_[0.0, np.cumsum(seg_len)[:-1]]
     pe, pn = np.asarray(pe, float), np.asarray(pn, float)
+    if ordered:
+        # Both sequences cover one lap. Allow the correspondence to drift
+        # by up to 100 stations (e.g. a racing line versus a road centre).
+        if not closed:
+            raise ValueError("Ordered projection requires a closed lap")
+        radius = min(100, max(2, len(le) // 8))
+        j = np.rint(np.arange(len(pe)) * len(le) / len(pe)).astype(int)
+        k = (j[:, None] + np.arange(-radius, radius + 1)) % len(le)
+        dx, dy = pe[:, None] - le[k], pn[:, None] - ln[k]
+        t = np.clip((dx * seg_e[k] + dy * seg_n[k]) / np.maximum(seg_len[k] ** 2, 1e-12), 0, 1)
+        dist2 = (dx - t * seg_e[k]) ** 2 + (dy - t * seg_n[k]) ** 2
+        col = np.argmin(dist2, axis=1)
+        if np.any((col == 0) | (col == k.shape[1] - 1)):
+            raise ValueError("Laps too far out of register to project in order")
+        idx = np.arange(len(pe)), col
+        seg = k[idx]
+        cross = seg_e[seg] * dy[idx] - seg_n[seg] * dx[idx]
+        return s0[seg] + t[idx] * seg_len[seg], np.sign(cross) * np.sqrt(dist2[idx])
     s_out = np.empty(len(pe))
     d_out = np.empty(len(pe))
     for a in range(0, len(pe), chunk):
@@ -1548,12 +1570,19 @@ def offsets_along(
     edge_e: np.ndarray,
     edge_n: np.ndarray,
     s_query: np.ndarray,
+    *,
+    ordered: bool = False,
 ) -> np.ndarray:
     """The signed offset (positive left) of a closed edge polyline from a
     closed line, at the line's arc lengths ``s_query``: the edge's points
     projected onto the line, then interpolated by arc length round the
     lap."""
-    s, d = project_closed(line_e, line_n, edge_e, edge_n)
+    if ordered:
+        # In a tight hairpin, projecting an inner edge to the nearest
+        # chord alternates feet on the chords and at their vertices.
+        # Subdivide the smooth reference to suppress that ripple.
+        line_e, line_n, _ = survey_line.hermite_resample(line_e, line_n, ds=0.25, closed=True)
+    s, d = project_closed(line_e, line_n, edge_e, edge_n, ordered=ordered)
     order = np.argsort(s)
     s, d = s[order], d[order]
     s_ext = np.r_[s - length, s, s + length]
@@ -1955,6 +1984,8 @@ def reference_columns(
     dem: Surface,
     centre_e: np.ndarray,
     centre_n: np.ndarray,
+    *,
+    ordered: bool = False,
 ) -> None:
     """The columns of the smooth reference line (``line``, a
     :class:`.survey_line.SmoothLine`, along which ``survey`` was laid out):
@@ -1966,7 +1997,9 @@ def reference_columns(
     s = c["s_m"]
     c["heading_rad"] = np.asarray(line.heading, float)
     c["kappa_1_per_m"] = np.asarray(line.kappa, float)
-    c["centre_m"] = offsets_along(line.x, line.y, line.length_m, centre_e, centre_n, s)
+    c["centre_m"] = offsets_along(
+        line.x, line.y, line.length_m, centre_e, centre_n, s, ordered=ordered
+    )
     prof = survey_line.fit_profile(c["z_section_m"], c["cross_slope"], line.h, closed=True)
     survey.meta["z_point"] = np.asarray(c["z_m"], float).copy()
     c["z_m"] = prof.z
@@ -1992,6 +2025,7 @@ def derive_table(
     ortho: Ortho | None = None,
     plane: tuple[float, float] = PLANE_VIII,
     detect_openings: bool = True,
+    ordered: bool = False,
 ) -> Survey:
     """The centre line (midpoint of the edges carried through the one-sided
     openings, smoothed, resampled every ``ds`` from the foot of the
@@ -2000,7 +2034,8 @@ def derive_table(
     where it shows and, with ``ortho``, the kerbs' outer side. ``plane`` is
     the plane rectangular system the coordinates are in (for latitude and
     longitude). Set ``detect_openings=False`` for a walk already traced
-    through its junctions."""
+    through its junctions. Set ordered=True for a figure eight whose walk
+    starts at the gate, so neither edge is projected onto the other road."""
     ops = openings(walk.left, walk.right, ds) if detect_openings else []
     th_left, th_right, open_mask = through_edges(walk.left, walk.right, ops)
     half = int(round(SMOOTH_M / ds))
@@ -2041,10 +2076,10 @@ def derive_table(
         """Everything as offsets from, and stations along, one line."""
         m = len(ce)
         s = np.arange(m) * (length / m)
-        left = offsets_along(ce, cn, length, le, ln, s)
-        right = -offsets_along(ce, cn, length, re, rn, s)
-        blend_left = offsets_along(ce, cn, length, ble, bln, s)
-        blend_right = -offsets_along(ce, cn, length, bre, brn, s)
+        left = offsets_along(ce, cn, length, le, ln, s, ordered=ordered)
+        right = -offsets_along(ce, cn, length, re, rn, s, ordered=ordered)
+        blend_left = offsets_along(ce, cn, length, ble, bln, s, ordered=ordered)
+        blend_right = -offsets_along(ce, cn, length, bre, brn, s, ordered=ordered)
         z = dem.sample(ce, cn)
         grade = grade_closed(z, length / m, GRADE_HALF_M)
         slope, rms, z_sec = cross_plane(dem, ce, cn, te, tn, left, right)
@@ -2052,7 +2087,7 @@ def derive_table(
         l_e, l_n = ce - tn * left, cn + te * left
         r_e, r_n = ce + tn * right, cn - te * right
         # the seed's stations on the centre line's own arc length
-        seed_s, _ = project_closed(ce, cn, walk.east, walk.north)
+        seed_s, _ = project_closed(ce, cn, walk.east, walk.north, ordered=ordered)
         step = length / m
         nseed = len(walk.east)
 
@@ -2193,10 +2228,15 @@ def derive_table(
     made = (c0["left_open"] + c0["right_open"] + c0["left_bridged"] + c0["right_bridged"]) > 0
     weak = survey_line.grown(made, survey_line.LINE_WEAK_REACH, closed=True)
     ref = survey_line.fit_line(
-        ce0, cn0, closed=True, ds=ds, weights=np.where(weak, survey_line.LINE_WEAK, 1.0)
+        ce0,
+        cn0,
+        closed=True,
+        ds=ds,
+        weights=np.where(weak, survey_line.LINE_WEAK, 1.0),
+        ordered=ordered,
     )
     survey = on_line(ref.x, ref.y, ref.length_m, np.cos(ref.heading), np.sin(ref.heading))
-    reference_columns(survey, ref, dem, ce0, cn0)
+    reference_columns(survey, ref, dem, ce0, cn0, ordered=ordered)
     cols = survey.columns
     step = survey.length_m / len(cols["s_m"])
     paint = {side: paint_widths(cols[f"{side}_line_m"], step)[0] for side in ("left", "right")}
@@ -4362,13 +4402,18 @@ PRECISION_LINE = (
 )
 
 
-def table_conventions(survey: Survey, *, precision: str = PRECISION_LINE) -> list[str]:
+def table_conventions(
+    survey: Survey,
+    *,
+    precision: str = PRECISION_LINE,
+    direction: str = "clockwise (seen from above)",
+) -> list[str]:
     """The header lines that say how to read the table (format, direction,
     signs, the closed loop, precision, flags, the track limit); ``precision``
     is the line on what the survey resolves."""
     n = len(survey.columns["s_m"])
     return [
-        f"format: {TABLE_FORMAT}. Direction of travel: clockwise (seen from above); s grows in "
+        f"format: {TABLE_FORMAT}. Direction of travel: {direction}; s grows in "
         "the direction of travel. Closed loop: the last station is followed by the first (not "
         f"repeated); {n} stations {survey.length_m / n:.9f} m apart, lap {survey.length_m:.6f} m "
         "on the reference line.",
