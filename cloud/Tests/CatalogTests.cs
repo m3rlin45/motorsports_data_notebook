@@ -46,7 +46,8 @@ public sealed class CatalogTests(TestCluster cluster)
         var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(release));
 
         Assert.EndsWith("Nothing is changed.", failure.Message);
-        await using var look = cluster.AsSuperuser();
+        await using var superuser = cluster.AsSuperuser();
+        await using var look = await superuser.OpenConnectionAsync(Cancel);
         Assert.Equal(
             (long)MigrationFile.Shipped().Count,
             await look.ScalarAsync<long>($"select count(*) from {Migrator.VersionTable}", Cancel)
@@ -390,6 +391,10 @@ public sealed class CatalogTests(TestCluster cluster)
     )]
     [InlineData("alter table team.person owner to signin_role", "a table that is not its schema's owner's: team.person of signin_role")]
     [InlineData("alter table account.sign_in owner to guard_owner", "a table that is not its schema's owner's: account.sign_in of guard_owner")]
+    public Task AnUnlistedRoleSchemaOrRelationKeepsTheReleaseFromBeingCommitted(string planted, string finding) =>
+        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, finding);
+
+    [Theory]
     // The functions.
     [InlineData(
         "create function guard.open() returns integer language sql security definer as 'select 1'",
@@ -533,6 +538,10 @@ public sealed class CatalogTests(TestCluster cluster)
         "a right on a table that is not on the list: UPDATE (token_hash) on team.invitation to signin_role"
     )]
     [InlineData("grant delete on team.invitation to signin_role", "a right on a table that is not on the list: DELETE on team.invitation to signin_role")]
+    public Task AnUnlistedFunctionOrGrantKeepsTheReleaseFromBeingCommitted(string planted, string finding) =>
+        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, finding);
+
+    [Theory]
     // Slice 6's columns (0006): an invitation's revocation is the sign-in service's to write, and
     // no other new column of it; an account's birth date and country are read by it alone; and it
     // changes two columns of an account (the address and when it was verified), not every one.
@@ -682,11 +691,19 @@ public sealed class CatalogTests(TestCluster cluster)
         "alter table team.person add constraint person_id_excl exclude using btree (id with =)",
         "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: person_id_excl on team.person"
     )]
-    public async Task AThingOnNoListKeepsTheReleaseFromBeingCommitted(string planted, string finding)
+    public Task AnUnlistedPolicyConstraintOrGrantKeepsTheReleaseFromBeingCommitted(string planted, string finding) =>
+        AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, finding);
+
+    private async Task AThingOnNoListKeepsTheReleaseFromBeingCommitted(string planted, string finding)
     {
         await World.DeployAsync(cluster, Cancel);
         // What the superuser plants is its own, under whatever name the server gave it.
-        finding = finding.Replace("{superuser}", await cluster.SuperuserAsync(Cancel), StringComparison.Ordinal);
+        const string superuserName = "{superuser}";
+        if (finding.Contains(superuserName, StringComparison.Ordinal))
+        {
+            finding = finding.Replace(superuserName, await cluster.SuperuserAsync(Cancel), StringComparison.Ordinal);
+        }
+
         await using (var superuser = cluster.AsSuperuser())
         {
             await superuser.RunAsync(planted, Cancel);

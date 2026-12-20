@@ -27,7 +27,8 @@ public sealed class SweepTests(TestCluster cluster)
     /// <summary>Every row of the account's, the team's and the operator's tables, a line each, as JSON, but for the migration's own records.</summary>
     private async Task<List<string>> EveryRowAsync()
     {
-        await using var look = cluster.AsSuperuser();
+        await using var source = cluster.AsSuperuser();
+        await using var look = await source.OpenConnectionAsync(Cancel);
         var tables = await look.ScalarAsync<string[]>(
             """
             select array_agg(c.oid::regclass::text order by c.oid::regclass::text)

@@ -54,7 +54,8 @@ public sealed class TeamDeletionTests(TestCluster cluster)
     /// <summary>Every row of every table of ours, each as the JSON of the whole row, by table.</summary>
     private async Task<Dictionary<string, HashSet<string>>> EveryRowAsync()
     {
-        await using var look = cluster.AsSuperuser();
+        await using var source = cluster.AsSuperuser();
+        await using var look = await source.OpenConnectionAsync(Cancel);
         var tables = await look.ScalarAsync<string[]>(
             """
             select array_agg(format('%I.%I', n.nspname, c.relname) order by n.nspname, c.relname)
