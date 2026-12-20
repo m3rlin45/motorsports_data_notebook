@@ -61,6 +61,10 @@ GSI_CREDIT = (
     "出典：国土地理院ウェブサイト, "
     "地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
 )
+GSI_KERB_NOTE = "visible kerb footprints traced from GSI seamless imagery with unresolved profile type and height"
+GSI_PAINT_NOTE = (
+    "painted edge widths are unresolved, with an assumed allowance at limits away from kerbs"
+)
 _OKAYAMA_IBOX = "Okayama iBox (c) Okayama Prefecture (岡山県), CC BY 4.0, processed"
 
 
@@ -96,6 +100,7 @@ class Circuit:
     #: What the outline and the 3D track say of the painted edge line's width
     #: where none is measured (None: as Fuji's, no statement).
     paint_note: str | None = None
+    kerbs_from_gsi: bool = False
 
 
 FUJI = Circuit(
@@ -188,6 +193,7 @@ SODEGAURA = Circuit(
     heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
     report="S",
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+    kerbs_from_gsi=True,
 )
 
 SUZUKA = Circuit(
@@ -212,6 +218,7 @@ SUZUKA = Circuit(
     "5 m model (DEM5A); on elevated road, fitted GPS heights with bank interpolated along the lap",
     report="Z",
     paint_note="painted edge widths are unresolved; nominal paint allowance is an estimate",
+    kerbs_from_gsi=True,
 )
 
 MOTEGI = Circuit(
@@ -236,6 +243,7 @@ MOTEGI = Circuit(
     "5 m model (DEM5A); height and bank are fitted through the two oval underpasses",
     report="M",
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+    kerbs_from_gsi=True,
 )
 
 TSUKUBA = Circuit(
@@ -260,6 +268,7 @@ TSUKUBA = Circuit(
     "5 m model (DEM5A); height and bank are fitted along the road",
     report="T",
     paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+    kerbs_from_gsi=True,
 )
 
 #: The circuits by layout id; the first is the default.
@@ -458,11 +467,17 @@ class Strip:
     widths: np.ndarray
 
 
-def strip_runs(table: dict[str, np.ndarray], frame: "_Frame | None" = None) -> list[Strip]:
+def strip_runs(
+    table: dict[str, np.ndarray],
+    frame: "_Frame | None" = None,
+    *,
+    kerbs_from_gsi: bool = False,
+) -> list[Strip]:
     """The painted lines where their outer side was measured (gaps of up to
     :data:`PAINT_JOIN` stations bridged, the width smoothed within the run)
-    and the kerbs (from the edge to the red's outer side), each side in
-    turn."""
+    and the kerbs (from the edge to the visible footprint's outer side),
+    each side in turn. Use the fitted GSI footprint widths as supplied.
+    The Fuji and Okayama tables are smoothed within each kerb run."""
     f = frame or _Frame(table)
     t = table
     n = f.n
@@ -479,7 +494,8 @@ def strip_runs(table: dict[str, np.ndarray], frame: "_Frame | None" = None) -> l
         ok = np.isfinite(extra) & (extra > 0.15)
         for a, b in _runs(ok, min_len=KERB_MIN):
             idx = np.arange(a, b) % n
-            out.append(Strip("kerb", side, idx, _running_median(extra[idx], 2)))
+            widths = extra[idx] if kerbs_from_gsi else _running_median(extra[idx], 2)
+            out.append(Strip("kerb", side, idx, widths))
     return out
 
 
@@ -683,7 +699,7 @@ def build_outline(
     paint: list[dict[str, Any]] = []
     kerbs: list[dict[str, Any]] = []
     extra = {"left": np.zeros(n), "right": np.zeros(n)}
-    for strip in strip_runs(table, f):
+    for strip in strip_runs(table, f, kerbs_from_gsi=c.kerbs_from_gsi):
         w = strip.widths
         doc = _strip_doc(
             f.out(strip.side, strip.idx, 0 * w),
@@ -789,6 +805,14 @@ def build_outline(
     }
     if c.paint_note:
         meta["paint"] = c.paint_note
+    contents = c.contents
+    if c.kerbs_from_gsi and kerbs:
+        meta["kerbs"] = GSI_KERB_NOTE
+        meta["paint"] = GSI_PAINT_NOTE
+        meta["limits"] = (
+            "the outer kerb edge where mapped, with an assumed paint allowance elsewhere"
+        )
+        contents += ", and visible kerb footprints traced from GSI seamless imagery"
     return {
         "format": FORMAT,
         "layout_id": c.layout_id,
@@ -796,7 +820,7 @@ def build_outline(
         "credit": c.credit,
         "attribution": c.attribution
         + (pit_seed_sentence(c.pit_seed or pit_seed, "outline") if pit is not None else "")
-        + f" This outline: {c.contents}"
+        + f" This outline: {contents}"
         + pit_description
         + f", simplified to {tolerance_m:.2f} m "
         "(src/motorsports_data_notebook/tire_model/lapsim/survey_map.py).",

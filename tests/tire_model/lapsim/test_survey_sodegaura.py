@@ -99,7 +99,7 @@ def test_sodegaura_table_closes_and_supports_driving_offsets():
         assert np.all(c[f"{side}_edge_weak"][c[f"{side}_bridged"] == 1] == 1)
         assert np.all(c[f"{side}_limit_assumed"] == 1)
         assert np.isnan(c[f"{side}_line_m"]).all()
-        assert np.isnan(c[f"{side}_kerb_m"]).all()
+        assert np.isfinite(c[f"{side}_kerb_m"]).any()
 
     samples = track.path([0.0, track.length_m], 2.0)
     np.testing.assert_allclose(samples.x[0], samples.x[1], atol=1e-6)
