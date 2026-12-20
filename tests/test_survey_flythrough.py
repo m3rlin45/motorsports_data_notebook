@@ -54,6 +54,16 @@ class TestTimeline:
     def test_no_closing_card(self) -> None:
         assert "closing" not in fly.timeline(fly.frame_specs(100.0, 10.0, closing=False))
 
+    def test_main_course_only(self) -> None:
+        specs = fly.frame_specs(2428.3, None)
+        parts = fly.timeline(specs)
+        assert list(parts) == ["track", "closing"]
+        assert parts["track"][1] == pytest.approx(parts["closing"][0])
+        assert specs[0] == ("track", 0.0)
+        last = specs[int(parts["track"][1] * fly.FPS) - 1]
+        assert last[0] == "track" and 2428.3 - 2 * fly.STEP <= last[1] < 2428.3
+        assert parts["closing"][1] - parts["closing"][0] == pytest.approx(fly.CLOSING_S)
+
 
 class TestHeadingUpWindow:
     PW, PH, RES = 600, 1040, 0.1
@@ -127,6 +137,21 @@ class TestWhatTheTablesDecide:
         fly.setup("fuji_gp", rasters=False)
         T = fly.S.traits
         assert T.paint_measured and T.kerb_kinds and T.islands
+
+    def test_sodegaura_shows_edges_limits_and_approximate_gate(self) -> None:
+        fly.setup("sodegaura", rasters=False)
+        state = fly.S
+        assert state.pit is None and state.direction == "clockwise"
+        assert state.traits.weak and not state.traits.paint_measured and not state.traits.kerbs
+        polys, _, colours, _ = fly.build_scene(state.t, state.p, state.circuit.sf_s_m, True)
+        assert {tuple(c) for c in colours} == {fly.C_ASPHALT}
+        assert {tuple(c) for c in polys[0].col} == {fly.C_EDGE, fly.C_WEAK, fly.C_BRIDGED}
+        assert polys[2].dash.all()
+        assert polys[-1].dash.all() and (polys[-1].col == fly.C_GATE).all()
+        lines, surfaces = fly.legend_items()
+        assert (fly.C_GATE, True, "B2 timing gate (approximate)") in lines
+        assert surfaces == [(fly.C_ASPHALT, "asphalt"), (fly.C_MARK, "current station")]
+        assert ("L WEAK/FITTED", True) in fly.flags_of(state.t, 0, False)
 
 
 class TestCreditFont:

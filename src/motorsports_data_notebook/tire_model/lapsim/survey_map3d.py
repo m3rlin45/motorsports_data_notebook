@@ -1,7 +1,6 @@
 """The surveyed tracks' 3D assets (``data/track_outlines/3d/``).
 
-:func:`build_track3d` turns a surveyed table (``data/lapsim/survey/
-fuji_gp.csv``, :mod:`.survey`; ``okayama_gp.csv``, :mod:`.survey_okayama`;
+:func:`build_track3d` turns a surveyed table (``data/lapsim/survey/*.csv``;
 the circuit's particulars in :class:`.survey_map.Circuit`) into the 3D track
 the package ships and
 :mod:`motorsports_data_notebook.track3d` reads: stations along the centre
@@ -16,13 +15,14 @@ committed.
 :func:`build_terrain` makes the optional terrain from a height model: at
 Fuji the survey's ground model (``survey.build_mosaics``, the 0.5 m DEM of
 the LiDAR's ground points, cached in ``workspace/lapsim/vshizuoka/``), at
-Okayama GSI's 1 m model (``dem1a_png``, the tiles the table's heights come
-from, cached in ``workspace/lapsim/okayama_ibox/gsi/``): a :data:`GRID_M`
+Okayama and Sodegaura GSI's 1 m model (``dem1a_png``, the tiles the tables'
+heights come from, cached in ``workspace/lapsim/okayama_ibox/gsi/`` and
+``workspace/lapsim/sodegaura/gsi/``): a :data:`GRID_M`
 grid within :data:`CROP_M` of the centre line, joined to the road by rings of
 vertices along its edges and triangulated, the asphalt itself left to the
 track's surface. Where the model has no height (Fuji: no ground points;
-Okayama: GSI's water areas, the ponds) the gaps are filled as
-:func:`fill_holes` (Fuji) or :func:`fill_water` (Okayama) says.
+GSI: water areas) the gaps are filled as :func:`fill_holes` (Fuji) or
+:func:`fill_water` (GSI) says.
 ``just tire-lapsim survey-map-3d [LAYOUT] [--terrain]``.
 """
 
@@ -80,7 +80,9 @@ RING_M = 2.0
 #: A gap in the ground model (no ground points) is filled when there is
 #: ground within this on all four sides.
 HOLE_M = 60.0
-GSI_TILES_NOTE = "dem1a_png"
+GSI_TERRAIN_SOURCE = (
+    "GSI's 1 m elevation model (dem1a_png, zoom 17: the tiles the table's heights come from)"
+)
 #: Under the road the terrain is this far below the surface (it is hidden
 #: there), at the outer side of the paint or kerb this far below it.
 UNDER_M = 0.05
@@ -385,6 +387,14 @@ def build_track3d(
     }
     if c.paint_note:
         meta["paint"] = c.paint_note
+    strip_description = "the painted lines and kerbs as widths outward of the edges"
+    if c.paint_note:
+        strip_description = (
+            "the kerbs as widths outward of the edges (no painted line: its width is not "
+            "measured here)"
+            if strips
+            else "painted edge widths and kerb footprints are unresolved in the imagery"
+        )
     doc: dict[str, Any] = {
         "format": FORMAT_3D,
         "layout_id": c.layout_id,
@@ -395,13 +405,8 @@ def build_track3d(
         + " This 3D track: stations of the table's centre line and edges with the height, "
         "cross-slope and grade, kept so that linear interpolation is within "
         f"{tolerance_m:.2f} m of every surveyed station in plan and in height; "
-        + (
-            "the painted lines and kerbs as widths outward of the edges"
-            if c.paint_note is None
-            else "the kerbs as widths outward of the edges (no painted line: its width is not "
-            "measured here)"
-        )
-        + "; the pit lanes' blend lines as offsets from the centre line"
+        + strip_description
+        + ("; the pit lanes' blend lines as offsets from the centre line" if openings else "")
         + (
             f"; the pit lane ({pit_source}) the same way, its own stations "
             "along its own centre line"
@@ -512,12 +517,8 @@ def inside_ring(px: np.ndarray, py: np.ndarray, rx: np.ndarray, ry: np.ndarray) 
 #: :func:`fill_water`) and its cache under the workspace.
 TERRAIN_SOURCES = {
     "fuji_gp": ("the 0.5 m ground model of the LiDAR's ground points", "fill", "vshizuoka"),
-    "okayama_gp": (
-        "GSI's 1 m elevation model (dem1a_png, zoom 17: the tiles the table's heights come "
-        "from)",
-        "water",
-        "okayama_ibox",
-    ),
+    "okayama_gp": (GSI_TERRAIN_SOURCE, "water", "okayama_ibox"),
+    "sodegaura": (GSI_TERRAIN_SOURCE, "water", "sodegaura"),
 }
 
 
@@ -536,7 +537,7 @@ def build_terrain(
     the road's plane, one just inside the edge under the road) and the centre
     line; Delaunay triangulated, the triangles under the road and those
     spanning a hole or the crop's edge dropped. The circuit is the track
-    document's layout unless given. At Okayama the holes filled
+    document's layout unless given. For GSI terrain the holes filled
     (:func:`fill_water`) are listed in ``meta["holes"]`` and the grid
     points within the crop left without a height counted in
     ``meta["unfilled_points"]``."""
@@ -718,11 +719,12 @@ def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
     cache ``root``: Fuji's ground model (the survey's mosaics, never
     fetched here) or GSI's tiles (missing ones fetched unless ``fetch`` is
     False)."""
-    if circuit(layout).layout_id == "okayama_gp":
+    circ = circuit(layout)
+    if circ.layout_id in ("okayama_gp", "sodegaura"):
         from .dem import GsiPngTiles
-        from .survey_okayama import GSI_LAYER, GSI_ZOOM, PLANE, GsiSurface
+        from .survey_okayama import GSI_LAYER, GSI_ZOOM, GsiSurface
 
-        return GsiSurface(GsiPngTiles(root / "gsi", GSI_LAYER, GSI_ZOOM, fetch=fetch), PLANE)
+        return GsiSurface(GsiPngTiles(root / "gsi", GSI_LAYER, GSI_ZOOM, fetch=fetch), circ.plane)
     from .survey import build_mosaics
 
     codes = json.loads((root / "mosaic.json").read_text())["key"]["codes"]
@@ -811,7 +813,7 @@ def run_survey_map3d(
         )
         if missing:
             raise RuntimeError(
-                f"GSI has no {GSI_TILES_NOTE} tile at {missing}: the terrain would have a hole "
+                f"GSI has no {surface.tiles.layer} tile at {missing}: the terrain would have a hole "
                 "that is not water"
             )
         tpath = write_npz(

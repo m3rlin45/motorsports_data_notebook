@@ -1,7 +1,6 @@
 """The surveyed tracks' map assets (``data/track_outlines/<layout>.json``).
 
-:func:`build_outline` turns a surveyed table (``data/lapsim/survey/
-fuji_gp.csv``, :mod:`.survey`; ``okayama_gp.csv``, :mod:`.survey_okayama`)
+:func:`build_outline` turns a surveyed table (``data/lapsim/survey/*.csv``)
 into the small outline the package ships and
 :mod:`motorsports_data_notebook.track_outline` reads: the edges, the outer
 side of the paint and the kerbs, the paint and kerb strips, the pit lanes'
@@ -29,6 +28,8 @@ from . import survey as sv
 from .gates import GateItem, GateReport
 from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
+from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
+from .survey_sodegaura import PLANE as SODEGAURA_PLANE
 
 #: Largest distance of a surveyed point from the simplified line.
 TOLERANCE_M = 0.05
@@ -86,7 +87,7 @@ class Circuit:
     heights: str
     report: str
     pit_seed: str | None = None
-    #: What the outline and the 3D track say of the painted line's width
+    #: What the outline and the 3D track say of the painted edge line's width
     #: where none is measured (None: as Fuji's, no statement).
     paint_note: str | None = None
 
@@ -156,8 +157,35 @@ OKAYAMA = Circuit(
     paint_note=OKAYAMA_PAINT,
 )
 
+_SODEGAURA_PHOTO = (
+    "出典：国土地理院ウェブサイト, 地理院タイル（全国最新写真（シームレス））を加工して作成"
+)
+SODEGAURA = Circuit(
+    layout_id="sodegaura",
+    venue="sodegaura",
+    name="Sodegaura Forest Raceway (surveyed)",
+    title="Sodegaura Forest Raceway",
+    plane=SODEGAURA_PLANE,
+    table="sodegaura.csv",
+    attribution=SODEGAURA_ATTRIBUTION,
+    credit=f"Track outline: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
+    credit_3d=f"Track: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="B2 timing gate (approximate)",
+    survey_flown="June 2024 (GSI seamless orthophoto); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless orthophoto "
+    "(zoom 18); edges are interpolated at interruptions flagged in the table",
+    limits="nominal display limits (left_limit_m, right_limit_m), the edge plus an assumed "
+    "0.26 m of paint",
+    contents="the table's edges and limits, with a marker across the road at the B2 timing gate",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
+    report="S",
+    paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+)
+
 #: The circuits by layout id; the first is the default.
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA)}
+CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA)}
 
 
 def circuit(layout_id: "str | Circuit" = LAYOUT_ID) -> Circuit:
