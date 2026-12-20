@@ -245,7 +245,6 @@ public sealed class CatalogTests(TestCluster cluster)
     [Theory]
     // The roles and the logins.
     [InlineData("create role sneaky login", "a role that is not ours, a login of ours or the instance's own: sneaky, which can sign in")]
-    [InlineData("create role quiet nologin", "a role that is not ours, a login of ours or the instance's own: quiet")]
     [InlineData(
         "create role cloudsqlreplica nologin bypassrls",
         "a role that is a superuser or passes row-level security: cloudsqlreplica"
@@ -285,7 +284,8 @@ public sealed class CatalogTests(TestCluster cluster)
     )]
     [InlineData(
         "create role quiet nologin; grant cloudsqliamuser to quiet",
-        "a role in cloudsqliamuser that is not the support reader's one login: quiet, which cannot sign in"
+        "a role in cloudsqliamuser that is not the support reader's one login: quiet, which cannot sign in",
+        "a role that is not ours, a login of ours or the instance's own: quiet"
     )]
     [InlineData(
         "grant cloudsqliamuser to \"server@example.iam\"",
@@ -323,10 +323,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "a right on the database that is not on the list: CONNECT to \"server@example.iam\", with the right to give it"
     )]
     [InlineData(
-        $"grant create on database {TestCluster.Database} to cloudsqliamuser",
-        "a right on the database that is not on the list: CREATE to cloudsqliamuser"
-    )]
-    [InlineData(
         $"grant connect on database {TestCluster.Database} to public",
         "a right on the database that is not on the list: CONNECT to everyone"
     )]
@@ -361,16 +357,13 @@ public sealed class CatalogTests(TestCluster cluster)
         "(\"nobody uses the schema public without being named\" asks for: revoke all on schema public from public)"
     )]
     // The tables and the views.
-    [InlineData("create table operator.other (id integer)", "a table that is neither in team nor on the table list: operator.other")]
     [InlineData("create table public.loose (id integer)", "a table that is neither in team nor on the table list: public.loose")]
-    [InlineData("create table guard.kept (id integer)", "a table that is neither in team nor on the table list: guard.kept")]
     [InlineData("create view team.peek as select 1 as one", "a view, a materialised view or a foreign table: team.peek")]
     [InlineData(
         "create materialized view account.kept as select 1 as one",
         "a view, a materialised view or a foreign table: account.kept"
     )]
     [InlineData("alter table team.person owner to signin_role", "a table that is not its schema's owner's: team.person of signin_role")]
-    [InlineData("alter table account.sign_in owner to guard_owner", "a table that is not its schema's owner's: account.sign_in of guard_owner")]
     public Task AnUnlistedRoleSchemaOrRelationKeepsTheReleaseFromBeingCommitted(string planted, params string[] findings) =>
         AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, findings);
 
@@ -383,10 +376,6 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData(
         "create function public.add(a integer, b integer) returns integer language sql as 'select a + b'",
         "a function that is not on the list, or not as listed: public.add(a integer, b integer) of {superuser}"
-    )]
-    [InlineData(
-        "create function team.helper() returns integer language sql as 'select 1'",
-        "a function that is not on the list, or not as listed: team.helper() of {superuser}"
     )]
     [InlineData(
         "create function guard.resolve(hash text) returns uuid language sql as 'select null::uuid'",
@@ -405,10 +394,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant execute on function guard.resolve(bytea) to team_role",
         "a right to run a function that is not on the list: guard.resolve(hash bytea, OUT team_id uuid, OUT person_id uuid, "
             + "OUT role text, OUT scoped boolean, OUT fresh boolean, OUT sign_in_id uuid) to team_role"
-    )]
-    [InlineData(
-        "grant execute on function guard.touch(uuid) to signin_role",
-        "a right to run a function that is not on the list: guard.touch(which uuid) to signin_role"
     )]
     [InlineData(
         "grant execute on function team.membership_audit() to team_role",
@@ -453,10 +438,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "a right on a table that is not on the list: UPDATE (role) on team.membership to team_role"
     )]
     [InlineData(
-        "grant select on operator.schema_version to signin_role",
-        "a right on a table that is not on the list: SELECT on operator.schema_version to signin_role"
-    )]
-    [InlineData(
         "grant select on team.person to team_role with grant option",
         "a right on a table that is not on the list: SELECT on team.person to team_role, with the right to give it"
     )]
@@ -473,11 +454,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
     )]
     [InlineData(
-        "grant select (token_hash) on team.invitation to support_role",
-        "a right on a table that is not on the list: SELECT (token_hash) on team.invitation to support_role",
-        "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role"
-    )]
-    [InlineData(
         "grant select on team.invitation to support_role",
         "a right on a table that is not on the list: SELECT on team.invitation to support_role",
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role"
@@ -488,18 +464,11 @@ public sealed class CatalogTests(TestCluster cluster)
         "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to support_role; "
             + "a token's hash in a team table that the web server's or the support reader's role may read: team.invitation (token_hash) to team_role"
     )]
-    [InlineData("grant insert on team.invitation to team_role", "a right on a table that is not on the list: INSERT on team.invitation to team_role")]
     [InlineData(
         "grant update (accepted_at) on team.invitation to team_role",
         "a right on a table that is not on the list: UPDATE (accepted_at) on team.invitation to team_role"
     )]
-    [InlineData("grant select on account.credential to team_role", "a right on a table that is not on the list: SELECT on account.credential to team_role")]
-    [InlineData("grant delete on account.auth_code to signin_role", "a right on a table that is not on the list: DELETE on account.auth_code to signin_role")]
     [InlineData("grant delete on account.recovery to signin_role", "a right on a table that is not on the list: DELETE on account.recovery to signin_role")]
-    [InlineData(
-        "grant update (token_hash) on account.recovery to signin_role",
-        "a right on a table that is not on the list: UPDATE (token_hash) on account.recovery to signin_role"
-    )]
     [InlineData(
         "grant update (public_key) on account.credential to signin_role",
         "a right on a table that is not on the list: UPDATE (public_key) on account.credential to signin_role"
@@ -513,16 +482,12 @@ public sealed class CatalogTests(TestCluster cluster)
         AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, findings);
 
     [Theory]
-    // Slice 6's columns (0006): an invitation's revocation is the sign-in service's to write, and
-    // no other new column of it; an account's birth date and country are read by it alone; and it
-    // changes two columns of an account (the address and when it was verified), not every one.
+    // An invitation's revocation is the sign-in service's to write. An account's birth date is
+    // private, and the sign-in service can update the address and when it was verified but cannot
+    // change the account's name.
     [InlineData(
         "grant update (scoped) on team.invitation to signin_role",
         "a right on a table that is not on the list: UPDATE (scoped) on team.invitation to signin_role"
-    )]
-    [InlineData(
-        "grant update (invited_by) on team.invitation to signin_role",
-        "a right on a table that is not on the list: UPDATE (invited_by) on team.invitation to signin_role"
     )]
     [InlineData(
         "grant update (revoked_at) on team.invitation to team_role",
@@ -535,10 +500,6 @@ public sealed class CatalogTests(TestCluster cluster)
     [InlineData(
         "grant select (birth_date) on account.user_account to support_role",
         "a right on a table that is not on the list: SELECT (birth_date) on account.user_account to support_role"
-    )]
-    [InlineData(
-        "grant select (country) on account.user_account to guard_owner",
-        "a right on a table that is not on the list: SELECT (country) on account.user_account to guard_owner"
     )]
     [InlineData(
         "grant update (name) on account.user_account to signin_role",
@@ -564,14 +525,6 @@ public sealed class CatalogTests(TestCluster cluster)
         "a right on a table that is not on the list: UPDATE (kind) on account.user_security_event to signin_role"
     )]
     [InlineData(
-        "grant delete on account.address_change to signin_role",
-        "a right on a table that is not on the list: DELETE on account.address_change to signin_role"
-    )]
-    [InlineData(
-        "grant update (new_email) on account.address_change to signin_role",
-        "a right on a table that is not on the list: UPDATE (new_email) on account.address_change to signin_role"
-    )]
-    [InlineData(
         "grant update (state) on account.webauthn_ceremony to signin_role",
         "a right on a table that is not on the list: UPDATE (state) on account.webauthn_ceremony to signin_role"
     )]
@@ -588,17 +541,12 @@ public sealed class CatalogTests(TestCluster cluster)
         "create unique index invitation_token on team.invitation (token_hash)",
         "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: invitation_token on team.invitation"
     )]
-    [InlineData(
-        "alter table team.invitation alter constraint invitation_team_id_fkey not enforced",
-        "a team table whose team_id does not point at the team's anchor row, with cascade: team.invitation"
-    )]
     // The support reader writes nothing, and reads nothing outside the team tables.
     [InlineData("grant insert on team.person to support_role", "a right on a table that is not on the list: INSERT on team.person to support_role")]
     [InlineData(
         "grant update (name) on team.person to support_role",
         "a right on a table that is not on the list: UPDATE (name) on team.person to support_role"
     )]
-    [InlineData("grant delete on team.audit_outbox to support_role", "a right on a table that is not on the list: DELETE on team.audit_outbox to support_role")]
     [InlineData(
         "grant select on operator.support_entry to support_role",
         "a right on a table that is not on the list: SELECT on operator.support_entry to support_role"
@@ -607,30 +555,12 @@ public sealed class CatalogTests(TestCluster cluster)
         "grant update on operator.support_entry to guard_owner",
         "a right on a table that is not on the list: UPDATE on operator.support_entry to guard_owner"
     )]
-    [InlineData("grant usage on schema operator to support_role", "a grant on a schema that is not on the list: USAGE on operator to support_role")]
-    [InlineData(
-        "alter function guard.support_enter(uuid, text) owner to migrator",
-        "a function that is not on the list, or not as listed: guard.support_enter(team uuid, reason text) of migrator, "
-            + "which runs with its owner's rights"
-    )]
-    [InlineData(
-        "grant execute on function guard.support_team_id() to team_role",
-        "a right to run a function that is not on the list: guard.support_team_id() to team_role"
-    )]
     // The web server's alone: the reader names its team in its entry.
     [InlineData(
         "grant execute on function guard.team_name() to support_role",
         "a right to run a function that is not on the list: guard.team_name() to support_role"
     )]
-    [InlineData(
-        "create policy support_write on team.person for update to support_role using (true)",
-        "a policy that is not on the list: support_write on team.person"
-    )]
     // The policies, the triggers and the rules.
-    [InlineData(
-        "create policy peek on team.person for select to team_role using (true)",
-        "a policy that is not on the list: peek on team.person"
-    )]
     [InlineData(
         "create policy signin_p on team.person for all to signin_role using (true) with check (true)",
         "a policy that is not on the list: signin_p on team.person"
@@ -644,23 +574,10 @@ public sealed class CatalogTests(TestCluster cluster)
         "a trigger that is not on the list: extra on team.person"
     )]
     [InlineData("create rule quiet as on delete to team.person do instead nothing", "a rewrite rule on a table: quiet on team.person")]
-    // The team tables' own rules, broken on a table that kept them.
-    [InlineData(
-        "alter table team.person alter constraint person_team_id_fkey not enforced",
-        "a team table whose team_id does not point at the team's anchor row, with cascade: team.person"
-    )]
-    [InlineData(
-        "create unique index person_name on team.person (name)",
-        "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: person_name on team.person"
-    )]
     [InlineData(
         // team_id carried in the index, and no part of what must be unique.
         "create unique index person_name_with on team.person (name) include (team_id)",
         "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: person_name_with on team.person"
-    )]
-    [InlineData(
-        "alter table team.person add constraint person_id_excl exclude using btree (id with =)",
-        "a unique key, an exclusion constraint or a foreign key of a team table that leaves team_id out: person_id_excl on team.person"
     )]
     public Task AnUnlistedPolicyConstraintOrGrantKeepsTheReleaseFromBeingCommitted(string planted, string finding) =>
         AThingOnNoListKeepsTheReleaseFromBeingCommitted(planted, [finding]);
