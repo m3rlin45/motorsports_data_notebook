@@ -51,6 +51,7 @@ from .survey_map import (
     LAYOUT_ID,
     MOTEGI,
     SUZUKA,
+    TSUKUBA,
     Circuit,
     blend_runs,
     _Frame,
@@ -98,7 +99,12 @@ SUZUKA_PONDS = (
     (34.845364, 136.523674),
 )
 MOTEGI_PONDS = ((36.5338236, 140.2287542),)
-PHOTO_CHECKED_PONDS = {SUZUKA.layout_id: SUZUKA_PONDS, MOTEGI.layout_id: MOTEGI_PONDS}
+TSUKUBA_PONDS = ((36.1488647, 139.9245105),)
+PHOTO_CHECKED_PONDS = {
+    SUZUKA.layout_id: SUZUKA_PONDS,
+    MOTEGI.layout_id: MOTEGI_PONDS,
+    TSUKUBA.layout_id: TSUKUBA_PONDS,
+}
 #: Under the road the terrain is this far below the surface (it is hidden
 #: there), at the outer side of the paint or kerb this far below it.
 UNDER_M = 0.05
@@ -562,6 +568,7 @@ TERRAIN_SOURCES = {
     "sodegaura": (GSI_TERRAIN_SOURCE, "water", "sodegaura"),
     "suzuka_full": (DEM5A_TERRAIN_SOURCE, "water", "suzuka"),
     "motegi_full": (DEM5A_TERRAIN_SOURCE, "water", "motegi"),
+    "tsukuba_2000": (DEM5A_TERRAIN_SOURCE, "water", "tsukuba"),
 }
 
 
@@ -801,6 +808,10 @@ def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
         from .survey_motegi import GsiSurface as MotegiSurface
 
         return MotegiSurface(root, fetch=fetch)
+    if circ.layout_id == TSUKUBA.layout_id:
+        from .survey_tsukuba import GsiSurface as TsukubaSurface
+
+        return TsukubaSurface(root, fetch=fetch)
     if circ.layout_id in ("okayama_gp", "sodegaura"):
         from .dem import GsiPngTiles
         from .survey_okayama import GSI_LAYER, GSI_ZOOM, GsiSurface
