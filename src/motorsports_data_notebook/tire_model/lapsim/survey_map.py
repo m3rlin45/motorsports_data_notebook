@@ -1,7 +1,6 @@
 """The surveyed tracks' map assets (``data/track_outlines/<layout>.json``).
 
-:func:`build_outline` turns a surveyed table (``data/lapsim/survey/
-fuji_gp.csv``, :mod:`.survey`; ``okayama_gp.csv``, :mod:`.survey_okayama`)
+:func:`build_outline` turns a surveyed table (``data/lapsim/survey/*.csv``)
 into the small outline the package ships and
 :mod:`motorsports_data_notebook.track_outline` reads: the edges, the outer
 side of the paint and the kerbs, the paint and kerb strips, the pit lanes'
@@ -29,6 +28,8 @@ from . import survey as sv
 from .gates import GateItem, GateReport
 from .survey_okayama import ATTRIBUTION as OKAYAMA_ATTRIBUTION
 from .survey_pit import PIT_OSM_WAY, PIT_OSM_WAY_VERSION, open_runs
+from .survey_sodegaura import ATTRIBUTION as SODEGAURA_ATTRIBUTION
+from .survey_sodegaura import PLANE as SODEGAURA_PLANE
 
 #: Largest distance of a surveyed point from the simplified line.
 TOLERANCE_M = 0.05
@@ -86,7 +87,7 @@ class Circuit:
     heights: str
     report: str
     pit_seed: str | None = None
-    #: What the outline and the 3D track say of the painted line's width
+    #: What the outline and the 3D track say of the painted edge line's width
     #: where none is measured (None: as Fuji's, no statement).
     paint_note: str | None = None
 
@@ -156,8 +157,35 @@ OKAYAMA = Circuit(
     paint_note=OKAYAMA_PAINT,
 )
 
+_SODEGAURA_PHOTO = (
+    "出典：国土地理院ウェブサイト, 地理院タイル（全国最新写真（シームレス））を加工して作成"
+)
+SODEGAURA = Circuit(
+    layout_id="sodegaura",
+    venue="sodegaura",
+    name="Sodegaura Forest Raceway (surveyed)",
+    title="Sodegaura Forest Raceway",
+    plane=SODEGAURA_PLANE,
+    table="sodegaura.csv",
+    attribution=SODEGAURA_ATTRIBUTION,
+    credit=f"Track outline: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
+    credit_3d=f"Track: {_SODEGAURA_PHOTO}; heights: {GSI_CREDIT}",
+    terrain_credit=f"Terrain: {GSI_CREDIT}",
+    sf_s_m=0.0,
+    sf_label="B2 timing gate (approximate)",
+    survey_flown="June 2024 (GSI seamless orthophoto); elevation survey date unverified",
+    edges="course marking, kerb or asphalt-verge transition traced on GSI's seamless orthophoto "
+    "(zoom 18); edges are interpolated at interruptions flagged in the table",
+    limits="nominal display limits (left_limit_m, right_limit_m), the edge plus an assumed "
+    "0.26 m of paint",
+    contents="the table's edges and limits, with a marker across the road at the B2 timing gate",
+    heights="m, GSI's 2024 height revision (測地成果2024, ジオイド2024), from its 1 m model (dem1a)",
+    report="S",
+    paint_note="painted edge widths are unresolved; every displayed limit assumes 0.26 m of paint",
+)
+
 #: The circuits by layout id; the first is the default.
-CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA)}
+CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA)}
 
 
 def circuit(layout_id: "str | Circuit" = LAYOUT_ID) -> Circuit:
@@ -597,8 +625,13 @@ def build_outline(
     feats["kerbs"] = kerbs
     feats["openings"] = openings
     feats["sf_line"] = {"label": c.sf_label, "s_m": c.sf_s_m, "path": encode_path(slat, slon)}
+    pit_description = ""
     if pit is not None:
-        feats["pit_lane"] = build_pit_features(pit, tolerance_m, stats, plane)
+        pit_features = build_pit_features(pit, tolerance_m, stats, plane)
+        feats["pit_lane"] = pit_features
+        markings = " and lines" if pit_features["lane_line"] or pit_features["lines"] else ""
+        pit_name = c.table.replace(".csv", "_pit.csv")
+        pit_description = f", and the pit lane's edges{markings} (data/lapsim/survey/{pit_name})"
 
     venue = VENUES[c.venue]
     gate = venue.gates[venue.layout(c.layout_id).sf_gate]
@@ -625,7 +658,6 @@ def build_outline(
     }
     if c.paint_note:
         meta["paint"] = c.paint_note
-    pit_name = c.table.replace(".csv", "_pit.csv")
     return {
         "format": FORMAT,
         "layout_id": c.layout_id,
@@ -634,11 +666,7 @@ def build_outline(
         "attribution": c.attribution
         + (pit_seed_sentence(c.pit_seed or pit_seed, "outline") if pit is not None else "")
         + f" This outline: {c.contents}"
-        + (
-            f", and the pit lane's edges and lines (data/lapsim/survey/{pit_name})"
-            if pit is not None
-            else ""
-        )
+        + pit_description
         + f", simplified to {tolerance_m:.2f} m "
         "(src/motorsports_data_notebook/tire_model/lapsim/survey_map.py).",
         "gate": {"lat": gate.lat, "lon": gate.lon, "source": "tire_etl.layouts (lap gate)"},
@@ -673,15 +701,22 @@ _SEED = re.compile(r"Seed line for the search only: (.+?); no OSM coordinate is 
 
 def pit_seed_of(table_path: Path | None) -> str | None:
     """The pit lane's seed as its table's attribution (its first line) names
-    it, or that whole line where it names none in those words; None where
-    there is no pit lane's table."""
+    it, or that whole line where it names none in those words. No separate
+    seed credit is needed when the pit lane shares the track's attribution."""
     path = pit_path(table_path)
     if not path.exists():
         return None
     with path.open(encoding="utf-8") as fh:
         first = fh.readline().lstrip("#").strip()
     found = _SEED.search(first)
-    return found.group(1) if found else f"as its table's attribution says: {first}"
+    if found:
+        return found.group(1)
+    track_path = Path(table_path) if table_path else sv.default_table_path()
+    if track_path.exists():
+        with track_path.open(encoding="utf-8") as fh:
+            if first == fh.readline().lstrip("#").strip():
+                return None
+    return f"as its table's attribution says: {first}"
 
 
 def run_survey_map(

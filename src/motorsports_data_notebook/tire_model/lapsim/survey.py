@@ -1991,6 +1991,7 @@ def derive_table(
     *,
     ortho: Ortho | None = None,
     plane: tuple[float, float] = PLANE_VIII,
+    detect_openings: bool = True,
 ) -> Survey:
     """The centre line (midpoint of the edges carried through the one-sided
     openings, smoothed, resampled every ``ds`` from the foot of the
@@ -1998,8 +1999,9 @@ def derive_table(
     the elevation, the grade, the cross-slope, the painted line's width
     where it shows and, with ``ortho``, the kerbs' outer side. ``plane`` is
     the plane rectangular system the coordinates are in (for latitude and
-    longitude)."""
-    ops = openings(walk.left, walk.right, ds)
+    longitude). Set ``detect_openings=False`` for a walk already traced
+    through its junctions."""
+    ops = openings(walk.left, walk.right, ds) if detect_openings else []
     th_left, th_right, open_mask = through_edges(walk.left, walk.right, ops)
     half = int(round(SMOOTH_M / ds))
     # the asphalt's edges: in an opening the physical edge beyond the blend

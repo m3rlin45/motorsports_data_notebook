@@ -925,7 +925,7 @@ def _outline_traces(outline: Any) -> list[go.Scatter]:
             y=ey,
             mode="lines",
             line=dict(width=1, color=st["edge"]),
-            name="Edge (inner side of the paint)",
+            name="Course edge",
             hoverinfo="skip",
             legendgroup="outline",
         )
@@ -1007,7 +1007,7 @@ def _outline_traces(outline: Any) -> list[go.Scatter]:
                 y=lat_p,
                 mode="lines",
                 line=dict(width=3, color=st["sf"]),
-                name=outline.sf_label or "Start/finish (painted line)",
+                name=outline.sf_label or "Start/finish marker",
                 hovertemplate=f"{outline.sf_label}<extra></extra>",
             )
         )
@@ -1040,17 +1040,14 @@ def plot_track_map(
 ) -> go.Figure:
     """Plot logged laps on the surveyed track: asphalt, edges, paint, kerbs.
 
-    Where the package has a surveyed outline of the track (Fuji Speedway's
-    GP course, Okayama International Circuit: :mod:`.track_outline`), the
-    laps are drawn over
-    it: the asphalt between its edges (the inner side of the painted
-    lines), the painted lines where their width was measured, the kerbs, the
-    pit lanes' blend lines and the painted line across the track at the
-    start/finish, and the pit lane where it was surveyed (in a lighter grey,
-    with its edges, the line between its fast lane and working lane and the
-    lines across it). Elsewhere it is the plain GPS map of :func:`plot_lap_gps`.
-    Either way the axes are longitude and latitude with equal metres both
-    ways.
+    Where the package has a surveyed outline (:mod:`.track_outline`), it
+    shows laps over the asphalt between the course edges. The map also shows
+    measured paint strips, kerbs, pit-lane blend lines, the start/finish marker
+    and the pit lane where those features are available. The pit lane is
+    lighter grey with its edges, the line between its fast lane and working
+    lane and the lines across it. Elsewhere it is the plain GPS map of
+    :func:`plot_lap_gps`. Both maps use longitude and latitude axes with equal
+    scale in metres.
 
     Parameters
     ----------
@@ -1269,17 +1266,14 @@ def plot_track_map_3d(
 ) -> go.Figure:
     """Plot logged laps on the surveyed track in 3D.
 
-    Where the package has a 3D survey of the track (Fuji Speedway's GP
-    course, Okayama International Circuit: :mod:`.track3d`), the asphalt is
-    drawn as a surface at its
-    surveyed heights and cross-slope, with the painted edge lines, the kerbs,
-    the pit lanes' blend lines and the line across the track, the pit lane
-    where it was surveyed (its own surface in another grey, with its lane
-    line and the lines across it), and the terrain round it where its asset
-    is packaged. Each lap is mapped onto the road and the pit lane
-    (:func:`.track3d.map_lap`): its height is that of the surface it is on,
-    a little above it. Elsewhere this falls back to the 2D
-    map (:func:`plot_track_map`) with a warning.
+    Where the package has a 3D survey of the track (:mod:`.track3d`), it
+    draws the road at its surveyed heights and cross-slope. The map also draws
+    painted edge lines, kerbs, pit-lane blend lines, the start/finish marker,
+    the pit lane and terrain where those features are available. The pit lane
+    has its own surface in another grey, with its lane line and the lines
+    across it. Each lap is drawn just above the road or pit-lane surface it
+    is mapped onto (:func:`.track3d.map_lap`). Elsewhere this falls back to the 2D map
+    (:func:`plot_track_map`) with a warning.
 
     Parameters
     ----------
@@ -1495,7 +1489,7 @@ def plot_track_map_3d(
             if idx == 0:
                 fig.add_trace(_painted_line_swatch(name, "pit_lines", in_3d=True))
     if track.sf_s is not None:
-        name = track.sf_label or "Start/finish (painted line)"
+        name = track.sf_label or "Start/finish marker"
         fig.add_trace(
             _mesh_trace(
                 track.across(track.sf_s, 0.3, _LIFT_M["sf"]),
