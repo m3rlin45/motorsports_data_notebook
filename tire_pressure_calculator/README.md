@@ -12,4 +12,4 @@ Where the prediction reads a simulated entry (`source: "sim"`, the cutover; the 
 
 Two implementations share the same behavior, strings, and settings JSON shape: the C# Avalonia app (`Core/`, with the `Desktop/` and `Android/` heads) and the static web app (`web/`, deployed to tires.inferno.racing).
 
-The rule for changing it is in `CLAUDE.md` in this folder.
+The rule for changing it is in `AGENTS.md` in this folder.
