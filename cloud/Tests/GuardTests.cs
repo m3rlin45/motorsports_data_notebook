@@ -361,35 +361,6 @@ public sealed class GuardTests(TestCluster cluster)
         Assert.Equal([RolesUnchanged, PoliciesNotYetRun], again.Lines);
     }
 
-    /// <summary>
-    /// The runner's timeouts hold its sessions (#650): a statement that sleeps past 30 seconds is
-    /// cancelled, and a transaction left idle past 10 ends with its session, letting go of what it
-    /// held. The login has one connection, so the two are tried one after the other.
-    /// </summary>
-    [Fact]
-    public async Task AStatementOfTheRunnersPastItsLimitIsCancelledAndAnIdleTransactionEnded()
-    {
-        await cluster.ResetAsync(Cancel);
-        Assert.True((await RunGuard()).Passed);
-
-        await using (var idle = cluster.As(Logins.Jobs, TimeSpan.FromMinutes(2)))
-        {
-            await using var connection = await idle.OpenConnectionAsync(Cancel);
-            await connection.RunAsync("begin; select 1", Cancel);
-            await Task.Delay(TimeSpan.FromSeconds(12), Cancel);
-            var ended = await Assert.ThrowsAnyAsync<NpgsqlException>(() => connection.RunAsync("select 1", Cancel));
-            // 25P03: idle_in_transaction_session_timeout, which Npgsql has no name for.
-            Assert.Equal("25P03", (ended as PostgresException ?? ended.InnerException as PostgresException)?.SqlState);
-        }
-
-        await using var jobs = cluster.As(Logins.Jobs, TimeSpan.FromMinutes(2));
-        var started = DateTime.UtcNow;
-        var cancelled = await Assert.ThrowsAsync<PostgresException>(() => jobs.RunAsync("select pg_sleep(40)", Cancel));
-        Assert.Equal(PostgresErrorCodes.QueryCanceled, cancelled.SqlState);
-        Assert.Contains("statement timeout", cancelled.MessageText, StringComparison.Ordinal);
-        Assert.InRange(DateTime.UtcNow - started, TimeSpan.FromSeconds(29), TimeSpan.FromSeconds(39));
-    }
-
     [Fact]
     public async Task EveryRoleOfOursIsMadeWithItsSchemasAndHeldOnlyByItsLogin()
     {

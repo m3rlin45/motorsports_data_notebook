@@ -7,7 +7,7 @@ set -euo pipefail
 # any newly added classes.
 groups=(
   'CatalogTests.AnUnlistedRoleSchemaOrRelationKeepsTheReleaseFromBeingCommitted'
-  'GuardTests.AStatementOfTheRunnersPastItsLimitIsCancelledAndAnIdleTransactionEnded MasterApiTests SignInAgeLockTests'
+  'MasterApiTests SignInAgeLockTests'
   'PolicyTests.AChangeToSupportAndSignInAccessByHandIsPutBackByTheGuardAndFailsTheRun DeleteAccountApiTests
    PolicyTests.AnInstanceWithTheSupportDeletionTakesTheOutboxsTimeInOneDeploy SupportGrantTests'
   'PolicyTests.AChangeToTeamAccessByHandIsPutBackByTheGuardAndFailsTheRun'

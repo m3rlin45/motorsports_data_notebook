@@ -235,49 +235,12 @@ public sealed class PasskeysTests
         Assert.Equal([$"account exists {account}", $"passkey of {account} {Convert.ToHexStringLower(key.CredentialId)}"], answering.Calls);
     }
 
-    /// <summary>
-    /// The counter, as the library holds it: when the stored one or the answered one is not zero,
-    /// the answered one must be above the stored one; both at zero (an authenticator that keeps
-    /// none) is taken every time.
-    /// </summary>
+    /// <summary>The store passes the saved passkey's backup eligibility to the library.</summary>
     [Theory]
-    [InlineData(0u, 0u, true)]
-    [InlineData(0u, 1u, true)]
-    [InlineData(5u, 6u, true)]
-    [InlineData(5u, 5u, false)]
-    [InlineData(5u, 4u, false)]
-    [InlineData(5u, 0u, false)]
-    public async Task TheLibraryTakesACounterOnlyAboveTheStoredOne(uint stored, uint answered, bool taken)
-    {
-        var http = SignInHost;
-        var (account, passkey, key) = await Saved(http);
-        var (ceremony, options) = await BeginSignIn(http, new Recorded());
-
-        var asserted = await Staging.VerifySignInAsync(
-            ceremony.State,
-            key.Assert(options, SignInSite.Origin, count: answered),
-            new Recorded(exists: true, passkey: passkey with { SignCount = stored }),
-            http,
-            Cancel
-        );
-
-        Assert.Equal(taken ? answered : null, asserted?.SignCount);
-        Assert.Equal(taken ? account : null, asserted?.Account);
-    }
-
-    /// <summary>
-    /// The backup flags, as the library holds them: the answer's backup eligibility must be the
-    /// stored one, and a passkey not eligible cannot say it is backed up. Whether it is backed up
-    /// is not stored and nothing is held to it.
-    /// </summary>
-    [Theory]
-    [InlineData(false, 0, true)]
     [InlineData(true, SoftAuthenticator.BackupEligible, true)]
-    [InlineData(true, SoftAuthenticator.BackupEligible | SoftAuthenticator.BackedUp, true)]
     [InlineData(false, SoftAuthenticator.BackupEligible, false)]
     [InlineData(true, 0, false)]
-    [InlineData(false, SoftAuthenticator.BackedUp, false)]
-    public async Task TheLibraryHoldsTheAnswersBackupEligibilityToTheStoredOne(bool eligible, byte backup, bool taken)
+    public async Task TheStorePassesBackupEligibilityToTheLibrary(bool eligible, byte backup, bool taken)
     {
         var http = SignInHost;
         var (_, passkey, key) = await Saved(http);

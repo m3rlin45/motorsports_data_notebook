@@ -32,6 +32,15 @@ public sealed class MigratorTests(TestCluster cluster)
         return said;
     }
 
+    private static void AssertFileRefused(MigrationException failure, string file, string sqlState)
+    {
+        var refused = Assert.IsType<PostgresException>(failure.InnerException);
+        Assert.Equal(sqlState, refused.SqlState);
+        Assert.False(string.IsNullOrWhiteSpace(refused.MessageText));
+        Assert.StartsWith($"File {file} failed ({sqlState} {refused.MessageText}", failure.Message, StringComparison.Ordinal);
+        Assert.EndsWith("). Nothing is changed.", failure.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>What a run said of the files and the version, without the policy script's lines.</summary>
     private static string[] OfTheFiles(IReadOnlyList<string> lines) =>
         [
@@ -103,8 +112,7 @@ public sealed class MigratorTests(TestCluster cluster)
 
         var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(First, Second, broken));
 
-        // The run's log names the file and the database's own reason.
-        Assert.StartsWith("File 0003_broken failed (22012 division by zero", failure.Message);
+        AssertFileRefused(failure, "0003_broken", PostgresErrorCodes.DivisionByZero);
         Assert.Equal($"{OwnTables},team.first:migrator,team.team:migrator", await Tables());
     }
 
@@ -119,7 +127,7 @@ public sealed class MigratorTests(TestCluster cluster)
 
         var failure = await Assert.ThrowsAsync<MigrationException>(() => Migrate(new MigrationFile(1, "ends", text)));
 
-        Assert.StartsWith("File 0001_ends failed (0A000 EXECUTE of transaction commands is not implemented", failure.Message);
+        AssertFileRefused(failure, "0001_ends", PostgresErrorCodes.FeatureNotSupported);
         Assert.Equal("", await Tables());
     }
 
@@ -189,7 +197,7 @@ public sealed class MigratorTests(TestCluster cluster)
             Migrate(new MigrationFile(1, "unqualified", "create table somewhere (id integer);"))
         );
 
-        Assert.StartsWith("File 0001_unqualified failed (3F000 no schema has been selected to create in", failure.Message);
+        AssertFileRefused(failure, "0001_unqualified", PostgresErrorCodes.InvalidSchemaName);
     }
 
     [Fact]

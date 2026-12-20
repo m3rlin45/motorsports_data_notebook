@@ -106,26 +106,33 @@ public sealed class SignInTablesTests(TestCluster cluster)
     }
 
     /// <summary>Every row that ends has its end: none is written without one.</summary>
-    [Theory]
-    [InlineData("insert into account.webauthn_ceremony (kind, state) values ('authentication', '{}')")]
-    [InlineData("insert into account.page_pass (user_id, pass_hash) select user_id, sha256('another') from account.page_pass")]
-    [InlineData(
-        "insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge) "
-            + "select user_id, team_id, client, sha256('another'), pkce_challenge from account.auth_code"
-    )]
-    [InlineData("insert into team.invitation (team_id, role, token_hash) select team_id, 'viewer', sha256('another') from team.invitation")]
-    [InlineData("insert into account.recovery (user_id, token_hash) select id, sha256('another') from account.user_account")]
-    [InlineData(
-        "insert into account.address_change (user_id, new_email, token_hash) select id, 'new@example.com', sha256('another') from account.user_account"
-    )]
-    public async Task NothingThatEndsIsWrittenWithoutItsEnd(string statement)
+    [Fact]
+    public async Task NothingThatEndsIsWrittenWithoutItsEnd()
     {
         await OneTeam();
         await using var look = cluster.AsSuperuser();
 
-        var refused = await Assert.ThrowsAsync<PostgresException>(() => look.RunAsync(statement, Cancel));
-
-        Assert.Equal((PostgresErrorCodes.NotNullViolation, "expires_at"), (refused.SqlState, refused.ColumnName));
+        (string Table, string Statement)[] inserts =
+        [
+            ("webauthn_ceremony", "insert into account.webauthn_ceremony (kind, state) values ('authentication', '{}')"),
+            ("page_pass", "insert into account.page_pass (user_id, pass_hash) select user_id, sha256('another') from account.page_pass"),
+            (
+                "auth_code",
+                "insert into account.auth_code (user_id, team_id, client, code_hash, pkce_challenge) "
+                    + "select user_id, team_id, client, sha256('another'), pkce_challenge from account.auth_code"
+            ),
+            ("invitation", "insert into team.invitation (team_id, role, token_hash) select team_id, 'viewer', sha256('another') from team.invitation"),
+            ("recovery", "insert into account.recovery (user_id, token_hash) select id, sha256('another') from account.user_account"),
+            (
+                "address_change",
+                "insert into account.address_change (user_id, new_email, token_hash) select id, 'new@example.com', sha256('another') from account.user_account"
+            ),
+        ];
+        await Assert.AllAsync(inserts, async insert =>
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => look.RunAsync(insert.Statement, Cancel));
+            Assert.Equal((PostgresErrorCodes.NotNullViolation, insert.Table, "expires_at"), (refused.SqlState, refused.TableName, refused.ColumnName));
+        });
     }
 
     /// <summary>
