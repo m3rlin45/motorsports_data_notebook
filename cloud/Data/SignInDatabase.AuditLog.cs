@@ -63,15 +63,7 @@ public sealed partial class SignInDatabase
                 return new SignInStep<AuditLogPage>.Done(
                     new AuditLogPage(
                         [
-                            .. page.Select(row => new AuditEntry(
-                                row.Id,
-                                Utc(row.At),
-                                AnsweredKind(row.ActorKind),
-                                row.ActorName,
-                                row.Action,
-                                row.TargetName,
-                                AuditDetails.Of(row.Action, row.ActorKind, row.Detail, names)
-                            )),
+                            .. page.Select(row => Entry(row, names)),
                         ],
                         rows.Count > AuditPageSize
                     )
@@ -79,6 +71,19 @@ public sealed partial class SignInDatabase
             },
             cancel
         );
+
+    /// <summary>
+    /// An entry as answered: its detail in parts, and the person it names by its membership or its
+    /// invitation, or else, for a membership's entry whose membership is gone (a removal), by the
+    /// membership's person its detail names.
+    /// </summary>
+    private static AuditEntry Entry(AuditEntryRow row, IReadOnlyDictionary<(string Kind, Guid Id), string> names)
+    {
+        var details = AuditDetails.Of(row.Action, row.ActorKind, row.Detail, names);
+        var target = row.TargetName
+            ?? (row.Action.StartsWith("membership ", StringComparison.Ordinal) ? details.FirstOrDefault(part => part.Kind == AuditDetails.Member)?.Name : null);
+        return new AuditEntry(row.Id, Utc(row.At), AnsweredKind(row.ActorKind), row.ActorName, row.Action, target, details);
+    }
 
     /// <summary>An entry's kind as answered: a database role's without its name, every other as written.</summary>
     private static string AnsweredKind(string kind) =>
