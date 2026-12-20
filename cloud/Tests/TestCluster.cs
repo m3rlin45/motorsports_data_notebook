@@ -68,21 +68,20 @@ public sealed class TestCluster
     public async Task ResetAsync(CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
-        await using (var drop = server.CreateCommand($"drop database if exists {Database} with (force)"))
-        {
-            await drop.ExecuteNonQueryAsync(cancel);
-        }
+        await using var connection = await server.OpenConnectionAsync(cancel);
+        await connection.RunAsync($"drop database if exists {Database} with (force)", cancel);
 
         // Every role but the server's own goes, a test's planted ones included: roles belong to
         // the whole server and outlive the database.
         var statements = new List<string>();
         await using (
-            var roles = server.CreateCommand(
+            var roles = new NpgsqlCommand(
                 """
                 select format('drop role %I', r.rolname) from pg_roles r
                 where r.oid <> 10 and r.rolname !~ '^pg_'
                 order by r.rolcanlogin desc, r.rolname
-                """
+                """,
+                connection
             )
         )
         await using (var reader = await roles.ExecuteReaderAsync(cancel))
@@ -113,14 +112,10 @@ public sealed class TestCluster
         // staging's instance on 2026-12-10). PostgreSQL itself leaves that to a superuser, so
         // here the limit is as a run there would have left it.
         statements.Add($"alter role \"{Logins.Setup}\" connection limit {ConnectionBudget.Step}");
-        foreach (var statement in statements)
-        {
-            await using var command = server.CreateCommand(statement);
-            await command.ExecuteNonQueryAsync(cancel);
-        }
-
-        await using var create = server.CreateCommand($"create database {Database} owner {Admin}");
-        await create.ExecuteNonQueryAsync(cancel);
+        // Rebuild the roles in one round trip. Dropping and creating the database each
+        // have to run outside this transaction.
+        await RunBatchAsync(connection, statements, cancel);
+        await connection.RunAsync($"create database {Database} owner {Admin}", cancel);
     }
 
     /// <summary>
@@ -131,13 +126,9 @@ public sealed class TestCluster
     public async Task RemakeDatabaseAsync(CancellationToken cancel)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
-        foreach (
-            var statement in new[] { $"drop database {Database} with (force)", $"create database {Database} owner {Admin}" }
-        )
-        {
-            await using var command = server.CreateCommand(statement);
-            await command.ExecuteNonQueryAsync(cancel);
-        }
+        await using var connection = await server.OpenConnectionAsync(cancel);
+        await connection.RunAsync($"drop database {Database} with (force)", cancel);
+        await connection.RunAsync($"create database {Database} owner {Admin}", cancel);
     }
 
     /// <summary>
@@ -167,18 +158,27 @@ public sealed class TestCluster
     public async Task AddReaderAsync(CancellationToken cancel, string login = Reader)
     {
         await using var server = NpgsqlDataSource.Create(superuser.ConnectionString);
-        foreach (
-            var statement in new[]
-            {
+        await using var connection = await server.OpenConnectionAsync(cancel);
+        await RunBatchAsync(
+            connection,
+            [
                 $"create role \"{login}\" login",
                 $"grant {Catalog.PersonLogins} to \"{login}\"",
                 $"grant \"{login}\" to {Admin} with admin true, inherit false, set false",
-            }
-        )
+            ],
+            cancel
+        );
+    }
+
+    private static async Task RunBatchAsync(NpgsqlConnection connection, IEnumerable<string> statements, CancellationToken cancel)
+    {
+        await using var batch = new NpgsqlBatch(connection);
+        foreach (var statement in statements)
         {
-            await using var command = server.CreateCommand(statement);
-            await command.ExecuteNonQueryAsync(cancel);
+            batch.BatchCommands.Add(new NpgsqlBatchCommand(statement));
         }
+
+        await batch.ExecuteNonQueryAsync(cancel);
     }
 
     /// <summary>How long <see cref="Admitted"/> waits for its login to have its connections free.</summary>

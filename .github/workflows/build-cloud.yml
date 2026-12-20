@@ -13,19 +13,27 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  test-shard:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep in sync with cloud/Tests/run-shard.sh. The last shard runs every test that the
+        # others leave out, including the tests of previous releases' statement snapshots.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     # The roles script and the migration runner are tested on a real PostgreSQL of the version the
-    # environments run (cloud/Tests/TestCluster.cs). It holds nothing and trusts every connection.
+    # environments run (cloud/Tests/TestCluster.cs). Each shard needs its own cluster because the
+    # tests create and drop server-wide roles. Its disposable data lives in memory.
     services:
       postgres:
         image: postgres:18
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
-          --health-cmd "pg_isready --username postgres"
+          --tmpfs /var/lib/postgresql:rw,size=2g
+          --health-cmd "pg_isready --host 127.0.0.1 --username postgres"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
@@ -33,21 +41,20 @@ jobs:
       INFERNO_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Database=postgres
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: cloud
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
 
-      - name: Check formatting
-        working-directory: cloud
-        run: dotnet format InfernoCloud.slnx --verify-no-changes
-
       # The releases before this one, whose statements must still plan on this schema
       # (LastReleaseStatementsTests; #443 K10.4, K10.5): a pull request's base, which staging's old
       # server runs while a deploy rolls out, and GitHub's latest published release, which
       # production runs (cloud-deploy-production.yml). Each is its snapshot alone.
       - name: Find the newest release
+        if: matrix.shard == strategy.job-total
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,20 +64,21 @@ jobs:
           echo "The newest release is ${tag:-none}."
 
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
+        if: matrix.shard == strategy.job-total && github.event_name == 'pull_request'
         with:
           ref: ${{ github.base_ref }}
           path: released/base
           sparse-checkout: cloud/Snapshot
 
       - uses: actions/checkout@v4
-        if: steps.release.outputs.tag != ''
+        if: matrix.shard == strategy.job-total && steps.release.outputs.tag != ''
         with:
           ref: ${{ steps.release.outputs.tag }}
           path: released/release
           sparse-checkout: cloud/Snapshot
 
       - name: Name them to the tests
+        if: matrix.shard == strategy.job-total
         env:
           BASE: ${{ github.base_ref }}
           TAG: ${{ steps.release.outputs.tag }}
@@ -86,12 +94,45 @@ jobs:
 
       - name: Run tests
         working-directory: cloud
-        run: dotnet test InfernoCloud.slnx --verbosity normal
+        env:
+          SHARD: ${{ matrix.shard }}
+          CI_SHARD_COUNT: ${{ strategy.job-total }}
+        run: bash Tests/run-shard.sh "$SHARD" --logger 'console;verbosity=normal' -- RunConfiguration.TreatNoTestsAsError=true
+
+  test-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: cloud
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Check formatting
+        working-directory: cloud
+        run: dotnet format InfernoCloud.slnx --verify-no-changes
 
       # The pages' scripts, the sign-in host's and the web app's, outside a browser, with the
       # runner's own node.
       - name: Test the pages' scripts
-        run: node --test cloud/Tests/pages/common.test.mjs cloud/Tests/pages/invitation.test.mjs cloud/Tests/pages/recovery.test.mjs cloud/Tests/pages/account.test.mjs cloud/Tests/pages/sign-in.test.mjs cloud/Tests/pages/members.test.mjs cloud/Tests/pages/app.test.mjs cloud/Tests/pages/master.test.mjs
+        run: node --test cloud/Tests/pages/*.test.mjs
+
+  # Retain the existing check name for branch protection and fail if any dependency fails or skips.
+  test:
+    runs-on: ubuntu-latest
+    needs: [test-shard, test-checks]
+    if: ${{ always() }}
+    steps:
+      - name: Verify the test jobs passed
+        env:
+          SHARDS_RESULT: ${{ needs.test-shard.result }}
+          CHECKS_RESULT: ${{ needs.test-checks.result }}
+        run: |
+          echo "Test shards: $SHARDS_RESULT. Formatting and JavaScript: $CHECKS_RESULT."
+          [[ "$SHARDS_RESULT" == success && "$CHECKS_RESULT" == success ]]
 
   # The image Cloud Build will build for this commit, built here the same way. Each service of it is
   # started by its command and asked for its two routes, and has to answer as that service, so that
