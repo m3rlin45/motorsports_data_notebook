@@ -51,6 +51,7 @@ import numpy as np
 import pandas as pd
 
 from ...tire_etl.kinematics import G_MS2, load_kinematics
+from ...tire_etl.kinematics import IMU_SOURCES as IMU_SOURCES
 from . import _kernel
 from . import geometry as geo
 
@@ -76,7 +77,11 @@ MIN_BIN_LAPS = 3
 CORNER_EDGE_KAPPA = 0.002
 CORNER_APEX_KAPPA = 0.004
 CORNER_MIN_ANGLE_DEG = 10.0
-IMU_SOURCES = ("imu", "imu_swapped")
+_IMU_LAT_SLOPE_COLUMNS = {
+    "imu": "kin_imu_lat_slope",
+    "imu_swapped": "kin_imu_swapped_lat_slope",
+    "imu_rotated": "kin_imu_rot_lat_slope",
+}
 #: Build populations: basis name -> the lap-index column that selects it.
 BASES = {"dry": "in_build", "wet": "in_build_wet"}
 ACCEL_DELAY_RANGE_S = (-0.1, 0.3)
@@ -118,7 +123,7 @@ def _session_slopes(sessions: pd.DataFrame) -> dict[str, float]:
     out: dict[str, float] = {}
     for row in sessions.itertuples(index=False):
         src = getattr(row, "accel_source", None)
-        col = {"imu": "kin_imu_lat_slope", "imu_swapped": "kin_imu_swapped_lat_slope"}.get(str(src))
+        col = _IMU_LAT_SLOPE_COLUMNS.get(str(src))
         val = getattr(row, col, None) if col else None
         if val is not None and np.isfinite(val) and val > 0:
             out[str(row.session_id)] = float(val)

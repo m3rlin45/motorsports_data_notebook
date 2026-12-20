@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 
 from motorsports_data_notebook.tire_model.lapsim import geometry as geo
@@ -264,6 +265,32 @@ class TestBuild:
         assert {lap.session_id for lap in build.laps} == {"2026-01-11_s1", "2026-01-12_s2"}
         with pytest.raises(ValueError, match="need 3"):
             trk.build_track_model(root, LAYOUT_ID, cars=["other"], inertial=False)
+
+    def test_rotated_imu_laps_use_the_rotated_audit_slope(self, tmp_path, monkeypatch):
+        root = _dataset(tmp_path, accel_delay_s=0.1)
+        sessions = geo.load_sessions(root)
+        index = geo.clean_lap_index(root)
+        rows = index[index["in_build"] & (index["session_id"] == "2026-01-10_s0")]
+        plain = trk.load_layout_laps(root, LAYOUT_ID, rows, sessions=sessions)
+        assert len(plain) == 4 and all(lap.lat_g is not None for lap in plain)
+
+        load = trk.load_kinematics
+
+        def load_rotated(root, sid):
+            # The loader has already rotated the samples into vehicle axes.
+            kin = load(root, sid)
+            assert kin is not None
+            src = kin.schema.get_field_index("lat_source")
+            return kin.set_column(src, "lat_source", pa.array(["imu_rotated"] * len(kin)))
+
+        monkeypatch.setattr(trk, "load_kinematics", load_rotated)
+        sessions["accel_source"] = "imu_rotated"
+        sessions["kin_imu_rot_lat_slope"] = 0.95
+        rotated = trk.load_layout_laps(root, LAYOUT_ID, rows, sessions=sessions)
+        assert len(rotated) == len(plain)
+        for before, after in zip(plain, rotated):
+            assert after.accel_delay_s == pytest.approx(before.accel_delay_s)
+            assert after.lat_g == pytest.approx(before.lat_g / 0.95)
 
     def test_kept_traces_build_the_same_tracks(self, tmp_path, monkeypatch):
         """With the traces kept (``keeping_traces``) a build is the one made
