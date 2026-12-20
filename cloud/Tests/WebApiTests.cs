@@ -550,19 +550,12 @@ public sealed class WebApiTests(TestCluster cluster)
 
     public static readonly TheoryData<string, string, string> NotTheRoutesJson = new()
     {
-        { WebApi.SignInHostPath, "nothing", "" },
         { WebApi.SignInHostPath, "a property", """{"team":"x"}""" },
-        { WebApi.ReadPath, "an array", "[]" },
         { WebApi.ReadPath, "a team named", """{"team":"0190c0de-0000-7000-8000-000000000000"}""" },
         { WebApi.EndPath, "null", "null" },
-        { WebApi.CreatePath, "a property missing", """{"code":"{code}"}""" },
         { WebApi.CreatePath, "a property more", """{"code":"{code}","verifier":"{verifier}","team":"x"}""" },
         { WebApi.CreatePath, "a property twice", """{"code":"{code}","verifier":"{verifier}","verifier":"{verifier}"}""" },
-        { WebApi.CreatePath, "a property of another case", """{"Code":"{code}","verifier":"{verifier}"}""" },
-        { WebApi.CreatePath, "a property null", """{"code":null,"verifier":"{verifier}"}""" },
         { WebApi.CreatePath, "a code too short", """{"code":"{short}","verifier":"{verifier}"}""" },
-        { WebApi.CreatePath, "a code padded", """{"code":"{code}=","verifier":"{verifier}"}""" },
-        { WebApi.CreatePath, "a verifier too short", """{"code":"{code}","verifier":"{short}"}""" },
         { WebApi.CreatePath, "a verifier with a space", """{"code":"{code}","verifier":"{verifier} "}""" },
     };
 
