@@ -44,8 +44,8 @@ public sealed record Function(
 
     /// <summary>
     /// The guard's functions (#443 K10.3), the two triggers' on memberships (#434 B4, B9), the one
-    /// on a person that a break-glass names (#434 B9), and the three that bound the job runner's
-    /// deletion of ceremonies, passes and codes (#702).
+    /// on a person that a break-glass names (#434 B9), and the six that bound the job runner's
+    /// deletions to the rows its sweep takes (#702, #709).
     /// </summary>
     public static readonly Function[] All =
     [
@@ -711,6 +711,79 @@ public sealed record Function(
 
             """
         ),
+        // Which recoveries the job runner deletes: those its sweep takes (SystemSql.SweepRecovery),
+        // used, ended or expired and made over 48 hours ago, when no count reads them, and no
+        // other, so that a runner taken over cannot end a recovery under way, nor its ceremony with
+        // it by the key's cascade, nor start an account's count of recoveries again (#709). As for
+        // ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "recovery_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce((old.used_at is not null or old.ended_at is not null or old.expires_at < now()) and now() - old.created_at > interval '48 hours', false) then
+                    raise exception 'recovery %: not used, ended or expired and made over 48 hours ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which changes of address the job runner deletes: those its sweep takes
+        // (SystemSql.SweepAddressChange), used, ended or expired and asked for over 48 hours ago,
+        // and no other, so that a runner taken over cannot end a change under way nor start an
+        // account's count of changes again (#709). As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "address_change_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce((old.used_at is not null or old.ended_at is not null or old.expires_at < now()) and now() - old.created_at > interval '48 hours', false) then
+                    raise exception 'change of address %: not used, ended or expired and asked for over 48 hours ago, so not the job runner''s to delete', old.id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
+        // Which sign-ins' last uses the job runner deletes: those its sweep takes
+        // (SystemSql.SweepSignInUse), whose sign-in is gone, and no other, so that a runner taken
+        // over cannot sign every browser out, as the guard admits a sign-in only with its last use
+        // (#709). It reads of a sign-in only its id, as the sweep does. As for ceremonies, above.
+        new(
+            Roles.AccountSchema,
+            "sign_in_use_delete",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            $"""
+
+            begin
+                if current_user = '{Roles.System}'
+                   and not coalesce(not exists (select from account.sign_in s where s.id = old.sign_in_id), false) then
+                    raise exception 'last use of sign-in %: its sign-in is still there, so not the job runner''s to delete', old.sign_in_id
+                        using errcode = '42501';
+                end if;
+                return old;
+            end
+
+            """
+        ),
     ];
 }
 
@@ -787,6 +860,27 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
             "auth_code_delete",
             "create trigger auth_code_delete before delete on account.auth_code for each row execute function account.auth_code_delete()",
             "CREATE TRIGGER auth_code_delete BEFORE DELETE ON account.auth_code FOR EACH ROW EXECUTE FUNCTION account.auth_code_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "recovery",
+            "recovery_delete",
+            "create trigger recovery_delete before delete on account.recovery for each row execute function account.recovery_delete()",
+            "CREATE TRIGGER recovery_delete BEFORE DELETE ON account.recovery FOR EACH ROW EXECUTE FUNCTION account.recovery_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "address_change",
+            "address_change_delete",
+            "create trigger address_change_delete before delete on account.address_change for each row execute function account.address_change_delete()",
+            "CREATE TRIGGER address_change_delete BEFORE DELETE ON account.address_change FOR EACH ROW EXECUTE FUNCTION account.address_change_delete()"
+        ),
+        new(
+            Roles.AccountSchema,
+            "sign_in_use",
+            "sign_in_use_delete",
+            "create trigger sign_in_use_delete before delete on account.sign_in_use for each row execute function account.sign_in_use_delete()",
+            "CREATE TRIGGER sign_in_use_delete BEFORE DELETE ON account.sign_in_use FOR EACH ROW EXECUTE FUNCTION account.sign_in_use_delete()"
         ),
     ];
 }
