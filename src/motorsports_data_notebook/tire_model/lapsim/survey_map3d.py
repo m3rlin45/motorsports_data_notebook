@@ -49,6 +49,7 @@ from .survey_map import (
     CROSSING_HALF_M,
     FUJI,
     LAYOUT_ID,
+    MOTEGI,
     SUZUKA,
     Circuit,
     blend_runs,
@@ -86,6 +87,7 @@ HOLE_M = 60.0
 GSI_TERRAIN_SOURCE = (
     "GSI's 1 m elevation model (dem1a_png, zoom 17: the tiles the table's heights come from)"
 )
+DEM5A_TERRAIN_SOURCE = "GSI's 5 m bare-earth elevation model (DEM5A, zoom 15)"
 #: Centres of DEM5A voids checked against Suzuka's orthophoto. The first
 #: pond is partly outside the terrain crop; the third is mostly dry in
 #: the photo. These points identify connected DEM voids, not waterlines.
@@ -95,6 +97,8 @@ SUZUKA_PONDS = (
     (34.841484, 136.540625),
     (34.845364, 136.523674),
 )
+MOTEGI_PONDS = ((36.5338236, 140.2287542),)
+PHOTO_CHECKED_PONDS = {SUZUKA.layout_id: SUZUKA_PONDS, MOTEGI.layout_id: MOTEGI_PONDS}
 #: Under the road the terrain is this far below the surface (it is hidden
 #: there), at the outer side of the paint or kerb this far below it.
 UNDER_M = 0.05
@@ -435,6 +439,11 @@ def build_track3d(
     }
     if pit is not None:
         doc["pit_lane"] = build_pit3d(pit, tolerance_m=tolerance_m, plane=plane, source=pit_source)
+    if "height_interpolated" in t:
+        meta["height_interpolated"] = [
+            [round(float(t["s_m"][a % n]), 3), round(float(t["s_m"][(b - 1) % n]), 3)]
+            for a, b in sv.runs(t["height_interpolated"] > 0)
+        ]
     if c.layout_id == SUZUKA.layout_id:
         lower, upper = crossing_stations(t)
         doc["crossing"] = {
@@ -551,7 +560,8 @@ TERRAIN_SOURCES = {
     "fuji_gp": ("the 0.5 m ground model of the LiDAR's ground points", "fill", "vshizuoka"),
     "okayama_gp": (GSI_TERRAIN_SOURCE, "water", "okayama_ibox"),
     "sodegaura": (GSI_TERRAIN_SOURCE, "water", "sodegaura"),
-    "suzuka_full": ("GSI's 5 m bare-earth elevation model (DEM5A, zoom 15)", "water", "suzuka"),
+    "suzuka_full": (DEM5A_TERRAIN_SOURCE, "water", "suzuka"),
+    "motegi_full": (DEM5A_TERRAIN_SOURCE, "water", "motegi"),
 }
 
 
@@ -595,9 +605,9 @@ def build_terrain(
     pe, pn = sv.latlon_to_jpc(lat, lon, circ.plane)
     if hole_rule == "water":
         seeds = None
-        if circ.layout_id == SUZUKA.layout_id:
+        if circ.layout_id in PHOTO_CHECKED_PONDS:
             seeds = []
-            for plat, plon in SUZUKA_PONDS:
+            for plat, plon in PHOTO_CHECKED_PONDS[circ.layout_id]:
                 px, py = track.to_xy(plat, plon)
                 col = int(round(float(px - mx[0, 0]) / grid_m))
                 row = int(round(float(py - my[0, 0]) / grid_m))
@@ -732,7 +742,7 @@ def build_terrain(
         + (
             (
                 "; photo-checked pond gaps are filled flat at the lowest height round each DEM void"
-                if circ.layout_id == SUZUKA.layout_id
+                if circ.layout_id in PHOTO_CHECKED_PONDS
                 else "; where the model has no height (water: GSI's model leaves ponds empty), each "
                 "enclosed hole is filled flat at the lowest height round it (meta holes)"
             )
@@ -755,7 +765,7 @@ def build_terrain(
             "the points round it; x_m, y_m: its centre in the frame; level_m: that height"
         )
         meta["unfilled_points"] = unfilled
-        if circ.layout_id == SUZUKA.layout_id:
+        if circ.layout_id in PHOTO_CHECKED_PONDS:
             meta["holes_rule"] = (
                 "only DEM5A voids connected to pond locations checked in the orthophoto are "
                 "filled, flat at the lowest height on the DEM rim"
@@ -787,6 +797,10 @@ def terrain_surface(layout: str, root: Path, *, fetch: bool = True) -> Any:
         from .survey_suzuka import GsiSurface as SuzukaSurface
 
         return SuzukaSurface(root, fetch=fetch)
+    if circ.layout_id == MOTEGI.layout_id:
+        from .survey_motegi import GsiSurface as MotegiSurface
+
+        return MotegiSurface(root, fetch=fetch)
     if circ.layout_id in ("okayama_gp", "sodegaura"):
         from .dem import GsiPngTiles
         from .survey_okayama import GSI_LAYER, GSI_ZOOM, GsiSurface
@@ -893,7 +907,7 @@ def run_survey_map3d(
         )
         if missing:
             raise RuntimeError(
-                f"GSI has no {surface.tiles.layer} tile at {missing}: the terrain would have a hole "
+                f"GSI has missing tiles at {missing}: the terrain would have a hole "
                 "that is not water"
             )
         tpath = write_npz(
