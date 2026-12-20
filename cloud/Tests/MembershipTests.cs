@@ -69,6 +69,11 @@ public sealed class MembershipTests(TestCluster cluster)
         });
     }
 
+    /// <summary>
+    /// A membership of a shape that means nothing is refused by the table, whoever writes it: by
+    /// the tables' owner here, since the sign-in service may change a membership's role and scope
+    /// but not its end or its operator's mark (MembersTablesTests).
+    /// </summary>
     [Theory]
     [InlineData("role", "'manager'", "membership_role")]
     [InlineData("scoped", "true", "membership_owner_shape")]
@@ -79,7 +84,13 @@ public sealed class MembershipTests(TestCluster cluster)
         var team = await OneTeam();
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() =>
-            SignIn(connection => connection.RunAsync($"update team.membership set {column} = {value} where id = @id", Cancel, ("id", team.Membership)))
+            World.AsAsync(
+                cluster,
+                TestCluster.Logins.Migrator,
+                Roles.Migrator,
+                connection => connection.RunAsync($"update team.membership set {column} = {value} where id = @id", Cancel, ("id", team.Membership)),
+                Cancel
+            )
         );
 
         Assert.Equal((PostgresErrorCodes.CheckViolation, constraint), (refused.SqlState, refused.ConstraintName));
