@@ -711,13 +711,26 @@ all with TPMS) from the 25 Hz GPS-derived channels to the 100 Hz
 accelerometer — exchanged, the channels regress at lateral slope
 0.92–0.94 (corr 0.99) and longitudinal 0.95–0.97 (corr 0.99) — and their
 heat proxy drops to 0.87× of what the noisier GPS derivatives gave, the
-lateral peaks by 0.6 g. A rotated mount (the
-EK9, the Inferno 86 in March 2025) keeps its cross-correlation through the
-exchange and is not recovered; a horizontal-magnitude check
-(√(lat² + long²), invariant to any rotation) confirms those sensors are
-sound and the KK-F `default`-profile units are not (magnitude 0.44× with
-corr 0.6) — a fitted-angle correction would recover the former 13
-sessions and is left as a decision.
+lateral peaks by 0.6 g.
+
+Issue #247 adds the `imu_rotated` verdict for an IMU mounted at an angle
+around the vertical axis. A channel exchange leaves the cross-correlation
+from this mount angle in place. When the original and exchanged axes fail
+and show evidence of rotation, the extractor fits one angle to the
+horizontal acceleration pair against the GPS position and speed reference.
+Both rotated axes must pass their sensor checks. Timeseries metadata records
+the verdict with the angle and corrected regressions. The session table
+exposes them as `kin_imu_rot_deg` and `kin_imu_rot_*`. `load_kinematics`
+applies the angle to accelerometer samples on read. The parquet channels
+store the original samples. `just tire-kinematics-audit --recheck` can
+preview verdicts on existing files before a refresh.
+
+The issue identified ten EK9 sessions on 2025-09-13/14 and four Inferno
+86 sessions on 2025-03-08/20 as candidates. The horizontal magnitude
+√(lat² + long²) agrees with GPS for those sensors. The corresponding
+check on the weak KK-F data-logger IMUs reads about 0.44× at corr 0.6.
+The candidate sessions had no TPMS laps. The extra inertial samples
+primarily serve the lap-sim track and car models after a dataset refresh.
 
 Storage (schema 8, extractor 0.15.0, 2026-10-31): the AIM file logs the
 IMU, the gyro and the CAN brake / steer / throttle as float16 and libxrk
@@ -2328,6 +2341,70 @@ committed), so the gate numbers are recorded here. What is committed is in
 models it is made from (`data/lapsim/README.md`). Commands:
 `just tire-lapsim <command>`.
 
+#### Rotated IMU mounts and a full rebuild (#247, 2026-12-20)
+
+Extractor 0.24.0 recovered 10 EK9 sessions at Motegi and 4 Inferno 86
+sessions at Sodegaura. The original and exchanged channel checks still
+run first. A twisted axis or a slope failure with absolute cross-correlation
+of at least 0.45 triggers a fit. On jointly covered moving samples, center
+the smoothed IMU pair and GPS reference separately to estimate the angle.
+For correction θ, the loader returns (c·lat − s·long, s·lat + c·long),
+where c = cos θ and s = sin θ. It applies the rotation to the original
+values, leaving offsets in place for the checks. Corrections beyond ±60°
+are reported and rejected. Two KK-SII sessions needed more than 98° and
+kept their GPS verdicts.
+
+| Car | Sessions | Laps | Correction | Largest same-day spread | Median heat proxy ratio | Median peak lateral g before / after |
+|---|---:|---:|---:|---:|---:|---:|
+| EK9 | 10 | 144 | 21.74–22.37° | 0.53° | 0.884 | 1.902 / 1.326 |
+| Inferno 86 | 4 | 66 | 11.40–12.45° | 0.57° | 1.008 | 2.120 / 1.372 |
+
+All 1,543 windows used the IMU. All 14 reference laps passed the
+braking audit. EK9 a0375 had only an out-lap and an in-lap, so the
+normal fallback selected its out-lap. Across the other full laps,
+165 of 167 passed both axis checks. Two EK9 slopes fell just below 0.85.
+The reference shares GPS inputs with the fallback, so these checks
+establish consistency with GPS. Independent accuracy remains unmeasured.
+
+The full extraction of 435 recordings matched the previous groupings,
+statuses and lap counts. A fresh decode on the mirror changed low-order
+GPS digits and some brake and steering NaNs (#747). To keep raw samples
+identical, the final dataset uses the committed native series with the
+new kinematics metadata and recomputed lap dynamics. A second extraction
+skipped all 435 files. All 195 original IMU and 54 exchanged verdicts
+were preserved, as were the 19 KK-F data-logger fallbacks.
+
+The dry track builds gained IMU measurements on 73 Motegi laps and 19
+Sodegaura laps. Neither needed a curvature fill. The full track refresh
+also brought Fuji from 248 to 261 build laps, independently of #247.
+The Inferno 86 gained 90 paired corner passes (2,988 to 3,078) and its
+lateral limit rose from 1.2804 to 1.2854. In C3 the median paired change
+in daily speed RMS error was +0.00018 m/s over 31 Inferno 86 days
+(516 laps). On 11 of those days the error fell.
+The C3 score stayed at 62 of 88 comparisons. The same Inferno 86 day at
+Fuji (2026-01-11) missed the apex speed tolerance in both runs.
+
+None of the 210 laps carried TPMS readings. With the original tracks held
+fixed, two fresh fits with and without the correction matched in every
+field except the timestamp, before placing simulated entries. The table
+below compares the original checkout at a92aea147 with the full refresh
+including Fuji. Each comparison pairs the same folds, laps and tyres.
+The values are hot-pressure MAE in mbar.
+
+| Test | Rows | Before | After |
+|---|---:|---:|---:|
+| Five folds, calculator | 2,884 | 34.9971 | 34.9969 |
+| Five folds, observed heat and time | 2,884 | 35.5161 | 35.5157 |
+| Standing holdout, logged calculator | 5,927 | 35.5000 | 35.5000 |
+| Standing holdout, shipped rules | 5,927 | 35.6207 | 35.6181 |
+
+The standing holdout covered 131 sessions in 16 folds. With shipped rules
+the mean paired change in absolute error was −0.00156 ± 0.00187 mbar
+per session and −0.00147 ± 0.00281 mbar per date (one standard error).
+There is no clear improvement in prediction. The B1 path-length check
+still fails on 3.23% of build laps. D1 still returns heat for 16 of 28
+laps with a discarded window (#748). Both results match the baseline.
+
 #### B1. Lap geometry on one clock (`geometry.py`, gate `check-geometry`, 2026-11-15)
 
 What a track is built from is computed per session at query time; the
@@ -2502,9 +2579,11 @@ through JSON (`data/lapsim/tracks/<layout>.json`, committed since
   track and the accelerometer disagree by ±0.3 g through Suzuka's S-curves
   and chicane with the sign of the transition, and the comparison fails
   (0.072 g rms at Tsukuba, 0.081 at Suzuka). The inertial profile is put
-  on the position clock before it is compared. The extractor's audit
-  slopes were fitted without this shift; #255 and #205's frame record
-  should take it up.
+  on the position clock before it is compared. The track builder divides
+  lateral g by the audit slope for the chosen IMU verdict. For
+  `imu_rotated` it uses the slope after rotation (`kin_imu_rot_lat_slope`).
+  The extractor's audit slopes were fitted without the time shift. The
+  session frame record fits the delay for its own comparison.
 - **Fixed-place errors.** Where the 20 m mean of `V²(κ − κ_inertial)`
   exceeds 0.25 g the stretch is replaced from the accelerometer profile,
   scaled so the course change across it stays the Doppler one

@@ -79,9 +79,8 @@ class LapSamples:
     speed_ms: np.ndarray
     lat_g: np.ndarray
     long_g: np.ndarray
-    #: The sensor the accelerations come from (``imu``, ``imu_swapped``,
-    #: ``gps_channel``, ``gps_position``), ``mixed`` when the lap changes
-    #: source part-way, empty when unknown.
+    #: The accelerometer or GPS verdict for the lap, ``mixed`` when the
+    #: source changes part-way, empty when unknown.
     source: str = ""
 
     @property
