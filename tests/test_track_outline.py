@@ -615,3 +615,60 @@ def test_sodegaura_outline_from_survey(tmp_path):
     assert figure.layout.meta["outline"] == "sodegaura"
     names = {trace.name for trace in figure.data}
     assert {"Course edge", "B2 timing gate (approximate)", "Pit lane (surveyed)"} <= names
+
+
+@pytest.mark.parametrize(
+    "layout", [c.layout_id for c in (sm.SUZUKA, sm.MOTEGI, sm.TSUKUBA, sm.SODEGAURA)]
+)
+def test_gsi_outline_kerbs_match_the_survey_table(layout):
+    circuit = sm.circuit(layout)
+    table = sv.read_table(TABLE.with_name(circuit.table))
+    outline = to.load_outline(layout)
+    assert not outline.paint
+
+    frame = sm._Frame(table)
+    expected = []
+    for side in ("left", "right"):
+        width = table[f"{side}_kerb_m"] - table[f"{side}_m"]
+        for start, stop in sv.runs(np.isfinite(width)):
+            idx = np.arange(start, stop) % frame.n
+            expected.append((side, idx, width[idx]))
+
+    assert len(outline.kerbs) == len(expected)
+    for polygon, (side, idx, width) in zip(outline.kerbs, expected, strict=True):
+        xy = _xy(outline, polygon)
+        assert _segments_cross(xy, xy, same=True) == 0
+        ring = to._RingIndex(xy)
+        limit = to._RingIndex(_xy(outline, getattr(outline, f"limit_{side}")))
+        for offset in (np.zeros_like(width), width):
+            east, north = frame.out(side, idx, offset)
+            lat, lon = sv.jpc_to_latlon(east, north, circuit.plane)
+            distance, *_ = ring.query(*outline.to_xy(lat, lon))
+            assert distance.max() <= sm.TOLERANCE_M + 0.01
+        distance, *_ = limit.query(*outline.to_xy(lat, lon))
+        assert distance.max() <= sm.TOLERANCE_M + 0.01
+
+    if expected:
+        assert "GSI seamless imagery" in outline.meta["kerbs"]
+        assert "assumed paint allowance elsewhere" in outline.meta["limits"]
+
+
+def test_gsi_outline_uses_fitted_kerb_widths_without_smoothing_the_tip():
+    table = _ring_table(centre=(35.588, 140.048), plane=sm.SODEGAURA.plane)
+    table["left_line_m"][:] = np.nan
+    table["right_kerb_m"][:] = np.nan
+    idx = np.arange(120, 125)
+    widths = np.array([0.4, 0.6, 1.65, 0.6, 0.4])
+    table["right_kerb_m"][idx] = table["right_m"][idx] + widths
+    table["right_limit_m"] = np.where(
+        np.isfinite(table["right_kerb_m"]), table["right_kerb_m"], table["right_m"] + 0.26
+    )
+    doc = sm.build_outline(table, circuit=sm.SODEGAURA)
+    assert len(doc["features"]["kerbs"]) == 1
+    assert "GSI seamless imagery" in doc["meta"]["kerbs"]
+    outline = to.outline_from_dict(doc)
+    ring = to._RingIndex(_xy(outline, outline.kerbs[0]))
+    east, north = sm._Frame(table).out("right", idx, widths)
+    lat, lon = sv.jpc_to_latlon(east, north, sm.SODEGAURA.plane)
+    distance, *_ = ring.query(*outline.to_xy(lat, lon))
+    assert distance.max() <= sm.TOLERANCE_M + 0.01

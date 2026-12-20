@@ -826,9 +826,10 @@ has yet to be independently measured.
   each edge for abrupt changes in curvature. These are checks against
   the same source image, with no independent ground survey.
 - **Modeled limits.** The main-loop edges continue through the junctions.
-  The displayed limits add the shared 0.26 m paint allowance and carry
-  `*_limit_assumed = 1`. The data leave paint widths, kerb geometry,
-  shortcut geometry, blend lines and fine surface residuals empty.
+  Where a kerb is visible, the displayed limit follows its outer side.
+  Elsewhere the shared 0.26 m paint allowance applies. Paint widths,
+  kerb heights, shortcut geometry, blend lines and fine surface residuals
+  remain unknown.
 
 **Pit lane.** `sodegaura_pit.csv` is an open line from entry to exit, 412
 stations over 410.80 m. The lane takes the branch closest to the course.
@@ -899,8 +900,8 @@ pass comes after Degner and the upper pass approaches 130R.
 A contrast detector samples the asphalt on each side of the reference line.
 The fit regularizes curvature and width taper, fits four straights and
 interpolates through hidden edges, shortcuts and pit openings. The
-`*_edge_weak` and `*_bridged` columns flag the affected sections. The
-nominal display limits add an assumed 0.26 m of paint. Widths refer to
+`*_edge_weak` and `*_bridged` columns flag the affected sections. Outside the
+mapped kerbs, the display limits add an assumed 0.26 m of paint. Widths refer to
 the estimated inner edges, so they may differ from the published widths.
 
 For the four raised sections (`raised=1`), the vertical profile follows
@@ -944,7 +945,7 @@ the gravel. Seven straights use line fits. Under the second oval crossing
 both visible approaches constrain the direction and position. The survey
 flags weak, fitted or interpolated edges on at least one side at 3,311 of
 4,794 stations. Width between the modelled edges ranges from 11.09 to
-14.07 m. Display limits add an assumed 0.26 m for paint.
+14.07 m. Away from mapped kerbs, display limits add an assumed 0.26 m for paint.
 
 The oval crosses above the road course twice. Only the road below is
 modelled. Height and bank follow the adjoining road across the two gaps
@@ -985,7 +986,7 @@ and [east](https://maps.gsi.go.jp/xyz/seamlessphoto_spec/11/1820/803.geojson)
 of the course. The fit follows colour and brightness transitions, with
 constraints on curvature and taper. Across the motorcycle junction the
 edge follows the car route beside the blue island. Width between modelled
-edges ranges from 9.20 to 16.93 m. Display limits assume 0.26 m for paint.
+edges ranges from 9.20 to 16.93 m. Away from mapped kerbs, display limits assume 0.26 m for paint.
 The fit flags one or both edges as weak, fitted or interpolated at 1,362
 of 2,117 stations.
 
@@ -1006,6 +1007,64 @@ uv run python -m motorsports_data_notebook.tire_model.lapsim.survey_tsukuba_pit
 just tire-lapsim survey-map tsukuba_2000
 just tire-lapsim survey-map-3d tsukuba_2000 --terrain
 ```
+
+## Mapping kerbs from GSI photography
+
+The Sodegaura, Suzuka, Motegi and Tsukuba surveys sample narrow strips
+along **both existing asphalt edges**. The two sides are independent.
+Along each strip, distance follows the fitted lap. Across it, zero is
+the asphalt edge and positive distance points away from the road.
+`survey_kerbs.py` samples the aerial mosaic at 0.25 m steps along the
+road and 0.10 m across it. Those intervals describe interpolation. The
+image pixels are roughly half a metre across.
+
+At Suzuka, colour alone lost most of the alternating red and white
+blocks. The green channel still shows their change in brightness. The
+detector removes gradual lighting changes, then checks where the blocks
+repeat regularly just outside the asphalt. It follows that same pattern
+outwards to half strength. This separates the first strip from a second,
+oppositely coloured band. The fit rejects broad shadows and irregular
+runs, trims weak ends and smooths width within each continuous section.
+
+At Sodegaura the same detector looks for longer blocks. At Motegi the
+pattern is faint, so the search uses manually selected stretches of the
+photo. Within each stretch the repeat signal sets the ends and widths.
+The fit interpolates between good samples up to 22 m apart.
+
+At Tsukuba the repeat signal is unreliable. In visually selected stretches
+the fit looks for a bright band wider than narrow edge paint. It uses
+the red channel to suppress green runoff, measures the fall in brightness
+towards the verge and requires usable samples along at least 60% of each
+stretch. These 13 strips are lower-confidence estimates. Other kerbs
+may be missing. Their colour, individual blocks and construction cannot
+be determined reliably from this photo.
+
+One uncertain section is the left edge near station 476 m. As a check,
+sampling GSI's 2021 annual PNG tiles at the same locations retained all
+13 runs. The annual and seamless fits agreed within 10 cm at 700 of 718
+shared stations. The other 18 all fell in the same run (448–506 m).
+Near 476 m the annual image produced readings beyond the 2 m cutoff
+and the interpolated width differed from the seamless fit by up to
+0.67 m. Both versions use the same underlying photography. The comparison
+measures how much the fit changes with image processing.
+
+**Reading the result.** `left_kerb_m` and `right_kerb_m` are distances
+from the lap reference line. Subtract the corresponding `left_m` or
+`right_m` to get the footprint width outward of the approved asphalt.
+The result can include the painted margin. A blank means the survey
+makes no claim at that station. Where `*_limit_type` is `kerb`, the
+display limit follows the outside of the footprint. Elsewhere the display
+uses the nominal edge paint allowance. `*_limit_assumed` remains set
+because paint width is unknown. These marks describe the dated images
+and do not establish current race limits.
+
+The 2D outlines and 3D strips come from the same station runs. A strip
+continues the road's bank across the footprint. The tables leave kerb
+kind, profile and height empty. The 1 m and 5 m elevation grids cannot
+resolve the shape of individual blocks. The simulator's driving lines,
+tyre model and surface inputs stay unchanged. To reproduce these strips,
+run the corresponding survey and map commands above with the cached
+imagery from the listed dates.
 
 ## The package's circuit maps
 
@@ -1117,10 +1176,14 @@ a shaded relief of GSI's heights at Okayama, Sodegaura, Suzuka, Motegi and Tsuku
 survey moved it (the move is read from the table's header; a cached mosaic
 made at another move, or before the move, is made again). The legend, the readout and the
 flags show only what the table has. Okayama's assumed limits are dashed.
-At Sodegaura, Suzuka, Motegi and Tsukuba the dashed display limits add the nominal 0.26 m paint allowance.
+At Sodegaura, Suzuka, Motegi and Tsukuba the dashed limits follow the
+outer side of a mapped kerb or the nominal 0.26 m paint allowance. The
+chase view draws each kerb on the extended road plane. The aerial and
+relief panels use a translucent overlay. Red and white bands illustrate
+the mapped footprint. Their spacing and colours are schematic.
 The aerial and 3D overlays distinguish traced, weak or straight-fitted, and
 interpolated edges. A dashed violet marker identifies the approximate B2
-timing gate. Paint and kerb surfaces are omitted from the 3D view. The painted lines across
+timing gate. The 3D view omits unresolved paint surfaces. The painted lines across
 (the lap's and the pit lane's) are drawn edge to edge square to the line's
 reference line at their station, since the tables give no angle: where
 Okayama's lane runs across the paint at a slant, near track s 10 and 15, the

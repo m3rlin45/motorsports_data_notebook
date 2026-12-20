@@ -9,6 +9,7 @@ import numpy as np
 
 from ...tire_etl.paths import repo_root
 from . import survey as sv
+from . import survey_kerbs
 from . import survey_line
 from . import survey_okayama as so
 from . import survey_sodegaura as ss
@@ -167,6 +168,7 @@ def build_survey(root: Path, seed: Path, *, fetch: bool = True) -> tuple[sv.Surv
         cols[f"{side}_edge_weak"] = (weak_on_line | cols[f"{side}_bridged"].astype(bool)).astype(
             int
         )
+    survey_kerbs.read_kerbs(result, photo, "motegi")
     return result, photo
 
 
@@ -184,8 +186,6 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
             "z_section_m": ("intercept of a plane fitted to each GSI DEM5A cross-section, m", 5),
             "cross_rms_m": ("rms residual of DEM5A samples about that plane, m", 4),
             "left_line_m": ("empty: painted widths are unresolved in the photo", 3),
-            "left_kerb_m": ("empty: kerb extents are unresolved in the photo", 3),
-            "right_kerb_m": ("empty, as left_kerb_m", 3),
             "left_uncertain_m": ("empty: no numerical uncertainty assigned; see left_edge_weak", 2),
             "right_uncertain_m": (
                 "empty: no numerical uncertainty assigned; see right_edge_weak",
@@ -214,9 +214,7 @@ def write_table(survey: sv.Survey, path: Path) -> Path:
         "Seven straights are fitted through visible sections. At turns 3–4 the fit uses the inner stripe beside the runoff. Both oval crossings, "
         "shortcuts and interruptions in contrast are bridged and flagged.",
         "The fitted height and bank interpolate beneath the oval at 1730–1845 and 4105–4190 m. Raw DEM sections there are unreliable. Bank is approximate throughout given the coarse grid.",
-        "The table follows the main racing loop through the junctions. It omits pit lane, "
-        "shortcut, blend and kerb geometry. Nominal display limits add the shared 0.26 m paint "
-        "allowance; all are assumed. Kerb heights, paint widths and residuals are unavailable.",
+        survey_kerbs.HEADER,
         "The repository B2 line supplies the initial search path and the station origin "
         "at its timing gate. The survey does not assign a painted control line.",
         "Rebuild with uv run --extra tire-etl --extra tire-model --extra app python -m "
