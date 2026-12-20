@@ -928,28 +928,6 @@ SignInSql.AuditRevocationByAccount
     | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind, detail)
     | values (@team, @Id, @User, 'user', 'invitation revoked', @Invitation, 'invitation', @Detail)
 
-SignInSql.AuditTeamPurgeNow
-  file Data/SignInSql.cs
-  arguments TeamDeletionAudit
-    @Id uuid
-    @Team uuid
-    @User uuid
-  row None
-  text
-    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind)
-    | values (@team, @Id, @User, 'user', 'team to be purged now', @team, 'team')
-
-SignInSql.AuditTeamRestored
-  file Data/SignInSql.cs
-  arguments TeamDeletionAudit
-    @Id uuid
-    @Team uuid
-    @User uuid
-  row None
-  text
-    | insert into team.audit_outbox (team_id, id, actor_id, actor_kind, action, target_id, target_kind)
-    | values (@team, @Id, @User, 'user', 'team restored', @team, 'team')
-
 SignInSql.BeginAssertion
   file Data/SignInSql.cs
   arguments NewAssertion
@@ -2399,7 +2377,7 @@ SignInSql.ShareRegistryRow
   row Taken
     is_taken boolean
   text
-    | select status = 'active' as is_taken from operator.team where id = @team for key share
+    | select status = 'active' as is_taken from operator.team where id = @team for share
 
 SignInSql.SpendAssertion
   file Data/SignInSql.cs
