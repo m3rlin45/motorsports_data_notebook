@@ -78,6 +78,39 @@ public class AppShellTests
     });
 
     [Fact]
+    public Task Automatic_lap_selection_keeps_out_and_in_laps_available_for_manual_selection() => Ui.Run(() =>
+    {
+        var laps = new[]
+        {
+            new Lap(0, 0, 45_000, "out"),
+            new Lap(1, 45_000, 135_000, ""),
+            new Lap(2, 135_000, 227_000, "full"),
+            new Lap(3, 227_000, 267_000, "in"),
+        };
+        var session = new SessionViewModel("A", BuiltinOnly);
+        var log = new LogFile(Array.Empty<Channel>(), laps, new Dictionary<string, string>(), "mixed.xrz");
+        session.Apply(log, "mixed.xrz");
+
+        Assert.Equal(new[] { 1, 2 }, session.SelectedIn(LapScope.Traces));
+        Assert.Equal(new[] { 1, 2 }, session.SelectedIn(LapScope.Analysis));
+        Assert.Equal(1, Assert.Single(session.Laps, l => l.IsBest).Num);
+        session.SelectBest();
+        Assert.Equal(new[] { 1 }, session.SelectedLaps);
+        session.SelectTop103();
+        Assert.Equal(new[] { 1, 2 }, session.SelectedLaps);
+        session.SelectAll();
+        Assert.Equal(new[] { 0, 1, 2, 3 }, session.SelectedLaps);
+
+        session.Apply(log.WithLaps(new[] { laps[0], laps[3] }), "out-in.xrz");
+        Assert.Empty(session.SelectedIn(LapScope.Analysis));
+        Assert.Empty(session.SelectedIn(LapScope.Traces));
+        session.SelectAll();
+        Assert.Equal(new[] { 0, 3 }, session.SelectedLaps);
+        session.SelectTop103();
+        Assert.Empty(session.SelectedLaps);
+    });
+
+    [Fact]
     public Task Loading_a_bad_file_reports_the_error_without_a_session() => Ui.Run(async () =>
     {
         var session = new SessionViewModel("A", BuiltinOnly);

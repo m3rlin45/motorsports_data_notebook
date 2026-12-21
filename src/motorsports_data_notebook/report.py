@@ -886,6 +886,11 @@ def generate_session_report(
     -------
     SessionReport
         Complete analysis with all available data.
+
+    Raises
+    ------
+    ValueError
+        If the session has no eligible timed lap to use as a reference.
     """
     skipped: dict[str, str] = {}
     available: list[str] = []
@@ -913,7 +918,7 @@ def generate_session_report(
 
     all_lap_entries = []
     for _, row in laps_df.iterrows():
-        if int(row["num"]) == 0:
+        if int(row["num"]) == 0 or pd.isna(row["lap_time"]):
             continue
         t = _lap_time_to_seconds(row["lap_time"])
         all_lap_entries.append(

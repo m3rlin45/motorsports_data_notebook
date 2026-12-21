@@ -2,56 +2,34 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.Core.Analysis;
 
-/// <summary>Lap selection helpers; port of <c>channels.py</c>.</summary>
+/// <summary>Lap selection helpers for cleaned sessions, matching channels.py.</summary>
 public static class LapSelection
 {
     /// <summary>
-    /// <c>get_top_laps</c>: laps within <paramref name="thresholdPct"/> of the
-    /// best lap time. When the laps carry types only "full" laps qualify;
-    /// otherwise the first and last laps are excluded (AIM files).
+    /// Positive-duration full laps and laps without a type, in session order.
+    /// The loader removes typed in/out laps by default. Untyped endpoints
+    /// are eligible on the same terms as all other untyped rows.
     /// </summary>
+    public static IEnumerable<Lap> EligibleLaps(IEnumerable<Lap> laps) =>
+        laps.Where(l => l.LapTimeMs > 0 && l.LapType is "full" or "");
+
+    /// <summary>The eligible laps within the given fraction of the fastest time.</summary>
     public static List<Lap> GetTopLaps(IReadOnlyList<Lap> laps, double thresholdPct = 1.03)
     {
-        var positive = laps.Where(l => l.LapTimeMs > 0).ToList();
-        var valid = laps.Any(l => l.LapType.Length > 0)
-            ? positive.Where(l => l.LapType == "full").ToList()
-            : positive.Skip(1).Take(Math.Max(positive.Count - 2, 0)).ToList();
-        if (valid.Count == 0)
+        var eligible = EligibleLaps(laps).ToList();
+        if (eligible.Count == 0)
         {
-            return valid;
+            return eligible;
         }
 
-        var best = valid.Min(l => l.LapTimeMs);
-        var threshold = best * thresholdPct;
-        return valid.Where(l => l.LapTimeMs <= threshold).ToList();
+        var threshold = eligible.Min(l => l.LapTimeMs) * thresholdPct;
+        return eligible.Where(l => l.LapTimeMs <= threshold).ToList();
     }
 
-    /// <summary>
-    /// <c>get_best_lap</c>: the fastest full lap (or, without lap types, the
-    /// fastest excluding the first and last).
-    /// </summary>
-    /// <exception cref="InvalidOperationException">No eligible lap.</exception>
-    public static Lap GetBestLap(IReadOnlyList<Lap> laps)
-    {
-        List<Lap> subset;
-        if (laps.Any(l => l.LapType.Length > 0))
-        {
-            subset = laps.Where(l => l.LapType == "full").ToList();
-            if (subset.Count == 0)
-            {
-                throw new InvalidOperationException("No full laps found");
-            }
-        }
-        else
-        {
-            if (laps.Count <= 2)
-            {
-                throw new InvalidOperationException("Need at least 3 laps to exclude first and last laps");
-            }
+    /// <summary>The first fastest eligible lap, or null when there is none.</summary>
+    public static Lap? FindBestLap(IReadOnlyList<Lap> laps) => EligibleLaps(laps).MinBy(l => l.LapTimeMs);
 
-            subset = laps.Skip(1).Take(laps.Count - 2).ToList();
-        }
-
-        return subset.MinBy(l => l.LapTimeMs)!;
-    }
+    /// <summary>The first fastest eligible lap, or an exception when there is none.</summary>
+    public static Lap GetBestLap(IReadOnlyList<Lap> laps) =>
+        FindBestLap(laps) ?? throw new InvalidOperationException("No eligible timed laps found");
 }

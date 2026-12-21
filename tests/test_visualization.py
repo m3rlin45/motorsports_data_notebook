@@ -277,15 +277,6 @@ def test_format_lap_time_long():
 # ============================================================================
 
 
-def test_get_top_laps_basic(sample_laps):
-    """Test basic top laps selection."""
-    top_laps = get_top_laps(sample_laps, threshold_pct=1.03)
-
-    # Should exclude first and last laps (1 and 5)
-    assert 1 not in top_laps["num"].values
-    assert 5 not in top_laps["num"].values
-
-
 def test_get_top_laps_threshold(sample_laps):
     """Test that threshold filtering works correctly."""
     # Best lap is 57s, 103% = 58.71s
@@ -304,22 +295,6 @@ def test_get_top_laps_missing_lap_time():
 
     with pytest.raises(ValueError, match="Expected lap_time column"):
         get_top_laps(laps)
-
-
-def test_get_top_laps_empty_result():
-    """Test handling when no laps meet criteria after filtering."""
-    laps = pd.DataFrame(
-        {
-            "num": [1, 2],
-            "start_time": [0, 60000],
-            "end_time": [60000, 120000],
-            "lap_time": pd.to_timedelta([60, 60], unit="s"),
-        }
-    )
-
-    # With only 2 laps, excluding first and last leaves none
-    top_laps = get_top_laps(laps)
-    assert len(top_laps) == 0
 
 
 # ============================================================================

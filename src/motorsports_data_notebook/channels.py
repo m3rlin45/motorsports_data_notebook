@@ -1,7 +1,7 @@
 """Channel extraction and lap filtering utilities.
 
 This module provides functions for finding best/top laps and extracting channel data
-using libxrk 0.5.0's built-in filtering and resampling methods.
+using the session loader's filtering and resampling methods.
 """
 
 from __future__ import annotations
@@ -16,37 +16,37 @@ if TYPE_CHECKING:
     from ._types import LogFile
 
 
-def get_best_lap(laps_df: pd.DataFrame) -> pd.Series:
-    """Find the best (fastest) lap by duration.
+def _eligible_laps(laps: pd.DataFrame) -> pd.DataFrame:
+    """Keep positive durations for full laps and laps without a type.
 
-    If a ``lap_type`` column is present (IBT files), filters to ``"full"`` laps.
-    Otherwise falls back to excluding the first and last laps (AIM files).
-
-    Parameters
-    ----------
-    laps_df : pandas.DataFrame
-        Laps table with 'start_time', 'end_time' columns.
-
-    Returns
-    -------
-    pandas.Series
-        The row corresponding to the best lap.
+    Current AiM and iRacing parsers provide lap types, and load_session keeps
+    full laps by default. A cleaned table may lack types, including for
+    individual rows when merging tables with different schemas. Its first
+    and last rows are eligible by the same rule as every other row.
     """
-    if not {"start_time", "end_time"}.issubset(laps_df.columns):
-        raise ValueError("Expected start_time and end_time columns in laps table")
+    if "lap_time" not in laps:
+        raise ValueError("Expected lap_time column in laps table")
 
-    if "lap_type" in laps_df.columns:
-        laps_subset = laps_df[laps_df["lap_type"] == "full"].copy()
-        if len(laps_subset) == 0:
-            raise ValueError("No full laps found")
-    else:
-        if len(laps_df) <= 2:
-            raise ValueError("Need at least 3 laps to exclude first and last laps")
-        laps_subset = laps_df.iloc[1:-1].copy()
+    eligible = laps["lap_time"] > pd.Timedelta(0)
+    if "lap_type" in laps:
+        lap_type = laps["lap_type"]
+        eligible &= lap_type.isna() | lap_type.isin(["full", ""])
+    return laps.loc[eligible]
 
-    laps_subset["lap_duration_ms"] = laps_subset["end_time"] - laps_subset["start_time"]
-    best_idx = laps_subset["lap_duration_ms"].idxmin()
-    best_lap: pd.Series = laps_subset.loc[best_idx]  # type: ignore[assignment]
+
+def find_best_lap(laps: pd.DataFrame) -> pd.Series | None:
+    """Return the first fastest eligible lap, or None if there is none."""
+    eligible = _eligible_laps(laps)
+    if eligible.empty:
+        return None
+    return eligible.iloc[eligible["lap_time"].argmin()]
+
+
+def get_best_lap(laps_df: pd.DataFrame) -> pd.Series:
+    """Return the fastest eligible lap, raising ValueError if none exist."""
+    best_lap = find_best_lap(laps_df)
+    if best_lap is None:
+        raise ValueError("No eligible timed laps found")
     return best_lap
 
 
@@ -57,7 +57,7 @@ def get_best_lap_channels(
 ) -> tuple[pd.Series, dict[str, pa.Table]]:
     """Extract best lap info and channels at their native timebases.
 
-    Uses libxrk 0.5.0's filter_by_lap and select_channels methods for efficient
+    Uses filter_by_lap and select_channels for efficient
     extraction without expensive merge operations.
 
     Parameters
@@ -65,7 +65,7 @@ def get_best_lap_channels(
     log : LogFile
         The loaded log file with channels dict.
     laps : pd.DataFrame
-        Laps table with 'start_time', 'end_time', 'num' columns.
+        Loaded laps table with 'lap_time' (Timedelta) and 'num' columns.
     channel_names : list[str]
         Names of channels to extract.
 
@@ -89,7 +89,8 @@ def get_best_lap_channels(
 def get_top_laps(laps: pd.DataFrame, threshold_pct: float = 1.03) -> pd.DataFrame:
     """Get laps within threshold percentage of best lap time.
 
-    Excludes first and last laps, and laps with zero or negative duration.
+    Uses the same eligibility rule as get_best_lap. Returns an empty table
+    if no timed laps qualify.
 
     Parameters
     ----------
@@ -108,21 +109,10 @@ def get_top_laps(laps: pd.DataFrame, threshold_pct: float = 1.03) -> pd.DataFram
     >>> top_laps = get_top_laps(laps, threshold_pct=1.03)
     >>> print(f"Using {len(top_laps)} laps for analysis")
     """
-    if "lap_time" not in laps.columns:
-        raise ValueError("Expected lap_time column in laps table")
+    eligible = _eligible_laps(laps)
+    if eligible.empty:
+        return eligible
 
-    positive = laps[laps["lap_time"] > pd.Timedelta(0)]
-    if "lap_type" in laps.columns:
-        valid_laps: pd.DataFrame = positive[positive["lap_type"] == "full"].copy()
-    else:
-        # Fallback for AIM files: exclude first/last laps
-        valid_laps = positive.iloc[1:-1].copy()
-
-    if len(valid_laps) == 0:
-        return valid_laps
-
-    best_lap_time = valid_laps["lap_time"].min()
-    threshold_time = best_lap_time * threshold_pct
-    top_laps: pd.DataFrame = valid_laps[valid_laps["lap_time"] <= threshold_time]
-
+    threshold_time = eligible["lap_time"].min() * threshold_pct
+    top_laps: pd.DataFrame = eligible.loc[eligible["lap_time"] <= threshold_time]
     return top_laps
