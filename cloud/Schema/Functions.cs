@@ -789,10 +789,22 @@ public sealed record Function(
 
             """
         ),
+        // Capture committed security mutations even when an older service revision is still
+        // running during migration. Replay and test fixtures operate as the migrator; job sweeps
+        // only age transient artifacts, and have no ledger write rights.
+        new(
+            Roles.OperatorSchema,
+            "capture_security_change",
+            "",
+            "trigger",
+            "volatile",
+            Definer: false,
+            SecurityCapture.Body
+        ),
     ];
 }
 
-public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed)
+public sealed record Trigger(string Schema, string Table, string Name, string Create, string Printed, string RequiresTable = "")
 {
     public static readonly Trigger[] All =
     [
@@ -888,5 +900,6 @@ public sealed record Trigger(string Schema, string Table, string Name, string Cr
             "create trigger sign_in_delete before delete on account.sign_in for each row execute function account.sign_in_delete()",
             "CREATE TRIGGER sign_in_delete BEFORE DELETE ON account.sign_in FOR EACH ROW EXECUTE FUNCTION account.sign_in_delete()"
         ),
+        .. SecurityCapture.Triggers(),
     ];
 }
