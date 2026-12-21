@@ -95,8 +95,6 @@ def ortho_mosaic(
 
 
 # Measured along the re-centred photo walk, in metres from the B2 gate.
-# Do not use the colour of a joining road, a bridge deck or the apron as
-# evidence of the outside edge. The *other* side still constrains the fit.
 BRIDGE = {
     "left": ((28, 42), (826, 854), (930, 964), (1750, 1780), (1820, 1867)),
     "right": ((28, 42), (1363, 1479), (2040, 2076)),
@@ -107,14 +105,7 @@ WEAK_EDGE_SCORE = 0.5
 
 
 def _departure(rgb: np.ndarray, asphalt: np.ndarray) -> np.ndarray:
-    """Soft non-asphalt mask, relative to a sample of the local pavement.
-
-    Grass often has the *same* brightness as the road. Use two opponent
-    colours in addition to light and dark markings. On this 8-bit imagery
-    even 11 levels in chroma or ~20 in luminance give a clear separation.
-    Saturate there so a distant wall cannot swamp a nearer verge. Average
-    *after* classification so alternating kerb blocks reinforce each other.
-    """
+    """Soft non-asphalt mask, relative to a sample of the local pavement."""
     from scipy.ndimage import gaussian_filter1d
 
     y, a, b = so.colour_parts(rgb)
@@ -126,10 +117,7 @@ def _departure(rgb: np.ndarray, asphalt: np.ndarray) -> np.ndarray:
 
 
 def _section_score(mask: np.ndarray) -> np.ndarray:
-    """Prefer the first sustained departure from asphalt, moving outward."""
 
-    # A local gradient at ±0.75 m plus persistence at ±1.5 m. Penalise
-    # candidates with an already non-asphalt interior one metre inboard.
     def gradient(radius: int) -> np.ndarray:
         return np.asarray(np.roll(mask, -radius, axis=1) - np.roll(mask, radius, axis=1))
 
@@ -139,11 +127,6 @@ def _section_score(mask: np.ndarray) -> np.ndarray:
 
 
 def _centre_path(score: np.ndarray) -> np.ndarray:
-    """Best sequence of centre bins with a quadratic side-step cost.
-
-    Three laps, retaining the middle one so the timing gate has the same
-    continuity constraint as every other station.
-    """
     from numpy.lib.stride_tricks import sliding_window_view
 
     cost = np.zeros(score.shape[1])
@@ -170,18 +153,15 @@ def _guide(
     *,
     ordered: bool = False,
 ) -> survey_line.SmoothLine:
-    """Locate a road-width strip even where the seed leaves the pavement."""
     from scipy.ndimage import gaussian_filter1d
 
     e, n, te, tn = sv.seed_stations(east, north)
-    # The median over the lap tolerates patches of grass under the seed.
     asphalt = so.ortho_bilinear(photo, e, n)[None, :, :]
     shifts = np.arange(-10.5, 10.51, BIN_M)
     scores = np.zeros((len(e), len(shifts)))
     for sign in (1, -1):
         d = sign * (np.arange(-12, 12.01, BIN_M) + nominal_width_m / 2)
         rgb = so.ortho_bilinear(photo, e[:, None] - tn[:, None] * d, n[:, None] + te[:, None] * d)
-        # At a given centre bin the two edges slide in opposite directions.
         scores += _section_score(_departure(rgb, asphalt))[:, 6:-6][:, ::sign]
     shift = gaussian_filter1d(shifts[_centre_path(scores)], 3.0, mode="wrap")
     return survey_line.fit_line(
@@ -233,7 +213,6 @@ def trace_edges(
 
     spans = bridge_spans or {}
     line = _guide(photo, east, north, nominal_width_m)
-    # First re-centre from a wider search, then re-read on the new normals.
     for penalty, mu in ((0.075, 100), (0.20, 750)):
         prior = np.full_like(line.s, nominal_width_m - 0.5)
         if sodegaura:
@@ -247,8 +226,6 @@ def trace_edges(
         )
         width = gaussian_filter1d(width, 5.0, mode="wrap")
         shift = (wl * (left - width / 2) - wr * (right - width / 2)) / (wl + wr + 0.05)
-        # Total variation of curvature favours tangent straights and arcs.
-        # Relax it in bends to preserve the two tight hairpins.
         old = line
         line = survey_line.fit_line(
             old.x - np.sin(old.heading) * shift,
@@ -284,7 +261,6 @@ def trace_edges(
         n_candidates=(0.0, 0.0),
     )
     if sodegaura:
-        # The pit straight and the two long straights after turns 1 and 2.
         for start, stop in ((-255, 135), (211, 356), (463, 668)):
             _straight_edges(walk, start, stop)
         _pit_wall_verge(photo, walk)
@@ -292,7 +268,6 @@ def trace_edges(
 
 
 def _straight_edges(walk: sv.Walk, start: int, stop: int) -> None:
-    """Fit both edges through a straight, including through gaps."""
     e, n, te, tn = walk.east, walk.north, walk.te, walk.tn
     # Fit a straight in the local frame of the midpoint and intersect
     # it with the walk's normals. Blend only on the approaches to the bends.
@@ -318,12 +293,6 @@ def _straight_edges(walk: sv.Walk, start: int, stop: int) -> None:
 
 
 def _pit_wall_verge(photo: sv.Ortho, walk: sv.Walk) -> None:
-    """Pick up the narrow grass strip between the final kerb and the pit wall.
-
-    The grass here is in shadow. Green overtakes blue before the strong
-    gradient at the barrier. Follow that crossing, blending back into the
-    main straight once the wall runs parallel to the track.
-    """
     from scipy.ndimage import gaussian_filter1d
 
     idx = np.arange(2130, 2210)

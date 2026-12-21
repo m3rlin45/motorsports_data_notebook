@@ -1,30 +1,4 @@
-"""The surveyed tracks' 3D assets (``data/track_outlines/3d/``).
-
-:func:`build_track3d` turns a surveyed table (``data/lapsim/survey/*.csv``;
-the circuit's particulars in :class:`.survey_map.Circuit`) into the 3D track
-the package ships and
-:mod:`motorsports_data_notebook.track3d` reads: stations along the centre
-line with the centre, both edges, the height, the cross-slope and the grade,
-chosen so that linear interpolation between them is within
-:data:`TOLERANCE_M` of every surveyed station in position and in height
-(centre and both edges); the painted lines and kerbs as widths outward of an
-edge; the pit lanes' blend lines and the painted line across the track. It
-reads the table alone, so the asset is remade byte for byte from what is
-committed.
-
-:func:`build_terrain` makes the optional terrain from a height model: at
-Fuji the survey's ground model (``survey.build_mosaics``, the 0.5 m DEM of
-the LiDAR's ground points, cached in ``workspace/lapsim/vshizuoka/``), at
-Okayama and Sodegaura GSI's 1 m model (``dem1a_png``, the tiles the tables'
-heights come from, cached in ``workspace/lapsim/okayama_ibox/gsi/`` and
-``workspace/lapsim/sodegaura/gsi/``): a :data:`GRID_M`
-grid within :data:`CROP_M` of the centre line, joined to the road by rings of
-vertices along its edges and triangulated, the asphalt itself left to the
-track's surface. Where the model has no height (Fuji: no ground points;
-GSI: water areas) the gaps are filled as :func:`fill_holes` (Fuji) or
-:func:`fill_water` (GSI) says.
-``just tire-lapsim survey-map-3d [LAYOUT] [--terrain]``.
-"""
+"""The surveyed tracks' 3D assets (``data/track_outlines/3d/``)."""
 
 from __future__ import annotations
 
@@ -71,29 +45,18 @@ from .survey_map import (
 )
 from .survey_pit import LINE_NAMES
 
-#: Largest distance (position, and height of the centre and the edges) of a
-#: surveyed station from the stations kept, interpolated linearly.
 TOLERANCE_M = 0.05
-#: Largest difference of a strip's width from the widths kept.
 WIDTH_TOLERANCE_M = 0.01
 
-#: The terrain: grid spacing, how far from the centre line it reaches, the
-#: gap kept free of grid vertices outside the paint or kerb, the spacing of
-#: the rings along the edges.
 GRID_M = 5.0
 CROP_M = 150.0
 GAP_M = 1.0
 RING_M = 2.0
-#: A gap in the ground model (no ground points) is filled when there is
-#: ground within this on all four sides.
 HOLE_M = 60.0
 GSI_TERRAIN_SOURCE = (
     "GSI's 1 m elevation model (dem1a_png, zoom 17: the tiles the table's heights come from)"
 )
 DEM5A_TERRAIN_SOURCE = "GSI's 5 m bare-earth elevation model (DEM5A, zoom 15)"
-#: Centres of DEM5A voids checked against Suzuka's orthophoto. The first
-#: pond is partly outside the terrain crop; the third is mostly dry in
-#: the photo. These points identify connected DEM voids, not waterlines.
 SUZUKA_PONDS = (
     (34.837711, 136.543779),
     (34.839847, 136.542778),
@@ -107,8 +70,6 @@ PHOTO_CHECKED_PONDS = {
     MOTEGI.layout_id: MOTEGI_PONDS,
     TSUKUBA.layout_id: TSUKUBA_PONDS,
 }
-#: Under the road the terrain is this far below the surface (it is hidden
-#: there), at the outer side of the paint or kerb this far below it.
 UNDER_M = 0.05
 LIMIT_UNDER_M = 0.02
 
@@ -126,9 +87,6 @@ def default_asset_path(layout_id: str = LAYOUT_ID) -> Path:
 
 def default_terrain_path(layout_id: str = LAYOUT_ID) -> Path:
     return asset_dir() / f"{layout_id}_terrain.npz"
-
-
-# ------------------------------------------------------------------ track
 
 
 def _interp_error(
@@ -156,9 +114,6 @@ def _xy_error(
 
 
 def _road_slope(t: dict[str, np.ndarray]) -> np.ndarray:
-    """The road's cross-slope as the table's plane has it: ``tan(bank_rad)``
-    (the fitted bank, which the path function reads), else the measured
-    ``cross_slope`` of an older table."""
     if "bank_rad" in t:
         return np.asarray(np.tan(t["bank_rad"]))
     return np.asarray(t["cross_slope"])
@@ -167,11 +122,10 @@ def _road_slope(t: dict[str, np.ndarray]) -> np.ndarray:
 def select_stations(
     table: dict[str, np.ndarray], tol: float = TOLERANCE_M
 ) -> tuple[np.ndarray, float, float]:
-    """The stations kept: Douglas-Peucker on each line (the centre and the
-    edges in plan, the heights along s), then every station whose
-    interpolation from the kept ones is still off by more than ``tol`` added
-    until none is. Also the largest departures left, in plan and in
-    height."""
+    """The stations kept: Douglas-Peucker on each line (the centre and the edges in plan, the heights
+    along s), then every station whose interpolation from the kept ones is still off by more than
+    ``tol`` added until none is. Also the largest departures left, in plan and in height.
+    """
     f = _Frame(table)
     t = table
     s = t["s_m"].astype(float)
@@ -363,8 +317,6 @@ def build_track3d(
         k = simplify(su, st.widths, WIDTH_TOLERANCE_M)
         error = np.abs(np.interp(su, su[k], st.widths[k]) - st.widths)
         if c.kerbs_from_gsi and st.kind == "kerb":
-            # Douglas-Peucker bounds perpendicular error, while the
-            # reconstructed width is interpolated along the station axis.
             while (bad := np.flatnonzero(error > WIDTH_TOLERANCE_M)).size:
                 k = np.union1d(k, bad)
                 error = np.abs(np.interp(su, su[k], st.widths[k]) - st.widths)
@@ -491,9 +443,6 @@ def write_track3d(doc: dict[str, Any], path: Path | None = None) -> Path:
     return path
 
 
-# ------------------------------------------------------------------ terrain
-
-
 def fill_holes(z: np.ndarray, reach: int) -> np.ndarray:
     """A grid's NaN cells filled where they are holes: cells with a value
     within ``reach`` cells in each of the four directions along the grid
@@ -530,14 +479,9 @@ def fill_holes(z: np.ndarray, reach: int) -> np.ndarray:
 def fill_water(
     z: np.ndarray, *, seeds: list[tuple[int, int]] | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """A grid's enclosed holes filled flat: each run of NaN cells (joined
-    along the grid's rows and columns) that does not reach the grid's border
-    takes the lowest height of the cells round it. GSI's model can omit
-    heights over water, whose surface is level and no higher than its
-    lowest bank. A run that reaches the border (the edge of the data) is left
-    NaN. With ``seeds``, fill only components that contain one of those
-    (row, column) cells. Returns the grid and the holes' labels (0 where
-    nothing was filled, k on hole k)."""
+    """A grid's enclosed holes filled flat: each run of NaN cells (joined along the grid's rows and
+    columns) that does not reach the grid's border takes the lowest height of the cells round it.
+    """
     from scipy import ndimage
 
     nan = ~np.isfinite(z)
@@ -570,9 +514,6 @@ def inside_ring(px: np.ndarray, py: np.ndarray, rx: np.ndarray, ry: np.ndarray) 
     return inside
 
 
-#: Per layout: the terrain's height model as the attribution names it, how
-#: its holes are filled (``fill``: :func:`fill_holes`; ``water``:
-#: :func:`fill_water`) and its cache under the workspace.
 TERRAIN_SOURCES = {
     "fuji_gp": ("the 0.5 m ground model of the LiDAR's ground points", "fill", "vshizuoka"),
     "okayama_gp": (GSI_TERRAIN_SOURCE, "water", "okayama_ibox"),
@@ -591,17 +532,6 @@ def build_terrain(
     crop_m: float = CROP_M,
     circuit: "str | Circuit | None" = None,
 ) -> dict[str, np.ndarray]:
-    """The terrain's arrays: a ``grid_m`` grid of the DEM (read at the
-    circuit's plane coordinates) within ``crop_m`` of the centre line, none
-    closer than :data:`GAP_M` outside the paint or kerb; rings along both
-    edges every :data:`RING_M` (one at the outer side of the paint or kerb on
-    the road's plane, one just inside the edge under the road) and the centre
-    line; Delaunay triangulated, the triangles under the road and those
-    spanning a hole or the crop's edge dropped. The circuit is the track
-    document's layout unless given. For GSI terrain the holes filled
-    (:func:`fill_water`) are listed in ``meta["holes"]`` and the grid
-    points within the crop left without a height counted in
-    ``meta["unfilled_points"]``."""
     from scipy.spatial import Delaunay, cKDTree
 
     circ = _circuit(circuit if circuit is not None else track_doc["layout_id"])
@@ -609,9 +539,6 @@ def build_terrain(
     track = track3d_from_dict(track_doc)
     lap = track.lap_m
 
-    # the grid, in the track's frame
-    # Sample past the crop at Suzuka so the full rim of its southeast
-    # pond is available for the water fill.
     margin = crop_m + (100.0 if circ.layout_id == SUZUKA.layout_id else 0.0)
     x0, x1 = track.cx.min() - margin, track.cx.max() + margin
     y0, y1 = track.cy.min() - margin, track.cy.max() + margin
@@ -636,7 +563,6 @@ def build_terrain(
         mz = fill_holes(dem.sample(pe, pn), int(round(HOLE_M / grid_m)))
         hole_id = np.zeros(mz.shape, np.int32)
     gx, gy, gz, gh = mx.ravel(), my.ravel(), mz.ravel(), hole_id.ravel()
-    # crop: within crop_m of the densified centre line, or inside the lap
     ss = np.arange(0.0, lap, 1.0)
     sec = track.section(ss)
     near, _ = cKDTree(np.column_stack((sec["cx"], sec["cy"]))).query(np.column_stack((gx, gy)))
@@ -680,7 +606,6 @@ def build_terrain(
             }
         )
 
-    # the rings along the road
     rs = np.arange(0.0, lap, RING_M)
     xs, ys, zs, kind = [gx], [gy], [gz], [np.zeros(len(gx), np.int8)]
 
@@ -694,8 +619,6 @@ def build_terrain(
 
     for side, sign in (("left", 1.0), ("right", -1.0)):
         edge = track.edge_offset(side, rs)
-        # Add the fitted kerb's ends and width changes to its outer ring
-        # so the terrain meets the footprint at those stations too.
         outer_s = rs
         if circ.kerbs_from_gsi:
             kerb_stations = [st.s for st in track.strips if st.kind == "kerb" and st.side == side]
@@ -703,7 +626,6 @@ def build_terrain(
                 outer_s = np.unique(np.r_[rs, np.mod(np.concatenate(kerb_stations), lap)])
         outer_d = track.edge_offset(side, outer_s) + sign * track.strip_extent(side, outer_s)
         add(outer_s, outer_d, -LIMIT_UNDER_M, 1)
-        # just inside the edge, under the road (kind 2)
         add(rs, edge - sign * 0.2, -UNDER_M, 2)
     add(rs, 0.0 * rs, -UNDER_M, 2)
     if pit is not None:
@@ -729,7 +651,6 @@ def build_terrain(
     vx, vy, vz = np.concatenate(xs), np.concatenate(ys), np.concatenate(zs)
     vk = np.concatenate(kind)
 
-    # stored to 0.1 m in plan and 1 cm in height; triangulate the stored values
     qx = np.round(vx * 10).astype(np.int16)
     qy = np.round(vy * 10).astype(np.int16)
     z_base = float(np.floor(vz.min()))
@@ -747,7 +668,6 @@ def build_terrain(
     first = np.argmin(tri, axis=1)
     tri = np.take_along_axis(tri, (first[:, None] + np.arange(3)) % 3, axis=1)
     tri = tri[np.lexsort((tri[:, 2], tri[:, 1], tri[:, 0]))]
-    # vertices no triangle uses are dropped
     used = np.unique(tri)
     remap = np.full(len(qx), -1, np.int64)
     remap[used] = np.arange(len(used))
@@ -804,9 +724,6 @@ def build_terrain(
     }
 
 
-# ------------------------------------------------------------------ run
-
-
 def terrain_cache(layout: str = LAYOUT_ID) -> str:
     """The folder under the workspace the layout's height model is cached in."""
     return TERRAIN_SOURCES[circuit(layout).layout_id][2]
@@ -852,11 +769,6 @@ def run_survey_map3d(
     layout: str = LAYOUT_ID,
     fetch: bool = True,
 ) -> GateReport:
-    """Build and write the 3D track of ``layout`` (a layout id of
-    :data:`.survey_map.CIRCUITS`) from its table and its pit lane's beside it
-    (where there is one), and with ``terrain`` the terrain, from the height
-    model cached in ``raster_root`` (:func:`terrain_surface`); the report
-    lists what is in them."""
     c = circuit(layout)
     table_path = Path(table_path) if table_path else default_table_path(c)
     table = sv.read_table(table_path)

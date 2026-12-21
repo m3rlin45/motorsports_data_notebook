@@ -1,37 +1,5 @@
-"""The session frame record (lap simulation segment C0, issue #205).
-
-A track and a simulated lap live in the **ground frame**: lateral
-acceleration is ``V·ψ̇`` with ``ψ`` the course over ground, longitudinal is
-``dV/dt``. The pressure model's heat was fitted on what the sensor reads. A
-chassis accelerometer rolls and pitches with the body and sits at whatever
-angle it was mounted that day, so it reads the lateral at a slope under one
-and the longitudinal with a zero that steps between days.
-
-The record is measured per session, from the session's own GPS and
-accelerometer and no car model:
-
-- ``lat_slope`` and ``lat_zero_g``: the accelerometer's lateral against
-  the ground-frame lateral;
-- ``long_zero_g``: lap-mean accelerometer longitudinal minus lap-mean
-  ``dV/dt`` (which is zero over a closed lap, so this is the sensor's zero
-  and not the car's);
-- the accelerometer's delay behind GPS position, removed before anything
-  is compared (otherwise the slope absorbs it);
-- how many of the session's 20 s windows each source has.
-
-Both sides are compared at one bandwidth: the ground-frame series are
-differences over :data:`GROUND_SMOOTH_S`, the accelerometer a mean over
-the same window. A GPS-sourced lap has no record: the logged GPS series
-low-passed over that window *is* the ground frame (to 0.1 % in heat).
-
-:func:`check_frame` is gate C0: a lap's ground-frame series, put through
-its session's record, must give the heat production computes from the
-series as logged.
-
-After the design reviews of D and E (#206, #207) the record is no longer
-applied to a simulation, since simulated and observed heat are compared in
-the ground frame on both sides. It remains the measurement of what the
-sensor frame costs (#255).
+"""Build the aligned sample record for car fitting. Propagate the sensor verdict and the track-frame
+geometry into the dynamics and heat stages.
 """
 
 from __future__ import annotations
@@ -52,15 +20,12 @@ from .heat import CORNERS, series_heat
 
 logger = logging.getLogger(__name__)
 
-#: Window of the ground-frame derivatives and of the accelerometer's mean.
 GROUND_SMOOTH_S = geo.SMOOTH_S
 FIT_MIN_SPEED_MS = geo.LAG_MIN_SPEED_MS
 FIT_MIN_SAMPLES = 500
 IMU_SOURCES = trk.IMU_SOURCES
 GPS_SOURCES = ("gps_channel", "gps_position")
-#: A (session, source) cell is scored with at least this many laps.
 MIN_CELL_LAPS = 3
-#: A car is gated with at least this many scored cells.
 MIN_GATE_CELLS = 10
 WORST_TYRE_P90_MAX = 0.03
 TYRE_MEAN_MAX = 0.02
@@ -70,17 +35,8 @@ RATIOS = ("rec", "none", "clock", "noise")
 RATIO_COLUMNS = [f"{n}_{c}" for n in RATIOS for c in CORNERS]
 
 
-# ------------------------------------------------------------ the two series
-
-
 def ground_series(geom: geo.SessionGeometry) -> tuple[np.ndarray, np.ndarray]:
-    """``(lat_g, long_g)`` in the ground frame on the position clock.
-
-    Lateral is ``V·Δψ/Δt`` and longitudinal ``ΔV/Δt``, each a central
-    difference over :data:`GROUND_SMOOTH_S` of the Doppler course and speed
-    (both already on the position clock). Positive lateral is a right
-    turn. NaN where the window leaves the sample's segment.
-    """
+    """``(lat_g, long_g)`` in the ground frame on the position clock."""
     h = GROUND_SMOOTH_S / 2.0
     t, seg = geom.t, geom.seg
 
@@ -131,9 +87,6 @@ def load_inertial(root: Path, session_id: str) -> Inertial | None:
     )
 
 
-# ---------------------------------------------------------------- the record
-
-
 @dataclass(frozen=True)
 class FrameRecord:
     """What one session's accelerometer reads of a ground-frame motion."""
@@ -144,14 +97,11 @@ class FrameRecord:
     long_zero_g: float = 0.0
     #: The accelerometer's delay behind GPS position (s); NaN without one.
     accel_delay_s: float = float("nan")
-    #: Slope of the accelerometer's longitudinal on ``dV/dt``; measured,
-    #: not applied (pitch under braking; a per-car factor did not help).
     long_slope: float = float("nan")
     lat_resid_g: float = float("nan")  # robust sd of the lateral fit
     long_zero_sd_g: float = float("nan")  # sd of the per-lap zero
     n_samples: int = 0
     n_laps: int = 0
-    #: 20 s windows of the session per source (``imu``, ``gps``, ``discard``).
     windows: dict[str, int] = field(default_factory=dict)
 
     @property
@@ -197,9 +147,6 @@ def robust_line(x: np.ndarray, y: np.ndarray, *, rounds: int = 3) -> tuple[float
 def _accel_on_position_clock(
     geom: geo.SessionGeometry, inertial: Inertial, delay_s: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The accelerometer's lateral and longitudinal, each a mean over
-    :data:`GROUND_SMOOTH_S`, at the GPS fixes ``delay_s`` later; and whether
-    the samples around each fix are the IMU's."""
     half = GROUND_SMOOTH_S / 2.0
     at = geom.t + delay_s
     lat = np.interp(at, inertial.t, geo.nan_window_mean(inertial.lat_g, inertial.t, half))
@@ -216,13 +163,8 @@ def session_frame(
     *,
     windows: dict[str, int] | None = None,
 ) -> FrameRecord:
-    """Measure the record of one session on ``laps`` (``t_start_s,
-    t_end_s`` of the laps to use: its clean laps).
-
-    The lateral line is fitted over every IMU-sourced fix of those laps at
-    :data:`FIT_MIN_SPEED_MS` or more; the longitudinal zero is the median
-    over the laps of each lap's mean difference. A session with fewer than
-    :data:`FIT_MIN_SAMPLES` such fixes gets the identity.
+    """Measure the record of one session on ``laps`` (``t_start_s, t_end_s`` of the laps to use: its
+    clean laps).
     """
     windows = dict(windows or {})
     half = GROUND_SMOOTH_S / 2.0
@@ -241,7 +183,6 @@ def session_frame(
     in_lap = np.zeros(len(geom), dtype=bool)
     zeros: list[float] = []
     for a, b in zip(laps["t_start_s"], laps["t_end_s"]):
-        # the window of the derivatives stays inside the lap
         m = ok & (geom.t >= a + half) & (geom.t < b - half)
         in_lap |= m
         if m.sum() >= 0.9 * (b - a) / max(float(np.median(np.diff(geom.t))), 1e-3):
@@ -268,9 +209,6 @@ def session_frame(
     )
 
 
-# ---------------------------------------------------------------- the replay
-
-
 def _log_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.asarray(np.where((a > 0) & (b > 0), np.log(a / b), np.nan))
@@ -283,26 +221,8 @@ def replay_laps(
     laps: pd.DataFrame,
     share: ShareParams,
 ) -> pd.DataFrame:
-    """Per lap of ``laps`` (``lap_num, t_start_s, t_end_s``): the lap's
-    source and, per tyre, four log ratios of lap-mean heat.
-
-    - ``rec_<tyre>``: the ground-frame series through the record over the
-      series as logged. For a GPS-sourced lap the record is the identity
-      and the logged series is low-passed over :data:`GROUND_SMOOTH_S`.
-    - ``none_<tyre>``: the ground-frame series as it is, over the same.
-    - ``clock_<tyre>``: the series as logged on its own clock, with the
-      logged speed, over the series as logged on the position clock. What
-      production's heat owes to the three clocks not being one.
-    - ``noise_<tyre>`` (accelerometer laps): the series as logged over
-      itself low-passed over :data:`GROUND_SMOOTH_S`. What the sensor's
-      content above the ground frame's bandwidth (vibration, kerbs) adds
-      through the positive parts; no slope or zero can carry it.
-
-    The logged series is put on the position clock before the comparison
-    (the accelerometer by its delay, a GPS series by the velocity lag), so
-    the first two are about the frame alone. ``source`` is ``mixed`` for a
-    lap that changes source and ``discard`` for one with a hole; neither is
-    scored.
+    """Per lap of ``laps`` (``lap_num, t_start_s, t_end_s``): the lap's source and, per tyre, four log
+    ratios of lap-mean heat.
     """
     lat_gr, long_gr = ground_series(geom)
     lat_rec, long_rec = record.to_sensor(lat_gr, long_gr)
@@ -311,8 +231,6 @@ def replay_laps(
     lat_lp = geo.nan_window_mean(inertial.lat_g, inertial.t, half)
     long_lp = geo.nan_window_mean(inertial.long_g, inertial.t, half)
     rows: list[dict] = []
-    # the logged series on the position clock, once per source: a lap is
-    # then a slice of the session, not a mask over all of it
     logged: dict[bool, tuple[np.ndarray, np.ndarray]] = {}
 
     def _lap(t: np.ndarray, a: float, b: float) -> slice:
@@ -400,9 +318,6 @@ def session_replay(
     return record, replay_laps(geom, inertial, record, laps, share)
 
 
-# ------------------------------------------------------------------ the gate
-
-
 def frame_table(root: Path, *, cache_dir: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """``(records, laps)`` over every session with clean laps: one row per
     session (the record with the session's car, date, layout, logger and
@@ -447,9 +362,6 @@ def frame_table(root: Path, *, cache_dir: Path | None = None) -> tuple[pd.DataFr
 
 
 def cell_scores(laps: pd.DataFrame) -> pd.DataFrame:
-    """One row per (session, source) with :data:`MIN_CELL_LAPS` scored
-    laps: the mean over its laps of each log ratio per tyre, and
-    ``worst_rec`` / ``worst_none``, the largest of the four in magnitude."""
     names = RATIO_COLUMNS
     scored = laps.dropna(subset=[f"rec_{c}" for c in CORNERS])
     keys = ["session_id", "car", "date", "layout_id", "logger_id", "has_tpms", "source"]
@@ -489,7 +401,6 @@ def check_frame(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         "of the session, not a model."
     )
 
-    # 1 and 2: per car, over its sessions with TPMS.
     by_car = (
         tp.groupby("car")
         .agg(
@@ -567,7 +478,6 @@ def check_frame(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # Reported: sessions without TPMS, the clocks, the record's parameters.
     rest = cells[~cells["has_tpms"]]
     if len(rest):
         other = (

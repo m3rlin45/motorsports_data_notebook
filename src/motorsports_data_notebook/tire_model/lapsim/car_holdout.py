@@ -1,47 +1,5 @@
-"""Does a car's model predict days and layouts it never saw, and can the
-gate tell it from a wrong car's? (lap simulation segment C3, issue #205)
-
-**Folds.** Leave-one-day-out per layout, and leave-one-layout-out: the
-car is read from its tables without the held-out laps (:func:`fold_car`),
-the driver's braking use read from the speed traces that are left
-(:func:`~.car_gate.set_use`) with the car at its own cornering limit
-(``mu_y``, read without the held-out laps: :func:`~.car_gate.set_limit`),
-and every held-out build
-lap is simulated at its own lap time, its own use of that limit, with the powertrain the
-car had that day, the driver's shift point of the day and the session's
-air (:class:`~.car_gate.Drive`). The shift point of a held-out day comes
-from that day's own logs: it is the driver's, like the lap time.
-
-**Statistics**, per lap, a fold reading the median over its laps:
-
-- ``S1``: RMS difference of speed over the track's nodes;
-- ``S2``: signed end-of-straight speed error, the mean over the layout's
-  straights of the simulated top speed less the logged one;
-- ``S3``: signed apex speed error, the mean over the corners of the
-  simulated minimum less the logged one;
-- ``brake_g``: how far the lap's braking is from the logged lap's
-  (:func:`braking_match`): wherever the logged lap slows by 0.2 g or
-  more, the RMS difference of deceleration at the same places on the
-  track. Its yardstick is the same measure between two logged laps
-  (:func:`pace_yardsticks`).
-
-**Controls** through the same folds: (a) the fold's own car with
-``p_specific × 0.85`` and the same limit, so that its laps use more of
-it, braked as the fold's fitted car is
-(its driver's level in g at the typical use); (b) another car's
-parameter set, its driver's use with it. A lap
-time alone cannot tell either from the car, because u is solved from it.
-
-**Verdict.** A model is *inside* a fold when ``S1`` is within the fold's
-day floor + 0.4 m/s and ``|S2|`` and ``|S3|`` within 1.0 m/s. A fold in
-which a control is inside has no power against that control: it is listed
-and not counted; so is a fold without a day floor (a layout the car ran
-on one day). A car that is outside on any powered fold fails. One that
-is not passes when it has a powered day fold and a powered layout fold
-for each control, and is otherwise *not scored*, which is not a pass.
-
-The layout's track is the one built from every car's laps, the held-out
-ones included; a track without them is B3's subject.
+"""Score car fits on held-out layouts and days. See docs/tire_model.md §2.12 C3 for the per-fold
+inputs and checks.
 """
 
 from __future__ import annotations
@@ -74,33 +32,19 @@ S1_OVER_FLOOR_MAX = cg.SPEED_OVER_FLOOR_MAX
 S2_MAX = 1.0
 S3_MAX = 1.0
 POWER_CONTROL = 0.85
-#: The car whose parameters stand in as "another car".
 OTHER_CAR = {"Inferno 86": "KK-SII", "KK-SII": "Inferno 86", "KK-F": "Inferno 86"}
-#: A straight is a stretch between two apexes this long on which the car
-#: gains this much speed over the faster of the two apexes.
 STRAIGHT_MIN_M = 200.0
 STRAIGHT_MIN_GAIN_MS = 5.0
 APEX_WINDOW_M = 20.0
 MIN_FOLD_LAPS = 3
-#: Braking is scored where the logged lap slows by this much or more (g),
-#: the deceleration read from the change of V² over this distance centred
-#: on the node; a lap needs this many such nodes to have a score.
 BRAKE_MATCH_MIN_G = 0.2
 BRAKE_MATCH_WINDOW_M = cg.DECEL_WINDOW_M
 BRAKE_MATCH_MIN_NODES = 20
-#: The measures are read on the laps above each of these percentiles of
-#: pace among the car's laps at the layout (owner, 2026-11-21): the fast
-#: laps matter most and repeat best, and three levels show whether the
-#: simulation holds as the pace rises. Percentiles and not a margin of
-#: lap time: the same share of the laps at every layout.
 PACE_LEVELS = (75.0, 90.0, 95.0)
 TOP_BAND_QUANTILE = 0.75
 DRAG_GRID = (0.0, 0.5, 1.0, 1.5)
 TOP_BAND_MAX = 0.3
 MODELS = ("fit", "low_power", "other_car")
-
-
-# -------------------------------------------------------------- the layout
 
 
 @dataclass
@@ -129,17 +73,6 @@ deceleration_g = cg.deceleration_g
 
 
 def braking_match(v_sim: np.ndarray, v_obs: np.ndarray, ds: float) -> float:
-    """How far a lap's braking is from the logged lap's (g): the RMS
-    difference of :func:`deceleration_g` between the two, at the same
-    places on the track, over the nodes where the logged lap slows by
-    :data:`BRAKE_MATCH_MIN_G` or more.
-
-    The two laps are compared by position, node against node, with
-    nothing moved to make them line up: braking at another place counts
-    as much as braking at another strength. NaN where the logged lap has
-    fewer than :data:`BRAKE_MATCH_MIN_NODES` such nodes. ``v_sim`` may be
-    a simulated lap or another logged one (how closely the driver repeats
-    a lap is the measure's yardstick, :func:`pace_yardsticks`)."""
     obs = deceleration_g(trk._fill_nan_periodic(np.asarray(v_obs, float)), ds)
     zone = obs >= BRAKE_MATCH_MIN_G
     if int(zone.sum()) < BRAKE_MATCH_MIN_NODES:
@@ -180,13 +113,10 @@ def side_heat(v: np.ndarray, lat_g: np.ndarray, ds: float) -> tuple[float, float
 
 
 def moments(sim: tuple[float, float], obs: tuple[float, float]) -> dict:
-    """``lat_heat`` and ``side`` of :data:`MOMENT_MEASURES` from two laps'
-    :func:`side_heat`: the log of simulated over logged lateral heat, and
-    that of the right turns less that of the left turns (NaN on a layout
-    that turns one way only). Also ``balance``: the log of the logged
-    lap's right over its left. A mirrored track or a swapped sign reads a
-    ``side`` of minus twice that, so on a layout whose two sides carry
-    alike ``side`` cannot see one."""
+    """``lat_heat`` and ``side`` of :data:`MOMENT_MEASURES` from two laps' :func:`side_heat`: the log
+    of simulated over logged lateral heat, and that of the right turns less that of the left turns
+    (NaN on a layout that turns one way only).
+    """
     total = math.log((sim[0] + sim[1]) / (obs[0] + obs[1])) if obs[0] + obs[1] > 0 else np.nan
     if min(*sim, *obs) <= 0.0:
         return {"lat_heat": total, "side": float("nan"), "balance": float("nan")}
@@ -202,11 +132,6 @@ MIRROR_DEFECT = 0.12
 
 
 def side_signed(laps: pd.DataFrame) -> pd.DataFrame:
-    """Per car and layout, from the held-out laps of the day folds: the
-    signed ``lat_heat`` and ``side`` (the median over days of the day's
-    median lap), ``mirror`` (what a mirrored track would read as ``side``:
-    twice the size of the logged laps' ``balance``) and ``sees_mirror``
-    (that is :data:`MIRROR_DEFECT` or more)."""
     cols = ["lat_heat", "side", "balance"]
     if laps.empty or any(k not in laps.columns for k in cols):
         return pd.DataFrame()
@@ -226,27 +151,6 @@ def pace_yardsticks(
     levels: tuple[float, ...] = PACE_LEVELS,
     lat_obs: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """Reality against itself, at each level of pace: for every lap of a
-    car at a layout (``date, lap_time_s``; ``v_obs`` its speed at the
-    nodes) that is above the level's percentile (:func:`fast_laps`), how
-    far other logged laps of that set are from it.
-
-    One row per lap and level: ``lap`` (the lap's row in ``laps``),
-    ``level`` and, for each of :data:`YARDSTICK_MEASURES`,
-    ``<measure>_other_day`` and ``<measure>_same_day``: the median over
-    the lap's :data:`~.car_gate.FLOOR_PAIRS_PER_LAP` nearest laps in lap
-    time, from other days and from its own, of :func:`lap_stats` with the
-    other lap standing where the simulated one would. ``S2`` and ``S3``
-    are sizes (absolute values). NaN without a pair: at a high level a
-    layout's set may hold one day's laps only. With ``lat_obs`` (the
-    laps' own lateral at the nodes) the :data:`MOMENT_MEASURES` have their
-    yardsticks too, each logged lap with its own lateral.
-
-    Two logged laps each carry their own lap-to-lap variation, and two
-    from different days two GPS position offsets where a simulated lap
-    against a logged one carries one; so a simulation that matched the
-    driver's usual lap would read under ``other_day``, and ``same_day``
-    is about the best any could do."""
     t = laps["lap_time_s"].to_numpy(float)
     day = laps["date"].to_numpy()
     filled = [trk._fill_nan_periodic(np.asarray(v, float)) for v in v_obs]
@@ -286,16 +190,9 @@ def lap_stats(
     lat_obs: np.ndarray | None = None,
     lat_sim: np.ndarray | None = None,
 ) -> dict:
-    """``S1, S2, S3`` and ``brake_g`` of one lap (module docstring) and
-    ``top``: the RMS difference over the nodes where the logged lap is in
-    its own top quarter of speed.
-
-    With ``lat_obs``, the logged lap's own lateral at the nodes (what its
-    tyres held), also :data:`MOMENT_MEASURES`: the simulated lap's
-    lateral heat over the logged lap's, and that by side. The simulated
-    lap's lateral is what the tyres hold on the track's curvature and
-    bank at its speed, unless ``lat_sim`` gives it (another logged lap
-    standing where the simulated one would)."""
+    """Score a lap's speed RMS (S1), signed top-speed (S2) and apex-speed (S3) errors, and braking RMS
+    in g. The top metric restricts speed RMS to the logged lap's fastest quarter of nodes.
+    """
     ds = layout.track.ds_m
     ok = np.isfinite(v_obs)
     out = {"S1": cg._rms((v_sim - v_obs)[ok]), "S2": np.nan, "S3": np.nan}
@@ -336,10 +233,9 @@ def lap_stats(
 def apex_errors(
     layout: Layout, v_sim: np.ndarray, v_obs: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Per corner of ``layout`` (in the order of its apex windows): the
-    simulated lap's lowest speed in the window less the logged lap's, and
-    the logged lap's lowest speed there (m/s). ``S3`` of
-    :func:`lap_stats` is the mean of the first."""
+    """Per corner of ``layout`` (in the order of its apex windows): the simulated lap's lowest speed
+    in the window less the logged lap's, and the logged lap's lowest speed there (m/s).
+    """
     low = np.array([np.nanmin(v_obs[w]) for w in layout.apex_nodes], dtype=float)
     sim = np.array([np.min(v_sim[w]) for w in layout.apex_nodes], dtype=float)
     return sim - low, low
@@ -381,16 +277,6 @@ def score_laps(
     lat_obs: np.ndarray | None = None,
     share: ShareParams | None = None,
 ) -> pd.DataFrame:
-    """:func:`lap_stats` of every lap of ``laps`` (``session_id, lap_num,
-    lap_time_s``; ``v_obs`` its speed at the nodes) simulated at its own
-    lap time, with ``u``: by one car, or by a :class:`~.car_gate.Drive`
-    with each lap's own powertrain, shift point and air. A lap whose time
-    the car cannot do has NaN statistics. With ``corners`` the frame also
-    has, per corner k of :func:`corner_frame`, ``apex_<k>``
-    (:func:`apex_errors`) and ``apex_v_<k>`` (the logged lap's lowest
-    speed there). With ``share`` it also has ``sim_q_<tyre>``: the simulated
-    lap's lap-mean heat rate per tyre through production's chain
-    (:func:`~.heat.sim_heat`; the tyres' frame, G·m/s), for gate E1 (#207)."""
     drive = cg.as_drive(who)
     profile = cg.profile_of(drive, layout.track)
     typical = cg.typical_use(drive)
@@ -404,7 +290,6 @@ def score_laps(
     rows = []
     for i in range(len(recs)):
         row = {
-            # the pace against the car's typical use, and the use itself
             "u": float(got.u[i]) / typical,
             "use": float(got.u[i]),
             "S1": np.nan,
@@ -436,12 +321,6 @@ def score_laps(
 
 
 def corner_table(laps: pd.DataFrame, layouts: dict[str, Layout]) -> pd.DataFrame:
-    """The apex-speed error corner by corner, from the held-out laps of
-    the day folds (``laps`` of :func:`run_folds`, with the ``apex_<k>``
-    columns): per car, layout and corner, ``error_ms`` (simulated less
-    logged lowest speed, the median over days of the day's median lap, as
-    the gate reads a cell), ``v_apex_ms`` (the logged one, likewise),
-    ``laps`` and ``days``, with the corner's place and radius."""
     cols = ["car", "layout_id", "corner", "s_apex_m", "radius_m", "sign"]
     cols += ["laps", "days", "v_apex_ms", "error_ms"]
     rows: list[dict] = []
@@ -472,10 +351,9 @@ def corner_table(laps: pd.DataFrame, layouts: dict[str, Layout]) -> pd.DataFrame
 
 
 def corner_agreement(table: pd.DataFrame, min_corners: int = 4) -> pd.DataFrame:
-    """Per layout and pair of cars: the correlation over the layout's
-    corners of their apex-speed errors (``r``) and the corners behind it.
-    An error that repeats between unlike cars is the track's (its bank,
-    its line through the corner), one that does not is the car's."""
+    """Per layout and pair of cars: the correlation over the layout's corners of their apex-speed
+    errors (``r``) and the corners behind it.
+    """
     rows: list[dict] = []
     for layout_id, cell in table.groupby("layout_id") if len(table) else []:
         wide = cell.pivot(index="corner", columns="car", values="error_ms")
@@ -505,21 +383,6 @@ def heat_errors(
     share: ShareParams,
     best: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Per lap of ``laps``, the log of simulated over logged lap-mean heat
-    per tyre through production's share model
-    (:func:`~.holdout.tyre_heat`), the lap driven two ways:
-
-    - ``h_<tyre>``: at its own lap time (u solved from it);
-    - ``hc_<tyre>``: with the pace level carried. ``best`` is the layout's
-      day-best laps; their median u under ``who`` is the layout's
-      reference, and the lap is driven at its own u over that. Where the
-      car was set without this layout that takes the layout's reference
-      lap as u = 1, which is all a car can be told of a layout it has not
-      run, and leaves the lap only its pace against the reference.
-
-    Both sides are on the track's curvature, each at its own speed, and
-    in the tyres' frame where the laps are driven on the track's bank
-    (the ground frame on a flat road). A lap the car cannot do is NaN."""
     drive = cg.as_drive(who)
     track = layout.track
     profile = cg.profile_of(drive, track)
@@ -528,7 +391,6 @@ def heat_errors(
     got = sv.solve_laps(profile, cars, [float(rec["lap_time_s"]) for rec in recs])
     ref = cg.reference_u(drive, {track.layout_key: track}, best).get(track.layout_key, {})
     u_ref = float(ref.get("u_ref", float("nan")))
-    # the lap's pace against its layout's reference, at the car's typical use
     typical = cg.typical_use(drive)
     carried = sv.drive_laps(profile, cars, np.where(got.ok, got.u / u_ref * typical, typical))
     out = np.full((len(recs), 2 * len(ho.CORNERS)), np.nan)
@@ -559,9 +421,6 @@ def worst_tyre(laps: pd.DataFrame, kind: str, tag: str = "") -> float:
         return float("nan")
     med = laps[cols].median().abs()
     return float(med.max()) if med.notna().any() else float("nan")
-
-
-# ---------------------------------------------------------------- the folds
 
 
 def car_only(tables: smp.CarTables, car: str) -> smp.CarTables:
@@ -619,13 +478,6 @@ def fold_car(
     power_scale: float = 1.0,
     laps: dict[str, cg.UseLaps] | None = None,
 ) -> cg.Drive | None:
-    """The car read from ``tables`` (already without the held-out laps)
-    with ``mu_y`` by the convention on ``best`` (the day-best laps that
-    are left), as a :class:`~.car_gate.Drive` with the days' shift points
-    and air; ``power_scale`` plants a wrong power before the convention is
-    set, and ``laps`` are those the driver's braking use is read from
-    (:func:`convene`). None when the tables give no power, drag or
-    braking."""
     model = cm.fit_car(tables, car, air=air)[0]
     return convene(
         model,
@@ -653,20 +505,6 @@ def convene(
     use: dict | None = None,
     driven_axle: bool | None = None,
 ) -> cg.Drive | None:
-    """``model`` (as :func:`~.car.fit_car` returns it) as a
-    :class:`~.car_gate.Drive` with its power scaled, the driver's braking
-    use read from ``laps`` (:func:`~.car_gate.set_use`) and ``mu_y`` then
-    at the car's cornering limit, with the car's typical use of it read
-    on ``best`` (:func:`~.car_gate.set_limit`; the convention for a model
-    without a limit); None when the model lacks power,
-    drag or braking, or no reference lap is left. Without ``laps`` the
-    laps are braked at the car's limit at its typical use (``mu_b`` at
-    the reference pace, the knob moving it like the rest), or with
-    ``use`` (a ``driver`` as another model of the car carries it) as that
-    driver brakes: the level in g at the typical use is held.
-    ``bank=False`` has its laps, the reference laps among them, driven on
-    a flat road, and ``driven_axle=False`` on the whole car's grip under
-    drive (None: the solver's default)."""
     need = (
         model.power["p_specific"],
         model.power["c_drag"],
@@ -685,7 +523,6 @@ def convene(
         driven_axle=driven_axle,
     )
     left = {k: v for k, v in tracks.items() if k in set(best["layout_id"])}
-    # the car's limit first: the driver's use is read as a share of it
     drive = drive.but(model=cg.at_limit(drive.model))
     if laps:
         drive = drive.but(model=cg.set_use(drive, left, laps)[0])
@@ -715,9 +552,6 @@ def laps_left(
 def _pair_floor(
     held: pd.DataFrame, v_held: np.ndarray, rest: pd.DataFrame, v_rest: np.ndarray
 ) -> float:
-    """The median RMS difference of speed between each held-out lap and
-    the laps of other days within :data:`~.car_gate.FLOOR_LAP_TIME_TOL` of
-    its lap time (its nearest three); NaN without a pair."""
     t_rest = rest["lap_time_s"].to_numpy(float)
     vals: list[float] = []
     for i, t in enumerate(held["lap_time_s"].to_numpy(float)):
@@ -739,44 +573,13 @@ def run_folds(
     gears: dict[str, tuple[float, ...]] | None = None,
     shares: dict[str, ShareParams] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Every fold of ``car``: ``(folds, laps, yardsticks)``.
-
-    ``tables`` and ``rows`` are by family (:func:`~.car.as_families`). A
-    held-out lap is driven with its own day's powertrain, shift point and
-    gear set (``shifts`` and ``gears``, read from the logs of that day:
-    the driver's and the setup's, like the lap time) and air; ``other`` is the car whose parameters stand in as
-    another car's.
-
-    ``folds`` has one row per fold and model (``fit``, ``low_power``,
-    ``other_car``): ``kind`` (``day`` or ``layout``), ``layout_id``,
-    ``date``, ``laps``, ``floor`` and the medians ``S1, S2, S3, brake_g``.
-    ``laps`` has the per-lap statistics of the fitted car with its
-    apex-speed error per corner (``apex_<k>``, :func:`score_laps`), the same with
-    the suffix ``_limit`` for the fold's car braked at its limit (no
-    driver's use, ``mu_y`` set again: the gate as it stood before the
-    use), and its variants on the layout folds: ``S1_other`` and ``top_other`` (the
-    same car with its cornering drag the other way round: off when the
-    car carries it, on when it does not), ``S1_flat``, ``S3_flat``,
-    ``top_flat`` and ``u_flat`` (the fold's car with every road taken as
-    flat, ``mu_y`` set again by the convention there, so that ``u``
-    against ``u_flat`` says how the pace level carries to the held-out
-    layout each way) and, on a layout that reaches 50 m/s, ``top_<k>``
-    (the top-quarter RMS at k × the model's drag). ``yardsticks`` is
-    :func:`pace_yardsticks` of the car's laps at each layout, keyed like
-    ``laps`` (``car, layout_id, session_id, lap_num, date`` and
-    ``level``): how far two logged laps are from each other on each
-    measure, at each level of pace. With ``shares`` (the
-    production force shares per car, :func:`~.holdout.production_shares`)
-    the layout folds also carry :func:`heat_errors`, on the bank, with
-    the suffix ``_flat`` without it and ``_limit`` braked at the limit.
-    """
+    """Every fold of ``car``: ``(folds, laps, yardsticks)``."""
     own = car_only(tables, car)
     best_all = cg.day_best_laps(rows, car)
     lap_time = rows.set_index(["session_id", "lap_num"])["lap_time_s"]
     layouts = {k: Layout.of(v) for k, v in tracks.items() if k in set(best_all["layout_id"])}
     other_car = cg.Drive(other, air=air) if isinstance(other, cm.CarModel) else other
     any_bank = any(len(t.bank) for t in tracks.values())
-    # what the driver's braking use is read from, less each fold's laps
     use_tracks = {k: v.track for k, v in layouts.items()}
     use_laps = cg.car_use_laps(own, lap_time, car, use_tracks)
     use_flat = cg.car_use_laps(own, lap_time, car, use_tracks, bank=False) if any_bank else {}
@@ -836,9 +639,6 @@ def run_folds(
                 power_scale=POWER_CONTROL,
                 use=fitted.model.driver,  # a wrong power is planted, not another driver
             )
-            # the fitted car's held-out laps are answered under the cap (a use
-            # cannot pass 1); a planted wrong car needs a knob above 1 by
-            # construction and keeps the arithmetic without it
             models: dict[str, cg.Drive | None] = {
                 "fit": fitted.but(use_cap=True),
                 "low_power": low,
@@ -871,7 +671,6 @@ def run_folds(
                     share=share,
                 )
                 if name != "fit" and fit_laps is not None and "sim_q_fl" in scores.columns:
-                    # a planted car's heat on the same laps, beside the fitted car's (gate E1)
                     for tyre in HEAT_TYRES:
                         fit_laps[f"sim_q_{tyre}_{name}"] = scores[f"sim_q_{tyre}"].to_numpy()
                 fold_rows.append(
@@ -894,11 +693,6 @@ def run_folds(
                 per_lap.insert(0, "car", car)
                 per_lap.insert(1, "kind", kind)
                 per_lap.insert(2, "layout_id", layout_id)
-                # the variants below are comparison arms (another drive rule, a
-                # drag that is not the car's, a flat road): like the planted cars
-                # they are driven without the cap, as before it
-                # the fold's car with the other drive rule (the whole car's grip
-                # where the default is the driven axle's share), its use read again
                 whole = convene(
                     raw,
                     tracks,
@@ -913,7 +707,6 @@ def run_folds(
                     other_drive = score_laps(whole, layout, held, v_held)
                     for col in (*YARDSTICK_MEASURES, "u"):
                         per_lap[f"{col}_axle"] = other_drive[col]
-                # the fold's car braked at its limit, mu_y set again
                 plain = convene(raw, tracks, best, air=air, shifts=shifts, gears=gears)
                 if plain is not None:
                     at_limit = score_laps(plain, layout, held, v_held)
@@ -924,21 +717,17 @@ def run_folds(
                     variant = score_laps(flipped, layout, held, v_held)
                     per_lap["S1_other"] = variant["S1"]
                     per_lap["top_other"] = variant["top"]
-                    # and with the shift times the other way round
                     shifted = score_laps(
                         fitted.but(shift_loss=not sv.SHIFT_LOSS_DEFAULT), layout, held, v_held
                     )
                     per_lap["S1_shift"] = shifted["S1"]
                     per_lap["top_shift"] = shifted["top"]
-                    # and with the braking limit's shape the other way round
                     braked = score_laps(
                         fitted.but(brake_shape=not sv.BRAKE_SHAPE_DEFAULT), layout, held, v_held
                     )
                     per_lap["S1_brake"] = braked["S1"]
                     per_lap["S3_brake"] = braked["S3"]
                     per_lap["brake_g_brake"] = braked["brake_g"]
-                    # and with every road taken as flat, mu_y set again by
-                    # the convention on the layouts that are left
                     level = (
                         convene(
                             raw,
@@ -957,7 +746,6 @@ def run_folds(
                         on_flat = score_laps(level, layout, held, v_held)
                         for col in ("S1", "S3", "top", "u"):
                             per_lap[f"{col}_flat"] = on_flat[col]
-                    # heat per tyre, at the lap's own time and with the pace carried
                     own_best = best_all[best_all["layout_id"] == layout_id]
                     for who, tag in (
                         (driven, ""),
@@ -989,12 +777,9 @@ def by_pace(
     yardsticks: pd.DataFrame,
     measures: tuple[str, ...] = YARDSTICK_MEASURES,
 ) -> pd.DataFrame:
-    """The measures per car, layout and level of pace: held-out laps
-    (``laps`` of :func:`run_folds`) joined to their yardsticks, as the
-    median over days of the day's median lap. Columns: ``car, layout_id,
-    level, laps, days``, then per measure of ``measures`` the simulated
-    lap's (:data:`SIZE_MEASURES` as sizes), ``<measure>_other_day`` and
-    ``<measure>_same_day``."""
+    """The measures per car, layout and level of pace: held-out laps (``laps`` of :func:`run_folds`)
+    joined to their yardsticks, as the median over days of the day's median lap.
+    """
     if laps.empty or yardsticks.empty or any(k not in laps.columns for k in measures):
         return pd.DataFrame()
     keys = ["car", "layout_id", "session_id", "lap_num"]
@@ -1011,7 +796,6 @@ def by_pace(
     return out.reset_index()
 
 
-#: What the measures are called in the report.
 MEASURE_NAMES = {
     "S1": "speed round the lap (m/s)",
     "S2": "end of straights (m/s)",
@@ -1023,13 +807,9 @@ MEASURE_NAMES = {
 
 
 def attainment(pace: pd.DataFrame, measures: tuple[str, ...] = YARDSTICK_MEASURES) -> pd.DataFrame:
-    """The gate as a score (owner, 2026-11-21: not a hard pass or fail;
-    the goal is to raise the number of passes). One row per car, layout,
-    level of pace and measure (:func:`by_pace`): ``simulated``,
-    ``other_day`` and ``same_day`` (two logged laps), ``scored`` (the cell
-    has both a simulated figure and logged laps of another day to set it
-    against) and ``passed``: the simulated lap is no further from the
-    logged lap than a logged lap of another day is."""
+    """The gate as a score (owner, 2026-11-21: not a hard pass or fail; the goal is to raise the
+    number of passes).
+    """
     rows = []
     for r in pace.to_dict("records"):
         for k in measures:
@@ -1051,9 +831,6 @@ def attainment(pace: pd.DataFrame, measures: tuple[str, ...] = YARDSTICK_MEASURE
                 }
             )
     return pd.DataFrame(rows)
-
-
-# ---------------------------------------------------------------- the verdict
 
 
 def inside(folds: pd.DataFrame) -> pd.Series:
@@ -1114,10 +891,9 @@ def check_car_holdout(
     tracks_dir: Path | None = None,
     folds_dir: Path | None = None,
 ) -> GateReport:
-    """Gate C3: a car's parameters predict its speed trace on days and at
-    layouts the fit never saw, and two planted wrong cars are told apart.
-    ``folds_dir`` is where gate B3 saved the tracks from other cars
-    (``tracks_dir / "folds"`` when it is not given)."""
+    """Gate C3: a car's parameters predict its speed trace on days and at layouts the fit never saw,
+    and two planted wrong cars are told apart.
+    """
     tables = cm.as_families(smp.car_tables(root, cache_dir=cache_dir, tracks_dir=tracks_dir))
     rows = cm.as_family(smp.build_laps(geo.clean_lap_index(root, cache_dir=cache_dir)))
     air = cm.air_state(root, geo.load_sessions(root))
@@ -1150,7 +926,6 @@ def check_car_holdout(
         )
     all_folds, all_laps, all_yard = [], [], []
     for c in cars:
-        # another car's parameters, its own default powertrain and shift point
         stand_in = full.get(OTHER_CAR.get(c, ""))
         other = stand_in.but(shifts={}, gears={}) if stand_in is not None else None
         folds, laps, yard = run_folds(
@@ -1182,7 +957,6 @@ def check_car_holdout(
         + "."
     )
 
-    # 0. The use of the car's limit that the held-out laps solve to.
     if "use" in laps.columns and laps["use"].notna().any():
         got_use = laps[laps["use"].notna()]
         over = (
@@ -1217,7 +991,6 @@ def check_car_holdout(
             )
         )
 
-    # 1. The verdict per car.
     results = by.groupby("car")["result"].first()
     for c in cars:
         res = results.get(c, "not scored")
@@ -1241,11 +1014,9 @@ def check_car_holdout(
             )
         )
 
-    # 2. Against the logged lap, at three levels of pace: the gate's score.
     day_laps = laps[laps["kind"] == "day"]
     pace = by_pace(day_laps, yardsticks)
 
-    # Gate D3 of #206: lateral heat by side, in this gate's form.
     by_side = by_pace(day_laps, yardsticks, MOMENT_MEASURES)
     if len(by_side):
         sides = attainment(by_side, MOMENT_MEASURES)
@@ -1257,7 +1028,6 @@ def check_car_holdout(
         )
         worst = side_cells.loc[side_cells["simulated"].idxmax()] if len(side_cells) else None
         signed = side_signed(day_laps)
-        # the same at a layout the car was not fitted on
         lay_laps = laps[laps["kind"] == "layout"]
         lay_sides = attainment(by_pace(lay_laps, yardsticks, MOMENT_MEASURES), MOMENT_MEASURES)
         lay_cells = lay_sides[lay_sides["scored"]] if len(lay_sides) else lay_sides
@@ -1342,7 +1112,6 @@ def check_car_holdout(
         grid = attainment(pace)
         grid["level"] = [f"P{lv:g}" for lv in grid["level"]]
         got = grid[grid["scored"]]
-        # the same cells with the car braked at its limit: what the driver's use is worth
         at_limit = {f"{k}_limit": k for k in YARDSTICK_MEASURES}
         if set(at_limit) <= set(day_laps.columns):
             was = attainment(
@@ -1482,7 +1251,6 @@ def check_car_holdout(
             )
         )
 
-    # 4. Cornering drag: does it earn its place?
     if "S1_other" in lay.columns:
         on, off = ("", "_other") if sv.CORNER_DRAG_DEFAULT else ("_other", "")
         term = (
@@ -1511,7 +1279,6 @@ def check_car_holdout(
             )
         )
 
-    # 4b. The time lost in the upshifts: the same question.
     if "S1_shift" in lay.columns:
         on, off = ("", "_shift") if sv.SHIFT_LOSS_DEFAULT else ("_shift", "")
         term = (
@@ -1575,7 +1342,6 @@ def check_car_holdout(
             )
         )
 
-    # 4c''. The driven axle: against the drive on the whole car's grip.
     if "S1_axle" in laps.columns:
         days = laps[laps["kind"] == "day"]
         tally_text, change_table = "", ""
@@ -1674,7 +1440,6 @@ def check_car_holdout(
             )
         )
 
-    # 4c'. The driver's braking use: against the car braked at its limit.
     if "S1_limit" in lay.columns:
         term = (
             lay.groupby(["car", "layout_id"])
@@ -1727,7 +1492,6 @@ def check_car_holdout(
             )
         )
 
-    # 4d. The road's bank: against every road taken as flat.
     if "S1_flat" in lay.columns:
         term = (
             lay.groupby(["car", "layout_id"])
@@ -1784,7 +1548,6 @@ def check_car_holdout(
             )
         )
 
-    # 5. The apex speed corner by corner.
     by_corner = corner_table(laps, {k: Layout.of(v) for k, v in tracks.items()})
     if len(by_corner):
         agree = corner_agreement(by_corner)
@@ -1823,7 +1586,6 @@ def check_car_holdout(
             )
         )
 
-    # 6. Fold summaries.
     summary = (
         folds.groupby(["car", "kind", "model"])
         .agg(
@@ -1851,7 +1613,6 @@ def check_car_holdout(
             md_table(summary, floats="{:.3f}"),
         )
     )
-    # Gates E1 and E2 (arm B) of #207: heat per tyre on the same folds.
     if shares is not None and len(laps) and "sim_q_fl" in laps.columns:
         from . import heat_match
 

@@ -1,68 +1,4 @@
-"""The Okayama pit lane from the iBox orthophoto and GSI's heights (#558).
-
-The same survey as Fuji's pit lane (:mod:`.survey_pit`, whose steps this
-module runs with Okayama's sources), written beside the track's table as
-``data/lapsim/survey/okayama_gp_pit.csv`` (an open line that
-:class:`.survey_path.SurveyTrack` reads as such) by ``just tire-lapsim
-survey-okayama`` after the track:
-
-1. **Seed.** OpenStreetMap's pit-lane way (:data:`PIT_OSM_WAY`), cut and
-   carried past the two joins as at Fuji (:func:`.survey_pit.seed_line`),
-   then kept off the track (:func:`off_the_track`): the way starts on the
-   track and runs on the separator's paint along the entry's join. Past
-   the pit wall's end it runs on the line right of the fast lane and on the
-   paved strip outside it, where a walk along it takes the wrong strip: the
-   walk that is kept starts from a second seed (:func:`exit_seed`), the
-   first walk's centre along the working lane and then straight to the
-   exit's mouth.
-2. **Joins** (:func:`joins`). The exit is Fuji's: from the pit wall's end
-   the lane runs between the line from the wall's end to the track's right
-   edge and the line right of the fast lane carried on, and the track
-   survey's lane mouth closes the track's edge across the lane's whole
-   width from the first onto the second. The entry is not: there the lane
-   runs beside the track parted only by a painted line that is the track's
-   right edge, the separator's dashed paint, from where the lane's outer
-   edge leaves the track's to the pit-in line, where the kerb starts between
-   them (:data:`ENTRY_TRACK_S_M`). Along it the lane's left edge is the
-   track's right edge (where the lane's own edge lies within
-   :data:`JOIN_LINE_M` beyond it: the line's width), the walk is centred
-   between that line and the lane's right edge, and the centre line is
-   placed from that line, not from the walk's edge held across a taper
-   (:func:`.survey_pit.join_crossings`; ``join_shared`` of
-   :func:`.survey_pit.derive_pit_table` for the entry only).
-3. **Edges** on the photo (:class:`.survey_okayama.OrthoProfiler`, the
-   track's reader) with two changes for a lane a third of the track's
-   width whose lines are narrow and faint: each section is the mean of the
-   photo's over ± :data:`LANE_ALONG_M` along the lane (the lines run along
-   it; the asphalt's texture does not), and the asphalt is read within
-   ± :data:`LANE_REF_HALF_M` of the line (the lane is 4.5 m wide at its
-   narrowest), a station whose asphalt so read is the grass beside a lane
-   narrower than the seed's offset taking its neighbour's
-   (:data:`GRASS_B_MIN`). The edges are placed at the half-rise of the step
-   on the photo (:func:`.survey_okayama.refine_on_ortho`).
-4. **Working lane, walls, covered.** Fuji's rules on its ground returns
-   (:func:`.survey_pit.apron_edges`; the cover at half the section,
-   :data:`COVER_SHARE`, above this model's own noise). "No ground return"
-   is read for the pit wall and the cover on the iBox ground model's cells
-   without a laser point (:class:`NoReturn`), a laser survey's as Fuji's,
-   and for the garages on the photo's roofs (:func:`blocked_cells`), whose
-   edge the model's 0.5 m cells leave ragged (the model's cells where a
-   section shows no bright roof: the control tower). The garages' front is so the
-   roof's front edge, as at Fuji: the doors lie under the roof's overhang
-   or behind it (:data:`GARAGE_FRONT_NOTE`). The shadowed frontage near pit
-   s 586–600 m is traced from the roof band and the visible eave
-   (:func:`correct_garage_shadow`).
-5. **Lines across** on the photo's luminance (:func:`.survey_pit.cross_lines`
-   with :data:`CROSS_RATIO`), named as at Fuji but with no speed-limit
-   line: neither their positions nor the operator's drawing say which, if
-   any, is one; a line is the control line only on the track's carried
-   straight across (:data:`CONTROL_TOL_M`). Scored against the lines read
-   by eye (:data:`LINES_BY_EYE`).
-
-Heights, grade, cross-slope and the one height across each join are
-Fuji's steps on GSI's model (:func:`.survey_pit.derive_pit_table`), the
-track's surface.
-"""
+"""The Okayama pit lane from the iBox orthophoto and GSI's heights (#558)."""
 
 from __future__ import annotations
 
@@ -79,7 +15,6 @@ from . import survey_pit as sp
 
 logger = logging.getLogger(__name__)
 
-#: The OSM way of the pit lane and the version the seed was read from.
 PIT_OSM_WAY = 267173063
 PIT_OSM_WAY_VERSION = 8
 
@@ -95,38 +30,11 @@ PIT_ATTRIBUTION = (
     .replace("lapsim/survey_okayama.py)", "lapsim/survey_okayama.py and survey_okayama_pit.py)")
 )
 
-#: The entry's join (track s, m), read by eye on the photo at full
-#: resolution (#558), to about 3 m: from where the lane's outer edge leaves
-#: the track's right edge (the separator's dashed paint) to the pit-in line,
-#: where the kerb starts between the two. The exit's is the track survey's
-#: lane mouth (:func:`joins`).
 ENTRY_TRACK_S_M = (3015.0, 3067.0)
-#: The seed is kept this far right of the track's right edge
-#: (:func:`off_the_track`): half the lane's narrowest width.
 SEED_OFF_M = 2.5
-#: The walk's sections (see the module's docstring).
 LANE_ALONG_M = 1.0
 LANE_REF_HALF_M = 2.0
-#: Where the lane is narrower than the seed's offset (the entry's first
-#: 10-20 m) the asphalt read about the seed is the grass beside the lane;
-#: such a station takes its nearest neighbour's asphalt
-#: (:meth:`.survey_okayama.Asphalt.without_grass`). Grass reads 20-23 in
-#: yellow - blue there, the lane's asphalt 2-13 along its whole length
-#: (read on the first walk after the full run showed the entry's right edge
-#: on the grass): this is between.
 GRASS_B_MIN = 16.0
-#: No ground return (:func:`blocked_cells`). Beyond the left edge (the pit
-#: wall): the iBox ground model's cells without a laser point
-#: (:class:`NoReturn`) in runs across of at least :data:`.survey.WALL_RUN_M`
-#: (on the open asphalt about one cell in ten has no point at this
-#: density, which a single cell does not make a wall). Beyond the right
-#: edge (the garages): the photo's roofs, a band at least ``ROOF_RUN_M``
-#: wide whose luminance is ``ROOF_DY`` or more above the lane's asphalt (8-bit
-#: units); the model's cells there leave the roofs' edges 1-2 m ragged
-#: against the photo. Read on five sections along the garages before the
-#: first full run: the asphalt 125-143, the painted lines 148-168 and the
-#: concrete strip before the garages 148-177 (up to 2 m wide), the roofs
-#: 160-185 beyond a fascia of 188-213.
 ROOF_DY = 25.0
 ROOF_RUN_M = 3.0
 #: ... or, in a section where the photo shows no roof right of the line, no
@@ -134,48 +42,13 @@ ROOF_RUN_M = 3.0
 #: which the photo's brightness misses; where a bright roof shows, the
 #: flag's ragged start under the eaves is not used).
 ROOF_FLAG_RUN_M = 5.0
-#: Covered: more than ``COVER_SHARE`` of the lane's section without a
-#: laser point (:class:`NoReturn`), over at least ``COVER_MIN_M`` along the
-#: lane (a station alone is the laser's density). Not Fuji's 30 %
-#: (:data:`.survey_pit.COVER_SHARE`): set after a full run had shown 30 %
-#: flagging stretches with nothing over them on the paved strip outside the
-#: fast lane's right line at the exit, which an earlier build took for the
-#: lane and the final lane does not include. On the final lane the model has
-#: no point in a median 14 % of a section's samples, 33 % at P90 (single
-#: sections up to 95 %), but no run of 3 m over 30 %: Fuji's 30 % would
-#: flag nothing either, and nothing covers the lane (the footbridge lies
-#: past its end).
 COVER_SHARE = 0.5
 COVER_MIN_M = 3.0
-#: Lines across the lane: the luminance across the fast lane at least this
-#: times its running median (Fuji's intensity takes 1.6; the photo's lines
-#: read 15-50 % above the asphalt, its texture along a few per cent).
 CROSS_RATIO = 1.10
-#: The track's painted control line (the table's s = 0, on the photo at
-#: s -0.5) and how near it a line across the lane must lie to be named its
-#: continuation: on the line carried straight across, to the photo's
-#: reading of the two lines and the lane's 1 m stations. Fuji's 10 m (its
-#: pit control line lies 7.8 m from the track's) is not taken: here the two
-#: lines across the lane past the pit wall's end lie about 10 and 15 m from the
-#: track's, and neither the drawing nor the photo says either continues it
-#: (the drawing puts the pit signal at the control line; on the photo it
-#: stands on the pit wall at s 3-5). Set after development runs had shown
-#: the line at track s 9-10 and Fuji's 10 m naming it the control line.
 SF_TRACK_S_M = 0.0
 CONTROL_TOL_M = 2.0
-#: Across each join the lane's plane meets the track's to GSI's height step.
 MOUTH_TOL_M = 0.01
-#: Along a join the lane's left edge is put on the track's right edge where
-#: that lies within this beyond it: the painted line between them, which the
-#: lane takes (the line about 0.15-0.3 m wide on the photo, the two edges
-#: each placed to about 0.1 m). Set, with the centre line placed from the
-#: join's line and the ends pinned to A and D (.survey_pit.derive_pit_table's
-#: centre_on_join, join_pins), after development runs had shown the joins
-#: found over 13 m of the exit's 70 m and the mouth heights off by 2-35 cm.
 JOIN_LINE_M = 0.5
-#: The lines across the lane read by eye on the photo at full resolution
-#: before the reader was run, track s of their foot (m), to about 0.5 m.
-#: The pit-in line lies at the entry join's end, across the track too.
 LINES_BY_EYE: tuple[tuple[float, str], ...] = (
     (3067.0, "pit-in line, across the track and the lane"),
     (3210.0, "after the entry's S"),
@@ -185,14 +58,8 @@ LINES_BY_EYE: tuple[tuple[float, str], ...] = (
     (13.9, "past the pit wall's end"),
 )
 LINES_TOL_M = 1.0
-#: The gate's check that the lane stays off the track (:func:`edge_clearance`):
-#: outside the joins no edge more than this inside the track's right edge,
-#: and beside the track's kerb after the pit-in line (track s, Mike
-#: Knight's inside kerb) the left edge not more than this inside the kerb's
-#: outer side. Set by the lead before the run that first reported it.
 EDGE_TRACK_TOL_M = 0.10
 KERB_CHECK_TRACK_S_M = (3068.0, 3100.0)
-#: How the garages' front is defined, for the header and the report.
 GARAGE_FRONT_NOTE = (
     "the front edge of their roofs as the photo shows it (the start of a band at least 3 m "
     "wide clearly brighter than the lane's asphalt): the doors lie under the roof's overhang "
@@ -229,18 +96,12 @@ def _long_runs(mask: np.ndarray, k: int) -> np.ndarray:
 
 
 class NoReturn:
-    """Where the iBox ground model has no laser point: its cells' flag 0.
-    The flag is undocumented; it is 0 over the roofs, the walls' tops and
-    under the trees and 1 on nearly all the open ground (the asphalt, the
-    grass), which reads as "a ground point fell in the cell", the meaning
-    Fuji's survey gives to a cell with no ground return."""
+    """Where the iBox ground model has no laser point: its cells' flag 0."""
 
     def __init__(self, grid: sv.Raster, flag: np.ndarray) -> None:
         self.grid, self.flag = grid, flag
 
     def sample(self, east: np.ndarray, north: np.ndarray) -> np.ndarray:
-        """True where the cell at each point has no point (outside the
-        model: False)."""
         g = self.grid
         col = np.floor((np.asarray(east, float) - g.east0) / g.cell).astype(int)
         row = np.floor((g.north1 - np.asarray(north, float)) / g.cell).astype(int)
@@ -253,11 +114,6 @@ class NoReturn:
 def blocked_cells(
     no_return: NoReturn, profiler: so.OrthoProfiler
 ) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
-    """The cells of the last walk's sections with no ground return
-    (:func:`.survey_pit.apron_edges`), at the sections the profiler last
-    read: left of the line :class:`NoReturn` in runs of
-    :data:`.survey.WALL_RUN_M` across or more, right of it the roofs on the
-    photo (:data:`ROOF_DY`, :data:`ROOF_RUN_M`)."""
 
     def blocked(prof: np.ndarray, offsets: np.ndarray) -> np.ndarray:
         if profiler.lum is None or profiler.asphalt is None:  # pragma: no cover
@@ -283,11 +139,6 @@ def blocked_cells(
 def off_the_track(
     east: np.ndarray, north: np.ndarray, track_cols: dict[str, np.ndarray]
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The seed's points on the track's asphalt (or left of it) moved to
-    :data:`SEED_OFF_M` right of its right edge, then smoothed as the seed is
-    (:data:`.survey.SEED_SMOOTH_M`): OSM's way starts on the track's middle
-    and runs on the separator's paint along the entry's join, where a walk
-    from it finds the track's edges, not the lane's."""
     s_t = np.asarray(track_cols["s_m"], float)
     length = float(s_t[-1] + (s_t[-1] - s_t[-2]))
     s, d = sv.project_closed(track_cols["x_m"], track_cols["y_m"], east, north)
@@ -348,16 +199,7 @@ def exit_seed(
     track: sp._Track,
     exit_: sp.Join,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The seed for the walk that is kept. Past the pit wall's end OSM's way
-    runs on the line right of the fast lane and on the paved strip outside
-    it, and along the garages' end on the second line beside it, where a
-    walk along it takes that line for the lane's left or right edge. So the
-    first seed (``seed_e, seed_n``) is kept, unchanged, to the start of
-    the first walk's working lane; then the seed is that walk's centre to
-    the working lane's end, then straight on to the middle of the exit's
-    mouth (the track's right edge halfway between its ends), then beside
-    the track at that point's offset, smoothed as the seed is after the
-    kept part."""
+    """The seed for the walk that is kept."""
     w = lane.walk
     runs = sp.open_runs(np.isfinite(np.asarray(lane.apron, float)))
     if not runs:
@@ -380,7 +222,6 @@ def exit_seed(
     n = np.r_[seed_n[j0:j], w.north[k0 : k + 1], w.north[k] + f * (m_n - w.north[k]), m_n, tail[1]]
     e, n, _ = sp.resample_open(e, n)
     se, sn = sp.moving_mean_open(e, half), sp.moving_mean_open(n, half)
-    # from the kept part's last point onto the smoothed line over half the window
     wgt = np.clip(np.arange(len(e)) / max(half, 1), 0.0, 1.0)
     e, n, _ = sp.resample_open(e + wgt * (se - e), n + wgt * (sn - n))
     return np.r_[seed_e[:j0], e], np.r_[seed_n[:j0], n]
@@ -464,31 +305,22 @@ def survey_pit_lane(
     return pit
 
 
-#: Roof-front shadow that fooled the pavement edge reader (#737, pit s).
 GARAGE_SHADOW_M = (586.0, 600.0)
-#: Documented roof-edge anomalies excluded from the straight-eave support.
 GARAGE_SUPPORT_GAPS_M = ((358.0, 368.0), (488.0, 492.0), (508.0, 514.0), GARAGE_SHADOW_M)
 
 
 def _garage_window(s: np.ndarray, span: tuple[float, float]) -> np.ndarray:
-    """Round the survey's metre stations at a span's ends and taper over 2 m."""
     start, stop = span
     distance = np.maximum(start - 0.5 - s, s - stop - 0.5)
     return np.clip(1.0 - distance / 2.0, 0.0, 1.0)
 
 
 def correct_garage_shadow(pit: sp.PitSurvey, ortho: sv.Ortho) -> None:
-    """Locate the main eave across the #737 shadow on the fixed reference line.
-
-    A broad bright band identifies the eave. A robust line through the visible
-    main frontage supplies the offset where the shadow obscures the transition.
-    If the photo does not support a coherent eave, retain the original edges.
-    """
+    """Locate the main eave across the #737 shadow on the fixed reference line."""
     from scipy.ndimage import gaussian_filter1d, maximum_filter1d, median_filter
     from scipy.optimize import least_squares
 
     c = pit.columns
-    # Match the stations used to select and check the correction in #737.
     s = np.round(c["s_m"], 6)
     rows = np.flatnonzero((s >= 360.0) & (s <= 625.0))
     q = s[rows]
@@ -576,8 +408,6 @@ def correct_garage_shadow(pit: sp.PitSurvey, ortho: sv.Ortho) -> None:
         return
 
     idx = rows[use]
-    # A strong local eave measurement takes precedence over the old edge
-    # even at the ends of the tapered interval.
     blend = np.where(weight[use] == 1.0, 1.0, targets[use])
     right = seed[use] + blend * (fitted[use] - seed[use])
     c["right_m"][idx] = right
@@ -595,11 +425,10 @@ def correct_garage_shadow(pit: sp.PitSurvey, ortho: sv.Ortho) -> None:
 def edge_clearance(
     pit_cols: dict[str, np.ndarray], track_cols: dict[str, np.ndarray]
 ) -> dict[str, Any]:
-    """How far the lane's edges stay off the track, outside the joins: each
-    edge point's distance beyond the track's right edge (negative: inside
-    the track), and beside the track's kerb (:data:`KERB_CHECK_TRACK_S_M`)
-    the left edge's beyond the kerb's outer side (``right_kerb_m``). Each
-    point is placed on the track's reference line by its nearest point."""
+    """How far the lane's edges stay off the track, outside the joins: each edge point's distance
+    beyond the track's right edge (negative: inside the track), and beside the track's kerb
+    (:data:`KERB_CHECK_TRACK_S_M`) the left edge's beyond the kerb's outer side (``right_kerb_m``).
+    """
     s_t = np.asarray(track_cols["s_m"], float)
     length = float(s_t[-1] + np.median(np.diff(s_t)))
     free = ~(np.asarray(pit_cols["left_join"]) > 0)
@@ -674,8 +503,6 @@ def score_lines(pit: sp.PitSurvey) -> dict[str, Any]:
     missed = [r for r in rows if not np.isfinite(r["off (m)"]) and not r["note"]]
     return {"rows": rows, "false": false, "missed": len(missed)}
 
-
-# ------------------------------------------------------------------ the table
 
 PIT_TABLE_COLUMNS: dict[str, tuple[str, int]] = dict(sp.PIT_TABLE_COLUMNS)
 PIT_TABLE_COLUMNS.update(
@@ -874,9 +701,6 @@ def write_pit_table(pit: sp.PitSurvey, path: Path | None = None) -> Path:
 
 
 def check_pit(pit: sp.PitSurvey) -> tuple[list[Any], list[str]]:
-    """Fuji's pit items (:func:`.survey_pit.check_pit`) with Okayama's way and
-    no speed-limit lines, and the lines across the lane against the list
-    read by eye."""
     import pandas as pd
 
     from .gates import GateItem, md_table
@@ -944,8 +768,6 @@ def check_pit(pit: sp.PitSurvey) -> tuple[list[Any], list[str]]:
     return items, notes
 
 
-# ------------------------------------------------------------------ figures
-
 PIT_STRIP_SPAN_M = 60.0
 PIT_STRIP_PER_FIGURE = 6
 PIT_STRIP_HALF_M = 16.0
@@ -962,13 +784,6 @@ def draw_pit_strips(
     half_m: float = PIT_STRIP_HALF_M,
     up: int = PIT_STRIP_UP,
 ) -> list[Path]:
-    """The lane straightened along its reference line at the photo's full
-    resolution (each 0.25 m cell drawn ``up`` pixels), ``span_m`` per panel,
-    left of the line on the left: the edges (cyan left, magenta right,
-    yellow where bridged, orange where the left edge is the track's on a
-    join), the line between the fast lane and the working lane (green), the
-    lines across (red), the measured centre line (light yellow); the lane's
-    s and, grey, the track's s at the panel's side."""
     from PIL import Image, ImageDraw
 
     c = pit.columns

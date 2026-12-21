@@ -1,43 +1,5 @@
-"""The surveyed tables' smooth reference line and smooth profiles.
-
-The survey's centre line is the middle of two measured edges, so it wanders
-where an edge does: by a centimetre or two along a straight, by up to 30 cm
-where a pit lane's opening was bridged by construction. Differentiated a
-metre apart it gives curvature noise of 1e-3 /m (a lap simulated on that is
-slower by a quarter of a percent), and its heights are the ground model
-sampled at a point. No fixed-width filter suits both a straight and Dunlop
-(13 m in radius): one that quietens the straight flattens the corner.
-
-So the line and the profiles are fitted, not filtered, by ℓ1 trend
-filtering (Kim, Koh, Boyd and Gorinevsky 2009) solved by reweighted least
-squares:
-
-* **The line** (:func:`fit_line`): a lateral correction to the measured
-  line whose curvature has a sparse third difference, so that the
-  curvature is piecewise quadratic with a continuous slope (a straight, a
-  clothoid and an arc are its special cases). A sparse *second* difference
-  (piecewise linear, as a road is laid out) leaves a kink in the slope at
-  every knot, and a line offset from the reference by metres then has to
-  carry that kink in its ``d''``: a smooth line driven 6 m inside the
-  reference read back 1e-4 /m rms of curvature noise and a lap 0.1 % slow,
-  against 2e-5 /m and 0.01 % with order 3. The ℓ1 weight is divided by
-  ``1 + κ̄/κ₀`` (``κ̄`` the line's ``|κ|`` averaged over ± 10 m): the
-  curvature is regularised relative to the corner's, which is what a lap's
-  speed answers to (``V²`` goes as ``1/κ``), so a straight stays straight
-  and a hairpin keeps its apex. Stations where the measured line is a
-  construction (an opening's carried edge, a bridged edge) pull with a low
-  weight. The stations' heading and curvature are those of a clothoid
-  between each two stations whose mean direction is the chord's
-  (:func:`station_geometry`), so position, heading and curvature agree.
-* **The height** (:func:`fit_profile`, order 3): piecewise parabolic, a
-  vertical curve of constant ``z''`` between knots.
-* **The cross-slope** (order 2): piecewise linear, as a superelevation runs
-  off.
-
-The systems are banded (cyclic for a closed line) and solved with
-``scipy.sparse`` in a second or so: this runs where the survey is built,
-never in the browser; the table it writes is read with numpy alone
-(:mod:`.survey_path`).
+"""Fit the surveyed reference line with piecewise-quadratic curvature, piecewise-parabolic elevation
+and piecewise-linear bank. Downweight edge measurements at openings.
 """
 
 from __future__ import annotations
@@ -47,23 +9,14 @@ from typing import Any
 
 import numpy as np
 
-#: :func:`fit_line`: the order of the curvature's difference that is made
-#: sparse (3: the curvature is piecewise quadratic, its slope continuous),
-#: its ℓ1 weight (per station), the curvature at which that weight is halved
-#: (1/m), the floor of a reweighting, the rounds of re-linearisation and of
-#: reweighting.
 LINE_ORDER = 3
 LINE_MU = 3000.0
 LINE_K0 = 0.0002
 LINE_EPS = 1e-7
 LINE_ROUNDS = 4
 LINE_IRLS = 60
-#: The weight of a station where the measured line is a construction, and
-#: how far either side of one it holds (stations).
 LINE_WEAK = 0.05
 LINE_WEAK_REACH = 10
-#: :func:`fit_profile`: the ℓ1 weights and floors of the height (third
-#: difference) and of the cross-slope (second difference), the rounds.
 Z_MU = 2.0
 Z_EPS = 1e-6
 CS_MU = 0.2
@@ -72,9 +25,6 @@ PROFILE_IRLS = 60
 
 
 def _diff(n: int, order: int, *, closed: bool) -> Any:
-    """The ``order``-th difference as a sparse matrix: ``n × n``, cyclic and
-    centred (even orders) when closed; the ``n − order`` interior rows when
-    open."""
     import scipy.sparse as sp
 
     coef = {1: [-1.0, 1.0], 2: [1.0, -2.0, 1.0], 3: [-1.0, 3.0, -3.0, 1.0]}[order]
@@ -99,10 +49,6 @@ def _irls(
     eps: float,
     rounds: int,
 ) -> np.ndarray:
-    """``x`` minimising ``Σ wᵢ(xᵢ − yᵢ)² + mu·Σ relⱼ·|q0ⱼ + (Q x)ⱼ|`` by
-    reweighted least squares, the floor of each reweighting lowered from
-    1e-4 to ``eps`` over the first rounds (a continuation, which keeps the
-    first rounds from locking onto the noise)."""
     import scipy.sparse as sp
     from scipy.sparse.linalg import splu
 
@@ -139,18 +85,9 @@ def trend_filter(
     return _irls(w, yy, d, np.zeros(d.shape[0]), mu, np.ones(d.shape[0]), eps, rounds)
 
 
-# ------------------------------------------------------------------ the line
-
-
 def chord_geometry(
     x: np.ndarray, y: np.ndarray, *, closed: bool
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(kappa, heading, seg)`` of a polyline: the curvature at each point
-    from the turn between its two chords over their mean length (positive
-    turning left; 0 at an open line's ends), the heading (rad,
-    counter-clockwise from east, unwrapped) of the chord between its two
-    neighbours (one-sided at an open line's ends) and the chords' lengths
-    (to the next point; a closed line's last is back to the first)."""
     x, y = np.asarray(x, float), np.asarray(y, float)
     if closed:
         sx, sy = np.roll(x, -1) - x, np.roll(y, -1) - y
@@ -172,11 +109,6 @@ def chord_geometry(
 def hermite_resample(
     x: np.ndarray, y: np.ndarray, ds: float, *, closed: bool
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """A smooth polyline as points evenly spaced by arc length, about
-    ``ds`` apart, from its first point (closed: the closing point not
-    repeated; open: both ends kept): cubic Hermite between the points with
-    the chords' headings as tangents, each chord's arc length taken as
-    ``c·(1 + (κc)²/24)``. ``(x, y, length)``."""
     x, y = np.asarray(x, float), np.asarray(y, float)
     k, th, seg = chord_geometry(x, y, closed=closed)
     if not closed:
@@ -233,12 +165,6 @@ def _along(
 
 @dataclass
 class SmoothLine:
-    """A fitted line at stations evenly spaced by arc length (``s``, the
-    step ``h``; closed: the closing station not repeated): position,
-    heading (rad, counter-clockwise from east, unwrapped), curvature in the
-    lap simulation's sign (``kappa``: positive in a **right** turn) and the
-    measured line's offset from it at each station (``residual_m``,
-    positive left)."""
 
     x: np.ndarray
     y: np.ndarray
@@ -270,21 +196,9 @@ def fit_line(
     order: int = LINE_ORDER,
     ordered: bool = False,
 ) -> SmoothLine:
-    """Fit a smooth line to a measured one (its points about ``ds`` apart,
-    closed or open) and return it every ``ds`` from the measured line's
-    first point.
-
-    Each round takes a base (first the measured line over ± 3 m; then the
-    last fit), its left normals ``n`` and chord curvature ``κ_b``, and the
-    measured line's offset ``r`` from it. The fitted line is ``b + e·n``,
-    whose curvature to first order in ``e`` is ``κ_b + e'' + κ_b²·e``;
-    ``e`` minimises ``Σ wᵢ(eᵢ − rᵢ)² + mu·Σ |Δᵏκ|ⱼ / (1 + κ̄ⱼ/k0)``
-    (``k = order``; :func:`_irls`), and the line is put back evenly spaced
-    (:func:`hermite_resample`). The rounds leave ``e`` at a millimetre or
-    less, so the stored curvature is the line's own
-    (:func:`station_geometry`, from its chords).
-    ``weights`` are per measured point; an open line's ends stay at the
-    measured line's."""
+    """Fit a smooth line to a measured one (its points about ``ds`` apart, closed or open) and return
+    it every ``ds`` from the measured line's first point.
+    """
     import scipy.sparse as sp
 
     from .survey import moving_mean_closed
@@ -349,16 +263,10 @@ def fit_line(
 def station_geometry(
     x: np.ndarray, y: np.ndarray, h: float, *, closed: bool
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``(heading, kappa)`` at the stations of a smooth line spaced ``h``
-    apart by arc length, consistent with its chords: between two stations
-    the line is a clothoid (curvature linear in ``s``) whose mean direction
-    is the chord's. The chords' turns ``τᵢ`` then fix the curvatures by
-    ``(κᵢ₋₁ + 4κᵢ + κᵢ₊₁)/6 = τᵢ/h`` (cyclic when closed; an open line's
-    end curvatures equal their neighbours') and each heading is its chord's
-    direction less ``h(2κᵢ + κᵢ₊₁)/6``. ``kappa`` is in the lap simulation's
-    sign (positive turning right), ``heading`` mathematical and unwrapped.
-    :meth:`.survey_path.SurveyTrack.reference` rebuilds the line between
-    stations from these and lands on the next station to a micrometre."""
+    """``(heading, kappa)`` at the stations of a smooth line spaced ``h`` apart by arc length,
+    consistent with its chords: between two stations the line is a clothoid (curvature linear in
+    ``s``) whose mean direction is the chord's.
+    """
     import scipy.sparse as sp
     from scipy.sparse.linalg import spsolve
 
@@ -377,7 +285,6 @@ def station_geometry(
         return np.unwrap(heading), -np.asarray(km)
     a = np.unwrap(np.arctan2(np.diff(y), np.diff(x)))
     turn = np.diff(a)
-    # interior rows i = 1..n-2; the ends are tied to their neighbours
     main = np.full(n, 4.0)
     upper = np.ones(n - 1)
     lower = np.ones(n - 1)
@@ -414,16 +321,8 @@ def grown(mask: np.ndarray, reach: int, *, closed: bool) -> np.ndarray:
     return np.asarray(np.convolve(m.astype(float), np.ones(2 * reach + 1), "same") > 0)
 
 
-# ------------------------------------------------------------------ profiles
-
-
 @dataclass
 class Profiles:
-    """Smooth profiles along a line at its stations (step ``h``): the
-    height (m), the grade ``dz/ds``, the vertical curvature ``d²z/ds²``
-    (1/m; positive in a sag), the cross-slope (rise per metre to the left),
-    the bank ``atan`` of it (rad, positive where the left side is higher)
-    and the twist ``d(bank)/ds`` (rad/m)."""
 
     z: np.ndarray
     grade: np.ndarray

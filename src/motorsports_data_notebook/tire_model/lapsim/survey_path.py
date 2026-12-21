@@ -1,36 +1,6 @@
-"""Any line on the surveyed track: the path function (#251, numpy only).
-
-The survey's table (``data/lapsim/survey/fuji_gp.csv``) is written along a
-smooth reference line (:mod:`.survey_line`) with its heading, curvature,
-height, grade, vertical curvature, bank and twist at every station. A line
-driven on the track is that reference line and a lateral offset ``d(s)``
-(positive to the **left**); :meth:`SurveyTrack.path` gives everything a lap
-simulation needs along it, and :meth:`SurveyTrack.locate` is the inverse
-(a point's ``s`` and ``d``).
-
-Conventions (those of :class:`.track.TrackModel` and :mod:`.solver`):
-
-* ``s`` is the reference line's arc length from the start/finish gate in the
-  direction of travel (clockwise at Fuji); a closed line's stations do not
-  repeat the first at the end, and ``s`` wraps at the lap's length.
-* ``kappa`` is positive in a **right** turn (the opposite of the
-  mathematical sign); ``heading`` is mathematical (rad, counter-clockwise
-  from east, unwrapped).
-* ``bank`` is positive where the **left** side is higher; ``grade`` is
-  ``dz/ds`` (positive uphill); ``kappa_v`` is ``d(grade)/ds`` (positive in a
-  sag, negative over a crest).
-
-The road across a station is a plane (its height ``z + d·tan(bank)``), so
-the path's height, grade, vertical curvature and bank follow from the
-reference's and ``d``. The real surface's departure from that plane (a
-crown, a dip, a patch's edge: about 6 mm rms on the asphalt) is an optional
-layer beside the table, the residual grid (:class:`ResidualGrid`,
-``<table>_residual.npz``): the geometry is complete without it, and
-:meth:`SurveyTrack.residual` / ``path(..., surface="residual")`` add it on
-top where it is there. The path's curvature is exact for an offset curve (the Frenet form):
-with ``q = 1 − κₘ·d`` (``κₘ`` the reference's mathematical curvature) its
-heading is ``ψ + atan2(d′, q)`` and its curvature
-``(κₘ + (q·d″ − d′·q′)/(q² + d′²)) / √(q² + d′²)``.
+"""Interpolate any line as a lateral offset from the survey reference. The reference uses clothoid
+segments and each cross-section is planar. Offsets are left-positive and curvature is
+right-positive. See data/lapsim/survey/README.md.
 """
 
 from __future__ import annotations
@@ -68,18 +38,7 @@ def unwrap_s(s: Any, length: float) -> np.ndarray:
 
 @dataclass
 class PathSample:
-    """A path along the track at the caller's stations (arrays).
-
-    ``s``, ``d``: as given (``s`` continuous); ``x``, ``y``, ``z``: position
-    (EPSG:6676 and orthometric height, m); ``sigma``: the path's own arc
-    length from its first sample (m); ``stretch``: ``dσ/ds``; ``heading``
-    (rad, mathematical); ``kappa`` (1/m, positive turning right); ``grade``
-    (``dz/dσ``); ``kappa_v`` (``d(grade)/dσ``, 1/m); ``bank`` (rad, positive
-    left-high, across the path's own direction); ``to_left_edge``,
-    ``to_right_edge``: distance to each asphalt edge (m, positive inside);
-    ``to_left_limit``, ``to_right_limit``: the same to each track limit
-    (:data:`LIMIT_DEFINITION`); ``left_limit_type``, ``right_limit_type``:
-    what the limit is at the nearest station."""
+    """A path along the track at the caller's stations (arrays)."""
 
     s: np.ndarray
     d: np.ndarray
@@ -104,12 +63,10 @@ class PathSample:
     residual: np.ndarray | None = None
 
     def curvature_over(self, window_m: float = 10.0) -> np.ndarray:
-        """The path's curvature as :mod:`.track` reads it (``kappa_heat``:
-        the heading's change over a centred window of ``window_m`` of the
-        path's own length, over that length), positive turning right. The
-        point curvature :attr:`kappa` holds every wiggle of ``d``; this is
-        the one to set beside a track's. The samples are taken not to wrap:
-        the window is cut at the ends."""
+        """The path's curvature as :mod:`.track` reads it (``kappa_heat``: the heading's change over a
+        centred window of ``window_m`` of the path's own length, over that length), positive
+        turning right.
+        """
         sig, hd = self.sigma, self.heading
         lo = np.interp(sig - window_m / 2, sig, hd)
         hi = np.interp(sig + window_m / 2, sig, hd)
@@ -119,8 +76,6 @@ class PathSample:
         return np.asarray(-(hi - lo) / np.maximum(span, 1e-9))
 
 
-#: The track limit's definition, as written in the table's header (the
-#: types: ``paint``, ``kerb``, ``island``, ``merge``, ``mouth``).
 LIMIT_DEFINITION = (
     "a track limit is the outer side of what borders the asphalt and is still driven: the "
     "painted edge line (its width measured on the points, the median of the run of stations "
@@ -133,13 +88,8 @@ LIMIT_DEFINITION = (
 )
 
 
-#: The residual grid's file format (:func:`read_residual`).
 RESIDUAL_FORMAT = "motorsports_data_notebook.survey_residual/1"
-#: The int16 millimetre value of an empty cell.
 RESIDUAL_EMPTY = -32768
-#: A cell's kind (by its centre): asphalt inside the edges, the painted
-#: edge line, a raised or a flat kerb, a painted island, the merge area
-#: beyond a pit lane's blend line (asphalt, track), off the surface.
 RESIDUAL_KIND_CODES = {
     "asphalt": 0,
     "paint": 1,
@@ -159,16 +109,7 @@ def residual_path_for(table_path: Path) -> Path:
 
 @dataclass
 class ResidualGrid:
-    """The road's surface off the per-station plane (an optional layer).
-
-    Row ``i`` is station ``i`` of the table (the metre centred on it);
-    column ``j`` is ``d = d0 + j·dd`` (positive left, the cell ``dd`` wide).
-    ``residual_m``: the median height of the LiDAR ground points in the
-    cell above the plane ``z_m + d·tan(bank_rad)`` (the height
-    :meth:`SurveyTrack.path` gives), after the flight strips were levelled;
-    NaN off the surface or with too few points. ``count``: the points;
-    ``spread_m``: their robust spread; ``kind``: :data:`RESIDUAL_KIND_CODES`.
-    ``meta``: the file's own description (noise, attribution, ...)."""
+    """The road's surface off the per-station plane (an optional layer)."""
 
     residual_m: np.ndarray
     count: np.ndarray
@@ -265,9 +206,7 @@ def read_residual(path: Path) -> ResidualGrid:
 
 @dataclass
 class SurveyTrack:
-    """The surveyed table as a reference line and its profiles, read with
-    numpy alone (:meth:`load`). Arrays per station; ``closed`` for the
-    track, open for the pit lane."""
+    """The surveyed table as a reference line and its profiles, read with numpy alone (:meth:`load`)."""
 
     s: np.ndarray
     x: np.ndarray
@@ -288,11 +227,7 @@ class SurveyTrack:
     closed: bool
     length_m: float
     columns: dict[str, np.ndarray] = field(default_factory=dict)
-    #: The optional surface layer (:class:`ResidualGrid`); None: the plane
-    #: alone, which is the whole geometry.
     residuals: ResidualGrid | None = None
-
-    # ------------------------------------------------------------ building
 
     @classmethod
     def from_columns(cls, c: dict[str, np.ndarray], *, closed: bool = True) -> "SurveyTrack":
@@ -342,12 +277,9 @@ class SurveyTrack:
         closed: bool | None = None,
         residuals: bool | Path = True,
     ) -> "SurveyTrack":
-        """The committed track (``data/lapsim/survey/fuji_gp.csv``) or the
-        table at ``path`` (a pit lane's table is open: its name ends in
-        ``_pit.csv``, or say so). ``residuals``: read the residual grid
-        beside the table (``<stem>_residual.npz``) or at the path given,
-        if it is there; a missing grid is no error (:attr:`residuals` is
-        None and the track is the plane alone). False: do not look."""
+        """The committed track (``data/lapsim/survey/fuji_gp.csv``) or the table at ``path`` (a pit
+        lane's table is open: its name ends in ``_pit.csv``, or say so).
+        """
         if path is None:
             from ...tire_etl.paths import repo_root
 
@@ -365,8 +297,6 @@ class SurveyTrack:
                 out.residuals = read_residual(rpath)
         return out
 
-    # ------------------------------------------------------------ the surface layer
-
     @property
     def has_residuals(self) -> bool:
         return self.residuals is not None
@@ -380,16 +310,12 @@ class SurveyTrack:
             return np.full(np.broadcast(s, np.asarray(d, float)).shape, np.nan)
         return self.residuals.at(s, d, self.length_m, self.h)
 
-    # ------------------------------------------------------------ the reference
-
     @property
     def h(self) -> float:
         """The stations' spacing (m)."""
         return float(self.length_m / len(self.s)) if self.closed else float(self.s[1] - self.s[0])
 
     def _index(self, s: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """``(i, j, t)``: the stations either side of ``s`` and the fraction
-        between them (a closed line wraps; an open one is clamped)."""
         s = np.asarray(s, float)
         n = len(self.s)
         if self.closed:
@@ -401,7 +327,6 @@ class SurveyTrack:
         return i, i + 1, u - i
 
     def _turns(self) -> float:
-        """The heading's change over a lap (−2π clockwise), 0 when open."""
         if not self.closed:
             return 0.0
         return float(2 * np.pi * np.round((self.heading[-1] - self.heading[0]) / (2 * np.pi)))
@@ -410,14 +335,7 @@ class SurveyTrack:
         return np.asarray(v[i] * (1.0 - t) + v[j] * t)
 
     def reference(self, s: Any) -> dict[str, np.ndarray]:
-        """The reference line at ``s``. Between two stations the line is a
-        clothoid (curvature linear in ``s``, as the table's ``kappa`` and
-        ``heading`` are written: :func:`.survey_line.station_geometry`),
-        integrated from both stations and blended, so that position,
-        heading and curvature agree with one another to the micrometre;
-        the height is cubic Hermite along the grade and the rest linear.
-        ``dkappa``, ``dcross``, ``ddcross`` are the derivatives the path
-        needs (``cross`` = ``tan(bank)``)."""
+        """The reference line at ``s``."""
         s = np.asarray(s, float)
         i, j, t = self._index(s)
         h = self.h
@@ -427,7 +345,6 @@ class SurveyTrack:
         th_j = hd[j] + np.where(j < i, self._turns(), 0.0) + lap * self._turns()
         k_i, k_j = -self.kappa[i], -self.kappa[j]  # mathematical
         u = t * h
-        # the clothoid from station i, and its miss at station j
         th_end = th_i + h * (k_i + k_j) / 2.0
         miss = th_j - th_end
         fx, fy = _clothoid_chord(th_i, k_i, k_j, h, 0.0, u)
@@ -469,8 +386,6 @@ class SurveyTrack:
             return np.asarray((np.roll(v, -1) - np.roll(v, 1)) / (2 * self.h))
         return np.asarray(np.gradient(v, self.h))
 
-    # ------------------------------------------------------------ a path
-
     def path(
         self,
         s: Any,
@@ -480,18 +395,9 @@ class SurveyTrack:
         d2: Any = None,
         surface: str = "plane",
     ) -> PathSample:
-        """A line at offset ``d`` (m, positive left) from the reference at
-        stations ``s`` (arrays of one length; ``s`` increasing, continuous
-        round a closed line: see :func:`unwrap_s`). ``d1``, ``d2`` are
-        ``d′`` and ``d″`` against ``s`` where the caller has them; otherwise
-        they are ``d``'s differences at the given stations (central inside,
-        one-sided at the ends; a closed line's samples are not taken to
-        wrap). ``surface``: ``"plane"`` (the default: the road across a
-        station is a plane) or ``"residual"``: ``z`` is the plane's plus the
-        residual grid's value where it has one (:meth:`residual`, also
-        returned as :attr:`PathSample.residual`; the plane where it has
-        none or there is no grid); grade, vertical curvature and bank stay
-        the plane's."""
+        """A line at offset ``d`` (m, positive left) from the reference at stations ``s`` (arrays of
+        one length; ``s`` increasing, continuous round a closed line: see :func:`unwrap_s`).
+        """
         if surface not in ("plane", "residual"):
             raise ValueError(f"surface must be 'plane' or 'residual', not {surface!r}")
         s = np.atleast_1d(np.asarray(s, float))
@@ -521,7 +427,6 @@ class SurveyTrack:
         dw = (q * dq + d1 * d2) / w
         grade = dz / w
         kappa_v = (ddz * w - dz * dw) / w**3
-        # the plane's slope across the path's own direction
         sin_a, cos_a = d1 / w, q / w
         bank = np.arctan(c * cos_a - (r["grade"] + r["dcross"] * d) / np.maximum(q, 1e-9) * sin_a)
         if len(s) > 1:
@@ -555,14 +460,7 @@ class SurveyTrack:
             residual=resid,
         )
 
-    # ------------------------------------------------------------ the inverse
-
     def locate(self, x: Any, y: Any, *, chunk: int = 512) -> tuple[np.ndarray, np.ndarray]:
-        """``(s, d)`` of points: the foot of the perpendicular on the
-        reference line (the nearest chord, then Newton steps on the smooth
-        line), ``s`` in ``[0, length)`` round a closed line, ``d`` positive
-        left. :meth:`path` at ``(s, d)`` gives the point back (to well under
-        a millimetre)."""
         px = np.atleast_1d(np.asarray(x, float))
         py = np.atleast_1d(np.asarray(y, float))
         lx, ly = self.x, self.y
@@ -598,14 +496,6 @@ class SurveyTrack:
 
 
 def tum_track(track: SurveyTrack, *, bounds: str = "limit", every: int = 1) -> str:
-    """The track in the TUM racetrack format (as read by TUM's
-    ``global_racetrajectory_optimization``): ``x_m, y_m, w_tr_right_m,
-    w_tr_left_m`` per station of the reference line, the widths to the
-    track limits (``bounds="limit"``) or to the asphalt's edges
-    (``"edge"``), every ``every`` stations, closed (the first station not
-    repeated), in the direction of travel, in EPSG:6676 metres. The text
-    starts with ``#`` lines: the source, the bounds, and the attribution
-    the table carries."""
     if bounds not in ("limit", "edge"):
         raise ValueError(f"bounds must be 'limit' or 'edge', not {bounds!r}")
     left = track.left_limit_m if bounds == "limit" else track.left_m
@@ -634,9 +524,6 @@ _GL_X, _GL_W = np.polynomial.legendre.leggauss(6)
 def _clothoid_chord(
     th0: np.ndarray, k0: np.ndarray, k1: np.ndarray, h: float, a: Any, b: Any
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``∫ₐᵇ (cos θ, sin θ) du`` with ``θ(u) = th0 + k0·u + (k1 − k0)·u²/2h``
-    (Gauss–Legendre, six points: exact to well under a micrometre over a
-    metre of any road)."""
     a = np.broadcast_to(np.asarray(a, float), np.shape(th0))
     b = np.broadcast_to(np.asarray(b, float), np.shape(th0))
     half = 0.5 * (b - a)

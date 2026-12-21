@@ -1,35 +1,5 @@
-"""Gate D2, the wet (#206; ``lapsim check-wet``).
-
-A wet lap is solved to its own lap time, so the wet grip scale, the day's
-water level and the driver's use are one product that no simulated lap
-depends on. Two things are not absorbed by the lap time, and they are
-the arms of this gate, each wet build lap driven four ways with its own
-day's powertrain, shift point, gears and air:
-
-- **A**, the null: the dry track, the wet as a lower use and nothing else;
-- **B**: A with the wet braking term (:mod:`.wet`: braking falls less
-  than cornering), read without the lap's own wet day;
-- **C**: A on the wet line, where the layout has a wet track (its
-  curvature laid on the dry track's nodes, :func:`wet_line`, so that the
-  logged laps are read where they are);
-- **D**: both.
-
-What a fold holds out is the wet term: it is read without the lap's own
-wet day. The car is the dry car gate C2 saved (no wet lap is in its fit
-but for the wet grip scale, which the lap time absorbs).
-
-The measures are gate C3's four, at P75, P90 and P95 of pace among the
-car's wet build laps at the layout. The score is against a logged lap of
-the **same** wet day (the owner's ruling of 2026-11-24: another wet day has other
-water, and only four cells per measure have two wet days at a level),
-with the other-day form of gate C3 beside it. Against a same-day lap the
-dry gate itself reaches 31 of 104, which is what a count here is read
-beside.
-
-The entry rule for a term was written before the first run: nearer than
-the null on its own measure (braking for B, apex for C) on a number of
-car-days a coin would reach less than one time in twenty, and no more
-same-day cells lost than won.
+"""Gate D2 assesses wet braking and the wet racing line against a lower-use dry baseline. Match each
+lap's time and use same-day wet laps as the main scoring yardstick.
 """
 
 from __future__ import annotations
@@ -64,19 +34,15 @@ ARM_NAMES = {
     "C": "on the wet line",
     "D": "both",
 }
-#: The measure a term is judged on, car-day by car-day.
 OWN_MEASURE = {"B": "brake_g", "C": "S3", "D": "S1"}
-#: A coin reaches the count less often than this.
 SIGN_LEVEL = 0.05
 
 
 def wet_line(dry: trk.TrackModel, wet_track: trk.TrackModel) -> np.ndarray:
-    """The wet track's curvature at the dry track's nodes: each wet node
-    laid on the dry reference line (the two share the start/finish gate)
-    and the curvature read across, so that a lap driven on it has its
-    speed where the logged laps have theirs. The distance along the dry
-    line stands in for the wet line's, which is within a few per cent of
-    it inside a corner."""
+    """The wet track's curvature at the dry track's nodes: each wet node laid on the dry reference
+    line (the two share the start/finish gate) and the curvature read across, so that a lap driven
+    on it has its speed where the logged laps have theirs.
+    """
     guess = wet_track.s_m * (dry.length_m / wet_track.length_m)
     s, _ = trk.project_onto(dry.x_m, dry.y_m, wet_track.x_m, wet_track.y_m, guess, closed=True)
     s = np.mod(np.asarray(s, float), dry.length_m)
@@ -95,8 +61,6 @@ def sign_count(n: int, level: float = SIGN_LEVEL) -> int:
 
 
 def _same_day(pace: pd.DataFrame) -> pd.DataFrame:
-    """:func:`~.car_holdout.attainment` with the same-day yardstick
-    beside the other-day one: ``scored_same`` and ``passed_same``."""
     got = ch.attainment(pace)
     ok = np.isfinite(got["simulated"]) & np.isfinite(got["same_day"])
     got["scored_same"] = ok
@@ -181,7 +145,6 @@ def run_wet(
                     if got.ok[i]:
                         row.update(ch.lap_stats(layout, got.v_node_ms[i], v_held[i]))
                         if share is not None:
-                            # the wet lap's heat per tyre (gate E2's wet clause, #207)
                             sim = sv.lap_from_nodes(
                                 road, cars[i], got.v_node_ms[i], float(got.u[i])
                             )
@@ -218,9 +181,6 @@ def against_null(days: pd.DataFrame, arm: str, measure: str) -> tuple[int, int, 
 
 
 def wet_heat(laps: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
-    """Per wet build lap of the null arm: ``g_<tyre>``, the log of the
-    simulated lap's heat over the logged wet lap's own heat in the tyres'
-    frame (no factor), with the lap's keys, ``source`` and its heats."""
     from . import heat_match as hm
 
     null = laps[laps["arm"] == "A"]
@@ -240,11 +200,6 @@ def wet_heat_items(
     tracks_dir: Path | None = None,
     cache_dir: Path | None = None,
 ) -> list[GateItem]:
-    """Gate E2's wet clause as a report: the heat of each wet build lap
-    driven as the null drives it (the same car at a lower use on the dry
-    track) against the logged wet lap's own heat in the tyres' frame, per
-    tyre and right less left, with a logged lap of the same wet day
-    beside it (the owner's form for the wet)."""
     from . import heat_match as hm
 
     obs = hm.observed(root, laps, shares, tracks_dir=tracks_dir, cache_dir=cache_dir)
@@ -263,7 +218,6 @@ def wet_heat_items(
     )
     signed["worst"] = signed[g].abs().max(axis=1)
     signed = signed.reset_index()
-    # the same-day yardstick, per cell
     parts = []
     for (car, layout_id), own in got.groupby(cell, sort=False):
         yard = hm.yardsticks(own.reset_index(drop=True))
@@ -366,7 +320,6 @@ def check_wet(
     yards = pd.concat(yard_parts, ignore_index=True)
     terms = pd.concat(term_parts, ignore_index=True)
 
-    # 1. The readings.
     reads = pd.DataFrame(read_rows)
     level_table = ""
     if day_parts:
@@ -420,7 +373,6 @@ def check_wet(
         )
     )
 
-    # 2. The score per arm, against same-day and other-day laps.
     cells = {}
     for arm in ARMS:
         own_laps = laps[laps["arm"] == arm]
@@ -488,7 +440,6 @@ def check_wet(
         )
     )
 
-    # 3. The terms against the null, car-day by car-day, and the entry rule.
     days = by_car_day(laps)
     won = {str(r["arm"]): (int(r["won_vs_A"]), int(r["lost_vs_A"])) for r in score_rows}  # type: ignore[call-overload]
     for arm in ("B", "C", "D"):
@@ -515,7 +466,6 @@ def check_wet(
                 "measure: " + "; ".join(others) + ".\n\n" + md_table(table, floats="{:.4f}"),
             )
         )
-    # Gate E2's wet clause (#207): the wet laps' heat per tyre, on the null.
     if shares is not None and "sim_q_fl" in laps.columns:
         rep.items.extend(
             wet_heat_items(root, laps, shares, rows, tracks_dir=tracks_dir, cache_dir=cache_dir)

@@ -1,36 +1,5 @@
-"""The track profile (lap simulation segment B2, issue #204).
-
-A track is the driven line's curvature against distance, ``κ(s)``, built
-from the build laps of a layout (:func:`~.geometry.clean_lap_index`):
-
-1. The fastest build lap, resampled every ``ds_m``, is the first reference
-   line.
-2. Every lap is projected onto it. A sample is matched only to the piece of
-   the line within :data:`PROJECT_WINDOW_M` of where the lap's own distance
-   says it should be, so the two branches of a crossover (Suzuka) are never
-   confused.
-3. The per-bin median of the laps' lateral offsets, smoothed, moves the
-   reference onto the median line, which is closed, and the laps are
-   projected again; then once more on the closed line.
-4. Per bin, the **median of the laps' Doppler course**; ``κ = dψ/ds`` over
-   :data:`KAPPA_WINDOW_M` on the line's own arc length. Positive is a right
-   turn, the convention of the logged lateral g and of
-   ``heat_input.share_heat_rate``.
-5. The stored line is the integral of ``(sin ψ, cos ψ)``, its closing gap
-   spread over the lap, laid on the median XY line. Nothing is
-   differentiated from it; it serves :func:`project_lap` and plots.
-6. Altitude: each session's offset removed, per-bin median, grade over
-   :data:`GRADE_WINDOW_M`.
-
-The median of the course is at the accelerometer's own day-to-day floor
-and keeps the lap's total turning exactly; a median of XY switches between
-laps and is rougher than any one of them, and a median of per-lap κ loses
-1 % of the turning (measured in the design review of #204).
-
-Beside the profile the build keeps, per lap and bin, the course, speed,
-offset, altitude and time, and the accelerometer's lateral g where the lap
-is IMU-sourced (:class:`TrackBuild`): the gates and the holdouts work on
-those.
+"""Build a centreline and curvature, grade, bank and vertical curvature from aligned laps. Keep car
+and day holdouts outside track aggregation. See docs/tire_model.md §2.12 B2.
 """
 
 from __future__ import annotations
@@ -59,21 +28,14 @@ logger = logging.getLogger(__name__)
 
 DS_M = 2.0
 PROJECT_WINDOW_M = 80.0
-#: Whether the search for the nearest vertex runs compiled (numba); the
-#: numpy search it replaces gives the same vertex and runs without it.
 USE_COMPILED = _kernel.HAVE_NUMBA
 OFFSET_SMOOTH_M = 20.0
 KAPPA_WINDOW_M = 10.0
 GRADE_WINDOW_M = 50.0
 ALT_SMOOTH_M = 20.0
-#: Accelerometer lateral g is smoothed over this before it is put on bins.
 INERTIAL_SMOOTH_S = 0.2
 KAPPA_METHOD = "doppler_course_median"
-#: A bin needs this many laps for its median to be used.
 MIN_BIN_LAPS = 3
-#: Corner table: a corner is a stretch turning one way with |κ| above the
-#: first value, kept when its apex reaches the second and it turns by at
-#: least the third (degrees).
 CORNER_EDGE_KAPPA = 0.002
 CORNER_APEX_KAPPA = 0.004
 CORNER_MIN_ANGLE_DEG = 10.0
@@ -85,13 +47,8 @@ _IMU_LAT_SLOPE_COLUMNS = {
 #: Build populations: basis name -> the lap-index column that selects it.
 BASES = {"dry": "in_build", "wet": "in_build_wet"}
 ACCEL_DELAY_RANGE_S = (-0.1, 0.3)
-#: Fixed-place GPS errors: a stretch this long whose lateral g differs from
-#: the inertial profile by more than the threshold is filled from it.
 FILL_THRESHOLD_G = 0.25
 FILL_STRETCH_M = 20.0
-
-
-# ------------------------------------------------------------------ the laps
 
 
 @dataclass
@@ -108,8 +65,6 @@ class LapRecord:
     #: audit slope so it is in the ground frame's scale) on ``trace.t``;
     #: None unless the whole lap is IMU-sourced.
     lat_g: np.ndarray | None = None
-    #: The session's accelerometer delay behind GPS position (s), removed
-    #: from ``lat_g``.
     accel_delay_s: float = float("nan")
 
     @property
@@ -118,8 +73,6 @@ class LapRecord:
 
 
 def _session_slopes(sessions: pd.DataFrame) -> dict[str, float]:
-    """``session_id -> lateral slope of the chosen accelerometer`` against
-    the extractor's position reference (the audit's number)."""
     out: dict[str, float] = {}
     for row in sessions.itertuples(index=False):
         src = getattr(row, "accel_source", None)
@@ -131,7 +84,6 @@ def _session_slopes(sessions: pd.DataFrame) -> dict[str, float]:
 
 
 def _session_inertial(root: Path, session_id: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(t, lat_g smoothed, is_imu)`` of the session's validated kinematics."""
     kin = load_kinematics(root, session_id)
     if kin is None or "lat_source" not in kin.schema.names:
         return np.zeros(0), np.zeros(0), np.zeros(0, dtype=bool)
@@ -147,18 +99,7 @@ def _session_inertial(root: Path, session_id: str) -> tuple[np.ndarray, np.ndarr
 def accel_delay(
     geom: geo.SessionGeometry, t_acc: np.ndarray, lat_acc: np.ndarray, is_imu: np.ndarray
 ) -> float:
-    """How far the accelerometer's lateral g trails GPS position (s).
-
-    The logger's inertial channels reach the file later than the fix of
-    the same instant (about 100 ms on the SW4, 30–45 ms on the Inferno
-    86's loggers, 10 ms on the SFJ's). The delay is the shift of the
-    accelerometer that best correlates it with the Doppler lateral g on
-    the position clock, over the IMU-sourced samples at speed, searched
-    over :data:`ACCEL_DELAY_RANGE_S` in 10 ms steps and refined on the
-    parabola through the best three. ``gps_lat_g`` is speed times a
-    backward difference of the course, so it is itself half a GPS period
-    late; that half period is added. NaN without enough samples.
-    """
+    """How far the accelerometer's lateral g trails GPS position (s)."""
     if t_acc.size < 200:
         return float("nan")
     dop = geo.nan_window_mean(geom.lat_g_doppler, geom.t, 0.1)
@@ -186,13 +127,9 @@ def accel_delay(
     return best + 0.5 * float(np.median(np.diff(geom.t)))
 
 
-#: The lap traces kept while a :func:`keeping_traces` block is open (None:
-#: nothing kept).
 _TRACES: dict[tuple, Any] | None = None
 
 
-#: The run's store the traces of :func:`keeping_traces` are also kept in, as
-#: files (None: none).
 _STORE: Path | None = None
 
 
@@ -200,25 +137,6 @@ _STORE: Path | None = None
 def keeping_traces(
     memo: dict[tuple, Any] | None = None, store: Path | None = None
 ) -> Iterator[dict[tuple, Any]]:
-    """Inside the block :func:`load_layout_laps` reads each session's GPS
-    (and accelerometer) once and keeps its laps' traces and inertial lateral
-    (:func:`~.geometry.lap_trace`, by dataset root, session, layout and lap):
-    every track built in the block from a session's laps reads the same
-    traces, whatever else is in the build. A trace is of the session's own
-    file and the layout's committed gate alone. Of a build, the block keeps
-    only each lap's offsets from an open reference line, by the line's
-    bytes and the lap's trace (:func:`_open_offsets`, the last
-    :data:`OPEN_LINES_KEPT` lines of a layout): a row is a function of that
-    line and that lap alone, the same whichever build asks for it.
-    ``memo`` carries them across calls (e.g. the folds a worker scores):
-    keep it to one run, the dataset being read as it is when a session is
-    first read. Outside any block every build reads its sessions again.
-
-    ``store`` (a directory of the run's, shared by its processes) also
-    keeps each session's traces, every lap of it, and its pit out-laps as
-    files (:func:`stored`): the first process to read a session writes
-    them and the others read them back (:func:`fill_traces` reads them all
-    at a run's start, spread over its processes)."""
     global _TRACES, _STORE
     before = _TRACES, _STORE
     _TRACES = {} if memo is None else memo
@@ -230,25 +148,6 @@ def keeping_traces(
 
 
 def stored(what: tuple, make: Callable[[], Any]) -> Any:
-    """``make()``, kept as a file of the store of the open
-    :func:`keeping_traces` block (none: made each time). ``what`` names it
-    whole (the dataset, the session, the layout, what of it): one session's
-    own data, read from its own files, so whichever process makes it makes
-    the same. A file is written whole under a name of its own and renamed
-    into place, so two processes making it at once leave one complete
-    file; the name read back is checked against ``what``.
-
-    Parameters
-    ----------
-    what : tuple
-        What is kept, whole: the file's name is its hash.
-    make : callable
-        Makes it, when no file has it.
-
-    Returns
-    -------
-    Any
-        What ``make()`` makes, or the file's copy of it."""
     import os
     import pickle
 
@@ -275,11 +174,6 @@ def _lap_traces(
     lap_nums: Iterable[int],
     slope: float | None,
 ) -> tuple[dict[int, tuple[Any, np.ndarray | None, float]], float]:
-    """Per lap of ``lap_nums``: its trace (:func:`~.geometry.lap_trace`,
-    None where it has none), its inertial lateral g (with ``slope``, the
-    session's audit slope; None where the accelerometer does not cover
-    it) and the session's accelerometer delay; and that delay. A lap's
-    are a function of the session's files and of the lap alone."""
     empty = np.zeros(0)
     t_in, lat_in, imu_in = empty, empty, np.zeros(0, dtype=bool)
     delay = float("nan")
@@ -332,11 +226,6 @@ def _session_laps(
     lap_nums: list[int],
     slope: float | None,
 ) -> dict[int, tuple[Any, np.ndarray | None, float]]:
-    """Per lap of ``lap_nums`` of the session: its trace, its inertial
-    lateral and the session's accelerometer delay (:func:`_lap_traces`).
-    Of the session's own files alone. Inside :func:`keeping_traces` every
-    lap of the session is read at once and kept (:func:`whole_session`,
-    and in the block's store), outside it the laps asked alone."""
     key = (str(Path(root).resolve()), sid, str(layout_key), slope)
     if _TRACES is None:
         geom = geo.load_session_geometry(root, sid, layout_key)
@@ -358,11 +247,8 @@ def load_layout_laps(
     inertial: bool = True,
     sessions: pd.DataFrame | None = None,
 ) -> list[LapRecord]:
-    """The lap records of ``rows`` (lap-index rows of one layout: at least
-    ``session_id, lap_num, car, date, lap_time_s``), session by session.
-
-    ``inertial`` also loads each session's accelerometer and attaches its
-    lateral g to the laps it covers from start to end.
+    """The lap records of ``rows`` (lap-index rows of one layout: at least ``session_id, lap_num, car,
+    date, lap_time_s``), session by session.
     """
     rows = rows[rows["layout_id"] == layout_key] if "layout_id" in rows.columns else rows
     slopes: dict[str, float] = {}
@@ -396,9 +282,6 @@ def load_layout_laps(
     return out
 
 
-# -------------------------------------------------------------- projection
-
-
 def resample_line(x: np.ndarray, y: np.ndarray, ds_m: float) -> tuple[np.ndarray, np.ndarray]:
     """The polyline ``(x, y)`` at ``n + 1`` points evenly spaced along it,
     first and last kept, with ``n = round(length / ds_m)``."""
@@ -420,20 +303,7 @@ def project_onto(
     window_m: float = PROJECT_WINDOW_M,
     closed: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Distance along, and signed offset from, the reference line.
-
-    ``(xr, yr)`` are the line's vertices, evenly spaced; ``s_guess`` is
-    where along the line each point ``(x, y)`` is expected. Only the
-    vertices within ``window_m`` of the guess are candidates; the point is
-    then dropped onto the two segments meeting at the nearest one. The
-    offset is positive to the right of the direction of travel.
-
-    ``closed`` says the last vertex is the first again: the line is then
-    continued by a window's length past both ends, so a point just before
-    the start gets a small negative distance and one just past the end a
-    distance over the lap length. On an open line such points are clamped
-    to the ends.
-    """
+    """Distance along, and signed offset from, the reference line."""
     seg = np.hypot(np.diff(xr), np.diff(yr))
     n = len(xr) - 1
     ds = float(seg.sum()) / n
@@ -490,16 +360,6 @@ def _bin_series(
     lap_m: float | None = None,
     wrap_value: float = 0.0,
 ) -> np.ndarray:
-    """``value`` (a function of the lap's projected distance ``s``) at the
-    grid distances; NaN outside the lap's range and where the value is.
-
-    A lap runs from one gate crossing to the next, which on the line is
-    from a little after (or before) its start to a little before (or after)
-    its end. With ``lap_m`` the grid points the lap itself does not reach
-    are read from its other end, one lap length away, where the car is at
-    the same place a lap later (``wrap_value`` is what the value gains over
-    a lap: the lap's whole turns for the course).
-    """
     ok = np.isfinite(s) & np.isfinite(value)
     if ok.sum() < 2:
         return np.full(grid.shape, np.nan)
@@ -548,14 +408,7 @@ def project_laps(
     closed: bool = True,
     offsets_only: bool = False,
 ) -> Projection:
-    """Project ``laps`` onto the line ``(xr, yr)`` and bin their series.
-
-    ``closed`` (the line's last vertex is its first) lets a lap's ends
-    reach past the line's and fills the bins a lap does not reach from its
-    other end (:func:`_bin_series`); the first reference, one lap's own
-    trace, is open. ``offsets_only`` bins the offsets alone (the other
-    series are left NaN): what a projection made to move the line reads.
-    """
+    """Project ``laps`` onto the line ``(xr, yr)`` and bin their series."""
     seg = np.hypot(np.diff(xr), np.diff(yr))
     grid = np.concatenate([[0.0], np.cumsum(seg)])
     length = float(grid[-1])
@@ -579,11 +432,7 @@ def project_laps(
     return Projection(grid=grid, **out)
 
 
-# ----------------------------------------------------------------- profile
-
-
 def _periodic_mean(v: np.ndarray, half: int) -> np.ndarray:
-    """Moving mean over ``2·half + 1`` points of a closed series."""
     if half < 1:
         return np.asarray(v, float)
     kernel = np.ones(2 * half + 1) / (2 * half + 1)
@@ -601,11 +450,8 @@ def _fill_nan_periodic(v: np.ndarray) -> np.ndarray:
 
 
 def median_course(course: np.ndarray, min_laps: int = MIN_BIN_LAPS) -> tuple[np.ndarray, int]:
-    """Per-bin median of the laps' courses (laps × bins, each unwrapped
-    along its lap), each lap's constant removed; and the lap's whole turns.
-
-    The first lap with full cover is the carrier: every lap's difference
-    from it is small and smooth, so the median is taken on the difference.
+    """Per-bin median of the laps' courses (laps × bins, each unwrapped along its lap), each lap's
+    constant removed; and the lap's whole turns.
     """
     full = np.flatnonzero(np.isfinite(course).all(axis=1))
     carrier_i = int(full[0]) if full.size else int(np.argmax(np.isfinite(course).sum(axis=1)))
@@ -665,18 +511,10 @@ def integrate_line(psi: np.ndarray, ds: float) -> tuple[np.ndarray, np.ndarray, 
 
 
 def corner_table(kappa: np.ndarray, ds: float) -> list[dict]:
-    """Corners of a closed profile: stretches turning one way with ``|κ|``
-    above :data:`CORNER_EDGE_KAPPA` whose apex reaches
-    :data:`CORNER_APEX_KAPPA` and which turn by
-    :data:`CORNER_MIN_ANGLE_DEG` or more. ``s_in, s_apex, s_out`` (m),
-    ``sign`` (+1 right), ``turn_angle`` (degrees, signed) and
-    ``kappa_apex`` (1/m, signed). A corner spanning the start/finish has
-    ``s_out < s_in``."""
     n = len(kappa)
     state = np.where(np.abs(kappa) > CORNER_EDGE_KAPPA, np.sign(kappa), 0).astype(int)
     if np.all(state == state[0]):
         return []
-    # start the scan at a change of state so no stretch is cut by the lap's end
     shift = int(np.flatnonzero(state != np.roll(state, 1))[0])
     st = np.roll(state, -shift)
     kp = np.roll(kappa, -shift)
@@ -702,9 +540,6 @@ def corner_table(kappa: np.ndarray, ds: float) -> list[dict]:
         )
     out.sort(key=lambda c: c["s_apex"])
     return out
-
-
-# ------------------------------------------------------------------- model
 
 
 @dataclass
@@ -854,15 +689,6 @@ def _reference_from_fastest(
 def _rereference(
     xr: np.ndarray, yr: np.ndarray, offset: np.ndarray, ds_m: float, *, closed: bool
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Move the line by the smoothed per-bin median offset of the laps and
-    resample it; the result is closed (its last point is its first).
-
-    ``closed=False`` is for the first reference, one lap's own trace: that
-    lap ends where it crossed the line a lap later, which can be metres to
-    the side of where it started (9.7 m on Suzuka's straight), so its two
-    ends are different baselines and nothing is smoothed across them. Both
-    ends move onto the median line and are then made one point.
-    """
     with np.errstate(invalid="ignore"):
         med = geo.nan_median(offset, 0)
     seg = np.hypot(np.diff(xr), np.diff(yr))
@@ -949,12 +775,10 @@ def bootstrap_kappa_se(
     return np.asarray(np.std(np.vstack(reps), axis=0, ddof=1))
 
 
-#: How many lines of a layout :func:`_open_offsets` keeps the laps' rows of.
 OPEN_LINES_KEPT = 2
 
 
 def _digest(*arrays: np.ndarray) -> str:
-    """The arrays' dtypes, shapes and bytes, hashed."""
     h = hashlib.sha256()
     for a in arrays:
         a = np.ascontiguousarray(a)
@@ -966,15 +790,6 @@ def _digest(*arrays: np.ndarray) -> str:
 def _open_offsets(
     laps: Sequence[LapRecord], layout_key: str, xr: np.ndarray, yr: np.ndarray
 ) -> np.ndarray:
-    """``project_laps(laps, xr, yr, closed=False, offsets_only=True).offset``:
-    the laps' offsets from the first reference, an open line.
-
-    A lap's row is a function of the line and of the lap's own trace
-    alone, so inside :func:`keeping_traces` each row is kept by the line's
-    bytes and the trace's (its x, y and distance, all the projection
-    reads): two builds of a layout on the same line (the folds that leave
-    its fastest lap in) share the rows of the laps they share. The rows of
-    the last :data:`OPEN_LINES_KEPT` lines of a layout are kept."""
     if _TRACES is None:
         return project_laps(laps, xr, yr, closed=False, offsets_only=True).offset
     lines: OrderedDict[str, dict[str, np.ndarray]] = _TRACES.setdefault(
@@ -1003,20 +818,12 @@ def build_from_laps(
     n_boot: int = 40,
     measure_convergence: bool = False,
 ) -> TrackBuild:
-    """Build a track from lap records (see the module docstring).
-
-    ``measure_convergence`` projects once more onto a line re-referenced a
-    second time and records how far ``V²κ`` moves (g rms on the median
-    speed trace), the check that one re-referencing is enough.
-    """
     laps = list(laps)
     if len(laps) < MIN_BIN_LAPS:
         raise ValueError(f"{layout_key}: {len(laps)} laps, need {MIN_BIN_LAPS} to build a track")
     venue, layout = geo.LAYOUTS[layout_key]
     gate = geo.layout_gate(layout_key)
     xr, yr = _reference_from_fastest(laps, ds_m)
-    # The fastest lap as an open line, then the median line (closed), then
-    # the median line once more now that the laps are binned around the seam.
     xr, yr = _rereference(xr, yr, _open_offsets(laps, layout_key, xr, yr), ds_m, closed=False)
     second = project_laps(laps, xr, yr, offsets_only=True)
     xr, yr = _rereference(xr, yr, second.offset, ds_m, closed=True)
@@ -1045,7 +852,6 @@ def build_from_laps(
         kappa, fills = fill_from_inertial(kappa, k_in, v_med, ds)
 
     xl, yl, gap = integrate_line(psi, ds)
-    # lay the integrated line on the median XY line: same centroid
     xl = xl + (float(np.mean(xr[:-1])) - float(np.mean(xl)))
     yl = yl + (float(np.mean(yr[:-1])) - float(np.mean(yl)))
     alt, grade = _altitude(proj, laps, ds)
@@ -1111,15 +917,8 @@ def build_track_model(
     basis: str = "dry",
     index: pd.DataFrame | None = None,
 ) -> TrackBuild:
-    """Build the track of ``layout_key`` from its build laps: every car's,
-    or only ``cars``', without the sessions in ``exclude_session_ids``.
-
-    ``basis`` chooses the population (:data:`BASES`): ``"dry"``, the laps
-    at the car's pace, or ``"wet"``, the fast laps of wet sessions judged
-    against each other. The road is one; the line driven on it is not, so
-    a layout has a track per basis where it has the laps. ``index``: the
-    lap index whose build verdicts pick the laps (``clean_lap_index``'s by
-    default).
+    """Build the track of ``layout_key`` from its build laps: every car's, or only ``cars``', without
+    the sessions in ``exclude_session_ids``.
     """
     if index is None:
         index = geo.clean_lap_index(root, cache_dir=cache_dir)
@@ -1138,13 +937,8 @@ def build_track_model(
 def project_lap(
     track: TrackModel, x: np.ndarray, y: np.ndarray, *, s_prev: np.ndarray | None = None
 ) -> np.ndarray:
-    """Distance along ``track`` of the points ``(x, y)`` (metres east and
-    north of the layout's gate, in driving order).
-
-    ``s_prev`` is where each point is expected (for example the previous
-    estimate); without it the points' own path length, scaled to the
-    track's, is used, which needs the points to start near ``s = 0``. The
-    match is confined to :data:`PROJECT_WINDOW_M` around the expectation.
+    """Distance along ``track`` of the points ``(x, y)`` (metres east and north of the layout's gate,
+    in driving order).
     """
     xr = np.concatenate([track.x_m, track.x_m[:1]])
     yr = np.concatenate([track.y_m, track.y_m[:1]])
@@ -1160,11 +954,9 @@ def project_lap(
 def inertial_kappa(
     build: TrackBuild, rows: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``(κ_inertial, n_laps)`` per bin: the median over the IMU-sourced
-    laps (all of the build's, or the lap rows ``rows``) of accelerometer
-    lateral over V², in 1/m. The accelerometer is in the chassis frame (it
-    reads cornering less the roll and the banking), scaled lap by lap by
-    its session's audit slope and moved onto the position clock."""
+    """``(κ_inertial, n_laps)`` per bin: the median over the IMU-sourced laps (all of the build's, or
+    the lap rows ``rows``) of accelerometer lateral over V², in 1/m.
+    """
     return _inertial_kappa(build.proj, rows)
 
 
@@ -1226,19 +1018,8 @@ def fill_from_inertial(
     threshold_g: float = FILL_THRESHOLD_G,
     stretch_m: float = FILL_STRETCH_M,
 ) -> tuple[np.ndarray, list[dict]]:
-    """Replace the stretches where the Doppler profile and the inertial
-    one disagree (a GPS error that sits at one place every lap: an
-    underpass) by the inertial profile.
-
-    A zone is where the ``stretch_m`` mean of ``V²(κ − κ_inertial)``
-    exceeds ``threshold_g``, widened by a stretch either side so that the
-    two lobes of one excursion are one zone. The course is absolute, so
-    past the error it is right again: inside the zone κ becomes the
-    inertial κ, scaled so that the course change across the zone stays the
-    Doppler one (shifted instead where the inertial profile turns by under
-    a degree there). Returns the filled profile and one record per
-    zone: ``s_from, s_to`` (m) and the mean lateral g ``before`` and
-    ``after`` on the median speed trace.
+    """Replace the stretches where the Doppler profile and the inertial one disagree (a GPS error that
+    sits at one place every lap: an underpass) by the inertial profile.
     """
     out = np.asarray(kappa, float).copy()
     diff = lateral_difference_g(kappa, kappa_inertial, speed, ds, stretch_m)

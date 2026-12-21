@@ -370,9 +370,6 @@ def main(argv: list[str] | None = None) -> int:
 
     from ..heat_frame import model_frame, using
 
-    # The gates compare with production, so they read heat in the frame of the
-    # committed tire_model.json (#376); the standing holdout has its own
-    # --heat-frame (the tyres' frame by default) and sets it per fold.
     own_frame = args.cmd in (
         "check-pressure-holdout",
         "compare-pressure-holdouts",
@@ -403,7 +400,6 @@ def _run(
     tracks: Path,
     folds: Path,
 ) -> Any:
-    """The report of the command ``args.cmd``."""
     from . import gates
 
     if args.cmd == "check-geometry":

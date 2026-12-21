@@ -14,13 +14,8 @@ from . import survey_okayama_pit as sop
 from . import survey_pit as sp
 from . import survey_suzuka as ss
 
-# Photo controls in JGD2011 plane VI, measured forward and right from
-# the B2 timing gate along a fixed bearing near the straight. Keep this
-# frame independent of changes in the fitted main course.
 ORIGIN = 49261.15343940461 - 127999.10711274849j
 DIRECTION = 0.69119512606815 - 0.722668179526146j
-# Approximate slope of both straight edges in the photo frame. Search for
-# the actual wall and roofline either side of this bearing.
 FRONT_SLOPE = 0.0675
 
 ENTRY_LEFT: list[tuple[float, float]] = [
@@ -44,8 +39,6 @@ ENTRY_LEFT: list[tuple[float, float]] = [
     (-32, 11.6),
     (-20, 12.5),
 ]
-# Follow the trackside fork. Exclude the parallel paddock access, then
-# open out into the working apron alongside the garage building.
 ENTRY_RIGHT: list[tuple[float, float]] = [
     (-211, 59.8),
     (-205, 55),
@@ -96,7 +89,6 @@ EXIT_RIGHT: list[tuple[float, float]] = [
 
 
 def _garage_edges(photo: sv.Ortho) -> tuple[np.ndarray, np.ndarray]:
-    """Fit the lane side of the pit wall and the visible garage roofline."""
     along = np.arange(-10, 300)
     across = np.arange(12, 34.1, 0.1)
     offset = across + FRONT_SLOPE * along[:, None]
@@ -199,9 +191,6 @@ def build_pit(
     track = sp._Track(t)
     photo = ss.ortho_mosaic(root, t["x_m"], t["y_m"], fetch=fetch)
     dem = ss.GsiSurface(root, fetch=fetch)
-    # Split on the final right-hander. The exit opens at the end of the
-    # painted island and closes at the verge. The solid merge stripe
-    # continues across the main straight beyond this point.
     joins = (sp.Join("entry", track.length - 243, track.length - 225), sp.Join("exit", 422, 508))
     lane = _lane(photo, track, joins)
     pit = sp.derive_pit_table(
@@ -230,9 +219,6 @@ def build_pit(
     c["left_bridged"] = ((along >= 345) & (along <= 370)).astype(int)
     c["left_edge_weak"] = ((along < -10) | (along > 298)).astype(int)
     c["right_edge_weak"] = ((along < -10) | (along > 298)).astype(int)
-    # The bare-earth DEM drops below the road at the crossing near
-    # course station 350. Bridge height and slope between the measured
-    # approaches before smoothing and tying the mouths to the course.
     s = c["s_m"]
     missing = (along > 334) & (along < 373)
     if not np.isfinite(c["cross_rms_m"][~missing]).all():

@@ -15,10 +15,6 @@ from . import survey_pit as sp
 from . import survey_sodegaura as ss
 from .dem import GsiPngTiles
 
-# Coordinates in the photo rotated to the main straight. The origin is the
-# reference line at s=0. First coordinate forward, second to the RIGHT (m).
-# Knots are readings from the processed GSI image, not GPS observations.
-# The lane closest to the course continues across the access to the paddock.
 ENTRY_LEFT: list[tuple[float, float]] = [
     (-307.2, 64),
     (-307.4, 61),
@@ -108,7 +104,6 @@ GUIDE: list[tuple[float, float]] = [
 def _garage_edges(
     photo: sv.Ortho, origin: complex, direction: complex
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Fit the pavement side of the wall and garage frontage in the aerial image."""
     along = np.arange(-235, -35)
     across = np.arange(11, 22.1, 0.1)
     points = origin + direction * (along[:, None] - 1j * across)
@@ -116,8 +111,6 @@ def _garage_edges(
     gradient = np.gradient(luminance, axis=1)
 
     def detect(low: float, high: float, sign: int) -> np.ndarray:
-        # Wall to asphalt is a fall in brightness. At the garages, take
-        # the rise into the bright band before the shadow and roof.
         scores = np.where((across > low) & (across < high), sign * gradient, -np.inf)
         positions = across[np.argmax(scores, axis=1)]
         use = np.abs(positions - np.median(positions)) < 0.6

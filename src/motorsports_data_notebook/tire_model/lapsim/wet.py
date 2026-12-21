@@ -1,25 +1,4 @@
-"""The wet as a condition on the car's limit (#206 D2; the driver
-committee's clause 1.6).
-
-A wet lap is solved to its own lap time, so the wet grip scale, the day's
-water level and the driver's use are one product and no simulated lap
-depends on how it is split. What the lap time does not absorb is that
-**braking falls less than cornering** in the wet. This module reads it:
-
-- the *wet cornering ratio*: at each of the car's dry grip-limited
-  corners that has wet passes, the expected best of ``m`` wet passes over
-  the expected best of the same ``m`` dry passes there (``m`` half the
-  wet passes, at most 20, at least 3); the median over corners. One
-  reading, the Doppler lateral in the tyres' frame over the load, with no
-  noise correction: the statistic and ``m`` are the same on both sides.
-- the *wet braking ratio*: the same on the straight-line stops' held
-  deceleration less drag, per stopping place.
-- the *wet braking term*: their quotient, which is what the solver takes
-  (:attr:`~.solver.SolverCar.wet_brake`), on a wet lap only.
-
-Each wet day's own cornering ratio is the day's water level as far as the
-logs give it; it is reported and nothing is solved with it.
-"""
+"""The wet as a condition on the car's limit (#206 D2; the driver committee's clause 1.6)."""
 
 from __future__ import annotations
 
@@ -33,7 +12,6 @@ from . import limits as lim
 from . import samples as smp
 
 CORNER = lim.CORNER
-#: The most passes the expected best is taken of, and the fewest.
 M_MAX = lim.M_DEFAULT
 M_MIN = 3
 
@@ -54,11 +32,6 @@ def cornering_passes(apex: pd.DataFrame) -> pd.DataFrame:
 
 
 def braking_stops(brake: pd.DataFrame, c_drag: float, lat_level: float) -> pd.DataFrame:
-    """One car's straight-line stops, dry and wet, in the shape of
-    :func:`cornering_passes`: ``corner`` is the stopping place and
-    ``value`` the held deceleration from the GPS speed less the drag
-    (:func:`~.limits.stops` has the rules; the places kept are those the
-    dry stops brake at the limit)."""
     cols = [*CORNER, "date", "basis", "value"]
     need = {"decel_held_g", "v_held_ms", "lat_held_tyre_g", "held_s", "s_on_m", "basis"}
     need |= {"date", "layout_id"}
@@ -88,12 +61,10 @@ def braking_stops(brake: pd.DataFrame, c_drag: float, lat_level: float) -> pd.Da
 
 
 def best_ratio(passes: pd.DataFrame) -> tuple[float, pd.DataFrame]:
-    """``(ratio, by_corner)``: per corner the expected best of ``m`` wet
-    values over the expected best of ``m`` dry ones (``m`` half the wet
-    values, :data:`M_MIN` to :data:`M_MAX`; a corner with fewer of either
-    is left out), and the median of that over the corners (NaN without
-    one). ``by_corner``: ``layout_id, corner, n_wet, n_dry, m, wet, dry,
-    ratio``."""
+    """``(ratio, by_corner)``: per corner the expected best of ``m`` wet values over the expected best
+    of ``m`` dry ones (``m`` half the wet values, :data:`M_MIN` to :data:`M_MAX`; a corner with
+    fewer of either is left out), and the median of that over the corners (NaN without one).
+    """
     cols = [*CORNER, "n_wet", "n_dry", "m", "wet", "dry", "ratio"]
     rows = []
     for key, grp in passes.groupby(CORNER) if len(passes) else []:
@@ -110,10 +81,9 @@ def best_ratio(passes: pd.DataFrame) -> tuple[float, pd.DataFrame]:
 
 
 def day_levels(passes: pd.DataFrame) -> pd.DataFrame:
-    """Each wet day's own ratio (:func:`best_ratio` with that day's wet
-    passes alone): ``date, layout_id, ratio, corners, passes``. With
-    cornering passes it is the day's water level as far as the logs give
-    it."""
+    """Each wet day's own ratio (:func:`best_ratio` with that day's wet passes alone): ``date,
+    layout_id, ratio, corners, passes``.
+    """
     rows = []
     wet = passes[passes["basis"] == "wet"] if len(passes) else passes
     dry = passes[passes["basis"] == "dry"] if len(passes) else passes
@@ -134,8 +104,7 @@ def day_levels(passes: pd.DataFrame) -> pd.DataFrame:
 
 @dataclass
 class WetTerms:
-    """A car's wet readings (module docstring). ``brake_term`` is
-    ``braking / cornering``, NaN where either cannot be read."""
+    """A car's wet readings (module docstring)."""
 
     cornering: float = float("nan")
     braking: float = float("nan")
@@ -170,8 +139,7 @@ def wet_terms(
     *,
     without: str | None = None,
 ) -> WetTerms:
-    """The wet readings of the one car whose tables ``apex`` and ``brake``
-    are. ``without`` leaves a wet day out (a fold's reading)."""
+    """The wet readings of the one car whose tables ``apex`` and ``brake`` are."""
 
     def _held_in(tbl: pd.DataFrame) -> pd.DataFrame:
         if without is None or tbl.empty:

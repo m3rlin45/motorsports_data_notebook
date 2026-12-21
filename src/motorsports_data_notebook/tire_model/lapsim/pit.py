@@ -1,15 +1,4 @@
-"""Where the pit exit joins the track (asked of the track by #206).
-
-An out-lap begins in the pit lane and ends at the start/finish line. Laid
-on the track's reference line by counting distance back from the line it
-ends on, it sits beside the track (in the pit lane and on the exit road)
-until it merges with where the build laps drive. The **join** is the
-distance along the lap at which an out-lap comes inside the band the
-build laps occupy and stays inside it; the **rolling time** is how long
-the car had been moving by then and the **join speed** how fast it was
-going there. A layout's figures are the medians over its out-laps from
-the pit.
-"""
+"""Where the pit exit joins the track (asked of the track by #206)."""
 
 from __future__ import annotations
 
@@ -22,10 +11,7 @@ from ...tire_etl.kinematics import MOVING_MS
 from . import geometry as geo
 from . import track as trk
 
-#: The band the build laps occupy at a bin is their 1st–99th percentile of
-#: lateral offset, widened by this much either side.
 BAND_MARGIN_M = 1.0
-#: An out-lap has joined once it stays inside the band for this distance.
 JOIN_STAY_M = 150.0
 MIN_OUTLAP_SAMPLES = 200
 
@@ -38,31 +24,6 @@ def build_band(build: trk.TrackBuild) -> tuple[np.ndarray, np.ndarray]:
 
 
 def column_percentiles(a: np.ndarray, qs: tuple[float, ...]) -> list[np.ndarray]:
-    """``np.nanpercentile(a, q, axis=0)`` for each q of ``qs`` (2-D ``a``),
-    all the columns at once where numpy goes through them one by one.
-
-    numpy's arithmetic, its default (linear) method: a column of n numbers
-    (NaN left out) sorted, the value at ``(n − 1)·q/100`` between its two
-    neighbours ``a`` and ``b`` as ``a + (b − a)·γ``, or ``b − (b − a)·(1 −
-    γ)`` where ``γ ≥ ½``; past the last number, that number (γ then counts
-    from the index −1, as numpy counts it). NaN for a column with no
-    number. numpy partitions where this sorts: the two pick the same
-    numbers but for the order of ``0.0`` and ``-0.0``, which compare
-    equal, so the two answers can differ only in the sign of a zero (the
-    rest of the arithmetic is the same on the same numbers). An answer
-    that is read with any margin added is the same either way.
-
-    Parameters
-    ----------
-    a : ndarray
-        Rows of numbers (NaN: none), one column per bin.
-    qs : tuple of float
-        The percentiles, 0 to 100.
-
-    Returns
-    -------
-    list of ndarray
-        Per percentile, its value in every column."""
     a = np.asarray(a, dtype=float)
     if a.ndim != 2 or a.shape[0] == 0:
         with np.errstate(invalid="ignore"):
@@ -120,7 +81,6 @@ def join_of_outlap(
     inside = (off >= lo[b]) & (off <= hi[b])
     if inside.all():
         return None
-    # the first sample from which the lap is inside the band for JOIN_STAY_M
     outside = np.flatnonzero(~inside)
     for k, i in enumerate(outside):
         nxt = outside[k + 1] if k + 1 < len(outside) else len(s) - 1
@@ -136,17 +96,10 @@ def join_of_outlap(
     return None
 
 
-#: One out-lap's GPS: ``t, x, y, speed``.
 OutLap = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 def _outlaps(root: Path, sid: str, layout: str, lap_nums: list[int]) -> list[OutLap]:
-    """The GPS of the session's out-laps of ``lap_nums`` that :func:`pit_exit`
-    can read (``t, x, y, speed`` from the lap's start to the first gate
-    crossing after its end), in lap order. Of the session's own file alone;
-    kept inside :func:`.track.keeping_traces`, and where the block has a
-    store, every out-lap of the session from the pit is kept there
-    (:func:`every_outlap`) and these are read off it."""
     key = ("outlaps", str(Path(root).resolve()), sid, layout, tuple(lap_nums))
     memo = trk._TRACES
     if memo is not None and key in memo:
@@ -200,7 +153,6 @@ def _outlap(geom: geo.SessionGeometry, raw_speed: np.ndarray, num: int) -> OutLa
     span = geom.lap_spans.get(int(num))
     if span is None:
         return None
-    # the out-lap ends on the first crossing at or after its own end
     after = geom.crossings[geom.crossings >= span[1] - 1.0]
     if after.size == 0 or after[0] - span[1] > 2.0:
         return None
@@ -234,12 +186,6 @@ def pit_exit(
     max_outlaps: int = 60,
     exclude_session_ids: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
-    """The layout's pit-exit join: ``{"s_join_m", "s_join_p10_m",
-    "s_join_p90_m", "rolling_s", "rolling_p10_s", "rolling_p90_s",
-    "v_join_ms", "v_join_p10_ms", "v_join_p90_ms", "n"}``
-    over its out-laps from the pit (the dataset's ``outlap_from_pit``), at
-    most ``max_outlaps`` of them, the latest first, none of the sessions
-    ``exclude_session_ids``; ``n`` is 0 when none could be read."""
     layout = build.model.layout_key
     laps = geo.load_laps(root)
     if "outlap_from_pit" not in laps.columns:

@@ -1,36 +1,4 @@
-"""The committed export of the simulated laps (the cutover; #208's adoption).
-
-The pressure model's simulated entries are made at every retrain from the
-laps in ``data/lapsim/exports/`` (:mod:`..sim_entries`): per raw car and
-committed track, the pace table of the raw car's latest powertrain as the
-heat chain bins it (:class:`~.export.TableExport`), with the raw car's fed
-use (the use of a session's median flying lap, :func:`~.car_gate.fed_use`:
-the lap an entry stands for). A heat is of one fit's shares, so the export
-holds bins and the retrain splits them through its own; nothing in it
-moves when the pressure model is refitted.
-
-It is made as the standing holdout's ``served`` arm makes a cell's
-(:func:`~.pressure_gate.held_out_drive`, here with nothing held out): the
-car fitted on all its laps, its limit, the driver's braking use and the
-typical use; the fed use per raw car, the layout's own where the raw car
-has run it, else the median over its layouts. ``lapsim export-entries``
-writes it, after the gates it rests on (B2's tracks, C2's car fit) on the
-same data.
-
-The car models the export is made from are committed with it, in
-``data/lapsim/cars/`` (the owner, 2026-12-12: a retrain then shows as a
-diff of the cars' parameters, and the simulation in the browser needs a
-car that ships): one file per car (a family: the KK-F-V2 is a powertrain
-of the KK-F), the model every one of its raw cars' tables is solved with
-(:func:`car_json`), and an index of its own. They are written in the same
-run as the export and carry its ``made``, so a car file and the export
-cannot disagree. Gate C2's cars (``workspace/lapsim/cars/``) are that
-gate's own and are not these.
-
-The tracks carry the road's bank from GSI's elevation tiles, so the export
-and every simulated entry made from it carry GSI's attribution
-(``data/lapsim/README.md``; :data:`ATTRIBUTION`).
-"""
+"""The committed export of the simulated laps (the cutover; #208's adoption)."""
 
 from __future__ import annotations
 
@@ -48,8 +16,6 @@ from .export import TableExport, sig
 
 logger = logging.getLogger(__name__)
 
-#: The attribution GSI's terms ask for, of anything computed from a lap
-#: driven on the banked tracks (``data/lapsim/README.md``).
 ATTRIBUTION = {
     "ja": (
         "出典：国土地理院ウェブサイト（地理院タイル：https://maps.gsi.go.jp/development/ichiran.html）"
@@ -61,8 +27,6 @@ ATTRIBUTION = {
     ),
 }
 INDEX = "index.json"
-#: The export's numbers are committed to this many significant digits (the
-#: lead, 2026-11-27: it halves the files and moves no arm by 0.001 mbar).
 DIGITS = 7
 
 
@@ -99,12 +63,9 @@ def build_exports(
     today: str | None = None,
     made: dict | None = None,
 ) -> tuple[dict[tuple[str, str], TableExport], dict[str, cm.CarModel], list[dict]]:
-    """Every raw car's export at every committed track (``tracks_dir``'s
-    ``<layout>.json``): ``(exports, cars, notes)``. ``cars`` is per car
-    (family) the model its raw cars' tables are solved with, for every car
-    an export is made from; ``notes`` say per raw car and layout what was
-    made or why not. ``sim`` is :func:`~.pressure_gate.load_sim`'s
-    bundle."""
+    """Every raw car's export at every committed track (``tracks_dir``'s ``<layout>.json``):
+    ``(exports, cars, notes)``.
+    """
     from .pressure_gate import held_out_drive
 
     today = today or _date.today().isoformat()
@@ -117,7 +78,6 @@ def build_exports(
         if drive is None:
             notes.append({"car": family, "why": "no car model"})
             continue
-        # the wet laps' range too: the slow end a wet target is flagged against
         ranged = cm.CarModel.from_json(drive.model.to_json())
         ranged.meta = {
             **drive.model.meta,
@@ -199,13 +159,6 @@ def sig_json(data: Any, digits: int) -> Any:
 
 
 def car_json(model: cm.CarModel, made: dict, exports: list[str]) -> dict:
-    """A committed car file: ``model`` as :meth:`~.car.CarModel.to_json`
-    gives it, its numbers to :data:`DIGITS` significant digits, with the
-    export run's ``made`` and the ``exports`` (file names) solved with it.
-    The fit's own time stamp (``meta.fit_at_utc``) is left out: ``made``
-    says when, and the commit and the dataset it was made at.
-    :meth:`~.car.CarModel.from_json` reads it (the two added keys are not
-    the model's)."""
     data = model.to_json()
     data["meta"] = {k: v for k, v in (data.get("meta") or {}).items() if k != "fit_at_utc"}
     return {**sig_json(data, DIGITS), "made": dict(made), "exports": sorted(exports)}
@@ -217,11 +170,6 @@ def write_cars(
     out_dir: Path,
     made: dict,
 ) -> Path:
-    """Write every car model the export is made from (:func:`car_json`,
-    keys sorted, so that a retrain's diff is of the parameters) and an
-    index (``made``, GSI's attribution, and per car its file, its raw cars
-    and its exports); files of an earlier run that are not in this one are
-    removed."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     made_from: dict[str, list[tuple[str, str]]] = {car: [] for car in cars}
@@ -275,7 +223,6 @@ def load_exports(out_dir: Path) -> tuple[list[TableExport], dict]:
 
 
 def _made(root: Path) -> dict:
-    """When, from which dataset and at which commit the export is made."""
     import subprocess
     from datetime import datetime, timezone
 

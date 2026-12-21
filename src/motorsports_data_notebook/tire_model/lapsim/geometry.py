@@ -1,52 +1,5 @@
-"""Lap geometry on one clock (lap simulation segment B1, issue #204).
-
-What a track is built from, per session and at query time (nothing here is
-stored in the dataset):
-
-**Position** is the logged GPS fix in a local metric frame whose origin is
-the layout's start/finish gate, so every session of a venue shares it.
-Implausible fixes are dropped the way the extractor's reference drops them
-(:func:`~...tire_etl.kinematics._plausible_fixes`), the trace is cut into
-*segments* at every gap over :data:`GAP_MAX_S` and nothing is interpolated
-across a cut.
-
-**Course over ground** comes from the stored ``gps_yaw_rate_dps``. That
-column is not a logger channel: libxrk writes the one-sample difference of
-the Doppler course ``atan2(vE, vN)`` over the raw timecode step, so
-``Σ gps_yaw_rate_dps · Δt`` gives the course back exactly, up to one
-constant per segment (:func:`doppler_course`). The constant is set from the
-heading of the position chords, which makes the course absolute. Curvature
-from it needs one derivative of a precise quantity where position needs two
-of a noisy one.
-
-**Lag.** The receiver's velocity solution trails its position solution by a
-latency that depends on the logger (65–430 ms). ``course_Doppler −
-heading_chord`` is therefore ``−τ·ω``; the slope of that difference on the
-yaw rate is the session's lag ``τ`` (:func:`estimate_lag`). Speed, course
-and the logger's ``gps_lat_g`` are handed out **on the position clock**
-(their value at ``t + τ``); everything downstream takes them from here.
-
-**Laps keep the dataset's ``lap_num``.** The crossings of the layout's
-start/finish gate only place ``s = 0``: a lap is the crossing interval that
-coincides with the dataset lap of that number (:func:`lap_table`).
-
-**Position slews.** A receiver losing satellites moves its position
-solution by metres within a second; curvature from position then reads
-several g. A lap is *flagged* when ``|V²κ_position − gps_lat_g|`` exceeds
-:data:`SPIKE_FLAG_G` (both smoothed over 0.5 s, on the position clock, the
-position curvature from the extractor's own ``position_kinematics``). A
-flagged lap is left out of a track build and counted; nothing is repaired.
-
-**Gyro scale** per lap: the regression of the gyro's integrated yaw on the
-Doppler course over the lap, with a free zero offset (:func:`gyro_scale`).
-
-:func:`clean_lap_index` puts the per-lap numbers of every session into one
-table with the clean-lap verdict (#202) and the build population (#204).
-
-Conventions: course is a compass heading in radians (clockwise from north,
-so it *increases* in a right turn, like the logged lateral g and
-``heat_input.share_heat_rate``'s ``lat_pos``), unwrapped within a segment;
-``x`` is east and ``y`` north, in metres.
+"""Estimate logged lap geometry on one clock before gridding by distance. Curvature in this package is
+positive turning right. See docs/tire_model.md §2.12 B1.
 """
 
 from __future__ import annotations
@@ -82,30 +35,19 @@ from . import _kernel
 logger = logging.getLogger(__name__)
 
 GPS_COLUMNS = ["gps_lat", "gps_lon", "gps_alt_m", "speed_ms", "gps_yaw_rate_dps", "gps_lat_g"]
-#: A step between consecutive fixes longer than this cuts the trace (three
-#: 40 ms GPS periods, the clean-lap definition's own bound).
 GAP_MAX_S = 0.12
 _GAP_EPS_S = 1e-4  # timecodes are whole milliseconds
-#: Position chords span ± this many samples around the sample they are for.
 CHORD_HALF_SPAN = 2
-#: Samples slower than this take no part in the lag fit or the course anchor:
-#: the chord is too short for its heading to mean anything.
 LAG_MIN_SPEED_MS = 8.0
 LAG_MAX_YAW_RADS = 1.5  # a spin, not a corner
 LAG_MIN_SAMPLES = 200
 _LAG_CLIP_FLOOR_RAD = math.radians(0.05)
 ANCHOR_MIN_SAMPLES = 25
-#: A lap is flagged when position and Doppler lateral g differ by more.
 SPIKE_FLAG_G = 1.5
 SMOOTH_S = LONG_SMOOTH_S
 #: Share of a lap and of a crossing interval that must coincide.
 LAP_OVERLAP_MIN = 0.98
-#: Half-window around a crossing over which course − chord heading is averaged.
 CLOSURE_WINDOW_S = 0.5
-#: A recording that stops (or starts) within this distance of the gate line
-#: gets its crossing by extrapolation: the logger closes a file on its own
-#: beacon, 3–5 m before the registered gate point, so the last lap of a file
-#: has no fix beyond the line.
 EDGE_CROSSING_MAX_M = 10.0
 EDGE_GAP_S = 1.0
 EDGE_HALF_WIDTH_M = 15.0
@@ -113,25 +55,15 @@ EDGE_MIN_SPEED_MS = 5.0
 GYRO_MIN_SAMPLES = 200
 GYRO_COVERAGE_TOL_S = 0.1
 
-# Clean lap (#202) and build population (#204).
 CLEAN_PACE = 1.12
 CLEAN_LENGTH_TOL = 0.02
 BUILD_LAP_PACE = 1.02
 BUILD_SESSION_PACE = 1.05
 REFERENCE_PACE_RANK = 3  # the third-fastest session best
-#: A session whose Doppler course and position heading still scatter by more
-#: than this once the lag is removed is not a sound receiver for a build.
 LAG_SCATTER_MAX_DEG = 0.5
-#: A session labelled wet whose best is slower than this multiple of the
-#: car's dry reference is not a wet session driven for time (the measured
-#: wet references are 1.07–1.15 × the dry ones).
 WET_MAX_PACE = 1.3
 EXCLUDED_LAYOUTS = ("minami",)
 INDEX_VERSION = 7
-#: The code a session's condition label is made by beside the dataset's files
-#: (:func:`session_conditions`), relative to ``tire_model/``: the weather
-#: record's merge, the stations' loader, the water balance and the sun it
-#: reads (#448).
 _CONDITION_SOURCES = ("weather_record.py", "../tire_etl/amedas.py", "wetness.py", "solar.py")
 
 LAYOUTS: dict[str, tuple[Venue, Layout]] = {
@@ -150,18 +82,7 @@ _WGS84_E2 = 6.69437999014e-3
 
 
 def local_xy(lat: np.ndarray, lon: np.ndarray, ref_lat: float, ref_lon: float) -> np.ndarray:
-    """East / north metres from ``(ref_lat, ref_lon)`` on the WGS84
-    ellipsoid; shape ``(n, 2)``.
-
-    The plane is tangent at the reference with the ellipsoid's two radii
-    of curvature there (meridional for north, prime-vertical for east), so
-    a metre is a metre in both directions to parts in 10⁵ over a circuit.
-    The extractor's :func:`~...tire_etl.layouts._local_xy` uses one sphere
-    radius for both: at 36° N that reads north-south distances 0.21 % long
-    and east-west ones 0.23 % short, an anisotropy a curvature profile
-    cannot carry (it shows as path length against the integral of speed).
-    Height above the ellipsoid is ignored (under 0.01 % at Fuji).
-    """
+    """East / north metres from ``(ref_lat, ref_lon)`` on the WGS84 ellipsoid; shape ``(n, 2)``."""
     k = math.pi / 180.0
     sin_phi = math.sin(ref_lat * k)
     w2 = 1.0 - _WGS84_E2 * sin_phi * sin_phi
@@ -201,12 +122,8 @@ def _robust_sd(r: np.ndarray) -> float:
 
 
 def nan_median(a: np.ndarray, axis: int) -> np.ndarray:
-    """``np.nanmedian(a, axis=axis)`` of a 2-d array, every row or column
-    at once and to the last bit: numpy takes them one at a time in Python.
-
-    The values are sorted along the axis (NaN last), and each line's
-    median is the mean of the two middle ones of its own count of values.
-    A line of nothing but NaN is NaN, without numpy's warning.
+    """``np.nanmedian(a, axis=axis)`` of a 2-d array, every row or column at once and to the last bit:
+    numpy takes them one at a time in Python.
     """
     a = np.asarray(a, dtype=float)
     if a.ndim != 2 or a.shape[axis] == 0:
@@ -256,20 +173,8 @@ def nan_window_mean(x: np.ndarray, key: np.ndarray, half_width: float) -> np.nda
         return np.asarray(np.where(n > 0, (cs[hi] - cs[lo]) / np.maximum(n, 1), np.nan))
 
 
-# ---------------------------------------------------------------- the course
-
-
 def doppler_course(t_s: np.ndarray, yaw_rate_dps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """``(course_rad, segment)`` from the stored GPS yaw rate.
-
-    ``gps_yaw_rate_dps[i]`` is ``(heading[i] − heading[i−1]) / (t[i] −
-    t[i−1])``, so the running sum of ``yaw · Δt`` is the heading itself, up
-    to a constant. The sum is cut, and ``segment`` incremented, wherever
-    the step cannot be trusted: a non-finite yaw rate (libxrk writes NaN on
-    a record without a fix and on the next), a non-positive time step, or a
-    gap over :data:`GAP_MAX_S` (the heading difference is only known modulo
-    a turn). The course carries an unknown constant per segment.
-    """
+    """``(course_rad, segment)`` from the stored GPS yaw rate."""
     t = np.asarray(t_s, float)
     w = np.radians(np.asarray(yaw_rate_dps, float))
     if t.size == 0:
@@ -302,7 +207,6 @@ def chord_heading(
 
 
 def _central_rate(t: np.ndarray, x: np.ndarray, seg: np.ndarray, half_span: int) -> np.ndarray:
-    """``dx/dt`` over the same stencil as :func:`chord_heading`."""
     n = len(x)
     out = np.full(n, np.nan)
     k = half_span
@@ -339,7 +243,6 @@ class LagFit:
     """The session's GPS velocity lag behind GPS position."""
 
     tau_s: float = float("nan")
-    #: Robust scatter (deg) of Doppler course − chord heading as logged.
     scatter_raw_deg: float = float("nan")
     #: The same after the course is moved onto the position clock.
     scatter_deg: float = float("nan")
@@ -354,13 +257,7 @@ def estimate_lag(
     seg: np.ndarray,
     half_span: int = CHORD_HALF_SPAN,
 ) -> LagFit:
-    """Lag of the Doppler course behind the position heading.
-
-    With the velocity solution ``τ`` late, ``course(t) = heading(t − τ)``
-    and ``course − chord ≈ −τ·ω`` plus the segment's constant. The slope is
-    fitted with one intercept per segment and four rounds of 4-MAD
-    clipping, on samples at :data:`LAG_MIN_SPEED_MS` or more.
-    """
+    """Lag of the Doppler course behind the position heading."""
     omega = _central_rate(t, course, seg, half_span)
     use = (
         np.isfinite(chord)
@@ -379,7 +276,6 @@ def estimate_lag(
     if idx.size < LAG_MIN_SAMPLES:
         return LagFit(n=int(idx.size))
     d = wrap_angle(course[idx] - chord[idx])
-    # Unwrap each segment's difference around its circular mean.
     n_groups = int(group.max()) + 1
     centre = np.array([_circular_mean(d[group == g]) for g in range(n_groups)])
     d = wrap_angle(d - centre[group])
@@ -417,9 +313,6 @@ def estimate_lag(
     )
 
 
-# --------------------------------------------------------- session geometry
-
-
 @dataclass
 class SessionGeometry:
     """One session's GPS on the position clock (plausible fixes only)."""
@@ -439,12 +332,8 @@ class SessionGeometry:
     discard: np.ndarray  # the extractor's discard mark
     lag: LagFit
     crossings: np.ndarray  # session times (s) of the start/finish crossings
-    #: True where the crossing was extrapolated from the last (first) fix of a
-    #: recording that stops (starts) just short of (past) the line.
     crossing_edge: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
-    #: ``lap_num -> (first, last)`` session time of the lap's GPS rows, every row.
     lap_spans: dict[int, tuple[float, float]] = field(default_factory=dict)
-    #: Session times of the fixes dropped as implausible.
     t_implausible: np.ndarray = field(default_factory=lambda: np.zeros(0))
     t_discard: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
@@ -466,18 +355,7 @@ def edge_crossings(
     chord: np.ndarray,
     crossings: np.ndarray,
 ) -> np.ndarray:
-    """Crossing times extrapolated at the ends of a recording.
-
-    A crossing is found between two fixes either side of the gate line, so
-    a recording that stops on the logger's beacon, a few metres before the
-    line, leaves its last lap without one. Where the last fix before a gap
-    of :data:`EDGE_GAP_S` (or the end of the data) is within
-    :data:`EDGE_CROSSING_MAX_M` behind the line, moving, the crossing is
-    put at ``t + distance / speed``; likewise before the first fix after a
-    gap when it is just past the line. The gate's direction is the mean
-    heading at the crossings already found (none found: no extrapolation).
-    ``x, y`` have the gate at the origin.
-    """
+    """Crossing times extrapolated at the ends of a recording."""
     if crossings.size == 0 or t.size < 2:
         return np.zeros(0)
     fin = np.flatnonzero(np.isfinite(chord))
@@ -560,7 +438,6 @@ def session_geometry(gps: pa.Table, session_id: str, layout_id: str) -> SessionG
     course = at_offset(t, course_raw, seg, lag.tau_s)
     lat_g_dop = at_offset(t, lat_g, seg, lag.tau_s)
 
-    # Anchor each segment's constant to the position heading.
     use = np.isfinite(chord) & np.isfinite(course) & (speed >= LAG_MIN_SPEED_MS)
     diff = wrap_angle(course - chord)
     seg_ids, group = np.unique(seg, return_inverse=True)
@@ -581,7 +458,6 @@ def session_geometry(gps: pa.Table, session_id: str, layout_id: str) -> SessionG
     trace = GpsTrace(t_ms=trace.t_ms[keep], lat=lat[keep], lon=lon[keep])
     crossings = np.asarray(gate_crossings(trace, gate) / 1000.0, dtype=float)
     edge = edge_crossings(t, x, y, v, chord, crossings)
-    # an extrapolated crossing never duplicates a measured one
     edge = np.asarray([e for e in edge if not np.any(np.abs(crossings - e) < EDGE_GAP_S)])
     all_cross = np.concatenate([crossings, edge])
     is_edge = np.concatenate([np.zeros(crossings.size, bool), np.ones(edge.size, bool)])
@@ -623,9 +499,6 @@ def load_session_geometry(root: Path, session_id: str, layout_id: str) -> Sessio
     return session_geometry(gps, session_id, layout_id)
 
 
-# ----------------------------------------------------------------- the laps
-
-
 def match_laps(geom: SessionGeometry) -> dict[int, tuple[float, float, float]]:
     """``lap_num -> (t_start, t_end, overlap)``: the crossing interval that
     coincides with each dataset lap. ``overlap`` is the interval's and the
@@ -654,11 +527,6 @@ def _interp_in(t: np.ndarray, x: np.ndarray, at: float) -> float:
 
 
 def _value_at(geom: SessionGeometry, arr: np.ndarray, at: float) -> float:
-    """``arr`` at session time ``at``: linear between the fixes either side
-    when they belong to one segment, else the nearest finite sample within
-    :data:`CLOSURE_WINDOW_S` (an extrapolated crossing lies past the last
-    fix of its recording, and the lag shift leaves the last samples of a
-    segment without speed or course)."""
     t = geom.t
     j = int(np.searchsorted(t, at))
     if 0 < j < len(t) and geom.seg[j - 1] == geom.seg[j]:
@@ -676,8 +544,6 @@ def _value_at(geom: SessionGeometry, arr: np.ndarray, at: float) -> float:
 
 
 def _offset_at(geom: SessionGeometry, chord: np.ndarray, at: float) -> float:
-    """Circular mean of course − chord heading within
-    :data:`CLOSURE_WINDOW_S` of ``at``."""
     i0, i1 = np.searchsorted(geom.t, [at - CLOSURE_WINDOW_S, at + CLOSURE_WINDOW_S])
     return _circular_mean(wrap_angle(geom.course[i0:i1] - chord[i0:i1]))
 
@@ -706,23 +572,7 @@ LAP_TABLE_COLUMNS = [
 
 
 def lap_table(geom: SessionGeometry) -> pd.DataFrame:
-    """One row per dataset lap of the session (:data:`LAP_TABLE_COLUMNS`).
-
-    ``length_m`` is the XY path between the two crossings and
-    ``v_integral_m`` the integral of speed over the same time. ``turns`` is
-    the course change in whole turns and ``closure`` what is left of it
-    once the course at both ends is referred to the position heading there
-    (the car does not cross the line at the same angle every lap, so the
-    raw course change differs from a whole number of turns by a degree or
-    two; the Doppler sum itself loses nothing when ``closure`` is zero).
-    ``edge`` marks a lap one of whose crossings was extrapolated
-    (:func:`edge_crossings`): its trace stops at the last fix, a few metres
-    short of the line. ``spike_g`` is the largest ``|V²κ_position −
-    gps_lat_g|`` of the lap and ``spike_s_m`` where along the lap it is,
-    the two peaks the largest ``|lateral g|`` of each, all smoothed over
-    :data:`SMOOTH_S` on samples at :data:`~...tire_etl.kinematics.MOVING_MS`
-    or more.
-    """
+    """One row per dataset lap of the session (:data:`LAP_TABLE_COLUMNS`)."""
     t = geom.t
     matched = match_laps(geom)
     step = np.hypot(np.diff(geom.x), np.diff(geom.y))
@@ -849,15 +699,7 @@ def gyro_scale(
     t_start: float,
     t_end: float,
 ) -> float:
-    """Scale of the gyro against the Doppler course over ``[t_start, t_end]``.
-
-    The gyro's yaw rate is integrated on its own clock and regressed on the
-    course with a free zero offset: ``∫ω_gyro dt = a·course + b·t + c``.
-    ``a`` is the scale (a gyro reading 0.88× returns 0.88). The lap is not
-    treated as closed, so the gyro's zero offset, which a lap's closure
-    would turn into a scale error, goes to ``b``. NaN without enough
-    samples or where the gyro has a gap in the lap.
-    """
+    """Scale of the gyro against the Doppler course over ``[t_start, t_end]``."""
     return gyro_scale_of(geom, *gyro_series(t_gyro, yaw_gyro_dps), t_start, t_end)
 
 
@@ -899,12 +741,7 @@ def gyro_scale_of(
     return float(coef[0])
 
 
-# ------------------------------------------------------------ the lap index
-
-
 def _kept_table(what: tuple, read: Callable[[], pd.DataFrame]) -> pd.DataFrame:
-    """``read()``, read once inside a :func:`.track.keeping_traces` block
-    (a copy handed out each time), every time outside one."""
     from . import track as trk
 
     memo = trk._TRACES
@@ -949,13 +786,6 @@ def _load_laps(root: Path, columns: list[str] | None = None) -> pd.DataFrame:
 
 
 def session_conditions(root: Path, sessions: pd.DataFrame, laps: pd.DataFrame) -> pd.Series:
-    """``session_id -> dry / wet / unknown`` from the production wetness
-    model (the surface water balance over the circuit's hourly weather
-    record, :func:`..warmup_table._load_weather`: AMeDAS where the station
-    measures the hour, the archive elsewhere), with the owner's word over it
-    where ``condition_overrides.yaml`` lists the day
-    (:func:`..wetness.apply_condition_overrides`, #395): the label
-    :func:`..warmup_table._attach_weather` gives the same session."""
     from ..warmup_table import _load_weather
     from ..wetness import (
         apply_condition_overrides,
@@ -996,8 +826,6 @@ def session_conditions(root: Path, sessions: pd.DataFrame, laps: pd.DataFrame) -
 
 
 def _reference_pace(bests: np.ndarray) -> float:
-    """The third-fastest of a car's session bests at a layout; the fastest
-    when it has fewer than three sessions there."""
     b = np.sort(bests[np.isfinite(bests)])
     if b.size == 0:
         return float("nan")
@@ -1005,45 +833,7 @@ def _reference_pace(bests: np.ndarray) -> float:
 
 
 def classify_laps(index: pd.DataFrame) -> pd.DataFrame:
-    """Add the clean-lap verdict and the build population to a lap index.
-
-    Needs per lap ``session_id, car, layout_id, lap_type, lap_time_s,
-    matched, one_segment, n_implausible, max_gap_s, has_discard,
-    min_speed_ms, length_m, spike_g, lag_scatter_deg, condition``. Adds:
-
-    - ``clean`` and ``clean_reason`` (the first test the lap fails, in the
-      order of #202's definition: ``not_full``, ``layout`` (an excluded
-      layout), ``no_interval``, ``implausible_fix``, ``gap``, ``discard``,
-      ``slow`` (a sample under 3 m/s), ``length`` (outside 2 % of the
-      layout median), ``pace`` (over 1.12 × the session best));
-    - ``session_best_s``: the fastest lap of the session that passes every
-      test but the pace one;
-    - ``flagged``: the position-slew flag (:data:`SPIKE_FLAG_G`);
-    - ``reference_pace_s``: the car's third-fastest session best at the
-      layout;
-    - ``in_build`` and ``build_reason`` (``not_clean``, ``flagged``,
-      ``receiver`` (the session's lag scatter is over
-      :data:`LAG_SCATTER_MAX_DEG`), ``slow_session``, ``slow_lap``).
-
-    The build does not look at ``condition``. The road is the same wet or
-    dry; a session that was wet is slow and falls to the pace rule, and
-    the weather model's label (unknown on many sessions, and "wet" on
-    sessions that had dried) would only remove laps driven at pace.
-
-    The line driven in the wet is not the dry one (1–3 m away, apexes 4–9 %
-    tighter), so wet days are a basis of their own with their own meaning
-    of fast:
-
-    - ``wet_reference_pace_s``: the car's third-fastest session best at the
-      layout among sessions labelled wet whose best is off the dry pace
-      (and within :data:`WET_MAX_PACE` of it: slower than that is not a
-      wet session driven for time);
-    - ``in_build_wet`` and ``wet_build_reason`` (``not_clean``,
-      ``flagged``, ``receiver``, ``not_wet`` (not labelled wet, at dry
-      pace, or not driven for time), ``slow_session`` (over 1.05 × the wet
-      reference),
-      ``slow_lap``).
-    """
+    """Add the clean-lap verdict and the build population to a lap index."""
     df = index.copy()
     reason = pd.Series("", index=df.index, dtype=object)
 
@@ -1093,8 +883,6 @@ def classify_laps(index: pd.DataFrame) -> pd.DataFrame:
     df["build_reason"] = build
     df["in_build"] = build == ""
 
-    # The wet basis: sessions labelled wet that are off the dry pace, judged
-    # against each other with the same two pace rules.
     off_dry = ~(df["session_best_s"] <= BUILD_SESSION_PACE * df["reference_pace_s"])
     racing = df["session_best_s"] <= WET_MAX_PACE * df["reference_pace_s"]
     wet_session = (df["condition"] == "wet") & off_dry & racing
@@ -1164,14 +952,9 @@ def _index_signature(root: Path) -> str:
     for f in files:
         st = f.stat()
         h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
-    # The index carries each session's condition label, which the owner's
-    # overrides set (#395); the file's bytes key it, and nothing when absent.
     overrides = Path(root) / CONDITION_OVERRIDES_FILE
     if overrides.exists():
         h.update(overrides.read_bytes())
-    # The label is the water balance over the circuit's weather record
-    # (#448): the archive's and the AMeDAS cache's files, and the code that
-    # merges them and runs the balance.
     for where in (weather_dir(Path(root)), amedas_dir(Path(root))):
         for f in sorted(where.glob("*/*.parquet")):
             st = f.stat()
@@ -1201,7 +984,6 @@ _SESSION_COLUMNS = [
 
 
 def _raw_lap_index(root: Path, *, cache_dir: Path | None = None) -> pd.DataFrame:
-    """:func:`clean_lap_index` before its verdicts (the per-lap numbers)."""
     root = Path(root)
     sig = _index_signature(root)
     key = f"{root.resolve()}:{sig}"
@@ -1229,19 +1011,6 @@ def _raw_lap_index(root: Path, *, cache_dir: Path | None = None) -> pd.DataFrame
 def clean_lap_index(
     root: Path, *, cache_dir: Path | None = None, without: Iterable[str] = ()
 ) -> pd.DataFrame:
-    """Every lap of every session with a known layout: the per-lap geometry
-    numbers (:func:`session_lap_rows`), the session's car, layout, date,
-    logger and condition, and the verdicts of :func:`classify_laps`
-    (``clean``, ``flagged``, ``in_build`` and their reasons).
-
-    Reading every session's GPS takes minutes, so the per-lap numbers are
-    cached: in the process, and in ``cache_dir`` (a parquet file keyed by
-    the dataset's file list) when one is given. The verdicts are recomputed
-    on every call, over the sessions but ``without``: a verdict pools a
-    layout's sessions (the layout's median length, a car's reference pace),
-    so the verdicts of an index without some sessions are made as if they
-    had never been driven.
-    """
     raw = _raw_lap_index(root, cache_dir=cache_dir)
     gone = {str(s) for s in without}
     if gone:
@@ -1250,9 +1019,6 @@ def clean_lap_index(
 
 
 def _read_index_cache(cache_file: Path, sig: str) -> pd.DataFrame | None:
-    """The cached per-lap numbers when ``cache_file`` holds them for the
-    dataset signature ``sig``, else None; a file that cannot be read (cut
-    short by a killed run) is a miss, and is written again."""
     try:
         meta = pq.read_schema(cache_file).metadata or {}
         if meta.get(b"lapsim.signature", b"").decode() != sig:

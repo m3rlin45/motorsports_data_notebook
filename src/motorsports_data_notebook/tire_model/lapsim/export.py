@@ -1,27 +1,4 @@
-"""A pace table as the laps the heat chain reads (#208, "Adoption").
-
-A pace table (:mod:`.pace`) holds laps, not heat: a tyre's heat is of the
-force shares of the fit in hand, and they move with every retrain (leaving
-a cell out moves the same laps' heat by up to 11 % per tyre). So what a
-simulated entry is built from cannot be a row of heats written once. It is
-this: each knot's flying lap and out-lap **as production's chain bins
-them**, one-second means of speed and of the four non-negative parts of
-the accelerations (:class:`~.heat.LapBins`: the lateral the tyres hold,
-the longitudinal an accelerometer reads), which is everything
-:func:`~.heat.lap_heat` reads. A consumer splits the bins through its own
-shares (:meth:`TableExport.heat_knots`) with no solver, no track and
-nothing from ``workspace/``; the result is :meth:`.pace.PaceTable.heat_knots`
-of the same shares to the last bit, because it is the same arithmetic on
-the same bins.
-
-Between the knots everything is read log-log against the lap time, as the
-table is. :meth:`TableExport.lap_time_at` is the other way round: the lap
-time of a use, which is how an entry that is given no lap time supplies
-its own (the car's *fed use*, :func:`~.car_gate.fed_use`).
-
-This module imports nothing of the solver, so that the pressure model's
-build can read an export.
-"""
+"""A pace table as the laps the heat chain reads (#208, "Adoption")."""
 
 from __future__ import annotations
 
@@ -81,17 +58,7 @@ def _bins_from_dict(data: dict) -> LapBins:
 
 @dataclass
 class TableExport:
-    """The knots of a pace table as binned laps (module docstring).
-
-    ``use`` rises along the knots and ``lap_time_s`` falls, as in the
-    table. ``flying`` is each knot's lap; ``out`` each knot's part of an
-    out-lap from the pit exit's join to the line (None without a pit
-    exit), and ``rolling_s`` how long an out-lap has been rolling when it
-    joins (the track's; no heat is counted there). ``support`` and
-    ``assumes`` are the table's; ``made`` says when and at which commit
-    the laps were driven. A committed export (:mod:`.sim_export`) also
-    names its ``raw_car`` and holds its ``fed`` use (``{"use", ...}``: the
-    lap an entry stands for)."""
+    """The knots of a pace table as binned laps (module docstring)."""
 
     layout_id: str
     car: str

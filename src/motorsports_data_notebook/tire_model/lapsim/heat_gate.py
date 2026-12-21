@@ -1,23 +1,4 @@
-"""Gate D1's clauses on logged laps (lap simulation, issue #206).
-
-:mod:`.heat` is production's heat chain for one lap of any series, the
-seconds counted from the lap's start. Production itself bins a whole stint
-on its rolling clock (``statespace._bin_stint``) and sums a lap from the
-stint's bins (``statespace.lap_heat_share``). This gate sets the one
-against the other on the laps production fits, so that a heat computed
-by :mod:`.heat` for a simulated lap can be read beside production's:
-
-- **per lap and per stint**: the chain's heat over production's own
-  per-lap heat, from the same samples and the same shares;
-- **holes**: a lap with a window the sensor verdict discarded has no
-  heat in either;
-- **the phase of the bins**: what moving the bins' edges half a second
-  does to a lap's heat (production's edges fall where its stint's clock
-  puts them, a lap's own where the lap begins);
-- **smoothing**: issue #207 has both sides of a comparison smoothed over
-  0.5 s before the positive parts are taken, which this chain does not
-  do; how far the two are apart, on logged laps and on simulated ones.
-"""
+"""Gate D1's clauses on logged laps (lap simulation, issue #206)."""
 
 from __future__ import annotations
 
@@ -41,21 +22,14 @@ from .track import IMU_SOURCES
 
 logger = logging.getLogger(__name__)
 
-#: Mean over a car's laps of ``|log(chain / production)|``, per tyre.
 LAP_MAX = 0.01
-#: The same over its stints of the stint's mean log ratio.
 STINT_MAX = 0.003
-#: 90th percentile over laps of what half a second of bin phase moves.
 PHASE_MAX = 0.02
 PHASE_S = 0.5
-#: Half the window of #207 E0's smoothing.
 SMOOTH_HALF_S = 0.25
 
 
 def production_lap_heat(root: Path) -> pd.DataFrame:
-    """Production's own per-lap heat: the laps it fits, with ``q_lap_<tyre>``
-    from its stints' bins (``warmup_table.attach_lap_heat``) and the car
-    under the name its shares are fitted for."""
     from ..heat_experiment import prepare_laps_for_fit
     from ..warmup_table import attach_lap_heat
 
@@ -72,13 +46,6 @@ def _smooth(x: np.ndarray, t: np.ndarray) -> np.ndarray:
 
 
 def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = None):  # type: ignore[no-untyped-def]
-    """Walk the laps of ``laps`` (``session_id, lap_num, car``) as
-    production's chain sees them: per lap ``(session_id, car, lap_num,
-    hole, source, t, v, lat, lng, lat_lp, lng_lp, a, b)``, the moving
-    samples outside discarded windows of the sensor's series
-    (``lat_lp, lng_lp`` smoothed over 0.5 s) and the lap's span. A session
-    without a series, or of a car not in ``cars`` when it is given, is
-    skipped."""
     from ..statespace import MOVING_SPEED_MS, _session_timeseries
 
     known = None if cars is None else set(cars)
@@ -95,8 +62,6 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
         lng_all = kin["long_g"].to_numpy(float)
         has_source = "lat_source" in kin.columns
         src_all = kin["lat_source"].to_numpy() if has_source else np.full(len(kin), "imu")
-        # the kind of sensor the session logged with, as a label: in the tyres'
-        # frame (#376) the heat is GPS-derived and the verdict is carried beside
         kind_all = (
             kin["sensor_source"].fillna("").to_numpy()
             if "sensor_source" in kin.columns
@@ -112,8 +77,6 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
             kinds = {str(s) for s in src_all[on]}
             hole = "discard" in kinds
             moving_kinds = {str(s) for s in kind_all[on]} - {"discard", ""}
-            # a second through a discarded window has no known heat: its
-            # samples are left out, and the lap then lacks coverage
             keep = (np.nan_to_num(v, nan=0.0) > MOVING_SPEED_MS) & (src_all[on] != "discard")
             source = (
                 "imu"
@@ -138,13 +101,6 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
 
 
 def chain_lap_heat(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams]) -> pd.DataFrame:
-    """The chain of :mod:`.heat` on each lap of ``laps``
-    (:func:`production_lap_heat`), from the samples production bins:
-    ``q_<tyre>`` with the bins from the lap's start, ``phase_<tyre>``
-    with their edges :data:`PHASE_S` back, ``smooth_<tyre>`` with both
-    accelerations smoothed over 0.5 s first; ``hole`` says the lap holds
-    a discarded window (its heats are then NaN) and ``source`` what its
-    samples are (``imu``, ``gps`` or ``mixed``)."""
     rows: list[dict] = []
     for sid, car, lap_num, hole, source, t, v, lat, lng, lat_lp, lng_lp, a, b in _sensor_laps(
         root, laps, shares
@@ -165,12 +121,6 @@ def chain_lap_heat(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams
 def sensor_lap_bins(
     root: Path, laps: pd.DataFrame
 ) -> dict[tuple[str, int], tuple[LapBins, str, bool]]:
-    """Each lap of ``laps`` (``session_id, lap_num, car``) as production's
-    chain bins it, before any force shares: ``(session_id, lap_num) ->
-    (bins, source, hole)``. :func:`~.heat.lap_heat` of the bins is
-    :func:`chain_lap_heat`'s ``q_<tyre>`` to the last bit, so one read of
-    the timeseries serves every fit's shares (#208: a fold's heat is of
-    the fold's own shares)."""
     return {
         (sid, lap_num): (bin_1s(t, v, lat, lng, a, b), source, hole)
         for sid, _car, lap_num, hole, source, t, v, lat, lng, _lp, _lg, a, b in _sensor_laps(
@@ -234,11 +184,6 @@ def _tyres_frame_laps(  # type: ignore[no-untyped-def]
     tracks_dir: Path | None = None,
     cache_dir: Path | None = None,
 ):
-    """Walk the laps of ``laps`` in the frame a simulated lap is in: per
-    lap ``(session_id, car, lap_num, t, v, lat, along, a, b)``, the lap's
-    samples on the position clock and its span. Laps without geometry, a
-    track or a place in the lap index, or of a car not in ``cars`` when it
-    is given, are skipped."""
     index = geo.clean_lap_index(root, cache_dir=cache_dir)
     spans = index.set_index(["session_id", "lap_num"])[["t_start_s", "t_end_s", "layout_id"]]
     known = None if cars is None else set(cars)
@@ -281,12 +226,6 @@ def tyres_frame_lap_heat(
     tracks_dir: Path | None = None,
     cache_dir: Path | None = None,
 ) -> pd.DataFrame:
-    """The heat of each logged lap of ``laps`` (``session_id, lap_num,
-    car``) **in the frame a simulated lap is in**: the lap's own Doppler
-    lateral as the tyres hold it on the road's bank, and ``dV/dt`` with the
-    grade (what an accelerometer reads along the road), on the position
-    clock, through the chain. ``t_<tyre>`` per lap; laps without geometry,
-    a track or a place in the lap index are left out."""
     from .heat import series_heat
 
     rows: list[dict] = []
@@ -307,10 +246,6 @@ def tyres_frame_lap_bins(
     tracks_dir: Path | None = None,
     cache_dir: Path | None = None,
 ) -> dict[tuple[str, int], LapBins]:
-    """Each lap of ``laps`` binned in the frame a simulated lap is in,
-    before any force shares: ``(session_id, lap_num) -> bins``, of which
-    :func:`~.heat.lap_heat` is :func:`tyres_frame_lap_heat`'s ``t_<tyre>``
-    to the last bit."""
     return {
         (str(sid), n): bin_1s(t, v, lat, along, a, b)
         for sid, _car, n, t, v, lat, along, a, b in _tyres_frame_laps(
@@ -320,18 +255,9 @@ def tyres_frame_lap_bins(
 
 
 def frame_factor(both: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """``(factors, left)``: what brings a heat in the simulated lap's frame
-    to production's (#206's frame clause). ``both`` has, per logged lap,
-    production's chain on the sensor's series (``q_<tyre>``, with
-    ``source``) and the same lap in the simulated lap's frame
-    (``t_<tyre>``), with ``car, layout_id, session_id``.
-
-    ``factors``: per car, layout and source, the per-tyre median over the
-    laps of sensor-frame over tyres'-frame heat (``f_<tyre>``), with
-    ``laps`` and ``sessions``. ``left``: per car and source, what the
-    factor leaves session by session: the median and the 90th percentile
-    over sessions of the size of the session's mean log ratio less its
-    cell's, on the worst tyre."""
+    """``(factors, left)``: what brings a heat in the simulated lap's frame to production's (#206's
+    frame clause).
+    """
     cols = [f"r_{c}" for c in CORNERS]
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = pd.DataFrame(
@@ -391,7 +317,6 @@ def check_heat_chain(
         "windows) and production's fitted shares."
     )
 
-    # 1. Per lap.
     per_lap = (
         scored.groupby("car")
         .agg(
@@ -419,7 +344,6 @@ def check_heat_chain(
         )
     )
 
-    # 2. Per stint.
     stints = scored.groupby(["car", "session_id", "stint_id"])[ratio].mean().reset_index()
     per_stint = (
         stints.groupby("car")
@@ -445,7 +369,6 @@ def check_heat_chain(
         )
     )
 
-    # 3. Holes.
     holed = both[both["hole"]]
     no_heat = int(holed[[f"q_{c}" for c in CORNERS]].isna().all(axis=1).sum())
     missing = own.merge(got[["session_id", "lap_num", "hole"]], on=["session_id", "lap_num"])
@@ -461,7 +384,6 @@ def check_heat_chain(
         )
     )
 
-    # 4. The phase of the bins.
     phase = [f"p_{c}" for c in CORNERS]
     moved = scored[scored[phase].notna().all(axis=1)]
     per_phase = (
@@ -493,7 +415,6 @@ def check_heat_chain(
         )
     )
 
-    # 5. The 0.5 s smoothing of #207 E0.
     smooth = [f"s_{c}" for c in CORNERS]
     lp = scored[scored[smooth].notna().all(axis=1)]
     per_smooth = (
@@ -534,7 +455,6 @@ def check_heat_chain(
         )
     )
 
-    # What brings a simulated lap's heat to production's (#206's frame clause).
     in_frame = tyres_frame_lap_heat(root, own, shares, tracks_dir=tracks_dir, cache_dir=cache_dir)
     if len(in_frame):
         index = geo.clean_lap_index(root, cache_dir=cache_dir)

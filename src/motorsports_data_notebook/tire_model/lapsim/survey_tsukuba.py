@@ -36,14 +36,9 @@ class GsiSurface:
         return self.tiles._sample("dem5a", 15, lat.ravel(), lon.ravel()).reshape(lat.shape)
 
 
-# GSI photo in plane IX, rotated into the frame of the front straight.
-# The origin near the timing gate and rotation just orient the search.
 ORIGIN = 7753.93 + 16655.55j
 AXIS = np.exp(1j * np.angle(0.22239 + 0.97496j))
 
-# Stations on the metre-spaced walk. Mask timing and Dunlop gantries,
-# shadows of the trees on the back straight, the pit mouths and the
-# motorcycle diversion. Keep the broad car-course edge by its blue island.
 BRIDGE = {
     "left": (
         (0, 11),
@@ -54,7 +49,6 @@ BRIDGE = {
 }
 
 
-# Approximate station and width (m) from photo strips at changes in taper.
 WIDTH_PRIOR = [
     (125, 16),
     (210, 14),
@@ -79,13 +73,6 @@ WIDTH_PRIOR = [
 
 
 def _front_straight(photo: sv.Ortho, walk: sv.Walk) -> None:
-    """Fit the bright outside stripe and the dark pit wall.
-
-    The clearest extrema occur near the middle of the stripe and wall.
-    Shift each fit toward the track by approximately one photo pixel.
-    Continue the wall tangent through the pit exit up to the verge,
-    excluding the diagonal merge line from the physical boundary.
-    """
     from scipy.interpolate import CubicSpline
     from scipy.ndimage import gaussian_filter1d
 
@@ -113,8 +100,6 @@ def _front_straight(photo: sv.Ortho, walk: sv.Walk) -> None:
             / (nr.imag[active] + slope * nr.real[active])
         )
         if side == "right":
-            # Transition from the final corner via the pale dividing stripe.
-            # Fit the stripe in the straight's frame and intersect the normals.
             sx = np.array([-149, -142, -135, -125, -115, -105, -95, -85, -76, -65])
             sy = np.array(
                 [
@@ -133,7 +118,6 @@ def _front_straight(photo: sv.Ortho, walk: sv.Walk) -> None:
             pos = z0[active]
             normal = nr[active]
             before = pos.real < -72
-            # Newton steps solve for distance from the walk along each normal.
             fit[before] = 7
             for _ in range(5):
                 z1 = (pos - normal * fit)[before]
@@ -154,9 +138,6 @@ def _observe(
     from scipy.ndimage import gaussian_filter1d
 
     # In places only a faint white stripe precedes a much brighter barrier.
-    # Sample a central 3 m strip for the local road colour. Saturate
-    # deviations in both brightness and chroma, then pool along the road
-    # to keep alternating kerb colours from cancelling one another.
     offsets = np.arange(-11.0, 11.01, sd.BIN_M)
     z = line.x[:, None] + 1j * line.y[:, None] + 1j * np.exp(1j * line.heading[:, None]) * offsets
     y, a, b = so.colour_parts(so.ortho_bilinear(photo, z.real, z.imag))
@@ -170,9 +151,6 @@ def _observe(
     departure = gaussian_filter1d(np.clip(contrast, 0, 1.3), 2.0, axis=0, mode="wrap")
 
     def side(name: str, sign: int) -> tuple[np.ndarray, np.ndarray]:
-        # Prefer a rise across 1 m whose inboard side is still asphalt.
-        # At this resolution the rising gradient precedes the stripe.
-        # Move one quarter-metre bin towards the bright band.
         mask = departure[:, ::sign]
         rise = np.roll(mask, -2, axis=1) - np.roll(mask, 2, axis=1)
         score = rise - 0.5 * np.roll(mask, 5, axis=1)
@@ -189,9 +167,6 @@ def _observe(
 def trace_edges(photo: sv.Ortho, east: np.ndarray, north: np.ndarray) -> sv.Walk:
     from scipy.ndimage import gaussian_filter1d
 
-    # Two readings on successive sets of normals. The photo suggests
-    # wider pavement on the front straight and around both hairpins.
-    # Use that rough width as a weak prior, especially across gaps.
     line = sd._guide(photo, east, north, 10.5)
     stations, widths = np.asarray(WIDTH_PRIOR).T
     for penalty, mu in ((0.045, 140), (0.10, 1400)):
@@ -207,9 +182,6 @@ def trace_edges(photo: sv.Ortho, east: np.ndarray, north: np.ndarray) -> sv.Walk
             eps=1e-6,
         )
         width = gaussian_filter1d(width, 5.0, mode="wrap")
-        # A single edge can locate the middle, but it takes a pair to
-        # measure width. Penalise changes of taper and of curvature rate
-        # separately so a gradual widening need not kink the centre line.
         shift = (wl * (left - width / 2) - wr * (right - width / 2)) / (wl + wr + 0.05)
         old = line
         line = survey_line.fit_line(
@@ -256,8 +228,6 @@ def _profiles(result: sv.Survey) -> None:
     cs = c["cross_slope"]
     if not np.isfinite(z).all() or not np.isfinite(cs).all():
         raise ValueError("Incomplete Tsukuba road elevation coverage")
-    # A 5 m DEM pixel contributes to several sections. Smooth both
-    # profiles more strongly than with independent metre samples.
     prof = survey_line.fit_profile(z, cs, c["s_m"][1], closed=True, z_mu=65, cs_mu=2)
     c.update(
         z_m=prof.z,

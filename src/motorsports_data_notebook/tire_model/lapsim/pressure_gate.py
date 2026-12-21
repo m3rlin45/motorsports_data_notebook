@@ -1,44 +1,6 @@
-"""Gate F (#208): the pressure a simulated lap leads to at a track the car
-has not run, against paired real days (``lapsim check-pressure``).
-
-The question, as the owner approved it on 2026-11-24: **is the cold
-pressure the calculators would recommend from a simulated lap as near to
-the one a day's own logged laps give as another logged day is?** The
-mechanics are :mod:`.pressure`; this module is the folds, the arms and the
-report. The gate is a report in the form of gates C3, D2, D3 and E: it
-computes no pass or fail beyond the checks on its own harness.
-
-**A fold** is a pooled car at a track (production pools the formula cars
-and keys its tables by track): every session of the cell is left out of
-the fit, whether it could be scored or not, and the fold's model (its
-force shares, tau, K, kappa, compound multipliers and every other cell's
-entries) is what every arm is read through. A fold is fitted once and kept
-in ``workspace/lapsim/cache/pressure_folds/``.
-
-**A day** is a dry held-out session with three ordinary flying laps
-(:func:`~.pressure.mark_laps`); its recommendation is from its own heat at
-its own lap time (:func:`~.pressure.day_entry`). The figure of an arm is
-its distance from the day's recommendation in mbar, per pit-exit stint and
-tyre; a cell is a raw car at a track on one tyre: the median over days of
-the day's median stint. Two forms:
-
-- ``heat``, at a given lap time: every side at the day's lap time, on the
-  out-lap the fold model itself answers with (the same on every side).
-- ``chain``, nothing given: each side at the lap time and with the
-  out-lap its own entry supplies.
-
-**The arms.** ``other_day``: the yardstick, a logged day of the same raw
-car, powertrain and kind of source at the track. In ``heat`` it is the
-heat of up to three sessions of other days nearest in lap time, each from
-its laps nearest the day's lap time, the pair's lap-time gap kept; in
-``chain`` every other day as if it alone had written the entry.
-``ceiling``: the logged entry built without the day. ``sim``: the
-simulated entry (:func:`sim_cell`). ``other_layouts`` and ``fallback``:
-what the simulation replaces (#260). The planted controls: ``heat_up`` /
-``heat_down`` (the day's own heat times 1.05 and 0.95), ``low_power`` and
-``other_car`` (gate C3's wrong cars, driven through the same chain as the
-simulation), ``lap_up`` / ``lap_down`` (the simulation's own lap time
-moved by 1 %).
+"""Gate F compares simulated and logged cold-pressure recommendations in mbar for a held-out
+pooled-car/track cell. The strict calculator holdout instead compares hot-pressure MAE on matched
+folds. See docs/calculator_evaluation.md.
 """
 
 from __future__ import annotations
@@ -75,31 +37,20 @@ from .heat import CORNERS
 
 logger = logging.getLogger(__name__)
 
-#: A raw car's cell is scored with this many dry days, as in gate E.
 MIN_DAYS = 3
-#: How far past 1 a planted car's table runs: its knob is a free scale.
 FREE_KNOB = 2.0
-#: Leave-date-out folds: the reference level on cells the fit has seen.
 DATE_FOLDS = 10
-#: The planted errors: a heat scaled by this either way, a lap time by this.
 HEAT_PLANT = 0.05
 LAP_TIME_PLANT = 0.01
-#: The curve nodes two cars' simulated entries share before they are
-#: pooled: multiples of the reference lap time.
 POOL_GRID = np.exp(np.linspace(np.log(0.9), np.log(1.6), 14))
 WET = ("wet",)
 FORMS = ("heat", "chain")
 FORM_NAMES = {"heat": "heat, at a given lap time", "chain": "the whole chain, nothing given"}
-#: The simulated arms and how each one's table is built (:func:`~.pace.build_table`).
 SIM_ARMS: dict[str, dict] = {
     "sim": {},
     "low_power": {"power_scale": ch.POWER_CONTROL, "use_cap": False, "use_fast": FREE_KNOB},
     "other_car": {"use_cap": False, "use_fast": FREE_KNOB},
 }
-#: The source files a fold's fit is made by (beside ``tire_model/``: the
-#: loaders the fit reads the timeseries through): a cached fold is of
-#: their bytes. Every module these import is here, in :data:`_TYRES_SOURCES`
-#: or named with why it is not (the tests hold the list to the imports).
 _FIT_SOURCES = (
     "../tire_etl/kinematics.py",
     "../tire_etl/dataset.py",
@@ -123,8 +74,6 @@ _FIT_SOURCES = (
     "validate.py",
     "predict.py",
 )
-#: What a fold fitted in the tyres' frame is made by beside them (#376): the
-#: rebuilding of the series from GPS and the track, and the committed tracks.
 _TYRES_SOURCES = (
     "lapsim/tyres_frame.py",
     "lapsim/geometry.py",
@@ -134,8 +83,6 @@ _TYRES_SOURCES = (
     "lapsim/_kernel.py",
     "lapsim/session_lay.py",
 )
-#: The dataset's files a fold's fit reads beside its timeseries, laps,
-#: sessions and weather (keyed by :func:`_fit_signature` apart).
 _FIT_SIDECARS = (
     "sensor_blacklist.yaml",
     "tire_compounds.yaml",
@@ -152,16 +99,9 @@ def _shipped_aliases() -> dict[str, str]:
     return dict(CAR_FIT_ALIASES)
 
 
-# ------------------------------------------------------- production's side
-
-
 @dataclass
 class Production:
-    """The dataset as the pressure model reads it. ``sessions`` has every
-    session with its raw ``car`` and the ``pooled`` name the model fits it
-    under; ``raw_laps`` every lap, cleaned, usable or not; ``trained`` the
-    sessions that reach a fit (a usable lap with TPMS); ``conditions``
-    production's label of those; ``targets`` the team's hot pressures."""
+    """The dataset as the pressure model reads it."""
 
     root: Path
     sessions: pd.DataFrame
@@ -190,9 +130,6 @@ def load_production(root: Path) -> Production:
 
 
 def cell_sessions(prod: Production, pooled: str, track: str) -> list[str]:
-    """Every session of a (pooled car, track), whatever its status or
-    condition: what a fold leaves out of the fit (#208, finding 9a: a
-    session too short to be scored still reaches training)."""
     own = prod.sessions[
         (prod.sessions["pooled"] == pooled) & (prod.sessions["track_canonical"] == track)
     ]
@@ -229,13 +166,6 @@ _SHIPPED_POOLING = dict(_shipped_aliases())
 
 
 def split_pooling(own: tuple[str, ...]) -> dict[str, str]:
-    """An experiment's switch (#208, the owner's question of 2026-11-25:
-    does splitting the pooled formula car help?): fit the raw cars ``own``
-    as a pooled car of their own, named after the first, in place of the
-    one they are pooled under. It changes ``warmup_table.CAR_FIT_ALIASES``
-    for the process (every module reads that one dict) and gives the new
-    car the facts of the car it leaves; nothing is written. Returns the
-    pooling in force. A fold fitted under it is cached apart."""
     from ..heat_input import CAR_FACTS
     from ..warmup_table import CAR_FIT_ALIASES
 
@@ -254,9 +184,6 @@ def split_pooling(own: tuple[str, ...]) -> dict[str, str]:
 
 
 def _fit_signature(root: Path) -> str:
-    """What a cached fold is of: the dataset's files, the fit's source,
-    the sidecars a fit reads and, where it is not the shipped one, the
-    pooling of the cars."""
     from ..warmup_table import CAR_FIT_ALIASES
 
     h = hashlib.sha256(geo._index_signature(root).encode())
@@ -273,8 +200,6 @@ def _fit_signature(root: Path) -> str:
     for f in sorted(weather.glob("*/*.parquet")) if weather.exists() else []:
         st = f.stat()
         h.update(f"{f.name}:{st.st_mtime_ns}:{st.st_size};".encode())
-    # The air temperature where AMeDAS covers a session and the station's hours
-    # of the weather record (warmup_table._attach_weather, weather_record).
     stations = amedas_dir(Path(root))
     for f in sorted(stations.glob("*/*.parquet")) if stations.exists() else []:
         st = f.stat()
@@ -283,8 +208,6 @@ def _fit_signature(root: Path) -> str:
 
 
 def _tyres_signature() -> str:
-    """What a fit in the tyres' frame reads beside :func:`_fit_signature`:
-    the code that rebuilds the series and the committed tracks' bytes."""
     from ..heat_frame import default_tracks_dir
 
     h = hashlib.sha256(b"heat-frame:tyres")
@@ -305,16 +228,9 @@ def fold_model(
     heat_frame: str | None = None,
     leaks: tuple[str, ...] | frozenset[str] = (),
 ) -> dict[str, Any]:
-    """The pressure model fitted without ``ids``, nothing written under
-    the dataset, on heat in ``heat_frame`` (:mod:`..heat_frame`; None: the
-    frame in force). With ``cache_dir`` the fit is kept there, keyed by the
-    sessions left out, :func:`_fit_signature` and, in the tyres' frame,
-    :func:`_tyres_signature`: a fold is fitted once however often its arms
-    are scored. The sessions are laid on the tracks in place
-    (:func:`..heat_frame.laid_on`: a strict fold's own), which are in the
-    key too. Unless ``leaks`` has ``cleaning`` the drifting tyres are
-    flagged on the threshold of the sessions left
-    (:func:`..cleaning.holding_out`)."""
+    """The pressure model fitted without ``ids``, nothing written under the dataset, on heat in
+    ``heat_frame`` (:mod:`..heat_frame`; None: the frame in force).
+    """
     from ..cleaning import holding_out
     from ..heat_frame import SENSOR, laid_tracks, resolve
     from ..validate import _fit_fold
@@ -340,7 +256,6 @@ def fold_model(
         raise RuntimeError("a fold's fit has simulated entries placed in it: the export saw it")
     if path is not None:
         _write_whole(path, json.dumps(model))
-        # read back, so that a fold is the same numbers fitted now or found in the cache
         model = json.loads(path.read_text())
     return model
 
@@ -356,11 +271,9 @@ def _write_whole(path: Path, text: str) -> None:
 
 @dataclass
 class Held:
-    """A fold: the cell left out, the model fitted without it and the
-    held-out laps as that model reads them. ``days`` has one row per dry
-    session with a recommendation of its own (``session_id, raw_car,
-    date, layout_id, powertrain, source, lap_time_s``); ``entries`` those
-    sessions' :func:`~.pressure.day_entry`."""
+    """A fold: the cell left out, the model fitted without it and the held-out laps as that model
+    reads them.
+    """
 
     root: Path
     pooled: str
@@ -453,10 +366,6 @@ def hold_out(
 
 
 def date_folds(prod: Production, k: int = DATE_FOLDS) -> list[list[str]]:
-    """Leave-date-out: the dates with a session in a fit, in order, dealt
-    into ``k`` folds; a fold is every session of its dates, whatever the
-    car or the track (a held-out session then has no same-day sibling of
-    its cell in training, #208 finding 9b)."""
     own = prod.sessions[prod.sessions["session_id"].astype(str).isin(prod.trained)]
     dates = sorted(set(own["date"].astype(str)))
     folds = []
@@ -468,16 +377,8 @@ def date_folds(prod: Production, k: int = DATE_FOLDS) -> list[list[str]]:
     return folds
 
 
-# ----------------------------------------------------------- the lap sim's
-
-
 @dataclass
 class Sim:
-    """What gate C3 fits from, read once: the car tables and build laps by
-    family, the air, the tracks, each car's own fit (``full``) with its
-    days' shift points and gears, the laps the fed use is read from
-    (``fed``: one row per dry session, its median flying lap) and the dry
-    build laps of the model cars binned in both frames."""
 
     root: Path
     tracks_dir: Path | None
@@ -498,11 +399,6 @@ class Sim:
 
 
 def fed_laps(index: pd.DataFrame) -> pd.DataFrame:
-    """Per dry session of the lap index, its median flying lap, as the
-    pressure model takes a cell's (``cleaning``'s lap filter without the
-    TPMS: full laps of at least the shortest lap time and within the
-    slowest-lap limit of their stint's best), where three such laps
-    stand: ``session_id, car, date, layout_id, lap_time_s, laps``."""
     from ..cleaning import FilterConfig
 
     cfg = FilterConfig()
@@ -525,9 +421,7 @@ def load_sim(
     tracks_dir: Path | None,
     folds_dir: Path | None = None,
 ) -> Sim:
-    """:class:`Sim`, as gate C3 sets its folds up. ``folds_dir`` is where
-    the tracks from other cars are kept (gate B3's, and those built here
-    without a scored date); ``tracks_dir / "folds"`` when it is not given."""
+    """:class:`Sim`, as gate C3 sets its folds up."""
     if folds_dir is None and tracks_dir is not None:
         folds_dir = Path(tracks_dir) / "folds"
     index = geo.clean_lap_index(root, cache_dir=cache_dir)
@@ -589,14 +483,10 @@ def donor_laps(sim: Sim, raw_car: str, layout_id: str) -> pd.DataFrame:
 def donor_track(
     sim: Sim, raw_car: str, layout_id: str, without_date: str = ""
 ) -> trk.TrackModel | None:
-    """The track of ``layout_id`` from other classes' laps, none of them
-    of ``without_date`` (#208, finding 9c: a track holds no lap of the day
-    it is scored on), its curvature laid on the own track's nodes
-    (:func:`~.heat_match.laid_track`). None where the donors do not have
-    gate E's three days and thirty laps behind them: no track from another
-    class then exists at the layout, whatever the date. Gate B3's saved
-    track is taken where it is of exactly the donor laps asked for; any
-    other is built now and kept beside it."""
+    """The track of ``layout_id`` from other classes' laps, none of them of ``without_date`` (#208,
+    finding 9c: a track holds no lap of the day it is scored on), its curvature laid on the own
+    track's nodes (:func:`~.heat_match.laid_track`).
+    """
     laps = donor_laps(sim, raw_car, layout_id)
     if laps["date"].nunique() < ho.VOTE_DAYS or len(laps) < ho.VOTE_DONOR_LAPS:
         return None
@@ -642,13 +532,6 @@ def donor_track(
 
 @dataclass
 class SimCell:
-    """The simulation's side of a fold, for one car at the held-out
-    layout: the car fitted without the layout and the two planted cars
-    (``drives``), each one's fed use per raw car read at the car's other
-    layouts (``fed``), the frame factor carried from them under the
-    fold's shares (``factors`` by kind of source, ``factor_laps`` behind
-    each) and the tracks. ``neither`` says the track too has not seen the
-    car's class."""
 
     family: str
     layout_id: str
@@ -663,8 +546,6 @@ class SimCell:
     _raw_car: str
     _tracks: dict[str, trk.TrackModel] = field(default_factory=dict)
     _sources: dict[tuple, pr.SimSource | None] = field(default_factory=dict)
-    #: The one track every day of the cell is driven on, where it is given
-    #: (:func:`seen_cell`: the layout's track built without a fold's dates).
     _fixed: trk.TrackModel | None = None
 
     def track(self, date: str) -> trk.TrackModel:
@@ -719,14 +600,6 @@ class SimCell:
         *,
         setup: bool = False,
     ) -> pr.Entry | None:
-        """The entry of a lap driven for the asking, with no table (the
-        shootout's direct simulation): the fitted car with the day's
-        powertrain in the session's air, the knob solved for
-        ``lap_time_s``, the out-lap driven at that knob from the pit
-        exit's join; its heat through the chain and the cell's shares, in
-        production's frame (``factor``). The shift point and the gears are
-        the powertrain's own, or with ``setup`` the day's logged ones.
-        None where the car has no lap of that lap time."""
         from . import solver as sv
         from .heat import bin_1s, lap_heat, sim_series
 
@@ -787,7 +660,6 @@ def sim_cell(sim: Sim, raw_car: str, layout_id: str, share: ShareParams) -> SimC
     )
     drives: dict[str, cg.Drive | None] = {"sim": None, "low_power": None, "other_car": None}
     if unseen is not None:
-        # the table's support: the car's logged range of use at its other layouts
         ranged = cm.CarModel.from_json(unseen.model.to_json())
         ranged.meta = {
             **unseen.model.meta,
@@ -880,13 +752,6 @@ def without_sessions(tables: smp.CarTables, held: set[str]) -> smp.CarTables:
 def held_out_drive(
     sim: Sim, family: str, held: set[str]
 ) -> tuple[cg.Drive | None, dict, pd.DataFrame]:
-    """A car with the sessions ``held`` out of everything it is made of,
-    at every layout: ``(drive, fed, rows)``. The car model is fitted from
-    the sample tables without them, its limit, its driver's braking use
-    and its typical use read on the laps that are left (as a fold of gate
-    C3, with sessions in place of a day); ``fed`` is the fed use per raw
-    car from the sessions that are left (:func:`~.car_gate.fed_use`) and
-    ``rows`` the build laps that are left."""
     tables = without_sessions(ch.car_only(sim.tables, family), held)
     rows = sim.rows[~sim.rows["session_id"].astype(str).isin(held)]
     best = cg.day_best_laps(rows, family)
@@ -913,22 +778,10 @@ def held_out_drive(
     return drive, cg.fed_use(drive, sim.tracks, left), rows
 
 
-#: What the strict holdout (the default) closes, each reachable again by
-#: ``check-pressure-holdout --held-out-leak`` to measure what it was worth:
-#: ``tracks`` (the committed tracks, built from every session's laps),
-#: ``cars`` (the car's inputs read with the held-out sessions in them) and
-#: ``compounds`` (the compound the production EM inferred for a held-out
-#: session from its own temperatures).
 LEAKS = ("tracks", "cars", "compounds", "cleaning")
 
 
 class SignalStore:
-    """Each session's signals (:func:`.samples.session_signals`, of its own
-    files alone: the first step of its sample tables) made once a run and
-    read by every fold of every worker: kept as files in ``directory``
-    (written whole, :func:`_write_whole`'s way), or in the process without
-    one. Keyed by the session, its layout and the laps its frame record is
-    measured on."""
 
     def __init__(self, root: Path, directory: Path | None = None) -> None:
         self.root = Path(root)
@@ -960,14 +813,9 @@ class SignalStore:
 
 @dataclass
 class FoldSim:
-    """The simulation's side of a strict fold (:func:`fold_sim`): what the
-    car is made of with the fold's sessions out of it. ``tracks`` are the
-    tracks the car is fitted and driven on (the fold's own where it has
-    one, the committed one elsewhere; a layout with neither is not
-    there), ``tables`` the sample tables of the sessions left (laid on
-    those tracks), ``rows`` and ``fed`` the build laps and fed laps of the
-    lap index made without the fold's sessions, ``lap_time`` their lap
-    times and ``no_track`` the layouts whose own track could not be built."""
+    """The simulation's side of a strict fold (:func:`fold_sim`): what the car is made of with the
+    fold's sessions out of it.
+    """
 
     tracks: dict[str, trk.TrackModel]
     tables: smp.CarTables
@@ -984,19 +832,10 @@ def fold_sim(
     signals: SignalStore,
     families: Iterable[str] | None = None,
 ) -> FoldSim:
-    """:class:`FoldSim` of a fold that holds the sessions ``held`` out, on
-    the fold's own tracks ``fold_tracks`` (layout -> its track, None where
-    the sessions left cannot support one; empty: the committed tracks).
-    The lap index's verdicts are made without ``held``; a layout whose
-    track is the fold's has its sessions' sample tables laid on it again
-    from their signals (``signals``); every other layout's are the run's,
-    without ``held``.
-
-    ``families``: the cars the fold will drive (:func:`fold_drive`); only
-    their sessions are laid again, and the tables hold no other car's rows
-    at those layouts. A car's own rows and speed traces are the same
-    either way: each session's tables are its own, and a car's are read
-    by its own rows (:meth:`.samples.CarTables.lap_speeds`)."""
+    """:class:`FoldSim` of a fold that holds the sessions ``held`` out, on the fold's own tracks
+    ``fold_tracks`` (layout -> its track, None where the sessions left cannot support one; empty:
+    the committed tracks).
+    """
     held = {str(s) for s in held}
     index = geo.clean_lap_index(sim.root, cache_dir=sim.cache_dir, without=held)
     laid = {k: v for k, v in fold_tracks.items() if v is not None}
@@ -1058,13 +897,6 @@ def fold_sim(
 def fold_drive(
     sim: Sim, fold: FoldSim, family: str, held: set[str]
 ) -> tuple[cg.Drive | None, dict, pd.DataFrame]:
-    """:func:`held_out_drive` of a strict fold: the car made, as
-    :func:`load_sim` makes it, of ``fold`` alone (:func:`fold_sim`): its
-    model fitted on the sample tables of the sessions left, its shift
-    points and gears per day from that fit (a day with no session left
-    has none, as a day never logged), its braking use read on the laps
-    left, its limit and typical use on their best laps, on the fold's
-    tracks; ``fed`` from the fed laps left."""
     own = ch.car_only(fold.tables, family)
     best = cg.day_best_laps(fold.rows, family)
     if own.throttle.empty or best.empty:  # no build lap of the car is left
@@ -1079,8 +911,6 @@ def fold_drive(
     if drive is None:
         return None, {}, fold.rows
     ranged = cm.CarModel.from_json(drive.model.to_json())
-    # solved at a layout when its range is read (a pace table's support at
-    # the layouts the fold's sessions are at): the same ranges, fewer laps
     ranged.meta = {
         **drive.model.meta,
         "use_range": cg.UseRanges(drive, fold.tracks, fold.rows, family),
@@ -1101,19 +931,6 @@ def seen_cell(
     *,
     fold_decides: bool = False,
 ) -> SimCell | None:
-    """The simulation's side of a cell the car *has* run, for a fold that
-    holds the sessions ``held`` out: the simulation as the heat source
-    where the calculator has logged laps. **The holdout applies to every
-    model under the entry**: the car model, its limit, the driver's
-    braking use and the typical use (:func:`held_out_drive`); the track's
-    curvature (``track``: :func:`track_without`); the frame factor (the
-    car's build laps that are left at the layout, per kind of source; its
-    other layouts' where the layout has too few of that kind); and the
-    fed use (the raw car's own sessions that are left at the layout; the
-    median over its layouts where it has none). ``memo`` keeps a fold's
-    car per family between cells. With ``fold_decides`` whether the cell
-    has a car is the fold's alone (``memo``'s car of the sessions left),
-    not the run's; given a ``track`` the cell is on it."""
     family = cm.family_of(raw_car)
     if not fold_decides and family not in sim.full:
         return None
@@ -1156,12 +973,7 @@ def seen_cell(
     )
 
 
-# ---------------------------------------------------------------- the arms
-
-
 def _bare(entry: pr.Entry) -> pr.Entry:
-    """An entry with no out-lap of its own: the fold model's lookup then
-    answers, the same on every side of a comparison at a given lap time."""
     return replace(entry, out_s=None, out_q=None)
 
 
@@ -1172,10 +984,6 @@ def _recommend(
     lap_time_s: float | None,
     condition: str = "dry",
 ) -> pd.DataFrame:
-    """The recommendations for a session's stints from ``entry`` placed
-    in the fold's model as the cell's entry for ``condition`` (None: the
-    fold model as it stands), at each flying lap of
-    :data:`~.pressure.FLYING_LAPS`."""
     model = held.model
     if entry is not None:
         model = pr.place(held.model, held.track, held.pooled, condition, entry)
@@ -1187,8 +995,6 @@ def _recommend(
 
 
 def _pairs(held: Held, day: dict) -> pd.DataFrame:
-    """The sessions a day can be paired with: other dates of the same raw
-    car, powertrain and kind of source at the track."""
     d = held.days
     same = (
         (d["raw_car"] == day["raw_car"])
@@ -1200,10 +1006,6 @@ def _pairs(held: Held, day: dict) -> pd.DataFrame:
 
 
 def other_day_arms(held: Held, day: dict) -> list[dict]:
-    """The yardstick's arms for one day (``other_day``): at the day's lap
-    time, up to three sessions of other days nearest in lap time, each
-    read from its laps nearest the day's lap time; given nothing, each
-    other day as if it alone had written the entry."""
     t_day = float(day["lap_time_s"])
     laps = held.laps[held.laps["condition"] == "dry"]
     pairs = _pairs(held, day)
@@ -1248,18 +1050,6 @@ def other_day_arms(held: Held, day: dict) -> list[dict]:
 
 
 def day_arms(held: Held, day: dict, cell: SimCell | None, *, seen: bool = False) -> list[dict]:
-    """Every arm's entry for one day, in both forms: dicts of ``arm,
-    form, entry`` (None: the fold model as it stands), ``lap_time_s``
-    (the lap time typed in; None: the entry's own), ``pick`` and, where
-    they apply, ``gap`` (the log of a paired day's lap time over the
-    day's), ``status`` and ``use``. The form ``tpms`` marks the entries
-    pressure against the TPMS is scored with (S2: production's own
-    inputs, the entry as it would be written).
-
-    ``seen`` is for a model that has the day's cell (a fold that leaves
-    the day's date out, or the model as shipped): the arms are then
-    ``entry``, the model as it stands, which is the calculator as it is,
-    and the yardstick."""
     root = held.root
     sid, t_day = day["session_id"], float(day["lap_time_s"])
     own = held.entries[sid]
@@ -1288,10 +1078,8 @@ def day_arms(held: Held, day: dict, cell: SimCell | None, *, seen: bool = False)
     out.append({"arm": "own_heat", "form": "tpms", "entry": own})
     laps = held.laps[held.laps["condition"] == "dry"]
     out += other_day_arms(held, day)
-    # the ceiling: the raw car's logged entry at the cell, built without the day
     rest = laps[(laps["raw_car"] == day["raw_car"]) & (laps["date"] != day["date"])]
     ceiling = pr.logged_entry(root, rest, held.share) if len(rest) else None
-    # the same from every raw car pooled under the model's name: what the calculators read
     pooled_rest = laps[laps["date"] != day["date"]]
     pooled = None
     if pooled_rest["raw_car"].nunique() > 1:
@@ -1332,7 +1120,6 @@ def day_arms(held: Held, day: dict, cell: SimCell | None, *, seen: bool = False)
                     "gap": float(np.log(others.lap_time_s / t_day)),
                 }
             )
-        # against the TPMS the heat is unscaled at the lap time that is typed in
         out.append({"arm": "other_layouts", "form": "tpms", "entry": others.at_lap_time(typed)})
     out.append({"arm": "fallback", "form": "heat", "entry": None, "lap_time_s": t_day})
     out.append({"arm": "fallback", "form": "chain", "entry": None, "lap_time_s": None})
@@ -1343,12 +1130,6 @@ def day_arms(held: Held, day: dict, cell: SimCell | None, *, seen: bool = False)
 
 
 def sim_arms(cell: SimCell, day: dict) -> list[dict]:
-    """The simulated arms' entries for one day (see :func:`day_arms`):
-    the simulation and the two planted cars in both forms, the
-    simulation's lap time moved either way in ``chain``, and in ``heat``
-    the simulation's table read two other ways (``sim_direct``: log-log
-    at the day's lap time, no entry curve; ``sim_9``: an entry of nine
-    curve nodes, as the calculators' logged curves have)."""
     t_day = float(day["lap_time_s"])
     factor = cell.factors.get(str(day["source"]))
     out: list[dict] = []
@@ -1361,7 +1142,6 @@ def sim_arms(cell: SimCell, day: dict) -> list[dict]:
             continue
         entry = src.entry(factor, use=use, source=arm)
         if entry is None:
-            # the car has no lap at its fed use on this track: a miss, kept
             out.append({"arm": arm, "form": "chain", "entry": None, "status": pr.NO_SOLUTION})
             out.append({"arm": arm, "form": "heat", "entry": None, "status": pr.NO_SOLUTION})
             continue
@@ -1449,14 +1229,6 @@ def pool_weights(prod: Production, pooled: str, left_out: list[str]) -> dict[str
 def pooled_sim_arms(
     cells: dict[str, SimCell | None], weights: dict[str, float], day: dict
 ) -> list[dict]:
-    """The pooled simulated entry for one day, where the model pools more
-    than one raw car (``sim_pooled``, both forms): each raw car's table of
-    its latest powertrain read at one reference lap time (the weighted
-    geometric mean of the lap times of their fed uses) on shared nodes,
-    and pooled (:func:`~.pressure.pooled_entry`). A raw car with no fed
-    use, no table or no frame factor for the day's kind of source has no
-    part in it. Nothing where the pooled entry would be the day's own raw
-    car's alone (then it is the ``sim`` arm)."""
     t_day = float(day["lap_time_s"])
     parts = []
     for raw_car, weight in sorted(weights.items()):
@@ -1493,13 +1265,6 @@ def pooled_sim_arms(
 
 
 def wet_arms(held: Held, day: dict, cell: SimCell | None) -> list[dict]:
-    """The arms of a wet day, at the day's lap time (``heat``;
-    the lap time of a wet entry is typed in, #261): the day's own;
-    ``other_day``, which in the wet is another session **of the same day**
-    (D2's form: wet days do not repeat), same raw car, powertrain, kind of
-    source and condition, up to three nearest in lap time; the simulation
-    (the dry table read at the wet lap time, no wet term: gate D2); the
-    planted heat; the fold model as it stands (``fallback``)."""
     sid, t_day = day["session_id"], float(day["lap_time_s"])
     own = held.entries[sid]
     out: list[dict] = [{"arm": "day", "form": "heat", "entry": _bare(own), "lap_time_s": t_day}]
@@ -1562,29 +1327,7 @@ def score_cell(
     weights: dict[str, float] | None = None,
     sessions: set[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """``(rows, tpms)`` of a fold's cell.
-
-    ``rows``: every arm's distance from the day's own recommendation, per
-    day, pit-exit stint, tyre, flying lap and form: ``d_mbar`` (the arm's
-    cold pressure less the day's) with ``pooled, track, raw_car, date,
-    session_id, stint_id, corner, n, form, arm, pick, gap, status, use``.
-    A simulated arm with no lap keeps a row with a NaN distance and the
-    status ``no_solution``.
-
-    ``tpms``: pressure against the TPMS (S2), which is reported and never
-    ranks: per arm with a ``tpms`` entry, the holdout's own rows
-    (production's inputs: the session's 25th-percentile lap time typed
-    in), every scored lap and tyre, with ``resid_mbar``, ``flying_lap``,
-    ``pit_exit`` and whether the row is ``after_dropped`` or
-    ``after_cool_down`` (:func:`~.pressure.mark_laps`). :func:`at_lap`
-    takes the rows S2 is read on.
-
-    ``cells`` is the simulation's side per raw car (None: no simulated
-    arm); ``seen`` as in :func:`day_arms`; ``wet`` scores the days with
-    :func:`wet_arms` (the held days are then wet ones);
-    ``weights`` (:func:`pool_weights`) adds the pooled simulated entry;
-    with ``sessions`` only those days are scored (the others are there to
-    be paired with)."""
+    """``(rows, tpms)`` of a fold's cell."""
     from ..validate import _score_fold_laps
 
     rows: list[pd.DataFrame] = []
@@ -1707,19 +1450,11 @@ def tpms_table(tpms: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index()
 
 
-# -------------------------------------------------------------- the scores
-
 _STINT = ["pooled", "track", "raw_car", "date", "session_id", "stint_id", "corner", "n", "form"]
 _CELL = ["pooled", "track", "raw_car", "corner", "n", "form"]
 
 
 def by_stint(rows: pd.DataFrame) -> pd.DataFrame:
-    """One row per stint, tyre, flying lap, form and arm: ``size`` (the
-    median over the arm's picks of the size of its distance from the
-    day's recommendation, mbar), ``signed`` (the median of the distance),
-    ``gap`` (the median of the size of the picks' lap-time gaps),
-    ``picks`` and ``status``. A pick with no lap (``no_solution``) has an
-    infinite size: a miss, never dropped."""
     if rows.empty:
         return rows
     df = rows.assign(
@@ -1743,8 +1478,6 @@ def by_stint(rows: pd.DataFrame) -> pd.DataFrame:
 
 
 def _cells(own: pd.DataFrame) -> pd.DataFrame:
-    """Stint rows as cells: per raw car, track, tyre, flying lap, form and
-    arm the median over days of the day's median stint."""
     cols = ["size", "signed", "gap", "gap_signed"]
     days = own.groupby(_CELL + ["arm", "date"], sort=False)[cols].median()
     got = days.groupby(_CELL + ["arm"], sort=False)[cols].median()
@@ -1756,13 +1489,10 @@ def _cells(own: pd.DataFrame) -> pd.DataFrame:
 
 
 def by_cell(stints: pd.DataFrame, beside: str = "other_day") -> pd.DataFrame:
-    """One row per raw car, track, tyre, flying lap, form and arm: the
-    median over days of the day's median stint of ``size``, ``signed`` and
-    ``gap``, with ``days`` and ``stints``. Only the stints that the arm
-    ``beside`` also has are counted (a day with no pair is listed, not
-    scored). An arm that lacks some of those stints is on fewer rows than
-    ``beside`` here: two arms are set against each other by
-    :func:`attain`, on the rows both have."""
+    """One row per raw car, track, tyre, flying lap, form and arm: the median over days of the day's
+    median stint of ``size``, ``signed`` and ``gap``, with ``days`` and ``stints``. Only the stints
+    that the arm ``beside`` also has are counted (a day with no pair is listed, not scored).
+    """
     if stints.empty:
         return stints
     keys = stints.loc[stints["arm"] == beside, _STINT].drop_duplicates()
@@ -1770,11 +1500,10 @@ def by_cell(stints: pd.DataFrame, beside: str = "other_day") -> pd.DataFrame:
 
 
 def attain(stints: pd.DataFrame, arm: str, beside: str = "other_day") -> pd.DataFrame:
-    """``arm`` beside ``beside``, cell by cell (a raw car at a track on
-    one tyre), **on the stints both have**: ``size`` and ``signed`` of the
-    arm, ``beside`` the size of the other, ``scored`` (:data:`MIN_DAYS`
-    days) and ``passed`` (the arm is no further from the day than the
-    other is). ``stints`` is :func:`by_stint`'s rows of one form."""
+    """``arm`` beside ``beside``, cell by cell (a raw car at a track on one tyre), **on the stints
+    both have**: ``size`` and ``signed`` of the arm, ``beside`` the size of the other, ``scored``
+    (:data:`MIN_DAYS` days) and ``passed`` (the arm is no further from the day than the other is).
+    """
     if stints.empty:
         return stints
     mine = stints[stints["arm"] == arm]
@@ -1812,9 +1541,6 @@ def tally(att: pd.DataFrame) -> dict:
     }
 
 
-# ----------------------------------------------- the checks on the harness
-
-
 def identity_check(model: dict[str, Any], prep: Any) -> tuple[bool, int]:
     """An entry read from the fold's model and placed again is the rows it
     was read from, and the holdout scored on that model is the holdout,
@@ -1845,15 +1571,6 @@ def identity_check(model: dict[str, Any], prep: Any) -> tuple[bool, int]:
 def materialised_check(
     model: dict[str, Any], prep: Any, logged: set[tuple[str, str]]
 ) -> tuple[int, int, int]:
-    """With an entry materialised in every cell that has no logged laps
-    (``logged``: the (car, track) cells of the whole dataset; the entries
-    here are stand-ins, the car's first entry at another track), is the
-    holdout of the cells that have theirs the same holdout, row for row?
-    ``(moved, moved_on_a_fallback, rows)``: the rows of cells with an
-    entry in the fold model that changed (none, if an entry for another
-    cell touches nothing), the rows of cells without one that did (they
-    rest on the lookups' fallback, which reads other cells), and the rows
-    compared."""
     from ..validate import _score_fold_laps
 
     cars = sorted({r["car"] for r in model["g2_typ_by_track_car_cond"]})
@@ -1895,9 +1612,6 @@ def left_in(held: Held) -> int:
     )
 
 
-# ---------------------------------------------------------------- the gate
-
-
 def _fmt_cells(att: pd.DataFrame) -> pd.DataFrame:
     cols = ["raw_car", "track", "corner", "days", "stints", "size", "signed", "beside"]
     cols += ["beside_gap", "scored", "passed"]
@@ -1913,12 +1627,9 @@ def check_pressure(
     simulate: bool = True,
     dates: bool = True,
 ) -> GateReport:
-    """Gate F (module docstring). ``simulate=False`` stops at the
-    yardstick: the folds, the cells, another day against a day, the
-    ceiling and what the simulation replaces, with no simulated lap in
-    it. That is the gate's first output, to be read before any simulated
-    lap is scored. ``dates=False`` leaves the leave-date-out folds out
-    (:data:`DATE_FOLDS` more fits)."""
+    """Compare each arm's cold recommendation with the held-out day's, per stint and tire. The
+    other-day arm supplies the logged yardstick.
+    """
     rep = GateReport("F", "the pressure a simulated lap leads to (`lapsim check-pressure`)")
     prod = load_production(root)
     table = cell_table(prod)
@@ -1970,13 +1681,11 @@ def check_pressure(
                 "cell_rows_in_model": left_in(held),
             }
         )
-        # the layout a raw car's laps at the track are of (the cell's most common)
         layout = _majority(list(held.laps["layout_id"])) if len(held.laps) else ""
         weights = pool_weights(prod, pooled, ids)
         raw_cars = sorted(set(held.days["raw_car"]) | set(weights))
         cells = _sim_cells(raw_cars, {r: layout for r in raw_cars}, held.share)
         rows, tpms = score_cell(held, cells, weights=weights)
-        # after the scoring: a cell's tracks are built as its days ask for them
         scored = set(held.days["raw_car"])
         sim_rows += [
             _sim_row(pooled, track, k, c) for k, c in cells.items() if c is not None and k in scored
@@ -1984,8 +1693,6 @@ def check_pressure(
         all_rows.append(rows)
         all_tpms.append(tpms)
         day_rows.append(held.days.assign(pooled=pooled, track=track))
-        # the wet days of the cell: the same fold, and the fold with the
-        # car's wet sessions elsewhere left out too
         wet = held_of(prod, model, prep, pooled, track, len(ids), conditions=WET)
         if len(wet.days):
             wet_cells = _sim_cells(
@@ -2018,7 +1725,6 @@ def check_pressure(
     tpms = pd.concat([t for t in all_tpms if len(t)], ignore_index=True)
     days = pd.concat(day_rows, ignore_index=True) if day_rows else pd.DataFrame()
 
-    # the chronological first visit: a fit of what was logged before the car first ran the track
     visit_rows: list[pd.DataFrame] = []
     for pooled, track, date in first_visits(prod, days) if dates else []:
         after = sorted(prod.sessions.loc[prod.sessions["date"] >= date, "session_id"].astype(str))
@@ -2045,7 +1751,6 @@ def check_pressure(
             )
         logger.info("pressure: first visit of %s to %s on %s scored", pooled, track, date)
 
-    # leave-date-out: the reference level on cells the fit has seen
     seen_rows, seen_tpms = [], []
     logged = {(str(r.pooled), str(r.track)) for r in table.itertuples()}
     for k, ids in enumerate(date_folds(prod) if dates else []):
@@ -2053,8 +1758,6 @@ def check_pressure(
         if got is None:
             continue
         model, prep = got
-        # every session's laps through this fold's model: the held-out days are
-        # scored, the others are the days they are paired with
         every = _prepare_fold_laps(prod.root, sorted(prod.trained), model)
         present = prep.full[["car", "track_canonical"]].drop_duplicates()
         out_ids, fold_memo = set(ids), {}  # type: ignore[var-annotated]
@@ -2097,7 +1800,6 @@ def check_pressure(
     seen = pd.concat([r for r in seen_rows if len(r)], ignore_index=True) if seen_rows else None
     seen_t = pd.concat([t for t in seen_tpms if len(t)], ignore_index=True) if seen_tpms else None
 
-    # the calculator as shipped: tire_model.json, every day in its fit
     shipped, shipped_t = None, None
     artifact = Path(root) / "tire_model.json"
     from ..heat_frame import current, frame_of
@@ -2128,7 +1830,6 @@ def check_pressure(
 
     stints = by_stint(rows)
     if cache_dir is not None:
-        # the rows behind the report, for whoever reads a miss: not a cache
         out = Path(cache_dir) / "pressure_rows"
         out.mkdir(parents=True, exist_ok=True)
         rows.to_parquet(out / "rows.parquet")
@@ -2155,9 +1856,6 @@ def check_pressure(
 
 
 def first_visits(prod: Production, days: pd.DataFrame) -> list[tuple[str, str, str]]:
-    """``(pooled car, track, date)`` of each cell's first scored day, where
-    the pooled car had a session in a fit at another track before it:
-    the visits a fit of what was logged before them can be scored on."""
     if days.empty:
         return []
     trained = prod.sessions[prod.sessions["session_id"].astype(str).isin(prod.trained)]
@@ -2183,10 +1881,6 @@ def report_current(
     seen_t: pd.DataFrame | None,
     shipped_t: pd.DataFrame | None,
 ) -> None:
-    """The calculator as it is today by the same measure, beside the
-    simulation: at a cell it has no logged laps for (the fallback as
-    coded, on the cell folds), at a cell it has (its own entry, with the
-    day's date left out of the fit) and as shipped (the day in the fit)."""
 
     def _five(frame: pd.DataFrame | None) -> pd.DataFrame:
         if frame is None or frame.empty:
@@ -2300,7 +1994,6 @@ def report_nfold(rep: GateReport, seen: pd.DataFrame | None, seen_t: pd.DataFram
     lines, cells, heads = [], [], []
     for form in FORMS:
         own = stints[stints["form"] == form]
-        # the two on the stints both have, and the yardstick has
         keys = own.loc[own["arm"] == "sim", _STINT].merge(
             own.loc[own["arm"] == "entry", _STINT], on=_STINT
         )
@@ -2481,8 +2174,6 @@ def report_wet(rep: GateReport, wet_rows: list[pd.DataFrame], wet_days: list[pd.
 def report_first_visit(
     rep: GateReport, visit_rows: list[pd.DataFrame], rows: pd.DataFrame, tpms: pd.DataFrame
 ) -> None:
-    """Reported: the first day a car ran a track, under a fit of what was
-    logged before it, beside the same day under the cell's fold."""
     frames = [r for r in visit_rows if len(r)]
     if not frames:
         return
@@ -2645,8 +2336,6 @@ def report_harness(rep: GateReport, checks: pd.DataFrame) -> None:
 
 
 def _arm_table(main: pd.DataFrame, arms: tuple[str, ...], form: str) -> pd.DataFrame:
-    """Per arm in one form: its cells beside the yardstick's, each on the
-    stints the arm and the yardstick both have."""
     own = main[main["form"] == form]
     out = []
     for arm in arms:
@@ -2939,10 +2628,6 @@ def report_tpms(rep: GateReport, tpms: pd.DataFrame, seen: pd.DataFrame | None) 
 
 
 def _lap_time_detail(chain: pd.DataFrame) -> str:
-    """With nothing given, each side's lap-time error in per cent and in
-    mbar: the simulation's, the ceiling's and another day's, the mbar
-    being the error times what 1 % of lap time is worth in the cell (half
-    the distance between the simulation's lap time moved up and down)."""
     wide = chain.pivot_table(index=_STINT, columns="arm", values="signed", aggfunc="first")
     if not {"lap_up", "lap_down"} <= set(wide.columns):
         return ""
@@ -3014,8 +2699,6 @@ def report_simulation(
         att["neither"] = [(r, t) in neither for r, t in zip(att["raw_car"], att["track"])]
         got_n, got_c = tally(att[att["neither"]]), tally(att[~att["neither"]])
         table = _arm_table(main, arms + ("ceiling", "other_layouts", "fallback"), form)
-        # cells in which the simulation is nearer the day than an arm, and further:
-        # on the stints the two and the yardstick all have
         paired = own.merge(own.loc[own["arm"] == "other_day", _STINT].drop_duplicates(), on=_STINT)
         won = []
         for arm in table["arm"]:
@@ -3028,7 +2711,6 @@ def report_simulation(
                 else ""
             )
         table["sim_nearer / further"] = won
-        # the rows: the yardstick's stints, and those the simulation has of them
         yard = by_cell(own)
         yard = yard[yard["arm"] == "other_day"][_CELL + ["stints", "days"]].rename(
             columns={"stints": "yardstick_stints", "days": "yardstick_days"}
@@ -3077,7 +2759,6 @@ def report_simulation(
                 detail,
             )
         )
-    # the cells with too few days for a pair of days to mean anything
     listed = []
     for form in FORMS:
         cells = by_cell(main[main["form"] == form], beside="sim")
@@ -3110,7 +2791,6 @@ def report_simulation(
                 ),
             )
         )
-    # the entry as the calculators read it, and N = 10
     heat = by_cell(main[main["form"] == "heat"], beside="sim")
     read = heat[heat["arm"].isin(["sim", "sim_9", "sim_direct"])]
     if len(read):
@@ -3157,14 +2837,6 @@ def report_simulation(
             )
 
 
-# ------------------------------------- the standing holdout, on simulated heat
-
-
-#: The calculators of the standing holdout: the current one, and the
-#: simulation-based one as a precomputed pace table, as a lap driven
-#: directly (with the powertrain's own shift point and gears, and with
-#: the day's logged ones), and as it is served (:mod:`.served`: the
-#: table's heat with the cell's logged out-lap).
 HOLDOUT_ARMS = ("calculator", "table", "direct", "direct_setup", "served")
 ARM_NAMES = {
     "calculator": "the current calculator",
@@ -3173,14 +2845,10 @@ ARM_NAMES = {
     "direct_setup": "simulation, driven directly with the day's shift point and gears",
     "served": "simulation, as served (the table with the cell's logged out-lap, as shipped)",
 }
-#: The rules the ``served`` arm places its entry by (:mod:`.served`); the
-#: committee's (``served.COMMITTEE``) or the shipping ones.
 SERVED_RULES_DEFAULT = "shipping"
 
 
 def heats_in_tyres_frame() -> bool:
-    """Is the heat handed out now in the tyres' frame (:mod:`..heat_frame`)?
-    Then a simulated lap is already in the logged laps' frame."""
     from ..heat_frame import TYRES, current
 
     return current() == TYRES
@@ -3198,11 +2866,6 @@ def unit_factors(heats: pd.DataFrame) -> dict[str, np.ndarray]:
 def served_factor(
     model: dict[str, Any], factors: dict[str, np.ndarray], source: str
 ) -> np.ndarray | None:
-    """The frame factor a simulated entry is served with under ``model``:
-    1 on every tyre when the model's heat is in the tyres' frame (#376: the
-    simulated lap is in that frame, and the session's kind of sensor is read
-    by nothing), else the cell's factor for the session's kind of source
-    (None where it has none)."""
     from ..heat_frame import TYRES, frame_of
 
     if frame_of(model) == TYRES:
@@ -3211,17 +2874,11 @@ def served_factor(
 
 
 def needs_simulation(arms: tuple[str, ...], served_steps: tuple[str, ...] = ()) -> bool:
-    """Does any of ``arms`` (or a step of ``--served-steps``) read the
-    simulated stack? The ``calculator`` arm alone does not: a run of it
-    neither loads the simulation's side nor builds a cell."""
+    """Does any of ``arms`` (or a step of ``--served-steps``) read the simulated stack?"""
     return any(arm != "calculator" for arm in arms) or bool(served_steps)
 
 
 def _lap_kinds(root: Path, laps: pd.DataFrame) -> dict[tuple[str, int], str]:
-    """The kind of sensor of each lap of ``laps`` (``session_id, lap_num,
-    car``) as :func:`.heat_gate.sensor_lap_bins` reads it, ``(session_id,
-    lap_num) -> source``: session by session (a lap's is of its own samples
-    alone), each session's kept for the run (:func:`..statespace.of_session`)."""
     from ..statespace import of_session
 
     out: dict[tuple[str, int], str] = {}
@@ -3272,51 +2929,6 @@ def holdout_rows(
     fold_tracks: dict[str, trk.TrackModel | None] | None = None,
     signals: SignalStore | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """One fold of production's holdout scored on one fit by every arm of
-    :data:`HOLDOUT_ARMS`: ``(rows, sessions)``. ``rows`` are
-    ``validate._score_fold_laps``'s (every scored lap and tyre, calculator
-    inputs) with ``arm``. ``calculator`` is the fold model as it stands,
-    the standing holdout's own rows. The others are the same fit with the
-    session's cell and condition answered by the simulated stack, **in
-    which the fold's held-out sessions are out of every model**
-    (:func:`seen_cell`): ``table`` reads a pace table's knots at the lap
-    time typed in, the entry's own lap being that of the fed use;
-    ``direct`` drives the lap of the typed lap time in the session's air
-    (:meth:`SimCell.direct_entry`), ``direct_setup`` with the day's logged
-    shift point and gears as well. A wet session is the same car
-    at a lower use on the dry track (gate D2: no wet term). ``sessions``
-    says per held-out session which arms have an entry and, where one has
-    none, why.
-
-    With ``heat_frame="tyres"`` the fold is fitted on heat in the tyres'
-    frame (#376), its logged entries are of the same series, and every
-    simulated entry is served with a frame factor of 1: the sensor kind of
-    a session (``source``, still reported) is read by nothing. The frame in
-    force must be the fold's (``sim``'s logged laps were read in it; the
-    worker sets both, :func:`_score_job`): a mixed run is an error.
-
-    ``model`` is the fold's fit when it is already made (:func:`fold_model`
-    of ``ids``); else it is fitted here. With the ``calculator`` arm alone
-    (:func:`needs_simulation`) nothing of the simulation is read and
-    ``sim`` may be None: ``sessions`` then has the same columns, the
-    simulation's own empty.
-
-    ``leaks`` are what of :data:`LEAKS` the fold keeps as the holdout had
-    it before the strict holdout (none by default: strict): without
-    ``tracks`` the simulated arms are driven on
-    ``fold_tracks`` (the fold's own, built without its sessions, None where
-    the sessions left cannot support one; the heat is laid on them by the
-    caller, :func:`..heat_frame.laid_on`), without ``cars`` the car is
-    made of the sessions left alone (:func:`fold_sim`, :func:`fold_drive`,
-    reading each session's signals from ``signals``), without
-    ``cleaning`` the drifting tyres are flagged on the threshold of the
-    sessions left (:func:`..cleaning.holding_out`), the held-out ones'
-    judged against it too, without ``compounds`` a held-out session is
-    scored with the compound the
-    driver would type (a human label or a condition seed) and with the
-    car's own K of the condition where it has neither: ``labels`` are not
-    read. Every row says whether its session's compound is known
-    (``compound_known``)."""
     from ..cleaning import holding_out
     from ..heat_frame import SENSOR, HeatFrameError, current, frame_of
     from ..sim_entries import answer
@@ -3362,7 +2974,6 @@ def holdout_rows(
     known = prep.known
     with clock("prep"):
         kinds = _lap_kinds(prod.root, prep.flying[["session_id", "lap_num", "car"]])
-    # the sessions file has the same columns whatever the arms
     columns = ["session_id", "car", "raw_car", "track", "condition", "source", "why"]
     columns += [f"served_{name}" for name in (served_rules, *served_steps)]
     columns += ["use", "table_status", *HOLDOUT_ARMS[1:], "fold_track", "compound_known"]
@@ -3424,9 +3035,6 @@ def holdout_rows(
         note.update(track=track, condition=cond, source=source, why="")
         entries: dict[str, pr.Entry | None] = {}
         served_models: dict[str, dict[str, Any]] = {}
-        # which sessions get a simulated row is the fold's to say too: the
-        # layout has a track of the fold's own (not the run's, built with the
-        # held-out sessions) and the car is made of the sessions left
         own_track = "tracks" not in leaks
         if pooled not in shares or (not own_track and layout_id not in sim.tracks):
             note["why"] = "no track or no car model"
@@ -3456,7 +3064,6 @@ def holdout_rows(
                                 held,
                                 fold_tracks,
                                 signals or SignalStore(sim.root),
-                                # the cars this fold's held-out sessions can drive
                                 families={
                                     cm.family_of(str(meta.loc[str(s), "car"]))
                                     for s in prep.flying["session_id"].unique()
@@ -3492,7 +3099,6 @@ def holdout_rows(
                 else:
                     with clock("table"):
                         entries["table"] = src.entry(factor, use=use)
-                    # what ships: the cell served in the dry and in the session's condition
                     for name in (served_rules, *served_steps):
                         with clock("serve"):
                             got, how = srv.serve_cell(
@@ -3505,7 +3111,6 @@ def holdout_rows(
                                 ("dry", cond),
                                 srv.RULES[name],
                             )
-                        # what ships for the session, served or not in its condition (rule (c))
                         note[f"served_{name}"] = how.get(cond, "")
                         if how.get(cond) == srv.SIM:
                             heat = answer(got, "heat", track, raw_car, cond)
@@ -3545,14 +3150,10 @@ def holdout_rows(
 
 
 def _row_keys(rows: pd.DataFrame) -> list[str]:
-    """What tells two rows of one arm apart: the lap × tyre of a fold, and
-    of a draw where the rows are of several (``check_pressure_holdout``'s
-    ``draws``)."""
     return ["session_id", "lap_num", "corner", "fold"] + (["draw"] if "draw" in rows else [])
 
 
 def _common(rows: pd.DataFrame, arms: tuple[str, ...]) -> pd.DataFrame:
-    """The rows of ``arms`` on the lap × tyre keys every one of them has."""
     keys = _row_keys(rows)
     ok = rows[rows["resid_bar"].notna() & rows["arm"].isin(arms)]
     have = None
@@ -3586,7 +3187,6 @@ def mae_table(
     return pd.DataFrame(out)
 
 
-#: The conditions the noise floor is read apart in, beside every session.
 NOISE_CONDITIONS = ("dry", "wet")
 
 
@@ -3617,45 +3217,6 @@ def noise_floor(
     arms: tuple[str, ...] = ("calculator",),
     dates: Mapping[str, str] | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """The noise floor of the holdout from several draws of its folds
-    (``check_pressure_holdout``'s ``draws``: rows with ``draw``, ``seed``
-    and ``n_per_bucket``), per arm of ``arms``. The draws of a scheme (one
-    ``n_per_bucket``) are meant to hold out the same sessions in other
-    company, so that what moves between two draws is only the company:
-    this is checked, and an arm's floor is on its own rows of the sessions
-    it scores in every draw of the scheme (``coverage`` says how many it
-    scores in some draw only, which are left out). All in mbar, the
-    absolute residual of a lap × tyre row (``1000 · |resid_bar|``)
-    averaged.
-
-    ``draws``: per arm and draw its folds, sessions, rows and the MAE over
-    every row (``total``) and over the dry and the wet sessions' rows, with
-    the bias. ``schemes``: per arm, scheme and measure the mean, the
-    standard deviation (ddof 1), the minimum and the maximum over its
-    draws. ``null``: every pair of draws of a scheme, a configuration set
-    against itself on another draw: per pair the difference between the
-    two draws' session-weighted MAE (the mean over the sessions of a
-    session's MAE, where the floors above weigh every row alike), and its
-    standard deviation over the pairs, over every session and over the dry
-    and the wet ones. The pairs share their draws (16 draws make 120 pairs
-    of 16 draws), so they are not independent: this is the floors' spread
-    seen another way, not a second check. ``sessions``: per scheme the
-    standard deviation over the draws of one session's MAE, its median,
-    90th percentile and maximum over the sessions of each condition.
-    ``paired``: with ``calculator`` among ``arms``, per other arm and draw
-    the difference of its MAE from the calculator's on the rows both have
-    of the sessions both score in every draw of the scheme, as the floors
-    (``<arm> - calculator``: total, dry, wet); its mean, sd, minimum and
-    maximum over a scheme's draws are in ``schemes`` under that name.
-    ``paired_sessions``: per other arm and scheme the same difference per
-    session, each session's averaged over the draws first
-    (:func:`paired_by_session`): its mean over the sessions with the
-    standard error by session and by date (``dates``, session -> date;
-    None: the date a session id starts with). The sd over the draws is
-    what the choice of folds does to a difference; these are what the
-    sessions and the days do, a separate and usually larger uncertainty.
-    ``coverage``: per arm and scheme the sessions scored in some draw, in
-    every draw, and those left out of the floor."""
     from itertools import combinations
 
     ok = rows[rows["resid_bar"].notna() & rows["arm"].isin(arms)]
@@ -3739,7 +3300,6 @@ def noise_floor(
             if arm == "calculator":
                 continue
             for size, scheme in ok.groupby("n_per_bucket", sort=True):
-                # the sessions both arms score in every draw of the scheme, as the floors
                 kept = every_of.get(("calculator", int(size)), set()) & every_of.get(
                     (arm, int(size)), set()
                 )
@@ -3899,13 +3459,6 @@ def mae_by_pace(
     levels: tuple[float, ...] = (0.0, *ch.PACE_LEVELS),
     by: tuple[str, ...] = (),
 ) -> pd.DataFrame:
-    """The holdout's MAE at levels of pace, as gate C3 reads its
-    measures: per level the laps above that percentile of pace among the
-    held-out laps of the same raw car, track and condition
-    (:func:`~.car_holdout.fast_laps`; level 0 is every lap), and on their
-    lap × tyre rows each arm's MAE and bias (bar), with the laps and rows
-    counted. ``rows`` are :func:`holdout_rows`'s with ``raw_car`` and the
-    lap's ``lap_time_s``; ``by`` groups further (the pooled car, say)."""
     ok = _common(rows, arms)
     ok = ok[np.isfinite(ok["lap_time_s"])]
     laps = ok.drop_duplicates(["session_id", "lap_num"])
@@ -3934,13 +3487,6 @@ def mae_by_pace(
 
 
 def by_margin(rows: pd.DataFrame, arms: tuple[str, ...] = HOLDOUT_ARMS) -> pd.DataFrame:
-    """A holdout by pace by how far under the training pace a session's
-    lap time is (``rows`` with ``under_typed`` and ``under_lap``,
-    :func:`fastest_sessions`): for every session, those under every lap
-    left in training, and those more than 2 % and 3 % under the fastest
-    typed lap time left, each over every cell and per cell, the arms' MAE
-    and bias (bar) and each simulated arm's per-session difference from
-    the first arm."""
     picks = (
         ("every held-out session", rows["under_typed"].notna()),
         ("under every lap left in training", rows["under_lap"] < 0),
@@ -4030,12 +3576,6 @@ def check_pace_margins(
 
 
 def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -> GateReport:
-    """Two runs of the holdout on the same folds, row for row
-    (`lapsim compare-pressure-holdouts`): what a change to the fit does
-    to each calculator (the cars fitted apart against pooled, say). Per
-    raw car, per raw car and condition and over every car, each arm's MAE
-    and bias in the two runs on the rows both have, and per raw car the
-    change session by session."""
     if ("draw" in a.columns) != ("draw" in b.columns):
         drawn = names[0] if "draw" in a.columns else names[1]
         raise ValueError(
@@ -4117,13 +3657,6 @@ def paired_by_session(
     base: str = "calculator",
     dates: Mapping[str, str] | None = None,
 ) -> dict:
-    """``arm``'s mean absolute residual less ``base``'s, per held-out
-    session on the rows both have (over the draws, where the rows are of
-    several: a session's rows of every draw averaged): its mean over
-    sessions, the standard error of that mean by session (``se``) and by
-    date (``se_date``: the sessions of one date clustered; ``dates``,
-    session -> date, None: the date a session id starts with), and the
-    sessions on which ``arm`` is nearer the TPMS (bar)."""
     keys = _row_keys(rows)
     ok = _common(rows, (arm, base)).assign(size=lambda d: d["resid_bar"].abs())
     wide = ok.pivot_table(index=keys, columns="arm", values="size", aggfunc="first").dropna()
@@ -4151,10 +3684,6 @@ def paired_by_session(
 
 
 def _clustered_se(values: pd.Series, clusters: pd.Series) -> float:
-    """The standard error of the mean of ``values`` with the values of a
-    cluster taken together (the sandwich estimator with the small-sample
-    factor G / (G − 1)); one value a cluster gives sd / sqrt(n). NaN with
-    fewer than two clusters."""
     n, groups = len(values), clusters.nunique()
     if groups < 2:
         return float("nan")
@@ -4165,16 +3694,6 @@ def _clustered_se(values: pd.Series, clusters: pd.Series) -> float:
 def fastest_sessions(
     prod: Production, fraction: float, min_sessions: int = 10
 ) -> tuple[list[tuple[str, list[str]]], pd.DataFrame]:
-    """A holdout by pace: per raw car and track with ``min_sessions`` dry
-    sessions in a fit, the fastest ``fraction`` of them by the lap time a
-    driver would type (the session's 25th-percentile flying lap), so that
-    what is asked of a model is a lap time under every session it was
-    trained on at the track. ``(folds, margins)``: one fold per cell
-    (``"car at track"``, the session ids), and per held-out session its
-    typed lap time with ``under_typed`` and ``under_lap``: how far it is
-    under the fastest typed lap time and under the fastest single flying
-    lap left in training at the cell (log ratios; below zero is faster
-    than anything left)."""
     from ..validate import TARGET_LAP_TIME_QUANTILE
 
     laps = prod.raw_laps[
@@ -4214,34 +3733,6 @@ def fastest_sessions(
 def usable_cpus(
     cgroup_root: Path = Path("/sys/fs/cgroup"), own: Path = Path("/proc/self/cgroup")
 ) -> int:
-    """The CPUs this process may really run on: those it is allowed to run
-    on (``os.process_cpu_count``, which also follows ``PYTHON_CPU_COUNT``;
-    before Python 3.13 its affinity), capped by the tightest CPU quota of
-    its cgroup and the cgroups above it, where one is set.
-
-    ``os.cpu_count`` counts the machine's CPUs, which in a container or a
-    batch job can be many more than the process is given; a pool that
-    shares those out puts more threads on the CPUs than there are CPUs.
-
-    Parameters
-    ----------
-    cgroup_root : Path
-        Where the cgroup file system is mounted.
-    own : Path
-        The process's cgroup membership (``/proc/self/cgroup``): its cgroup
-        v2 path (the ``0::`` line) and its v1 ``cpu`` controller's path.
-        Each cgroup from the process's own up to the mount's root that
-        exists under ``cgroup_root`` is read: ``cpu.max`` (v2) or
-        ``cpu.cfs_quota_us`` and ``cpu.cfs_period_us`` (v1, under the
-        controller's mount, e.g. ``cpu`` or ``cpu,cpuacct``). Where the file
-        cannot be read, or names a path not mounted here (a container sees
-        its own cgroup at the mount's root), the mount's root alone is read.
-
-    Returns
-    -------
-    int
-        At least 1.
-    """
     count = getattr(os, "process_cpu_count", None)
     if count is not None:
         allowed = count()
@@ -4258,10 +3749,6 @@ def usable_cpus(
 
 
 def _cgroup_dirs(root: Path, own: Path) -> list[Path]:
-    """The cgroup directories whose CPU quota bind this process: its own
-    cgroup and every one above it, v2 and v1, that exists under ``root``;
-    the mount's roots always (where the process's own path is not mounted
-    here, they are its cgroup)."""
     v1 = next(
         (root / n for n in ("cpu", "cpu,cpuacct", "cpuacct,cpu") if (root / n).is_dir()), None
     )
@@ -4291,16 +3778,11 @@ def _cgroup_dirs(root: Path, own: Path) -> list[Path]:
 
 
 def _cgroup_quota(root: Path, own: Path = Path("/proc/self/cgroup")) -> int | None:
-    """The tightest CPU quota over :func:`_cgroup_dirs`, in whole CPUs
-    (rounded up), or None when none is set or none can be read."""
     quotas = [q for q in (_quota_at(d) for d in _cgroup_dirs(root, own)) if q is not None]
     return min(quotas) if quotas else None
 
 
 def _quota_at(where: Path) -> int | None:
-    """One cgroup's CPU quota in whole CPUs (rounded up): ``cpu.max`` (v2),
-    else ``cpu.cfs_quota_us`` over ``cpu.cfs_period_us`` (v1); None when no
-    quota is set or none can be read."""
     try:
         v2 = where / "cpu.max"
         if v2.is_file():
@@ -4318,19 +3800,9 @@ def _quota_at(where: Path) -> int | None:
     return max(1, -(-quota // period))
 
 
-#: What a worker process of the holdout has loaded, once however many folds
-#: it fits and scores: the dataset, the lap simulation's side (only when an
-#: arm reads it) and the binned stints of the sessions it has read
-#: (:func:`..statespace.reusing_sessions`, kept for the run's key only).
 @contextmanager
 def one_blas_thread() -> Iterator[None]:
-    """Linear algebra on one thread for the block: what a fold's fit and its
-    scoring run in. A fold's least squares stops where its tolerance is met
-    on a flat valley (tau against K), and with BLAS on several threads its
-    sums, and so where it stops, moved with the number of threads, which was
-    the run's cores over its workers: a fold's numbers moved with
-    ``--workers``. On one thread they are the same whatever the workers and
-    the machine; the run's parallelism is the workers' and numba's."""
+    """Linear algebra on one thread for the block: what a fold's fit and its scoring run in."""
     import numpy  # noqa: F401  (every BLAS loaded before it is limited)
     import scipy.linalg  # type: ignore[import-untyped]  # noqa: F401
     import scipy.optimize  # type: ignore[import-untyped]  # noqa: F401
@@ -4356,12 +3828,6 @@ def _worker(
     ground_dir: Path | None = None,
     store_dir: str | None = None,
 ) -> dict:
-    """The worker's state for a run (:data:`_WORKER`), loaded on its first
-    job: the simulation's side, when a job needs it, as one process of the
-    run loaded it (``sim_path``, :func:`_sim_job`) or loaded here; the
-    fold tracks it has built (:class:`.fold_tracks.FoldTracks`, the bank
-    read from the elevation tiles in ``ground_dir``) and the sessions'
-    signals (:class:`SignalStore`, in ``store_dir``)."""
     import pickle
 
     from ..heat_frame import using
@@ -4399,14 +3865,10 @@ def _worker(
 
 
 def _traces_store(store_dir: str | None) -> Path | None:
-    """Where a run keeps its sessions' lap traces (:func:`.track.keeping_traces`)."""
     return Path(store_dir) / "traces" if store_dir else None
 
 
 def _fill_job(job: tuple) -> int:
-    """A share of the run's trace store filled at the run's start
-    (:func:`.fold_tracks.fill_traces`), in a worker: ``(root, cache_dir,
-    tracks_dir, heat_frame, store_dir, part, parts)``."""
     from ..heat_frame import using
     from .fold_tracks import fill_traces
 
@@ -4416,9 +3878,6 @@ def _fill_job(job: tuple) -> int:
 
 
 def _sim_job(job: tuple) -> str:
-    """The run's simulation side (:func:`load_sim`) loaded once, in a
-    worker, and written whole to ``path`` for the other workers to read
-    (:func:`_worker`): every worker scores on the same object."""
     import pickle
 
     from ..heat_frame import using
@@ -4552,20 +4011,6 @@ def holdout_options(
     draws: tuple[tuple[int, int], ...] = (),
     leaks: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], str]:
-    """The options a run of :func:`check_pressure_holdout` was made with,
-    and the tag its rows and report are saved under: ``(options, tag)``.
-
-    The tag is empty for the plain standing run (every option at its
-    default), so that its files keep their names; otherwise it carries
-    readably the cars fitted apart (``__split-<car>+<car>``), the holdout
-    by pace (``__fast<percent>``), the sensor's frame (``__sensor``), the
-    served rules (``__served_<rules>``), several draws (``__draws``) and
-    each leak let back in (``__leak-<name>``, measurement only), and then, where any other option differs from the plain run's (the
-    number of folds, the sessions per bucket, the least bucket, the draws
-    themselves, the arms, the served steps), ``__`` and the first eight
-    hex digits of the SHA-256 of those options: two runs that differ in
-    any of them do not write over each other. The options go whole into
-    the rows' file metadata and into the report."""
     draws = tuple(draws) or ((0, n_per_bucket),)
     options: dict[str, Any] = {
         "n_folds": int(n_folds),
@@ -4610,12 +4055,6 @@ def holdout_options(
 
 
 def holdout_draws(specs: list[str] | tuple[str, ...], n_per_bucket: int) -> list[tuple[int, int]]:
-    """The draws of the folds ``check-pressure-holdout --draws`` asks for, in
-    order, as ``(seed, n_per_bucket)``: an item ``COUNT`` is the seeds 0 to
-    COUNT − 1 at the run's ``n_per_bucket``, ``COUNT:PER_BUCKET`` the same
-    at PER_BUCKET sessions a bucket. Seed 0 is the standing, time-sorted
-    order (``validate._pick_holdout_sessions``). No item: the standing draw
-    alone. A draw asked for twice is an error."""
     out: list[tuple[int, int]] = []
     for spec in specs:
         count, _, per = str(spec).partition(":")
@@ -4658,16 +4097,6 @@ def _run_folds(
     leaks: tuple[str, ...] | frozenset[str] = (),
     ground_dir: Path | None = None,
 ) -> dict[int, tuple[pd.DataFrame, pd.DataFrame]]:
-    """Fit and score every fold of ``fits`` (``k -> (rows, sessions)``) with
-    the compound labels ``make_labels()`` makes in this process, once, as
-    strict as ``leaks`` leaves the fold (:func:`holdout_rows`; its own
-    tracks read the elevation tiles in ``ground_dir``).
-
-    On ``workers`` processes the fits and the scorings are separate jobs:
-    the fits start at once, the labels are made here beside them, and a
-    fold is scored as soon as both its fit and the labels are made. When
-    an arm reads the simulation, one worker loads its side first
-    (:func:`_sim_job`) and the scorings wait for it."""
     import multiprocessing
     import tempfile
     import time
@@ -4732,8 +4161,6 @@ def _run_folds(
                 )
                 sim_path: str | None = None
                 run += (str(Path(tmp) / "store"),)  # each session's own inputs, once a run
-                # the sessions' lap traces the fold tracks read, read once a run by
-                # every worker at the start, a share each, before the first fit
                 fills = (
                     [
                         pool.submit(_fill_job, (*run[:3], heat_frame, run[-1], part, workers))
@@ -4791,7 +4218,6 @@ def _run_folds(
                             score(k, model)
                 logger.info("pressure holdout: %d sessions' traces read at the start", filled)
             except BaseException:
-                # the first failure is the run's: nothing queued behind it is started
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
     finally:
@@ -4921,11 +4347,6 @@ def report_strictness(
     notes: pd.DataFrame,
     leaks: tuple[str, ...] | frozenset[str],
 ) -> None:
-    """What a run's strictness costs in sessions and what an unknown
-    compound costs in MAE (:func:`check_pressure_holdout`), and the MAE by
-    how a stint's start is read (``anchor_kind``: ``pit_exit``, the pressure
-    at the pit exit; ``first_lap``, a stint with no pit-exit reading started
-    from its first finite one), as an item of ``rep``."""
     no_track = notes[notes["fold_track"] == "none"]
     own_track = notes[notes["fold_track"] == "own"]
     lines: list[str] = []
@@ -5007,18 +4428,6 @@ def check_strict_inputs(
     ground_dir: Path,
     simulate: bool,
 ) -> None:
-    """Stop a strict run before any work where it could not finish or would
-    leak (:class:`StrictInputError`):
-
-    - a fold's own track is banked from the ground elevation tiles on disk
-      (:class:`.fold_tracks.OfflineGround`): every tile the committed
-      tracks' bank reads (:func:`.bank.road_bank`, the reader the fold
-      tracks use, along the committed lines a fold track follows) must be
-      in ``ground_dir``;
-    - where the run simulates, every layout with build laps must have a
-      committed track: the simulation's side builds a missing one from
-      every session, the held-out ones included (:func:`.samples.load_track`).
-    """
     from ..heat_frame import default_tracks_dir
     from . import bank as bankmod
     from .fold_tracks import MissingTileError, OfflineGround
@@ -5060,8 +4469,6 @@ def default_ground_dir() -> Path:
 
 
 def _save_with_options(frame: pd.DataFrame, path: Path, options: dict[str, Any]) -> None:
-    """``frame`` as parquet at ``path`` with the run's options in its schema
-    metadata (``holdout.options``, JSON)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -5090,72 +4497,10 @@ def check_pressure_holdout(
     leaks: tuple[str, ...] = (),
     ground_dir: Path | None = None,
 ) -> GateReport:
-    """The calculator's own evaluation, MAE over folds of held-out
-    sessions (``tire-predict-holdout``: the every-session holdout,
-    calculator inputs, hot pressure against the TPMS), for a calculator
-    whose entries are simulated laps, beside the calculator as it is on
-    the same folds, fits and rows (owner, 2026-11-25: the goal is a
-    simulation-based model that replaces the current calculator).
-
-    The folds are independent (a fit, then its scoring), so they run side
-    by side: ``workers`` processes (by default half the CPUs the process
-    may use, :func:`usable_cpus`; a fit and the solver use about two
-    each), each loading the dataset and the simulation's side once.
-
-    ``split`` names raw cars to fit as a pooled car of their own
-    (:func:`split_pooling`): the same folds, with those cars' pressure
-    constants, shares and entries apart from the car they are pooled
-    with. The rows then go to ``holdout_rows__split-<cars>.parquet``.
-
-    ``fastest`` replaces the folds by a holdout by pace
-    (:func:`fastest_sessions`): per raw car and track the fastest fraction
-    of the dry sessions, one fold a cell, so that every model is asked for
-    a lap time under what it was trained on there
-    (``holdout_rows__fast<percent>.parquet``).
-
-    ``heat_frame`` is the frame every fold is fitted in, and the
-    calculator's logged entries are built in (None: the frame in force,
-    ``tyres`` outside any ``using``): ``tyres`` (#376) serves the simulated
-    laps with no frame factor; ``sensor`` fits on the sensor
-    verdict's series and brings the simulated laps to it by a frame factor
-    per kind of source (for comparison; ``holdout_rows__sensor.parquet``).
-
-    ``draws`` scores the holdout on several draws of the folds in one run
-    (:func:`holdout_draws`; ``(seed, n_per_bucket)`` each, seed 0 the
-    standing order, any other a shuffle of each bucket,
-    ``validate._pick_holdout_sessions``): the draws of a scheme (one
-    bucket size) hold out the same sessions in other company, so the
-    spread of the MAE over them is the noise floor a difference between
-    two configurations has to clear (:func:`noise_floor`, a section of the
-    report, which checks that and leaves out of the floor a session not
-    scored in every draw of its scheme). Unless the run is the standing
-    holdout (:func:`is_standing`: one draw, seed 0, at ``n_per_bucket``),
-    the rows carry ``draw``, ``seed`` and ``n_per_bucket`` beside ``fold``
-    (the fold within its draw) and go to ``holdout_rows__draws__<hash>.parquet``.
-    A fold whose sessions another draw also holds out is fitted and scored
-    once. None, or the standing draw alone: the folds of ``n_per_bucket``,
-    as before.
-
-    The compound labels are made once, here, while the workers fit the
-    folds; a worker bins each session's stints once for all the folds it
-    fits and scores (:func:`..statespace.reusing_sessions`: only what is of
-    one session's own files, never anything fitted over sessions; the
-    tracks without a fold's sessions read each session's lap traces once,
-    :func:`.track.keeping_traces`); the simulation's side is loaded only
-    when an arm reads it (:func:`needs_simulation`), by one worker, the
-    others reading what it loaded (:func:`_sim_job`). The car and the
-    track without a fold's sessions are made for every fold.
-
-    **The holdout is strict** (owner, 2026-12-15: a fold's held-out
-    sessions are out of everything the prediction for them rests on): each
-    layout where a fold holds sessions out has a track of the fold's own
-    (:mod:`.fold_tracks`, its bank read from the elevation tiles in
-    ``ground_dir``) that every session of the layout is laid on and the
-    simulated arms are driven on; the car is made of the sessions left
-    alone (:func:`fold_sim`); a held-out session's compound is the one
-    the driver would type, or none (:func:`holdout_rows`). ``leaks`` (of
-    :data:`LEAKS`) put back what the holdout had before, component by
-    component: they exist only to measure what each leak was worth."""
+    """Score hot-pressure MAE on matching folds for logged and simulated calculator entries. Each fold
+    builds its own tracks, car, and pressure fit without the held-out sessions. Reuse only
+    per-session inputs across folds. Alternate fold draws estimate the score's noise floor.
+    """
     import time
 
     from ..validate import _pick_holdout_sessions
@@ -5221,7 +4566,6 @@ def check_pressure_holdout(
         f"`holdout_rows{tag}.parquet` and `holdout_sessions{tag}.parquet`."
     )
     prod = load_production(root)
-    # (draw, fold, sessions held out): the folds of every draw, or the holdout by pace
     specs: list[tuple[int, int, list[str]]] = []
     margins = pd.DataFrame()
     if fastest:
@@ -5241,7 +4585,6 @@ def check_pressure_holdout(
             if not ids:
                 break
             specs.append((d, fold, ids))
-    # a fold held out by several draws is one fit
     distinct: dict[frozenset[str], int] = {}
     fits: list[list[str]] = []
     for _, _, ids in specs:
@@ -5252,9 +4595,6 @@ def check_pressure_holdout(
     from ..validate import _inferred_compound_labels
 
     def make_labels() -> dict[str, str]:
-        # once a run, in this process, as the holdout always made them; its
-        # own fit and scoring read each session once (reusing_sessions);
-        # the strict holdout reads none
         if "compounds" not in leaks:
             return {}
         with reusing_sessions():
@@ -5302,7 +4642,6 @@ def check_pressure_holdout(
         return rep
     rows = pd.concat(all_rows, ignore_index=True)
     notes = pd.concat(all_notes, ignore_index=True)
-    # each row's raw car and its lap's own lap time, for the levels of pace
     lap_time = prod.raw_laps[["session_id", "lap_num", "lap_time_s"]].drop_duplicates(
         ["session_id", "lap_num"]
     )
@@ -5385,8 +4724,6 @@ def check_pressure_holdout(
             )
         )
     whole = float(own["resid_bar"].abs().mean())
-    # the calculator's rows are tire-predict-holdout's where the run puts
-    # back every leak (the holdout as it was, checked row for row)
     as_predict = set(LEAKS) <= set(leaks)
     unlike = [
         why

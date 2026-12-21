@@ -1,41 +1,5 @@
-"""Segment F (#208): the cold pressure an entry of the pressure model
-leads to, and the entries that are set against each other.
-
-The calculators recommend a cold pressure from an *entry*: what
-``tire_model.json`` holds for a (track, car, condition) beside the car's
-constants. An entry is a typical lap time, the typical heat per tyre at
-it, a pace curve (heat against lap time, used as a ratio) and an out-lap
-(its rolling time and heat). Gate F asks of a heat source what entry it
-would write, places that entry in a fold's model and reads the
-recommendation as the calculators do (``validate._calculator_lap_inputs``,
-its interpolation included).
-
-**Heat is of the fold's own shares.** Leaving a cell out moves the same
-laps' heat by up to 11 % per tyre (#208, finding 4), so nothing here takes
-a heat computed under another fit: a logged entry is built from laps whose
-heat the fold model's shares gave (``validate._prepare_fold_laps``), a
-simulated one from a table's exported laps split through the same shares
-(:class:`~.export.TableExport`), brought to production's frame by a frame
-factor read under them too (:func:`frame_factors`).
-
-**The recommended cold pressure** (:func:`recommend`): for a pit-exit
-stint and a tyre, the cold pressure that gives a stated hot pressure at
-the end of flying lap N (5, the calculators' default), through the fold
-model's K and tau (the compound's where the session has a human or seed
-label), from the stint's own pit-exit temperature and the session's
-weather. No TPMS pressure enters, and the stint need not have reached lap
-N.
-
-Entries, by who writes them:
-
-- :func:`logged_entry`: production's own builders on a set of logged laps
-  (a day's, a cell's without a day): what a logged entry is.
-- :func:`day_entry`: a session as it was driven, the median of its
-  *ordinary* flying laps (:func:`mark_laps`) at their median lap time.
-- :class:`SimSource`: a simulated lap's, from a pace table's export.
-- :func:`other_layouts_entry`: the car's own heat at its other layouts,
-  unscaled (#260's last step), and the fold model as it stands, which is
-  the fallback as coded.
+"""Segment F (#208): the cold pressure an entry of the pressure model leads to, and the entries that
+are set against each other.
 """
 
 from __future__ import annotations
@@ -55,21 +19,12 @@ from ..validate import FoldLaps, _calculator_lap_inputs, _fold_constants
 from .export import TableExport
 from .heat import CORNERS, LapBins, lap_heat
 
-#: The flying lap a recommendation is for: the calculators' default, and
-#: the second one printed beside it.
 FLYING_LAP_N = 5
 FLYING_LAPS = (5, 10)
-#: A session's *ordinary* flying laps: from this flying lap on, not a
-#: cool-down lap (over this multiple of the stint's best on the full lap
-#: list), with a heat on every tyre. At least this many make a session's
-#: own heat.
 ORDINARY_FROM_LAP = 4
 COOL_DOWN = 1.12
 MIN_ORDINARY_LAPS = 3
-#: Another day's heat at a given lap time is the median of this many of
-#: its ordinary laps nearest that lap time.
 NEAR_LAPS = 5
-#: Fewest logged laps a frame factor is read from (gate E's).
 FACTOR_MIN_LAPS = 8
 
 OK = "ok"
@@ -77,21 +32,9 @@ OUTSIDE_SUPPORT = "outside_support"
 NO_SOLUTION = "no_solution"
 
 
-# ------------------------------------------------------------------ entries
-
-
 @dataclass(frozen=True)
 class Entry:
-    """What ``tire_model.json`` holds for one (track, car, condition).
-
-    ``q`` is the typical heat per tyre (``fl, fr, rl, rr``; G·m/s) at
-    ``lap_time_s``. ``curve_t`` (rising lap times) and ``curve_q`` (nodes
-    × 4) are the pace curve, read linearly between nodes and as a ratio
-    to its own value at ``lap_time_s``; without one the calculators fall
-    back to the exponent. ``out_s`` and ``out_q`` are the out-lap's
-    rolling time and mean heat; without one the fold model's own lookup
-    answers. ``status`` is how a simulated entry's lap time was answered
-    (``ok``, ``outside_support``, ``no_solution``)."""
+    """What ``tire_model.json`` holds for one (track, car, condition)."""
 
     lap_time_s: float
     q: np.ndarray
@@ -183,14 +126,10 @@ def entry_of(model: dict[str, Any], track: str, car: str, condition: str) -> Ent
 
 
 def _raw_cars_of(model: dict[str, Any], car: str) -> set[str]:
-    """The raw cars ``car_aliases`` pools under ``car``."""
     return {raw for raw, fit in (model.get("car_aliases") or {}).items() if fit == car != raw}
 
 
 def _without_raw_rows(model: dict[str, Any], track: str, car: str, condition: str) -> dict:
-    """The raw-car entry tables (``predict.RAW_CAR_TABLES``) of ``model``
-    without the rows of the raw cars pooled under ``car`` at (track,
-    condition); only the tables the model has."""
     raws = _raw_cars_of(model, car)
     out: dict[str, list[dict]] = {}
     for name in RAW_CAR_TABLES.values():
@@ -216,14 +155,10 @@ def place(
     *,
     raw: bool = True,
 ) -> dict:
-    """``model`` with ``entry`` as its (track, car, condition): a shallow
-    copy whose three entry tables hold the entry's rows in place of any
-    the model had there (and no out-lap row when the entry has none).
-    Every constant, and every other cell, is the model's own.
-
-    ``raw``: the entry answers the cell for the raw cars pooled under
-    ``car`` too, whose own rows there (#383) are taken out; without it they
-    stay, and a lookup by a raw car still reads them first."""
+    """``model`` with ``entry`` as its (track, car, condition): a shallow copy whose three entry
+    tables hold the entry's rows in place of any the model had there (and no out-lap row when the
+    entry has none).
+    """
     extra = entry.extra
     heat: dict[str, Any] = {
         "track_canonical": track,
@@ -300,15 +235,7 @@ def without_entry(model: dict[str, Any], track: str, car: str, condition: str) -
     return out
 
 
-# ------------------------------------------------- the recommended pressure
-
-
 def stints_of(prep: FoldLaps, targets: dict[tuple[str, str], float]) -> pd.DataFrame:
-    """One row per held-out stint: ``session_id, stint_id, track_canonical,
-    car, condition, t_eff_c, compound`` (the human or seed label; None
-    without one), ``target_hot_bar`` (:func:`target_hot`) and per tyre
-    ``t_start_<tyre>``, the pit-exit temperature (NaN where the stint is
-    not anchored at a pit exit on that tyre)."""
     rows = []
     for (sid, stint), grp in prep.full.groupby(["session_id", "stint_id"], sort=True):
         first = grp.iloc[0]
@@ -350,17 +277,10 @@ def recommend(
     lap_time_s: float | None = None,
     n: int = FLYING_LAP_N,
 ) -> pd.DataFrame:
-    """The cold pressure the calculators would recommend for each stint
-    and tyre of ``stints`` (:func:`stints_of`) from ``model``'s entries and
-    constants, at the end of flying lap ``n``: ``session_id, stint_id,
-    corner, cold_bar, t_hot_c, q, lap_time_s``.
-
-    ``lap_time_s`` is the lap time typed in; without one the entry's own
-    typical lap time is the plan, as in the calculators. The curve is fed
-    as ``validate._calculator_lap_inputs`` feeds it (the entry's heat
-    along its pace curve, ``n`` laps of that lap time after the entry's
-    out-lap), from the stint's pit-exit temperature, which is also the
-    cold side of the gas law."""
+    """The cold pressure the calculators would recommend for each stint and tyre of ``stints``
+    (:func:`stints_of`) from ``model``'s entries and constants, at the end of flying lap ``n``:
+    ``session_id, stint_id, corner, cold_bar, t_hot_c, q, lap_time_s``.
+    """
     from ..predict import _lookup_lap_time
 
     constants = _fold_constants(model)
@@ -412,23 +332,7 @@ def recommend(
     )
 
 
-# ------------------------------------------------------------ logged laps
-
-
 def mark_laps(prep: FoldLaps, raw_laps: pd.DataFrame) -> pd.DataFrame:
-    """The held-out laps (``prep.full``) with what #208's rows rest on:
-
-    - ``flying``: not an out-lap;
-    - ``stint_best_s``: the stint's best lap on the full lap list
-      (``raw_laps``: every lap of the dataset, usable or not; out-laps
-      apart);
-    - ``cool_down``: a flying lap over :data:`COOL_DOWN` × that;
-    - ``after_cool_down``: at or after the stint's first cool-down lap;
-    - ``after_dropped``: after a lap that cleaning dropped from the stint
-      (the stint's clock and its lap count then skip it, #270);
-    - ``ordinary``: a flying lap from flying lap
-      :data:`ORDINARY_FROM_LAP` on that is not a cool-down lap and has a
-      heat on every tyre."""
     df = prep.full.sort_values(["session_id", "stint_id", "lap_num"]).reset_index(drop=True)
     is_out = df["_is_out"].astype(bool) if "_is_out" in df.columns else pd.Series(False, df.index)
     df["flying"] = ~is_out
@@ -454,13 +358,6 @@ def _single(found: dict) -> Any:
 def logged_entry(
     root: Path, laps: pd.DataFrame, share: ShareParams, *, curve: bool = True
 ) -> Entry | None:
-    """The entry production's own builders write from ``laps`` (prepared
-    laps of one track, car and condition, their heat of the fold's
-    shares; out-laps among them): the median lap time and the median heat
-    per tyre of the flying laps, their pace curve where five laps carry
-    one (``curve=False`` skips it, for an entry that is only ever fed at
-    its own lap time) and the median from-pit out-lap. None without a
-    heat on every tyre."""
     from ..pace_sim import build_pace_model
     from ..warmup_table import (
         _build_lap_time_typ,
@@ -534,19 +431,12 @@ def near_heat(laps: pd.DataFrame, lap_time_s: float) -> tuple[np.ndarray, float]
     return q, float(near["on_track_s"].median())
 
 
-# --------------------------------------------------------- simulated laps
-
-
 def heats_frame(
     keys: pd.DataFrame,
     sensor: dict[tuple[str, int], tuple[LapBins, str, bool]],
     tyres: dict[tuple[str, int], LapBins],
     share: ShareParams,
 ) -> pd.DataFrame:
-    """Per lap of ``keys`` (``session_id, lap_num`` and whatever else):
-    production's heat on the sensor's series (``q_<tyre>``, with ``source``
-    and ``hole``) and the lap's heat in the tyres' frame (``t_<tyre>``),
-    both split from the laps' bins through ``share``."""
     rows = []
     for rec in keys.to_dict("records"):
         key = (str(rec["session_id"]), int(rec["lap_num"]))
@@ -564,13 +454,6 @@ def heats_frame(
 
 
 def frame_factors(heats: pd.DataFrame) -> dict[str, np.ndarray]:
-    """``source -> factor per tyre``: what brings a simulated lap's heat
-    (the tyres' frame) to production's, from the logged laps of
-    ``heats`` (:func:`heats_frame`; a fold gives the car's laps at its
-    other layouts). Per kind of source the per-tyre median over the laps
-    of production's heat over the tyres'-frame heat; laps with a hole or
-    of mixed source are left out, and a source with fewer than
-    :data:`FACTOR_MIN_LAPS` laps has no factor."""
     out: dict[str, np.ndarray] = {}
     if heats.empty:
         return out
@@ -588,16 +471,12 @@ def frame_factors(heats: pd.DataFrame) -> dict[str, np.ndarray]:
 
 @dataclass
 class SimSource:
-    """A pace table's export split through one fit's shares: what a
-    simulated entry is read from. ``heat`` is knots × 4 in the tyres'
-    frame; ``out_part_s`` and ``out_heat`` the out-lap's part from the
-    join to the line (None without a pit exit)."""
+    """A pace table's export split through one fit's shares: what a simulated entry is read from."""
 
     export: TableExport
     heat: np.ndarray
     out_part_s: np.ndarray | None = None
     out_heat: np.ndarray | None = None
-    #: The shares the export was split through.
     share: ShareParams | None = None
 
     @classmethod
@@ -632,20 +511,6 @@ class SimSource:
         nodes: int | np.ndarray | None = None,
         source: str = "sim",
     ) -> Entry | None:
-        """The entry a simulated lap writes, in production's frame
-        (``factor`` per tyre, :func:`frame_factors`).
-
-        Its typical lap is the lap of ``use`` (the car's fed use: the
-        entry supplies its own lap time) or of ``lap_time_s``; its heat
-        there is read log-log between the knots, as the table is. The
-        pace curve is the knots themselves (rising lap times), or with
-        ``nodes`` that many nodes from 0.75 to 1.5 × the typical lap time
-        read off the table, which is the grid the calculators' logged
-        curves have (an array: those multiples of the typical lap time,
-        so that two cars' entries can share their nodes). The out-lap is the track's rolling time to the pit
-        exit's join, with no heat, and the knot's part from the join to
-        the line. None where the table has no lap for the use, or the
-        factor is not known."""
         exp = self.export
         if not np.isfinite(factor).all():
             return None
@@ -654,7 +519,6 @@ class SimSource:
             return None
         hot = self.heat * factor
         status = self.status(float(typ))
-        # faster than the table there is no lap: the fastest knot's heat stands in, flagged
         read = max(float(typ), float(exp.lap_time_s[-1]))
         q = exp.at(read, hot)
         if nodes is None:
@@ -692,14 +556,6 @@ class SimSource:
 
 
 def pooled_entry(entries: list[Entry], weights: list[float]) -> Entry | None:
-    """The one entry the calculators read for cars pooled under one name
-    (#208: the formula cars are one FJ): per tyre the geometric mean of
-    the cars' entries, weighted (by each car's share of the pooled car's
-    training laps, the caller's). The entries are at one reference lap
-    time and on the same curve nodes (:meth:`SimSource.entry` with
-    ``lap_time_s`` and a ``nodes`` array). The out-lap is pooled where
-    every entry has one; the status is the worst of them. None without an
-    entry or a weight."""
     pairs = [(e, float(w)) for e, w in zip(entries, weights) if e is not None and w > 0.0]
     if not pairs:
         return None
@@ -725,18 +581,10 @@ def pooled_entry(entries: list[Entry], weights: list[float]) -> Entry | None:
     )
 
 
-# ------------------------------------------- what the simulation replaces
-
-
 def other_layouts_entry(model: dict[str, Any], track: str, car: str) -> Entry | None:
-    """The car's own heat at its other layouts, unscaled (#260's last
-    step): per tyre the mean of the dry entries ``model`` has for ``car``
-    at other tracks. The lap time is another car's dry lap time at
-    ``track`` times the two cars' ratio at the tracks they share (the
-    mean over such cars; NaN where no other car has run the track: the
-    calculators would ask for it). The out-lap is the car's own ratio of
-    out-lap time and heat to a flying lap at its other tracks. None for a
-    car with no other dry entry."""
+    """The car's own heat at its other layouts, unscaled (#260's last step): per tyre the mean of the
+    dry entries ``model`` has for ``car`` at other tracks.
+    """
     heats = {
         r["track_canonical"]: r
         for r in model["g2_typ_by_track_car_cond"]
