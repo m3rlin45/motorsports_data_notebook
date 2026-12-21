@@ -19,8 +19,7 @@
 # log: the job is given its hash, and the link is printed here alone. The name goes to the job's
 # arguments and its log, so it is a name and never an address (no "@").
 #
-# Production is refused here, before anything is asked of it: its switch (#434) is off, and nothing
-# of production is touched until the owner's word.
+# Run for production after the Phase B release has deployed the master-enrol job (#434).
 
 set -euo pipefail
 
@@ -44,8 +43,8 @@ case "$ENVIRONMENT" in
     readonly ORIGIN="https://master-883572809751.asia-northeast1.run.app"
     ;;
   production)
-    echo "production: refused: production's switch (#434) is off, and nothing of production is touched until the owner's word. Nothing is run." >&2
-    exit 1
+    readonly PROJECT_ID="inferno-racing-prod"
+    readonly ORIGIN="https://master-113795248249.asia-northeast1.run.app"
     ;;
   *) usage ;;
 esac

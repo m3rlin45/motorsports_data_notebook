@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Tests master_enrol.sh against a stand-in for gcloud: what it asks of the job, that the job is
 # given the token's SHA-256 alone and the link printed holds the token that hashes to it, that the
-# link is printed only once the job says the enrolment is made, and that production and anything
-# it cannot hand on are refused before anything is asked. Stand-ins prove what the script asks for,
-# not that Cloud Run then does it.
+# link is printed only once the job says the enrolment is made, that each environment uses its
+# own project and origin, and that invalid arguments are refused before anything is asked.
+# Stand-ins prove what the script asks for, not that Cloud Run then does it.
 #
 #   infra/bootstrap/master_enrol_test.sh
 
@@ -82,8 +82,10 @@ called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 not() { ! "$@"; }
 
-origin="$(grep --only-matching --max-count=1 'https://master-[0-9]*\.asia-northeast1\.run\.app' "$ROOT/cloud/Service/Deployment.cs")"
-readonly origin
+origin_pattern='https://master-[0-9]*\.asia-northeast1\.run\.app'
+staging_origin="$(sed -n '/static Deployment Staging /,/^        );/p' "$ROOT/cloud/Service/Deployment.cs" | grep --only-matching "$origin_pattern")"
+production_origin="$(sed -n '/static Deployment Production /,/^        );/p' "$ROOT/cloud/Service/Deployment.cs" | grep --only-matching "$origin_pattern")"
+readonly staging_origin production_origin
 
 link() { grep --extended-regexp "^https://.*/#enrol=" "$work/out" || true; }
 token() { link | sed 's/.*#enrol=//'; }
@@ -95,7 +97,7 @@ expect "staging: executes the job master-enrol on staging's project, not waiting
   called "gcloud run jobs execute master-enrol --project=inferno-racing-staging --region=asia-northeast1 --async --format=value(metadata.name) --args="
 expect "staging: prints the job's line" said "$MADE"
 expect "staging: prints one link, to the master tool's own address" test "$(link | wc -l)" -eq 1
-expect "staging: the link is the master tool's, as cloud/Service/Deployment.cs has it" grep --quiet --fixed-strings "$origin/#enrol=" "$work/out"
+expect "staging: the link is the master tool's, as cloud/Service/Deployment.cs has it" grep --quiet --fixed-strings "$staging_origin/#enrol=" "$work/out"
 token="$(token)"
 expect "staging: the token is 32 bytes in base64url" grep --quiet --extended-regexp '^[A-Za-z0-9_-]{43}$' <<< "$token"
 expect "staging: the job is given the name and the token's SHA-256, after its command" \
@@ -129,9 +131,17 @@ expect "a job that cannot be started: waits on nothing" not called "executions d
 OUTCOME=running expect "an execution that does not end: fails" not run staging "Ada Operator"
 expect "an execution that does not end: prints no link" test -z "$(link)"
 
-expect "production: refused" not run production "Ada Operator"
-expect "production: says nothing of production is touched" said "production: refused: production's switch (#434) is off"
-expect "production: asks nothing of Google Cloud" not called "gcloud"
+expect "production: runs" run production "Ada Operator"
+expect "production: executes the job master-enrol on production's project" \
+  called "gcloud run jobs execute master-enrol --project=inferno-racing-prod --region=asia-northeast1 --async --format=value(metadata.name) --args="
+expect "production: never reaches staging's project" not called "inferno-racing-staging"
+expect "production: prints one link" test "$(link | wc -l)" -eq 1
+expect "production: the link is the master tool's, as cloud/Service/Deployment.cs has it" \
+  grep --quiet --fixed-strings "$production_origin/#enrol=" "$work/out"
+token="$(token)"
+expect "production: the job is given the token's SHA-256" \
+  called "--args=^${SEPARATOR}^master/InfernoCloud.Master.dll${SEPARATOR}enrol${SEPARATOR}Ada Operator${SEPARATOR}$(hash_of "$token")"
+expect "production: the job is never given the token" not called "$token"
 
 expect "a name that is an address: refused" not run staging "ada@example.com"
 expect "a name that is an address: asks nothing of Google Cloud" not called "gcloud"
