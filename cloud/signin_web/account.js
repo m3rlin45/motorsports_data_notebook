@@ -1,9 +1,9 @@
 // The account's page (#434, "The email address, and recovery"): the person signs in with a
-// passkey, and the account's pass shows the account's address and what has happened to it, newest
-// first; its passkeys (#434 B2), which can be added to, named and removed; a new address can be
+// passkey, and the account's pass shows its address and login history, newest first, and its
+// passkeys (#434 B2), which can be added to, named and removed. A new address can be
 // asked for, whose link is mailed to it; and the account can be deleted (#434 B8), asked twice in
 // the page with a word typed, under the passkey asked for again.
-// No team is picked or named. Loaded after common.js.
+// No team is picked. Loaded after common.js.
 //
 // The pass is kept in this page alone, for as long as the service takes it (five minutes; no
 // storage). When the service no longer takes it, the page says the sitting ended and the person
@@ -29,7 +29,7 @@ const messages = {
   notDeleted: "Your account was not deleted. Sign in again to go on.",
 };
 
-// What each kind of event is called on the page; a kind not named here is shown as it is.
+// What each kind of event is called on the page.
 const kinds = {
   enrolled: "Joined by an invitation",
   joined: "Joined a team by an invitation",
@@ -45,12 +45,61 @@ const kinds = {
   "support ended": "Your access to a team as Inferno Racing support ended",
   "let in by the operator": "Let in to a team by Inferno Racing, without the team's consent",
   "told of a break-glass": "Told that Inferno Racing let its support into your team",
+  "passkey added": "A passkey was added",
+  "passkey removed": "A passkey was removed",
+  "team restored": "A team you were deleting was restored",
+  "team to be purged": "A team you were deleting was set to be purged within the hour",
 };
+
+// These describe the stored formats, including events written before the page named teams.
+const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const sessionEvent = new RegExp(`^sign-in ${uuid} to team (${uuid})$`, "i");
+const joinedTeam = new RegExp(`^the team (.+), by invitation ${uuid}, passkey ${uuid}$`, "i");
+const teamEvents = new Map([
+  ["enrolled", [new RegExp(`^by invitation ${uuid} of team (${uuid}), passkey ${uuid}$`, "i"), "Joined"]],
+  ["signed in", [sessionEvent, "Signed in to"]],
+  ["signed out", [sessionEvent, "Signed out of"]],
+]);
+
+const teamRole = "(?:owner|admin|engineer|driver|viewer)";
+const accessUntil = "until [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC";
+const readableDetails = new Map([
+  ["removed from team", /^from the team .+$/],
+  ["role changed", new RegExp(`^in the team .+, from ${teamRole} to ${teamRole}(?:, no longer scoped)?$`)],
+  ["team handed over", new RegExp(`^the team .+, from ${teamRole} to ${teamRole}$`)],
+  ["let in as support", new RegExp(`^let in to .+ ${accessUntil}$`)],
+  ["support ended", /^from the team .+$/],
+  ["let in by the operator", new RegExp(`^let in to .+ by Inferno Racing ${accessUntil}$`)],
+  ["told of a break-glass", new RegExp(`^Inferno Racing let support in to .+ ${accessUntil}$`)],
+]);
+
+function eventLabel(event) {
+  if (event.kind === "joined") {
+    const name = joinedTeam.exec(event.detail)?.[1];
+    if (name !== undefined) {
+      return `Joined ${name}`;
+    }
+  }
+  const teamEvent = teamEvents.get(event.kind);
+  if (teamEvent !== undefined) {
+    const [format, prefix] = teamEvent;
+    const id = format.exec(event.detail)?.[1];
+    const name = held?.teams.get(id?.toLowerCase());
+    if (name !== undefined) {
+      return `${prefix} ${name}`;
+    }
+  }
+  return Object.hasOwn(kinds, event.kind) ? kinds[event.kind] : "Account activity";
+}
 
 // The service takes a pass for five minutes; the page holds it for a little less.
 const passMs = 4.5 * 60 * 1000;
 
-let held = null; // { pass, at }: the account's pass and when it was given
+let held = null; // { pass, at, teams }: the account's pass, when it was given, and its current team names by ID
+
+function hold({ pass, teams = [] }) {
+  held = { pass, at: Date.now(), teams: new Map(teams.map(({ id, name }) => [id.toLowerCase(), name])) };
+}
 
 function pass() {
   if (held === null || Date.now() - held.at >= passMs) {
@@ -86,8 +135,7 @@ const keeper = keepCeremony({
   messages,
 });
 
-// The answer to the ceremony: the account's pass (its teams are not this page's), then the
-// account read with it.
+// The answer to the ceremony supplies the account's pass and the team names for its history.
 async function finish(used, credential) {
   let answered;
   try {
@@ -100,7 +148,7 @@ async function finish(used, credential) {
     problem(answered.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
-  held = { pass: answered.body.pass, at: Date.now() };
+  hold(answered.body);
   show("ready", false);
   return read();
 }
@@ -146,13 +194,13 @@ function showEvents(events) {
   list.replaceChildren();
   for (const event of events) {
     const kind = document.createElement("strong");
-    kind.textContent = kinds[event.kind] ?? event.kind;
+    kind.textContent = eventLabel(event);
     const at = document.createElement("time");
     at.dateTime = event.at;
     at.textContent = new Date(event.at).toLocaleString();
     const item = document.createElement("li");
     item.append(kind, " ", at);
-    if (event.detail !== null) {
+    if (readableDetails.get(event.kind)?.test(event.detail)) {
       const detail = document.createElement("span");
       detail.className = "detail";
       detail.textContent = event.detail;
@@ -340,7 +388,7 @@ async function leave(used, credential) {
   if (own.body.address !== shown) {
     return done(messages.otherAccount, true);
   }
-  held = { pass: fresh, at: Date.now() };
+  hold(signed.body);
 
   const deleted = await posted("/api/account/delete", { pass: fresh, address: shown, confirmation: typed });
   if (deleted !== null && deleted.status === 200 && deleted.body.deleted === true) {
@@ -402,11 +450,6 @@ Object.assign(messages, {
   notRemoved: "The passkey was not removed. Try again.",
   otherPasskey:
     "Nothing was changed: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
-});
-
-Object.assign(kinds, {
-  "passkey added": "A passkey was added",
-  "passkey removed": "A passkey was removed",
 });
 
 let passkeys = []; // as the service answered them last
@@ -491,7 +534,7 @@ async function taken(used, credential, shown) {
   if (own.body.address !== shown) {
     return { message: messages.otherPasskey };
   }
-  held = { pass: fresh, at: Date.now() };
+  hold(signed.body);
   return { pass: fresh };
 }
 
@@ -841,11 +884,6 @@ async function made(used, creating) {
 // the passkey again, as deleting the account does, and the page reads the account with the fresh
 // pass, to know it is this one, before it sends the step.
 
-Object.assign(kinds, {
-  "team restored": "A team you were deleting was restored",
-  "team to be purged": "A team you were deleting was set to be purged within the hour",
-});
-
 const teamMessages = {
   otherAccount:
     "Nothing changed: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
@@ -1020,7 +1058,7 @@ async function moveTeam(used, credential) {
   if (own.body.address !== shown) {
     return stop(teamMessages.otherAccount);
   }
-  held = { pass: fresh, at: Date.now() };
+  hold(signed.body);
 
   const moved = target.purge
     ? await posted("/api/account/purge-team-now", { pass: fresh, team: target.team, name: typed })
