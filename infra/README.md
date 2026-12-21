@@ -1231,14 +1231,16 @@ while the 14 days run (below). Its rows stay until the purge.
   deletion of either (below).
 - **Several passkeys** (#434 B2). "Your passkeys" lists each by its name ("Unnamed passkey"
   where none), when it was added and when it was last used; "10 of 10" shows only at ten, and
-  adding is not offered then. Adding asks for an optional name, then the account's passkey once
-  more, then the browser's own window; no link is mailed and no code is made. The page says how
-  to add one elsewhere: for a phone, choose the phone in that window and scan the code; for
-  another computer, sign in there with the phone first and add one there. The passkey is asked
-  for again just before the ceremony opens, so that its pass has nearly its five minutes for the
-  browser's window; where anything fails after the browser made the new passkey, the page says it
-  was not added, that the one just saved on that device does not sign in and can be deleted
-  there, and to try again. Renaming takes the
+  adding is not offered then. Adding asks for an optional name and verifies with an existing
+  passkey through the usual browser or password manager flow. **Create new passkey** then offers
+  the usual save options. If the attempt ends without a credential, the button changes to
+  **Try another device**. Pressing it opens the browser's WebAuthn chooser using security-key
+  and phone hints. The browser controls which options appear. Both attempts use the same server
+  ceremony, including its verification requirements and the list of currently registered credentials.
+  The passkey is asked for again just before the ceremony opens, so that its pass has nearly
+  its five minutes for the browser's window. If anything fails after the browser made the key,
+  the page explains that the key cannot sign in and can be deleted from the device.
+  Renaming takes the
   name alone. Removing asks once more, naming the passkey, and says that it signs the account
   out on every device; the last passkey is not offered for removal, and the page says to add
   another first (`cloud/Data/SignInDatabase.Passkeys.cs`).
