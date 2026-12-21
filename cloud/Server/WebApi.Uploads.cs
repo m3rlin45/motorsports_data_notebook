@@ -15,6 +15,39 @@ public static partial class WebApi
     {
         api.MapPost("/upload/init", (HttpContext http, CancellationToken cancel) => HandleAsync(http, true, cancel));
         api.MapPost("/upload/commit", (HttpContext http, CancellationToken cancel) => HandleAsync(http, false, cancel));
+        api.MapPost("/files/list", ListFilesAsync);
+
+        async Task<IResult> ListFilesAsync(HttpContext http, CancellationToken cancel)
+        {
+            const string route = "files/list";
+            var session = Session.Read(http.Request);
+            if (session is Session.Held.None none)
+            {
+                return HoldsNone(http, logger, route, none);
+            }
+
+            var body = await StrictJson.ReadAsync(http.Request, WebJson.Strict.FileListRequest, cancel);
+            if (body is null)
+            {
+                return Refused;
+            }
+
+            var hash = SHA256.HashData(((Session.Held.Token)session).Bytes);
+            try
+            {
+                var entry = await teams.InRequestAsync(hash, request => UploadCatalog.ListAsync(request, body.Before), cancel);
+                if (entry is not Entry<RawFilePage?>.Admitted admitted)
+                {
+                    return SignedOut(http, logger, route, "session ended", clear: true);
+                }
+
+                return admitted.Answer is { } page ? Results.Json(page, WebJson.Strict.RawFilePage) : Error(403);
+            }
+            catch (DatabaseException failed)
+            {
+                return Unavailable(logger, failed);
+            }
+        }
 
         async Task<IResult> HandleAsync(HttpContext http, bool start, CancellationToken cancel)
         {
@@ -160,8 +193,11 @@ public static partial class WebApi
 internal sealed record UploadFile(string Name, long Size, string Sha256, long ModifiedMs);
 internal sealed record UploadCommit(Guid Id);
 internal sealed record UploadAnswer(Guid Id, string Status, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url);
+internal sealed record FileListRequest(Guid? Before);
 
 [JsonSerializable(typeof(UploadFile))]
 [JsonSerializable(typeof(UploadCommit))]
 [JsonSerializable(typeof(UploadAnswer))]
+[JsonSerializable(typeof(FileListRequest))]
+[JsonSerializable(typeof(RawFilePage))]
 internal sealed partial class WebJson { }

@@ -51,6 +51,20 @@ public static class TeamSql
         """
     );
 
+    // Fetch one extra visible file to determine whether the next page exists.
+    public static readonly Statement<RawPageAt, RawFileSummary> ListRawFiles = Statement<RawPageAt, RawFileSummary>.Of(
+        """
+        select f.id, f.name, f.size, f.state as status, p.name as uploader, f.created_at, f.stored_at
+        from team.raw_file f
+        join team.person p on p.team_id = @team and p.id = f.person_id
+        where f.team_id = @team
+          and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp()))
+          and (@Before is null or f.id < @Before)
+        order by f.id desc
+        limit 26
+        """
+    );
+
     public static readonly Statement<RawSession, None> AttachRawSession = Statement<RawSession, None>.Of(
         """
         update team.raw_file set session_url = @SessionUrl
@@ -79,4 +93,5 @@ public sealed record RawQuotaRequest(long Size, long QuotaBytes);
 public sealed record RawQuota(bool Allowed);
 public sealed record RawReservation(Guid Id, string Sha256, long Size, string Name, long? ModifiedMs, Guid Person, DateTime CreatedAt, DateTime ExpiresAt);
 public sealed record RawAccess(Guid Id, Guid Person);
+public sealed record RawPageAt(Guid Person, Guid? Before);
 public sealed record RawSession(Guid Id, Guid Person, string SessionUrl);
