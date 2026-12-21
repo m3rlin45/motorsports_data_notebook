@@ -20,7 +20,7 @@ jobs:
       matrix:
         # The last runner has the catch-all shard, including the tests of previous releases'
         # statement snapshots. Each runner handles one shard per PostgreSQL port.
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        runner: [1, 2, 3, 4, 5, 6]
     env:
       TEST_POSTGRES_PORTS: '54518 54519 54520'
     steps:
