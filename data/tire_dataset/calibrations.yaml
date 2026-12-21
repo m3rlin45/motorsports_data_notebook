@@ -1,0 +1,72 @@
+schema: 1
+# Review order: specific installation facts precede general channel declarations.
+# An unmeasured uncertainty or lever arm is omitted and resolves to unknown.
+# The legacy per-recording kinematics verdict still owns mount correction and
+# GPS fallback. The installation facts below never reapply those rotations.
+records:
+  - channel: '*_g'
+    car: KK-SII
+    logger_id: 8401203
+    from: '2026-03-18'
+    installation: sw4-kk-sii-after-2026-03-18
+    revision: kk-sii-axes-2026-03-18
+    mounting_axes: LateralAcc and InlineAcc exchanged; signs intact
+    basis: session-verdict
+    evidence: 'docs/tire_model.md §1.0d, #247; applied by kinematics verdict'
+  - channel: yaw_rate_dps
+    car: Inferno 86
+    logger_id: 6519522
+    until: '2026-06-01'
+    installation: inferno-first-engine-mxg
+    revision: inferno-yaw-6519522
+    basis: gps-referenced-check
+    evidence: 'kin_imu_yaw_slope and kin_imu_yaw_corr; no independent heading reference'
+  - channel: yaw_rate_dps
+    car: Inferno 86
+    logger_id: 6701209
+    until: '2026-06-01'
+    installation: inferno-first-engine-6701209
+    revision: inferno-yaw-6701209-early
+    basis: gps-referenced-check
+    evidence: 'typical observed yaw scale about 0.87 relative to GPS; retain fallback until independently measured'
+  - channel: yaw_rate_dps
+    car: Inferno 86
+    logger_id: 6701209
+    from: '2026-06-01'
+    installation: inferno-second-engine-6701209
+    revision: inferno-yaw-6701209-late
+    basis: gps-referenced-check
+    evidence: 'second powertrain; GPS-selected yaw; no independent heading reference'
+  - channel: 'wheel_speed_*_kmh'
+    revision: native-wheel-units
+    basis: extracted-unit
+    output_unit: km/h
+    evidence: 'tire_etl/extract.py canonical wheel-speed unit; rolling radius/sensor scale unmeasured'
+  - channel: steer_deg
+    revision: steering-unverified
+    basis: unknown
+    evidence: 'No installed steering zero or ratio reference'
+  - channel: brake_bar
+    revision: brake-unverified
+    basis: unknown
+    evidence: 'KK-F P_Brake_Actual vs P_Brake count has a reported relative scale; absolute pressure not independently calibrated'
+  - channel: 'tpms_*'
+    revision: tpms-native-quantization
+    basis: observed-quantization
+    evidence: 'docs/tire_model.md and #371: 31.3 mbar nominal pressure step; absolute accuracy unmeasured'
+  - channel: 'surf_temp_*'
+    revision: infrared-unverified
+    basis: unknown
+    evidence: 'No installed emissivity, offset or absolute temperature reference'
+  - channel: 'shock_*'
+    revision: shock-unverified
+    basis: unknown
+    evidence: 'Schema 9 has no shock channels; require native observation and per-installation reference calibration'
+  - channel: 'gps_*'
+    revision: gps-unverified
+    basis: native
+    evidence: 'Existing GPS lag fit; antenna lever arm and independent heading accuracy unknown'
+  - channel: '*_g'
+    revision: accelerometer-verdict
+    basis: session-verdict
+    evidence: 'Stored kinematics reference-lap check and 20 s verdict; IMU lever arm unknown'

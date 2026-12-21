@@ -11,8 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ...tire_etl import dataset
-from ...tire_etl.aggregates import channel_series
+from ...tire_etl.telemetry import TelemetryReader, hold_last as _hold_last
 from ...tire_etl.kinematics import G_MS2
 from . import bank as bankmod
 from . import frame as frm
@@ -63,15 +62,7 @@ def hold_last(
     """The last sample of ``x`` (on the sorted clock ``t``) at or before
     each query time; NaN before the first sample and where the last one is
     older than ``max_age_s``."""
-    out = np.full(np.shape(t_query), np.nan)
-    if len(t) == 0:
-        return out
-    i = np.searchsorted(t, t_query, side="right") - 1
-    ok = i >= 0
-    j = np.clip(i, 0, len(t) - 1)
-    ok &= (t_query - t[j]) <= max_age_s
-    out[ok] = x[j][ok]
-    return out
+    return _hold_last(t_query, t, x, max_age_s)
 
 
 def held_for(t: np.ndarray, cond: np.ndarray) -> np.ndarray:
@@ -104,25 +95,6 @@ def runs(cond: np.ndarray) -> list[tuple[int, int]]:
         return []
     edges = np.flatnonzero(np.diff(np.concatenate([[False], cond, [False]]).astype(np.int8)))
     return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2])]
-
-
-def _channel(
-    root: Path, session_id: str, family: str, names: list[str]
-) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """``name -> (t, values)`` of the channels of ``family`` the session has,
-    each on its own clock, sorted, non-finite samples dropped."""
-    tbl = dataset.load_group(root, session_id, family, names)
-    out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    if tbl is None:
-        return out
-    for name in names:
-        t, x = channel_series(tbl, name, "t_session_s")
-        ok = np.isfinite(t) & np.isfinite(x)
-        if ok.sum() < 10:
-            continue
-        order = np.argsort(t[ok], kind="stable")
-        out[name] = (t[ok][order], x[ok][order])
-    return out
 
 
 @dataclass
@@ -161,15 +133,25 @@ def session_signals(
     moving = np.isfinite(geom.speed) & (geom.speed >= MIN_SPEED_MS)
     info: dict = {"session_id": session_id, "lag_s": geom.lag.tau_s}
 
-    controls = _channel(root, session_id, "controls", ["throttle_deg", "throttle_pct", "brake_bar"])
-    drive = _channel(root, session_id, "drivetrain", ["gear", "engine_rpm"])
+    reader = TelemetryReader(root)
+    info.update(
+        release_id=reader.release_id,
+        telemetry_mode=reader.mode,
+        telemetry_signature=reader.signature,
+        selection_version=TABLES_VERSION,
+    )
+    stint = geom.stint_id if len(geom.stint_id) == len(t) else None
+    controls = reader.controls(
+        session_id, "controls", ["throttle_deg", "throttle_pct", "brake_bar"], t, stint=stint
+    )
+    drive = reader.controls(session_id, "drivetrain", ["gear", "engine_rpm"], t, stint=stint)
 
     throttle = np.full(n, np.nan)
     info.update(throttle_channel="", throttle_closed=np.nan, throttle_open=np.nan)
     for name in ("throttle_deg", "throttle_pct"):  # the angle is on every KK-F session
         if name not in controls:
             continue
-        raw = hold_last(t, *controls[name])
+        raw = controls[name]
         use = moving & np.isfinite(raw)
         if use.sum() < 100:
             continue
@@ -183,7 +165,7 @@ def session_signals(
     brake = np.full(n, np.nan)
     info.update(brake_channel="", brake_max=np.nan, brake_on_at=np.nan)
     if "brake_bar" in controls:
-        raw = hold_last(t, *controls["brake_bar"])
+        raw = controls["brake_bar"]
         use = moving & np.isfinite(raw)
         hardest = float(np.percentile(raw[use], 99.5)) if use.sum() >= 100 else float("nan")
         if np.isfinite(hardest) and hardest >= BRAKE_MIN_RANGE:
@@ -197,8 +179,8 @@ def session_signals(
         with np.errstate(invalid="ignore"):
             brake_on = np.nan_to_num(long_g, nan=0.0) <= -DECEL_ON_G
 
-    gear = hold_last(t, *drive["gear"]) if "gear" in drive else np.full(n, np.nan)
-    rpm = hold_last(t, *drive["engine_rpm"]) if "engine_rpm" in drive else np.full(n, np.nan)
+    gear = drive.get("gear", np.full(n, np.nan))
+    rpm = drive.get("engine_rpm", np.full(n, np.nan))
     info.update(has_gear=bool(np.isfinite(gear).any()), has_rpm=bool(np.isfinite(rpm).any()))
 
     lat_acc = np.full(n, np.nan)
@@ -633,6 +615,10 @@ def tables_on(
     out["speed"] = v_grid  # type: ignore[assignment]
     out["lateral"] = lateral_on_track(sig, track, s, lap_of, lap_nums)  # type: ignore[assignment]
     info = dict(sig.info)
+    # Release-wide provenance belongs to the reader, while a sample row is
+    # a function of its session and the track on which it was laid.
+    info.pop("release_id", None)
+    info.pop("telemetry_signature", None)
     info["n_laps"] = int(len(np.unique(lap_of[lap_of >= 0])))
     out["sessions"] = pd.DataFrame([info])
     return out
@@ -727,6 +713,7 @@ def load_track(
 
 def _tables_signature(root: Path, tracks_dir: Path | None, layouts: list[str]) -> str:
     h = hashlib.sha256(f"tables-v{TABLES_VERSION}:{geo._index_signature(root)}".encode())
+    h.update(Path(__file__).read_bytes())
     for key in layouts:
         f = Path(tracks_dir) / f"{key}.json" if tracks_dir is not None else None
         if f is not None and f.exists():

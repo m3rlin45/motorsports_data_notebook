@@ -53,6 +53,7 @@ SIM_ARMS: dict[str, dict] = {
 }
 _FIT_SOURCES = (
     "../tire_etl/kinematics.py",
+    "../tire_etl/telemetry.py",
     "../tire_etl/dataset.py",
     "../tire_etl/amedas.py",
     "../tire_etl/aggregates.py",
@@ -73,6 +74,9 @@ _FIT_SOURCES = (
     "heat_frame.py",
     "validate.py",
     "predict.py",
+    "lapsim/car.py",
+    "lapsim/limits.py",
+    "lapsim/samples.py",
 )
 _TYRES_SOURCES = (
     "lapsim/tyres_frame.py",
@@ -85,12 +89,14 @@ _TYRES_SOURCES = (
 )
 _FIT_SIDECARS = (
     "sensor_blacklist.yaml",
+    "calibrations.yaml",
     "tire_compounds.yaml",
     "session_overrides.yaml",
     "condition_overrides.yaml",
     "notes_matches.parquet",
     "hot_pressure_targets.yaml",
 )
+_FIT_RELEASE_FILES = ("manifest.json",)
 
 
 def _shipped_aliases() -> dict[str, str]:
@@ -196,6 +202,11 @@ def _fit_signature(root: Path) -> str:
         f = Path(root) / name
         if f.exists():
             h.update(f.read_bytes())
+    if Path(root).name == "dataset":
+        for name in _FIT_RELEASE_FILES:
+            f = Path(root).parent / name
+            if f.exists():
+                h.update(f.read_bytes())
     weather = Path(root) / "weather_hourly"
     for f in sorted(weather.glob("*/*.parquet")) if weather.exists() else []:
         st = f.stat()
@@ -4468,12 +4479,31 @@ def default_ground_dir() -> Path:
     return repo_root() / "workspace" / "lapsim" / "gsi"
 
 
-def _save_with_options(frame: pd.DataFrame, path: Path, options: dict[str, Any]) -> None:
+def holdout_reader_metadata(root: Path) -> dict[str, str]:
+    from ...tire_etl.telemetry import TelemetryReader
+
+    reader = TelemetryReader(root)
+    return {
+        "release_id": reader.release_id,
+        "calibration_id": reader.calibration_id,
+        "signature": reader.signature,
+        "mode": reader.mode,
+    }
+
+
+def _save_with_options(
+    frame: pd.DataFrame,
+    path: Path,
+    options: dict[str, Any],
+    reader_metadata: dict[str, str] | None = None,
+) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     table = pa.Table.from_pandas(frame)
     meta = {**(table.schema.metadata or {}), b"holdout.options": json.dumps(options).encode()}
+    if reader_metadata is not None:
+        meta[b"holdout.telemetry"] = json.dumps(reader_metadata, sort_keys=True).encode()
     pq.write_table(table.replace_schema_metadata(meta), path)
 
 
@@ -4655,8 +4685,9 @@ def check_pressure_holdout(
     if cache_dir is not None:
         out = Path(cache_dir) / "pressure_rows"
         out.mkdir(parents=True, exist_ok=True)
-        _save_with_options(rows, out / f"holdout_rows{tag}.parquet", options)
-        _save_with_options(notes, out / f"holdout_sessions{tag}.parquet", options)
+        reader_metadata = holdout_reader_metadata(root)
+        _save_with_options(rows, out / f"holdout_rows{tag}.parquet", options, reader_metadata)
+        _save_with_options(notes, out / f"holdout_sessions{tag}.parquet", options, reader_metadata)
     own = rows[rows["arm"] == "calculator"]
     if not standing:
         schemes = sorted({per for _, per in draws})

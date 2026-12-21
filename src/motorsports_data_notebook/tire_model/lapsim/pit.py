@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from ...tire_etl.kinematics import MOVING_MS
+from ...tire_etl.telemetry import TelemetryReader
 from . import geometry as geo
 from . import track as trk
 
@@ -100,7 +101,7 @@ OutLap = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 def _outlaps(root: Path, sid: str, layout: str, lap_nums: list[int]) -> list[OutLap]:
-    key = ("outlaps", str(Path(root).resolve()), sid, layout, tuple(lap_nums))
+    key = ("outlaps", TelemetryReader(root).signature, sid, layout, tuple(lap_nums))
     memo = trk._TRACES
     if memo is not None and key in memo:
         return memo[key]  # type: ignore[no-any-return]

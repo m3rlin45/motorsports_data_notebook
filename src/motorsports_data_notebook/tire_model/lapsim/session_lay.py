@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ...tire_etl.telemetry import ContinuousClockPlan
 from . import _kernel
 from . import bank as bankmod
-from . import frame as frm
 from . import track as trk
 
 if TYPE_CHECKING:
@@ -179,98 +179,40 @@ class LayBase:
     lat0: np.ndarray
     lng0: np.ndarray
     disc: np.ndarray
-    idx: np.ndarray
-    n_kin: int
-    inside: np.ndarray
-    a_in: np.ndarray
-    w_in: np.ndarray
-    at_rows: np.ndarray
-    hi_at: np.ndarray
-    head: np.ndarray
-    tail: np.ndarray
+    interpolation: ContinuousClockPlan
     still: np.ndarray
+    hard: np.ndarray
 
 
 def lay_base(geom: Any, kin: pa.Table) -> LayBase | None:
-    from .tyres_frame import FILL_MAX_S, STILL_SPEED_MS
+    from .tyres_frame import heat_clock_plan, kinematics_masks, session_series
 
     if geom is None or len(geom) < 2:
         return None
-    lat, lng = frm.ground_series(geom)
-    lat = np.asarray(lat, float).copy()
-    lng = np.asarray(lng, float).copy()
-    still_g = np.nan_to_num(geom.speed, nan=0.0) < STILL_SPEED_MS
-    lat[still_g & ~np.isfinite(lat)] = 0.0
-    lng[still_g & ~np.isfinite(lng)] = 0.0
+    series = session_series(geom, None)
     n = len(geom)
     okxy = np.isfinite(geom.x) & np.isfinite(geom.y)
-    disc = np.asarray(geom.discard, bool) if len(geom.discard) == n else np.zeros(n, bool)
-    usable = np.isfinite(lat) & np.isfinite(lng) & ~disc
-    idx = np.flatnonzero(usable)
     t = np.asarray(kin.column("t_session_s").to_numpy(zero_copy_only=False), float)
-    n_kin = len(t)
-    speed = (
-        np.asarray(kin.column("speed_ms").to_numpy(zero_copy_only=False), float)
-        if "speed_ms" in kin.schema.names
-        else np.full(n_kin, np.nan)
-    )
-    still = np.nan_to_num(speed, nan=0.0) < STILL_SPEED_MS
-    base = dict(
+    still, hard = kinematics_masks(kin, refined=geom.refined)
+    interpolation, rejected = heat_clock_plan(series, t)
+    return LayBase(
         n=n,
         okxy=okxy,
         xf=np.ascontiguousarray(geom.x[okxy], dtype=float),
         yf=np.ascontiguousarray(geom.y[okxy], dtype=float),
-        lat0=lat,
-        lng0=lng,
-        disc=disc,
-        idx=idx,
-        n_kin=n_kin,
+        lat0=series.lat_g,
+        lng0=series.long_g,
+        disc=series.hard,
+        interpolation=interpolation,
         still=still,
-    )
-    none = np.zeros(n_kin, bool)
-    if len(idx) == 0 or n_kin == 0:
-        nothing = np.zeros(0, np.int64)
-        return LayBase(
-            **base,
-            inside=none,
-            a_in=nothing,
-            w_in=np.zeros(0),
-            at_rows=nothing,
-            hi_at=nothing,
-            head=none.copy(),
-            tail=none.copy(),
-        )
-    ts = geom.t[idx]
-    hard = disc if len(disc) == len(geom.t) else np.zeros(len(geom.t), bool)
-    n_hard = np.concatenate([[0], np.cumsum(hard)])
-    m = len(ts)
-    hi = np.searchsorted(ts, t, side="left")
-    exact = (hi < m) & (ts[np.minimum(hi, m - 1)] == t)
-    a = np.clip(hi - 1, 0, m - 1)
-    b = np.clip(hi, 0, m - 1)
-    between = (hi > 0) & (hi < m)
-    span = ts[b] - ts[a]
-    clean = n_hard[idx[b]] - n_hard[idx[a] + 1] == 0
-    inside = between & (span <= FILL_MAX_S) & clean
-    w = np.where(span > 0, (t - ts[a]) / np.where(span > 0, span, 1.0), 0.0)
-    w = np.clip(w, 0.0, 1.0)
-    at_rows = np.flatnonzero(exact)
-    return LayBase(
-        **base,
-        inside=inside,
-        a_in=a[inside],
-        w_in=w[inside],
-        at_rows=at_rows,
-        hi_at=hi[at_rows],
-        head=(hi == 0) & ~exact & (ts[0] - t <= FILL_MAX_S),
-        tail=(hi >= m) & (t - ts[-1] <= FILL_MAX_S),
+        hard=hard | rejected,
     )
 
 
 def lay_on(
     base: LayBase, track: TrackModel, *, compiled: bool = True
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
-    from .tyres_frame import OFF_LINE_M
+    from .tyres_frame import OFF_LINE_M, finish_laid_columns, interpolate_on_clock
 
     lat = base.lat0.copy()
     lng = base.lng0.copy()
@@ -289,34 +231,12 @@ def lay_on(
             lng[on_line] = lng[on_line] + up
     lat[base.disc] = np.nan
     lng[base.disc] = np.nan
-    if not np.array_equal(np.flatnonzero(np.isfinite(lat) & np.isfinite(lng)), base.idx):
+    if not np.array_equal(
+        np.flatnonzero(np.isfinite(lat) & np.isfinite(lng)), base.interpolation.idx
+    ):
         return None
-    n = base.n_kin
-    out_lat = np.full(n, np.nan)
-    out_lng = np.full(n, np.nan)
-    on = np.zeros(n, dtype=bool)
-    idx = base.idx
-    if len(idx) and n:
-        la, lo_, ln_ = lat[idx], lng[idx], on_line[idx]
-        a = base.a_in
-        b = a + 1
-        w = base.w_in
-        out_lat[base.inside] = (1.0 - w) * la[a] + w * la[b]
-        out_lng[base.inside] = (1.0 - w) * lo_[a] + w * lo_[b]
-        on[base.inside] = np.where(w < 0.5, ln_[a], ln_[b])
-        out_lat[base.at_rows] = la[base.hi_at]
-        out_lng[base.at_rows] = lo_[base.hi_at]
-        on[base.at_rows] = ln_[base.hi_at]
-        last = len(idx) - 1
-        for sel, j in ((base.head, 0), (base.tail, last)):
-            out_lat[sel], out_lng[sel], on[sel] = la[j], lo_[j], ln_[j]
-    hole = ~(np.isfinite(out_lat) & np.isfinite(out_lng))
-    out_lat = np.where(hole & base.still, 0.0, out_lat)
-    out_lng = np.where(hole & base.still, 0.0, out_lng)
-    gone = hole & ~base.still
-    out_lat[gone] = np.nan
-    out_lng[gone] = np.nan
-    return out_lat, out_lng, on & ~hole, gone
+    out_lat, out_lng, on = interpolate_on_clock(base.interpolation, lat, lng, on_line)
+    return finish_laid_columns(out_lat, out_lng, on, base.still, base.hard)
 
 
 @dataclass
@@ -331,6 +251,7 @@ class SessionLay:
 
 def session_lay(root: str, session_id: str, inputs: Callable[[], Any]) -> SessionLay:
     from ..statespace import of_run
+    from ...tire_etl.telemetry import TelemetryReader
 
     def make() -> SessionLay:
         heat = inputs()
@@ -345,7 +266,9 @@ def session_lay(root: str, session_id: str, inputs: Callable[[], Any]) -> Sessio
             heat.kin.select(cols).combine_chunks(),
         )
 
-    got: SessionLay = of_run(("session_lay", str(root), str(session_id)), make)
+    got: SessionLay = of_run(
+        ("session_lay", TelemetryReader(root).signature, str(session_id)), make
+    )
     return got
 
 

@@ -1447,6 +1447,7 @@ _FIT_KEY_EXEMPT = {
 
 _FIT_FILES_EXEMPT = {
     "lap_index.parquet": "a cache of numbers made from the keyed dataset files",
+    "speed_laps.parquet": "a cache of the sample tables made from keyed data",
     "tire_model.json": "the committed model, written by a full build or read by gates",
     "warmup_table.parquet": "written by a full build",
 }
@@ -1503,14 +1504,15 @@ def test_every_file_a_fold_s_fit_names_is_in_its_cache_key() -> None:
     for name in pg._FIT_SOURCES + pg._TYRES_SOURCES:
         text = (tire_model / name).read_text()
         named |= set(re.findall(r"\"([A-Za-z0-9_.-]+\.(?:parquet|ya?ml|json|csv))\"", text))
-    assert named - set(_FIT_FILES_EXEMPT) <= set(pg._FIT_SIDECARS)
+    assert named - set(_FIT_FILES_EXEMPT) <= set(pg._FIT_SIDECARS + pg._FIT_RELEASE_FILES)
     assert {"notes_matches.parquet", "hot_pressure_targets.yaml"} <= named
 
 
 def test_a_sidecar_the_fit_reads_is_in_its_signature(tmp_path: Path) -> None:
     before = pg._fit_signature(tmp_path)
     for name in pg._FIT_SIDECARS:
-        (tmp_path / name).write_text(name)
+        value = "schema: 1\nrecords: []\n" if name == "calibrations.yaml" else name
+        (tmp_path / name).write_text(value)
         after = pg._fit_signature(tmp_path)
         assert after != before, name
         before = after

@@ -10,7 +10,9 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+from ..heat_frame import GPS_HEAT_REJECTED, OUTSIDE_HEAT_CLOCK, heat_rejections
 from ..heat_input import ShareParams
+from ...tire_etl.telemetry import TelemetryReader
 from . import car as cm
 from . import geometry as geo
 from . import holdout as ho
@@ -67,6 +69,18 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
             if "sensor_source" in kin.columns
             else src_all
         )
+        moving = np.nan_to_num(v_all, nan=0.0) > MOVING_SPEED_MS
+        hard, outside, unavailable = heat_rejections(
+            v_all,
+            lat_all,
+            lng_all,
+            moving,
+            src_all == "discard",
+            kin["hard_discard"].to_numpy(bool) if "hard_discard" in kin else None,
+            kin[OUTSIDE_HEAT_CLOCK].to_numpy(bool) if OUTSIDE_HEAT_CLOCK in kin else None,
+            kin[GPS_HEAT_REJECTED].to_numpy(bool) if GPS_HEAT_REJECTED in kin else None,
+        )
+        holes = hard | unavailable
         step = float(np.median(np.diff(t_all))) if len(t_all) > 1 else 0.02
         lat_lp, lng_lp = _smooth(lat_all, t_all), _smooth(lng_all, t_all)
         for lap_num in sorted(int(x) for x in grp["lap_num"].unique()):
@@ -74,10 +88,14 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
             if on.sum() < 10:
                 continue
             t, v = t_all[on], v_all[on]
-            kinds = {str(s) for s in src_all[on]}
-            hole = "discard" in kinds
+            hole = bool(holes[on].any())
+            counts = dict(
+                hard_rejected=int(hard[on].sum()),
+                outside_heat_clock=int(outside[on].sum()),
+                unavailable=int(unavailable[on].sum()),
+            )
             moving_kinds = {str(s) for s in kind_all[on]} - {"discard", ""}
-            keep = (np.nan_to_num(v, nan=0.0) > MOVING_SPEED_MS) & (src_all[on] != "discard")
+            keep = moving[on] & ~holes[on]
             source = (
                 "imu"
                 if moving_kinds <= set(IMU_SOURCES)
@@ -89,6 +107,7 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
                 lap_num,
                 hole,
                 source,
+                counts,
                 t[keep],
                 v[keep],
                 lat_all[on][keep],
@@ -102,16 +121,36 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
 
 def chain_lap_heat(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams]) -> pd.DataFrame:
     rows: list[dict] = []
-    for sid, car, lap_num, hole, source, t, v, lat, lng, lat_lp, lng_lp, a, b in _sensor_laps(
-        root, laps, shares
-    ):
-        row: dict = {"session_id": sid, "lap_num": lap_num, "hole": hole, "source": source}
+    strict = TelemetryReader(root).refined
+    for (
+        sid,
+        car,
+        lap_num,
+        hole,
+        source,
+        counts,
+        t,
+        v,
+        lat,
+        lng,
+        lat_lp,
+        lng_lp,
+        a,
+        b,
+    ) in _sensor_laps(root, laps, shares):
+        row: dict = {
+            "session_id": sid,
+            "lap_num": lap_num,
+            "hole": hole,
+            "source": source,
+            **counts,
+        }
         for tag, lat_, lng_, phase in (
             ("q", lat, lng, 0.0),
             ("phase", lat, lng, PHASE_S),
             ("smooth", lat_lp, lng_lp, 0.0),
         ):
-            bins = bin_1s(t, v, lat_, lng_, a, b, phase_s=phase)
+            bins = bin_1s(t, v, lat_, lng_, a, b, phase_s=phase, hard_invalid=strict and hole)
             for c, q in zip(CORNERS, lap_heat(bins, shares[car])):
                 row[f"{tag}_{c}"] = float(q)
         rows.append(row)
@@ -121,9 +160,10 @@ def chain_lap_heat(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams
 def sensor_lap_bins(
     root: Path, laps: pd.DataFrame
 ) -> dict[tuple[str, int], tuple[LapBins, str, bool]]:
+    strict = TelemetryReader(root).refined
     return {
-        (sid, lap_num): (bin_1s(t, v, lat, lng, a, b), source, hole)
-        for sid, _car, lap_num, hole, source, t, v, lat, lng, _lp, _lg, a, b in _sensor_laps(
+        (sid, lap_num): (bin_1s(t, v, lat, lng, a, b, hard_invalid=strict and hole), source, hole)
+        for sid, _car, lap_num, hole, source, _counts, t, v, lat, lng, _lp, _lg, a, b in _sensor_laps(
             root, laps
         )
     }
@@ -215,7 +255,10 @@ def _tyres_frame_laps(  # type: ignore[no-untyped-def]
         t, v = sig.geom.t, np.nan_to_num(sig.geom.speed, nan=0.0)
         for n, a, b in zip(own["lap_num"], own["t_start_s"], own["t_end_s"]):
             i0, i1 = np.searchsorted(t, [a, b])
-            yield sid, car, int(n), t[i0:i1], v[i0:i1], lat[i0:i1], along[i0:i1], a, b
+            hard = sig.geom.refined and bool(
+                np.any((sig.geom.t_discard >= a) & (sig.geom.t_discard < b))
+            )
+            yield sid, car, int(n), t[i0:i1], v[i0:i1], lat[i0:i1], along[i0:i1], a, b, hard
 
 
 def tyres_frame_lap_heat(
@@ -229,10 +272,10 @@ def tyres_frame_lap_heat(
     from .heat import series_heat
 
     rows: list[dict] = []
-    for sid, car, n, t, v, lat, along, a, b in _tyres_frame_laps(
+    for sid, car, n, t, v, lat, along, a, b, hard in _tyres_frame_laps(
         root, laps, shares, tracks_dir=tracks_dir, cache_dir=cache_dir
     ):
-        q = series_heat(t, v, lat, along, shares[car], a, b)
+        q = series_heat(t, v, lat, along, shares[car], a, b, hard_invalid=hard)
         rows.append(
             {"session_id": sid, "lap_num": n, **{f"t_{c}": q[k] for k, c in enumerate(CORNERS)}}
         )
@@ -247,8 +290,8 @@ def tyres_frame_lap_bins(
     cache_dir: Path | None = None,
 ) -> dict[tuple[str, int], LapBins]:
     return {
-        (str(sid), n): bin_1s(t, v, lat, along, a, b)
-        for sid, _car, n, t, v, lat, along, a, b in _tyres_frame_laps(
+        (str(sid), n): bin_1s(t, v, lat, along, a, b, hard_invalid=hard)
+        for sid, _car, n, t, v, lat, along, a, b, hard in _tyres_frame_laps(
             root, laps, tracks_dir=tracks_dir, cache_dir=cache_dir
         )
     }
@@ -313,8 +356,21 @@ def check_heat_chain(
     rep.notes.append(
         f"{len(own)} laps in {own.groupby(['session_id', 'stint_id']).ngroups} stints that "
         f"production fits; {len(scored)} have a heat from both sides. The chain is given the "
-        "samples production bins (`kinematics.load_kinematics`, moving, outside discarded "
+        "samples production bins (`telemetry.TelemetryReader.kinematics`, moving, outside discarded "
         "windows) and production's fitted shares."
+    )
+
+    rep.notes.append(
+        "The heat input clock has "
+        + ", ".join(
+            f"{int(both[name].sum())} {label} rows in {int((both[name] > 0).sum())} laps"
+            for name, label in (
+                ("hard_rejected", "hard rejected"),
+                ("outside_heat_clock", "unsupported outer"),
+                ("unavailable", "otherwise unavailable"),
+            )
+        )
+        + "."
     )
 
     per_lap = (
@@ -376,11 +432,16 @@ def check_heat_chain(
     rep.items.append(
         GateItem(
             "A lap with a hole has no heat",
-            bool(no_heat == len(holed)),
-            f"{len(holed)} laps hold a discarded window; the chain gives {no_heat} of them no "
+            bool(
+                no_heat == len(holed)
+                and (
+                    not TelemetryReader(root).refined or int(prod_none["hole"].sum()) == len(holed)
+                )
+            ),
+            f"{len(holed)} laps hold a heat-input hole; the chain gives {no_heat} of them no "
             f"heat; production gives no heat to {len(prod_none)} laps, {int(prod_none['hole'].sum())} "
             "of them with a hole",
-            "every lap with a discarded window comes back without a heat, not with a smaller one",
+            "every lap with a heat-input hole comes back without a heat",
         )
     )
 

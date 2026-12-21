@@ -315,12 +315,13 @@ def _cmd_infer_compounds(args: argparse.Namespace) -> int:
         print(f"  {car}: " + ", ".join(f"{c}×{v}" for c, v in sorted(comps.items())))
     detail = [a for a in assignments if not a.pinned]
 
-    sess_meta = pd.concat(
-        [
-            __import__("pyarrow.parquet", fromlist=["read_table"]).read_table(f).to_pandas()
-            for f in sorted((root / "sessions").glob("*.parquet"))
-        ]
-    )[["session_id", "date", "car", "track_canonical"]]
+    from ..tire_etl.telemetry import TelemetryReader
+
+    sess_meta = (
+        TelemetryReader(root)
+        .sessions()
+        .to_pandas()[["session_id", "date", "car", "track_canonical"]]
+    )
 
     if not detail:
         print("No latent assignments (all sessions labeled/seeded, or car ineligible).")
