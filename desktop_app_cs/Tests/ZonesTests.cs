@@ -277,8 +277,33 @@ public class ZonesTests
 
         Assert.Equal(new[] { 1, 2 }, LapSelection.GetTopLaps(laps).Select(l => l.Num));
         Assert.Equal(1, LapSelection.GetBestLap(laps).Num);
+    }
 
-        var untyped = laps.Select(l => l with { LapType = "" }).ToList();
-        Assert.Equal(new[] { 1, 2 }, LapSelection.GetTopLaps(untyped).Select(l => l.Num)); // first and last excluded
+    [Fact]
+    public void Lap_selection_matches_python()
+    {
+        var fixture = JsonNode.Parse(File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "Fixtures", "lap_selection_86.json")))!;
+
+        static void AssertSelection(JsonNode expected, IReadOnlyList<Lap> laps)
+        {
+            Assert.Equal(expected["top"]!.AsArray().Select(l => l!.GetValue<int>()), LapSelection.GetTopLaps(laps).Select(l => l.Num));
+            Assert.Equal(expected["best"]?.GetValue<int>(), LapSelection.FindBestLap(laps)?.Num);
+            if (expected["best"] is null)
+            {
+                Assert.Throws<InvalidOperationException>(() => LapSelection.GetBestLap(laps));
+            }
+        }
+
+        var log = SessionLoader.Load(SessionParityTests.SamplePath(), new ProfileStore("/nonexistent/profiles.yaml"));
+        AssertSelection(fixture["sample_selection"]!, log.Laps);
+        foreach (var (_, test) in fixture["cases"]!.AsObject())
+        {
+            var durations = test!["durations_ms"]!.AsArray();
+            var types = test["types"]?.AsArray();
+            var laps = durations.Select((duration, i) =>
+                new Lap(i + 1, 0, duration!.GetValue<long>(), types?[i]?.GetValue<string>() ?? "")).ToList();
+            AssertSelection(test, laps);
+        }
     }
 }

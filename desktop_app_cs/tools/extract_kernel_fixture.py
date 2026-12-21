@@ -447,8 +447,44 @@ def tire_grip_fixture(log, profile) -> dict:
     return out
 
 
+def lap_selection_fixture(log, _profile) -> dict:
+    """Best and top lap choices for the loaded sample and short or mixed sessions."""
+    import pandas as pd
+
+    from motorsports_data_notebook.channels import find_best_lap, get_top_laps
+
+    def expected(laps):
+        best = find_best_lap(laps)
+        return {
+            "best": int(best["num"]) if best is not None else None,
+            "top": get_top_laps(laps)["num"].tolist(),
+        }
+
+    cases = {}
+    for name, durations, types in [
+        ("one_lap", [90_000], None),
+        ("two_laps", [92_000, 90_000], None),
+        ("three_laps", [90_000, 92_000, 95_000], None),
+        (
+            "mixed",
+            [45_000, 0, -1, 90_000, 92_000, 41_000],
+            ["out", "full", "full", None, "full", "in"],
+        ),
+        ("no_eligible", [45_000, 0, -1, 41_000], ["out", "full", "full", "in"]),
+    ]:
+        laps = pd.DataFrame(
+            {"num": range(1, len(durations) + 1), "lap_time": pd.to_timedelta(durations, unit="ms")}
+        )
+        if types is not None:
+            laps["lap_type"] = types
+        cases[name] = {"durations_ms": durations, "types": types, **expected(laps)}
+
+    return {"sample_selection": expected(log.laps.to_pandas()), "cases": cases}
+
+
 MODULES = {
     "corners": corners_fixture,
+    "lap_selection": lap_selection_fixture,
     "driver_analysis": driver_analysis_fixture,
     "tire_grip": tire_grip_fixture,
     "zones": zones_fixture,

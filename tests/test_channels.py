@@ -1,11 +1,14 @@
 """Tests for channels module."""
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
-from unittest.mock import MagicMock
 
+from motorsports_data_notebook._util import MergedLogFile
 from motorsports_data_notebook.channels import (
     get_best_lap,
     get_best_lap_channels,
@@ -13,69 +16,64 @@ from motorsports_data_notebook.channels import (
 )
 
 
-class TestGetBestLap:
-    """Tests for get_best_lap function."""
+def _laps(seconds, lap_types=None):
+    ends = np.cumsum(np.array(seconds) * 1000)
+    laps = pd.DataFrame(
+        {
+            "num": range(1, len(seconds) + 1),
+            "start_time": np.concatenate(([0], ends[:-1])),
+            "end_time": ends,
+            "lap_time": pd.to_timedelta(seconds, unit="s"),
+        }
+    )
+    if lap_types is not None:
+        laps["lap_type"] = lap_types
+    return laps
 
-    def test_finds_fastest_full_lap(self):
-        """Should return the fastest full lap when lap_type column is present."""
-        laps = pd.DataFrame(
-            {
-                "start_time": [0, 60000, 120000, 178000, 238000],
-                "end_time": [60000, 120000, 178000, 238000, 298000],
-                "lap_type": ["out", "full", "full", "full", "in"],
-            }
-        )
 
-        best = get_best_lap(laps)
-        # Lap at index 2 has duration 58000ms, the fastest among full laps
-        assert best["start_time"] == 120000
-        assert best["end_time"] == 178000
+@pytest.mark.parametrize(
+    "durations, best, top",
+    [([90], 1, [1]), ([92, 90], 2, [1, 2]), ([90, 92, 95], 1, [1, 2])],
+)
+def test_untyped_laps_are_eligible_regardless_of_position(durations, best, top):
+    laps = _laps(durations)
+    assert get_best_lap(laps)["num"] == best
+    assert get_top_laps(laps)["num"].tolist() == top
 
-    def test_excludes_non_full_laps(self):
-        """Non-full laps should be excluded when lap_type is present."""
-        laps = pd.DataFrame(
-            {
-                "start_time": [0, 60000, 120000, 180000],
-                "end_time": [50000, 120000, 180000, 230000],  # First lap is fastest
-                "lap_type": ["out", "full", "full", "in"],
-            }
-        )
 
-        best = get_best_lap(laps)
-        # Should not be out/in laps, should be one of the full laps
-        assert best["start_time"] in [60000, 120000]
+def test_only_positive_timed_full_or_untyped_laps_are_eligible():
+    laps = _laps(
+        [50, 0, -1, 90, 92, 40, 88, 10],
+        ["out", "full", "full", "full", "full", "in", "full", "partial"],
+    )
+    laps.loc[6, "lap_time"] = pd.NaT
+    assert get_best_lap(laps)["num"] == 4
+    assert get_top_laps(laps)["num"].tolist() == [4, 5]
 
-    def test_raises_no_full_laps(self):
-        """Should raise ValueError when no full laps exist."""
-        laps = pd.DataFrame(
-            {
-                "start_time": [0, 60000],
-                "end_time": [60000, 120000],
-                "lap_type": ["out", "in"],
-            }
-        )
 
-        with pytest.raises(ValueError, match="No full laps"):
-            get_best_lap(laps)
+@pytest.mark.parametrize(
+    "laps", [_laps([60, 50], ["out", "in"]), _laps([0, -5], ["full", "full"]), _laps([90]).iloc[:0]]
+)
+def test_no_eligible_timed_lap(laps):
+    with pytest.raises(ValueError, match="No eligible timed laps"):
+        get_best_lap(laps)
+    assert get_top_laps(laps).empty
 
-    def test_fallback_excludes_first_and_last(self):
-        """Without lap_type column, should fall back to excluding first/last laps."""
-        laps = pd.DataFrame(
-            {
-                "start_time": [0, 60000, 120000, 180000],
-                "end_time": [50000, 120000, 180000, 230000],
-            }
-        )
 
-        best = get_best_lap(laps)
-        assert best["start_time"] in [60000, 120000]
+def test_merged_sessions_keep_untyped_laps_eligible():
+    first = SimpleNamespace(
+        laps=pa.Table.from_pandas(_laps([90, 92])), metadata={}, file_name="first.xrz", channels={}
+    )
+    second = SimpleNamespace(
+        laps=pa.Table.from_pandas(_laps([95, 96], ["full", "full"])),
+        metadata={},
+        file_name="second.xrz",
+        channels={},
+    )
+    laps = MergedLogFile([first, second], offsets_ms=[0, 182_000]).laps.to_pandas()
 
-    def test_fallback_raises_with_too_few_laps(self):
-        """Without lap_type, should raise ValueError with fewer than 3 laps."""
-        laps = pd.DataFrame({"start_time": [0, 60000], "end_time": [60000, 120000]})
-
-        with pytest.raises(ValueError, match="at least 3 laps"):
-            get_best_lap(laps)
+    assert get_best_lap(laps)["num"] == 1
+    assert get_top_laps(laps)["num"].tolist() == [1, 2]
 
 
 class TestGetBestLapChannels:
@@ -94,14 +92,7 @@ class TestGetBestLapChannels:
         }
 
         # Create laps with lap 3 being fastest (58s vs 60s)
-        laps = pd.DataFrame(
-            {
-                "num": [1, 2, 3, 4, 5],
-                "start_time": [0, 60000, 120000, 178000, 238000],
-                "end_time": [60000, 120000, 178000, 238000, 298000],
-                "lap_type": ["out", "full", "full", "full", "in"],
-            }
-        )
+        laps = _laps([60, 60, 58, 60, 60], ["out", "full", "full", "full", "in"])
 
         # Create mock log with filter_by_lap and select_channels methods
         mock_log = MagicMock()
@@ -152,28 +143,3 @@ class TestGetTopLaps:
         result = get_top_laps(laps, threshold_pct=1.5)
         # Only the 3 full laps should be included
         assert len(result) == 3
-
-    def test_fallback_excludes_first_and_last(self):
-        """Without lap_type, should fall back to excluding first/last laps."""
-        laps = pd.DataFrame(
-            {
-                "lap_time": pd.to_timedelta([50, 60, 60, 60, 50], unit="s"),
-            }
-        )
-
-        result = get_top_laps(laps, threshold_pct=1.5)
-        # Excludes first and last, leaves middle 3
-        assert len(result) == 3
-
-    def test_fallback_filters_by_threshold(self):
-        """Without lap_type, should filter middle laps by threshold."""
-        laps = pd.DataFrame(
-            {
-                "lap_time": pd.to_timedelta([60, 61, 62, 63, 70, 65], unit="s"),
-            }
-        )
-
-        # Middle laps [61, 62, 63, 70], best is 61s
-        # 103% of 61 = 62.83, so 61, 62 pass
-        result = get_top_laps(laps, threshold_pct=1.03)
-        assert len(result) == 2
