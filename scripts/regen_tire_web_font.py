@@ -3,41 +3,31 @@
 # requires-python = ">=3.10"
 # dependencies = ["fonttools[woff]>=4.50", "brotli>=1.1.0"]
 # ///
+"""Regenerate the web calculator's embedded Noto Sans JP subset.
+
+The subset covers the web translations, printable ASCII, and the degree sign.
+The source font and its license are pinned to the same google/fonts revision.
+
+    uv run scripts/regen_tire_web_font.py --cache-dir /tmp/tire-web-font
+
+Node.js loads the web translations. The source font is downloaded and cached
+on first run. Both the download and cached copy must match the recorded digest.
 """
-Regenerate the embedded Noto Sans JP subset that gives the Avalonia
-calculator its Japanese glyph coverage.
 
-The subset contains exactly the characters that appear in
-`Core/Localization/strings.json`, plus basic ASCII and `°`. With ~70
-unique Japanese characters today, the output lands at ~100 KB on disk /
-~57 KB gzipped — vs. ~3.4 MB / ~1.5 MB for the full Noto Sans JP.
-
-Usage (driven by the MSBuild target in TirePressureCalculator.Core.csproj):
-
-    uv run regen_subset.py \\
-        --strings ../../Localization/strings.json \\
-        --cache-dir <obj>/font-cache \\
-        --output    <output-path>
-
-The source variable font is downloaded on first run and cached under
-`--cache-dir`. Subsequent builds only re-subset when `--strings` changes.
-It is downloaded from a fixed commit of google/fonts, tried again a few times
-when the download fails, and refused unless its SHA-256 is the recorded one
-(#603); a cached copy is held to the same digest.
-"""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-from fontTools.subset import Options, Subsetter
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
+from fontTools.subset import Options, Subsetter  # type: ignore[import-untyped]
+from fontTools.ttLib import TTFont  # type: ignore[import-untyped]
+from fontTools.varLib.instancer import instantiateVariableFont  # type: ignore[import-untyped]
 
 # The variable font at the last commit of google/fonts that changed it
 # (295d98a, 2022-11-03, "Noto Sans JP: Version 2.004-H2 added"), which is also
@@ -49,19 +39,30 @@ SOURCE_FONT_URL = (
 )
 # SHA-256 of that file (9,589,900 bytes), read on 2026-12-17. A download or a
 # cached copy with any other digest is refused.
-SOURCE_FONT_SHA256 = (
-    "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"
-)
+SOURCE_FONT_SHA256 = "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"
 # A failed download (a 504 has been seen) is tried again after these pauses, in
 # seconds; each try gives up after DOWNLOAD_TIMEOUT seconds without an answer.
 DOWNLOAD_PAUSES = (10, 30, 60)
 DOWNLOAD_TIMEOUT = 120
 TARGET_FAMILY_NAME = "Noto Sans JP"
+WEB_ROOT = Path(__file__).resolve().parents[1] / "tire_pressure_calculator" / "web"
 
 
-def collect_characters(strings_path: Path) -> str:
-    """Read strings.json and return every char that needs glyph coverage."""
-    data = json.loads(strings_path.read_text(encoding="utf-8"))
+def collect_characters() -> str:
+    """Load the translations and return the characters needing glyph coverage."""
+    translations = subprocess.check_output(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            "const { STRINGS } = await import(process.argv[1]); "
+            "process.stdout.write(JSON.stringify(STRINGS));",
+            (WEB_ROOT / "js" / "strings.js").as_uri(),
+        ],
+        text=True,
+        encoding="utf-8",
+    )
+    data = json.loads(translations)
     chars: set[str] = set()
     for lang in data.values():
         for value in lang.values():
@@ -85,7 +86,7 @@ def download_source_font() -> bytes:
         print(f"  Downloading {SOURCE_FONT_URL} (try {attempt} of {tries})")
         try:
             with urllib.request.urlopen(SOURCE_FONT_URL, timeout=DOWNLOAD_TIMEOUT) as resp:
-                data = resp.read()
+                data: bytes = resp.read()
             digest = hashlib.sha256(data).hexdigest()
             if digest == SOURCE_FONT_SHA256:
                 return data
@@ -118,12 +119,7 @@ def ensure_source_font(cache_dir: Path) -> Path:
 
 
 def rename_family(font: TTFont, family: str) -> None:
-    """Force the font's family/full-name records so Avalonia URIs are stable.
-
-    Variable-font instancing leaves the name table pointing at whatever style
-    the upstream chose as the default (often "Thin"), which makes the
-    `#FontFamily` part of the avares:// URI unpredictable.
-    """
+    """Set the family names after instancing so they describe the regular font."""
     name_table = font["name"]
     # Family (1) + Full (4) + Typographic family (16) + Postscript (6)
     for record_id, value in [
@@ -162,14 +158,13 @@ def build_subset(source: Path, output: Path, text: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--strings", type=Path, required=True)
     parser.add_argument("--cache-dir", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=WEB_ROOT / "fonts" / "NotoSansJP-Subset.ttf")
     args = parser.parse_args()
 
-    text = collect_characters(args.strings)
+    text = collect_characters()
     ja_chars = [c for c in text if ord(c) > 0x7F]
-    print(f"  Subsetting {len(ja_chars)} unique non-ASCII chars from strings.json")
+    print(f"  Subsetting {len(ja_chars)} unique non-ASCII characters from the web translations")
 
     source = ensure_source_font(args.cache_dir)
     build_subset(source, args.output, text)
