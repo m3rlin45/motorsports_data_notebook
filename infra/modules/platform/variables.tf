@@ -45,10 +45,8 @@ variable "identity" {
     The switch that holds an environment back from what #434 adds (#433, ruling 57; #434 B10):
     the sign-in service and its Hosting site today, the database and the steps that need it as
     they are built. Off, none of it is in the environment's plan, and its run takes no step for
-    it, but for the mail key's slot where `mail_key` asks for it. Staging has it on.
-    Production's is turned on by the owner, once the whole of #434 works in staging: production
-    runs staging's image at every release whatever this says, so the image has to start and
-    answer with none of it.
+    it, but for the mail key's slot where `mail_key` asks for it. Production runs staging's
+    image at every release, so the image has to start and answer with the switch off.
   EOT
   type        = bool
   default     = false
@@ -85,9 +83,8 @@ variable "sign_in_domains" {
 
 variable "database_tier" {
   description = <<-EOT
-    The main database's machine size (#434 B10). Read only with `identity` on. Staging starts on
-    the smallest (#433, ruling 60), which is shared-core, has about 25 connections and is outside
-    Cloud SQL's SLA; production's is ruled when production is switched on.
+    The main database's machine size (#434 B10). Read only with `identity` on. The default is
+    shared-core (#433, ruling 60), with about 25 connections and outside Cloud SQL's SLA.
   EOT
   type        = string
   default     = "db-f1-micro"

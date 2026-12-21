@@ -22,8 +22,8 @@ resource "google_sql_database_instance" "main" {
     tier              = var.database_tier
     availability_type = "ZONAL"
 
-    # Omit disk_size so automatic growth doesn't cause plan drift.
     disk_type             = "PD_SSD"
+    disk_size             = 10
     disk_autoresize       = true
     disk_autoresize_limit = 20
 
@@ -72,6 +72,11 @@ resource "google_sql_database_instance" "main" {
       name  = "log_parameter_max_length_on_error"
       value = "0"
     }
+  }
+
+  # Keep the initial size at creation and let Cloud SQL manage subsequent growth.
+  lifecycle {
+    ignore_changes = [settings[0].disk_size]
   }
 
   depends_on = [google_project_service.database]
