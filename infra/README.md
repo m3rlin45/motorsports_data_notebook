@@ -493,6 +493,14 @@ infra/bootstrap/master_access.sh revoke staging ask
 infra/bootstrap/master_enrol.sh staging "NAME"
 ```
 
+For production, grant the operator access and enroll after the release pipeline has
+deployed the master tool and the `master-enrol` job.
+
+```bash
+infra/bootstrap/master_access.sh grant production ask
+infra/bootstrap/master_enrol.sh production "NAME"
+```
+
 The enrol command prints a single-use link with a 15-minute token. The job receives only
 its hash. If both keys are lost, run the enrol command with `replace` to remove the old
 keys and end the old sessions in one transaction. Operators need two physical security
