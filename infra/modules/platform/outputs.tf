@@ -44,7 +44,7 @@ output "database" {
 }
 
 output "settings" {
-  description = "What each service's revisions are told of the database, of the environment and (the sign-in service's) of where the mail key is kept, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
+  description = "What each service's revisions are told of the database, environment, upload activation and (the sign-in service's) mail key, as <service>=<NAME=value,NAME=value>, which the deploy step sets with the image; empty where the switch is off."
   value = join(" ", [
     for service in ["server", "signin", "master"] :
     "${service}=${join(",", [for name, value in local.service_settings[service] : "${name}=${value}"])}"
@@ -70,4 +70,9 @@ output "commands" {
 output "scheduled" {
   description = "The jobs started on a schedule (#434 B8), each a Cloud Run job that a run gives its image once the services serve it; empty where the switch is off."
   value       = join(" ", [for job in google_cloud_run_v2_job.jobs : job.name])
+}
+
+output "raw_bucket" {
+  description = "The raw upload bucket (raw.tf); empty outside staging with identity on. Read by the plan tests ahead of enabling server uploads."
+  value       = join("", google_storage_bucket.raw[*].name)
 }

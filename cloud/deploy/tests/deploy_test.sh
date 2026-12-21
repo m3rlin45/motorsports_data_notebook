@@ -173,7 +173,7 @@ case "$*" in
   "output -raw services") echo -n "server signin" ;;
   "output -raw sites") echo -n "server=site-a signin=site-b" ;;
   "output -raw database") echo -n "project:region:main" ;;
-  "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging" ;;
+  "output -raw settings") echo -n "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET= signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=" ;;
   "output -raw commands") echo -n "break-glass make-team operator-action prove-mail support-person" ;;
   "output -raw scheduled") echo -n "jobs" ;;
   "output -raw iap") echo -n "master" ;;
@@ -209,8 +209,8 @@ step() {
 called() { grep --quiet --fixed-strings -- "$1" "$CALLS" 2>/dev/null; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 
-readonly SETTINGS_SERVER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging"
-readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging,MAIL_KEY_SECRET=projects/inferno-racing-staging/secrets/resend-api-key"
+readonly SETTINGS_SERVER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET="
+readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET=,MAIL_KEY_SECRET=projects/inferno-racing-staging/secrets/resend-api-key"
 
 fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
@@ -367,7 +367,7 @@ expect "  with no approval" called "tofu apply -input=false -no-color -auto-appr
 expect "  and leaves the later steps its services, as OpenTofu gives them" test "$(cat "$work/workspace/run/services")" = "server signin"
 expect "  and its sites" test "$(cat "$work/workspace/run/sites")" = "server=site-a signin=site-b"
 expect "  and its database" test "$(cat "$work/workspace/run/database")" = "project:region:main"
-expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging"
+expect "  and what its services are told of it" test "$(cat "$work/workspace/run/settings")" = "server=DATABASE_USER=server@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET= signin=DATABASE_USER=signin@project.iam,INFERNO_ENVIRONMENT=staging,INFERNO_RAW_BUCKET="
 expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands")" = "break-glass make-team operator-action prove-mail support-person"
 expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
 expect "  and its services behind IAP" test "$(cat "$work/workspace/run/iap")" = "master"
