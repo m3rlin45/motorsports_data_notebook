@@ -229,7 +229,7 @@ async function openSignIn() {
 // service that did not answer.
 function beginFailure(error, unavailable) {
   return error instanceof BeginBusy
-    ? "Too many people are signing in right now. Wait a minute, then try again."
+    ? "Too many sign-in attempts. Try again in a minute."
     : unavailable;
 }
 
