@@ -1,5 +1,71 @@
-"""The pace table of gate D1 (#206): a car's lap at a layout over the whole range of pace, for whoever
-needs the heat of a lap of a given lap time without a solver (#207, #208, the calculators).
+"""The pace table of gate D1 (#206): a car's lap at a layout over the
+whole range of pace, for whoever needs the heat of a lap of a given lap
+time without a solver (#207, #208, the calculators).
+
+**The axis is the driver's use of the car's limit** (#312; owner,
+2026-11-23), ``q = -ln(use)``: twelve laps from a use of 0.40 to a use of
+1. **Above 1 the knob is not a use** (the committee's clause 3.1, the
+cap of :func:`~.solver._knob`): the cornering stays at the car's limit
+and the braking level goes on rising, to the car's own at the *knob's
+end lap*, and a table of a car at its limit has two more knots there.
+The end lap is braked at the car's level but still on the shape the
+driver holds, so it is not the max driver's lap (every use at 1 *and*
+the driver's habits off), which is a little faster and is kept beside
+the table. A table holds each knot as its speed at the track's
+nodes and nothing made from it:
+
+- **No heat columns.** Per-tyre heat is defined by the force shares of
+  the fit in hand (leaving a cell out moves the same laps' heat by up to
+  11 % per tyre, #208), so the table hands over the lap and
+  :meth:`PaceTable.heat` splits it with the caller's shares.
+- **No chain.** The lap goes through production's chain as gate D1 has it
+  (:func:`~.heat.sim_heat`) unless the caller gives another; the 0.5 s
+  smoothing of #207's E0 is 0.6-1.3 % lower and is E's to settle.
+
+Between the knots the heat and the use are read log-log against the lap
+time; gate D1 holds that to 1 % of a direct solve.
+
+**What a table assumes of the car** (a car is a chassis with powertrains,
+and a lap also has its day's shift point, gear set and air, #205; none of
+them is known of a lap that has not been driven): the powertrain named
+(the car's latest unless one is asked for), that powertrain's own shift
+point and gears (the median day's), standard air, the laps braked as the
+driver brakes, the road's bank. They are written into
+:attr:`PaceTable.assumes`. A powertrain that has run more than one gear
+set (the KK-SII has per-circuit gearing) says so there; its gears are
+inferred, so it is driven on one specific power and the set changes
+nothing in the lap.
+
+**Support.** The car's logged range of use at the layout
+(:func:`~.car_gate.use_range`, saved by gate C2 as the model's
+``meta.use_range``): a lap time whose use lies outside it is answered and
+flagged ``outside_support``; so is one beyond the table's slow end, which
+is read off the last two knots. At a layout the car has not run the range
+is the car's over the layouts it has, and the table says so. **The wet
+is in the support**: a wet lap is driven as a lower use of the same car
+on the dry track (gate D2: no wet term is in the default), so a wet
+target is read off the same table, and the support's slow end is the
+slowest of the car's wet build laps (``meta.use_range_wet``): the
+wettest logged day, beyond which a target is flagged (owner,
+2026-11-23). A lap time
+faster than the knob's end lap has ``no_solution``: the table gives no
+heat, and that lap's time and the max driver's beside it. A target
+between a use of 1 and the end lap is answered (the cornering use 1 and
+the braking use are in the reading) and flagged, no logged lap being
+there.
+
+**The out-lap.** Where the track knows its pit exit (``meta.pit`` of
+gate B2: where an out-lap joins the driven line, how fast it is going
+there and how long it had been rolling) each knot also has the part of a
+lap from the join to the line, begun at the join speed and driven at the
+knot's use: :meth:`PaceTable.out_lap`, its time and its heat. The car is
+driven on round the lap past the line, so that it arrives at the line as
+a lap that goes on, not one that ends there. The rolling time before the
+join is the track's and carries no heat here. A real out-lap is driven
+below the flying lap's use; :meth:`PaceTable.warm_up` drives the same
+part at an out-lap use read from logged out-laps (#377, :mod:`.outlap`).
+
+Dry only: the wet entry is gate D2's.
 """
 
 from __future__ import annotations
@@ -89,6 +155,23 @@ class PaceTable:
             return None
         part = _out_profile(self.profile, _join_node(self.profile, self.pit), whole=False)
         return sv.lap_from_nodes(part, self.driven, self.v_out_ms[knot], float(self.use[knot]))
+
+    def warm_up(self, uses: dict[str, float]) -> dict[str, tuple[float, sv.SimLap]]:
+        """The out-lap driven at an out-lap use (#377, :mod:`.outlap`)
+        instead of a knot's: per key of ``uses`` (a condition) ``(use,
+        lap)``, the part from the pit exit's join to the line begun at the
+        join speed and driven at that use by the table's car. Empty
+        without a pit exit."""
+        if self.v_out_ms is None or not uses:
+            return {}
+        v = out_laps(self.profile, self.driven, np.array(list(uses.values()), float), self.pit)
+        if v is None:
+            return {}
+        part = _out_profile(self.profile, _join_node(self.profile, self.pit), whole=False)
+        return {
+            key: (float(use), sv.lap_from_nodes(part, self.driven, v[i], float(use)))
+            for i, (key, use) in enumerate(uses.items())
+        }
 
     def out_knots(
         self, share: ShareParams, chain: Chain = sim_heat
@@ -226,7 +309,16 @@ class PaceTable:
             "pit": self.pit,
         }
 
-    def laps_export(self, made: dict | None = None) -> TableExport:
+    def laps_export(
+        self, made: dict | None = None, warm_up: dict[str, float] | None = None
+    ) -> TableExport:
+        """The table as the laps production's chain reads (#208): every
+        knot's flying lap and out-lap binned as :func:`~.heat.sim_heat`
+        bins them, so that :meth:`~.export.TableExport.heat_knots` of any
+        shares is :meth:`heat_knots` of the same shares to the last bit,
+        with no solver and no track. ``made`` says when and at which
+        commit. ``warm_up`` (a condition's out-lap use each) adds the
+        out-lap driven at those uses (:meth:`warm_up`), binned the same."""
 
         def _bins(lap: sv.SimLap):  # type: ignore[no-untyped-def]
             return bin_1s(*sim_series(lap), 0.0, lap.lap_time_s)
@@ -248,6 +340,9 @@ class PaceTable:
             fastest_lap_s=self.fastest_lap_s,
             max_driver_lap_s=float(self.max_driver_lap_s),
             made=dict(made or {}),
+            warm_up={
+                key: (use, _bins(lap)) for key, (use, lap) in self.warm_up(warm_up or {}).items()
+            },
         )
 
     def to_dict(self) -> dict:

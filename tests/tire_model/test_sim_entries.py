@@ -11,7 +11,11 @@ from motorsports_data_notebook.tire_model.lapsim import pace
 from motorsports_data_notebook.tire_model.lapsim import sim_export as sx
 from motorsports_data_notebook.tire_model.lapsim.holdout import shares_of
 from motorsports_data_notebook.tire_model.lapsim.pressure import SimSource
-from motorsports_data_notebook.tire_model.predict import _lookup_g2, _lookup_lap_time
+from motorsports_data_notebook.tire_model.predict import (
+    _lookup_g2,
+    _lookup_lap_time,
+    _lookup_outlap,
+)
 from tests.tire_model.lapsim.test_car_gate import _model, _oval_track
 from tests.tire_model.lapsim.test_pace import _ranged
 from tests.tire_model.lapsim.test_pressure import _fold_model
@@ -26,7 +30,9 @@ RAW_LAP = "lap_time_typ_by_track_raw_car_cond"
 def exports_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     track = _oval_track()
     track.meta["pit"] = {"s_join_m": 400.0, "v_join_ms": 15.0, "rolling_s": 20.0, "n": 12}
-    exp = pace.build_table(_ranged(_model(), oval=(0.80, 0.97)), track).laps_export()
+    exp = pace.build_table(_ranged(_model(), oval=(0.80, 0.97)), track).laps_export(
+        warm_up={"dry": 0.7}  # no out-lap use in the wet: driven at the flying lap's
+    )
     exp.layout_id = TRACK
     exp.raw_car = "r"
     exp.fed = {
@@ -95,12 +101,34 @@ class TestPlace:
         got = se.place_simulated(_tyres_model(), exports_dir)
         rows = {(r["track_canonical"], r["car"], r["condition"]): r for r in got["entry_coverage"]}
         sim = rows[(TRACK, "r", "dry")]
-        assert (sim["heat"], sim["lap_time"], sim["outlap"]) == ("sim", "sim", "logged")
+        assert (sim["heat"], sim["lap_time"], sim["outlap"]) == ("sim", "sim", "sim")
         assert sim["layout_id"] == TRACK and not sim["sim_only"]
+        assert rows[(TRACK, "r", "wet")]["outlap"] == "sim"
         logged = rows[("b", "r", "dry")]
         assert logged["heat"] == "logged" and "reason" in logged
         other = rows[(TRACK, "s", "dry")]  # a raw car with no export
         assert other["heat"] == "logged"
+
+    def test_the_out_lap_is_the_simulated_one_at_the_exports_out_lap_use(self, exports_dir) -> None:
+        """#377: the cell has a logged out-lap (the pooled car's, 80 s); the
+        raw car's simulated one answers, the dry driven at the export's
+        out-lap use and the wet, which has none, at the flying lap's."""
+        model = _tyres_model()
+        got = se.place_simulated(model, exports_dir)
+        (exp,), _ = sx.load_exports(exports_dir)
+        src = SimSource.of(exp.rounded(sx.DIGITS), shares_of(model)["r"])
+        dry = _lookup_outlap(got, TRACK, "r", "dry", "fl")
+        assert dry is not None and dry[-1] == "exact"
+        assert dry[0] == exp.rolling_s + src.warm_up["dry"][0]
+        assert dry[0] > src.entry(np.ones(4), use=0.9).out_s
+        wet = _lookup_outlap(got, TRACK, "r", "wet", "fl")
+        assert wet is not None and wet[-1] == "exact"
+        assert wet[0] == src.entry(np.ones(4), use=0.6).out_s
+        (cell,) = got["simulation"]["cells"]
+        assert cell["out_lap_use"] == {"dry": 0.7}
+        # the pooled car's own answer is still its logged out-lap
+        pooled = _lookup_outlap(got, TRACK, "c", "dry", "fl")
+        assert pooled is not None and pooled[0] == 80.0
 
     def test_only_the_chosen_conditions(self, exports_dir) -> None:
         got = se.place_simulated(_tyres_model(), exports_dir, conditions=("dry",))
