@@ -256,6 +256,17 @@ expect "check fails when the job last finished longer ago than the absence alert
 says_late() { said ", and failed" && said "should be open"; }
 expect "  and says so, and how it ended" says_late
 
+fresh "$CHANNEL" "$CHANNEL"
+owner_channel
+expect "production check requires the ledger alerts" fails check production
+printf 'projects/p/alertPolicies/3|owner|The security ledger drain failed|%s\nprojects/p/alertPolicies/4|owner|The security ledger drain has not run|%s\n' "$CHANNEL" "$CHANNEL" >> "$work/state/policies"
+expect "production check checks both jobs and all four alerts" run check production
+expect "  it reads the security ledger execution" called "run jobs executions list --job=security-ledger"
+expect "  it reports the security ledger execution" said "the security ledger drain last finished"
+printf '%s\tfailed\n' "$(ago 1)" > "$work/state/executions"
+expect "production check fails on incomplete protection" fails check production
+expect "  it says protection may be incomplete" said "security ledger drain is overdue or failed"
+
 fresh
 : > "$work/state/policies"
 expect "check fails without the alerts (the switch off)" fails check production
