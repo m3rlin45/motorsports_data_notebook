@@ -1,8 +1,4 @@
-"""Configuration panel for pot/wheel motion ratios and channel names.
-
-The ratios shown are pot travel / wheel travel, i.e. what the analysis divides
-the logged shock pot channel by (wheel_velocity = pot_velocity / ratio).
-"""
+"""Configuration panel for pot/wheel motion ratios and channel names."""
 
 from __future__ import annotations
 
@@ -36,17 +32,6 @@ class ConfigPanel(BaseConfigPanel):
         on_config_changed: Callable[[], None] | None = None,
         on_save_profile: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the config panel.
-
-        Parameters
-        ----------
-        parent : ctk.CTkFrame
-            Parent widget.
-        on_config_changed : callable, optional
-            Callback when any configuration value changes.
-        on_save_profile : callable, optional
-            Callback when Save Profile button is clicked.
-        """
         self._on_save_profile = on_save_profile
         super().__init__(
             parent,
@@ -71,7 +56,6 @@ class ConfigPanel(BaseConfigPanel):
     ]
 
     def _create_ratio_widgets(self) -> None:
-        """Create motion ratio input widgets (Session A)."""
         self.ratios_frame = ctk.CTkFrame(self)
         self.ratios_label = ctk.CTkLabel(
             self.ratios_frame,
@@ -123,7 +107,6 @@ class ConfigPanel(BaseConfigPanel):
         return self._ratio_labels_a
 
     def _create_save_profile_btn(self) -> None:
-        """Create the Save Profile button (placed in channels frame)."""
         self.save_profile_btn = ctk.CTkButton(
             self.channels_frame,
             text="Save Profile",
@@ -134,10 +117,8 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def _layout_widgets(self) -> None:
-        """Arrange all widgets in the panel."""
         self.title_label.pack(anchor="w", padx=5, pady=(2, 2))
 
-        # Motion ratios frame
         self.ratios_frame.pack(fill="x", padx=5, pady=2)
         self._repack_ratios_grid()
 
@@ -173,18 +154,10 @@ class ConfigPanel(BaseConfigPanel):
         self.reset_ratios_btn.grid(row=3, column=0, columnspan=4, pady=2)
 
     def _on_save_profile_click(self) -> None:
-        """Handle Save Profile button click."""
         if self._on_save_profile:
             self._on_save_profile()
 
     def set_from_profile(self, profile: VehicleProfile) -> None:
-        """Populate all fields from a VehicleProfile (Session A).
-
-        Parameters
-        ----------
-        profile : VehicleProfile
-            The profile to populate from.
-        """
         # Set motion ratios (A)
         for corner, attr in self._RATIO_CORNERS:
             val = getattr(profile.motion_ratios, attr)
@@ -199,13 +172,6 @@ class ConfigPanel(BaseConfigPanel):
                 entry.insert(0, profile.channel_names[key])
 
     def set_from_profile_b(self, profile: VehicleProfile) -> None:
-        """Populate Session B entries from a VehicleProfile.
-
-        Parameters
-        ----------
-        profile : VehicleProfile
-            The profile to populate B entries from.
-        """
         self._ensure_b_entries()
         assert self._channel_entries_b is not None
         assert self._ratio_entries_b is not None
@@ -222,18 +188,6 @@ class ConfigPanel(BaseConfigPanel):
         self._shock_calibration_b = profile.shock_calibration
 
     def get_vehicle_profile(self, name: str) -> VehicleProfile:
-        """Build a VehicleProfile from Session A's current field values.
-
-        Parameters
-        ----------
-        name : str
-            Name for the profile.
-
-        Returns
-        -------
-        VehicleProfile
-            Profile with current field values.
-        """
         from motorsports_data_notebook.profiles import VehicleProfile
 
         return VehicleProfile(
@@ -244,18 +198,6 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def get_vehicle_profile_b(self, name: str) -> VehicleProfile:
-        """Build a VehicleProfile from Session B's current field values.
-
-        Parameters
-        ----------
-        name : str
-            Name for the profile.
-
-        Returns
-        -------
-        VehicleProfile
-            Profile with B's channel names and motion ratios.
-        """
         from motorsports_data_notebook.profiles import VehicleProfile
 
         calibration = self._shock_calibration_b
@@ -269,7 +211,6 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def _reset_ratios(self) -> None:
-        """Reset motion ratios to Toyota 86 defaults for the active session."""
         defaults = MotionRatios.toyota_86_zn6()
         entries = self.ratio_entries
         for corner, attr in self._RATIO_CORNERS:
@@ -301,20 +242,12 @@ class ConfigPanel(BaseConfigPanel):
         return self._ratios_from_entries(self._ratio_entries_a)
 
     def get_motion_ratios_b(self) -> MotionRatios:
-        """Get Session B motion ratio values.
-
-        Returns A's values if synced or B entries don't exist.
-        """
+        """Get Session B motion ratio values."""
         if self._sync_with_a or self._ratio_entries_b is None:
             return self.get_motion_ratios_a()
         return self._ratios_from_entries(self._ratio_entries_b)
 
-    # ------------------------------------------------------------------
-    # BaseConfigPanel hooks for per-session motion ratios
-    # ------------------------------------------------------------------
-
     def _create_b_extra(self) -> None:
-        """Create Session B motion ratio entries."""
         self._ratio_entries_b = {}
         self._ratio_labels_b = {}
         for corner, _ in self._RATIO_CORNERS:
@@ -328,7 +261,6 @@ class ConfigPanel(BaseConfigPanel):
                 width=80,
                 font=ctk.CTkFont(size=11),
             )
-            # Initialize from A
             self._ratio_entries_b[corner].insert(0, self._ratio_entries_a[corner].get())
             self._ratio_entries_b[corner].bind("<KeyRelease>", self._on_entry_changed)
 
@@ -337,7 +269,6 @@ class ConfigPanel(BaseConfigPanel):
         self._repack_ratios_grid()
 
     def _copy_extra_a_to_b(self) -> None:
-        """Copy A motion ratios to B."""
         if self._ratio_entries_b is None:
             return
         for corner in self._ratio_entries_a:

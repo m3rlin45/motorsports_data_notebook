@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""CLI entry point for session report generation.
-
-Usage:
-    uv run python scripts/analyze_session.py path/to/session.xrz [options]
-    uv run python scripts/analyze_session.py file1.xrk file2.xrk [options]
-
-When multiple files are provided, they are merged into a single session
-(e.g., when a session is split across files due to a car restart). Laps
-are renumbered sequentially across all files.
-
-Options:
-    --output FILE            Write JSON to file instead of stdout
-    --profile PROFILE        Override auto-detected vehicle profile name
-    --threshold FLOAT        Top lap threshold (default: 1.03 = 3% slower)
-    --track-map FILE         Save a track map image (PNG) with labeled corners
-    --comparison-dir DIR     Save corner comparison images to this directory
-"""
+"""CLI entry point for session report generation."""
 
 from __future__ import annotations
 
@@ -79,7 +63,6 @@ def main() -> int:
         print(f"Error: {e}", file=sys.stderr)
         return 2
 
-    # Output
     json_str = result.report.to_json()
     if args.output:
         Path(args.output).write_text(json_str)

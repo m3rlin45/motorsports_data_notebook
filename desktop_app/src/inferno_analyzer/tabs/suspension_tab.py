@@ -37,10 +37,6 @@ class SuspensionTab(BaseAnalysisTab):
     def __init__(self, app: InfernoAnalyzerApp, tab_frame: ctk.CTkFrame) -> None:
         super().__init__(app, tab_frame)
 
-    # ------------------------------------------------------------------
-    # Abstract method implementations
-    # ------------------------------------------------------------------
-
     def _create_tab_widgets(self) -> None:
         self.chart_view = ChartView(self.tab_frame, on_stats_click=self.toggle_stats_window)
 
@@ -134,4 +130,3 @@ class SuspensionTab(BaseAnalysisTab):
 
     def _create_stats_panel(self, parent: ctk.CTkFrame) -> Any:
         return StatsPanel(parent)
-

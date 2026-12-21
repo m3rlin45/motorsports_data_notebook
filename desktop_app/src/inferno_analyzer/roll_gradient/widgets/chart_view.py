@@ -1,10 +1,4 @@
-"""Chart view for roll gradient: track map + three linked scatter plots.
-
-Panels: track map (top-left), front roll vs lateral G (top-right), rear roll
-vs lateral G (bottom-left) and front roll vs rear roll whose slope is the
-roll ratio (bottom-right). Hovering over the track map highlights the samples
-recorded near the cursor on all three scatter plots.
-"""
+"""Chart view for roll gradient: track map + three linked scatter plots."""
 
 from __future__ import annotations
 
@@ -57,17 +51,6 @@ class ChartView(ctk.CTkFrame):
         on_min_g_changed: Callable[[], None] | None = None,
         on_stats_click: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the chart view.
-
-        Parameters
-        ----------
-        parent : ctk.CTk | ctk.CTkFrame
-            Parent widget.
-        on_min_g_changed : Callable[[], None], optional
-            Callback when the minimum |lateral G| entry changes.
-        on_stats_click : Callable[[], None], optional
-            Callback when the statistics button is clicked.
-        """
         super().__init__(parent)
         self._toolbar: NavigationToolbar2Tk | None = None
         self._on_min_g_changed = on_min_g_changed
@@ -81,7 +64,6 @@ class ChartView(ctk.CTkFrame):
         self._create_widgets()
 
     def _create_widgets(self) -> None:
-        """Create the matplotlib canvas and toolbar row."""
         plt.style.use("dark_background")
         self._figure = Figure(figsize=(11, 7), dpi=self._dpi)
         self._figure.set_facecolor(_BG)
@@ -121,10 +103,6 @@ class ChartView(ctk.CTkFrame):
         self._canvas.get_tk_widget().pack(side="top", fill="both", expand=True)
         self._show_placeholder()
 
-    # ------------------------------------------------------------------
-    # Toolbar accessors
-    # ------------------------------------------------------------------
-
     def get_min_lateral_g(self) -> float:
         """Minimum |lateral G| used for the fits (0 if the entry is invalid)."""
         try:
@@ -143,10 +121,6 @@ class ChartView(ctk.CTkFrame):
     def set_stats_button_text(self, text: str) -> None:
         """Update the statistics button label."""
         self._stats_btn.configure(text=text)
-
-    # ------------------------------------------------------------------
-    # Hover linking
-    # ------------------------------------------------------------------
 
     def _on_motion(self, event) -> None:
         """Snap the cursor to the nearest track point and highlight samples around it."""
@@ -206,12 +180,7 @@ class ChartView(ctk.CTkFrame):
         self._highlight_active = False
         self._canvas.draw_idle()
 
-    # ------------------------------------------------------------------
-    # Drawing helpers
-    # ------------------------------------------------------------------
-
     def _show_placeholder(self) -> None:
-        """Show placeholder text."""
         self._figure.clear()
         self._series = []
         self._ax_map = None
@@ -290,7 +259,6 @@ class ChartView(ctk.CTkFrame):
         highlight_color: str,
         label: str | None = None,
     ) -> None:
-        """Draw a downsampled scatter plus an (initially empty) highlight layer."""
         ax.scatter(xs, ys, s=3, color=color, alpha=0.15, linewidths=0, rasterized=True, label=label)
         hl = ax.scatter(
             [], [], s=14, color=highlight_color, edgecolors="black", linewidths=0.4, zorder=6
@@ -352,7 +320,6 @@ class ChartView(ctk.CTkFrame):
         ax.set_xlabel("x (m)", fontsize=8, color="white")
         ax.set_ylabel("y (m)", fontsize=8, color="white")
         # Highlight radius around the snap point: ~1.5 % of the track extent, at least 5 m.
-        # The cursor may be anywhere within ~15 % of the extent of the track line to snap.
         xs = np.concatenate([s.x for s in series_list if s.x is not None])
         ys = np.concatenate([s.y for s in series_list if s.y is not None])
         extent = max(np.ptp(xs), np.ptp(ys)) if len(xs) else 0.0
@@ -448,20 +415,7 @@ class ChartView(ctk.CTkFrame):
         self._figure.tight_layout()
         self._canvas.draw()
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
-
     def update_chart(self, result: RollGradientResult, title: str = "Roll Gradient") -> None:
-        """Draw a single session.
-
-        Parameters
-        ----------
-        result : RollGradientResult
-            Analysis results to display.
-        title : str
-            Chart title.
-        """
         full_title = (
             f"{title}  |  front {result.front.abs_gradient_deg_per_g:.2f} deg/g, "
             f"rear {result.rear.abs_gradient_deg_per_g:.2f} deg/g, "
@@ -476,15 +430,6 @@ class ChartView(ctk.CTkFrame):
         label_a: str,
         label_b: str,
     ) -> None:
-        """Overlay two sessions' scatters, binned means and fit lines.
-
-        Parameters
-        ----------
-        result_a, result_b : RollGradientResult
-            Session results.
-        label_a, label_b : str
-            Legend labels.
-        """
         self._render(
             [(result_a, label_a), (result_b, label_b)], f"Roll Gradient: {label_a} vs {label_b}"
         )

@@ -1,8 +1,4 @@
-"""Visualization functions for motorsports data.
-
-This module provides functions for creating interactive visualizations
-of lap data and GPS track data.
-"""
+"""Visualization functions for motorsports data."""
 
 import math
 import sys
@@ -48,23 +44,7 @@ __all__ = [
 
 
 def format_lap_time(lap_time: pd.Timedelta) -> str:
-    """Format a lap time as 'M:SS.mmm'.
-
-    Parameters
-    ----------
-    lap_time : pd.Timedelta
-        The lap time to format.
-
-    Returns
-    -------
-    str
-        Formatted lap time string.
-
-    Examples
-    --------
-    >>> format_lap_time(pd.Timedelta(minutes=1, seconds=23, milliseconds=456))
-    '1:23.456'
-    """
+    """Format a lap time as M:SS.mmm."""
     total_seconds = lap_time.total_seconds()
     minutes = int(total_seconds // 60)
     seconds = total_seconds % 60
@@ -72,36 +52,15 @@ def format_lap_time(lap_time: pd.Timedelta) -> str:
 
 
 def show_fig(fig):
-    """
-    Display a Plotly figure with automatic environment detection.
-
-    Handles both standard JupyterLab and JupyterLite (Pyodide) environments.
-    In JupyterLite, figures are rendered via HTML since the standard Plotly
-    renderer is not available.
-
-    Parameters
-    ----------
-    fig : plotly.graph_objs.Figure
-        The Plotly figure to display.
-
-    Returns
-    -------
-    None
-        Displays the figure inline.
-
-    Examples
-    --------
-    >>> fig = px.scatter(df, x='x', y='y')
-    >>> show_fig(fig)
+    """Display a Plotly figure inline. Use HTML in Pyodide because the standard renderer is
+    unavailable.
     """
     if "pyodide" in sys.modules:
-        # In Pyodide/JupyterLite, use HTML display
         from IPython.display import HTML, display
 
         html = pio.to_html(fig, full_html=False, include_plotlyjs="cdn")
         display(HTML(html))
     else:
-        # Standard environment
         fig.show()
 
 
@@ -120,54 +79,9 @@ def plot_corner_inputs(
     width: int = 1000,
     height: int = 600,
 ) -> go.Figure:
-    """Plot driver inputs (throttle, brake, steering) over distance for a corner.
-
-    Creates a subplot with shared x-axis (distance) showing the provided input
-    channels. Each channel has its own y-axis row.
-
-    Parameters
-    ----------
-    distance : array-like
-        Distance values in meters (x-axis).
-    corner : Corner
-        The corner object with start_dist, end_dist, apex_dist, and name.
-    throttle : array-like, optional
-        Throttle values (e.g., PPS channel). Omit to skip throttle row.
-    brake : array-like, optional
-        Brake pressure values. Omit to skip brake row.
-    steering : array-like, optional
-        Steering angle values. Omit to skip steering row.
-    title : str, optional
-        Plot title. Defaults to "Driver Inputs - {corner.name}".
-    width : int, default=1000
-        Figure width in pixels.
-    height : int, default=600
-        Figure height in pixels.
-
-    Returns
-    -------
-    go.Figure
-        Plotly figure with the corner inputs visualization.
-
-    Raises
-    ------
-    ValueError
-        If no input channels are provided.
-
-    Examples
-    --------
-    >>> from motorsports_data_notebook.zones import get_corner_data
-    >>> corner_data = get_corner_data(channels, laps, segments, corner_id=1, lap_num=3, margin=50)
-    >>> fig = plot_corner_inputs(
-    ...     corner_data["distance_m"],
-    ...     corners[0],
-    ...     throttle=corner_data["PPS"],
-    ...     brake=corner_data["BrakePress"],
-    ...     steering=corner_data["Steering"],
-    ... )
-    >>> show_fig(fig)
+    """Plot driver inputs against distance in metres, one row per supplied channel. Require at least
+    one input channel.
     """
-    # Build list of channels to plot: (data, display_name, color)
     channel_specs: list[tuple[ArrayLike, str, str]] = []
     if throttle is not None:
         channel_specs.append((throttle, "Throttle (%)", "green"))
@@ -183,7 +97,6 @@ def plot_corner_inputs(
 
     n_rows = len(channel_specs)
 
-    # Create subplots with shared x-axis
     fig = make_subplots(
         rows=n_rows,
         cols=1,
@@ -192,7 +105,6 @@ def plot_corner_inputs(
         subplot_titles=[display for _, display, _ in channel_specs],
     )
 
-    # Add traces for each channel
     for i, (data, display_name, color) in enumerate(channel_specs, start=1):
         fig.add_trace(
             go.Scatter(
@@ -207,7 +119,6 @@ def plot_corner_inputs(
             col=1,
         )
 
-        # Add corner boundary shading to each subplot
         fig.add_vrect(
             x0=corner.start_dist,
             x1=corner.end_dist,
@@ -218,7 +129,6 @@ def plot_corner_inputs(
             col=1,
         )
 
-        # Add apex line to each subplot
         fig.add_vline(
             x=corner.apex_dist,
             line_dash="dot",
@@ -228,7 +138,6 @@ def plot_corner_inputs(
             col=1,
         )
 
-    # Update layout
     plot_title = title if title is not None else f"Driver Inputs - {corner.name}"
     fig.update_layout(
         title=plot_title,
@@ -236,10 +145,8 @@ def plot_corner_inputs(
         height=height,
     )
 
-    # Label x-axis only on bottom subplot
     fig.update_xaxes(title_text="Distance (m)", row=n_rows, col=1)
 
-    # Label y-axes
     for i, (_, display_name, _) in enumerate(channel_specs, start=1):
         fig.update_yaxes(title_text=display_name, row=i, col=1)
 
@@ -259,65 +166,14 @@ def visualize_throttle_acceptance(
     width: int = 1000,
     height: int = 500,
 ) -> go.Figure:
-    """Visualize throttle acceptance for a corner.
-
-    Creates a visualization showing throttle, lateral G, and optionally brake
-    and steering over distance, with reference lines for peak G, throttle
-    acceptance point, and corner boundaries.
-
-    Parameters
-    ----------
-    distance : array-like
-        Distance values in meters (x-axis).
-    throttle : array-like
-        Throttle values (0-100%).
-    lateral_g : array-like
-        Lateral G values (already smoothed if desired).
-    corner : Corner
-        The corner object with start_dist, end_dist, apex_dist, and name.
-    throttle_acceptance_result : dict
-        Result from find_throttle_acceptance() containing:
-        - peak_lateral_g: Peak lateral G in the corner
-        - lateral_g_at_throttle: Lateral G when full throttle is reached
-        - throttle_acceptance_pct: Percentage of peak G at full throttle
-        - full_throttle_dist: Distance where full throttle is reached
-    brake : array-like, optional
-        Brake pressure values. Omit to skip brake trace.
-    steering : array-like, optional
-        Steering angle values. Omit to skip steering trace.
-    title : str, optional
-        Plot title. Defaults to "Throttle Acceptance - {corner.name}".
-    width : int, default=1000
-        Figure width in pixels.
-    height : int, default=500
-        Figure height in pixels.
-
-    Returns
-    -------
-    go.Figure
-        Plotly figure with the throttle acceptance visualization.
-
-    Examples
-    --------
-    >>> from motorsports_data_notebook.zones import get_corner_data
-    >>> corner_data = get_corner_data(channels, laps, corners[0], best_lap["num"])
-    >>> lateral_g_smooth = corner_data["LateralAcc"].abs().rolling(25, center=True, min_periods=1).mean()
-    >>> fig = visualize_throttle_acceptance(
-    ...     distance=corner_data["distance_m"],
-    ...     throttle=corner_data["PPS"],
-    ...     lateral_g=lateral_g_smooth,
-    ...     corner=corners[0],
-    ...     throttle_acceptance_result=result,
-    ...     brake=corner_data.get("BrakePress"),
-    ...     steering=corner_data.get("SteerAngle"),
-    ... )
+    """Plot throttle acceptance from find_throttle_acceptance. Supply throttle in percent, lateral
+    acceleration in g, and distance in metres.
     """
     fig = go.Figure()
 
     throttle_arr = np.asarray(throttle)
     lateral_g_arr = np.asarray(lateral_g)
 
-    # Lateral G trace (yaxis1 — left side)
     fig.add_trace(
         go.Scatter(
             x=distance,
@@ -330,7 +186,6 @@ def visualize_throttle_acceptance(
         )
     )
 
-    # Throttle trace (yaxis2 — right side)
     fig.add_trace(
         go.Scatter(
             x=distance,
@@ -343,7 +198,6 @@ def visualize_throttle_acceptance(
         )
     )
 
-    # Brake trace (yaxis3 — right side, offset)
     axis_count = 2
     if brake is not None:
         brake_arr = np.asarray(brake)
@@ -361,7 +215,6 @@ def visualize_throttle_acceptance(
                 )
             )
 
-    # Steering trace (next available axis — right side, offset)
     if steering is not None:
         steering_arr = np.asarray(steering)
         if np.abs(steering_arr).max() > 0:
@@ -378,7 +231,6 @@ def visualize_throttle_acceptance(
                 )
             )
 
-    # Peak lateral G reference line (as a shape on yaxis1)
     peak_g = throttle_acceptance_result["peak_lateral_g"]
     g_at_throttle = throttle_acceptance_result["lateral_g_at_throttle"]
     fig.add_shape(
@@ -404,7 +256,6 @@ def visualize_throttle_acceptance(
         font=dict(color="blue", size=10),
     )
 
-    # Lateral G at throttle acceptance reference line
     fig.add_shape(
         type="line",
         xref="paper",
@@ -428,7 +279,6 @@ def visualize_throttle_acceptance(
         font=dict(color="red", size=10),
     )
 
-    # Full throttle point vertical line
     fig.add_vline(
         x=throttle_acceptance_result["full_throttle_dist"],
         line_dash="dash",
@@ -438,7 +288,6 @@ def visualize_throttle_acceptance(
         annotation_position="top",
     )
 
-    # Corner boundaries
     fig.add_vrect(
         x0=corner.start_dist,
         x1=corner.end_dist,
@@ -449,7 +298,6 @@ def visualize_throttle_acceptance(
         annotation_position="top left",
     )
 
-    # Apex line
     fig.add_vline(
         x=corner.apex_dist,
         line_dash="dot",
@@ -458,7 +306,6 @@ def visualize_throttle_acceptance(
         annotation_text="Apex",
     )
 
-    # Build layout with overlaid y-axes
     # Shrink x-domain to make room for right-side axes, positions must be in [0, 1]
     right_positions: list[float | None]
     if axis_count == 2:
@@ -527,58 +374,12 @@ def plot_gps_channels(
     outline: Any = None,
     fit_to_outline: bool | tuple[float, float] = False,
 ) -> go.Figure:
-    """Plot GPS track with color-coded data from channel tables.
-
-    This is a convenience wrapper around plot_lap_gps() that accepts channel
-    tables directly. All channels must be pre-resampled to a common timebase
-    by the caller using log.resample_to_channel().
-
-    Parameters
-    ----------
-    channels : dict[str, pa.Table]
-        Dictionary of channel tables, pre-resampled to a common timebase.
-    lat_channel : str
-        Name of latitude channel (e.g., "GPS Latitude").
-    lon_channel : str
-        Name of longitude channel (e.g., "GPS Longitude").
-    color_channels : list[tuple[str, str, str]]
-        List of (channel_name, label, colorscale) tuples. Each tuple defines a layer:
-        - channel_name: str, name of channel in channels dict
-        - label: str, label for the colorbar
-        - colorscale: str, Plotly colorscale name (e.g., 'Viridis', 'Plasma', 'Jet')
-    width : int, default=800
-        Figure width in pixels.
-    height : int, default=800
-        Figure height in pixels.
-    title : str, optional
-        Plot title.
-    outline, fit_to_outline
-        Draw over a surveyed track outline where there is one, as in
-        :func:`plot_lap_gps` (default: the plain map).
-
-    Returns
-    -------
-    plotly.graph_objs.Figure
-        Interactive Plotly figure object.
-
-    Examples
-    --------
-    >>> lap_log = log.filter_by_lap(best_lap_num)
-    >>> channels = lap_log.select_channels(
-    ...     ["GPS Latitude", "GPS Longitude", "speed_kmh", "BrakePress"]
-    ... ).resample_to_channel("GPS Latitude").channels
-    >>> fig = plot_gps_channels(
-    ...     channels,
-    ...     lat_channel="GPS Latitude",
-    ...     lon_channel="GPS Longitude",
-    ...     color_channels=[("speed_kmh", "Speed (km/h)", "Viridis")],
-    ... )
+    """Plot channel tables resampled to a common timebase. Each colour layer is a (channel_name,
+    label, colorscale) tuple.
     """
-    # Extract lat/lon arrays
     lat = channels[lat_channel].column(lat_channel).to_numpy()
     lon = channels[lon_channel].column(lon_channel).to_numpy()
 
-    # Build color_channels list with actual arrays
     color_data = []
     for channel_name, label, colorscale in color_channels:
         values = channels[channel_name].column(channel_name).to_numpy()
@@ -597,24 +398,8 @@ def plot_gps_channels(
 
 
 def compute_start_line(lat, lon, ahead_points=100, scale=0.02):
-    """
-    Compute endpoints for a perpendicular start/finish line at the beginning of the track.
-
-    Parameters
-    ----------
-    lat : pandas.Series
-        Latitude values along the track.
-    lon : pandas.Series
-        Longitude values along the track.
-    ahead_points : int, default=100
-        Number of points ahead to use for computing the heading direction.
-    scale : float, default=0.02
-        Line length as a fraction of track size (lon/lat range).
-
-    Returns
-    -------
-    tuple of tuples
-        ((lat_a, lon_a), (lat_b, lon_b)) - endpoints of the perpendicular line.
+    """Return two (latitude, longitude) endpoints perpendicular to the heading estimated from
+    ahead_points samples.
     """
     lat1 = lat.iloc[0]
     lon1 = lon.iloc[0]
@@ -643,60 +428,8 @@ def plot_lap_gps(
     outline=None,
     fit_to_outline=False,
 ):
-    """
-    Plot interactive GPS track with multi-layer color-coded data and perpendicular start line using Plotly.
-
-    Parameters
-    ----------
-    lat : pandas.Series or array-like
-        Latitude values along the track.
-    lon : pandas.Series or array-like
-        Longitude values along the track.
-    color_channels : list of tuples
-        List of (color_values, label, colorscale) tuples. Each tuple defines a layer:
-        - color_values: pandas.Series or array-like with values for color mapping
-        - label: str, label for the colorbar
-        - colorscale: str, Plotly colorscale name (e.g., 'Viridis', 'Plasma', 'Jet')
-        Layers are drawn bottom-to-top (last in list = bottom with largest markers,
-        first in list = top with smallest markers).
-    width : int, default=800
-        Figure width in pixels.
-    height : int, default=800
-        Figure height in pixels.
-    title : str, optional
-        Plot title.
-    outline : "auto", str, TrackOutline or None, default None
-        Draw the lap over a surveyed track outline (:func:`plot_track_map`):
-        ``"auto"`` uses one where the package has it for the track driven
-        and the plain map elsewhere. None (the default) is the plain map.
-    fit_to_outline : bool or (east_m, north_m), default False
-        With an outline, move the lap onto it (:func:`plot_track_map`).
-
-    Returns
-    -------
-    plotly.graph_objs.Figure
-        Interactive Plotly figure object.
-
-    Examples
-    --------
-    Single color channel:
-    >>> fig = plot_lap_gps(
-    ...     lat=lap_data['GPS Latitude'],
-    ...     lon=lap_data['GPS Longitude'],
-    ...     color_channels=[
-    ...         (lap_data['speed_kmh'], 'Speed (km/h)', 'Viridis')
-    ...     ]
-    ... )
-
-    Multiple color channels:
-    >>> fig = plot_lap_gps(
-    ...     lat=lap_data['GPS Latitude'],
-    ...     lon=lap_data['GPS Longitude'],
-    ...     color_channels=[
-    ...         (lap_data['BrakePress'], 'Brake Pressure', 'Reds'),
-    ...         (lap_data['speed_kmh'], 'Speed (km/h)', 'Viridis')
-    ...     ]
-    ... )
+    """Plot (values, label, colorscale) layers with the first uppermost. Set outline to "auto" to use
+    a matching survey where available.
     """
     if outline is not None:
         return plot_track_map(
@@ -709,19 +442,15 @@ def plot_lap_gps(
             height=height,
             title=title,
         )
-    # Compute start line
     lat_series = pd.Series(lat)
     lon_series = pd.Series(lon)
     (lat_a, lon_a), (lat_b, lon_b) = compute_start_line(lat_series, lon_series)
 
-    # Create interactive Plotly figure
     fig = go.Figure()
 
-    # Add color channels in reverse order (bottom to top)
     # Bottom layers have larger markers, top layers have smaller markers
     num_channels = len(color_channels)
     for idx, (color_values, label, colorscale) in enumerate(reversed(color_channels)):
-        # Calculate marker size: bottom layers are larger
         layer_position = num_channels - idx - 1  # 0 is top, num_channels-1 is bottom
         marker_size = 4 + (layer_position * 2)  # Bottom layers get +2, +4, etc.
 
@@ -747,7 +476,6 @@ def plot_lap_gps(
             )
         )
 
-    # Add track outline
     fig.add_trace(
         go.Scattergl(
             x=lon,
@@ -761,7 +489,6 @@ def plot_lap_gps(
         )
     )
 
-    # Add start/finish line
     fig.add_trace(
         go.Scattergl(
             x=[lon_a, lon_b],
@@ -774,7 +501,6 @@ def plot_lap_gps(
         )
     )
 
-    # Update layout
     fig.update_layout(
         title=title or "GPS Path",
         width=width,
@@ -790,7 +516,6 @@ def plot_lap_gps(
     return fig
 
 
-#: Colours of the surveyed outline (plot_track_map).
 _OUTLINE_STYLE = {
     "background": "#eef1ea",
     "asphalt": "#b9b9b9",
@@ -827,7 +552,6 @@ def _resolve_outline(outline: Any, lat: np.ndarray, lon: np.ndarray) -> Any:
 def _painted_line_swatch(
     name: str, legendgroup: str, *, in_3d: bool = False, dash: str = "solid"
 ) -> go.Scatter | go.Scatter3d:
-    """Use a darker legend swatch linked to the white line drawn on the map."""
     data = dict(
         x=[None],
         y=[None],
@@ -842,7 +566,6 @@ def _painted_line_swatch(
 
 
 def _outline_traces(outline: Any) -> list[go.Scatter]:
-    """The surveyed outline as Plotly traces, bottom to top."""
     st = _OUTLINE_STYLE
 
     def joined(paths: list[tuple[np.ndarray, np.ndarray]]) -> tuple[list, list]:
@@ -1038,56 +761,8 @@ def plot_track_map(
     height: int = 800,
     title: str | None = None,
 ) -> go.Figure:
-    """Plot logged laps on the surveyed track: asphalt, edges, paint, kerbs.
-
-    Where the package has a surveyed outline (:mod:`.track_outline`), it
-    shows laps over the asphalt between the course edges. The map also shows
-    measured paint strips, kerbs, pit-lane blend lines, the start/finish marker
-    and the pit lane where those features are available. The pit lane is
-    lighter grey with its edges, the line between its fast lane and working
-    lane and the lines across it. Elsewhere it is the plain GPS map of
-    :func:`plot_lap_gps`. Both maps use longitude and latitude axes with equal
-    scale in metres.
-
-    Parameters
-    ----------
-    lat, lon : array-like
-        The main lap's GPS position.
-    color_channels : list of (values, label, colorscale), optional
-        Colour the main lap by channels, as :func:`plot_lap_gps` does
-        (first in the list on top). Without, the main lap is one line.
-    other_laps : dict of label -> (lat, lon), optional
-        More laps, drawn as thin lines under the main one.
-    outline : "auto", str, TrackOutline or None, default "auto"
-        ``"auto"`` finds the outline the laps were driven on
-        (:func:`.track_outline.find_outline`) and falls back to the plain map
-        when there is none; a layout id (``"fuji_gp"``, ``"okayama_gp"``) or an outline forces
-        one; None draws the plain map.
-    fit_to_outline : bool or (east_m, north_m), default False
-        Move every lap by one rigid translation onto the outline: True fits
-        it (:func:`.track_outline.fit_shift`, on all the laps given), a pair
-        gives it. A logged session's GPS sits a metre or so off the survey
-        (up to several metres), the same for the whole session; shifted
-        positions are not the raw GPS, and the figure says so in its title.
-    width, height : int
-        Figure size in pixels.
-    title : str, optional
-        Plot title.
-
-    Returns
-    -------
-    plotly.graph_objs.Figure
-        The figure; ``fig.layout.meta`` holds ``{"outline": layout id or
-        None, "shift_m": (east, north) or None}``.
-
-    Examples
-    --------
-    >>> fig = plot_track_map(
-    ...     lap["GPS Latitude"], lap["GPS Longitude"],
-    ...     [(lap["speed_kmh"], "Speed (km/h)", "Viridis")],
-    ...     fit_to_outline=True,
-    ... )
-    >>> show_fig(fig)
+    """Overlay laps on a survey when one is available. Fit or supply one rigid (east_m, north_m) shift
+    for all laps. The figure metadata records the layout and shift.
     """
     from . import track_outline as to
 
@@ -1220,7 +895,6 @@ def plot_track_map(
     return fig
 
 
-#: Colours of the 3D track (plot_track_map_3d).
 _TRACK3D_STYLE = {
     "asphalt": "#5b5e63",
     "pit": "#77736c",
@@ -1264,50 +938,8 @@ def plot_track_map_3d(
     height: int = 750,
     title: str | None = None,
 ) -> go.Figure:
-    """Plot logged laps on the surveyed track in 3D.
-
-    Where the package has a 3D survey of the track (:mod:`.track3d`), it
-    draws the road at its surveyed heights and cross-slope. The map also draws
-    painted edge lines, kerbs, pit-lane blend lines, the start/finish marker,
-    the pit lane and terrain where those features are available. The pit lane
-    has its own surface in another grey, with its lane line and the lines
-    across it. Each lap is drawn just above the road or pit-lane surface it
-    is mapped onto (:func:`.track3d.map_lap`). Elsewhere this falls back to the 2D map
-    (:func:`plot_track_map`) with a warning.
-
-    Parameters
-    ----------
-    lat, lon : array-like
-        The main lap's GPS position.
-    color_channels : list of (values, label, colorscale), optional
-        Colour the main lap by channels; the first is shown, the others can
-        be switched on in the legend. Without, the main lap is one colour.
-    other_laps : dict of label -> (lat, lon), optional
-        More laps, drawn as thin dark lines.
-    outline : "auto", str, TrackOutline, Track3D or None, default "auto"
-        ``"auto"`` finds the layout the laps were driven on; a layout id
-        forces one; None draws the 2D GPS map.
-    fit_to_outline : bool or (east_m, north_m), default False
-        Move every lap by one rigid translation onto the survey: True fits
-        it on all the laps given (:func:`.track_outline.fit_shift`), a pair
-        gives it. Shifted positions are not the raw GPS, and the figure says
-        so in its title.
-    vertical_exaggeration : float, default 2.5
-        Heights are drawn this many times their true scale (1 is true
-        scale); plan distances are always to scale.
-    terrain : bool, default True
-        Draw the terrain round the track where its asset is packaged.
-    width, height : int
-        Figure size in pixels.
-    title : str, optional
-        Plot title.
-
-    Returns
-    -------
-    plotly.graph_objs.Figure
-        ``fig.layout.meta`` holds ``{"track3d": layout id or None,
-        "shift_m": (east, north) or None, "vertical_exaggeration": ...,
-        "terrain": bool}``.
+    """Drape GPS laps over the surveyed surface. Plan distances stay to scale under vertical
+    exaggeration. Without a 3D survey, warn and fall back to the 2D map.
     """
     from . import track3d as t3
 
@@ -1580,7 +1212,6 @@ def plot_track_map_3d(
             )
         )
 
-    # the scene: plan to scale, heights exaggerated
     if ground is not None:
         xs, ys, zs = ground.x, ground.y, ground.z
     else:
@@ -1654,22 +1285,6 @@ def _discover_tire_temp_channels(
     channel_names: dict[str, str],
     available_channels: set[str] | None = None,
 ) -> dict[str, list[str]]:
-    """Discover tire temperature channel names per corner from channel_names dict.
-
-    Parameters
-    ----------
-    channel_names : dict[str, str]
-        Channel name mapping containing ``tire_temp_{corner}_{n}`` keys.
-    available_channels : set[str] or None
-        If provided, only include channels that exist in this set.
-        Stops adding channels for a corner at the first missing one.
-
-    Returns
-    -------
-    dict[str, list[str]]
-        Mapping from corner abbreviation (``"fl"``, ``"fr"``, ``"rl"``, ``"rr"``)
-        to list of actual channel names in sensor order.
-    """
     result: dict[str, list[str]] = {}
     for corner in ("fl", "fr", "rl", "rr"):
         channels_list: list[str] = []
@@ -1692,51 +1307,6 @@ def plot_tire_thermography(
     width: int = 900,
     height: int = 900,
 ) -> go.Figure:
-    """Create tire temperature heatmap with speed, G-force, and driver inputs.
-
-    Creates a 6-row subplot figure showing:
-    - Rows 1-4: Tire temperature heatmaps (FL, FR, RL, RR)
-    - Row 5: Speed and combined G-force
-    - Row 6: Driver inputs (throttle, brake, steering)
-
-    All channels must be pre-resampled to a common timebase by the caller
-    using log.resample_to_channel().
-
-    Parameters
-    ----------
-    channels : dict[str, pa.Table]
-        Channel tables for a single lap, pre-resampled to a common timebase.
-    channel_names : dict[str, str], optional
-        Mapping from canonical keys to actual channel names. Must contain
-        ``tire_temp_{corner}_{n}`` keys for tire temps, plus ``lateral_g``,
-        ``inline_g``, ``brake``, ``throttle``, and ``steering``.
-        If None, falls back to legacy hardcoded AIM channel names for
-        backwards compatibility.
-    title : str, default="Tire Temperatures"
-        Plot title.
-    width : int, default=900
-        Figure width in pixels.
-    height : int, default=900
-        Figure height in pixels.
-
-    Returns
-    -------
-    go.Figure
-        Plotly figure object.
-
-    Raises
-    ------
-    ValueError
-        If required tire temperature channels are missing.
-
-    Examples
-    --------
-    >>> lap_log = log.filter_by_lap(best_lap_num)
-    >>> channels = lap_log.select_channels(tire_channels + other_channels)
-    ...     .resample_to_channel("distance_m").channels
-    >>> fig = plot_tire_thermography(channels, CHANNEL_NAMES, title="Lap Tire Temps")
-    >>> show_fig(fig)
-    """
     # Build legacy channel_names if not provided (backwards compatibility)
     if channel_names is None:
         channel_names = {
@@ -1750,7 +1320,6 @@ def plot_tire_thermography(
             for i in range(1, 9):
                 channel_names[f"tire_temp_{corner_key}_{i}"] = f"{corner_prefix}_Ch{i}"
 
-    # Discover tire temp channels per corner (only those present in data)
     tire_channels = _discover_tire_temp_channels(channel_names, set(channels.keys()))
     if not tire_channels:
         raise ValueError(
@@ -1758,14 +1327,12 @@ def plot_tire_thermography(
             "channel_names must contain keys like tire_temp_fl_1, tire_temp_fr_1, etc."
         )
 
-    # Resolve non-tire channel names
     lateral_g_ch = channel_names.get("lateral_g", "LateralAcc")
     inline_g_ch = channel_names.get("inline_g", "InlineAcc")
     brake_ch = channel_names.get("brake", "BrakePress")
     throttle_ch = channel_names.get("throttle", "PPS")
     steering_ch = channel_names.get("steering", "SteerAngle")
 
-    # Validate required channels exist
     required_channels = [
         "distance_m",
         "speed_kmh",
@@ -1785,10 +1352,8 @@ def plot_tire_thermography(
             f"Ensure all tire temperature and input channels are present."
         )
 
-    # Extract distance array (reference)
     distance_m = channels["distance_m"].column("distance_m").to_numpy()
 
-    # Extract tire temperature data as 2D arrays per corner
     corner_order = ["fl", "fr", "rl", "rr"]
     corner_labels = {"fl": "Front Left", "fr": "Front Right", "rl": "Rear Left", "rr": "Rear Right"}
     corner_temps: dict[str, np.ndarray] = {}
@@ -1802,12 +1367,10 @@ def plot_tire_thermography(
             )
             corner_sensor_counts[corner] = len(ch_names)
 
-    # Calculate Sum of G
     lateral_acc = channels[lateral_g_ch].column(lateral_g_ch).to_numpy()
     inline_acc = channels[inline_g_ch].column(inline_g_ch).to_numpy()
     sum_of_g = np.sqrt(lateral_acc**2 + inline_acc**2)
 
-    # Get color scale range across all tires
     all_temps = [t for t in corner_temps.values()]
     vmin = float(min(t.min() for t in all_temps))
     vmax = float(max(t.max() for t in all_temps))
@@ -1815,7 +1378,6 @@ def plot_tire_thermography(
     # Read accel unit from PyArrow field metadata if available
     accel_unit = _get_channel_unit(channels[inline_g_ch], inline_g_ch) or "G"
 
-    # Create subplots
     fig = make_subplots(
         rows=6,
         cols=1,
@@ -1833,13 +1395,11 @@ def plot_tire_thermography(
         specs=[[{}], [{}], [{}], [{}], [{"secondary_y": True}], [{"secondary_y": True}]],
     )
 
-    # Extract arrays for speed/brake/throttle/steering
     speed_kmh = channels["speed_kmh"].column("speed_kmh").to_numpy()
     brake_press = channels[brake_ch].column(brake_ch).to_numpy()
     throttle_pps = channels[throttle_ch].column(throttle_ch).to_numpy()
     steer_angle = channels[steering_ch].column(steering_ch).to_numpy()
 
-    # Add heatmaps for each corner
     for row_idx, corner in enumerate(corner_order, start=1):
         if corner not in corner_temps:
             continue
@@ -1864,7 +1424,6 @@ def plot_tire_thermography(
         )
         fig.update_yaxes(autorange="reversed", row=row_idx, col=1)
 
-    # Speed trace
     fig.add_trace(
         go.Scatter(
             x=distance_m,
@@ -1878,7 +1437,6 @@ def plot_tire_thermography(
         secondary_y=False,
     )
 
-    # Sum of G trace
     fig.add_trace(
         go.Scatter(
             x=distance_m,
@@ -1892,7 +1450,6 @@ def plot_tire_thermography(
         secondary_y=True,
     )
 
-    # Brake trace
     fig.add_trace(
         go.Scatter(
             x=distance_m,
@@ -1906,7 +1463,6 @@ def plot_tire_thermography(
         secondary_y=False,
     )
 
-    # Throttle trace
     fig.add_trace(
         go.Scatter(
             x=distance_m,
@@ -1920,7 +1476,6 @@ def plot_tire_thermography(
         secondary_y=False,
     )
 
-    # Steering trace
     fig.add_trace(
         go.Scatter(
             x=distance_m,
@@ -1946,15 +1501,12 @@ def plot_tire_thermography(
         showlegend=False,
     )
 
-    # Set y-axis titles for speed/G subplot
     fig.update_yaxes(title_text="km/h", row=5, col=1, secondary_y=False)
     fig.update_yaxes(title_text=accel_unit, row=5, col=1, secondary_y=True)
 
-    # Set y-axis titles for driver inputs subplot
     fig.update_yaxes(title_text="%", row=6, col=1, secondary_y=False)
     fig.update_yaxes(title_text="deg", row=6, col=1, secondary_y=True)
 
-    # Hide tick labels on heatmap y-axes
     for row in range(1, 5):
         fig.update_yaxes(showticklabels=False, row=row, col=1)
 
@@ -1968,34 +1520,6 @@ def plot_track_segments(
     width: int = 900,
     height: int = 700,
 ) -> go.Figure:
-    """Plot GPS map with color-coded braking, corner, and acceleration zones.
-
-    Parameters
-    ----------
-    lap_channels : pd.DataFrame
-        Channel data for a single lap. Must contain:
-        - distance_m: Distance along lap (meters)
-        - GPS Latitude: Latitude values
-        - GPS Longitude: Longitude values
-    segments : list[TrackSegment]
-        List of TrackSegment objects defining track zones.
-    title : str, default="Track Segments"
-        Plot title.
-    width : int, default=900
-        Figure width in pixels.
-    height : int, default=700
-        Figure height in pixels.
-
-    Returns
-    -------
-    go.Figure
-        Plotly figure object with mapbox layout.
-
-    Examples
-    --------
-    >>> fig = plot_track_segments(lap_channels, segments)
-    >>> show_fig(fig)
-    """
     distance_arr = np.asarray(lap_channels["distance_m"])
     lat_arr = np.asarray(lap_channels["GPS Latitude"])
     lon_arr = np.asarray(lap_channels["GPS Longitude"])
@@ -2008,7 +1532,6 @@ def plot_track_segments(
 
     fig = go.Figure()
 
-    # Plot base track (gray)
     fig.add_trace(
         go.Scattermapbox(
             lat=lat_arr,
@@ -2020,7 +1543,6 @@ def plot_track_segments(
         )
     )
 
-    # Track which segment types we've added to legend
     legend_added = {"braking": False, "corner": False, "acceleration": False}
 
     legend_names = {
@@ -2029,7 +1551,6 @@ def plot_track_segments(
         "acceleration": "Acceleration Zone",
     }
 
-    # Plot all segments
     for seg in segments:
         indices = get_indices_for_range(seg.start_dist, seg.end_dist)
         if len(indices) > 0:
@@ -2049,7 +1570,6 @@ def plot_track_segments(
                 )
             )
 
-    # Add corner apex markers with labels
     for seg in segments:
         if seg.segment_type == "corner" and seg.apex_dist is not None:
             apex_idx = int(np.argmin(np.abs(distance_arr - seg.apex_dist)))
@@ -2088,42 +1608,8 @@ def plot_suspension_velocity_histogram(
     width: int = 1000,
     height: int = 800,
 ) -> go.Figure:
-    """Create 4-quadrant suspension velocity histogram with velocity range shading.
-
-    Creates a 2x2 subplot grid showing velocity histograms for all four corners
-    (FL, FR, RL, RR) with background shading indicating velocity ranges:
-    - Gray: Friction range (< 5mm/s)
-    - Light blue: Slow range (5-25mm/s)
-    - Light green: Fast range (25-200mm/s)
-    - Light coral: Curb range (> 200mm/s)
-
-    Parameters
-    ----------
-    result : VelocityHistogramResult
-        Analysis results from analyze_suspension_velocity().
-    title : str, default="Suspension Velocity Distribution"
-        Plot title.
-    width : int, default=1000
-        Figure width in pixels.
-    height : int, default=800
-        Figure height in pixels.
-
-    Returns
-    -------
-    go.Figure
-        Plotly figure with 4 velocity histogram subplots.
-
-    Examples
-    --------
-    >>> from motorsports_data_notebook.suspension import analyze_suspension_velocity
-    >>> result = analyze_suspension_velocity(log, lap_start, lap_end)
-    >>> fig = plot_suspension_velocity_histogram(result)
-    >>> show_fig(fig)
-    """
-    # Get velocity ranges for shading
     ranges = result.velocity_ranges
 
-    # Create 2x2 subplot grid
     fig = make_subplots(
         rows=2,
         cols=2,
@@ -2134,7 +1620,6 @@ def plot_suspension_velocity_histogram(
         subplot_titles=("Front Left (FL)", "Front Right (FR)", "Rear Left (RL)", "Rear Right (RR)"),
     )
 
-    # Define corner data and positions
     corners = [
         (result.front_left, 1, 1),
         (result.front_right, 1, 2),
@@ -2149,15 +1634,11 @@ def plot_suspension_velocity_histogram(
         if len(corner_data.histogram) > 0
     )
 
-    # Add velocity range shading to each subplot
     for corner_data, row, col in corners:
-        # Add background shading for velocity ranges
-        # Determine axis references for this subplot
         subplot_idx = (row - 1) * 2 + col
         xref = "x" if subplot_idx == 1 else f"x{subplot_idx}"
         yref = "y" if subplot_idx == 1 else f"y{subplot_idx}"
 
-        # Friction range (gray) - center
         fig.add_shape(
             type="rect",
             x0=-ranges.friction,
@@ -2172,7 +1653,6 @@ def plot_suspension_velocity_histogram(
             layer="below",
         )
 
-        # Slow range (light blue) - positive
         fig.add_shape(
             type="rect",
             x0=ranges.friction,
@@ -2187,7 +1667,6 @@ def plot_suspension_velocity_histogram(
             layer="below",
         )
 
-        # Slow range (light blue) - negative
         fig.add_shape(
             type="rect",
             x0=-ranges.slow,
@@ -2202,7 +1681,6 @@ def plot_suspension_velocity_histogram(
             layer="below",
         )
 
-        # Fast range (light green) - positive
         fig.add_shape(
             type="rect",
             x0=ranges.slow,
@@ -2217,7 +1695,6 @@ def plot_suspension_velocity_histogram(
             layer="below",
         )
 
-        # Fast range (light green) - negative
         fig.add_shape(
             type="rect",
             x0=-ranges.fast,
@@ -2232,7 +1709,6 @@ def plot_suspension_velocity_histogram(
             layer="below",
         )
 
-        # Curb range (light coral) - positive
         fig.add_shape(
             type="rect",
             x0=ranges.fast,
@@ -2247,7 +1723,6 @@ def plot_suspension_velocity_histogram(
             layer="below",
         )
 
-        # Curb range (light coral) - negative
         fig.add_shape(
             type="rect",
             x0=-300,
@@ -2262,7 +1737,6 @@ def plot_suspension_velocity_histogram(
             layer="below",
         )
 
-        # Add histogram bars
         # Color bars: positive (bump) = blue, negative (rebound) = red
         bar_colors = [
             "steelblue" if center >= 0 else "indianred" for center in corner_data.bin_centers
@@ -2281,7 +1755,6 @@ def plot_suspension_velocity_histogram(
             col=col,
         )
 
-        # Add zero reference line
         fig.add_vline(
             x=0,
             line_dash="dash",
@@ -2292,9 +1765,7 @@ def plot_suspension_velocity_histogram(
             col=col,
         )
 
-        # Add statistics annotation
         stats_text = f"Skew: {corner_data.skew:.2f}<br>" f"Std: {corner_data.std:.0f} mm/s"
-        # Add annotation at top right of subplot
         fig.add_annotation(
             x=0.95,
             y=0.95,
@@ -2309,7 +1780,6 @@ def plot_suspension_velocity_histogram(
             col=col,
         )
 
-    # Update layout
     fig.update_layout(
         title=title,
         width=width,
@@ -2317,15 +1787,12 @@ def plot_suspension_velocity_histogram(
         bargap=0.05,
     )
 
-    # Update x-axes labels (only bottom row)
     fig.update_xaxes(title_text="Velocity (mm/s)", row=2, col=1)
     fig.update_xaxes(title_text="Velocity (mm/s)", row=2, col=2)
 
-    # Update y-axes labels (only left column)
     fig.update_yaxes(title_text="Time (%)", row=1, col=1)
     fig.update_yaxes(title_text="Time (%)", row=2, col=1)
 
-    # Set consistent y-axis range
     fig.update_yaxes(range=[0, max_y * 1.1])
 
     return fig
@@ -2337,33 +1804,6 @@ def plot_tire_grip_scatter(
     width: int = 1000,
     height: int = 800,
 ) -> go.Figure:
-    """Create 2x2 scatter plot of total G vs tire pressure/temperature.
-
-    Each subplot shows one corner (FL, FR, RL, RR) with a bucketed percentile
-    line plot of total acceleration vs the selected tire metric.
-
-    Parameters
-    ----------
-    result : TireGripResult
-        Analysis results from analyze_tire_grip().
-    title : str, default="Tire Grip Analysis"
-        Plot title.
-    width : int, default=1000
-        Figure width in pixels.
-    height : int, default=800
-        Figure height in pixels.
-
-    Returns
-    -------
-    go.Figure
-        Plotly figure with 4 scatter subplots.
-
-    Examples
-    --------
-    >>> result = analyze_tire_grip(lap_log, channel_names, metric_mode="pressure")
-    >>> fig = plot_tire_grip_scatter(result, title="Tire Grip - Lap 3")
-    >>> show_fig(fig)
-    """
     metric_label = "Pressure" if result.metric_mode == "pressure" else "Temperature"
     metric_unit = result.metric_unit
     accel_unit = result.accel_unit
@@ -2406,7 +1846,6 @@ def plot_tire_grip_scatter(
             col=col,
         )
 
-        # Sample count annotation
         subplot_idx = (row - 1) * 2 + col
         xref = "x domain" if subplot_idx == 1 else f"x{subplot_idx} domain"
         yref = "y domain" if subplot_idx == 1 else f"y{subplot_idx} domain"
@@ -2431,19 +1870,14 @@ def plot_tire_grip_scatter(
         height=height,
     )
 
-    # X-axis labels (bottom row only)
     x_label = f"{metric_label} ({metric_unit})" if metric_unit else metric_label
     fig.update_xaxes(title_text=x_label, row=2, col=1)
     fig.update_xaxes(title_text=x_label, row=2, col=2)
 
-    # Y-axis labels (left column only)
     fig.update_yaxes(title_text=accel_label, row=1, col=1)
     fig.update_yaxes(title_text=accel_label, row=2, col=1)
 
     return fig
-
-
-# ── Track map image (matplotlib) ─────────────────────────────────────────────
 
 
 def save_track_map(
@@ -2455,25 +1889,6 @@ def save_track_map(
     title: str = "Track Map",
     dpi: int = 150,
 ) -> None:
-    """Save a track map image with labeled corners using matplotlib.
-
-    Parameters
-    ----------
-    lat : np.ndarray
-        GPS latitude values for the reference lap.
-    lon : np.ndarray
-        GPS longitude values for the reference lap.
-    distance : np.ndarray
-        Distance along track in meters for the reference lap.
-    segments : list[TrackSegment]
-        Track segments to color-code.
-    output_path : str
-        Path to save the image (PNG, JPG, etc.).
-    title : str
-        Chart title.
-    dpi : int
-        Image resolution.
-    """
     import matplotlib
 
     matplotlib.use("Agg")
@@ -2488,10 +1903,8 @@ def save_track_map(
     fig.set_facecolor("#1a1a2e")
     ax.set_title(title, fontsize=12, color="white", pad=10)
 
-    # Base track (gray)
     ax.plot(x, y, color="#444444", linewidth=2, zorder=1)
 
-    # Color-coded segments
     segment_colors = {"braking": "#FF4444", "corner": "#FF8800", "acceleration": "#44BB44"}
     legend_added: dict[str, bool] = {}
     legend_names = {"braking": "Braking", "corner": "Corner", "acceleration": "Acceleration"}
@@ -2510,7 +1923,6 @@ def save_track_map(
 
         ax.plot(x[indices], y[indices], color=color, linewidth=4, zorder=2, label=label)
 
-    # Corner apex markers with labels
     for seg in segments:
         if seg.segment_type == "corner" and seg.apex_dist is not None:
             apex_idx = int(np.argmin(np.abs(distance - seg.apex_dist)))
@@ -2554,44 +1966,11 @@ def save_corner_comparison(
     apex_dist: float | None = None,
     dpi: int = 150,
 ) -> None:
-    """Save a stacked input comparison plot for a single corner.
-
-    Shows speed, throttle, brake, and optionally steering and total G
-    as subplots sharing a distance x-axis. Best lap is bold colored, others gray.
-
-    Parameters
-    ----------
-    per_lap_data : dict[int, dict[str, np.ndarray]]
-        Per-lap channel arrays keyed by lap number. Each inner dict must
-        have "distance_m", "speed", "throttle", "brake".
-        Optional: "steering", "total_g".
-    best_lap_num : int
-        Lap number to highlight as best execution.
-    corner_name : str
-        Corner label for the title.
-    x_start : float
-        Distance start for the x-axis range.
-    x_end : float
-        Distance end for the x-axis range.
-    output_path : str
-        Path to save the image.
-    braking_start : float, optional
-        Distance of braking start for reference line.
-    corner_start : float, optional
-        Distance of corner entry for reference line.
-    corner_end : float, optional
-        Distance of corner exit for reference line.
-    apex_dist : float, optional
-        Distance of apex for reference line.
-    dpi : int
-        Image resolution.
-    """
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    # Determine which optional channels are available
     has_steering = any("steering" in d for d in per_lap_data.values())
     has_total_g = any("total_g" in d for d in per_lap_data.values())
     subplot_keys = ["speed", "throttle", "brake"]
@@ -2620,7 +1999,6 @@ def save_corner_comparison(
         for spine in ax.spines.values():
             spine.set_color("#444444")
 
-        # Plot other laps first (gray)
         for lap_num, data in per_lap_data.items():
             if lap_num == best_lap_num:
                 continue
@@ -2632,7 +2010,6 @@ def save_corner_comparison(
                 continue
             ax.plot(dist[mask], data[key][mask], color="#666666", linewidth=0.8, alpha=0.4)
 
-        # Plot best lap (bold)
         if best_lap_num in per_lap_data:
             best = per_lap_data[best_lap_num]
             if key in best:
@@ -2647,7 +2024,6 @@ def save_corner_comparison(
                         label=f"Lap {best_lap_num} (best)",
                     )
 
-        # Reference lines
         ref_lines = [
             (braking_start, "cyan", "dotted", "Brake start"),
             (corner_start, "#FFD700", "dashed", "Corner start"),
@@ -2688,25 +2064,6 @@ def save_corner_map(
     apex_xy: tuple[float, float] | None = None,
     dpi: int = 150,
 ) -> None:
-    """Save a zoomed GPS trace of a corner region.
-
-    Best lap is bold orange, other laps are gray.
-
-    Parameters
-    ----------
-    per_lap_gps : dict[int, tuple[np.ndarray, np.ndarray]]
-        Per-lap (x, y) local coordinates for the corner region.
-    best_lap_num : int
-        Lap number to highlight.
-    corner_name : str
-        Corner label for the title.
-    output_path : str
-        Path to save the image.
-    apex_xy : tuple[float, float], optional
-        (x, y) coordinates of the apex on the best lap trace.
-    dpi : int
-        Image resolution.
-    """
     import matplotlib
 
     matplotlib.use("Agg")
@@ -2717,18 +2074,15 @@ def save_corner_map(
     fig.set_facecolor("#1a1a2e")
     ax.set_title(f"Corner Map — {corner_name}", fontsize=12, color="white", pad=10)
 
-    # Plot other laps (gray)
     for lap_num, (lx, ly) in per_lap_gps.items():
         if lap_num == best_lap_num:
             continue
         ax.plot(lx, ly, color="#666666", linewidth=1, alpha=0.4)
 
-    # Plot best lap (bold orange)
     if best_lap_num in per_lap_gps:
         bx, by = per_lap_gps[best_lap_num]
         ax.plot(bx, by, color="#FF8800", linewidth=3, label=f"Lap {best_lap_num} (best)")
 
-    # Apex marker
     if apex_xy is not None:
         ax.plot(apex_xy[0], apex_xy[1], "o", color="#FF4444", markersize=8, zorder=5)
         ax.annotate(

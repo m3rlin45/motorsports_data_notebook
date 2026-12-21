@@ -1,11 +1,4 @@
-"""Build-time helper: exposes the project version from the root pyproject.toml.
-
-Setuptools resolves `tool.setuptools.dynamic.version = {attr = "_root_version.VERSION"}`
-by importing this module, which reads `../../pyproject.toml` so every release
-artifact ships at the same version with no per-file bump.
-
-This module is intentionally outside any package and is excluded from the wheel.
-"""
+"""Build-time helper: exposes the project version from the root pyproject.toml."""
 
 from __future__ import annotations
 

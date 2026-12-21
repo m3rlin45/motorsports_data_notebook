@@ -1,15 +1,6 @@
 #!/usr/bin/env python3
-"""Regenerate tire_pressure_calculator/web/tests/fixtures/python_predictions.json
-against the current tire model (data/tire_dataset/tire_model.json).
-
-Run after retraining the tire model to keep the JavaScript parity test in sync:
-
-    uv run scripts/regen_tire_predict_fixture.py
-
-The cases cover dry and wet conditions at different lap counts, several track
-and car pairs, and an explicit cold tire temperature. Each case also pins the
-provenance of the entries read (``sim`` or ``logged``), whether GSI attribution
-shows, and the simulated pace curve's status.
+"""Regenerate tire_pressure_calculator/web/tests/fixtures/python_predictions.json against the current
+tire model (data/tire_dataset/tire_model.json).
 """
 
 from __future__ import annotations
@@ -262,13 +253,6 @@ CASES: list[tuple[str, dict]] = [
             "target_hot_pressure_bar": 1.7,
         },
     ),
-    # Simulated entries (the cutover): a raw car's simulated dry cell with
-    # the logged out-lap beside it, read at a target and with none; the
-    # pace flags under the fastest knot and outside the logged pace; cells
-    # only the simulation covers (the Inferno 86 at Suzuka, a formula car at
-    # Motegi); a raw car's wet, simulated where the cell has a logged wet
-    # lap time and falling back to the dry where it has no wet entry
-    # (pinned to entry_coverage either way).
     (
         "tsukuba_KKSII_dry_sim_lap5",
         {
@@ -377,11 +361,6 @@ TARGETS: dict[str, Callable[[dict], float]] = {
     ),
 }
 
-#: What a case is there to pin, checked at regeneration so that a case
-#: whose label no longer says what the artifact gives fails loudly
-#: (``uses_simulation``, ``pace_status``, the out-lap's provenance, the step
-#: of the compound K lookup: the last element of every corner's K source).
-#: Every case is also held to the artifact's ``entry_coverage`` (``_check``).
 EXPECT: dict[str, dict] = {
     "tsukuba_FJ_pooled_dry_lap5": {"uses_simulation": False, "pace_status": None},
     "unknown_track_FJ_dry_target_exponent_fallback": {"uses_simulation": False},
@@ -479,9 +458,6 @@ def _check(case: dict, coverage: dict[tuple[str, str, str], dict], model: dict) 
 
 
 def _with_target(model: dict, label: str, inputs: dict) -> dict:
-    """``inputs`` with the target lap time :data:`TARGETS` reads off the
-    simulated curve of the case's cell (rounded to 0.1 s, as the
-    calculators type it)."""
     if label not in TARGETS:
         return inputs
     rows, _step = _answering_rows(

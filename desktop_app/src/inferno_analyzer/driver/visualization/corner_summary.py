@@ -32,7 +32,6 @@ _OPP_CMAP = LinearSegmentedColormap.from_list(
 
 
 def _style_axis(ax) -> None:
-    """Apply common dark-theme styling to an axis."""
     ax.set_facecolor("#1a1a2e")
     ax.tick_params(colors="white", labelsize=9)
     ax.spines["bottom"].set_color("white")
@@ -48,28 +47,6 @@ def draw_summary(
     label_a: str = "Session A",
     label_b: str = "Session B",
 ) -> None:
-    """Draw summary box-and-whisker plots on the given figure.
-
-    Three stacked subplots:
-    1. Throttle Acceptance - distribution of TA% per corner
-    2. Exit Speed - distribution of exit speed per corner (gradient-colored by opportunity)
-    3. Braking Points - distribution of braking distance per corner
-
-    In comparison mode, paired boxes (Session A / Session B) per corner.
-
-    Parameters
-    ----------
-    fig : Figure
-        Matplotlib figure to draw on.
-    result_a : DriverConsistencyResult
-        Primary session results.
-    result_b : DriverConsistencyResult, optional
-        Comparison session results.
-    label_a : str
-        Label for primary session.
-    label_b : str
-        Label for comparison session.
-    """
     fig.clear()
 
     corner_names = [f"{cd.corner.name} ({cd.corner.direction})" for cd in result_a.corner_data]
@@ -88,7 +65,6 @@ def _draw_single(
     corner_names: list[str],
     label: str,
 ) -> None:
-    """Draw single-session box plots."""
     ax1, ax2, ax3 = fig.subplots(3, 1, sharex=True, gridspec_kw={"hspace": 0.15})
     fig.suptitle(f"Driver Consistency: {label}", fontsize=12, color="white")
 
@@ -123,9 +99,7 @@ def _draw_single(
     ax2.tick_params(labelbottom=False)
 
     # --- ax3: Exit Speed (gradient-colored by opportunity score) ---
-    exit_data = [
-        cd.exit_speed_values if cd.exit_speed_values else [] for cd in result.corner_data
-    ]
+    exit_data = [cd.exit_speed_values if cd.exit_speed_values else [] for cd in result.corner_data]
     opp_scores = [cd.opportunity_score for cd in result.corner_data]
     max_opp = max(opp_scores) if any(s > 0 for s in opp_scores) else 0.0
 
@@ -159,7 +133,6 @@ def _draw_comparison(
     label_a: str,
     label_b: str,
 ) -> None:
-    """Draw comparison box plots with paired boxes per corner."""
     ax1, ax2, ax3 = fig.subplots(3, 1, sharex=True, gridspec_kw={"hspace": 0.15})
     fig.suptitle(f"Comparison: {label_a} vs {label_b}", fontsize=12, color="white")
 
@@ -266,11 +239,6 @@ def _draw_opportunity_bands(
     positions: np.ndarray,
     opp_scores: list[float],
 ) -> None:
-    """Draw vertical background bands on all axes for top-3 opportunity corners.
-
-    Bands use a gold tint that fades with rank (#1 brightest, #3 dimmest),
-    drawn behind all other plot elements.
-    """
     if not any(s > 0 for s in opp_scores):
         return
 
@@ -296,7 +264,6 @@ def _draw_opportunity_bands(
 
 
 def _get_matching_data(result_a, result_b, data_fn):
-    """Get per-corner data lists from result_b matching result_a corner order."""
     data = []
     for cd_a in result_a.corner_data:
         found = False
@@ -312,7 +279,6 @@ def _get_matching_data(result_a, result_b, data_fn):
 
 
 def _box_stats_text(values: list[float], corner_name: str, unit: str, label: str = "") -> str:
-    """Format box plot statistics into tooltip text."""
     arr = np.array(values)
     q1, median, q3 = np.percentile(arr, [25, 50, 75])
     mean = float(np.mean(arr))
@@ -335,10 +301,6 @@ def _box_stats_text(values: list[float], corner_name: str, unit: str, label: str
 
 
 def _attach_tooltips(ax1, ax2, ax3, positions, corner_data, corner_names) -> None:
-    """Attach tooltip metadata to axes for hover display.
-
-    ax1=Braking, ax2=Throttle Acceptance, ax3=Exit Speed.
-    """
     bp_tooltips: dict[float, str] = {}
     ta_tooltips: dict[float, str] = {}
     exit_tooltips: dict[float, str] = {}
@@ -371,10 +333,6 @@ def _attach_tooltips_comparison(
     label_a,
     label_b,
 ) -> None:
-    """Attach tooltip metadata for comparison mode.
-
-    ax1=Braking, ax2=Throttle Acceptance, ax3=Exit Speed.
-    """
     bp_tooltips: dict[float, str] = {}
     ta_tooltips: dict[float, str] = {}
     exit_tooltips: dict[float, str] = {}

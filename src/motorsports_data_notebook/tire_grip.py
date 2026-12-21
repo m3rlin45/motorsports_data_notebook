@@ -1,8 +1,4 @@
-"""Tire grip analysis module.
-
-Analyzes the relationship between total acceleration (combined lateral and
-longitudinal G-forces) and tire pressure or temperature for each corner.
-"""
+"""Tire grip analysis module."""
 
 from __future__ import annotations
 
@@ -23,33 +19,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class CornerTireGripData:
-    """Tire grip data for a single corner.
-
-    Attributes
-    ----------
-    corner_name : str
-        Name of the corner ("FL", "FR", "RL", "RR").
-    total_g : np.ndarray
-        Total acceleration: sqrt(lateral_g² + inline_g²).
-    tire_metric : np.ndarray
-        Tire pressure (psi) or temperature (°F) values.
-    mean_g : float
-        Mean total G.
-    mean_metric : float
-        Mean tire metric value.
-    std_g : float
-        Standard deviation of total G.
-    std_metric : float
-        Standard deviation of tire metric.
-    bucket_centers : np.ndarray
-        Center of each bucket on the X axis (tire metric).
-    bucket_values : np.ndarray
-        Percentile of total_g per bucket.
-    bucket_counts : np.ndarray
-        Sample count per bucket.
-    percentile : float
-        Which percentile was computed (e.g. 99.9).
-    """
 
     corner_name: str
     total_g: np.ndarray
@@ -66,27 +35,6 @@ class CornerTireGripData:
 
 @dataclass
 class TireGripResult:
-    """Complete tire grip analysis for all four corners.
-
-    Attributes
-    ----------
-    front_left : CornerTireGripData
-        Front left corner data.
-    front_right : CornerTireGripData
-        Front right corner data.
-    rear_left : CornerTireGripData
-        Rear left corner data.
-    rear_right : CornerTireGripData
-        Rear right corner data.
-    metric_mode : str
-        "pressure" or "temperature".
-    metric_unit : str
-        Unit string for the tire metric, read from channel metadata
-        (e.g., "bar", "kPa", "C").
-    accel_unit : str
-        Unit string for acceleration, read from channel metadata
-        (e.g., "g", "m/s^2").
-    """
 
     front_left: CornerTireGripData
     front_right: CornerTireGripData
@@ -97,7 +45,6 @@ class TireGripResult:
     accel_unit: str
 
 
-# Channel keys for each mode
 _PRESSURE_KEYS = ["tpms_press_fl", "tpms_press_fr", "tpms_press_rl", "tpms_press_rr"]
 _TEMPERATURE_KEYS = ["tpms_temp_fl", "tpms_temp_fr", "tpms_temp_rl", "tpms_temp_rr"]
 _ACCEL_KEYS = ["lateral_g", "inline_g"]
@@ -111,7 +58,6 @@ def _compute_corner(
     percentile: float = 99.9,
     min_count: int = 5,
 ) -> CornerTireGripData:
-    """Compute statistics and bucketed percentile for a single corner."""
     n = len(total_g)
     if n == 0:
         return CornerTireGripData(
@@ -133,7 +79,6 @@ def _compute_corner(
     std_g = float(np.std(total_g))
     std_metric = float(np.std(tire_metric))
 
-    # Bucketed percentile computation
     edges = np.linspace(tire_metric.min(), tire_metric.max(), num_buckets + 1)
     bin_indices = np.clip(np.digitize(tire_metric, edges), 1, num_buckets)
 
@@ -171,39 +116,6 @@ def analyze_tire_grip(
     num_buckets: int = 20,
     percentile: float = 99.9,
 ) -> TireGripResult:
-    """Analyze tire grip: total G vs tire pressure or temperature.
-
-    The caller must filter the LogFile to a single lap before calling this
-    function using log.filter_by_lap(lap_num).
-
-    Parameters
-    ----------
-    lap_log : LogFile
-        The LogFile pre-filtered to a single lap (via log.filter_by_lap()).
-    channel_names : dict[str, str]
-        Channel name mapping. Required keys:
-        - "lateral_g", "inline_g" (acceleration channels)
-        - "tpms_press_fl/fr/rl/rr" (for pressure mode)
-        - "tpms_temp_fl/fr/rl/rr" (for temperature mode)
-    metric_mode : str, default="pressure"
-        "pressure" or "temperature".
-    num_buckets : int, default=20
-        Number of buckets for percentile analysis.
-    percentile : float, default=99.9
-        Percentile of total G to compute per bucket.
-
-    Returns
-    -------
-    TireGripResult
-        Analysis results for all four corners.
-
-    Raises
-    ------
-    KeyError
-        If required channel names are missing.
-    ValueError
-        If metric_mode is not "pressure" or "temperature".
-    """
     if metric_mode not in ("pressure", "temperature"):
         raise ValueError(f"metric_mode must be 'pressure' or 'temperature', got '{metric_mode}'")
 
@@ -213,21 +125,18 @@ def analyze_tire_grip(
     required_keys = _ACCEL_KEYS + metric_keys
     _validate_channel_names(channel_names, required_keys, "analyze_tire_grip")
 
-    # Resolve actual channel names
     lat_g_ch = channel_names["lateral_g"]
     inline_g_ch = channel_names["inline_g"]
     metric_channels = [channel_names[k] for k in metric_keys]
 
     all_channels = [lat_g_ch, inline_g_ch] + metric_channels
 
-    # Select and resample channels
     aligned = lap_log.select_channels(all_channels).resample_to_channel(lat_g_ch).channels
 
     # Read units from channel metadata
     metric_unit = _get_channel_unit(aligned[metric_channels[0]], metric_channels[0])
     accel_unit = _get_channel_unit(aligned[lat_g_ch], lat_g_ch)
 
-    # Extract acceleration arrays
     lateral_g = aligned[lat_g_ch].column(lat_g_ch).to_numpy()
     inline_g = aligned[inline_g_ch].column(inline_g_ch).to_numpy()
     total_g = np.sqrt(lateral_g**2 + inline_g**2)
@@ -270,43 +179,6 @@ def analyze_tire_grip_multi_lap(
     num_buckets: int = 20,
     percentile: float = 99.9,
 ) -> TireGripResult:
-    """Analyze tire grip across multiple laps.
-
-    Concatenates total G and tire metric data from all selected laps
-    before computing per-corner statistics, ensuring correct weighting
-    (longer laps contribute more data points).
-
-    Parameters
-    ----------
-    log : LogFile
-        The LogFile containing all laps.
-    lap_numbers : list[int]
-        Lap numbers to include in the analysis.
-    channel_names : dict[str, str]
-        Channel name mapping. Required keys:
-        - "lateral_g", "inline_g" (acceleration channels)
-        - "tpms_press_fl/fr/rl/rr" (for pressure mode)
-        - "tpms_temp_fl/fr/rl/rr" (for temperature mode)
-    metric_mode : str, default="pressure"
-        "pressure" or "temperature".
-    num_buckets : int, default=20
-        Number of buckets for percentile analysis.
-    percentile : float, default=99.9
-        Percentile of total G to compute per bucket.
-
-    Returns
-    -------
-    TireGripResult
-        Complete analysis results for all four corners, aggregated
-        across all selected laps.
-
-    Raises
-    ------
-    KeyError
-        If required channel names are missing.
-    ValueError
-        If lap_numbers is empty or metric_mode is invalid.
-    """
     if not lap_numbers:
         raise ValueError("lap_numbers cannot be empty")
 
@@ -319,7 +191,6 @@ def analyze_tire_grip_multi_lap(
     required_keys = _ACCEL_KEYS + metric_keys
     _validate_channel_names(channel_names, required_keys, "analyze_tire_grip_multi_lap")
 
-    # Resolve actual channel names
     lat_g_ch = channel_names["lateral_g"]
     inline_g_ch = channel_names["inline_g"]
     metric_channels = [channel_names[k] for k in metric_keys]
@@ -333,7 +204,6 @@ def analyze_tire_grip_multi_lap(
         ("RR", metric_channels[3]),
     ]
 
-    # Collect data from all laps
     all_total_g: list[np.ndarray] = []
     all_metrics: dict[str, list[np.ndarray]] = {
         "FL": [],
@@ -368,7 +238,6 @@ def analyze_tire_grip_multi_lap(
             # Skip laps that fail to process (e.g., missing data)
             continue
 
-    # Concatenate data from all laps
     combined_total_g = np.concatenate(all_total_g) if all_total_g else np.array([])
 
     # Process each corner with combined data
@@ -397,18 +266,6 @@ def analyze_tire_grip_multi_lap(
 
 
 def format_tire_grip_stats_table(result: TireGripResult) -> pd.DataFrame:
-    """Format tire grip statistics as a DataFrame.
-
-    Parameters
-    ----------
-    result : TireGripResult
-        Analysis results from analyze_tire_grip().
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with per-corner statistics.
-    """
     corners = {
         "FL": result.front_left,
         "FR": result.front_right,

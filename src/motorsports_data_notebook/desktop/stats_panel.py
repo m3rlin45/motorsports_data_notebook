@@ -6,21 +6,14 @@ import customtkinter as ctk
 
 
 class BaseStatsPanel(ctk.CTkFrame):
-    """Base panel for displaying statistics with styled tables.
-
-    Provides scrollable container, section headers, table rendering,
-    and session legend. Subclasses implement ``update_stats()`` with
-    domain-specific logic.
-    """
+    """Base panel for displaying statistics with styled tables."""
 
     def __init__(self, parent: ctk.CTk | ctk.CTkFrame) -> None:
-        """Initialize the stats panel."""
         super().__init__(parent)
         self._scrollable: ctk.CTkScrollableFrame | None = None
         self._create_widgets()
 
     def _create_widgets(self) -> None:
-        """Create scrollable container and placeholder."""
         self._scrollable = ctk.CTkScrollableFrame(self)
         self._scrollable.pack(fill="both", expand=True, padx=5, pady=5)
 
@@ -33,14 +26,12 @@ class BaseStatsPanel(ctk.CTkFrame):
         self._placeholder.pack(pady=20)
 
     def _clear_content(self) -> None:
-        """Clear all content from scrollable frame."""
         if self._scrollable is None:
             return
         for widget in self._scrollable.winfo_children():
             widget.destroy()
 
     def _create_section_header(self, parent: ctk.CTkFrame, text: str) -> None:
-        """Create a styled section header."""
         header = ctk.CTkLabel(
             parent,
             text=text,
@@ -56,25 +47,11 @@ class BaseStatsPanel(ctk.CTkFrame):
         rows: list[list[str]],
         highlight_cols: list[int] | None = None,
     ) -> None:
-        """Create a styled table with headers and rows.
-
-        Parameters
-        ----------
-        parent : ctk.CTkFrame
-            Parent widget.
-        headers : list[str]
-            Column headers.
-        rows : list[list[str]]
-            Table rows (list of lists).
-        highlight_cols : list[int], optional
-            Column indices to highlight (e.g., delta columns).
-        """
         table_frame = ctk.CTkFrame(parent, fg_color=("#E0E0E0", "#2B2B2B"))
         table_frame.pack(fill="x", padx=5, pady=5)
 
         highlight_cols = highlight_cols or []
 
-        # Header row
         for col, header in enumerate(headers):
             cell = ctk.CTkLabel(
                 table_frame,
@@ -88,7 +65,6 @@ class BaseStatsPanel(ctk.CTkFrame):
             cell.grid(row=0, column=col, sticky="nsew", padx=1, pady=1)
             table_frame.grid_columnconfigure(col, weight=1)
 
-        # Data rows
         for row_idx, row_data in enumerate(rows):
             bg_color = ("#F5F5F5", "#333333") if row_idx % 2 == 0 else ("#E8E8E8", "#3A3A3A")
 
@@ -118,7 +94,6 @@ class BaseStatsPanel(ctk.CTkFrame):
                 cell.grid(row=row_idx + 1, column=col_idx, sticky="nsew", padx=1, pady=1)
 
     def _create_session_legend(self, parent: ctk.CTkFrame, label_a: str, label_b: str) -> None:
-        """Create a legend showing session A and B full names."""
         legend_frame = ctk.CTkFrame(parent, fg_color=("#E8F4FC", "#1E3A4C"))
         legend_frame.pack(fill="x", padx=5, pady=(10, 5))
 

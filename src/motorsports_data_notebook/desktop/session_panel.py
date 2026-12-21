@@ -17,11 +17,7 @@ if TYPE_CHECKING:
 
 
 class SessionPanel(ctk.CTkFrame):
-    """Panel for loading a session file and selecting laps.
-
-    Provides a drag-and-drop zone for XRK/XRZ files and a scrollable
-    checkbox list for lap selection.
-    """
+    """Panel for loading a session file and selecting laps."""
 
     def __init__(
         self,
@@ -31,24 +27,6 @@ class SessionPanel(ctk.CTkFrame):
         on_selection_changed: Callable[[], None] | None = None,
         auto_select: Literal["best", "top_103"] = "best",
     ) -> None:
-        """Initialize the session panel.
-
-        Parameters
-        ----------
-        parent : ctk.CTkFrame
-            Parent widget.
-        title : str
-            Panel title displayed at the top.
-        on_file_loaded : Callable, optional
-            Callback when a file is successfully loaded.
-            Receives (log: LogFile, file_path: Path).
-        on_selection_changed : Callable, optional
-            Callback when lap selection changes.
-        auto_select : {"best", "top_103"}
-            Which laps to auto-select when a file is loaded.
-            "best" selects only the fastest lap; "top_103" selects all
-            laps within 103% of the best.
-        """
         super().__init__(parent)
 
         self._title = title
@@ -66,8 +44,6 @@ class SessionPanel(ctk.CTkFrame):
         self._setup_dnd()
 
     def _create_widgets(self) -> None:
-        """Create all widgets."""
-        # Title label
         self.title_label = ctk.CTkLabel(
             self,
             text=self._title,
@@ -83,7 +59,6 @@ class SessionPanel(ctk.CTkFrame):
             text_color=("gray50", "gray60"),
         )
 
-        # File info label
         self.file_label = ctk.CTkLabel(
             self,
             text="No file loaded",
@@ -91,13 +66,11 @@ class SessionPanel(ctk.CTkFrame):
             anchor="w",
         )
 
-        # Lap selector frame
         self.laps_frame = ctk.CTkFrame(self)
 
         # Scrollable frame for lap checkboxes (compact height)
         self.laps_scroll = ctk.CTkScrollableFrame(self.laps_frame, height=65)
 
-        # Selection buttons
         self.btn_frame = ctk.CTkFrame(self.laps_frame, fg_color="transparent")
         self.select_best_btn = ctk.CTkButton(
             self.btn_frame,
@@ -129,52 +102,41 @@ class SessionPanel(ctk.CTkFrame):
         )
 
     def _layout_widgets(self) -> None:
-        """Arrange widgets in the panel."""
-        # Title at top
         self.title_label.pack(anchor="w", padx=5, pady=(5, 0))
 
         # Drop zone (compact padding)
         self.drop_frame.pack(fill="x", padx=5, pady=3)
         self.drop_label.pack(expand=True, pady=3)
 
-        # File info
         self.file_label.pack(fill="x", padx=5, pady=2)
 
-        # Lap selector frame
         self.laps_frame.pack(fill="both", expand=True, padx=5, pady=3)
 
-        # Button frame
         self.btn_frame.pack(fill="x", padx=5, pady=2)
         self.select_best_btn.pack(side="left", padx=2)
         self.select_top_btn.pack(side="left", padx=2)
         self.select_all_btn.pack(side="left", padx=2)
         self.select_none_btn.pack(side="left", padx=2)
 
-        # Scrollable lap list
         self.laps_scroll.pack(fill="both", expand=True, padx=5, pady=(2, 3))
 
     def _setup_dnd(self) -> None:
-        """Set up drag-and-drop handling."""
         # Register drop zone for file drops
         self.drop_frame.drop_target_register(DND_FILES)
         self.drop_frame.dnd_bind("<<Drop>>", self._on_drop)
         self.drop_frame.dnd_bind("<<DragEnter>>", self._on_drag_enter)
         self.drop_frame.dnd_bind("<<DragLeave>>", self._on_drag_leave)
 
-        # Also allow clicking to browse
         self.drop_frame.bind("<Button-1>", self._on_click_browse)
         self.drop_label.bind("<Button-1>", self._on_click_browse)
 
     def _on_drag_enter(self, event) -> None:
-        """Highlight drop zone on drag enter."""
         self.drop_frame.configure(fg_color=("gray75", "gray35"))
 
     def _on_drag_leave(self, event) -> None:
-        """Remove highlight on drag leave."""
         self.drop_frame.configure(fg_color=("gray85", "gray25"))
 
     def _on_drop(self, event) -> None:
-        """Handle file drop."""
         self.drop_frame.configure(fg_color=("gray85", "gray25"))
 
         # Parse dropped file path(s)
@@ -183,7 +145,6 @@ class SessionPanel(ctk.CTkFrame):
             self._load_file(files[0])
 
     def _parse_dropped_files(self, data: str) -> list[Path]:
-        """Parse dropped file paths from DnD data."""
         # Handle Windows paths with curly braces for paths with spaces
         files = []
         if data.startswith("{"):
@@ -193,11 +154,9 @@ class SessionPanel(ctk.CTkFrame):
             for match in re.finditer(r"\{([^}]+)\}", data):
                 files.append(Path(match.group(1)))
         else:
-            # Simple space-separated paths
             for path_str in data.split():
                 files.append(Path(path_str))
 
-        # Filter for supported telemetry files
         return [f for f in files if f.suffix.lower() in (".xrk", ".xrz", ".ibt")]
 
     def _on_click_browse(self, event) -> None:
@@ -217,13 +176,10 @@ class SessionPanel(ctk.CTkFrame):
             self._load_file(Path(file_path))
 
     def _load_file(self, file_path: Path) -> None:
-        """Load a telemetry file."""
         try:
-            # Read file contents
             with open(file_path, "rb") as f:
                 file_data = f.read()
 
-            # Load session using motorsports_data_notebook
             self._log = load_session(file_data)
             self._file_path = file_path
             self._logger_id = get_logger_id(self._log)
@@ -231,7 +187,6 @@ class SessionPanel(ctk.CTkFrame):
             # name for the Race Studio vehicle token fallback.
             self._vehicle_name = get_vehicle_name(self._log, file_name=file_path.name)
 
-            # Build file info with metadata
             info_parts = [f"File: {file_path.name}"]
             if self._logger_id:
                 info_parts.append(f"Logger: {self._logger_id}")
@@ -247,7 +202,6 @@ class SessionPanel(ctk.CTkFrame):
             self.file_label.configure(text=" | ".join(info_parts))
             self._populate_laps()
 
-            # Notify callback
             if self._on_file_loaded:
                 self._on_file_loaded(self._log, file_path)
 
@@ -259,8 +213,6 @@ class SessionPanel(ctk.CTkFrame):
             self._vehicle_name = None
 
     def _populate_laps(self) -> None:
-        """Populate the lap checkbox list."""
-        # Clear existing checkboxes
         for widget in self.laps_scroll.winfo_children():
             widget.destroy()
         self._lap_vars.clear()
@@ -268,14 +220,12 @@ class SessionPanel(ctk.CTkFrame):
         if self._log is None:
             return
 
-        # Get laps from the log
         laps_df = self._log.laps.to_pandas()
 
         for _, lap in laps_df.iterrows():
             lap_num = int(lap["num"])
             lap_time = lap.get("lap_time")
 
-            # Format lap time
             if lap_time is not None and hasattr(lap_time, "total_seconds"):
                 total_seconds = lap_time.total_seconds()
                 minutes = int(total_seconds // 60)
@@ -284,7 +234,6 @@ class SessionPanel(ctk.CTkFrame):
             else:
                 time_str = "N/A"
 
-            # Create checkbox with change callback
             var = ctk.BooleanVar(value=False)
             self._lap_vars[lap_num] = var
 
@@ -297,7 +246,6 @@ class SessionPanel(ctk.CTkFrame):
             )
             checkbox.pack(anchor="w", padx=5, pady=2)
 
-        # Auto-select based on configured mode
         if self._auto_select == "top_103":
             self._select_top_103()
         else:
@@ -309,7 +257,6 @@ class SessionPanel(ctk.CTkFrame):
             self._on_selection_changed()
 
     def _select_all(self) -> None:
-        """Select all laps."""
         for var in self._lap_vars.values():
             var.set(True)
         if self._on_selection_changed:
@@ -331,7 +278,6 @@ class SessionPanel(ctk.CTkFrame):
         self._select_laps({int(best["num"])} if best is not None else set())
 
     def _select_top_103(self) -> None:
-        """Select eligible laps within 103% of the best lap time."""
         if self._log is None:
             return
 
@@ -345,23 +291,9 @@ class SessionPanel(ctk.CTkFrame):
             self._on_selection_changed()
 
     def get_selected_laps(self) -> list[int]:
-        """Get list of selected lap numbers.
-
-        Returns
-        -------
-        list[int]
-            Lap numbers that are currently selected.
-        """
         return [lap_num for lap_num, var in self._lap_vars.items() if var.get()]
 
     def get_session_label(self) -> str:
-        """Get a label for this session (filename without extension).
-
-        Returns
-        -------
-        str
-            Session label for display.
-        """
         if self._file_path:
             return self._file_path.stem
         return "Session"

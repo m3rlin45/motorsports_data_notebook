@@ -84,25 +84,6 @@ def host_rid() -> str:
 
 
 def locked_version(name: str, lock: Path = LOCK) -> str:
-    """The version of package `name` that uv.lock pins for the Python project.
-
-    Parameters
-    ----------
-    name : str
-        The package name as it appears in the lock file (``libxrk``).
-    lock : Path, optional
-        The lock file to read (the repository's ``uv.lock``).
-
-    Returns
-    -------
-    str
-        The locked version, e.g. ``"0.14.1"``.
-
-    Raises
-    ------
-    SystemExit
-        If the lock file has no such package.
-    """
     with lock.open("rb") as f:
         packages = tomllib.load(f).get("package", [])
     versions = [p["version"] for p in packages if p.get("name") == name]

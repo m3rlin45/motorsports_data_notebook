@@ -36,10 +36,6 @@ class TireGripTab(BaseAnalysisTab):
     def __init__(self, app: InfernoAnalyzerApp, tab_frame: ctk.CTkFrame) -> None:
         super().__init__(app, tab_frame)
 
-    # ------------------------------------------------------------------
-    # Abstract method implementations
-    # ------------------------------------------------------------------
-
     def _create_tab_widgets(self) -> None:
         self.chart_view = ChartView(
             self.tab_frame,
@@ -141,10 +137,6 @@ class TireGripTab(BaseAnalysisTab):
     def _create_stats_panel(self, parent: ctk.CTkFrame) -> Any:
         return StatsPanel(parent)
 
-    # ------------------------------------------------------------------
-    # Metric mode toggle
-    # ------------------------------------------------------------------
-
     def _on_percentile_changed(self) -> None:
         """Handle percentile value change from chart toolbar."""
         self.on_selection_changed()
@@ -152,4 +144,3 @@ class TireGripTab(BaseAnalysisTab):
     def _on_metric_changed(self, mode: str) -> None:
         """Handle metric mode toggle from chart toolbar."""
         self.on_selection_changed()
-

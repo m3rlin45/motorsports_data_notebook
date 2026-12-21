@@ -1,8 +1,4 @@
-"""Suspension velocity analysis module.
-
-This module provides functions for computing wheel velocity from shock pot
-displacement data and analyzing velocity distributions for suspension setup.
-"""
+"""Suspension velocity analysis module."""
 
 from __future__ import annotations
 
@@ -21,30 +17,8 @@ if TYPE_CHECKING:
 
 @dataclass
 class MotionRatios:
-    """Pot-to-wheel motion ratios for converting shock pot velocity to wheel velocity.
-
-    All suspension analysis in this package works from the logged shock pot
-    (stroke sensor) channel, so the ratio that matters is **pot travel per
-    wheel travel**, not the damper-to-wheel geometry ratio:
-
-        motion_ratio   = pot_travel / wheel_travel
-        wheel_velocity = pot_velocity / motion_ratio
-
-    On a car whose pot is mounted on the damper (Toyota 86 strut / multi-link)
-    the two coincide; on rocker/pushrod cars with a separately mounted stroke
-    sensor (KK-F) they differ, and the pot-to-wheel value from the measured
-    :class:`ShockCalibration` must be used here.
-
-    Attributes
-    ----------
-    front_left : float
-        Front left pot/wheel motion ratio.
-    front_right : float
-        Front right pot/wheel motion ratio.
-    rear_left : float
-        Rear left pot/wheel motion ratio.
-    rear_right : float
-        Rear right pot/wheel motion ratio.
+    """Pot travel divided by wheel travel. This equals the damper-to-wheel ratio only when the pot is
+    mounted on the damper.
     """
 
     front_left: float = 0.997
@@ -54,13 +28,7 @@ class MotionRatios:
 
     @classmethod
     def toyota_86_zn6(cls) -> "MotionRatios":
-        """Return default pot/wheel motion ratios for Toyota 86 ZN6.
-
-        The shock pots are mounted on the dampers, so pot/wheel equals the
-        damper/wheel geometry ratio:
-        Front (MacPherson strut): 0.997 (nearly 1:1)
-        Rear (Multi-link): 0.768
-        """
+        """Return default pot/wheel motion ratios for Toyota 86 ZN6."""
         return cls(
             front_left=0.997,
             front_right=0.997,
@@ -71,36 +39,8 @@ class MotionRatios:
 
 @dataclass
 class AxleShockCalibration:
-    """Linear stroke-sensor calibration slopes for one axle.
-
-    Measured with the spring and anti-roll bar removed by moving the wheel
-    through its travel and recording wheel position, damper length and the
-    logger's stroke-sensor reading at each step; straight lines are fitted by
-    least squares. Only slopes are stored, so the zero references of the
-    measurements and the on-car zeroing of the pots do not matter.
-
-    Attributes
-    ----------
-    wheel_per_sensor : float
-        mm of wheel travel per mm of stroke-sensor travel (pot/wheel = 1 / this;
-        the only value the velocity analysis uses).
-    damper_per_sensor : float
-        mm of damper travel per mm of stroke-sensor travel.
-    damper_per_wheel_fit : float or None
-        mm of damper travel per mm of wheel travel, fitted **directly** from the
-        damper-vs-wheel points. Stored explicitly so other modeling (spring /
-        damper rates at the wheel) does not inherit the error of dividing two
-        fitted slopes. Falls back to ``damper_per_sensor / wheel_per_sensor``.
-    wheel_r2 : float or None
-        R² of the wheel-vs-sensor fit.
-    damper_r2 : float or None
-        R² of the damper-vs-sensor fit.
-    damper_wheel_r2 : float or None
-        R² of the direct damper-vs-wheel fit.
-    points : list[list[float]]
-        Raw calibration rows ``[wheel_mm, damper_mm, sensor_mm]`` (optional).
-    excluded_points : list[int]
-        0-based indices of rows left out of the fit (optional).
+    """Slopes measured with the spring and anti-roll bar removed. Points are [wheel_mm, damper_mm,
+    sensor_mm]. The direct damper/wheel fit avoids compounding the errors of two slopes.
     """
 
     wheel_per_sensor: float
@@ -119,12 +59,7 @@ class AxleShockCalibration:
 
     @property
     def damper_per_wheel(self) -> float:
-        """Damper travel per mm of wheel travel (the damper-to-wheel geometry ratio).
-
-        Returns the directly fitted :attr:`damper_per_wheel_fit` when available,
-        otherwise the ratio of the two sensor slopes. For spring/damper rate
-        modeling; the velocity analysis uses :attr:`pot_per_wheel`.
-        """
+        """Damper travel per mm of wheel travel (the damper-to-wheel geometry ratio)."""
         if self.damper_per_wheel_fit is not None:
             return self.damper_per_wheel_fit
         return self.damper_per_sensor / self.wheel_per_sensor
@@ -150,10 +85,7 @@ class AxleShockCalibration:
 
 @dataclass
 class ShockCalibration:
-    """Front and rear :class:`AxleShockCalibration` for one vehicle.
-
-    Left and right corners of an axle share the same slopes.
-    """
+    """Front and rear :class:`AxleShockCalibration` for one vehicle."""
 
     front: AxleShockCalibration
     rear: AxleShockCalibration
@@ -171,20 +103,6 @@ class ShockCalibration:
 
 @dataclass
 class VelocityRanges:
-    """Velocity thresholds for categorizing suspension motion.
-
-    All values are in mm/s (absolute velocity).
-
-    Attributes
-    ----------
-    friction : float
-        Velocities below this are in the friction/static range.
-    slow : float
-        Velocities below this (but above friction) are in the slow range.
-    fast : float
-        Velocities below this (but above slow) are in the fast range.
-        Velocities above this are in the curb/high-speed range.
-    """
 
     friction: float = 5.0
     slow: float = 25.0
@@ -193,43 +111,6 @@ class VelocityRanges:
 
 @dataclass
 class CornerVelocityData:
-    """Velocity histogram and statistics for a single corner.
-
-    Attributes
-    ----------
-    corner_name : str
-        Name of the corner (e.g., "FL", "FR", "RL", "RR").
-    velocity : np.ndarray
-        Raw velocity values in mm/s.
-    bin_edges : np.ndarray
-        Histogram bin edges in mm/s.
-    bin_centers : np.ndarray
-        Histogram bin centers in mm/s.
-    histogram : np.ndarray
-        Histogram values as percentage of time.
-    skew : float
-        Distribution skewness (positive = more rebound, negative = more bump).
-    kurtosis : float
-        Distribution kurtosis (excess kurtosis, 0 for normal).
-    mean : float
-        Mean velocity in mm/s.
-    std : float
-        Standard deviation in mm/s.
-    pct_friction : float
-        Percentage of time in friction range (|v| < friction threshold).
-    pct_slow_bump : float
-        Percentage of time in slow bump range.
-    pct_slow_rebound : float
-        Percentage of time in slow rebound range.
-    pct_fast_bump : float
-        Percentage of time in fast bump range.
-    pct_fast_rebound : float
-        Percentage of time in fast rebound range.
-    pct_curb : float
-        Percentage of time in curb/high-speed range (|v| > fast threshold).
-    pct_zero_bin : float
-        Percentage of time in the center histogram bin (centered at 0).
-    """
 
     corner_name: str
     velocity: np.ndarray
@@ -251,21 +132,6 @@ class CornerVelocityData:
 
 @dataclass
 class VelocityHistogramResult:
-    """Complete velocity histogram analysis for all four corners.
-
-    Attributes
-    ----------
-    front_left : CornerVelocityData
-        Front left corner data.
-    front_right : CornerVelocityData
-        Front right corner data.
-    rear_left : CornerVelocityData
-        Rear left corner data.
-    rear_right : CornerVelocityData
-        Rear right corner data.
-    velocity_ranges : VelocityRanges
-        Velocity thresholds used for categorization.
-    """
 
     front_left: CornerVelocityData
     front_right: CornerVelocityData
@@ -288,31 +154,8 @@ def compute_shock_velocity(
     timecodes: np.ndarray,
     smoothing_window: int = 5,
 ) -> np.ndarray:
-    """Compute shock velocity from displacement data.
-
-    Uses numpy gradient with time-based differentiation to handle varying
-    sample rates. Optional smoothing reduces noise from differentiation.
-
-    Parameters
-    ----------
-    displacement : np.ndarray
-        Shock pot displacement values in mm.
-    timecodes : np.ndarray
-        Timestamps in milliseconds.
-    smoothing_window : int, default=5
-        Rolling average window size for smoothing. Set to 1 to disable.
-
-    Returns
-    -------
-    np.ndarray
-        Shock velocity in mm/s. Positive = bump (compression),
-        negative = rebound (extension).
-
-    Examples
-    --------
-    >>> displacement = np.array([0, 1, 3, 6, 10])
-    >>> timecodes = np.array([0, 100, 200, 300, 400])
-    >>> velocity = compute_shock_velocity(displacement, timecodes, smoothing_window=1)
+    """Differentiate pot displacement in mm on the millisecond clock. Return mm/s, positive in
+    compression. Use a smoothing window of 1 to disable smoothing.
     """
     # Convert timecodes from ms to seconds for proper velocity units
     time_seconds = timecodes / 1000.0
@@ -320,7 +163,6 @@ def compute_shock_velocity(
     # Compute velocity using numpy gradient (handles varying sample rates)
     velocity: np.ndarray = np.gradient(displacement, time_seconds)
 
-    # Apply smoothing if requested
     if smoothing_window > 1 and len(velocity) >= smoothing_window:
         kernel = np.ones(smoothing_window) / smoothing_window
         # Use 'same' mode and handle edges by padding
@@ -336,26 +178,7 @@ def compute_wheel_velocity(
     shock_velocity: np.ndarray,
     motion_ratio: float,
 ) -> np.ndarray:
-    """Convert shock pot velocity to wheel velocity using the pot/wheel motion ratio.
-
-    Parameters
-    ----------
-    shock_velocity : np.ndarray
-        Shock pot (stroke sensor) velocity in mm/s.
-    motion_ratio : float
-        Pot-to-wheel motion ratio (pot_travel / wheel_travel).
-
-    Returns
-    -------
-    np.ndarray
-        Wheel velocity in mm/s.
-
-    Examples
-    --------
-    >>> shock_vel = np.array([10, 20, 30])
-    >>> wheel_vel = compute_wheel_velocity(shock_vel, motion_ratio=0.768)
-    >>> # wheel_vel = [13.02, 26.04, 39.06] (approximately)
-    """
+    """Divide pot velocity in mm/s by pot travel per unit wheel travel. Return wheel velocity in mm/s."""
     return shock_velocity / motion_ratio
 
 
@@ -364,32 +187,8 @@ def compute_velocity_histogram(
     bin_size: float = 5.0,
     max_velocity: float = 300.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute zero-centered velocity histogram.
-
-    Creates bins centered on zero (e.g., -5 to 5, not 0 to 10).
-
-    Parameters
-    ----------
-    velocity : np.ndarray
-        Velocity values in mm/s.
-    bin_size : float, default=5.0
-        Size of each histogram bin in mm/s.
-    max_velocity : float, default=300.0
-        Maximum velocity to include in histogram.
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray, np.ndarray]
-        (histogram, bin_edges, bin_centers)
-        - histogram: Percentage of time in each bin (sums to 100).
-        - bin_edges: Bin edge values in mm/s.
-        - bin_centers: Bin center values in mm/s.
-
-    Examples
-    --------
-    >>> velocity = np.random.normal(0, 50, 1000)
-    >>> hist, edges, centers = compute_velocity_histogram(velocity)
-    >>> assert np.isclose(hist.sum(), 100.0)
+    """Return percentages, edges and centres for a histogram with one bin centred on zero. Velocities
+    and bin size are in mm/s.
     """
     # Create zero-centered bins
     # Bins are arranged so that zero is at the center of a bin
@@ -403,17 +202,14 @@ def compute_velocity_histogram(
     # Clip velocities to the histogram range
     clipped_velocity = np.clip(velocity, -max_velocity, max_velocity)
 
-    # Compute histogram
     counts, _ = np.histogram(clipped_velocity, bins=bin_edges)
 
-    # Convert to percentage of time
     total_samples = len(velocity)
     if total_samples > 0:
         histogram = counts / total_samples * 100.0
     else:
         histogram = counts.astype(float)
 
-    # Compute bin centers
     bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
 
     return histogram, bin_edges, bin_centers
@@ -423,36 +219,6 @@ def compute_velocity_stats(
     velocity: np.ndarray,
     ranges: VelocityRanges,
 ) -> dict[str, float]:
-    """Compute velocity distribution statistics.
-
-    Parameters
-    ----------
-    velocity : np.ndarray
-        Velocity values in mm/s.
-    ranges : VelocityRanges
-        Velocity thresholds for categorization.
-
-    Returns
-    -------
-    dict[str, float]
-        Dictionary with keys:
-        - skew: Distribution skewness
-        - kurtosis: Excess kurtosis (0 for normal distribution)
-        - mean: Mean velocity
-        - std: Standard deviation
-        - pct_friction: % time in friction range
-        - pct_slow_bump: % time in slow bump range
-        - pct_slow_rebound: % time in slow rebound range
-        - pct_fast_bump: % time in fast bump range
-        - pct_fast_rebound: % time in fast rebound range
-        - pct_curb: % time in curb/high-speed range
-
-    Examples
-    --------
-    >>> velocity = np.random.normal(0, 50, 1000)
-    >>> stats = compute_velocity_stats(velocity, VelocityRanges())
-    >>> print(f"Skew: {stats['skew']:.2f}")
-    """
     n = len(velocity)
     if n == 0:
         return {
@@ -468,11 +234,9 @@ def compute_velocity_stats(
             "pct_curb": 0.0,
         }
 
-    # Basic statistics
     mean = float(np.mean(velocity))
     std = float(np.std(velocity))
 
-    # Skewness and kurtosis
     if std > 0:
         centered = velocity - mean
         skew = float(np.mean((centered / std) ** 3))
@@ -481,7 +245,6 @@ def compute_velocity_stats(
         skew = 0.0
         kurtosis = 0.0
 
-    # Velocity categorization
     abs_velocity = np.abs(velocity)
 
     # Friction range: |v| < friction threshold
@@ -521,11 +284,7 @@ def compute_velocity_stats(
 
 
 def _channels_are_velocity(log: "LogFile", channel_name: str) -> bool:
-    """Check if shock channel contains velocity data (vs displacement).
-
-    iRacing provides shock velocity directly (m/s), while AIM loggers
-    provide displacement (mm) requiring velocity derivation.
-    """
+    """Check if shock channel contains velocity data (vs displacement)."""
     table = log.channels.get(channel_name)
     if table is None:
         return False
@@ -568,7 +327,6 @@ def _process_corner(
     max_velocity: float,
     ranges: VelocityRanges,
 ) -> CornerVelocityData:
-    """Process a single corner's suspension data (displacement -> velocity)."""
     shock_velocity = compute_shock_velocity(displacement, timecodes, smoothing_window)
     wheel_velocity = compute_wheel_velocity(shock_velocity, motion_ratio)
     return _build_corner_data(wheel_velocity, corner_name, bin_size, max_velocity, ranges)
@@ -594,57 +352,9 @@ def analyze_suspension_velocity(
     bin_size: float = 10.0,
     max_velocity: float = 300.0,
 ) -> VelocityHistogramResult:
-    """Analyze suspension velocity distribution for a lap.
-
-    Main analysis function that processes all four corners and returns
-    comprehensive velocity histogram data and statistics.
-
-    The caller must filter the LogFile to a single lap before calling this function
-    using log.filter_by_lap(lap_num).
-
-    Parameters
-    ----------
-    log : LogFile
-        The LogFile pre-filtered to a single lap (via log.filter_by_lap()).
-    channel_names : dict, optional
-        Channel name mapping. Required keys:
-        - "shock_fl": Front left shock pot channel
-        - "shock_fr": Front right shock pot channel
-        - "shock_rl": Rear left shock pot channel
-        - "shock_rr": Rear right shock pot channel
-        If None, uses SUSPENSION_CHANNEL_NAMES defaults.
-    motion_ratios : MotionRatios, optional
-        Pot-to-wheel motion ratios (pot_travel / wheel_travel) for each corner,
-        e.g. ``profile.motion_ratios`` / ``ShockCalibration.pot_wheel_ratios()``.
-        If None, uses Toyota 86 ZN6 defaults.
-    velocity_ranges : VelocityRanges, optional
-        Velocity thresholds for categorization. If None, uses defaults.
-    smoothing_window : int, default=5
-        Rolling average window size for velocity smoothing.
-    bin_size : float, default=10.0
-        Histogram bin size in mm/s.
-    max_velocity : float, default=300.0
-        Maximum velocity for histogram range.
-
-    Returns
-    -------
-    VelocityHistogramResult
-        Complete analysis results for all four corners.
-
-    Raises
-    ------
-    KeyError
-        If required channel names are missing.
-
-    Examples
-    --------
-    >>> from motorsports_data_notebook.channels import get_best_lap
-    >>> best_lap = get_best_lap(laps)
-    >>> lap_log = log.filter_by_lap(int(best_lap["num"]))
-    >>> result = analyze_suspension_velocity(lap_log)
-    >>> print(f"FL skew: {result.front_left.skew:.2f}")
+    """Analyze all four corners of a log filtered to one lap. Use pot/wheel ratios from the vehicle
+    profile where available. The default ratios are for the Toyota 86 ZN6.
     """
-    # Use defaults if not provided
     if channel_names is None:
         channel_names = SUSPENSION_CHANNEL_NAMES.copy()
     if motion_ratios is None:
@@ -652,11 +362,9 @@ def analyze_suspension_velocity(
     if velocity_ranges is None:
         velocity_ranges = VelocityRanges()
 
-    # Validate channel names
     required_keys = ["shock_fl", "shock_fr", "shock_rl", "shock_rr"]
     _validate_channel_names(channel_names, required_keys, "analyze_suspension_velocity")
 
-    # Extract channel data
     shock_fl_name = channel_names["shock_fl"]
     shock_fr_name = channel_names["shock_fr"]
     shock_rl_name = channel_names["shock_rl"]
@@ -751,52 +459,8 @@ def analyze_suspension_velocity_multi_lap(
     bin_size: float = 10.0,
     max_velocity: float = 300.0,
 ) -> VelocityHistogramResult:
-    """Analyze suspension velocity across multiple laps.
-
-    Concatenates velocity data from all selected laps before computing
-    the histogram, ensuring correct weighting (longer laps contribute
-    more data points).
-
-    Automatically detects whether channels contain velocity data (iRacing)
-    or displacement data (AIM) and processes accordingly.
-
-    Parameters
-    ----------
-    log : LogFile
-        The LogFile containing all laps (unfiltered).
-    lap_numbers : list[int]
-        Lap numbers to include in the analysis.
-    channel_names : dict, optional
-        Channel name mapping. Required keys:
-        - "shock_fl": Front left shock pot channel
-        - "shock_fr": Front right shock pot channel
-        - "shock_rl": Rear left shock pot channel
-        - "shock_rr": Rear right shock pot channel
-        If None, uses SUSPENSION_CHANNEL_NAMES defaults.
-    motion_ratios : MotionRatios, optional
-        Pot-to-wheel motion ratios (pot_travel / wheel_travel) for each corner.
-        If None, uses Toyota 86 ZN6 defaults.
-    velocity_ranges : VelocityRanges, optional
-        Velocity thresholds for categorization. If None, uses defaults.
-    smoothing_window : int, default=5
-        Rolling average window size for velocity smoothing.
-    bin_size : float, default=10.0
-        Histogram bin size in mm/s.
-    max_velocity : float, default=300.0
-        Maximum velocity for histogram range.
-
-    Returns
-    -------
-    VelocityHistogramResult
-        Complete analysis results for all four corners, aggregated
-        across all selected laps.
-
-    Raises
-    ------
-    KeyError
-        If required channel names are missing.
-    ValueError
-        If lap_numbers is empty.
+    """Aggregate four-corner suspension histograms and statistics across the selected laps. Pot motion
+    ratios convert the logged stroke velocities to wheel velocities.
     """
     if not lap_numbers:
         raise ValueError("lap_numbers cannot be empty")
@@ -826,7 +490,6 @@ def analyze_suspension_velocity_multi_lap(
 
     is_velocity = _channels_are_velocity(log, shock_fl_name)
 
-    # Collect velocity data (in mm/s) from all laps
     all_velocities: dict[str, list[np.ndarray]] = {c: [] for c in corner_labels}
 
     for lap_num in lap_numbers:
@@ -853,7 +516,6 @@ def analyze_suspension_velocity_multi_lap(
         except Exception:
             continue
 
-    # Concatenate and compute histograms
     results = {}
     for label in corner_labels:
         vel_list = all_velocities[label]
@@ -874,26 +536,6 @@ def analyze_suspension_velocity_multi_lap(
 def format_suspension_stats_table(
     result: VelocityHistogramResult,
 ) -> pd.DataFrame:
-    """Format suspension statistics as a DataFrame.
-
-    Creates a summary table with per-corner statistics for easy comparison.
-
-    Parameters
-    ----------
-    result : VelocityHistogramResult
-        Analysis results from analyze_suspension_velocity().
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with columns for each corner and rows for each statistic.
-
-    Examples
-    --------
-    >>> result = analyze_suspension_velocity(log, lap_start, lap_end)
-    >>> stats_df = format_suspension_stats_table(result)
-    >>> display(stats_df)
-    """
     corners = {
         "FL": result.front_left,
         "FR": result.front_right,
@@ -924,18 +566,6 @@ def format_suspension_stats_table(
 
 
 def format_symmetry_table(result: VelocityHistogramResult) -> pd.DataFrame:
-    """Format bump vs rebound symmetry comparison.
-
-    Parameters
-    ----------
-    result : VelocityHistogramResult
-        Analysis results from analyze_suspension_velocity().
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame comparing bump and rebound percentages for each corner.
-    """
     corners = {
         "FL": result.front_left,
         "FR": result.front_right,
@@ -970,23 +600,6 @@ def format_symmetry_table(result: VelocityHistogramResult) -> pd.DataFrame:
 
 
 def format_comparison_table(result: VelocityHistogramResult) -> pd.DataFrame:
-    """Format left/right and front/rear comparison table.
-
-    Combines wheels into groups and shows the difference in velocity range
-    percentages between groups:
-    - Left (FL + RL) vs Right (FR + RR)
-    - Front (FL + FR) vs Rear (RL + RR)
-
-    Parameters
-    ----------
-    result : VelocityHistogramResult
-        Analysis results from analyze_suspension_velocity().
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with combined group comparisons showing percentage differences.
-    """
     fl = result.front_left
     fr = result.front_right
     rl = result.rear_left

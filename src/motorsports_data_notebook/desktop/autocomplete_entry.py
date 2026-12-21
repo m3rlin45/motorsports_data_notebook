@@ -9,29 +9,10 @@ import customtkinter as ctk
 
 
 class AutocompleteEntry(ctk.CTkFrame):
-    """Entry widget with filtered autocomplete dropdown.
 
-    Wraps a CTkEntry and shows a dropdown of matching suggestions
-    as the user types. Suggestions are filtered by case-insensitive
-    substring match.
-
-    Parameters
-    ----------
-    parent : ctk.CTkBaseClass
-        Parent widget.
-    width : int
-        Width of the entry field.
-    font : ctk.CTkFont | None
-        Font for the entry field.
-    **kwargs
-        Additional keyword arguments passed to CTkFrame.
-    """
-
-    # Colors for validation state
     _COLOR_VALID = "#2d8a4e"
     _COLOR_INVALID = "#b33a3a"
 
-    # Dropdown styling
     _DROPDOWN_BG = "#2b2b2b"
     _DROPDOWN_FG = "#dce4ee"
     _DROPDOWN_SELECT_BG = "#1f6aa5"
@@ -54,26 +35,17 @@ class AutocompleteEntry(ctk.CTkFrame):
         self._suppress_filter = False
         self._on_change = on_change
 
-        # Create the entry
         self._entry = ctk.CTkEntry(self, width=width, font=font)
         self._entry.pack(fill="x")
 
         # Store default border color for restoring neutral state
         self._default_border_color = self._entry.cget("border_color")
 
-        # Bind events
         self._entry.bind("<KeyRelease>", self._on_key_release)
         self._entry.bind("<FocusOut>", self._on_focus_out)
         self._entry.bind("<Escape>", self._on_escape)
 
     def set_suggestions(self, suggestions: list[str]) -> None:
-        """Update the list of available suggestions.
-
-        Parameters
-        ----------
-        suggestions : list[str]
-            Available channel names for autocomplete.
-        """
         self._suggestions = list(suggestions)
         self._update_validation()
 
@@ -106,7 +78,6 @@ class AutocompleteEntry(ctk.CTkFrame):
             super().configure(**frame_kwargs)
 
     def _update_validation(self) -> None:
-        """Update border color based on whether text matches a suggestion."""
         if not self._suggestions:
             # No suggestions loaded yet — neutral state
             self._entry.configure(border_color=self._default_border_color)
@@ -123,12 +94,10 @@ class AutocompleteEntry(ctk.CTkFrame):
             self._entry.configure(border_color=self._COLOR_INVALID)
 
     def _on_key_release(self, event: tk.Event) -> None:
-        """Handle key release in the entry field."""
         if self._suppress_filter:
             self._suppress_filter = False
             return
 
-        # Navigation keys handled separately
         if event.keysym in ("Up", "Down"):
             self._navigate_dropdown(event.keysym)
             return
@@ -144,7 +113,6 @@ class AutocompleteEntry(ctk.CTkFrame):
             self._on_change()
 
     def _filter_and_show(self) -> None:
-        """Filter suggestions and show/update the dropdown."""
         text = self._entry.get().lower()
         if not text or not self._suggestions:
             self._hide_dropdown()
@@ -164,7 +132,6 @@ class AutocompleteEntry(ctk.CTkFrame):
         self._show_dropdown()
 
     def _show_dropdown(self) -> None:
-        """Show or update the dropdown list."""
         if not self._filtered:
             self._hide_dropdown()
             return
@@ -198,13 +165,11 @@ class AutocompleteEntry(ctk.CTkFrame):
             self._listbox.bind("<ButtonRelease-1>", self._on_listbox_click)
             self._listbox.bind("<Motion>", self._on_listbox_motion)
 
-        # Update listbox contents
         assert self._listbox is not None
         self._listbox.delete(0, "end")
         for item in self._filtered:
             self._listbox.insert("end", item)
 
-        # Size and position
         visible = min(len(self._filtered), self._MAX_VISIBLE)
         row_height = 20
         height = visible * row_height + 4
@@ -212,7 +177,6 @@ class AutocompleteEntry(ctk.CTkFrame):
         self._dropdown.deiconify()
 
     def _hide_dropdown(self) -> None:
-        """Hide the dropdown list."""
         if self._dropdown is not None:
             try:
                 self._dropdown.destroy()
@@ -222,7 +186,6 @@ class AutocompleteEntry(ctk.CTkFrame):
             self._listbox = None
 
     def _navigate_dropdown(self, direction: str) -> None:
-        """Navigate up/down in the dropdown list."""
         if self._listbox is None or not self._filtered:
             return
 
@@ -241,7 +204,6 @@ class AutocompleteEntry(ctk.CTkFrame):
         self._listbox.see(idx)
 
     def _select_from_dropdown(self) -> None:
-        """Select the currently highlighted dropdown item."""
         if self._listbox is None:
             return
 
@@ -253,7 +215,6 @@ class AutocompleteEntry(ctk.CTkFrame):
         self._set_value(value)
 
     def _on_listbox_click(self, event: tk.Event) -> None:
-        """Handle mouse click on a dropdown item."""
         if self._listbox is None:
             return
 
@@ -271,7 +232,6 @@ class AutocompleteEntry(ctk.CTkFrame):
         self._listbox.selection_set(idx)
 
     def _set_value(self, value: str) -> None:
-        """Set the entry value and close the dropdown."""
         self._suppress_filter = True
         self._entry.delete(0, "end")
         self._entry.insert(0, value)
@@ -282,7 +242,6 @@ class AutocompleteEntry(ctk.CTkFrame):
             self._on_change()
 
     def _on_escape(self, event: tk.Event) -> None:
-        """Handle Escape key — dismiss dropdown."""
         self._hide_dropdown()
 
     def _on_focus_out(self, event: tk.Event) -> None:

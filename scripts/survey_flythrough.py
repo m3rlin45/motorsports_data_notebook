@@ -206,15 +206,12 @@ class MissingCache(SystemExit):
     """A cache the video reads is not there; the message names its command."""
 
 
-# ---------------------------------------------------------------- timeline
-
-
 def frame_specs(
     track_len: float, pit_len: float | None, closing: bool = True
 ) -> list[tuple[str, float]]:
-    """The video's frames in order: ``(kind, s)`` with kind ``track`` (s on the
-    lap), ``card`` (the PIT LANE card over the lane's first station), ``pit``
-    (s on the lane) or ``closing``. Frame ``k`` is shown at ``k / FPS`` s."""
+    """The video's frames in order: ``(kind, s)`` with kind ``track`` (s on the lap), ``card`` (the
+    PIT LANE card over the lane's first station), ``pit`` (s on the lane) or ``closing``.
+    """
     nt = int(math.floor(track_len / STEP))
     specs = [("track", k * STEP) for k in range(nt)]
     if pit_len is not None:
@@ -235,17 +232,9 @@ def timeline(specs: list[tuple[str, float]]) -> dict[str, tuple[float, float]]:
     return out
 
 
-# ---------------------------------------------------------------- geometry
-
-
 def panel_world(
     qx: float, qy: float, psi: float, pw: int, ph: int, res: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Easting and northing of each pixel's centre of a heading-up panel
-    (``ph`` rows by ``pw`` columns, ``res`` m a pixel) whose station
-    ``(qx, qy)`` lies on the middle column :data:`BEHIND_M` above the foot,
-    the road's heading ``psi`` (rad from east, anticlockwise) pointing up and
-    its left on the left."""
     tx, ty = math.cos(psi), math.sin(psi)
     nx, ny = -ty, tx  # the road's left
     row_c = ph - BEHIND_M / res
@@ -397,9 +386,6 @@ class Poly:
         self.a, self.b = a[~drop], b[~drop]
 
 
-# ---------------------------------------------------------------- what the table has
-
-
 def table_traits(t, p) -> SimpleNamespace:
     """What the tables measure, which decides the legend, the readout and the flags."""
     sides = ("left", "right")
@@ -432,9 +418,6 @@ def table_traits(t, p) -> SimpleNamespace:
     )
 
 
-# ---------------------------------------------------------------- caches
-
-
 def _missing(what: str, command: str) -> MissingCache:
     return MissingCache(f"{what} is not cached: run `{command}` first (then this again).")
 
@@ -451,12 +434,10 @@ def load_photo(
     *,
     fetch: bool = False,
 ) -> tuple[np.ndarray, float, float, float]:
-    """The orthophoto mosaic (memory-mapped from the cache), its north-west
-    corner and its pixel's size. ``move``: how far the survey moved the
-    photo onto its points (east, north; Fuji's, #572, from the table's
-    header), so that it is drawn where the table read it. The cache records
-    it; one made with another move (or before #572, with none recorded) is
-    made again."""
+    """The orthophoto mosaic (memory-mapped from the cache), its north-west corner and its pixel's
+    size. ``move``: how far the survey moved the photo onto its points (east, north; Fuji's, #572,
+    from the table's header), so that it is drawn where the table read it.
+    """
     img = IMAGERY[layout]
     out = cache_dir(layout)
     f, fj = out / "ortho.npy", out / "ortho.json"
@@ -607,9 +588,6 @@ def hillshade(z: np.ndarray, cell: float) -> np.ndarray:
     return out
 
 
-# ---------------------------------------------------------------- fonts and text
-
-
 def font(size: int, mono: bool = False, bold: bool = False) -> Any:
     import matplotlib
 
@@ -670,9 +648,6 @@ def wrap(s: str, fnt: Any, width: float) -> list[str]:
     if cur.strip():
         lines.append(cur.rstrip())
     return lines
-
-
-# ---------------------------------------------------------------- the scene
 
 
 def build_scene(t, p, sf_s: float, approximate_gate: bool = False):
@@ -1002,9 +977,6 @@ def setup(layout: str, rebuild: bool = False, rasters: bool = True) -> None:
     sc = min((x1 - x0 - 20) / np.ptp(xs), (y1 - y0 - 20) / np.ptp(ys))
     S.mm = (sc, xs.min(), ys.max(), x0 + 10 + ((x1 - x0 - 20) - sc * np.ptp(xs)) / 2, y0 + 10)
     S.base = static_layer()
-
-
-# ---------------------------------------------------------------- the frame's parts
 
 
 def mm_xy(x, y):
@@ -1623,9 +1595,6 @@ def render_frame(spec: tuple[str, float]) -> Any:
 def render_bytes(spec: tuple[str, float]) -> bytes:
     data: bytes = render_frame(spec).tobytes()
     return data
-
-
-# ---------------------------------------------------------------- run
 
 
 def parse_at(arg: str) -> list[tuple[str, float]]:

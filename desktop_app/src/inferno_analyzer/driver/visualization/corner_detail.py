@@ -16,24 +16,6 @@ def draw_detail(
     corner_data: CornerConsistencyData,
     title: str = "",
 ) -> None:
-    """Draw detail multi-lap overlay for a single corner.
-
-    Three-row subplot with x-axis = distance:
-    1. Throttle - all selected laps overlaid (color-mapped)
-    2. Brake Pressure - all laps overlaid
-    3. Lateral G - all laps overlaid
-    Vertical lines for corner start, apex, corner end.
-    Annotation for throttle acceptance point.
-
-    Parameters
-    ----------
-    fig : Figure
-        Matplotlib figure to draw on.
-    corner_data : CornerConsistencyData
-        Data for the selected corner.
-    title : str
-        Chart title override.
-    """
     fig.clear()
 
     corner = corner_data.corner
@@ -60,7 +42,6 @@ def draw_detail(
 
     ax1, ax2, ax3 = fig.subplots(3, 1, sharex=True)
 
-    # Color map for laps
     n_laps = len(traces)
     colors = cm.viridis([i / max(n_laps - 1, 1) for i in range(n_laps)])  # type: ignore[attr-defined]
 
@@ -68,16 +49,12 @@ def draw_detail(
         color = colors[i]
         label = f"Lap {trace.lap_num}"
 
-        # Throttle
         ax1.plot(trace.distance, trace.throttle, color=color, alpha=0.8, linewidth=1, label=label)
 
-        # Brake
         ax2.plot(trace.distance, trace.brake, color=color, alpha=0.8, linewidth=1, label=label)
 
-        # Lateral G
         ax3.plot(trace.distance, trace.lateral_g, color=color, alpha=0.8, linewidth=1, label=label)
 
-    # Style axes
     for ax in (ax1, ax2, ax3):
         ax.set_facecolor("#1a1a2e")
         ax.tick_params(colors="white", labelsize=9)
@@ -86,18 +63,15 @@ def draw_detail(
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
 
-        # Braking zone start line
         if corner_data.braking_start is not None:
             ax.axvline(
                 x=corner_data.braking_start, color="cyan", linestyle=":", linewidth=0.8, alpha=0.6
             )
 
-        # Corner boundary lines
         ax.axvline(x=corner.start_dist, color="yellow", linestyle="--", linewidth=0.8, alpha=0.6)
         ax.axvline(x=corner.apex_dist, color="red", linestyle="-", linewidth=1, alpha=0.7)
         ax.axvline(x=corner.end_dist, color="yellow", linestyle="--", linewidth=0.8, alpha=0.6)
 
-    # Labels
     ax1.set_ylabel("Throttle (%)", fontsize=10, color="white")
     ax1.set_title("Throttle Position", fontsize=11, color="white")
 
@@ -108,7 +82,6 @@ def draw_detail(
     ax3.set_title("Lateral G", fontsize=11, color="white")
     ax3.set_xlabel("Distance (m)", fontsize=10, color="white")
 
-    # TA annotation
     if corner_data.ta_values:
         ax1.text(
             0.02,

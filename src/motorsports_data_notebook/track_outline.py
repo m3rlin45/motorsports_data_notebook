@@ -1,50 +1,4 @@
-"""Surveyed track outlines: asphalt edges, paint, kerbs and pit-lane openings.
-
-A track outline is a small JSON asset shipped with the package
-(``data/track_outlines/<layout>.json``), made from a surveyed track table
-by ``just tire-lapsim survey-map [LAYOUT]``
-(:mod:`.tire_model.lapsim.survey_map`). The layouts are Fuji Speedway's GP
-course (``fuji_gp``, from Shizuoka Prefecture's VIRTUAL SHIZUOKA 2019
-LiDAR, CC BY 4.0), Okayama International Circuit (``okayama_gp``, from
-the Okayama iBox orthophoto, CC BY 4.0, and GSI's elevation tiles), and
-Sodegaura Forest Raceway (``sodegaura``, from GSI's orthophoto and elevation tiles). Each
-asset carries its own sources' attribution and credit: anything drawn
-from it shows the asset's :attr:`TrackOutline.credit`, and its ``meta``
-says what was measured (Okayama's painted line was not: it has no
-``paint``, and its limits rest on an assumed width).
-
-What an outline holds (all in latitude/longitude, JGD2011, which is WGS84
-to within the decimetres of crustal motion since the frame's epoch):
-
-- ``edge_left`` / ``edge_right``: the asphalt's edges as driven, closed
-  rings, each the inner side of the painted line (or of the kerb, grass or
-  wall where there is no line). The asphalt is the area between the two.
-- ``limit_left`` / ``limit_right``: the outer side of the paint or of the
-  kerb where one is known, else the edge: how far a wheel can be and still
-  be on something painted.
-- ``paint`` and ``kerbs``: closed polygons, the painted edge line where its
-  outer side was measured (none where no width was measured) and the kerbs
-  (red in the orthophoto).
-- ``openings``: where a pit lane's blend line cuts into the track, with
-  that line. It is a marking, not the edge: the asphalt beyond it (the
-  merge area) is track, and the edge there is the asphalt's physical edge
-  (closed across a lane's mouth by a taper from the separator's tip).
-- ``sf_line``: the marked line across the track (the painted control line
-  where identified, or the approximate lap gate), and
-  ``gate``: the layout registry's lap gate (``tire_etl.layouts``).
-- ``pit``: the pit lane (:class:`PitLane`), where the outline has one: its
-  two edges from where it leaves the track to where it rejoins (across
-  each mouth its left edge is the track's right edge, so the two surfaces
-  share that line), the line between the fast lane and the working lane
-  along the garages and the lines painted across the lane (the speed-limit
-  lines). :func:`surface_labels` says which surface each point is on.
-
-Nothing here needs more than numpy, so it runs in Pyodide. Positions are
-compared in a local metric frame round the outline's gate
-(:meth:`TrackOutline.to_xy`); the GPS of a logged session sits a metre or
-so off the survey, the same for the whole session, and
-:func:`fit_shift` finds that rigid translation.
-"""
+"""Surveyed track outlines: asphalt edges, paint, kerbs and pit-lane openings."""
 
 from __future__ import annotations
 
@@ -172,12 +126,6 @@ class PitLine:
 
 @dataclass(frozen=True)
 class PitLane:
-    """A pit lane: ``edge_left`` and ``edge_right`` are open lines in the
-    driving direction from the pit entry to the pit exit (they start and end
-    on the track's right edge; across each mouth the left one is the
-    track's right edge), ``lane_line`` the line between the fast lane and
-    the working lane, ``lines`` the lines across it, ``joins`` where it
-    meets the track (its own and the track's arc lengths)."""
 
     edge_left: Path2
     edge_right: Path2
@@ -254,13 +202,8 @@ class TrackOutline:
             ]
         return self._crossing_indices[which]
 
-    # ------------------------------------------------------------- frame
-
     @property
     def aspect(self) -> float:
-        """Metres per degree of longitude over metres per degree of
-        latitude: the x axis' ``scaleratio`` for a lon/lat plot with equal
-        metres both ways."""
         m, n, c = local_radii(self.gate[0])
         return n * c / m
 
@@ -292,19 +235,16 @@ class TrackOutline:
         return out[0], out[1]
 
     def asphalt_path(self) -> Path2:
-        """One path that fills the asphalt alone: the left ring, then the
-        right ring the other way round, joined at their first points (the
-        two rings wind opposite ways across each strip, so the infield is
-        a hole under the non-zero winding rule and both strips fill at
-        a crossover)."""
+        """One path that fills the asphalt alone: the left ring, then the right ring the other way
+        round, joined at their first points (the two rings wind opposite ways across each strip, so
+        the infield is a hole under the non-zero winding rule and both strips fill at a crossover).
+        """
         (la, lo), (ra, ro) = self.edge_left, self.edge_right
         return (
             np.r_[la, la[:1], ra[::-1], ra[-1:], la[:1]],
             np.r_[lo, lo[:1], ro[::-1], ro[-1:], lo[:1]],
         )
 
-
-# ------------------------------------------------------------------ geometry
 
 #: Ring segments are searched in chunks of this many, each chunk's box grown
 #: by :data:`NEAR_M`; a point further than that from a ring is far from it.
@@ -495,9 +435,6 @@ def _thin(*arrays: np.ndarray, n: int = MAX_POINTS) -> tuple[np.ndarray, ...]:
     return tuple(a[idx] for a in arrays)
 
 
-# ------------------------------------------------------------------ assets
-
-
 def _asset_dir() -> Path:
     return Path(__file__).parent / "data" / "track_outlines"
 
@@ -571,14 +508,7 @@ def load_outline(layout_id: str | Path) -> TrackOutline:
 
 
 def find_outline(lat: Any, lon: Any) -> TrackOutline | None:
-    """The packaged outline a GPS trace was driven on, or None.
-
-    A layout matches when the trace's median position is within
-    :data:`VENUE_RADIUS_M` of its lap gate (the layout registry's, copied
-    into the asset) and :data:`MATCH_SHARE` of its points lie on the asphalt
-    or within :data:`MATCH_CORRIDOR_M` of an edge: a lap, a few laps or a
-    session with its pit stops, but not another layout of the venue (Fuji's
-    short course lies apart from the GP course's asphalt)."""
+    """The packaged outline a GPS trace was driven on, or None."""
     lat, lon = _clean(lat, lon)
     if len(lat) < 10:
         return None
@@ -601,9 +531,6 @@ def find_outline(lat: Any, lon: Any) -> TrackOutline | None:
         if share >= MATCH_SHARE and (best is None or share > best[0]):
             best = (share, outline)
     return best[1] if best else None
-
-
-# ------------------------------------------------------------------ fit
 
 
 def _beyond_blend_xy(outline: TrackOutline, x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -646,12 +573,10 @@ _BLEND_CHUNK = 20_000
 def beyond_blend(
     outline: TrackOutline, lat: Any, lon: Any, shift_m: tuple[float, float] = (0.0, 0.0)
 ) -> np.ndarray:
-    """How far beyond a pit lane's blend line each point is (metres,
-    positive on the merge-area side of the line, negative on the track's
-    side), one value per point (NaN where no blend line is beside it or
-    the point is no position), after moving the points by ``shift_m``.
-    The merge area is track (the edge there is the asphalt's physical
-    edge); this says which points used it."""
+    """How far beyond a pit lane's blend line each point is (metres, positive on the merge-area side
+    of the line, negative on the track's side), one value per point (NaN where no blend line is
+    beside it or the point is no position), after moving the points by ``shift_m``.
+    """
     lat = np.asarray(lat, dtype=np.float64).ravel()
     lon = np.asarray(lon, dtype=np.float64).ravel()
     ok = np.isfinite(lat) & np.isfinite(lon) & (lat != 0.0) & (lon != 0.0)
@@ -664,13 +589,6 @@ def beyond_blend(
 
 @dataclass(frozen=True)
 class LapFit:
-    """How a trace sits on an outline: the share of its points on the
-    asphalt (between the edges; where a pit lane's blend line cuts into
-    the track the merge area beyond it counts), within the paint or kerb
-    (between the limits), how far outside the limits the rest are (metres;
-    0 when none is), the share on the asphalt beyond a blend line, and the
-    share in the pit lane (between its edges; 0 without one: those points
-    are outside the track's limits)."""
 
     n_points: int
     on_asphalt: float
@@ -718,11 +636,10 @@ def lap_fit(
 def surface_labels(
     outline: TrackOutline, lat: Any, lon: Any, shift_m: tuple[float, float] = (0.0, 0.0)
 ) -> np.ndarray:
-    """Which surface each point is on after moving it by ``shift_m``:
-    ``"track"`` (between the track's edges), ``"pit"`` (between the pit
-    lane's edges) or ``"none"`` (neither, or no position), by containment
-    alone; :func:`.track3d.map_lap` adds continuity along a lap. The two
-    surfaces share a line at each mouth and do not overlap."""
+    """Which surface each point is on after moving it by ``shift_m``: ``"track"`` (between the track's
+    edges), ``"pit"`` (between the pit lane's edges) or ``"none"`` (neither, or no position), by
+    containment alone; :func:`.track3d.map_lap` adds continuity along a lap.
+    """
     lat = np.asarray(lat, dtype=np.float64).ravel()
     lon = np.asarray(lon, dtype=np.float64).ravel()
     ok = np.isfinite(lat) & np.isfinite(lon) & (lat != 0.0) & (lon != 0.0)
@@ -740,7 +657,6 @@ def surface_labels(
 
 
 def _within(outline: TrackOutline, x: np.ndarray, y: np.ndarray) -> float:
-    """Share of the points within the limits."""
     return float(np.mean(_where(outline, "limit", x, y).inside))
 
 
@@ -781,10 +697,9 @@ def _refine(
 
 @dataclass(frozen=True)
 class ShiftFit:
-    """A rigid translation of a session's GPS onto an outline (metres east
-    and north), with how the trace sat before and after it. ``n_used`` is
-    the number of points that pushed (inside the margin or outside the
-    limits, and not further out than the trim)."""
+    """A rigid translation of a session's GPS onto an outline (metres east and north), with how the
+    trace sat before and after it.
+    """
 
     east_m: float
     north_m: float
@@ -819,23 +734,7 @@ def fit_shift(
     trim_m: float = 3.0,
     max_iter: int = 40,
 ) -> ShiftFit:
-    """A rigid translation that puts a trace inside the track.
-
-    Two steps. First the translation within ``search_m`` (a 1 m grid, then
-    0.25 m round the best) that puts the most points within the limits (the
-    outer side of the paint or kerb): points that are outside whatever the
-    shift (a pit lane, an excursion, a GPS glitch) count for nothing, so
-    they cannot pull it. Then the car's GPS antenna is taken to stay
-    ``margin_m`` inside the limits (half a car's track: further out, a wheel
-    is beyond everything painted): each point that is closer than that, or
-    outside by up to ``trim_m``, pushes the trace inward by what it is short,
-    and the translation is the Gauss-Newton solution of the squared pushes.
-    Where the trace fits several ways it moves no further than it has to:
-    the result is a lower bound on the session's GPS offset, not its exact
-    value. The refinement is kept only where it keeps as many points within
-    the limits as the search found. Pass every lap of a session together:
-    the offset is the receiver's and is the same for all of them.
-    """
+    """A rigid translation that puts a trace inside the track."""
     lat, lon = _clean(lat, lon)
     xa, ya = outline.to_xy(lat, lon)
     x0, y0 = _thin(xa, ya, n=FIT_POINTS)

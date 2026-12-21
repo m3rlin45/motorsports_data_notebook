@@ -36,18 +36,10 @@ class RollGradientParams:
 
 
 class RollGradientTab(BaseAnalysisTab):
-    """Tab for roll gradient / roll ratio analysis.
-
-    Pot/wheel motion ratios are read from the Suspension tab's config panel;
-    track widths and channel names from this tab's own panel.
-    """
+    """Tab for roll gradient / roll ratio analysis."""
 
     def __init__(self, app: InfernoAnalyzerApp, tab_frame: ctk.CTkFrame) -> None:
         super().__init__(app, tab_frame)
-
-    # ------------------------------------------------------------------
-    # Abstract method implementations
-    # ------------------------------------------------------------------
 
     def _create_tab_widgets(self) -> None:
         self.chart_view = ChartView(

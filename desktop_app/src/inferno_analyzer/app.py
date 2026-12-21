@@ -1,8 +1,4 @@
-"""Main application window for Inferno Analyzer.
-
-Merges Suspension Analyzer and Driver Consistency Analyzer into a single
-tabbed application with shared session panels.
-"""
+"""Main application window for Inferno Analyzer."""
 
 from __future__ import annotations
 
@@ -37,42 +33,29 @@ if TYPE_CHECKING:
 
 
 class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
-    """Main application window combining suspension, driver, and tire grip analysis.
-
-    Layout:
-    - Top row: Session A | Session B | Config Panel (swaps per tab)
-    - Tab bar: [Suspension] [Driver Consistency] [Tire Grip]
-    - Analysis area: fills remaining space (tab-specific content)
-    """
+    """Main application window combining suspension, driver, and tire grip analysis."""
 
     def __init__(self) -> None:
         super().__init__()
         self.TkdndVersion = TkinterDnD._require(self)
 
-        # Window setup
         self.title("Inferno Analyzer")
         self.geometry("1300x900")
         self.minsize(1000, 700)
 
-        # Set appearance
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
-        # HiDPI scaling
         setup_hidpi_scaling(self)
 
-        # Track active tab
         self._active_tab_name = "Suspension"
 
-        # Collapse state for top panel
         self._top_collapsed = False
 
-        # Build UI
         self._create_widgets()
         self._layout_widgets()
 
     def _create_widgets(self) -> None:
-        """Create all UI widgets."""
         # Top frame for session panels and config (all 3 side by side)
         self.top_frame = ctk.CTkFrame(self)
 
@@ -152,7 +135,6 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._collapsed_label.pack(side="left", fill="x", expand=True, padx=10)
         self._expand_btn.pack(side="right", padx=10)
 
-        # Tab view for analysis area
         self.tabview = ctk.CTkTabview(
             self,
             command=self._on_tab_changed,
@@ -162,15 +144,12 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self.tabview.add("Tire Grip")
         self.tabview.add("Roll Gradient")
 
-        # Create tab instances
         self.suspension_tab = SuspensionTab(self, self.tabview.tab("Suspension"))
         self.driver_tab = DriverTab(self, self.tabview.tab("Driver Consistency"))
         self.tire_grip_tab = TireGripTab(self, self.tabview.tab("Tire Grip"))
         self.roll_gradient_tab = RollGradientTab(self, self.tabview.tab("Roll Gradient"))
 
     def _layout_widgets(self) -> None:
-        """Arrange widgets in the window."""
-        # Top frame
         self.top_frame.pack(fill="x", padx=10, pady=3)
 
         # Session panels + config container side by side
@@ -183,15 +162,9 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self.top_frame.grid_columnconfigure(1, weight=1)
         self.top_frame.grid_columnconfigure(2, weight=1)
 
-        # Show suspension config by default
         self.suspension_config_panel.pack(fill="both", expand=True)
 
-        # Tab view fills remaining space
         self.tabview.pack(fill="both", expand=True, padx=10, pady=5)
-
-    # ------------------------------------------------------------------
-    # Config panel swapping
-    # ------------------------------------------------------------------
 
     def _swap_config_panel(self) -> None:
         """Show/hide config panels based on active tab."""
@@ -217,10 +190,6 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             return self.roll_gradient_config_panel
         return self.driver_config_panel
 
-    # ------------------------------------------------------------------
-    # Tab switching
-    # ------------------------------------------------------------------
-
     def _on_tab_changed(self) -> None:
         """Handle tab switch."""
         new_tab_name = self.tabview.get()
@@ -230,7 +199,6 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._active_tab_name = new_tab_name
         self._swap_config_panel()
 
-        # Notify newly active tab
         active_tab = self._get_active_tab()
         if active_tab is not None:
             active_tab.on_tab_activated()
@@ -247,18 +215,12 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             return self.roll_gradient_tab
         return None
 
-    # ------------------------------------------------------------------
-    # Session callbacks — broadcast to tabs
-    # ------------------------------------------------------------------
-
     def _on_session_a_loaded(self, log: LogFile, file_path: Path) -> None:
-        """Handle Session A file loaded."""
         channels = sorted(log.channels.keys())
         self._channels_a = channels
         self._update_available_channels()
 
         # Auto-populate config from vehicle profile if logger ID is known.
-        # The vehicle name disambiguates loggers shared between cars.
         logger_id, vehicle = self.session_a_panel.profile_identity
         profile = None
         if logger_id:
@@ -288,7 +250,6 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 active_tab._update_status(f"Loaded: {file_path.name}")
 
     def _on_session_b_loaded(self, log: LogFile, file_path: Path) -> None:
-        """Handle Session B file loaded."""
         channels = sorted(log.channels.keys())
         self._channels_b = channels
         self._update_available_channels()
@@ -350,11 +311,6 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             active_tab.on_selection_changed()
 
     def _on_save_profile(self) -> None:
-        """Save a merged vehicle profile from both config panels.
-
-        Saves for whichever session (A or B) is active in the current
-        config panel's segmented button.
-        """
         active_tab = self._get_active_tab()
         active_config = self.get_config_panel_for_tab(active_tab) if active_tab else None
 
@@ -399,12 +355,7 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
             ident = f"logger {logger_id}" + (f" / {vehicle}" if vehicle else "")
             active_tab._update_status(f"Profile saved for {ident}")
 
-    # ------------------------------------------------------------------
-    # Collapsible top panel
-    # ------------------------------------------------------------------
-
     def _toggle_top_panel(self) -> None:
-        """Toggle the top panel between expanded and collapsed states."""
         if self._top_collapsed:
             # Expand: swap collapsed bar -> full top frame
             self._collapsed_frame.pack_forget()
@@ -423,7 +374,6 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _update_collapsed_summary(self) -> None:
         """Update the collapsed bar text with current session info."""
-        # Session A
         if self.session_a_panel.log is not None:
             a_name = (
                 self.session_a_panel._file_path.name if self.session_a_panel._file_path else "?"
@@ -434,7 +384,6 @@ class InfernoAnalyzerApp(ctk.CTk, TkinterDnD.DnDWrapper):
         else:
             a_text = "A: No file"
 
-        # Session B
         if self.session_b_panel.log is not None:
             b_name = (
                 self.session_b_panel._file_path.name if self.session_b_panel._file_path else "?"

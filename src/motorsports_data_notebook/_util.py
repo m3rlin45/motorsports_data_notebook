@@ -18,35 +18,11 @@ _IBT_MAGIC = b"\x02\x00\x00\x00"
 
 
 def infer_channel_scale(data: np.ndarray) -> float:
-    """Infer whether channel data uses 0-1 or 0-100 scale.
-
-    Parameters
-    ----------
-    data : np.ndarray
-        Channel data array (e.g., throttle or brake values).
-
-    Returns
-    -------
-    float
-        ``1.0`` for 0-1 scale data, ``100.0`` for 0-100 scale data.
-    """
     max_val = float(np.max(np.abs(data)))
     return 1.0 if max_val <= 1.5 else 100.0
 
 
 def detect_file_type(file_data: str | bytes) -> Literal["aim", "ibt"]:
-    """Detect telemetry file type from path or bytes.
-
-    Parameters
-    ----------
-    file_data : str or bytes
-        File path string or raw file bytes.
-
-    Returns
-    -------
-    Literal["aim", "ibt"]
-        ``"aim"`` for XRK/XRZ files, ``"ibt"`` for iRacing IBT files.
-    """
     if isinstance(file_data, str):
         lower = file_data.lower()
         if lower.endswith(".ibt"):
@@ -61,22 +37,6 @@ def detect_file_type(file_data: str | bytes) -> Literal["aim", "ibt"]:
 
 
 def validate_channel_names(channel_names: dict, required_keys: list[str], func_name: str) -> None:
-    """Validate that required keys are present in channel_names dict.
-
-    Parameters
-    ----------
-    channel_names : dict
-        Channel name mapping from canonical names to actual channel names.
-    required_keys : list[str]
-        List of required keys that must be present.
-    func_name : str
-        Name of the calling function (for error messages).
-
-    Raises
-    ------
-    KeyError
-        If any required key is missing from channel_names.
-    """
     missing = [key for key in required_keys if key not in channel_names]
     if missing:
         raise KeyError(
@@ -86,20 +46,6 @@ def validate_channel_names(channel_names: dict, required_keys: list[str], func_n
 
 
 def get_channel_unit(table: pa.Table, channel_name: str) -> str:
-    """Get the unit string for a channel from its PyArrow field metadata.
-
-    Parameters
-    ----------
-    table : pa.Table
-        PyArrow table containing the channel.
-    channel_name : str
-        Name of the channel field.
-
-    Returns
-    -------
-    str
-        Unit string (e.g., "g", "kPa", "m/s"), or empty string if not available.
-    """
     from libxrk import ChannelMetadata
 
     try:
@@ -109,39 +55,7 @@ def get_channel_unit(table: pa.Table, channel_name: str) -> str:
         return ""
 
 
-# ---------------------------------------------------------------------------
-# Session loading
-# ---------------------------------------------------------------------------
-
-
 def load_session(file_data: str | bytes, *, lap_types: tuple[str, ...] = ("full",)) -> "LogFile":
-    """Load and prepare session data from a telemetry file.
-
-    Supports AIM (XRK/XRZ) and iRacing (IBT) file formats. Automatically
-    detects the file type and dispatches to the appropriate loader.
-
-    Adds derived columns:
-
-    - speed_kmh: Speed in km/h
-    - distance_m: Per-lap cumulative distance in meters
-    - lap_time: Lap duration as timedelta (added to laps table)
-
-    Parameters
-    ----------
-    file_data : str or bytes
-        Path to the telemetry file, or bytes containing file data.
-    lap_types : tuple of str
-        Which ``lap_type`` values to keep when the loader provides them
-        (libxrk ≥ 0.13 types the first and last lap of a recording as
-        ``"out"`` / ``"in"``). The default keeps only full laps, which is
-        what lap-based analysis wants; the tire ETL asks for all three so the
-        out-lap (pit exit to the first start/finish crossing) is retained.
-
-    Returns
-    -------
-    LogFile
-        The enriched LogFile object with derived channels and lap_time column.
-    """
     log: LogFile
     if detect_file_type(file_data) == "ibt":
         from libibt import ibt
@@ -155,7 +69,6 @@ def load_session(file_data: str | bytes, *, lap_types: tuple[str, ...] = ("full"
 
 
 def _add_lap_time(log: "LogFile") -> None:
-    """Compute lap_time column and append to log.laps (mutates in place)."""
     laps_table = log.laps
     start_times = laps_table.column("start_time")
     end_times = laps_table.column("end_time")
@@ -171,7 +84,6 @@ def _add_distance_channel(
     timecodes: pa.ChunkedArray,
     speed_ms: pa.ChunkedArray,
 ) -> None:
-    """Compute per-lap cumulative distance_m and add as a channel."""
     timecodes_np = timecodes.to_numpy()
     speed_np = speed_ms.to_numpy(zero_copy_only=False).astype(np.float64)
 
@@ -192,21 +104,6 @@ def _add_distance_channel(
 
 
 def clean_laps(laps_table: pa.Table, *, drop_lap_zero: bool = True) -> pa.Table:
-    """Remove lap 0 (unless ``drop_lap_zero`` is False) and deduplicate lap
-    numbers (keeps longest).
-
-    Parameters
-    ----------
-    laps_table : pa.Table
-        Laps table with 'num', 'start_time', 'end_time' columns.
-    drop_lap_zero : bool
-        AIM loggers number the out-lap 0; callers that want it keep it.
-
-    Returns
-    -------
-    pa.Table
-        Cleaned laps table.
-    """
     if len(laps_table) == 0:
         return laps_table
 
@@ -233,15 +130,7 @@ def clean_laps(laps_table: pa.Table, *, drop_lap_zero: bool = True) -> pa.Table:
 
 
 def _post_process_session(log: "LogFile", *, lap_types: tuple[str, ...] = ("full",)) -> "LogFile":
-    """Add derived channels and clean laps for any telemetry format.
-
-    Resolves the speed channel name via the profile system (logger ID plus
-    vehicle name, like every other consumer), then adds speed_kmh,
-    distance_m, and lap_time columns. Keeps the laps whose ``lap_type`` is in
-    ``lap_types`` when that column is present (default: full laps only).
-    Lap 0 — the out-lap's number on AIM loggers — is kept only when out-laps
-    are requested.
-    """
+    """Add derived channels and clean laps for any telemetry format."""
     from .profiles import DEFAULT_CHANNEL_NAMES, get_profile_for_log
 
     # Resolve speed channel name from profile (or default)
@@ -272,30 +161,8 @@ def _post_process_session(log: "LogFile", *, lap_types: tuple[str, ...] = ("full
     return log
 
 
-# ---------------------------------------------------------------------------
-# Session merging
-# ---------------------------------------------------------------------------
-
-
 class MergedLogFile:
-    """Wrapper that presents multiple LogFile objects as a single session.
-
-    Used when a single on-track session is split across multiple files
-    (e.g., car restart after a spin). Renumbers laps sequentially and
-    delegates filter_by_lap() to the correct underlying file.
-
-    The wrapper is duck-type compatible with LogFile — it exposes the same
-    attributes (metadata, channels, laps, file_name) and the critical
-    filter_by_lap() method that the analysis pipeline relies on.
-
-    ``offsets_ms`` places each constituent file on the first file's clock:
-    entry *i* is added to file *i*'s lap ``start_time``/``end_time`` so the
-    merged lap table has one monotonic timeline instead of every file
-    restarting at zero. Without it (the default), each file keeps its own
-    zero-based clock — later files' laps then overlap the first file's on
-    the merged timeline, which breaks anything downstream that assumes
-    time-sorted laps (stint detection, warm-up time-in-stint).
-    """
+    """Wrapper that presents multiple LogFile objects as a single session."""
 
     def __init__(self, logs: list, *, offsets_ms: list[int] | None = None) -> None:
         if len(logs) < 2:
@@ -309,7 +176,6 @@ class MergedLogFile:
         # Build lap mapping: new_num -> (log_index, original_num)
         self._lap_map: dict[int, tuple[int, int]] = {}
 
-        # Collect all lap durations to compute median for partial-lap detection
         all_durations: list[float] = []
         for log in logs:
             laps = log.laps
@@ -321,7 +187,6 @@ class MergedLogFile:
         median_duration = float(np.median(all_durations)) if all_durations else 0.0
 
         # Identify boundary laps that are likely partial (< 75% of median).
-        # These occur when a file ends mid-lap (e.g., car spins then logger restarts).
         boundary_skip: set[tuple[int, int]] = set()  # (log_idx, original_lap_num)
         for log_idx, log in enumerate(logs):
             laps = log.laps
@@ -331,13 +196,11 @@ class MergedLogFile:
             starts = laps.column("start_time").to_numpy()
             ends = laps.column("end_time").to_numpy()
 
-            # Last lap of non-last files
             if log_idx < len(logs) - 1:
                 dur = float(ends[-1] - starts[-1])
                 if median_duration > 0 and dur < median_duration * 0.75:
                     boundary_skip.add((log_idx, nums[-1]))
 
-            # First lap of non-first files
             if log_idx > 0:
                 dur = float(ends[0] - starts[0])
                 if median_duration > 0 and dur < median_duration * 0.75:
@@ -419,9 +282,5 @@ class MergedLogFile:
         return list(zip(self._logs, self._offsets_ms))
 
     def select_channels(self, channels):
-        """Delegate to the first underlying LogFile.
-
-        Only valid for whole-session operations (e.g., suspension analysis)
-        where the data doesn't need per-lap isolation.
-        """
+        """Delegate to the first underlying LogFile."""
         return self._logs[0].select_channels(channels)

@@ -11,16 +11,7 @@ from motorsports_data_notebook.desktop.autocomplete_entry import AutocompleteEnt
 
 
 class BaseConfigPanel(ctk.CTkFrame):
-    """Base panel for configuration with channel entries and status display.
-
-    Provides title label, channel name entries with autocomplete,
-    reset button, and status/statistics controls. Subclasses add
-    domain-specific sections and call layout methods.
-
-    Supports per-session (A/B) channel entries for cross-vehicle comparison.
-    Session B entries are created lazily when needed. A sync checkbox lets
-    users keep B in sync with A (default) or edit independently.
-    """
+    """Base panel for configuration with channel entries and status display."""
 
     def __init__(
         self,
@@ -34,12 +25,10 @@ class BaseConfigPanel(ctk.CTkFrame):
         self._channel_display_names = channel_display_names
         self._on_config_changed = on_config_changed
 
-        # Session state
         self._active_session: str = "A"
         self._sync_with_a: bool = True
         self._sync_var = tk.BooleanVar(value=True)
 
-        # Suggestion lists per session
         self._suggestions_a: list[str] = []
         self._suggestions_b: list[str] = []
 
@@ -50,7 +39,6 @@ class BaseConfigPanel(ctk.CTkFrame):
         self._create_base_widgets(channel_display_names)
 
     def _create_base_widgets(self, channel_display_names: dict[str, str]) -> None:
-        """Create title, channel entries, and status widgets."""
         # Title (merged with channel names header)
         self.title_label = ctk.CTkLabel(
             self,
@@ -58,7 +46,6 @@ class BaseConfigPanel(ctk.CTkFrame):
             font=ctk.CTkFont(size=14, weight="bold"),
         )
 
-        # Channel names frame
         self.channels_frame = ctk.CTkFrame(self)
         self.channels_label = ctk.CTkLabel(
             self.channels_frame,
@@ -66,7 +53,6 @@ class BaseConfigPanel(ctk.CTkFrame):
             font=ctk.CTkFont(size=11, weight="bold"),
         )
 
-        # Session A channel name entries
         self._channel_entries_a: dict[str, AutocompleteEntry] = {}
         self._channel_labels_a: dict[str, ctk.CTkLabel] = {}
 
@@ -84,7 +70,6 @@ class BaseConfigPanel(ctk.CTkFrame):
             )
             self._channel_entries_a[key].insert(0, self._default_channels[key])
 
-        # Reset channels button
         self.reset_channels_btn = ctk.CTkButton(
             self.channels_frame,
             text="Reset to Default",
@@ -116,7 +101,6 @@ class BaseConfigPanel(ctk.CTkFrame):
             checkbox_height=16,
         )
 
-        # Status frame
         self.status_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.status_label = ctk.CTkLabel(
             self.status_frame,
@@ -124,11 +108,6 @@ class BaseConfigPanel(ctk.CTkFrame):
             font=ctk.CTkFont(size=11),
             anchor="w",
         )
-
-    # ------------------------------------------------------------------
-    # Backward-compatible properties: channel_entries / channel_labels
-    # return the active session's entries so subclass layout code works.
-    # ------------------------------------------------------------------
 
     @property
     def channel_entries(self) -> dict[str, AutocompleteEntry]:
@@ -144,27 +123,11 @@ class BaseConfigPanel(ctk.CTkFrame):
             return self._channel_labels_b
         return self._channel_labels_a
 
-    # ------------------------------------------------------------------
-    # Channel grid layout
-    # ------------------------------------------------------------------
-
     def _pack_channels(self) -> None:
-        """Pack the channels frame and lay out the channel grid."""
         self.channels_frame.pack(fill="x", padx=5, pady=2)
         self._repack_channel_grid()
 
     def _repack_channel_grid(self) -> None:
-        """Re-grid channel labels/entries for the active session.
-
-        Layout:
-          Row 0: "Channel Names:" label
-          Row 1: session selector + sync checkbox (only when B entries exist)
-          Row 2+: channel label/entry pairs in 2-column layout
-          Last row: reset button
-
-        Sets ``self._channel_button_row`` for subclass save-button placement.
-        """
-        # Ungrid everything in channels_frame
         for widget in self.channels_frame.winfo_children():
             widget.grid_forget()
 
@@ -176,7 +139,6 @@ class BaseConfigPanel(ctk.CTkFrame):
                 self._sync_checkbox.grid(row=row, column=3, padx=2, pady=2, sticky="e")
             row += 1
 
-        # Active entries
         entries = self.channel_entries
         labels = self.channel_labels
 
@@ -192,15 +154,9 @@ class BaseConfigPanel(ctk.CTkFrame):
         button_row = row + num_entry_rows
         self.reset_channels_btn.grid(row=button_row, column=0, columnspan=4, pady=2)
 
-        # Expose for subclass save-button placement
         self._channel_button_row = button_row
 
-    # ------------------------------------------------------------------
-    # Lazy B entry creation
-    # ------------------------------------------------------------------
-
     def _ensure_b_entries(self) -> None:
-        """Create Session B channel entries if they don't exist yet."""
         if self._channel_entries_b is not None:
             return
 
@@ -219,10 +175,8 @@ class BaseConfigPanel(ctk.CTkFrame):
                 font=ctk.CTkFont(size=11),
                 on_change=self._on_entry_changed,
             )
-            # Initialize from A's current values
             self._channel_entries_b[key].insert(0, self._channel_entries_a[key].get())
 
-        # Apply current suggestions for B
         if self._suggestions_b:
             for entry in self._channel_entries_b.values():
                 entry.set_suggestions(self._suggestions_b)
@@ -233,27 +187,18 @@ class BaseConfigPanel(ctk.CTkFrame):
         # Apply sync state (disable B entries if synced)
         self._apply_sync_state()
 
-    # ------------------------------------------------------------------
-    # Session switching
-    # ------------------------------------------------------------------
-
     def show_session_b_controls(self) -> None:
         """Show the session A/B selector and create B entries if needed."""
         self._ensure_b_entries()
         self._repack_channel_grid()
 
     def _on_session_selector_changed(self, value: str) -> None:
-        """Handle session selector toggle."""
         new_session = "A" if value == "Session A" else "B"
         if new_session == self._active_session:
             return
         self._active_session = new_session
         self._repack_channel_grid()
         self._repack_extra_widgets()
-
-    # ------------------------------------------------------------------
-    # Sync logic
-    # ------------------------------------------------------------------
 
     def _on_sync_toggled(self) -> None:
         """Handle sync checkbox toggle."""
@@ -263,7 +208,6 @@ class BaseConfigPanel(ctk.CTkFrame):
         self._apply_sync_state()
 
     def _copy_a_to_b(self) -> None:
-        """Copy all A entry values to B entries."""
         if self._channel_entries_b is None:
             return
         for key in self._channel_entries_a:
@@ -273,7 +217,6 @@ class BaseConfigPanel(ctk.CTkFrame):
         self._copy_extra_a_to_b()
 
     def _apply_sync_state(self) -> None:
-        """Enable or disable B entries based on sync state."""
         if self._channel_entries_b is None:
             return
         state = "disabled" if self._sync_with_a else "normal"
@@ -289,10 +232,6 @@ class BaseConfigPanel(ctk.CTkFrame):
             self._copy_a_to_b()
         self._apply_sync_state()
 
-    # ------------------------------------------------------------------
-    # Entry change handler
-    # ------------------------------------------------------------------
-
     def _on_entry_changed(self, event=None) -> None:
         """Handle any config entry value change."""
         # If editing A while synced, propagate to B
@@ -301,12 +240,7 @@ class BaseConfigPanel(ctk.CTkFrame):
         if self._on_config_changed:
             self._on_config_changed()
 
-    # ------------------------------------------------------------------
-    # Channel reset
-    # ------------------------------------------------------------------
-
     def _reset_channels(self) -> None:
-        """Reset channel names to defaults for the active session."""
         entries = self.channel_entries
         for key, val in self._default_channels.items():
             entries[key].delete(0, "end")
@@ -315,10 +249,6 @@ class BaseConfigPanel(ctk.CTkFrame):
         if self._active_session == "A" and self._sync_with_a:
             self._copy_a_to_b()
         self._on_entry_changed()
-
-    # ------------------------------------------------------------------
-    # Channel name getters
-    # ------------------------------------------------------------------
 
     def get_channel_names(self) -> dict[str, str]:
         """Get channel names for Session A (backward compat)."""
@@ -332,20 +262,13 @@ class BaseConfigPanel(ctk.CTkFrame):
         }
 
     def get_channel_names_b(self) -> dict[str, str]:
-        """Get current channel name mappings for Session B.
-
-        Returns A's values if synced or if B entries don't exist.
-        """
+        """Get current channel name mappings for Session B."""
         if self._sync_with_a or self._channel_entries_b is None:
             return self.get_channel_names_a()
         return {
             key: self._channel_entries_b[key].get() or self._default_channels[key]
             for key in self._default_channels
         }
-
-    # ------------------------------------------------------------------
-    # Autocomplete suggestions
-    # ------------------------------------------------------------------
 
     def update_available_channels(self, channel_names: list[str]) -> None:
         """Update autocomplete suggestions for Session A (backward compat)."""
@@ -364,10 +287,6 @@ class BaseConfigPanel(ctk.CTkFrame):
             for entry in self._channel_entries_b.values():
                 entry.set_suggestions(channels)
 
-    # ------------------------------------------------------------------
-    # Properties
-    # ------------------------------------------------------------------
-
     @property
     def active_session(self) -> str:
         """Return the currently selected session ('A' or 'B')."""
@@ -377,10 +296,6 @@ class BaseConfigPanel(ctk.CTkFrame):
     def is_synced(self) -> bool:
         """Return whether B entries are synced with A."""
         return self._sync_with_a
-
-    # ------------------------------------------------------------------
-    # Subclass hooks for extra A/B widgets (motion ratios, thresholds)
-    # ------------------------------------------------------------------
 
     def _create_b_extra(self) -> None:
         """Create Session B versions of subclass-specific widgets.
@@ -410,12 +325,7 @@ class BaseConfigPanel(ctk.CTkFrame):
             "disabled" when synced, "normal" when independent.
         """
 
-    # ------------------------------------------------------------------
-    # Status / stats
-    # ------------------------------------------------------------------
-
     def _pack_status(self) -> None:
-        """Pack the status frame with label."""
         self.status_frame.pack(fill="x", padx=5, pady=(5, 2))
         self.status_label.pack(side="left", fill="x", expand=True, padx=2)
 

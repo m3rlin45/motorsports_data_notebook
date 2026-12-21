@@ -13,15 +13,6 @@ from . import mcp
 
 @contextmanager
 def _anticipated_errors() -> Iterator[None]:
-    """Re-raise the analysis library's anticipated failures as ``ToolError``.
-
-    From mcp 2.1.0 on, only a ``ToolError``'s message reaches the client; any other
-    exception is reported as a bare "Error executing tool <name>". A telemetry file
-    that is missing or unreadable raises ``OSError`` (``FileNotFoundError`` from the
-    library and libxrk, plain ``OSError`` from libibt) and bad input raises
-    ``ValueError`` (unknown profile, too few laps), so pass those messages through
-    unchanged.
-    """
     try:
         yield
     except (OSError, ValueError) as exc:

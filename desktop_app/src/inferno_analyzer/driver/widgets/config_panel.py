@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from motorsports_data_notebook.desktop.autocomplete_entry import AutocompleteEntry
     from motorsports_data_notebook.profiles import VehicleProfile
 
-# Default channel name mappings
 DEFAULT_CHANNEL_NAMES = {
     "throttle": "PPS",
     "brake": "BrakePress",
@@ -22,7 +21,6 @@ DEFAULT_CHANNEL_NAMES = {
     "gps_speed": "GPS Speed",
 }
 
-# Default analysis thresholds
 DEFAULT_CORNER_THRESHOLD = 0.006
 DEFAULT_THROTTLE_THRESHOLD = 98.0
 DEFAULT_SUSTAIN_TIME_MS = 500.0
@@ -38,7 +36,6 @@ _CHANNEL_DISPLAY_NAMES = {
 
 
 # Mapping from shared profile canonical keys to this app's canonical keys.
-# The driver app uses shorter keys for GPS channels.
 _PROFILE_KEY_TO_LOCAL: dict[str, str] = {
     "gps_latitude": "gps_lat",
     "gps_longitude": "gps_lon",
@@ -54,17 +51,6 @@ class ConfigPanel(BaseConfigPanel):
         on_config_changed: Callable[[], None] | None = None,
         on_save_profile: Callable[[], None] | None = None,
     ) -> None:
-        """Initialize the config panel.
-
-        Parameters
-        ----------
-        parent : ctk.CTkFrame
-            Parent widget.
-        on_config_changed : callable, optional
-            Callback when any configuration value changes.
-        on_save_profile : callable, optional
-            Callback when Save Profile button is clicked.
-        """
         self._on_save_profile = on_save_profile
         super().__init__(
             parent,
@@ -83,7 +69,6 @@ class ConfigPanel(BaseConfigPanel):
     }
 
     def _create_threshold_widgets(self) -> None:
-        """Create threshold input widgets (Session A)."""
         self.thresholds_frame = ctk.CTkFrame(self)
         self.thresholds_label = ctk.CTkLabel(
             self.thresholds_frame,
@@ -125,7 +110,6 @@ class ConfigPanel(BaseConfigPanel):
         return self._threshold_labels_a
 
     def _create_save_profile_btn(self) -> None:
-        """Create the Save Profile button."""
         self.save_profile_btn = ctk.CTkButton(
             self.channels_frame,
             text="Save Profile",
@@ -136,21 +120,17 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def _layout_widgets(self) -> None:
-        """Arrange all widgets in the panel."""
         self.title_label.pack(anchor="w", padx=5, pady=(2, 2))
 
-        # Channels
         self._pack_channels()
 
         # Add save profile button next to reset channels button
         self.reset_channels_btn.grid_configure(columnspan=2)
         self.save_profile_btn.grid(row=self._channel_button_row, column=2, columnspan=2, pady=2)
 
-        # Thresholds
         self.thresholds_frame.pack(fill="x", padx=5, pady=2)
         self._repack_thresholds_grid()
 
-        # Status
         self._pack_status()
 
     def _repack_thresholds_grid(self) -> None:
@@ -169,7 +149,6 @@ class ConfigPanel(BaseConfigPanel):
             entries[key].grid(row=row, column=1, padx=1, pady=1, sticky="w")
 
     def _get_threshold(self, key: str, default: float, entries: dict[str, ctk.CTkEntry]) -> float:
-        """Read a float threshold from the given entry dict."""
         try:
             return float(entries[key].get())
         except ValueError:
@@ -244,21 +223,10 @@ class ConfigPanel(BaseConfigPanel):
         )
 
     def _on_save_profile_click(self) -> None:
-        """Handle Save Profile button click."""
         if self._on_save_profile:
             self._on_save_profile()
 
     def set_from_profile(self, profile: VehicleProfile) -> None:
-        """Populate Session A channel entries from a VehicleProfile.
-
-        Maps from the shared profile's canonical keys (gps_latitude,
-        gps_longitude) to this app's local keys (gps_lat, gps_lon).
-
-        Parameters
-        ----------
-        profile : VehicleProfile
-            The profile to populate from.
-        """
         for profile_key, channel_value in profile.channel_names.items():
             # Map profile key to local key (e.g. gps_latitude -> gps_lat)
             local_key = _PROFILE_KEY_TO_LOCAL.get(profile_key, profile_key)
@@ -267,13 +235,6 @@ class ConfigPanel(BaseConfigPanel):
                 self._channel_entries_a[local_key].insert(0, channel_value)
 
     def set_from_profile_b(self, profile: VehicleProfile) -> None:
-        """Populate Session B channel entries from a VehicleProfile.
-
-        Parameters
-        ----------
-        profile : VehicleProfile
-            The profile to populate B entries from.
-        """
         self._ensure_b_entries()
         assert self._channel_entries_b is not None
         for profile_key, channel_value in profile.channel_names.items():
@@ -283,35 +244,9 @@ class ConfigPanel(BaseConfigPanel):
                 self._channel_entries_b[local_key].insert(0, channel_value)
 
     def get_vehicle_profile(self, name: str) -> VehicleProfile:
-        """Build a VehicleProfile from Session A's current field values.
-
-        Maps local keys back to the shared profile's canonical keys.
-
-        Parameters
-        ----------
-        name : str
-            Name for the profile.
-
-        Returns
-        -------
-        VehicleProfile
-            Profile with current field values.
-        """
         return self._build_profile_from_entries(name, self._channel_entries_a)
 
     def get_vehicle_profile_b(self, name: str) -> VehicleProfile:
-        """Build a VehicleProfile from Session B's current field values.
-
-        Parameters
-        ----------
-        name : str
-            Name for the profile.
-
-        Returns
-        -------
-        VehicleProfile
-            Profile with B's channel names.
-        """
         if self._sync_with_a or self._channel_entries_b is None:
             return self._build_profile_from_entries(name, self._channel_entries_a)
         return self._build_profile_from_entries(name, self._channel_entries_b)
@@ -319,7 +254,6 @@ class ConfigPanel(BaseConfigPanel):
     def _build_profile_from_entries(
         self, name: str, entries: dict[str, AutocompleteEntry]
     ) -> VehicleProfile:
-        """Build a VehicleProfile from a set of channel entries."""
         from motorsports_data_notebook.profiles import VehicleProfile
         from motorsports_data_notebook.suspension import MotionRatios
 
@@ -336,12 +270,7 @@ class ConfigPanel(BaseConfigPanel):
             motion_ratios=MotionRatios(),
         )
 
-    # ------------------------------------------------------------------
-    # BaseConfigPanel hooks for per-session thresholds
-    # ------------------------------------------------------------------
-
     def _create_b_extra(self) -> None:
-        """Create Session B threshold entries."""
         self._threshold_entries_b = {}
         self._threshold_labels_b = {}
         for key, (display_name, _) in self._THRESHOLD_CONFIG.items():
@@ -355,7 +284,6 @@ class ConfigPanel(BaseConfigPanel):
                 width=80,
                 font=ctk.CTkFont(size=11),
             )
-            # Initialize from A
             self._threshold_entries_b[key].insert(0, self._threshold_entries_a[key].get())
             self._threshold_entries_b[key].bind("<KeyRelease>", self._on_entry_changed)
 
@@ -364,7 +292,6 @@ class ConfigPanel(BaseConfigPanel):
         self._repack_thresholds_grid()
 
     def _copy_extra_a_to_b(self) -> None:
-        """Copy A thresholds to B."""
         if self._threshold_entries_b is None:
             return
         for key in self._threshold_entries_a:

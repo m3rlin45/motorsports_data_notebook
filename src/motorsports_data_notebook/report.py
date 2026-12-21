@@ -1,8 +1,4 @@
-"""Session report generation for motorsports telemetry analysis.
-
-Orchestrates all analysis functions into a single structured report
-with JSON-serializable output.
-"""
+"""Session report generation for motorsports telemetry analysis."""
 
 from __future__ import annotations
 
@@ -37,9 +33,6 @@ if TYPE_CHECKING:
     from motorsports_data_notebook.tire_grip import TireGripResult
 
 
-# ── Dataclasses ──────────────────────────────────────────────────────────────────
-
-
 @dataclass
 class SessionMetadata:
     """Top-level session information."""
@@ -59,8 +52,6 @@ class SessionMetadata:
     session_notes: str | None = None
 
 
-# WMO weather interpretation codes
-# https://open-meteo.com/en/docs#weathervariables
 _WMO_WEATHER_CODES: dict[int, str] = {
     0: "Clear sky",
     1: "Mainly clear",
@@ -200,7 +191,6 @@ class CornerConsistency:
     braking_distance_std: float | None = None
     mean_decel_g_mean: float | None = None
     mean_decel_g_std: float | None = None
-    # G utilization fields
     g_utilization_mean: float | None = None
     g_utilization_std: float | None = None
     total_g_min_mean: float | None = None
@@ -210,9 +200,7 @@ class CornerConsistency:
     entry_g_mean_val: float | None = None
     mid_g_mean_val: float | None = None
     exit_g_mean_val: float | None = None
-    # Off-track detection
     excluded_laps: list[int] = field(default_factory=list)
-    # Per-lap raw metrics
     per_lap_metrics: list[CornerLapMetrics] = field(default_factory=list)
 
 
@@ -279,9 +267,6 @@ class SessionReport:
         return json.dumps(self.to_dict(), indent=indent)
 
 
-# ── Helpers ──────────────────────────────────────────────────────────────────────
-
-
 def _fetch_weather(
     latitude: float,
     longitude: float,
@@ -289,24 +274,9 @@ def _fetch_weather(
     log_time: str,
     timeout: float = 5.0,
 ) -> WeatherConditions:
-    """Fetch historical weather from Open-Meteo for the session's location and time.
-
-    Parameters
-    ----------
-    latitude, longitude
-        Circuit center coordinates.
-    log_date
-        Date string in MM/DD/YYYY format (from AIM metadata).
-    log_time
-        Time string in HH:MM:SS format (from AIM metadata).
-    timeout
-        HTTP request timeout in seconds.
-    """
-    # Parse date to ISO format
     parts = log_date.split("/")
     iso_date = f"{parts[2]}-{parts[0]}-{parts[1]}"
 
-    # Parse hour from log_time
     hour = int(log_time.split(":")[0])
 
     params = urllib.parse.urlencode(
@@ -358,7 +328,6 @@ def _fetch_weather(
 def _check_channels_available(
     log: LogFile, channel_names: dict[str, str], required_keys: list[str]
 ) -> tuple[bool, list[str]]:
-    """Check if required channel keys exist and map to available channels."""
     missing = []
     for key in required_keys:
         if key not in channel_names:
@@ -369,22 +338,6 @@ def _check_channels_available(
 
 
 def _make_session_id(log_date: str | None, log_time: str | None, session_num: int) -> str | None:
-    """Build a session ID string from AIM metadata date/time and session number.
-
-    Parameters
-    ----------
-    log_date
-        Date string in ``MM/DD/YYYY`` format (from AIM metadata).
-    log_time
-        Time string in ``HH:MM:SS`` format (from AIM metadata).
-    session_num
-        1-based session number for the day.
-
-    Returns
-    -------
-    str or None
-        e.g. ``"2026-01-12_1300_s01"``, or None if date/time are missing.
-    """
     if not log_date or not log_time:
         return None
     try:
@@ -398,7 +351,6 @@ def _make_session_id(log_date: str | None, log_time: str | None, session_num: in
 
 
 def _corner_to_info(corner: Corner) -> CornerInfo:
-    """Convert a Corner dataclass to JSON-serializable CornerInfo."""
     return CornerInfo(
         id=corner.id,
         name=corner.name,
@@ -437,8 +389,6 @@ def _collate_per_lap_metrics(
     braking_distance_vals: list[tuple[int, float]],
     mean_decel_g_vals: list[tuple[int, float]],
 ) -> list[CornerLapMetrics]:
-    """Collate per-lap metric tuples into CornerLapMetrics objects."""
-    # Collect all lap numbers that appear in any metric list
     all_laps: set[int] = set()
     all_lists = [
         bp_vals,
@@ -456,7 +406,6 @@ def _collate_per_lap_metrics(
         for lap_num, _ in vals:
             all_laps.add(lap_num)
 
-    # Build lookup dicts
     bp_map = dict(bp_vals)
     entry_map = dict(entry_speed_vals)
     ms_map = dict(min_speed_vals)
@@ -491,7 +440,6 @@ def _collate_per_lap_metrics(
 def _get_per_lap_metric(
     stats_df: pd.DataFrame, corner_id: int, segment_type: str, metric_name: str
 ) -> list[tuple[int, float]]:
-    """Extract per-lap values of a metric from segment stats DataFrame."""
     mask = (stats_df["corner_id"] == corner_id) & (stats_df["segment_type"] == segment_type)
     rows = stats_df[mask]
     if len(rows) == 0 or metric_name not in rows.columns:
@@ -516,14 +464,9 @@ def _compute_best_lap(
     braking_distance_vals: list[tuple[int, float]] | None = None,
     mean_decel_g_vals: list[tuple[int, float]] | None = None,
 ) -> CornerBestLap | None:
-    """Compute the best lap at a corner using composite z-score ranking.
-
-    Score = 0.5 * exit_speed_z + 0.3 * min_speed_z + 0.2 * braking_point_z
-    """
     if not exit_speed_vals:
         return None
 
-    # Build per-lap metric dict
     lap_data: dict[int, dict[str, float]] = {}
     for lap_num, val in exit_speed_vals:
         lap_data.setdefault(lap_num, {})["exit_speed"] = val
@@ -601,7 +544,6 @@ def _compute_best_lap(
     best_lap_num = laps_list[best_idx]
     d = valid_laps[best_lap_num]
 
-    # vs_mean deltas
     exit_mean = float(np.mean(exit_speeds))
     vs_mean: dict[str, float] = {"exit_speed": round(d["exit_speed"] - exit_mean, 2)}
     if has_min_speed and "min_speed" in d:
@@ -621,7 +563,6 @@ def _compute_best_lap(
             if not np.all(np.isnan(arr)):
                 vs_mean[key] = round(d[key] - float(np.nanmean(arr)), 2)
 
-    # Selection reason
     reasons = []
     if exit_z[best_idx] > 0.5:
         reasons.append("fastest exit speed")
@@ -653,26 +594,6 @@ def _detect_off_track_laps(
     corners: list[Corner],
     deviation_threshold: float = 10.0,
 ) -> dict[int, set[int]]:
-    """Detect laps that went off-track at each corner via GPS deviation.
-
-    For each corner, interpolates all laps onto a common distance grid,
-    computes the median path as reference, and flags laps whose max
-    deviation exceeds the threshold.
-
-    Parameters
-    ----------
-    per_lap_gps : dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]
-        Per-lap (distance_m, latitude, longitude) arrays.
-    corners : list[Corner]
-        Detected corners.
-    deviation_threshold : float
-        Max allowed deviation from median path in meters.
-
-    Returns
-    -------
-    dict[int, set[int]]
-        Mapping of corner_id -> set of off-track lap numbers.
-    """
     if not per_lap_gps or not corners:
         return {}
 
@@ -712,7 +633,6 @@ def _detect_off_track_laps(
         if len(lap_xys) < 3:
             continue
 
-        # Median reference path
         x_stack = np.stack([xy[0] for xy in lap_xys.values()])
         y_stack = np.stack([xy[1] for xy in lap_xys.values()])
         ref_x = np.median(x_stack, axis=0)
@@ -727,7 +647,6 @@ def _detect_off_track_laps(
 
 
 def _extract_suspension_summary(result: VelocityHistogramResult) -> SuspensionSummary:
-    """Extract JSON-serializable suspension stats from VelocityHistogramResult."""
     per_wheel = {}
     for name, corner_data in [
         ("FL", result.front_left),
@@ -762,7 +681,6 @@ def _extract_suspension_summary(result: VelocityHistogramResult) -> SuspensionSu
 
 
 def _extract_tire_grip_summary(result: TireGripResult) -> TireGripSummary:
-    """Extract JSON-serializable tire grip stats from TireGripResult."""
     per_wheel = {}
     for name, corner_data in [
         ("FL", result.front_left),
@@ -791,7 +709,6 @@ def _extract_tire_conditions(
     has_pressure: bool,
     has_temperature: bool,
 ) -> TireConditionsSummary:
-    """Extract per-lap max tire pressure and temperature."""
     press_keys = ["tpms_press_fl", "tpms_press_fr", "tpms_press_rl", "tpms_press_rr"]
     temp_keys = ["tpms_temp_fl", "tpms_temp_fr", "tpms_temp_rl", "tpms_temp_rr"]
     wheel_names = ["FL", "FR", "RL", "RR"]
@@ -850,9 +767,6 @@ def _extract_tire_conditions(
     )
 
 
-# ── Main Function ───────────────────────────────────────────────────────────────
-
-
 def generate_session_report(
     log: LogFile,
     channel_names: dict[str, str],
@@ -861,37 +775,6 @@ def generate_session_report(
     file_name: str = "",
     session_num: int = 1,
 ) -> SessionReport:
-    """Generate a complete session analysis report.
-
-    Orchestrates all available analysis functions and produces a
-    JSON-serializable report. Each analysis checks channel availability
-    first; missing channels are skipped gracefully with reasons recorded.
-
-    Parameters
-    ----------
-    log : LogFile
-        Loaded and enriched session data (from load_session()).
-    channel_names : dict[str, str]
-        Channel name mapping (canonical key -> actual channel name).
-    motion_ratios : MotionRatios, optional
-        Suspension motion ratios for wheel velocity conversion.
-    top_lap_threshold : float, default=1.03
-        Include laps within this fraction of the best lap time.
-    file_name : str, default=""
-        Source file name for metadata.
-    session_num : int, default=1
-        1-based session number for the day (used in session_id).
-
-    Returns
-    -------
-    SessionReport
-        Complete analysis with all available data.
-
-    Raises
-    ------
-    ValueError
-        If the session has no eligible timed lap to use as a reference.
-    """
     skipped: dict[str, str] = {}
     available: list[str] = []
 
@@ -959,7 +842,6 @@ def generate_session_report(
         lon = gps_data[lon_ch].column(lon_ch).to_numpy()
         dist = gps_data["distance_m"].column("distance_m").to_numpy()
 
-        # Filter to valid GPS samples
         valid_gps = (lat != 0.0) | (lon != 0.0)
         if np.any(valid_gps):
             gps_center = (float(np.mean(lat[valid_gps])), float(np.mean(lon[valid_gps])))
@@ -1040,7 +922,6 @@ def generate_session_report(
         else:
             skipped["driver_analysis"] = f"Missing channels: {ta_missing}"
 
-        # ── GPS off-track detection ─────────────────────────────────────────
         off_track_laps: dict[int, set[int]] = {}
         if gps_ok and len(top_lap_nums) >= 3:
             lat_ch = channel_names["gps_latitude"]
@@ -1070,7 +951,6 @@ def generate_session_report(
                     per_lap_gps_raw, corners_raw, deviation_threshold=10.0
                 )
 
-        # Build CornerConsistency for each corner
         for corner_raw, corner_info in zip(corners_raw, corners_info):
             excluded = sorted(off_track_laps.get(corner_raw.id, set()))
 
@@ -1192,7 +1072,6 @@ def generate_session_report(
     else:
         skipped["zones"] = f"Missing channels: {zones_missing}"
 
-    # ── Braking balance ─────────────────────────────────────────────────────
     braking_balance: BrakingBalanceSummary | None = None
     brake_rear_key = channel_names.get("brake_rear", "")
     front_brake_ch = channel_names.get("brake", "")
@@ -1204,7 +1083,6 @@ def generate_session_report(
         and corners_raw
         and zones_ok
     ):
-        # Collect per-corner balance data with individual pcts for later filtering
         per_corner_data: list[tuple[dict, list[float]]] = []
 
         for corner_raw, corner_info in zip(corners_raw, corners_info):
@@ -1280,7 +1158,6 @@ def generate_session_report(
                 )
                 available.append("braking_balance")
 
-    # ── G utilization ────────────────────────────────────────────────────────
     g_ok, g_missing = _check_channels_available(log, channel_names, ["lateral_g"])
     if g_ok and corners_raw and zones_ok and corner_consistency:
         try:
@@ -1369,7 +1246,6 @@ def generate_session_report(
                         if len(phase_vals) > 0:
                             setattr(cc, attr, round(float(np.mean(phase_vals)), 2))
 
-                    # Populate best lap G data
                     if cc.best_lap is not None:
                         bl_rows = corner_rows[corner_rows["lap_num"] == cc.best_lap.lap_num]
                         if len(bl_rows) > 0:
@@ -1468,7 +1344,6 @@ def generate_session_report(
     else:
         skipped["weather"] = "Missing Log Date or Log Time in session metadata"
 
-    # ── Build report ─────────────────────────────────────────────────────────
     total_laps = len(laps_df)
     valid_laps_count = len(laps_df[laps_df["num"] > 0]) if "num" in laps_df.columns else total_laps
 

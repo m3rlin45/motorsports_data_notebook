@@ -1,26 +1,4 @@
-"""Roll gradient and roll ratio analysis from shock pot travel.
-
-Body roll per g of lateral acceleration, estimated per axle from the
-difference in wheel travel between the left and right shock pots::
-
-    roll_deg = degrees(atan((wheel_left - wheel_right) / track_width))
-    roll_deg = gradient * lateral_g + intercept        (least-squares fit)
-
-The roll ratio is the slope of front roll against rear roll (front / rear),
-fitted sample by sample; it equals the ratio of the two gradients when both
-fits are good and shows how the front and rear axles share the body roll.
-
-Positive roll means the left side is compressed more than the right (the body
-leans to the left, as in a right-hand turn). The sign of the fitted gradient
-therefore depends on the logger's lateral-G sign convention; front and rear
-should agree, and :attr:`RollGradientResult.signs_consistent` flags when
-they do not (typically swapped left/right channels).
-
-Pot travel is converted to wheel travel with the vehicle's pot/wheel
-:class:`~.suspension.MotionRatios` (``wheel = pot / ratio``), so the result is
-in wheel space. Because only left-right differences are used, static pot
-zero offsets cancel as long as both sides were zeroed at the same ride height.
-"""
+"""Roll gradient and roll ratio analysis from shock pot travel."""
 
 from __future__ import annotations
 
@@ -47,15 +25,6 @@ GPS_CHANNEL_KEYS = ["gps_latitude", "gps_longitude"]
 
 @dataclass
 class TrackWidths:
-    """Front and rear track (tread) widths in mm, hub centre to hub centre.
-
-    Attributes
-    ----------
-    front_mm : float
-        Front track width in mm.
-    rear_mm : float
-        Rear track width in mm.
-    """
 
     front_mm: float
     rear_mm: float
@@ -69,31 +38,6 @@ class TrackWidths:
 
 @dataclass
 class AxleRollData:
-    """Roll-vs-lateral-G data and fit for one axle.
-
-    Attributes
-    ----------
-    axle : str
-        "front" or "rear".
-    lateral_g : np.ndarray
-        Lateral acceleration samples in g.
-    roll_deg : np.ndarray
-        Axle roll angle samples in degrees (positive = left side compressed).
-    gradient_deg_per_g : float
-        Fitted slope, degrees of roll per g (signed).
-    intercept_deg : float
-        Fitted roll at zero lateral g (static cross-weight / ride height asymmetry).
-    r2 : float
-        Coefficient of determination of the linear fit.
-    bin_centers_g : np.ndarray
-        Centres of the lateral-g bins used for the binned means.
-    bin_mean_deg : np.ndarray
-        Mean roll angle per bin.
-    bin_counts : np.ndarray
-        Sample count per bin.
-    n_samples : int
-        Number of samples used in the fit.
-    """
 
     axle: str
     lateral_g: np.ndarray
@@ -114,30 +58,6 @@ class AxleRollData:
 
 @dataclass
 class RollGradientResult:
-    """Roll gradient analysis for both axles.
-
-    Attributes
-    ----------
-    front : AxleRollData
-        Front axle data and fit.
-    rear : AxleRollData
-        Rear axle data and fit.
-    track_widths : TrackWidths
-        Track widths used for the roll angle.
-    lateral_g_unit : str
-        Unit of the lateral acceleration channel as logged.
-    roll_ratio : float
-        Slope of front roll vs rear roll (front / rear), least squares.
-    roll_ratio_intercept_deg : float
-        Intercept of that fit.
-    roll_ratio_r2 : float
-        R² of that fit.
-    ratio_bin_centers_deg, ratio_bin_mean_deg, ratio_bin_counts : np.ndarray
-        Front roll binned by rear roll (for plotting).
-    x_m, y_m : np.ndarray or None
-        Local track position of every sample in metres (from GPS), aligned
-        with ``front.lateral_g`` etc., when GPS channels were available.
-    """
 
     front: AxleRollData
     rear: AxleRollData
@@ -188,34 +108,13 @@ class RollGradientResult:
         return bool(np.sign(self.front.gradient_deg_per_g) == np.sign(self.rear.gradient_deg_per_g))
 
 
-# ---------------------------------------------------------------------------
-# Core computations
-# ---------------------------------------------------------------------------
-
-
 def compute_roll_angle_deg(
     left_travel_mm: np.ndarray,
     right_travel_mm: np.ndarray,
     track_mm: float,
 ) -> np.ndarray:
-    """Axle roll angle from left/right wheel travel.
-
-    Parameters
-    ----------
-    left_travel_mm, right_travel_mm : np.ndarray
-        Wheel travel in mm, positive = bump.
-    track_mm : float
-        Track width in mm.
-
-    Returns
-    -------
-    np.ndarray
-        Roll angle in degrees, positive when the left side is compressed more.
-
-    Examples
-    --------
-    >>> float(compute_roll_angle_deg(np.array([10.0]), np.array([-10.0]), 1500.0)[0])
-    0.7639...
+    """Compute axle roll in degrees from wheel travel and track width in mm. Left compression gives
+    positive roll.
     """
     if track_mm <= 0:
         raise ValueError("track_mm must be positive")
@@ -228,23 +127,8 @@ def fit_roll_gradient(
     roll_deg: np.ndarray,
     min_lateral_g: float = 0.0,
 ) -> tuple[float, float, float]:
-    """Least-squares line ``roll = gradient * lateral_g + intercept``.
-
-    Parameters
-    ----------
-    lateral_g : np.ndarray
-        Lateral acceleration in g.
-    roll_deg : np.ndarray
-        Roll angle in degrees.
-    min_lateral_g : float, default=0.0
-        Ignore samples with ``|lateral_g|`` below this (e.g. 0.2 to drop the
-        straight-line cluster).
-
-    Returns
-    -------
-    tuple[float, float, float]
-        (gradient_deg_per_g, intercept_deg, r2). All NaN if fewer than two
-        usable samples or no spread in lateral g.
+    """Fit roll in degrees on lateral acceleration in g above the absolute-G threshold. Return
+    gradient, intercept, and R², or NaNs for too few usable samples or no spread.
     """
     x = np.asarray(lateral_g, dtype=float)
     y = np.asarray(roll_deg, dtype=float)
@@ -265,22 +149,6 @@ def bin_roll_by_lateral_g(
     bin_size_g: float = 0.1,
     min_count: int = 5,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Mean roll angle in fixed-width lateral-g bins (for plotting).
-
-    Parameters
-    ----------
-    lateral_g, roll_deg : np.ndarray
-        Samples.
-    bin_size_g : float, default=0.1
-        Bin width in g.
-    min_count : int, default=5
-        Bins with fewer samples are dropped.
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray, np.ndarray]
-        (bin_centers_g, bin_mean_deg, bin_counts)
-    """
     x = np.asarray(lateral_g, dtype=float)
     y = np.asarray(roll_deg, dtype=float)
     mask = np.isfinite(x) & np.isfinite(y)
@@ -312,7 +180,6 @@ def _smooth(x: np.ndarray, window: int) -> np.ndarray:
 
 
 def _lateral_to_g(values: np.ndarray, unit: str) -> np.ndarray:
-    """Convert a lateral acceleration channel to g if it is logged in m/s²."""
     u = unit.lower().replace(" ", "")
     if "m/s" in u:
         return values / _G_MS2
@@ -330,7 +197,6 @@ def _build_result(
     lat: np.ndarray | None = None,
     lon: np.ndarray | None = None,
 ) -> RollGradientResult:
-    """Assemble the result: per-axle fits plus the front-vs-rear roll ratio fit."""
     x_m = y_m = None
     if lat is not None and lon is not None and len(lat) == len(lateral) and len(lat) > 0:
         x_m, y_m = gps_to_local_xy(lat, lon)
@@ -401,10 +267,7 @@ def _collect_aligned(
     smoothing_window: int,
     gps: tuple[str, str] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str, np.ndarray | None, np.ndarray | None]:
-    """Return (lateral_g, roll_front_deg, roll_rear_deg, lateral_unit, lat, lon) for one lap.
-
-    ``lat`` / ``lon`` are None when GPS channels are not requested.
-    """
+    """Return (lateral_g, roll_front_deg, roll_rear_deg, lateral_unit, lat, lon) for one lap."""
     fl, fr, rl, rr = (channel_names[k] for k in ("shock_fl", "shock_fr", "shock_rl", "shock_rr"))
     lat = channel_names["lateral_g"]
     wanted = [fl, fr, rl, rr, lat] + (list(gps) if gps else [])
@@ -444,11 +307,6 @@ def _check_inputs(log: "LogFile", channel_names: dict[str, str], caller: str) ->
         )
 
 
-# ---------------------------------------------------------------------------
-# Public analysis entry points
-# ---------------------------------------------------------------------------
-
-
 def analyze_roll_gradient(
     log: "LogFile",
     channel_names: dict[str, str],
@@ -458,38 +316,6 @@ def analyze_roll_gradient(
     min_lateral_g: float = 0.0,
     bin_size_g: float = 0.1,
 ) -> RollGradientResult:
-    """Roll gradient for a single lap (``log`` pre-filtered with ``filter_by_lap``).
-
-    Parameters
-    ----------
-    log : LogFile
-        LogFile filtered to one lap.
-    channel_names : dict[str, str]
-        Channel mapping with keys ``shock_fl``, ``shock_fr``, ``shock_rl``,
-        ``shock_rr`` and ``lateral_g``. ``gps_latitude`` / ``gps_longitude``
-        are optional and add a track position per sample.
-    motion_ratios : MotionRatios
-        Pot/wheel motion ratios (``wheel = pot / ratio``).
-    track_widths : TrackWidths
-        Front and rear track widths in mm.
-    smoothing_window : int, default=5
-        Moving-average window (samples) applied to wheel travel and lateral g.
-    min_lateral_g : float, default=0.0
-        Exclude samples with ``|lateral_g|`` below this from the fit.
-    bin_size_g : float, default=0.1
-        Bin width for the binned means.
-
-    Returns
-    -------
-    RollGradientResult
-
-    Raises
-    ------
-    KeyError
-        If a required channel key is missing.
-    ValueError
-        If the shock channels are velocities rather than displacement.
-    """
     _check_inputs(log, channel_names, "analyze_roll_gradient")
     lateral, roll_f, roll_r, unit, lat, lon = _collect_aligned(
         log,
@@ -514,29 +340,6 @@ def analyze_roll_gradient_multi_lap(
     min_lateral_g: float = 0.0,
     bin_size_g: float = 0.1,
 ) -> RollGradientResult:
-    """Roll gradient across several laps (samples concatenated before fitting).
-
-    Parameters
-    ----------
-    log : LogFile
-        Unfiltered LogFile containing all laps.
-    lap_numbers : list[int]
-        Laps to include.
-    channel_names, motion_ratios, track_widths, smoothing_window, min_lateral_g, bin_size_g
-        See :func:`analyze_roll_gradient`.
-
-    Returns
-    -------
-    RollGradientResult
-
-    Raises
-    ------
-    ValueError
-        If ``lap_numbers`` is empty, the shock channels are velocities, or no
-        lap could be processed.
-    KeyError
-        If a required channel key is missing.
-    """
     if not lap_numbers:
         raise ValueError("lap_numbers cannot be empty")
     _check_inputs(log, channel_names, "analyze_roll_gradient_multi_lap")
@@ -586,19 +389,6 @@ def analyze_roll_gradient_multi_lap(
 
 
 def format_roll_gradient_table(result: RollGradientResult) -> pd.DataFrame:
-    """Summary table with one row per axle plus the chassis mean.
-
-    Parameters
-    ----------
-    result : RollGradientResult
-        Analysis result.
-
-    Returns
-    -------
-    pd.DataFrame
-        Columns: Axle, Gradient (deg/g), |Gradient| (deg/g), Intercept (deg), R², Samples.
-        The last row is the roll ratio (front roll / rear roll, dimensionless).
-    """
     rows = []
     for axle in (result.front, result.rear):
         rows.append(

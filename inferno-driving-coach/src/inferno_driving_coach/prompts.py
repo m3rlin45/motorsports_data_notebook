@@ -8,7 +8,6 @@ from . import mcp
 
 
 def _load_prompt_data(filename: str) -> str:
-    """Load a prompt template from the data directory."""
     ref = importlib.resources.files("inferno_driving_coach.data").joinpath(filename)
     return ref.read_text(encoding="utf-8")
 

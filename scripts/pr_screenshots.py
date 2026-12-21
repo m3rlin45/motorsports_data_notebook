@@ -38,23 +38,6 @@ Do not delete or force-push this branch: PR descriptions link to its commits.
 
 
 def parse_repo(url: str) -> str:
-    """Return ``OWNER/REPO`` from a GitHub remote URL.
-
-    Parameters
-    ----------
-    url : str
-        An https or ssh GitHub remote URL, with or without ``.git``.
-
-    Returns
-    -------
-    str
-        The ``OWNER/REPO`` slug.
-
-    Raises
-    ------
-    ValueError
-        If the URL is not a GitHub repository URL.
-    """
     match = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url.strip())
     if match is None:
         raise ValueError(f"not a GitHub repository URL: {url!r}")

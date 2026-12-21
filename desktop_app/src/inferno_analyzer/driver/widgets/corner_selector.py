@@ -10,11 +10,7 @@ from motorsports_data_notebook.corners import Corner
 
 
 class CornerSelector(ctk.CTkFrame):
-    """Sidebar widget for selecting corners and toggling view mode.
-
-    Provides a Summary/Detail toggle and a radio-button list of detected
-    corners for the detail view.
-    """
+    """Sidebar widget for selecting corners and toggling view mode."""
 
     def __init__(
         self,
@@ -22,17 +18,6 @@ class CornerSelector(ctk.CTkFrame):
         on_mode_changed: Callable[[str], None] | None = None,
         on_corner_selected: Callable[[int], None] | None = None,
     ) -> None:
-        """Initialize the corner selector.
-
-        Parameters
-        ----------
-        parent : ctk.CTkFrame
-            Parent widget.
-        on_mode_changed : Callable, optional
-            Callback when view mode changes. Receives "summary" or "detail".
-        on_corner_selected : Callable, optional
-            Callback when a corner is selected. Receives corner index.
-        """
         super().__init__(parent, width=160)
 
         self._on_mode_changed = on_mode_changed
@@ -45,15 +30,12 @@ class CornerSelector(ctk.CTkFrame):
         self._layout_widgets()
 
     def _create_widgets(self) -> None:
-        """Create all widgets."""
-        # Title
         self.title_label = ctk.CTkLabel(
             self,
             text="VIEW",
             font=ctk.CTkFont(size=14, weight="bold"),
         )
 
-        # Mode toggle frame
         self.mode_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.summary_btn = ctk.CTkRadioButton(
             self.mode_frame,
@@ -72,7 +54,6 @@ class CornerSelector(ctk.CTkFrame):
             command=self._on_mode_toggle,
         )
 
-        # Corner list label
         self.corners_label = ctk.CTkLabel(
             self,
             text="Corners:",
@@ -83,7 +64,6 @@ class CornerSelector(ctk.CTkFrame):
         # Scrollable frame for corner radio buttons
         self.corners_scroll = ctk.CTkScrollableFrame(self, width=140)
 
-        # Placeholder
         self._placeholder = ctk.CTkLabel(
             self.corners_scroll,
             text="Load a session\nto detect corners",
@@ -92,7 +72,6 @@ class CornerSelector(ctk.CTkFrame):
         )
 
     def _layout_widgets(self) -> None:
-        """Arrange widgets in the panel."""
         self.title_label.pack(anchor="w", padx=5, pady=(5, 3))
 
         self.mode_frame.pack(fill="x", padx=5, pady=3)
@@ -104,12 +83,10 @@ class CornerSelector(ctk.CTkFrame):
         self._placeholder.pack(pady=10)
 
     def _on_mode_toggle(self) -> None:
-        """Handle view mode toggle."""
         if self._on_mode_changed:
             self._on_mode_changed(self._mode_var.get())
 
     def _on_corner_radio(self) -> None:
-        """Handle corner radio button selection."""
         # Auto-switch to detail mode when selecting a corner
         if self._mode_var.get() != "detail":
             self._mode_var.set("detail")
@@ -120,16 +97,8 @@ class CornerSelector(ctk.CTkFrame):
             self._on_corner_selected(self._corner_var.get())
 
     def update_corners(self, corners: list[Corner]) -> None:
-        """Update the corner list with detected corners.
-
-        Parameters
-        ----------
-        corners : list[Corner]
-            Detected corners to display.
-        """
         self._corners = corners
 
-        # Clear existing
         for widget in self.corners_scroll.winfo_children():
             widget.destroy()
 
@@ -157,23 +126,9 @@ class CornerSelector(ctk.CTkFrame):
             radio.pack(anchor="w", padx=5, pady=2)
 
     def get_mode(self) -> str:
-        """Get the current view mode.
-
-        Returns
-        -------
-        str
-            "summary" or "detail".
-        """
         return str(self._mode_var.get())
 
     def get_selected_corner_index(self) -> int:
-        """Get the index of the selected corner.
-
-        Returns
-        -------
-        int
-            Index into the corners list.
-        """
         return int(self._corner_var.get())
 
     def clear(self) -> None:

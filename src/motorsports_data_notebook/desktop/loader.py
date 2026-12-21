@@ -1,7 +1,4 @@
-"""Session loading utilities for desktop app.
-
-Delegates to the shared ``_util.load_session`` implementation.
-"""
+"""Session loading utilities for desktop app."""
 
 from motorsports_data_notebook._util import load_session
 
