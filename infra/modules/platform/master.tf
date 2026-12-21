@@ -4,16 +4,12 @@
 #   the operator's browser --Google sign-in--> Identity-Aware Proxy --as IAP's agent--> Cloud Run "master"
 #
 # IAP is on the service itself, with no load balancer, at no charge (generally available since
-# 2026-03-13). It holds every address of the service: the operator reaches it at its own run.app
-# address, which is also the relying-party ID their security keys are enrolled under (infra/README.md,
-# "The master tool"). Only a Google identity granted access gets a byte through. The owner's grant
-# is made by hand (infra/bootstrap/master_access.sh), so that no person's address is in the
-# repository or in this state; the one grant declared here is the pipeline's own, for its check.
+# 2026-03-13). The operator reaches the tool at its own run.app address. The IAP grant on that
+# service is the person's operator authorization. The owner makes human grants using
+# infra/bootstrap/master_access.sh. The pipeline's IAP grant is for service checks.
 #
 # The service signs in to the database as itself (database.tf's list of programs; the role
-# master_role, cloud/Schema/Roles.cs), and is given Cloud Run's socket to it by the deploy step as
-# the other services are. Its one command, master-enrol, lets an operator's first key in
-# (infra/bootstrap/master_enrol.sh; cloud/Master/MasterEnrolCommand.cs).
+# master_role, cloud/Schema/Roles.cs). The deploy step gives it Cloud Run's database socket.
 
 resource "google_project_service" "iap" {
   count = var.identity ? 1 : 0
@@ -150,80 +146,6 @@ resource "google_cloud_run_v2_job_iam_member" "master_starts_operator_action" {
   name     = google_cloud_run_v2_job.command["operator-action"].name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.master[0].email}"
-}
-
-# master-enrol (#434 B9; slice 8, piece B2): how an operator's first key is let in, a job of the
-# master tool's code under its account and database login. The owner starts it by a script under
-# their Google login (infra/bootstrap/master_enrol.sh), giving it a name and the SHA-256 of a token
-# made on their own machine: the execution keeps those, and never the token. A run gives the job
-# its image and its command once the services serve that image (cloud/deploy/steps/commands.sh);
-# nothing starts it by itself.
-resource "google_cloud_run_v2_job" "master_enrol" {
-  count = var.identity ? 1 : 0
-
-  project  = var.project_id
-  location = var.region
-  name     = "master-enrol"
-
-  deletion_protection = false
-
-  template {
-    template {
-      service_account = google_service_account.master[0].email
-
-      max_retries = 0
-      timeout     = "300s"
-
-      containers {
-        image = "us-docker.pkg.dev/cloudrun/container/job"
-
-        resources {
-          limits = {
-            cpu    = "1"
-            memory = "512Mi"
-          }
-        }
-
-        dynamic "env" {
-          for_each = local.program_settings["master"]
-
-          content {
-            name  = env.key
-            value = env.value
-          }
-        }
-
-        volume_mounts {
-          name       = "cloudsql"
-          mount_path = "/cloudsql"
-        }
-      }
-
-      volumes {
-        name = "cloudsql"
-
-        cloud_sql_instance {
-          instances = [google_sql_database_instance.main[0].connection_name]
-        }
-      }
-    }
-  }
-
-  lifecycle {
-    ignore_changes = [
-      client,
-      client_version,
-      template[0].template[0].containers[0].args,
-      template[0].template[0].containers[0].image,
-      template[0].labels,
-    ]
-  }
-
-  depends_on = [
-    google_project_service.api,
-    google_project_iam_member.database_access,
-    google_sql_user.login,
-  ]
 }
 
 locals {

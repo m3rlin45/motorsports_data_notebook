@@ -123,7 +123,6 @@ command_of() {
     jobs) echo "jobs/InfernoCloud.Jobs.dll,run" ;;
     break-glass) echo "signin/InfernoCloud.SignIn.dll,break-glass" ;;
     master) echo "master/InfernoCloud.Master.dll" ;;
-    master-enrol) echo "master/InfernoCloud.Master.dll,enrol" ;;
     # Temporary staging proof of the mail key restrictions.
     prove-mail) echo "signin/InfernoCloud.SignIn.dll,prove-mail" ;;
     *)

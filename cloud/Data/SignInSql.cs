@@ -1127,28 +1127,28 @@ internal static class SignInSql
     internal static readonly Statement<None, ActionWaiting> TakeAction = Statement<None, ActionWaiting>.Of(
         """
         select a.id, a.kind, a.name, a.team_id, a.support_person_id, a.reason, a.hours, d.email, d.owner_name,
-            now() - a.approved_at <= interval '1 hour' as is_fresh,
+            clock_timestamp() - coalesce(a.iap_approved_at, a.approved_at) <= interval '1 hour' as is_fresh,
             exists (
-                select from operator.operator_credential c
-                join operator.operator_account o on o.id = c.operator_id
-                where c.id = a.approved_with and c.operator_id = a.operator_id and o.removed_at is null
+                select from operator.operator_account o
+                where o.id = a.operator_id and o.iap_subject is not null and o.removed_at is null
             ) as is_live,
-            a.operator_id, a.approved_with, a.asked_at, a.approved_at
+            a.operator_id, a.session_id, a.approved_with, a.iap_approved_at is not null as is_iap_approval,
+            a.asked_at, coalesce(a.iap_approved_at, a.approved_at) as approved_at
         from operator.operator_action a
         left join operator.operator_action_address d on d.action_id = a.id
-        where a.approved_at is not null and a.started_at is null
-        order by a.approved_at, a.id
+        where (a.iap_approved_at is not null or a.approved_at is not null) and a.started_at is null
+        order by coalesce(a.iap_approved_at, a.approved_at), a.id
         limit 1
         for update of a skip locked
         """
     );
 
     internal static readonly Statement<ActionStart, None> StartAction = Statement<ActionStart, None>.Of(
-        "update operator.operator_action set execution = @Execution, started_at = now() where id = @Action and started_at is null"
+        "update operator.operator_action set execution = @Execution, started_at = clock_timestamp() where id = @Action and started_at is null"
     );
 
     internal static readonly Statement<ActionEnd, None> EndAction = Statement<ActionEnd, None>.Of(
-        "update operator.operator_action set ended_at = now(), outcome = @Outcome where id = @Action and started_at is not null and ended_at is null"
+        "update operator.operator_action set ended_at = clock_timestamp(), outcome = @Outcome where id = @Action and started_at is not null and ended_at is null"
     );
 
     internal static readonly Statement<ActionKey, None> ClearActionAddress = Statement<ActionKey, None>.Of(
@@ -1482,7 +1482,9 @@ internal sealed record ActionWaiting(
     bool IsFresh,
     bool IsLive,
     Guid OperatorId,
-    Guid ApprovedWith,
+    Guid SessionId,
+    Guid? ApprovedWith,
+    bool IsIapApproval,
     DateTime AskedAt,
     DateTime ApprovedAt
 );

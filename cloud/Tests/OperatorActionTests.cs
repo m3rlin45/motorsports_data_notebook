@@ -65,58 +65,15 @@ public sealed class OperatorActionTests(TestCluster cluster)
 
     private const string Refused = """{"error":"refused"}""";
 
-    private const byte HardwareKey = SoftAuthenticator.Present | SoftAuthenticator.Verified | SoftAuthenticator.Attested;
-
     private const string Owner = "owner@new-team.example";
 
-    private sealed class Operator(string session, SoftAuthenticator key)
+    private sealed record Operator(string Session, string? Assertion);
+
+    private static async Task<Operator> OperatorAsync(MasterSite site, string? assertion = null, string? previous = null)
     {
-        private uint count = 1;
-
-        public string Session { get; } = session;
-
-        public string Touch(MasterAnswer asked) => key.Assert(asked.Json.GetProperty("options"), MasterSite.Origin, ++count);
-
-        public async Task<string> SignInAgainAsync(MasterSite site)
-        {
-            var opened = await site.PostAsync(MasterApi.SignInBeginRoute);
-            var signedIn = await site.PostAsync(MasterApi.SignInFinishRoute, MasterSite.AnswerBody(opened.Ceremony, key.Assert(opened.Options, MasterSite.Origin, ++count)));
-            return Assert.IsType<string>(signedIn.Session);
-        }
-    }
-
-    private async Task<Operator> OperatorAsync(MasterSite site, string name = "Ada Operator", int keys = 2)
-    {
-        var token = Secret.New();
-        await using (var output = new StringWriter())
-        {
-            var exit = await MasterEnrolCommand.RunAsync(
-                [name, Convert.ToHexStringLower(token.Hash)],
-                () => cluster.Service(TestCluster.Logins.Master, pool: 1),
-                output,
-                Cancel
-            );
-            Assert.True(exit == 0, output.ToString());
-        }
-
-        var key = new SoftAuthenticator();
-        var opened = await site.PostAsync(MasterApi.EnrolBeginRoute, new JsonObject { ["token"] = token.Text }.ToJsonString());
-        var enrolled = await site.PostAsync(MasterApi.EnrolFinishRoute, MasterSite.AnswerBody(opened.Ceremony, key.Register(opened.Options, MasterSite.Origin, flags: HardwareKey)));
-        var session = Assert.IsType<string>(enrolled.Session);
-        if (keys == 1)
-        {
-            return new Operator(session, key);
-        }
-
-        var begun = await site.PostAsync(MasterApi.KeyBeginRoute, session: session);
-        var approved = await site.PostAsync(MasterApi.KeyApproveRoute, MasterSite.AnswerBody(begun.Ceremony, key.Assert(begun.Options, MasterSite.Origin, 1)), session);
-        var added = await site.PostAsync(
-            MasterApi.KeyFinishRoute,
-            MasterSite.AnswerBody(approved.Ceremony, new SoftAuthenticator().Register(approved.Options, MasterSite.Origin, flags: HardwareKey)),
-            session
-        );
-        Assert.Equal(HttpStatusCode.OK, added.Status);
-        return new Operator(session, key);
+        var signedIn = await site.PostAsync(MasterApi.SignInRoute, "{}", previous, assertion: assertion);
+        Assert.Equal(HttpStatusCode.OK, signedIn.Status);
+        return new Operator(Assert.IsType<string>(signedIn.Session), assertion);
     }
 
     private static string MakeTeamBody(string name = "New Team", string owner = "Bea Owner", string email = Owner) =>
@@ -134,24 +91,26 @@ public sealed class OperatorActionTests(TestCluster cluster)
         return body.ToJsonString();
     }
 
-    private async Task<(Guid Operator, Guid Key)> KeyThatApprovedAsync(Guid action)
+    private async Task<(Guid Operator, Guid Session)> ApproverAsync(Guid action)
     {
         await using var look = cluster.AsSuperuser();
         return (
             await look.ScalarAsync<Guid>("select operator_id from operator.operator_action where id = @id", Cancel, ("id", action)),
-            await look.ScalarAsync<Guid>("select approved_with from operator.operator_action where id = @id", Cancel, ("id", action))
+            await look.ScalarAsync<Guid>("select session_id from operator.operator_action where id = @id", Cancel, ("id", action))
         );
     }
 
-    private static string ApproveBody(MasterAnswer asked, string credential) =>
-        new JsonObject { ["action"] = ActionOf(asked).ToString("D"), ["credential"] = JsonNode.Parse(credential) }.ToJsonString();
+    private static string ConfirmationOf(MasterAnswer asked) => asked.Json.GetProperty("confirmation").GetString()!;
+
+    private static string ApproveBody(MasterAnswer asked, string confirmation) =>
+        new JsonObject { ["action"] = ActionOf(asked).ToString("D"), ["confirmation"] = confirmation }.ToJsonString();
 
     private static Guid ActionOf(MasterAnswer asked) => asked.Json.GetProperty("action").GetGuid();
 
     private static string SentenceOf(MasterAnswer asked) => asked.Json.GetProperty("sentence").GetString()!;
 
     private static async Task<MasterAnswer> ApproveAsync(MasterSite site, Operator who, MasterAnswer asked) =>
-        await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(asked, who.Touch(asked)), who.Session);
+        await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(asked, ConfirmationOf(asked)), who.Session, assertion: who.Assertion);
 
     private async Task<T> ScalarAsync<T>(string query)
     {
@@ -160,7 +119,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
     }
 
     [Fact]
-    public async Task ATeamIsMadeOnceTheOperatorTouchesTheirKey()
+    public async Task ATeamIsMadeOnceTheOperatorConfirmsTheAction()
     {
         await World.DeployAsync(cluster, Cancel);
         var job = new InProcessActionJob(cluster);
@@ -186,7 +145,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
         var shown = Assert.Single(record.Json.GetProperty("actions").EnumerateArray());
         Assert.Equal("Make the team “New Team”", shown.GetProperty("what").GetString());
         Assert.Equal("ended", shown.GetProperty("stands").GetString());
-        Assert.Equal("Ada Operator", shown.GetProperty("operator").GetString());
+        Assert.Equal(IapSigner.Operator, shown.GetProperty("operator").GetString());
         Assert.StartsWith("make-team: made team ", shown.GetProperty("outcome").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain("owner@", record.Body, StringComparison.OrdinalIgnoreCase);
     }
@@ -235,12 +194,12 @@ public sealed class OperatorActionTests(TestCluster cluster)
         var second = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session);
         Assert.Equal(SentenceOf(first), SentenceOf(second));
 
-        var answer = ada.Touch(first);
+        var answer = ConfirmationOf(first);
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(second, answer), ada.Session)));
         Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(first, answer), ada.Session)).Status);
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await ApproveAsync(site, ada, first)));
 
-        Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.operator_action where approved_at is not null"));
+        Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.operator_action where iap_approved_at is not null"));
         Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.team where name = 'New Team'"));
         Assert.Single(job.Runs);
     }
@@ -253,12 +212,11 @@ public sealed class OperatorActionTests(TestCluster cluster)
         await using var site = new MasterSite(cluster, job);
         var ada = await OperatorAsync(site);
         var asked = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session);
-        var one = ada.Touch(asked);
-        var two = ada.Touch(asked);
+        var body = ApproveBody(asked, ConfirmationOf(asked));
 
         var answers = await Task.WhenAll(
-            site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(asked, one), ada.Session),
-            site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(asked, two), ada.Session)
+            site.PostAsync(MasterApi.ActionApproveRoute, body, ada.Session),
+            site.PostAsync(MasterApi.ActionApproveRoute, body, ada.Session)
         );
 
         Assert.Equal([HttpStatusCode.OK, HttpStatusCode.BadRequest], answers.Select(answer => answer.Status).Order());
@@ -284,12 +242,14 @@ public sealed class OperatorActionTests(TestCluster cluster)
 
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await ApproveAsync(site, ada, expired)));
 
-        var bea = await OperatorAsync(site, "Bea Operator");
-        var beas = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), bea.Session);
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(beas, bea.Touch(beas)), ada.Session)));
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(beas, ada.Touch(beas)), bea.Session)));
-
-        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where approved_at is not null"));
+        var otherSubject = IapSigner.Shared.Assertion(subject: "accounts.google.com:5416789");
+        var bea = await OperatorAsync(site, otherSubject);
+        var beas = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), bea.Session, assertion: otherSubject);
+        var approval = ApproveBody(beas, ConfirmationOf(beas));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await site.PostAsync(MasterApi.ActionApproveRoute, approval, bea.Session)).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await site.PostAsync(MasterApi.ActionApproveRoute, approval, ada.Session)).Status);
+        Assert.Equal(2L, await ScalarAsync<long>("select count(*) from operator.operator_account where iap_subject is not null"));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where iap_approved_at is not null"));
         Assert.Equal(0, job.Starts);
     }
 
@@ -300,12 +260,12 @@ public sealed class OperatorActionTests(TestCluster cluster)
         var job = new InProcessActionJob(cluster) { Fails = true };
         await using var site = new MasterSite(cluster, job);
         var ada = await OperatorAsync(site);
-        var second = await ada.SignInAgainAsync(site);
+        var second = await OperatorAsync(site);
         Assert.Equal(2L, await ScalarAsync<long>("select count(*) from operator.operator_session where ended_at is null"));
         var asked = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session);
 
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(asked, ada.Touch(asked)), second)));
-        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where approved_at is not null"));
+        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApproveBody(asked, ConfirmationOf(asked)), second.Session)));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where iap_approved_at is not null"));
         Assert.Equal(0, job.Starts);
 
         Assert.Equal("""{"approved":true,"started":false}""", (await ApproveAsync(site, ada, asked)).Body);
@@ -379,14 +339,9 @@ public sealed class OperatorActionTests(TestCluster cluster)
     }
 
     [Theory]
-    [InlineData("update operator.operator_action set approved_at = approved_at - interval '61 minutes'", "refused: not started within an hour of its approval, which is over")]
-    [InlineData("delete from operator.operator_credential", "refused: the key that approved it is no longer a live key of a live operator")]
-    [InlineData(
-        "delete from operator.operator_credential where id = (select approved_with from operator.operator_action)",
-        "refused: the key that approved it is no longer a live key of a live operator"
-    )]
-    [InlineData("update operator.operator_account set removed_at = now()", "refused: the key that approved it is no longer a live key of a live operator")]
-    public async Task AnApprovalTooOldOrOfAKeyGoneIsNotDone(string since, string outcome)
+    [InlineData("update operator.operator_action set iap_approved_at = iap_approved_at - interval '61 minutes'", "refused: not started within an hour of its approval, which is over")]
+    [InlineData("update operator.operator_account set removed_at = now()", "refused: the IAP operator who approved it is no longer active")]
+    public async Task AnExpiredApprovalOrAnApprovalFromARemovedOperatorIsRefused(string since, string outcome)
     {
         await World.DeployAsync(cluster, Cancel);
         var job = new InProcessActionJob(cluster) { Fails = true };
@@ -436,7 +391,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AnActionWhoseContentIsGoneBeforeTheTouchIsNotApproved(bool supportPerson)
+    public async Task AnActionWhoseContentIsGoneBeforeConfirmationIsNotApproved(bool supportPerson)
     {
         await World.DeployAsync(cluster, Cancel);
         var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -480,22 +435,67 @@ public sealed class OperatorActionTests(TestCluster cluster)
         }
 
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await ApproveAsync(site, ada, asked)));
-        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where approved_at is not null"));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where iap_approved_at is not null"));
         Assert.Equal(0, job.Starts);
     }
 
     [Fact]
-    public async Task AnOperatorWithOneKeyIsRefusedEveryActionRoute()
+    public async Task RotatingASessionEndsTheOldCookieAndItsPendingActions()
     {
         await World.DeployAsync(cluster, Cancel);
         var job = new InProcessActionJob(cluster);
         await using var site = new MasterSite(cluster, job);
-        var ada = await OperatorAsync(site, keys: 1);
+        var ada = await OperatorAsync(site);
+        var asked = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session);
+        var next = await OperatorAsync(site, previous: ada.Session);
 
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session)));
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionsRoute, "{}", ada.Session)));
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionRunRoute, "{}", ada.Session)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ApproveAsync(site, ada, asked)).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await ApproveAsync(site, next, asked)).Status);
+        Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.operator_session where ended_at is not null"));
+        Assert.Equal(0, job.Starts);
+    }
+
+    [Fact]
+    public async Task APreIapSessionIsRefusedEvenForTheSameOperator()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        await OperatorAsync(site);
+        var oldSession = Secret.New();
+        await using (var look = cluster.AsSuperuser())
+        {
+            await look.RunAsync(
+                """
+                insert into operator.operator_session (operator_id, token_hash, created_at, expires_at)
+                select id, @hash, now(), now() + interval '10 minutes' from operator.operator_account
+                """,
+                Cancel,
+                ("hash", oldSession.Hash)
+            );
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), oldSession.Text)).Status);
         Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
+        Assert.Equal(0, job.Starts);
+    }
+
+    [Fact]
+    public async Task ARemovedSubjectCannotSignBackInAsANewOperator()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        var asked = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session);
+        await using (var look = cluster.AsSuperuser())
+        {
+            await look.RunAsync("update operator.operator_account set removed_at = now()", Cancel);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ApproveAsync(site, ada, asked)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await site.PostAsync(MasterApi.SignInRoute, "{}")).Status);
+        Assert.Equal(1L, await ScalarAsync<long>("select count(*) from operator.operator_account"));
         Assert.Equal(0, job.Starts);
     }
 
@@ -525,12 +525,12 @@ public sealed class OperatorActionTests(TestCluster cluster)
         }
 
         Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await ApproveAsync(site, ada, end)));
-        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where approved_at is not null"));
+        Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action where iap_approved_at is not null"));
         Assert.Equal(0, job.Starts);
     }
 
     [Fact]
-    public async Task ABreakGlassIsOpenedAndEndedEachOnATouch()
+    public async Task ABreakGlassIsOpenedAndEndedWithSeparateConfirmations()
     {
         var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
         var job = new InProcessActionJob(cluster);
@@ -576,11 +576,18 @@ public sealed class OperatorActionTests(TestCluster cluster)
             ["End the break-glass of “Sam” in “alpha”", "Open “alpha” to “Sam” for 4 hours, without its consent"],
             record.Json.GetProperty("actions").EnumerateArray().Select(action => action.GetProperty("what").GetString())
         );
-        Assert.All(record.Json.GetProperty("actions").EnumerateArray(), action => Assert.Equal("ended", action.GetProperty("stands").GetString()));
-        foreach (var text in new[] { record.Body, job.Runs[0].Said, job.Runs[1].Said })
+        Assert.All(record.Json.GetProperty("actions").EnumerateArray(), action =>
+        {
+            Assert.Equal("ended", action.GetProperty("stands").GetString());
+            Assert.Equal(IapSigner.Operator, action.GetProperty("operator").GetString());
+        });
+        var withoutOperatorAddress = record.Body.Replace(IapSigner.Operator, "", StringComparison.Ordinal);
+        foreach (var text in new[] { withoutOperatorAddress, job.Runs[0].Said, job.Runs[1].Said })
         {
             Assert.DoesNotContain(BreakGlassTests.Reason, text, StringComparison.Ordinal);
             Assert.DoesNotContain("@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("accounts.google.com:", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(ConfirmationOf(open), text, StringComparison.Ordinal);
         }
     }
 
@@ -668,7 +675,7 @@ public sealed class OperatorActionTests(TestCluster cluster)
         var open = await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, 4, BreakGlassTests.Reason), ada.Session);
         Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, open)).Status);
 
-        var (operatorId, key) = await KeyThatApprovedAsync(ActionOf(open));
+        var (operatorId, sessionId) = await ApproverAsync(ActionOf(open));
         var entries = job.Log.Written.Where(entry => entry.Name.StartsWith("actions/", StringComparison.Ordinal)).ToList();
         Assert.Equal([$"actions/{ActionOf(made):D}.json", $"actions/{ActionOf(open):D}.json"], entries.Select(entry => entry.Name));
         using var entry = JsonDocument.Parse(entries[1].Entry);
@@ -678,7 +685,8 @@ public sealed class OperatorActionTests(TestCluster cluster)
                 $"id={ActionOf(open):D}",
                 "kind=break-glass open",
                 $"operator={operatorId:D}",
-                $"approvedWith={key:D}",
+                $"session={sessionId:D}",
+                "approvalMethod=iap",
                 $"team={alpha.Team:D}",
                 $"supportPerson={sam.Id:D}",
                 "hours=4",
@@ -698,6 +706,8 @@ public sealed class OperatorActionTests(TestCluster cluster)
             Assert.DoesNotContain("New Team", text, StringComparison.Ordinal);
             Assert.DoesNotContain("Bea Owner", text, StringComparison.Ordinal);
             Assert.DoesNotContain("@", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("accounts.google.com:", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(ConfirmationOf(open), text, StringComparison.Ordinal);
         }
     }
 
@@ -819,21 +829,15 @@ public sealed class OperatorActionTests(TestCluster cluster)
     [Fact]
     public async Task ABreakGlassForSomeoneOffTheListIsRefusedByItsCommand()
     {
-        var (alpha, _, _) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster, new InProcessActionJob(cluster));
-        await OperatorAsync(site);
+        var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster) { Fails = true };
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        var open = await site.PostAsync(MasterApi.BreakGlassOpenRoute, BreakGlassBody(alpha.Team, sam.Id, 4, BreakGlassTests.Reason), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, open)).Status);
         await using (var look = cluster.AsSuperuser())
         {
-            await look.RunAsync(
-                $$"""
-                insert into operator.operator_action (operator_id, session_id, kind, team_id, support_person_id, reason, hours, state,
-                    approved_at, approved_with)
-                select o.id, uuidv7(), 'break-glass open', '{{alpha.Team}}', uuidv7(), '{{BreakGlassTests.Reason}}', 4, '{}',
-                    now(), c.id
-                from operator.operator_account o join operator.operator_credential c on c.operator_id = o.id and c.place = 1
-                """,
-                Cancel
-            );
+            await look.RunAsync("update operator.support_person set removed_at = now() where id = @id", Cancel, ("id", sam.Id));
         }
 
         var log = new BreakGlassTests.RecordingLog();
@@ -874,32 +878,20 @@ public sealed class OperatorActionTests(TestCluster cluster)
     }
 
     [Theory]
-    [InlineData("Bea Operator", true, "refused: the key that approved it is no longer a live key of a live operator")]
-    [InlineData("Ada Operator", false, "refused: its address is gone")]
-    public async Task TheCommandChecksTheKeysOperatorAndTheAddressItself(string keyOf, bool address, string outcome)
+    [InlineData("update operator.operator_action set approved_at = iap_approved_at, approved_with = uuidv7(), iap_approved_at = null, confirmation_hash = null",
+        "refused: the action was approved before IAP confirmation")]
+    [InlineData("delete from operator.operator_action_address", "refused: its address is gone")]
+    public async Task TheCommandRefusesLegacyApprovalsAndMissingAddresses(string changed, string outcome)
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster, new InProcessActionJob(cluster));
-        await OperatorAsync(site);
-        await OperatorAsync(site, "Bea Operator");
+        var job = new InProcessActionJob(cluster) { Fails = true };
+        await using var site = new MasterSite(cluster, job);
+        var ada = await OperatorAsync(site);
+        var asked = await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session);
+        Assert.Equal(HttpStatusCode.OK, (await ApproveAsync(site, ada, asked)).Status);
         await using (var look = cluster.AsSuperuser())
         {
-            await look.RunAsync(
-                $$"""
-                with action as (
-                    insert into operator.operator_action (operator_id, session_id, kind, name, state, approved_at, approved_with)
-                    select o.id, uuidv7(), 'make team', 'New Team', '{}', now(),
-                        (select c.id from operator.operator_credential c join operator.operator_account k on k.id = c.operator_id
-                         where k.name = @keyOf and c.place = 1)
-                    from operator.operator_account o where o.name = 'Ada Operator'
-                    returning id)
-                insert into operator.operator_action_address (action_id, email, owner_name)
-                select id, '{{Owner}}', 'Bea Owner' from action where @address
-                """,
-                Cancel,
-                ("keyOf", keyOf),
-                ("address", address)
-            );
+            await look.RunAsync(changed, Cancel);
         }
 
         var mail = new RecordingMail();
@@ -941,7 +933,9 @@ public sealed class OperatorActionTests(TestCluster cluster)
             "update operator.operator_action set name = 'Other Team'",
             "update operator.operator_action set kind = 'support person add'",
             "update operator.operator_action set state = state",
+            "update operator.operator_action set confirmation_hash = confirmation_hash",
             "update operator.operator_action set asked_at = asked_at",
+            "update operator.operator_account set iap_subject = iap_subject",
             "update operator.operator_action set outcome = 'done'",
             "update operator.operator_action set started_at = now()",
             "update operator.operator_action_address set email = 'other@example.com'",
@@ -975,7 +969,9 @@ public sealed class OperatorActionTests(TestCluster cluster)
             "update operator.operator_action set reason = 'Another reason'",
             "update operator.operator_action set hours = 72",
             "update operator.operator_action set state = state",
+            "update operator.operator_action set confirmation_hash = confirmation_hash",
             "update operator.operator_action set approved_at = now()",
+            "update operator.operator_action set iap_approved_at = now()",
             "update operator.operator_action set approved_with = uuidv7()",
             "update operator.operator_action_address set email = 'other@example.com'",
             "update operator.operator_action_address set owner_name = 'Someone Else'",

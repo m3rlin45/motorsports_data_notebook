@@ -21,64 +21,50 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
         return (await new SystemDatabase(database).DeleteAgedOperatorRecordsAsync(Cancel)).ToString();
     }
 
-    private async Task<long> LeftAsync(Guid session, Guid enrolment)
-    {
-        await using var look = cluster.AsSuperuser();
-        return await look.ScalarAsync<long>(
-            "select (select count(*) from operator.operator_session where id = @s) + (select count(*) from operator.operator_enrolment where id = @e)",
-            Cancel,
-            ("s", session),
-            ("e", enrolment)
-        );
-    }
-
-    /// <summary>An operator with a session that expired 181 days ago and was never ended, and an enrolment that expired two days ago and was never used.</summary>
-    private async Task<(Guid Operator, Guid Session, Guid Enrolment)> OldRecordsAsync()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var source = cluster.AsSuperuser();
-        await using var hand = await source.OpenConnectionAsync(Cancel);
-        var who = await OperatorAgeTests.OperatorAsync(hand);
-        return (who, await OperatorAgeTests.PlantAsync(hand, who, "session", "181 days"), await OperatorAgeTests.PlantAsync(hand, who, "enrolment", "2 days"));
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task TheMasterToolsEnrolmentAndTheDeletion(bool stepFirst)
+    public async Task SigningOutAndDeletingAnOldSession(bool stepFirst)
     {
-        var (who, session, enrolment) = await OldRecordsAsync();
-        await using var step = await Holding.BeginAsync(cluster, Logins.Master, Roles.Master);
+        await World.DeployAsync(cluster, Cancel);
+        const string Subject = "accounts.google.com:10001";
+        Guid session;
+        await using (var source = cluster.AsSuperuser())
+        await using (var hand = await source.OpenConnectionAsync(Cancel))
+        {
+            var who = await OperatorAgeTests.OperatorAsync(hand, subject: Subject);
+            session = await OperatorAgeTests.PlantAsync(hand, who, "session", "181 days");
+        }
 
+        var hash = OperatorAgeTests.HashOf(session);
+        await using var step = await Holding.BeginAsync(cluster, Logins.Master, Roles.Master);
         if (stepFirst)
         {
-            Assert.Equal(1, await step.RunAsync(MasterSql.EndSessionsOf.Text, ("Operator", who)));
-            Assert.Equal(1, await step.RunAsync(MasterSql.CloseEnrolmentsOf.Text, ("Operator", who)));
+            Assert.Equal(1, await step.RunAsync(MasterSql.EndIapSession.Text, ("Subject", Subject), ("Hash", hash)));
             Assert.StartsWith(
                 $"{OperatorAgeTests.Kind}: 0 deleted, then gave up on a row another transaction held (",
                 await DeleteAsync().WaitAsync(Unwaited, Cancel),
                 StringComparison.Ordinal
             );
             await step.CommitAsync();
-            Assert.Equal(2L, await LeftAsync(session, enrolment));
-            Assert.Equal($"{OperatorAgeTests.Kind}: 2 deleted, none left", await DeleteAsync());
+            Assert.Equal($"{OperatorAgeTests.Kind}: 1 deleted, none left", await DeleteAsync());
         }
         else
         {
             await using (var deleting = await Holding.BeginAsync(cluster, Logins.Jobs, SystemDatabase.Role))
             {
-                Assert.Equal(2, await deleting.ScalarAsync<int>(SystemDatabase.ForgetOperatorRecords));
-                var ending = step.RunAsync(MasterSql.EndSessionsOf.Text, ("Operator", who));
+                Assert.Equal(1, await deleting.ScalarAsync<int>(SystemDatabase.ForgetOperatorRecords));
+                var ending = step.RunAsync(MasterSql.EndIapSession.Text, ("Subject", Subject), ("Hash", hash));
                 await RecoveryLockTests.WaitingAsync(cluster, 1);
                 await deleting.CommitAsync();
                 Assert.Equal(0, await ending.WaitAsync(Ends, Cancel));
             }
 
-            Assert.Equal(0, await step.RunAsync(MasterSql.CloseEnrolmentsOf.Text, ("Operator", who)));
             await step.CommitAsync();
         }
 
-        Assert.Equal(0L, await LeftAsync(session, enrolment));
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(0L, await look.ScalarAsync<long>("select count(*) from operator.operator_session", Cancel));
     }
 
     [Theory]
@@ -93,7 +79,7 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
         await using (var source = cluster.AsSuperuser())
         await using (var hand = await source.OpenConnectionAsync(Cancel))
         {
-            action = await OperatorAgeTests.PlantAsync(hand, await OperatorAgeTests.OperatorAsync(hand), "approved", approved);
+            action = await OperatorAgeTests.PlantAsync(hand, await OperatorAgeTests.OperatorAsync(hand, subject: "accounts.google.com:10001"), "approved", approved);
         }
 
         const string Refused = "refused: not started within an hour of its approval, which is over";
@@ -163,7 +149,15 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
     [InlineData(false)]
     public async Task TwoDeletionsAtOnceDeleteARecordOnce(bool firstCommits)
     {
-        var (_, session, enrolment) = await OldRecordsAsync();
+        await World.DeployAsync(cluster, Cancel);
+        await using (var source = cluster.AsSuperuser())
+        await using (var hand = await source.OpenConnectionAsync(Cancel))
+        {
+            var who = await OperatorAgeTests.OperatorAsync(hand);
+            await OperatorAgeTests.PlantAsync(hand, who, "session", "181 days");
+            await OperatorAgeTests.PlantAsync(hand, who, "enrolment", "2 days");
+        }
+
         await using var second = await Holding.BeginAsSuperuserAsync(cluster);
         await second.RunAsync($"set local role {SystemDatabase.Role}");
         Task<int> said;
@@ -180,6 +174,9 @@ public sealed class OperatorAgeLockTests(TestCluster cluster)
 
         Assert.Equal(firstCommits ? 0 : 2, await said.WaitAsync(Ends, Cancel));
         await second.CommitAsync();
-        Assert.Equal(0L, await LeftAsync(session, enrolment));
+        await using var look = cluster.AsSuperuser();
+        Assert.Equal(0L, await look.ScalarAsync<long>(
+            "select (select count(*) from operator.operator_session) + (select count(*) from operator.operator_enrolment)", Cancel
+        ));
     }
 }
