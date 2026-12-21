@@ -12,10 +12,8 @@
 // can change the pages decides where an invitation goes, and the page sends a person on to enrol
 // where this site's server has no API.
 //
-// Where this browser cannot start a sign-in (no crypto, no storage) the browser is sent on with
-// the invitation alone: the person enrols and then signs in from the app, as from a link mailed
-// before. Where the page is open on an origin its table does not hold, it says so and sends the
-// invitation nowhere.
+// If the browser cannot start a sign-in, the person can reopen the original invitation with
+// site storage enabled or in another browser. Only the origins in the table accept invitations.
 //
 // This page shows no session and sends no mark, so it does not reload when another tab changes the
 // kept mark (watchMark).
@@ -33,6 +31,7 @@ const signInHosts = new Map([
 const messages = {
   noLink: "This page opens from the link in your invitation. Open the link from your invitation again.",
   elsewhere: "An invitation cannot be accepted at this address. Open the link from your invitation as it was sent.",
+  cannotStart: "This browser couldn’t start sign-in. Allow site storage or try a different browser, then reopen the link in your invitation email.",
 };
 
 const invitation = readInvitation();
@@ -47,7 +46,7 @@ function readInvitation() {
   return /^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\.[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : null;
 }
 
-// A sign-in started in this tab, or null where it cannot be: the browser goes on without one.
+// A sign-in started in this tab, or null where the browser cannot start it.
 async function started() {
   if (cannotSignIn() !== null) {
     return null;
@@ -66,12 +65,13 @@ async function go() {
     problem(invitation === null ? messages.noLink : messages.elsewhere);
     return;
   }
-  const fragment = new URLSearchParams({ invitation });
   const sign = await started();
-  if (sign !== null) {
-    fragment.set("challenge", sign.challenge);
-    fragment.set("state", sign.state);
+  if (sign === null) {
+    show("opening", false);
+    problem(messages.cannotStart);
+    return;
   }
+  const fragment = new URLSearchParams({ invitation, challenge: sign.challenge, state: sign.state });
   window.location.replace(host + "/invitation#" + fragment.toString());
 }
 

@@ -722,19 +722,16 @@ to the web app, in three steps:
 | | |
 |---|---|
 | The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s five headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
-| The sign-in host's `/invitation` | reads the team and the token from the fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again); the same for the web app's challenge and state, carried on only where the challenge is 32 bytes in base64url and the state is not empty. A fragment of the invitation alone (`<team id>.<token>`, a link that names this page directly) enrols as well. Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else (no service worker), and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
+| The sign-in host's `/invitation` | removes the fragment from the address bar and opens the invitation only when it contains the team and token, the web app's 32-byte PKCE challenge and its 16-byte state. The page holds the fragment's values in memory. Reloading asks for the link again. Hosting serves the page with a content policy that allows the host's own scripts, stylesheets and requests and with `Cache-Control: no-store` |
 | `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s. An invitation of a team being deleted opens nothing and answers `{"teamDeleting":true}`, which the page shows as "This team cannot be joined now." (#433, ruling 107) |
 | `POST /api/invitation/accept` | given the browser's answer to the ceremony, and to a registration's the birth date and the country the person declared ("Who may join" below): in one transaction the ceremony is used, the invitation closed and its address cleared, and, to a registration's, the account (its address the invitation's, verified by the link, with what it declared), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; to an assertion's, what "Accepting with an account" says. Answers the pass and the team. A refusal makes no pass |
 
 - **What the person sees where it does not sign in.** Enrolling stands whatever comes after it:
   - the sign-in host's `team` or `code` refused or not answered after `accept`: the page says the
     passkey is saved, to sign in with it from the app, and links to the web app's origin;
-  - a link that reaches the sign-in host without a challenge (one that names the sign-in host's page
-    directly, or one the web app sent on without one) or with one that cannot be: the same, after
-    enrolling;
-  - `/invited` where the browser cannot start a sign-in (no `crypto.subtle`, the site's storage
-    refused, a digest that fails): it sends the browser on with the invitation alone, and the
-    person enrols and then signs in;
+  - an incomplete handoff to the sign-in host asks the person to reopen the invitation email;
+  - when `/invited` cannot start a sign-in, it asks the person to allow site storage or switch
+    browsers, then reopen the link in the invitation email;
   - `/invited` on an origin its table does not hold (Hosting's own addresses of the site, `www`,
     another port or scheme): it says an invitation cannot be accepted at that address and sends
     nothing anywhere. The web server plays no part, so `/invited` sends a person on to enrol
