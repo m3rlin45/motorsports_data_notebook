@@ -6,40 +6,41 @@ set -euo pipefail
 # of their classes. The final shard covers everything else, including the release checks and
 # any newly added classes.
 groups=(
-  'CatalogTests.AnUnlistedRoleSchemaOrRelationKeepsTheReleaseFromBeingCommitted'
-  'MasterApiTests SignInAgeLockTests'
-  'PolicyTests.AChangeToSupportAndSignInAccessByHandIsPutBackByTheGuardAndFailsTheRun DeleteAccountApiTests
-   PolicyTests.AnInstanceWithTheSupportDeletionTakesTheOutboxsTimeInOneDeploy SupportGrantTests'
-  'PolicyTests.AChangeToTeamAccessByHandIsPutBackByTheGuardAndFailsTheRun'
-  'OperatorActionTests AcceptExistingApiTests'
-  'HandOverLockTests InviteMemberLockTests MakeTeamTests OperatorAgeTests'
-  'PolicyTests.AnInstanceAt SweepLockTests ClearAddressLockTests SupportAgeLockTests'
-  'DeclareAgeTests AuditLogApiTests SupportEntryTests SupportAgeTests'
-  'GuardEntryTests AcceptExistingLockTests SweepBoundLockTests RemoveMemberLockTests
+  'TeamDeletionTests InviteMemberApiTests AcceptExistingLockTests
+   PolicyTests.AnInstanceWithTheAuditDeletionTakesTheDeletionOfOldSupportEntriesInOneDeploy
    PolicyTests.AChangeOfRoleOfTheReleaseBeforeMeetsTheAdminsCheck'
-  'CatalogTests.AnUnlistedFunctionOrGrantKeepsTheReleaseFromBeingCommitted TestClusterTests'
-  'InviteMemberApiTests MigrationTextTests SweepBoundTests AuditAgeTests ChangeRoleLockTests'
-  'AddressChangeApiTests RecoveryApiTests BreakGlassTests RemoveMemberApiTests MembersLockTests'
-  'SupportReaderLoginTests'
-  'CatalogTests.AnUnlistedPolicyConstraintOrGrantKeepsTheReleaseFromBeingCommitted
-   PolicyTests.ARehearsalFromEmptyInASecondDatabaseLeavesTheRealOneAsItWas JobRunTests'
-  'HandOverTests RecoveryTests DeclareAgeApiTests
-   PolicyTests.AnInstanceWithTheAuditDeletionTakesTheDeletionOfOldSupportEntriesInOneDeploy'
-  'ServerAloneTests'
-  'SupportReaderAloneTests DeleteAccountLockTests ClearAddressTests
-   PolicyTests.AnInstanceTakesTheBoundsOfTheSweepsDeletesInOneDeploy OperatorAgeLockTests'
-  'TeamDeletionTests MembershipTests SupportLockTests RecoveryLockTests SignInAgeTests
-   PolicyTests.AnInstanceWithTheClearingTakesTheDeletionOfOldAuditEntriesInOneDeploy'
-  'SweepTests PolicyTests.ATransactionOfTheReleaseBeforeMeetsTheUpgrade BreakGlassLockTests'
-  'DatabaseAloneTests GuardTests EnrolmentTests AuditAgeLockTests
-   PolicyTests.AnInstanceOfTheReleaseBeforeTakesTheColumnsOfAMembershipAndASignInInOneDeploy'
-  'PasskeyLockTests RevokeInvitationApiTests BeginLimitTests TeamDatabaseTests
-   PolicyTests.AnInstanceWithTheOutboxsTimeTakesTheDeletionOfOldSignInsInOneDeploy'
-  'AddressChangeTests StatementCheckTests AddressChangeLockTests'
-  'ChangeRoleTests PasskeyApiTests WebApiTests MigratorTests'
+  'AddressChangeTests PolicyTests.ATransactionOfTheReleaseBeforeMeetsTheUpgrade EnrolmentTests
+   ClearAddressLockTests PolicyTests.AnInstanceWithTheOutboxsTimeTakesTheDeletionOfOldSignInsInOneDeploy
+   MembersLockTests'
+  'MigrationTextTests RecoveryTests SweepBoundTests
+   PolicyTests.AnInstanceOfTheReleaseBeforeTakesTheColumnsOfAMembershipAndASignInInOneDeploy
+   PasskeyLockTests'
+  'ServerAloneTests SweepBoundLockTests RemoveMemberLockTests JobRunTests'
+  'SupportReaderLoginTests TestClusterTests RecoveryLockTests AuditActorTests'
+  'CatalogTests.AnUnlistedRoleSchemaOrRelationKeepsTheReleaseFromBeingCommitted
+   PolicyTests.ARehearsalFromEmptyInASecondDatabaseLeavesTheRealOneAsItWas RemoveMemberApiTests'
+  'PolicyTests.AChangeToTeamAccessByHandIsPutBackByTheGuardAndFailsTheRun
+   PolicyTests.AnInstanceWithTheSupportDeletionTakesTheOutboxsTimeInOneDeploy ClearAddressTests
+   ChangeRoleLockTests'
+  'PolicyTests.AnInstanceAt MembershipTests DeclareAgeTests'
+  'CatalogTests.AnUnlistedFunctionOrGrantKeepsTheReleaseFromBeingCommitted SupportReaderAloneTests
+   SupportAgeTests TeamDatabaseTests'
+  'GuardEntryTests SignInTablesTests
+   PolicyTests.AnInstanceWithTheClearingTakesTheDeletionOfOldAuditEntriesInOneDeploy SupportAgeLockTests
+   AuditLogApiTests'
+  'PolicyTests.AChangeToSupportAndSignInAccessByHandIsPutBackByTheGuardAndFailsTheRun
+   RevokeInvitationApiTests SupportEntryTests InviteMemberLockTests DeleteAccountApiTests'
+  'AddressChangeLockTests PolicyTests.AnInstanceTakesTheBoundsOfTheSweepsDeletesInOneDeploy
+   OperatorActionTests SweepLockTests'
+  'HandOverTests WebApiTests AuditAgeTests BeginLimitTests MembersApiTests'
+  'HandOverLockTests MigratorTests BreakGlassTests SupportLockTests MakeTeamTests'
+  'DeleteAccountLockTests GuardTests AcceptExistingApiTests AuditAgeLockTests DeclareAgeApiTests'
+  'AddressChangeApiTests MembersTablesTests SignInAgeLockTests OperatorAgeLockTests SignInTests'
+  'CatalogTests.AnUnlistedPolicyConstraintOrGrantKeepsTheReleaseFromBeingCommitted RecoveryApiTests
+   MasterApiTests SweepTests'
+  'ChangeRoleTests BreakGlassLockTests DatabaseAloneTests StatementCheckTests OperatorAgeTests'
   'PolicyTests'
-  'CatalogTests MembersTablesTests AuditActorTests'
-  'SignInTests SignInTablesTests MembersApiTests'
+  'CatalogTests SupportGrantTests PasskeyApiTests SignInAgeTests'
 )
 
 readonly shard_count=$((${#groups[@]} + 1))
