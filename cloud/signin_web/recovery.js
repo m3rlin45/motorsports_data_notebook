@@ -9,15 +9,15 @@
 "use strict";
 
 const messages = {
-  noLink: "This page opens from the link in a recovery mail. Open the link from the mail again.",
+  noLink: "Open the link from your recovery email.",
   noPasskeys:
-    "This browser cannot save a passkey. Open the link on a recent phone or computer, in its usual browser.",
-  unusable: "This link has been used, replaced by a newer one, or has expired.",
+    "This browser cannot save a passkey. Open the link in another browser or on another device.",
+  unusable: "This recovery link is no longer valid. Request a new link.",
   cancelled:
-    "The passkey was not saved: it was cancelled, or took too long. Press the button to try again.",
-  notSaved: "The passkey could not be saved. Press the button to try again.",
-  pressAgain: "Press the button again to save your passkey.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+    "Passkey setup was canceled or timed out. Try again.",
+  notSaved: "We couldn't save your new passkey. Try again.",
+  pressAgain: "Select Save a new passkey again.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
 const token = readLink();

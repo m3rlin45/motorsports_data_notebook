@@ -233,7 +233,7 @@ test("the account page signs in, reads the account with the pass, and lists its 
   assert.equal(page.shown("account"), true);
   assert.equal(page.text("address"), "ada@example.com");
   const items = eventItems(page);
-  assert.deepEqual(eventLabels(page), ["Email address changed", "Signed in with a passkey", "Account activity"]);
+  assert.deepEqual(eventLabels(page), ["Email address changed", "Passkey verified", "Account activity"]);
   assert.equal(items[0].children[2].dateTime, "2026-12-12T12:05:00+00:00");
   for (const item of items) assert.equal(item.children.length, 3);
   assert.doesNotMatch(page.text("events"), /00000000-|enrolled|onerror/);
@@ -256,8 +256,8 @@ test("login history uses current team names for stored IDs and keeps names recor
 
   assert.deepEqual(eventLabels(page), [
     "Signed out of <b>Bravo</b>", "Signed in to Inferno", "Joined Inferno", "Joined Maranello, South",
-    "Signed in to the app", "Signed out of the app", "Joined by an invitation",
-    "Your role in a team changed", "Recovered by email",
+    "Signed in to the app", "Signed out of the app", "Joined by invitation",
+    "Team role changed", "Account recovered by email",
   ]);
   assert.equal(eventItems(page)[0].children[0].children.length, 0);
   assert.equal(eventItems(page)[7].children[3].textContent, "in the team Inferno, from driver to engineer");
@@ -292,19 +292,19 @@ test("a refused ask is an address that cannot be mailed while the pass is still 
 
   page.found.get("ask").fire("click");
   await settle();
-  assert.match(page.text("problem"), /not an email address a link can be mailed to/);
+  assert.match(page.text("problem"), /Check the email address/);
   assert.equal(page.shown("account"), true);
 
   live = false;
   page.found.get("ask").fire("click");
   await settle();
-  assert.match(page.text("problem"), /Your sitting ended/);
+  assert.match(page.text("problem"), /Your session expired/);
   assert.equal(page.shown("account"), false);
   assert.equal(page.shown("ready"), true);
   assert.equal(page.paths().at(-1), "/api/sign-in/begin");
 });
 
-test("a pass the page has held past its time is not sent: the sitting ended", async () => {
+test("a pass the page has held past its time is not sent: the session expired", async () => {
   let time = 0;
   const page = await signedIn({ "/api/account/address/ask": answer(200, {}) }, { now: () => time });
   const before = page.sent.length;
@@ -315,7 +315,7 @@ test("a pass the page has held past its time is not sent: the sitting ended", as
   await settle();
 
   assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
-  assert.match(page.text("problem"), /Your sitting ended/);
+  assert.match(page.text("problem"), /Your session expired/);
   assert.equal(page.shown("ready"), true);
 });
 
@@ -327,7 +327,7 @@ test("an ask the service had no room for says to try again in a moment, and an e
   page.found.get("ask").fire("click");
   await settle();
   assert.equal(page.sent.length, before);
-  assert.match(page.text("problem"), /Give the new email address/);
+  assert.match(page.text("problem"), /Enter your new email address/);
 
   page.found.get("new-address").value = "grace@example.com";
   page.found.get("new-address").fire("keydown", { key: "Enter", preventDefault() {} });
@@ -341,14 +341,14 @@ test("a pass the service no longer takes when the account is read asks for the p
   const page = await signedIn({ "/api/account/read": answer(400) });
 
   assert.equal(page.shown("account"), false);
-  assert.match(page.text("problem"), /Your sitting ended/);
+  assert.match(page.text("problem"), /Your session expired/);
   assert.equal(page.shown("ready"), true);
 });
 
 test("a begin the service turned away as busy says so, and one that failed says it went wrong; each offers the retry", async () => {
   for (const [status, said] of [
-    [503, /Too many people are signing in right now/],
-    [500, /Something went wrong on our side/],
+    [503, /Too many sign-in attempts/],
+    [500, /The service is temporarily unavailable/],
   ]) {
     const page = load("account", { answers: { "/api/sign-in/begin": answer(status, { error: "busy" }) } });
     await settle();
@@ -417,7 +417,7 @@ test("a refused confirmation says what it may have been, offers a new link, and 
   await settle();
 
   assert.equal(page.shown("changed"), false);
-  assert.match(page.text("problem"), /The address was not changed/);
+  assert.match(page.text("problem"), /We couldn't change your email address/);
   assert.equal(page.shown("ask-again"), true);
   assert.equal(page.found.get("ask-again").href, "/account");
   assert.equal(page.shown("confirming"), true);
@@ -431,7 +431,7 @@ test("a confirmation the service could not make says so and can be pressed again
   page.found.get("confirm").fire("click");
   await settle();
 
-  assert.match(page.text("problem"), /Something went wrong on our side/);
+  assert.match(page.text("problem"), /The service is temporarily unavailable/);
   assert.equal(page.shown("ask-again"), false);
   assert.equal(page.shown("changed"), false);
   assert.equal(page.paths().at(-1), "/api/sign-in/begin");
@@ -444,7 +444,7 @@ test("a passkey that does not sign in confirms nothing", async () => {
   page.found.get("confirm").fire("click");
   await settle();
 
-  assert.match(page.text("problem"), /could not sign you in/);
+  assert.match(page.text("problem"), /We couldn't verify that passkey/);
   assert.equal(page.paths().includes("/api/account/address/confirm"), false);
 });
 
@@ -454,7 +454,7 @@ test("a page opened without a token asks for the mail's link and sends nothing",
     await settle();
 
     assert.equal(page.sent.length, 0, hash);
-    assert.match(page.text("problem"), /opens from the link in a mail/, hash);
+    assert.match(page.text("problem"), /Open the link from your verification email/, hash);
     assert.equal(page.shown("ask-again"), true, hash);
   }
 });
@@ -485,10 +485,10 @@ test("the deletion is asked in the page, its red button shows only for the word,
   assert.equal(page.shown("leave-question"), true);
   // The question says what goes and what stays, in the page's own HTML.
   const question = read("account.html").split('id="leave-question"')[1].split("</div>")[0].replace(/\s+/g, " ");
-  assert.match(question, /This cannot be undone\. What goes, at once: this account, its email address, its passkeys/);
-  assert.match(question, /What stays is each team's: your name in its records/);
-  assert.match(question, /hand the team over to another member first/);
-  assert.match(question, /each team's log keeps the old and the new one for up to 180 days after the change/);
+  assert.match(question, /Deleting your account permanently removes your email address, passkeys, login history, and team memberships/);
+  assert.match(question, /Each team keeps its records, including your name and contributions/);
+  assert.match(question, /Transfer ownership of every team you own/);
+  assert.match(question, /activity logs keep the old and new addresses for up to 180 days from the change/);
   assert.equal(page.shown("leave-do"), false);
   // A ceremony is opened for the passkey asked again, and nothing else is sent.
   assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
@@ -549,7 +549,7 @@ test("a passkey of another account deletes nothing", async () => {
     posted.map(() => "ada@example.com"),
   );
   assert.deepEqual(posted, []);
-  assert.match(page.text("problem"), /Nothing was deleted: that passkey is another account's, or this account's address has changed/);
+  assert.match(page.text("problem"), /Use a passkey for this account or sign in again/);
   assert.equal(page.shown("account"), true);
   assert.equal(page.text("address"), "ada@example.com");
   assert.equal(page.paths().at(-1), "/api/sign-in/begin");
@@ -561,7 +561,7 @@ test("an account that owns a team is told to hand it over, and the page goes on"
   page.found.get("leave-do").fire("click");
   await settle();
 
-  assert.match(page.text("problem"), /owns a team, so it was not deleted and nothing changed\. Hand the team over/);
+  assert.match(page.text("problem"), /Transfer ownership of every team you own before deleting your account/);
   assert.equal(page.shown("account"), true);
   assert.equal(page.shown("deleted"), false);
   assert.equal(page.shown("leave-question"), false);
@@ -572,7 +572,7 @@ test("a refused deletion ends the sitting, and one the service could not make ca
   const refused = await leaving({ "/api/account/delete": answer(400) });
   refused.found.get("leave-do").fire("click");
   await settle();
-  assert.match(refused.text("problem"), /Your account was not deleted/);
+  assert.match(refused.text("problem"), /We couldn't delete your account/);
   assert.equal(refused.shown("account"), false);
   assert.equal(refused.shown("ready"), true);
   assert.equal(refused.shown("deleted"), false);
@@ -580,7 +580,7 @@ test("a refused deletion ends the sitting, and one the service could not make ca
   const failed = await leaving({ "/api/account/delete": answer(503, { error: "unavailable" }) });
   failed.found.get("leave-do").fire("click");
   await settle();
-  assert.match(failed.text("problem"), /Something went wrong on our side/);
+  assert.match(failed.text("problem"), /The service is temporarily unavailable/);
   assert.equal(failed.shown("account"), true);
   assert.equal(failed.shown("leave-question"), true);
   assert.equal(failed.found.get("leave-keep").disabled, false);
@@ -596,7 +596,7 @@ test("a passkey that does not sign in deletes nothing", async () => {
   page.found.get("leave-do").fire("click");
   await settle();
 
-  assert.match(page.text("problem"), /could not sign you in/);
+  assert.match(page.text("problem"), /We couldn't verify that passkey/);
   assert.equal(page.paths().includes("/api/account/delete"), false);
   assert.equal(page.shown("account"), true);
 });
@@ -663,7 +663,7 @@ test("the passkeys are listed as text, an unnamed one called so, each with when 
   assert.equal(items[0].children[1].children[3].dateTime, "2026-12-12T12:00:00+00:00");
   // A name is text, never markup.
   assert.equal(items[1].children[0].textContent, "<b>Key</b>");
-  assert.match(textOf(items[1].children[1]), /, not used yet$/);
+  assert.match(textOf(items[1].children[1]), /, never used$/);
   assert.deepEqual([items[1].children[2].textContent, items[1].children[3].textContent], ["Rename", "Remove"]);
   // The count is said only at ten.
   assert.equal(page.shown("passkey-count"), false);
@@ -678,7 +678,7 @@ test("at ten passkeys the page says ten of ten and offers no adding", async () =
   const page = await signedIn({ "/api/account/read": answer(200, { ...account, passkeys: ten }) });
 
   assert.equal(page.shown("passkey-count"), true);
-  assert.equal(page.text("passkey-count"), "10 of 10 passkeys: remove one to add another.");
+  assert.equal(page.text("passkey-count"), "10 of 10 passkeys. Remove one to add another.");
   assert.equal(page.shown("adding"), false);
 });
 
@@ -741,13 +741,13 @@ test("regular passkey creation uses the instance method after verification", asy
   });
   assert.deepEqual(page.sent.at(-2).body, { pass: freshPass });
   assert.deepEqual(page.sent.at(-1).body, { pass: freshPass });
-  assert.deepEqual(eventLabels(page).slice(0, 2), ["A passkey was added", "Signed in to Inferno Racing"]);
+  assert.deepEqual(eventLabels(page).slice(0, 2), ["Passkey added", "Signed in to Inferno Racing"]);
   assert.doesNotMatch(page.text("events"), /00000000-/);
   assert.equal(page.found.get("passkeys").children.length, 3);
   assert.equal(page.found.get("passkeys").children[2].children[0].textContent, "Spare key");
   assert.equal(page.shown("add-question"), false);
   assert.equal(page.shown("add"), true);
-  assert.match(page.text("passkey-done"), /The new passkey is added/);
+  assert.match(page.text("passkey-done"), /Passkey added/);
   assert.equal(page.shown("problem"), false);
 });
 
@@ -865,7 +865,7 @@ test("a server refusal after creation asks the user to start again instead of cr
   assert.equal(page.browserCreated.length, 0);
   assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/finish").length, 1);
   assert.equal(page.shown("add-question"), false);
-  assert.match(page.text("problem"), /The new passkey was not added/);
+  assert.match(page.text("problem"), /We couldn't confirm that your new passkey was added/);
 });
 
 test("a passkey added with no name sends none", async () => {
@@ -902,7 +902,7 @@ test("a name that cannot be one is said before the passkey is asked, and nothing
 
     assert.equal(page.asked.length, 1, name);
     assert.equal(page.sent.length, before, name);
-    assert.match(page.text("problem"), /at most 60 characters, on one line, with no hidden characters/, name);
+    assert.match(page.text("problem"), /Use up to 60 characters on one line\. Remove any hidden characters/, name);
   }
   // Sixty characters, of which some are not one UTF-16 unit, is a name.
   const page = await adding({ "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }) }, "🔑".repeat(60));
@@ -920,7 +920,7 @@ test("another account's passkey adds nothing: no ceremony is begun, and the page
   await settle();
 
   assert.equal(page.paths().includes("/api/account/passkeys/begin"), false);
-  assert.match(page.text("problem"), /Nothing was changed: that passkey is another account's/);
+  assert.match(page.text("problem"), /Use a passkey for this account or sign in again/);
   assert.equal(page.shown("add-make"), false);
 });
 
@@ -953,7 +953,7 @@ test("a window the device refuses, as one that holds a passkey of the account, s
   await settle();
   assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/begin").length, 1);
   assert.deepEqual(page.sent.find((request) => request.path === "/api/account/passkeys/finish").body.ceremony, "n-1");
-  assert.match(page.text("passkey-done"), /The new passkey is added/);
+  assert.match(page.text("passkey-done"), /Passkey added/);
 });
 
 test("a new passkey's ceremony held past its time is not used: the page says to start again", async () => {
@@ -975,7 +975,7 @@ test("a new passkey's ceremony held past its time is not used: the page says to 
 
   assert.equal(page.created.length, 1);
   assert.equal(page.browserCreated.length, 0);
-  assert.match(page.text("problem"), /That took too long/);
+  assert.match(page.text("problem"), /Passkey setup expired/);
   assert.equal(page.shown("add-question"), false);
 });
 
@@ -983,7 +983,7 @@ test("an add the service refuses says no passkey was added, and ten passkeys say
   const page = await adding({ "/api/account/passkeys/begin": answer(400) });
   page.found.get("add-confirm").fire("click");
   await settle();
-  assert.match(page.text("problem"), /No passkey was added/);
+  assert.match(page.text("problem"), /We couldn't add a passkey/);
   assert.equal(page.shown("add-question"), false);
 
   const ten = Array.from({ length: 10 }, (_, i) => ({ ...key, id: `p-${i}` }));
@@ -995,7 +995,7 @@ test("an add the service refuses says no passkey was added, and ten passkeys say
   full = true;
   later.found.get("add-confirm").fire("click");
   await settle();
-  assert.match(later.text("problem"), /This account has 10 passkeys/);
+  assert.match(later.text("problem"), /You have 10 passkeys/);
   assert.equal(later.shown("adding"), false);
 });
 
@@ -1009,7 +1009,7 @@ test("a passkey is named with the pass the page holds, and the list drawn again"
   page.found.get("rename-name").value = "  ";
   page.found.get("rename-do").fire("click");
   await settle();
-  assert.match(page.text("problem"), /Give the passkey a name/);
+  assert.match(page.text("problem"), /Enter a name for the passkey/);
   assert.equal(page.paths().includes("/api/account/passkeys/rename"), false);
 
   page.found.get("rename-name").value = " Desk key ";
@@ -1019,7 +1019,7 @@ test("a passkey is named with the pass the page holds, and the list drawn again"
   assert.deepEqual(page.sent.at(-1).body, { pass, passkey: "p-2", name: "Desk key" });
   assert.equal(page.found.get("passkeys").children[1].children[0].textContent, "Desk key");
   assert.equal(page.shown("renaming"), false);
-  assert.match(page.text("passkey-done"), /The name is saved/);
+  assert.match(page.text("passkey-done"), /Passkey renamed/);
 });
 
 // The account page signed in and the question to remove a passkey opened.
@@ -1030,7 +1030,7 @@ async function removing(answers, index = 0) {
   return page;
 }
 
-test("a passkey is removed: the question names it, the passkey is asked again, and the passkeys that remain are shown with the sitting ended", async () => {
+test("a passkey is removed: the question names it, the passkey is asked again, and the passkeys that remain are shown with the session expired", async () => {
   const page = await removing({
     "/api/sign-in/finish": finishing([], [bravo]),
     "/api/account/passkeys/remove": answer(200, {
@@ -1046,7 +1046,7 @@ test("a passkey is removed: the question names it, the passkey is asked again, a
   assert.equal(page.shown("removing"), true);
   assert.equal(page.text("remove-what"), "Phone");
   const question = read("account.html").split('id="removing"')[1].split("</section>")[0].replace(/\s+/g, " ");
-  assert.match(question, /signs this account out on every phone and computer/);
+  assert.match(question, /signs you out on all devices/);
   const before = page.sent.length;
 
   page.found.get("remove-do").fire("click");
@@ -1056,10 +1056,10 @@ test("a passkey is removed: the question names it, the passkey is asked again, a
   assert.deepEqual(page.sent[before + 2].body, { pass: freshPass, passkey: "p-1" });
   assert.equal(page.found.get("passkeys").children.length, 1);
   // The events come with the answer, since the page's pass went with the removal.
-  assert.deepEqual(eventLabels(page), ["A passkey was removed", "Signed out of <b>Bravo</b>"]);
+  assert.deepEqual(eventLabels(page), ["Passkey removed", "Signed out of <b>Bravo</b>"]);
   assert.doesNotMatch(page.text("events"), /00000000-|passes removed/);
   assert.equal(page.shown("removing"), false);
-  assert.match(page.text("passkey-done"), /signed out on every phone and computer/);
+  assert.match(page.text("passkey-done"), /signed out on all devices/);
   // The pass went with the removal: the page asks to sign in again, and holds none to send.
   assert.equal(page.shown("ready"), true);
   page.found.get("new-address").value = "grace@example.com";
@@ -1072,7 +1072,7 @@ test("the last passkey is not offered for removal: the page says to add another 
   const page = await removing({ "/api/account/read": answer(200, { ...account, passkeys: [phone] }) });
 
   assert.equal(page.shown("removing"), false);
-  assert.match(page.text("problem"), /This is your only passkey, so it cannot be removed\. Add another first\./);
+  assert.match(page.text("problem"), /Add another passkey before removing this one\./);
   assert.equal(page.paths().includes("/api/account/passkeys/remove"), false);
 });
 
@@ -1084,7 +1084,7 @@ test("a removal the service answers as the last one (another was removed meanwhi
   page.found.get("remove-do").fire("click");
   await settle();
 
-  assert.match(page.text("problem"), /This is your only passkey/);
+  assert.match(page.text("problem"), /Add another passkey before removing this one/);
   assert.equal(page.found.get("passkeys").children.length, 1);
   assert.equal(page.shown("passkey-done"), false);
 });
@@ -1098,7 +1098,7 @@ test("another account's passkey removes nothing, and Keep closes the question an
   page.found.get("remove-do").fire("click");
   await settle();
   assert.equal(page.paths().includes("/api/account/passkeys/remove"), false);
-  assert.match(page.text("problem"), /Nothing was changed: that passkey is another account's/);
+  assert.match(page.text("problem"), /Use a passkey for this account or sign in again/);
 
   page.found.get("remove-keep").fire("click");
   await settle();
@@ -1110,7 +1110,7 @@ test("another account's passkey removes nothing, and Keep closes the question an
 });
 
 
-test("an answer the service does not take after the browser made the new passkey says it was not added and that the one on the device does not sign in", async () => {
+test("an unconfirmed passkey addition explains how to check and retry", async () => {
   for (const [finish, read, ended] of [
     [answer(400), answer(200, account), false],
     [answer(503, { error: "unavailable" }), answer(200, account), false],
@@ -1128,8 +1128,8 @@ test("an answer the service does not take after the browser made the new passkey
     await settle();
 
     assert.equal(page.created.length, 1);
-    assert.match(page.text("problem"), /The new passkey was not added\. The one just saved on that phone, computer or key does not sign in here, and you can delete it there\. Then try again/);
-    assert.equal(/Your sitting ended/.test(page.text("problem")), ended);
+    assert.match(page.text("problem"), /We couldn't confirm that your new passkey was added\. Reload the page and sign in to check your passkey list\. If the new passkey isn't listed, remove it from where you saved it/);
+    assert.equal(/Your session expired/.test(page.text("problem")), ended);
     assert.equal(page.shown("add-question"), false);
     assert.equal(page.shown("passkey-done"), false);
   }
@@ -1167,9 +1167,9 @@ test("the teams the account is deleting are listed with when their 14 days end, 
   assert.equal(page.found.get("deleting-list").children.length, 2);
   assert.match(
     textOf(teamItem(page)),
-    /^Alpha Racing\. You deleted it on .+\. Nobody can use it now\. You can restore it until .+; after that it is purged with everything in it\.Restore the teamPurge it now…$/,
+    /^Alpha Racing\. Marked for deletion on .+\. You can restore it until .+\. After that, the team and its data will be permanently deleted\.Restore the teamDelete permanently…$/,
   );
-  assert.equal(textOf(teamItem(page, 1)), "<b>Bravo</b> is being purged, with everything in it. It can no longer be restored.");
+  assert.equal(textOf(teamItem(page, 1)), "<b>Bravo</b> is being permanently deleted along with all its data.");
   assert.equal(teamItem(page, 1).children[0].textContent, "<b>Bravo</b>");
   assert.equal(page.shown("team-question"), false);
 });
@@ -1181,7 +1181,7 @@ test("restoring asks for the passkey again, checks the fresh pass is this accoun
   teamItem(page).children[3].fire("click");
   await settle();
   assert.equal(page.shown("team-question"), true);
-  assert.match(page.text("team-question-text"), /^Restore Alpha Racing\? Everyone in it can use it again at once\./);
+  assert.match(page.text("team-question-text"), /^Restore Alpha Racing\? Members will regain access immediately\./);
   assert.equal(page.shown("team-name"), false);
   assert.equal(page.shown("team-do"), true);
   assert.deepEqual(page.paths().slice(before), ["/api/sign-in/begin"]);
@@ -1196,7 +1196,7 @@ test("restoring asks for the passkey again, checks the fresh pass is this accoun
   assert.deepEqual(restore.body, { pass: freshPass, team: "t-1" });
   assert.equal(restore.init.headers["X-Inferno"], "1");
   assert.equal(page.shown("team-moved"), true);
-  assert.equal(page.text("team-moved"), "Alpha Racing is restored. Everyone in it can use it again.");
+  assert.equal(page.text("team-moved"), "Alpha Racing has been restored. Members can access it again.");
   assert.equal(page.shown("teams-deleting"), false);
   assert.equal(page.shown("team-question"), false);
   assert.equal(page.shown("problem"), false);
@@ -1207,7 +1207,7 @@ test("purging now shows its button only for the team's name as it is, and sends 
 
   teamItem(page).children[4].fire("click");
   await settle();
-  assert.match(page.text("team-question-text"), /^Purge Alpha Racing now\? This cannot be undone/);
+  assert.match(page.text("team-question-text"), /^Permanently delete Alpha Racing\? The team and all its data will be deleted within an hour/);
   assert.equal(page.shown("team-name"), true);
   for (const typed of ["", "alpha racing", "Alpha Racing ", "Alpha"]) {
     page.found.get("team-name").value = typed;
@@ -1223,7 +1223,7 @@ test("purging now shows its button only for the team's name as it is, and sends 
 
   assert.deepEqual(page.sent.find((request) => request.path === "/api/account/purge-team-now").body, { pass: freshPass, team: "t-1", name: "Alpha Racing" });
   assert.equal(page.paths().includes("/api/account/restore-team"), false);
-  assert.equal(page.text("team-moved"), "Alpha Racing is purged within the hour.");
+  assert.equal(page.text("team-moved"), "Alpha Racing will be permanently deleted within an hour.");
 });
 
 test("a refused step says the team can no longer be restored and shows the list as it is; leaving it as it is sends nothing", async () => {
@@ -1241,7 +1241,7 @@ test("a refused step says the team can no longer be restored and shows the list 
   await settle();
   page.found.get("team-do").fire("click");
   await settle();
-  assert.match(page.text("problem"), /the team can no longer be restored, or your sitting ended/);
+  assert.match(page.text("problem"), /We couldn't update the team/);
   assert.equal(page.shown("team-moved"), false);
   assert.equal(page.shown("teams-deleting"), true);
 });
@@ -1258,7 +1258,7 @@ test("a passkey of another account restores nothing", async () => {
   await settle();
 
   assert.equal(page.paths().includes("/api/account/restore-team"), false);
-  assert.match(page.text("problem"), /that passkey is another account's/);
+  assert.match(page.text("problem"), /Use a passkey for this account or sign in again/);
   assert.equal(page.shown("team-question"), true);
 });
 
@@ -1273,7 +1273,7 @@ test("an account that owns a team it is deleting is told to purge it and come ba
 
   assert.match(
     page.text("problem"),
-    /^You own Alpha Racing, which is being deleted\. Your account can be deleted once Alpha Racing is purged: purge it now on this page, then come back after .+\. Or restore it and hand it over\.$/,
+    /^You own Alpha Racing, which is scheduled for deletion\. Select Delete permanently to remove it sooner, or check back after .+\. You can also restore the team and transfer ownership\.$/,
   );
   assert.equal(page.shown("account"), true);
 });

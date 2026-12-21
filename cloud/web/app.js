@@ -20,11 +20,11 @@ const roles = {
 
 const messages = {
   noCrypto:
-    "This browser cannot sign in here: signing in needs a recent browser, on a secure (https) address.",
+    "Open the app over HTTPS in a browser that supports passkeys.",
   noStorage:
-    "This browser does not let the page keep what signing in needs. Allow this site to store data, then try again.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
-  notSignedOut: "You were not signed out: something went wrong on our side. Wait a minute, then try again.",
+    "Allow this site to store data in your browser, then try signing in again.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
+  notSignedOut: "We couldn't sign you out. Try again in a minute.",
 };
 
 const views = ["signed-out", "signed-in", "retry"];

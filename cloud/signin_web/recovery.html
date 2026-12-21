@@ -22,20 +22,19 @@
           <dd id="account"></dd>
         </dl>
         <p>
-          Saving a new passkey removes every passkey this account had and ends every sign-in, on
-          every device. Your phone or computer will ask for your fingerprint, your face or its
-          screen lock.
+          Saving a new passkey replaces all existing passkeys and signs you out of every team on
+          all devices.
         </p>
         <button id="save" type="button">Save a new passkey</button>
       </section>
 
       <section id="saved" hidden>
-        <p>Saved. Sign in with your new passkey from the app.</p>
-        <a id="app" class="action" href="/">Go to the app</a>
+        <p>Your new passkey is ready. Open the app to sign in.</p>
+        <a id="app" class="action" href="/">Open the app</a>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>
-      <a id="ask-again" class="action" href="/recover" hidden>Ask for a new link</a>
+      <a id="ask-again" class="action" href="/recover" hidden>Request a new link</a>
       <button id="retry" type="button" hidden>Try again</button>
     </main>
   </body>

@@ -8,10 +8,10 @@
 "use strict";
 
 const messages = {
-  empty: "Give your account's email address.",
-  notAnAddress: "That is not an email address a link can be mailed to. Check it and try again.",
-  busy: "Too many people are asking for a link right now. Try again in a moment.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+  empty: "Enter your account's email address.",
+  notAnAddress: "Check the email address and try again.",
+  busy: "We can't send a link right now. Try again in a moment.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
 const input = document.getElementById("address");

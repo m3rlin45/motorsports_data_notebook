@@ -315,7 +315,7 @@ test("an answer the service refuses saves nothing and signs nobody in: a fresh c
   page.press();
   await settle();
 
-  assert.match(page.text("problem"), /could not be saved/);
+  assert.match(page.text("problem"), /couldn't save your passkey/);
   assert.equal(page.shown("saved"), false);
   assert.equal(page.shown("going"), false);
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/invitation/open"]);
@@ -326,7 +326,7 @@ test("an invitation that cannot be accepted says so, whatever the web app sent b
   const page = load({ hash: fromTheApp(), answers: service({ "/api/invitation/open": answer(400) }) });
   await settle();
 
-  assert.match(page.text("problem"), /already been used or has expired/);
+  assert.match(page.text("problem"), /invitation link is no longer valid/);
   assert.equal(page.shown("invited"), false);
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/web-app"]);
   assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
@@ -340,7 +340,7 @@ test("a fragment with no invitation offers a return to the app and sends no invi
     assert.deepEqual(paths(page), ["/api/web-app"], hash);
     assert.deepEqual(page.sent[0].body, {}, hash);
     assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing", hash);
-    assert.match(page.text("problem"), /opens from the link in your invitation/, hash);
+    assert.match(page.text("problem"), /Open the link from your invitation email/, hash);
   }
 });
 
@@ -365,7 +365,7 @@ test("an address that has an account: its passkey is asked for, and the person i
   assert.equal(page.shown("to-enrol"), false);
   // An account that exists is not asked (#433, ruling 94).
   assert.equal(page.shown("declare"), false);
-  assert.equal(page.text("save"), "Use your passkey");
+  assert.equal(page.text("save"), "Join with your passkey");
 
   page.press();
   await settle();
@@ -399,8 +399,8 @@ test("an account's passkey the service refuses is not reported to the browser as
   page.press();
   await settle();
 
-  assert.match(page.text("problem"), /could not accept the invitation/);
-  assert.match(page.text("problem"), /If your address has changed since you were invited, ask for a new invitation to it\./);
+  assert.match(page.text("problem"), /couldn't accept this invitation/);
+  assert.match(page.text("problem"), /If your email address changed, ask for a new invitation\./);
   assert.deepEqual(signalled, []);
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/invitation/open"]);
   assert.deepEqual(page.went, []);
@@ -426,14 +426,14 @@ test("the address taken by an account between two openings: the next ceremony as
     }),
   });
   await settle();
-  assert.equal(page.text("save"), "Save a passkey");
+  assert.equal(page.text("save"), "Create passkey and join");
   page.press();
   await settle();
 
   assert.equal(page.shown("to-sign-in"), true);
   assert.equal(page.shown("to-enrol"), false);
   assert.equal(page.shown("declare"), false);
-  assert.equal(page.text("save"), "Use your passkey");
+  assert.equal(page.text("save"), "Join with your passkey");
 });
 
 // --- A new account's birth date and country (#434 B7; #433, rulings 16, 94 and 95) ------------
@@ -572,7 +572,7 @@ test("an invitation of a team being deleted says the team cannot be joined now, 
   const page = load({ hash: fromTheApp(), answers: service({ "/api/invitation/open": answer(200, { teamDeleting: true }) }) });
   await settle();
 
-  assert.equal(page.text("problem"), "This team cannot be joined now.");
+  assert.equal(page.text("problem"), "This team is unavailable.");
   assert.equal(page.shown("problem"), true);
   assert.equal(page.shown("invited"), false);
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/web-app"]);

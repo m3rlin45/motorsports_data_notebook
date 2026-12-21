@@ -6,49 +6,49 @@
 // No team is picked. Loaded after common.js.
 //
 // The pass is kept in this page alone, for as long as the service takes it (five minutes; no
-// storage). When the service no longer takes it, the page says the sitting ended and the person
+// storage). When the service no longer takes it, the page says the session expired and the person
 // presses the button again.
 "use strict";
 
 const messages = {
   noPasskeys:
-    "This browser cannot use a passkey. Sign in on a recent phone or computer, in its usual browser.",
+    "Passkeys are unavailable in this browser. Try signing in with another browser or device.",
   cancelled:
-    "You were not signed in: the passkey was cancelled, or took too long. Press the button to try again.",
-  notSignedIn: "That passkey could not sign you in. Press the button to try again.",
-  pressAgain: "Press the button again to sign in.",
-  ended: "Your sitting ended. Sign in again to go on.",
-  empty: "Give the new email address.",
-  notAnAddress: "That is not an email address a link can be mailed to. Check it and try again.",
-  busy: "Too many people are asking for a link right now. Try again in a moment.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+    "Passkey verification was canceled or timed out. Try signing in again.",
+  notSignedIn: "We couldn't verify that passkey. Try signing in again.",
+  pressAgain: "Select Sign in with a passkey again.",
+  ended: "Your session expired. Sign in again to continue.",
+  empty: "Enter your new email address.",
+  notAnAddress: "Check the email address and try again.",
+  busy: "We can't send a link right now. Try again in a moment.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
   ownsTeam:
-    "This account owns a team, so it was not deleted and nothing changed. Hand the team over to another member first.",
+    "Transfer ownership of every team you own before deleting your account.",
   otherAccount:
-    "Nothing was deleted: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
-  notDeleted: "Your account was not deleted. Sign in again to go on.",
+    "We couldn't confirm it's you. Use a passkey for this account or sign in again.",
+  notDeleted: "We couldn't delete your account. Sign in again to continue.",
 };
 
 // What each kind of event is called on the page.
 const kinds = {
-  enrolled: "Joined by an invitation",
-  joined: "Joined a team by an invitation",
-  "passkey used": "Signed in with a passkey",
+  enrolled: "Joined by invitation",
+  joined: "Joined a team by invitation",
+  "passkey used": "Passkey verified",
   "signed in": "Signed in to the app",
   "signed out": "Signed out of the app",
-  recovered: "Recovered by email",
+  recovered: "Account recovered by email",
   "address changed": "Email address changed",
   "removed from team": "Removed from a team",
-  "role changed": "Your role in a team changed",
-  "team handed over": "A team was handed over",
-  "let in as support": "Let in to a team as Inferno Racing support",
-  "support ended": "Your access to a team as Inferno Racing support ended",
-  "let in by the operator": "Let in to a team by Inferno Racing, without the team's consent",
-  "told of a break-glass": "Told that Inferno Racing let its support into your team",
-  "passkey added": "A passkey was added",
-  "passkey removed": "A passkey was removed",
-  "team restored": "A team you were deleting was restored",
-  "team to be purged": "A team you were deleting was set to be purged within the hour",
+  "role changed": "Team role changed",
+  "team handed over": "Team ownership transferred",
+  "let in as support": "Team support access granted",
+  "support ended": "Team support access ended",
+  "let in by the operator": "Emergency support access granted",
+  "told of a break-glass": "Emergency support access notification",
+  "passkey added": "Passkey added",
+  "passkey removed": "Passkey removed",
+  "team restored": "Team restored",
+  "team to be purged": "Team scheduled for permanent deletion within an hour",
 };
 
 // These describe the stored formats, including events written before the page named teams.
@@ -431,27 +431,27 @@ const nameLength = 60;
 const makingMs = 4 * 60 * 1000;
 
 Object.assign(messages, {
-  badName: "A passkey's name can be at most 60 characters, on one line, with no hidden characters.",
-  noName: "Give the passkey a name.",
-  renamed: "The name is saved.",
-  notRenamed: "The name was not saved. Try again.",
-  added: "The new passkey is added. You can sign in with it from now on.",
-  notAdded: "No passkey was added. Try again.",
+  badName: "Use up to 60 characters on one line. Remove any hidden characters.",
+  noName: "Enter a name for the passkey.",
+  renamed: "Passkey renamed.",
+  notRenamed: "We couldn't save the name. Try again.",
+  added: "Passkey added. You can now use it to sign in.",
+  notAdded: "We couldn't add a passkey. Try again.",
   notSaved:
-    "The new passkey was not added. The one just saved on that phone, computer or key does not sign in here, and you can delete it there. Then try again with Add a passkey.",
-  tenPasskeys: "This account has 10 passkeys, the most it can have. Remove one to add another.",
+    "We couldn't confirm that your new passkey was added. Reload the page and sign in to check your passkey list. If the new passkey isn't listed, remove it from where you saved it and try again.",
+  tenPasskeys: "You have 10 passkeys. Remove one before adding another.",
   alreadyThere:
     "That device already holds a passkey for this account. Choose Try another device to continue.",
   notMade: "The passkey wasn’t created. Choose Try another device to use a phone or security key.",
   noDevicePrompt: "This browser can’t open a prompt for another device. Try another browser.",
   deviceUnsupported: "This device couldn’t create a passkey. Choose Try another device to continue.",
-  addAgain: "That took too long. Start again with Add a passkey.",
+  addAgain: "Passkey setup expired. Select Add a passkey to start again.",
   removed:
-    "The passkey is removed, and this account is signed out on every phone and computer. Sign in again with a passkey you keep.",
-  lastPasskey: "This is your only passkey, so it cannot be removed. Add another first.",
-  notRemoved: "The passkey was not removed. Try again.",
+    "Passkey removed. You've been signed out on all devices. Sign in again with one of your remaining passkeys.",
+  lastPasskey: "Add another passkey before removing this one.",
+  notRemoved: "We couldn't remove the passkey. Try again.",
   otherPasskey:
-    "Nothing was changed: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
+    "We couldn't confirm it's you. Use a passkey for this account or sign in again.",
 });
 
 let passkeys = []; // as the service answered them last
@@ -494,7 +494,7 @@ function showPasskeys(list) {
     const detail = document.createElement("span");
     detail.className = "detail";
     if (passkey.lastUsedAt === null) {
-      detail.append("Added ", when(passkey.addedAt), ", not used yet");
+      detail.append("Added ", when(passkey.addedAt), ", never used");
     } else {
       detail.append("Added ", when(passkey.addedAt), ", last used ", when(passkey.lastUsedAt));
     }
@@ -509,7 +509,7 @@ function showPasskeys(list) {
   }
   const full = list.length >= mostPasskeys;
   document.getElementById("passkey-count").textContent = full
-    ? `${list.length} of ${mostPasskeys} passkeys: remove one to add another.`
+    ? `${list.length} of ${mostPasskeys} passkeys. Remove one to add another.`
     : "";
   show("passkey-count", full);
   show("adding", !full);
@@ -541,7 +541,7 @@ async function taken(used, credential, shown) {
 }
 
 // A refusal after the account is read again: said when the pass is still taken (read() has
-// said the sitting ended where it is not). The message may be worked out from what was read.
+// said the session expired where it is not). The message may be worked out from what was read.
 async function refused(message) {
   if (await read()) {
     problem(typeof message === "function" ? message() : message);
@@ -905,9 +905,9 @@ async function made(used, creating) {
 
 const teamMessages = {
   otherAccount:
-    "Nothing changed: that passkey is another account's, or this account's address has changed. Use this account's passkey, or sign in again.",
+    "We couldn't confirm it's you. Use a passkey for this account or sign in again.",
   notMoved:
-    "Nothing changed: the team can no longer be restored, or your sitting ended. The list shows it as it is now.",
+    "We couldn't update the team. Check its status below. If your session expired, sign in again.",
 };
 
 let teamsDeleting = []; // the teams as last read: { team, name, status, deletedAt, purgeAfter }
@@ -943,18 +943,18 @@ function showTeamsDeleting() {
     name.textContent = team.name;
     const item = document.createElement("li");
     if (!restorable(team)) {
-      item.append(name, " is being purged, with everything in it. It can no longer be restored.");
+      item.append(name, " is being permanently deleted along with all its data.");
       list.append(item);
       continue;
     }
     const said = document.createElement("span");
     said.className = "when";
     said.textContent =
-      "You deleted it on " +
+      "Marked for deletion on " +
       shownDay(team.deletedAt) +
-      ". Nobody can use it now. You can restore it until " +
+      ". You can restore it until " +
       shownTime(team.purgeAfter) +
-      "; after that it is purged with everything in it.";
+      ". After that, the team and its data will be permanently deleted.";
     const restore = document.createElement("button");
     restore.type = "button";
     restore.textContent = "Restore the team";
@@ -962,7 +962,7 @@ function showTeamsDeleting() {
     const purge = document.createElement("button");
     purge.type = "button";
     purge.className = "second";
-    purge.textContent = "Purge it now…";
+    purge.textContent = "Delete permanently…";
     purge.addEventListener("click", () => askTeam(team, true));
     item.append(name, ". ", said, restore, purge);
     list.append(item);
@@ -981,11 +981,9 @@ function ownsTeamMessage() {
   return (
     "You own " +
     marked.name +
-    ", which is being deleted. Your account can be deleted once " +
-    marked.name +
-    " is purged: purge it now on this page, then come back after " +
+    ", which is scheduled for deletion. Select Delete permanently to remove it sooner, or check back after " +
     after +
-    ". Or restore it and hand it over."
+    ". You can also restore the team and transfer ownership."
   );
 }
 
@@ -1019,9 +1017,9 @@ function askTeam(team, purge) {
   show("team-moved", false);
   teamName.value = "";
   document.getElementById("team-question-text").textContent = purge
-    ? "Purge " + team.name + " now? This cannot be undone: it is purged with everything in it within the hour, and nobody can bring it back."
-    : "Restore " + team.name + "? Everyone in it can use it again at once. Your passkey is asked for once more.";
-  teamDo.textContent = purge ? "Purge " + team.name + " now" : "Restore " + team.name;
+    ? "Permanently delete " + team.name + "? The team and all its data will be deleted within an hour. This action is irreversible."
+    : "Restore " + team.name + "? Members will regain access immediately. Confirm with your passkey.";
+  teamDo.textContent = purge ? "Permanently delete " + team.name : "Restore " + team.name;
   show("team-name-label", purge);
   show("team-name", purge);
   show("team-do", !purge);
@@ -1088,8 +1086,8 @@ async function moveTeam(used, credential) {
     await read();
     if (moved.status === 200) {
       document.getElementById("team-moved").textContent = target.purge
-        ? target.name + " is purged within the hour."
-        : target.name + " is restored. Everyone in it can use it again.";
+        ? target.name + " will be permanently deleted within an hour."
+        : target.name + " has been restored. Members can access it again.";
       show("team-moved", true);
     } else {
       problem(teamMessages.notMoved);
