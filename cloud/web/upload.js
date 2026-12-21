@@ -123,6 +123,7 @@ async function processUploads(session) {
     return;
   }
   session.running = true;
+  let processed = false;
   try {
     while (uploadCurrent(session)) {
       const row = session.rows.find((candidate) => candidate.pending);
@@ -130,10 +131,14 @@ async function processUploads(session) {
         break;
       }
       row.pending = false;
+      processed = true;
       await retryUpload(row, session);
     }
   } finally {
     session.running = false;
+    if (processed && uploadCurrent(session)) {
+      refreshTeamFiles(session.mark);
+    }
   }
 }
 

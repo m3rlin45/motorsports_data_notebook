@@ -78,6 +78,8 @@ class Server {
   role = "owner";
   uploadsEnabled = undefined;
   upload = null;
+  filesEnabled = undefined;
+  fileList = null;
 
   code(team, challenge) {
     const code = padded(`code${++this.made}`);
@@ -117,10 +119,13 @@ class Server {
       return [401];
     }
     if (path === "/api/session/read") {
-      return [200, { team: { id: "t", name: session.team }, person: { id: "p", name: "Ada Owner" }, role: this.role, uploadsEnabled: this.uploadsEnabled }];
+      return [200, { team: { id: "t", name: session.team }, person: { id: "p", name: "Ada Owner" }, role: this.role, uploadsEnabled: this.uploadsEnabled, filesEnabled: this.filesEnabled }];
     }
     if (path.startsWith("/api/upload/")) {
       return this.upload(path, body);
+    }
+    if (path === "/api/files/list") {
+      return this.fileList(body, session);
     }
     session.live = false;
     browser.cookie = null;
@@ -318,6 +323,7 @@ function load(tab, name, hash) {
     loadedWith: browser.mark,
     sent: [],
     bodies: [],
+    signals: [],
     storageSent: [],
     retryDelays: [],
     timers,
@@ -420,6 +426,7 @@ function load(tab, name, hash) {
       const mark = init.headers["X-Inferno-Session"] ?? null;
       page.sent.push({ path, mark });
       page.bodies.push(init.body);
+      page.signals.push(init.signal);
       if (!browser.reachable) {
         throw new TypeError("Failed to fetch");
       }
@@ -966,6 +973,195 @@ function uploadRows(page) {
 function uploadRequests(page) {
   return page.sent.flatMap((request, i) => request.path.startsWith("/api/upload/") ? [{ ...request, body: JSON.parse(page.bodies[i]) }] : []);
 }
+
+const file1 = {
+  id: "01942000-0000-7000-8000-000000000001", name: "<b>race.xrk", size: 2 * 1024 * 1024,
+  status: "stored", uploader: "<img src=example>", createdAt: "2026-12-21T08:00:00Z", storedAt: "2026-12-21T08:02:00Z",
+};
+const file2 = {
+  ...file1, id: "01941000-0000-7000-8000-000000000002", name: "qualifying.xrz", size: 1024,
+  status: "uploading", uploader: "Ada Owner", createdAt: "2026-12-20T08:00:00Z", storedAt: null,
+};
+
+function fileRequests(page) {
+  return page.sent.flatMap((request, i) => request.path === "/api/files/list" ? [{ ...request, before: JSON.parse(page.bodies[i]).before, signal: page.signals[i] }] : []);
+}
+
+function fileRows(page) {
+  return page.found.get("file-list").children.map(({ children: [title, details, created, stored] }) => ({
+    name: title.children[0].textContent, status: title.children[1].textContent, details: details.textContent,
+    created: created.children[0], stored: stored?.children[0],
+  }));
+}
+
+test("file history depends on read permission even for a viewer without upload permission", async () => {
+  for (const enabled of [undefined, false, "true", true]) {
+    const browser = new Browser();
+    browser.server.role = "viewer";
+    browser.server.uploadsEnabled = false;
+    browser.server.filesEnabled = enabled;
+    browser.server.fileList = () => [200, { files: [file1], next: null }];
+    const tab = await signedInForUploads(browser);
+    const page = tab.page;
+    assert.equal(page.shown("uploads"), false);
+    assert.equal(page.shown("team-files"), enabled === true);
+    assert.equal(fileRequests(page).length, enabled === true ? 1 : 0);
+    if (enabled === true) {
+      const [row] = fileRows(page);
+      assert.equal(row.name, file1.name);
+      assert.equal(row.status, "Stored");
+      assert.equal(row.details, `2 MiB · Uploader: ${file1.uploader}`);
+      assert.equal(row.created.attributes.datetime, file1.createdAt);
+      assert.equal(row.stored.attributes.datetime, file1.storedAt);
+      assert.notEqual(row.created.textContent, "");
+      assert.notEqual(row.stored.textContent, "");
+    }
+    page.click("sign-out");
+    await settle();
+    assert.equal(page.shown("team-files"), false);
+    assert.deepEqual(fileRows(page), []);
+    sentOnlyItsOwnMark(tab);
+  }
+});
+
+test("failed first and subsequent pages can be retried with the same cursor", async () => {
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  const results = [[503], [200, { files: [file1], next: file1.id }], [500], [200, { files: [file2], next: null }]];
+  browser.server.fileList = () => results.shift();
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  assert.equal(page.shown("file-list-retry"), true);
+  assert.equal(page.shown("file-list-more"), false);
+  assert.match(page.text("file-list-status"), /Couldn't load team files/);
+  page.click("file-list-retry");
+  await settle();
+  assert.equal(page.shown("file-list-retry"), false);
+  assert.equal(page.shown("file-list-more"), true);
+  assert.deepEqual(fileRows(page).map(({ name }) => name), [file1.name]);
+  page.click("file-list-more");
+  await settle();
+  assert.equal(page.shown("file-list-retry"), true);
+  assert.match(page.text("file-list-status"), /Couldn't load more files/);
+  assert.deepEqual(fileRows(page).map(({ name }) => name), [file1.name]);
+  page.click("file-list-retry");
+  await settle();
+  assert.equal(page.shown("file-list-more"), false);
+  assert.equal(page.shown("file-list-retry"), false);
+  assert.equal(page.shown("file-list-status"), false);
+  assert.deepEqual(fileRows(page).map(({ name }) => name), [file1.name, file2.name]);
+  const row = fileRows(page)[1];
+  assert.equal(row.status, "Uploading");
+  assert.equal(row.details, "1 KiB · Uploader: Ada Owner");
+  assert.equal(row.created.attributes.datetime, file2.createdAt);
+  assert.equal(row.stored, undefined);
+  assert.deepEqual(fileRequests(page).map(({ before }) => before), [null, null, file1.id, file1.id]);
+  sentOnlyItsOwnMark(tab);
+});
+
+test("the list refreshes after an upload batch and on returning to home", async () => {
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  browser.server.uploadsEnabled = true;
+  let files = [];
+  browser.server.fileList = () => [200, { files, next: null }];
+  browser.server.upload = () => {
+    files = [file1];
+    return [200, stored];
+  };
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  assert.equal(page.text("file-list-status"), "No files have been uploaded yet.");
+  chooseFiles(page, [new File(["file"], "race.xrk"), new File(["other"], "qualifying.xrk")]);
+  await settle();
+  assert.deepEqual(fileRows(page).map(({ name }) => name), [file1.name]);
+  assert.equal(fileRequests(page).length, 2);
+
+  for (const how of ["visibilitychange", "pageshow"]) {
+    tab.sleep();
+    files = how === "visibilitychange" ? [file2] : [file1, file2];
+    tab.wake(how);
+    await settle();
+    assert.deepEqual(fileRows(page).map(({ name }) => name), files.map(({ name }) => name));
+  }
+  assert.deepEqual(fileRequests(page).map(({ before }) => before), [null, null, null, null]);
+  const reopened = tab.go("index");
+  await settle();
+  assert.deepEqual(fileRows(reopened).map(({ name }) => name), [file1.name, file2.name]);
+});
+
+test("refresh supersedes an older page in flight without mixing their results", async () => {
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  let files = [file1];
+  browser.server.fileList = ({ before }) => [200, before === file1.id ? { files: [file2], next: null } : { files, next: file1.id }];
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  tab.holdNext = true;
+  page.click("file-list-more");
+  await settle();
+  const pending = fileRequests(page).at(-1);
+  assert.equal(pending.before, file1.id);
+  files = [{ ...file1, name: "new list.xrk" }];
+  tab.wake("visibilitychange");
+  await settle();
+  assert.equal(pending.signal.aborted, true);
+  tab.release();
+  await settle();
+  assert.deepEqual(fileRows(page).map(({ name }) => name), ["new list.xrk"]);
+  assert.equal(page.shown("file-list-more"), true);
+});
+
+for (const awake of [true, false]) {
+  test(`stale history cannot render or send more requests after another tab switches team (${awake ? "awake" : "asleep"})`, async () => {
+    const browser = new Browser();
+    browser.server.filesEnabled = true;
+    browser.server.fileList = ({ before }, { team }) => [200, team === "Alpha Racing"
+      ? before === null ? { files: [file1], next: file1.id } : { files: [file2], next: null }
+      : { files: [{ ...file1, name: "Bravo team's file.xrk" }], next: null }];
+    const first = await signedInForUploads(browser);
+    const page = first.page;
+    first.holdNext = true;
+    page.click("file-list-more");
+    await settle();
+    const pending = fileRequests(page).at(-1);
+    if (!awake) first.sleep();
+    const other = browser.tab();
+    other.go("index");
+    await settle();
+    other.page.click("sign-out");
+    await settle();
+    await signIn(other, "Bravo Racing");
+    if (!awake) first.wake("unannounced");
+    first.release();
+    await settle();
+    page.click("file-list-more");
+    page.click("file-list-retry");
+    await settle();
+    assert.equal(pending.signal.aborted, true);
+    assert.equal(page.shown("team-files"), false);
+    assert.deepEqual(fileRows(page), []);
+    assert.deepEqual(fileRequests(page).map(({ before }) => before), [null, file1.id]);
+    assert.deepEqual(fileRows(first.page).map(({ name }) => name), ["Bravo team's file.xrk"]);
+    sentOnlyItsOwnMark(first);
+  });
+}
+
+test("a file list permission refusal removes previous results and retries the initial page", async () => {
+  const browser = new Browser();
+  browser.server.filesEnabled = true;
+  browser.server.fileList = ({ before }) => before === null ? [200, { files: [file1], next: file1.id }] : [403];
+  const tab = await signedInForUploads(browser);
+  const page = tab.page;
+  page.click("file-list-more");
+  await settle();
+  assert.deepEqual(fileRows(page), []);
+  assert.match(page.text("file-list-status"), /no longer have permission/);
+  assert.equal(page.shown("file-list-retry"), true);
+  page.click("file-list-retry");
+  await settle();
+  assert.deepEqual(fileRequests(page).map(({ before }) => before), [null, file1.id, null]);
+});
 
 test("the upload controls appear only for a team session explicitly enabled by the service", async () => {
   for (const enabled of [undefined, false, "true", true]) {

@@ -50,3 +50,26 @@ button:disabled { background: #999; cursor: default; }
 .upload-files p { margin: 0.25rem 0; }
 .upload-files progress { display: block; width: 100%; accent-color: #b3121b; }
 .upload-files button { margin-top: 0.5rem; width: auto; padding: 0.4rem 1rem; }
+.team-files { border-top: 1px solid #ddd; margin-top: 1.5rem; padding-top: 1rem; }
+.team-files h2 { margin: 0; font-size: 1.25rem; }
+.uploads:not([hidden]) + .team-files { border-top: 0; margin-top: 0; }
+.file-list { padding: 0; margin: 0; list-style: none; }
+.file-list li { border-bottom: 1px solid #ddd; padding: 0.75rem 0; overflow-wrap: anywhere; }
+.file-list-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 0.75rem; }
+.file-list-title strong { min-width: 0; }
+.file-status { background: #eee; color: #444; padding: 0.1rem 0.5rem; border-radius: 0.25rem; font-size: 0.875rem; }
+.file-status.stored { background: #e5f1e9; color: #23633a; }
+.file-list p { margin: 0.25rem 0 0; color: #555; font-size: 0.875rem; }
+.team-files button { margin-top: 1rem; }
+.team-files:not([hidden]) + .signed-in-actions {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid #ddd;
+}
+.team-files:not([hidden]) + .signed-in-actions button { flex: 1 1 auto; width: auto; margin: 0; padding: 0.65rem 0.75rem; }

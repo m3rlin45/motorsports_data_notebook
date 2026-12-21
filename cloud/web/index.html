@@ -35,9 +35,18 @@
           </div>
           <ul id="upload-files" class="upload-files"></ul>
         </section>
-        <button id="account" type="button">Your account</button>
-        <button id="members" type="button" hidden>Team</button>
-        <button id="sign-out" type="button">Sign out</button>
+        <section id="team-files" class="team-files" aria-labelledby="team-files-heading" hidden>
+          <h2 id="team-files-heading">Team files</h2>
+          <ul id="file-list" class="file-list"></ul>
+          <p id="file-list-status" role="status" hidden></p>
+          <button id="file-list-more" type="button" hidden>Load more files</button>
+          <button id="file-list-retry" type="button" hidden>Retry</button>
+        </section>
+        <div class="signed-in-actions">
+          <button id="account" type="button">Your account</button>
+          <button id="members" type="button" hidden>Team</button>
+          <button id="sign-out" type="button">Sign out</button>
+        </div>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>
