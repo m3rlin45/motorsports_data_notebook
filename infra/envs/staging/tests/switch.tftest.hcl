@@ -79,6 +79,11 @@ run "staging_has_the_sign_in_host" {
     condition     = output.scheduled == "jobs"
     error_message = "Staging's run would not give the job runner its image."
   }
+
+  assert {
+    condition     = module.platform.raw_bucket == "inferno-racing-staging-raw" && !strcontains(output.settings, "INFERNO_RAW_BUCKET=")
+    error_message = "Staging must provision the raw bucket with server uploads still disabled."
+  }
 }
 
 run "the_job_runner_runs_hourly_as_itself" {
@@ -714,6 +719,105 @@ run "the_operators_log_keeps_each_entry_180_days" {
       && google_storage_bucket_iam_member.sign_in_writes_operator_log[0].member == "serviceAccount:${google_service_account.sign_in[0].email}"
     )
     error_message = "The sign-in service's account is not given the operator's log to create objects in, and that alone."
+  }
+}
+
+run "the_raw_store_is_private_and_write_once" {
+  command = plan
+
+  module {
+    source = "../../modules/platform"
+  }
+
+  variables {
+    project_id  = "example"
+    environment = "staging"
+    identity    = true
+  }
+
+  override_resource {
+    target = google_service_account.server
+    values = {
+      email  = "server@example.iam.gserviceaccount.com"
+      member = "serviceAccount:server@example.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target = google_project_iam_custom_role.raw_upload[0]
+    values = {
+      id = "projects/example/roles/rawUpload"
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.raw) == 1
+      && google_storage_bucket.raw[0].project == "example"
+      && google_storage_bucket.raw[0].name == "example-raw"
+      && google_storage_bucket.raw[0].location == "asia-northeast1"
+      && google_storage_bucket.raw[0].uniform_bucket_level_access
+      && google_storage_bucket.raw[0].public_access_prevention == "enforced"
+      && !google_storage_bucket.raw[0].force_destroy
+      && length(google_storage_bucket.raw[0].lifecycle_rule) == 0
+      && tonumber(one(google_storage_bucket.raw[0].soft_delete_policy).retention_duration_seconds) == 14 * 24 * 60 * 60
+    )
+    error_message = "Raw uploads need a private Tokyo bucket, 14-day soft delete, and no automatic object deletion."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.raw[0].cors) == 1
+      && toset(one(google_storage_bucket.raw[0].cors).origin) == toset(["https://staging.inferno.racing"])
+      && toset(one(google_storage_bucket.raw[0].cors).method) == toset(["PUT"])
+      && toset(one(google_storage_bucket.raw[0].cors).response_header) == toset(["Content-Type", "Content-Range", "Range"])
+      && one(google_storage_bucket.raw[0].cors).max_age_seconds == 3600
+    )
+    error_message = "The bucket CORS configuration must cover the staging site's PUT, including progress via the Range header."
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_custom_role.raw_upload) == 1
+      && google_project_iam_custom_role.raw_upload[0].project == "example"
+      && google_project_iam_custom_role.raw_upload[0].role_id == "rawUpload"
+      && toset(google_project_iam_custom_role.raw_upload[0].permissions) == toset(["storage.objects.create", "storage.objects.get"])
+      && length(google_storage_bucket_iam_member.server_uploads_raw) == 1
+      && google_storage_bucket_iam_member.server_uploads_raw[0].bucket == "example-raw"
+      && google_storage_bucket_iam_member.server_uploads_raw[0].role == "projects/example/roles/rawUpload"
+      && google_storage_bucket_iam_member.server_uploads_raw[0].member == "serviceAccount:server@example.iam.gserviceaccount.com"
+      && !contains(keys(local.program_settings["server"]), "INFERNO_RAW_BUCKET")
+    )
+    error_message = "Only the staging server must have the exact bucket-scoped create and get permissions, and uploads must remain disabled."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.raw_access_log) == 1
+      && google_storage_bucket.raw_access_log[0].project == "example"
+      && google_storage_bucket.raw_access_log[0].name == "example-raw-access-log"
+      && google_storage_bucket.raw_access_log[0].location == "asia-northeast1"
+      && google_storage_bucket.raw_access_log[0].uniform_bucket_level_access
+      && google_storage_bucket.raw_access_log[0].public_access_prevention == "enforced"
+      && !google_storage_bucket.raw_access_log[0].force_destroy
+      && tonumber(one(google_storage_bucket.raw_access_log[0].soft_delete_policy).retention_duration_seconds) == 0
+      && length(google_storage_bucket.raw_access_log[0].lifecycle_rule) == 1
+      && one(google_storage_bucket.raw_access_log[0].lifecycle_rule[0].action).type == "Delete"
+      && one(google_storage_bucket.raw_access_log[0].lifecycle_rule[0].condition).age == 30
+    )
+    error_message = "Storage access logs need their own private Tokyo bucket and 30-day lifecycle."
+  }
+
+  assert {
+    condition = (
+      one(google_storage_bucket.raw[0].logging).log_bucket == "example-raw-access-log"
+      && one(google_storage_bucket.raw[0].logging).log_object_prefix == "raw"
+      && length(google_storage_bucket_iam_member.storage_writes_raw_access_log) == 1
+      && google_storage_bucket_iam_member.storage_writes_raw_access_log[0].bucket == "example-raw-access-log"
+      && google_storage_bucket_iam_member.storage_writes_raw_access_log[0].role == "roles/storage.objectCreator"
+      && google_storage_bucket_iam_member.storage_writes_raw_access_log[0].member == "group:cloud-storage-analytics@google.com"
+    )
+    error_message = "Only Cloud Storage's log delivery group must be granted log creation in the private log bucket."
   }
 }
 

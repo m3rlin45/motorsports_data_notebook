@@ -71,3 +71,8 @@ output "scheduled" {
   description = "The jobs started on a schedule (#434 B8), each a Cloud Run job that a run gives its image once the services serve it; empty where the switch is off."
   value       = join(" ", [for job in google_cloud_run_v2_job.jobs : job.name])
 }
+
+output "raw_bucket" {
+  description = "The raw upload bucket (raw.tf); empty outside staging with identity on. Read by the plan tests ahead of enabling server uploads."
+  value       = join("", google_storage_bucket.raw[*].name)
+}

@@ -403,11 +403,12 @@ above apply to both routes. The browser never supplies a team or an object name.
    precondition. It rechecks authorization before marking the catalog row stored. Repeating
    the commit after a lost response returns the stored result. Stored does not mean parsed.
 
-Before enabling real uploads, provision the private bucket through OpenTofu and verify the
-runtime identity can create incoming objects, read the incoming generation and create and
-verify originals without overwrite or delete rights. Check the browser's cross-origin PUT,
-Range visibility and server-requested length against Cloud Storage. Retain incoming bytes
-through the retry window, then clean them up and reconcile orphaned promotions. Wire provider
+Before enabling real uploads, apply the [raw upload storage](#raw-upload-storage) plan through
+the staging pipeline and verify the runtime identity can create incoming objects, read the
+incoming generation and create and verify originals without list, overwrite or delete rights.
+Check the browser's cross-origin PUT, Range visibility and server-requested length against
+Cloud Storage. Retain incoming bytes through the retry window, then clean them up and
+reconcile orphaned promotions. Wire provider
 cancellation on revocation and expiry, usage limits and recovery before rollout. Database
 expiry alone does not revoke a storage session.
 
@@ -508,6 +509,39 @@ separate infrastructure privileges. The staging bootstrap fallback can execute c
 under those privileges without an IAP review. Direct break-glass keeps its notification and
 audit requirements. Separation of the project Owner from the day-to-day operator belongs
 to #442.
+
+## Raw upload storage
+
+`infra/modules/platform/raw.tf` provisions `<project>-raw` and `<project>-raw-access-log`
+in Tokyo, only for staging with identity on (#436 D1). Both buckets use uniform bucket-level
+access, enforced public access prevention and no forced destruction. The server's custom
+role `rawUpload` is granted on the raw bucket alone, with `storage.objects.create` and
+`storage.objects.get`. It can stage bytes at `t/{team_id}/incoming/{upload_id}`, read a
+specific generation and create and verify `t/{team_id}/raw/{sha256}`. Create-only generation
+preconditions protect the destination, and overwriting also requires delete permission.
+The server gets no list, update, delete or log access. Raw objects have 14-day soft delete.
+Incoming cleanup, file deletion and the independent copy are later steps of #436 and #435.
+
+The bucket CORS configuration lists only `https://staging.inferno.racing`, method `PUT`,
+and `Content-Type`, `Content-Range` and `Range` headers. The JSON API used by the server and
+browser accepts cross-origin requests independently of the bucket configuration. The server
+supplies the configured origin when opening a resumable session. IAM, application authorization
+and session URL secrecy protect the upload. The browser's cross-origin PUT and readable
+`Range` still need a live test. See [Cloud Storage CORS behavior](https://docs.cloud.google.com/storage/docs/cross-origin).
+
+Cloud Storage delivers [usage and storage logs](https://docs.cloud.google.com/storage/docs/access-logs)
+to the private log bucket. Its analytics group has object-create permission there and no
+permission on the raw bucket. A lifecycle rule deletes log objects at age 30 days, with soft
+delete disabled for these logs (#433, ruling 33). Log contents, including request URIs, may
+contain sensitive information and are restricted to break-glass access. The pipeline and
+project Owner retain their infrastructure privileges. Log delivery can be delayed or incomplete.
+
+The staging and production plan tests cover these resources and the upload permission set.
+Before enabling the server setting, read back the actual bucket and log permissions, including
+inherited grants and the legacy Cloud Build account (#602). Verify the server can create,
+verify and promote a test object but cannot list, overwrite, delete or access the logs.
+Verify log delivery and confirm the protection of session credentials in logs. The live checks
+and upload activation are pending. Production currently plans neither bucket, role nor grant.
 
 ## The master tool
 

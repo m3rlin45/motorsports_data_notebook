@@ -75,6 +75,11 @@ run "production_has_identity" {
   }
 
   assert {
+    condition     = module.platform.raw_bucket == "" && !strcontains(output.settings, "INFERNO_RAW_BUCKET=")
+    error_message = "Production must have no raw upload bucket or upload setting yet."
+  }
+
+  assert {
     condition     = output.iap == "master"
     error_message = "Production's pipeline must check the master tool through IAP."
   }
@@ -146,6 +151,18 @@ run "the_switch_and_the_slot_asked_for_make_one_slot" {
       && output.mail_key_secret == "projects/inferno-racing-prod/secrets/resend-api-key"
     )
     error_message = "With the switch on and the slot asked for besides, there is not exactly one slot, one grant and the one reference."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.raw) == 0
+      && length(google_storage_bucket.raw_access_log) == 0
+      && length(google_project_iam_custom_role.raw_upload) == 0
+      && length(google_storage_bucket_iam_member.server_uploads_raw) == 0
+      && length(google_storage_bucket_iam_member.storage_writes_raw_access_log) == 0
+      && !contains(keys(local.program_settings["server"]), "INFERNO_RAW_BUCKET")
+    )
+    error_message = "Production must have no raw upload storage resources, IAM grants or startup setting yet."
   }
 }
 
