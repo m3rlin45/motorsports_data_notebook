@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -73,6 +74,10 @@ class TestRounded:
         assert again.lap_time_at(0.9) == got.lap_time_at(0.9)
         assert got.fed == {**export.fed, "use": 0.9}
 
+    def test_the_wet_fed_use_is_rounded_with_the_rest(self, export) -> None:
+        exp = replace(export, fed={**export.fed, "wet": {"use": 0.612345678, "sessions": 2}})
+        assert exp.rounded(7).fed["wet"] == {"use": 0.6123457, "sessions": 2}
+
     def test_the_committed_json_reads_back_bit_for_bit(self, export, tmp_path: Path) -> None:
         got = export.rounded(7)
         sx.write_exports({("KK-F", "oval"): got}, tmp_path, [], {})
@@ -130,7 +135,9 @@ class TestCars:
         made = {"at_utc": "2026-12-12T00:00:00+00:00", "commit": "abc", "dataset_sessions": 3}
         sim = SimpleNamespace(tracks={"oval": track}, full={"KK-F": None})
         own = {"use": 0.9, "layouts": {"oval": {"use": 0.9, "sessions": 4}}}
-        fed = {"KK-F": own, "KK-F-V2": own}
+        wet = {"use": 0.6, "layouts": {"oval": {"use": 0.62, "sessions": 2}}}
+        carried = {"use": 0.6, "layouts": {}, "from": ["KK-F"]}
+        fed = {"KK-F": {**own, "wet": wet}, "KK-F-V2": {**own, "wet": carried}}
         monkeypatch.setattr(pg, "load_sim", lambda *a, **k: sim)
         monkeypatch.setattr(
             pg, "held_out_drive", lambda *a: (SimpleNamespace(model=model), fed, None)
@@ -156,6 +163,35 @@ class TestCars:
         assert data["made"] == made and data["exports"] == index["files"][0]["exports"]
         assert all(exp.made == made and exp.car == "KK-F" for exp in exports)
         assert cars["KK-F"].grip == model.grip
+        # each export carries its raw car's wet fed use, and where it is from
+        by_car = {exp.raw_car: exp.fed["wet"] for exp in exports}
+        assert by_car["KK-F"]["use"] == 0.62 and by_car["KK-F"]["sessions"] == 2
+        assert by_car["KK-F-V2"]["use"] == 0.6 and "KK-F" in by_car["KK-F-V2"]["from"]
+
+
+class TestWetFed:
+    WET = {
+        "use": 0.58,
+        "layouts": {"a": {"use": 0.5, "sessions": 4}, "b": {"use": 0.66, "sessions": 5}},
+    }
+
+    def test_the_layouts_own_where_the_raw_car_has_run_it_in_the_wet(self) -> None:
+        got = sx.wet_fed(self.WET, "a")
+        assert got["use"] == 0.5 and got["sessions"] == 4 and got["layouts"] == ["a", "b"]
+        assert "at this layout" in got["from"]
+
+    def test_else_the_median_over_its_wet_layouts(self) -> None:
+        got = sx.wet_fed(self.WET, "c")
+        assert got["use"] == 0.58 and got["sessions"] == 0 and "median" in got["from"]
+
+    def test_else_the_car_models(self) -> None:
+        got = sx.wet_fed({"use": 0.7, "layouts": {}, "from": ["KK-F"]}, "a")
+        assert got == {
+            "use": 0.7,
+            "from": "the car model's raw cars with wet sessions (KK-F)",
+            "sessions": 0,
+            "layouts": [],
+        }
 
 
 def _committed() -> tuple[dict, dict, dict[str, dict]]:

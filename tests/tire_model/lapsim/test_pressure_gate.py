@@ -152,6 +152,54 @@ class TestFedLaps:
         assert got.loc["s1", "lap_time_s"] == 61.5 and got.loc["s1", "laps"] == 4
         assert got.loc["s4", "lap_time_s"] == 61.0 and got.loc["s4", "laps"] == 3
 
+    def test_a_wet_sessions_when_asked(self):
+        got = pg.fed_laps(self._index(), "wet").set_index("session_id")
+        assert list(got.index) == ["s2"]
+        assert got.loc["s2", "lap_time_s"] == 70.0 and got.loc["s2", "laps"] == 3
+
+
+class TestFedUses:
+    """The wet fed use beside the dry one, per raw car."""
+
+    def _fed(self, track, uses):
+        from motorsports_data_notebook.tire_model.lapsim import solver as sv
+        from .test_car_gate import CAR
+
+        rows = []
+        for (raw_car, date), use in uses.items():
+            lap = sv.simulate_lap(track, CAR, use)
+            rows.append(
+                {
+                    "raw_car": raw_car,
+                    "layout_id": "oval",
+                    "date": date,
+                    "session_id": f"{raw_car}-{date}-{use}",
+                    "lap_time_s": lap.lap_time_s,
+                }
+            )
+        return pd.DataFrame(rows)
+
+    def test_a_raw_cars_wet_sessions_and_its_models_where_it_has_none(self):
+        track = _oval_track()
+        tracks = {"oval": track}
+        dry = self._fed(track, {("a", "d1"): 0.85, ("b", "d1"): 0.9})
+        wet = self._fed(track, {("a", "w1"): 0.55, ("a", "w2"): 0.65})
+        got = pg.fed_uses(cg.Drive(_model()), tracks, dry, wet)
+        assert got["a"]["use"] == pytest.approx(0.85, abs=1e-4)
+        assert got["a"]["wet"]["use"] == pytest.approx(0.60, abs=1e-4)
+        assert got["a"]["wet"]["layouts"]["oval"]["sessions"] == 2
+        # a raw car with no wet session takes its car model's
+        assert got["b"]["wet"]["use"] == got["a"]["wet"]["use"]
+        assert got["b"]["wet"]["layouts"] == {} and got["b"]["wet"]["from"] == ["a"]
+
+    def test_no_wet_session_no_wet_side(self):
+        track = _oval_track()
+        dry = self._fed(track, {("a", "d1"): 0.85})
+        got = pg.fed_uses(cg.Drive(_model()), {"oval": track}, dry, dry.iloc[:0])
+        assert "wet" not in got["a"]
+        want = cg.fed_use(_model(), {"oval": track}, dry)
+        assert got["a"]["use"] == want["a"]["use"] and got["a"]["layouts"] == want["a"]["layouts"]
+
 
 def _row(raw_car, date, session, stint, corner, arm, d, form="heat", pick=0, **over):
     return {

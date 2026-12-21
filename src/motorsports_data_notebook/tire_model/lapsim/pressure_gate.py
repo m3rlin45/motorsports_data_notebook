@@ -379,6 +379,12 @@ def date_folds(prod: Production, k: int = DATE_FOLDS) -> list[list[str]]:
 
 @dataclass
 class Sim:
+    """What gate C3 fits from, read once: the car tables and build laps by
+    family, the air, the tracks, each car's own fit (``full``) with its
+    days' shift points and gears, the laps the fed use is read from
+    (``fed``: one row per dry session, its median flying lap; ``fed_wet``:
+    the same of the wet sessions) and the dry build laps of the model cars
+    binned in both frames."""
 
     root: Path
     tracks_dir: Path | None
@@ -396,13 +402,20 @@ class Sim:
     fed: pd.DataFrame
     sensor: dict[tuple[str, int], tuple[Any, str, bool]]
     tyres: dict[tuple[str, int], Any]
+    fed_wet: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
-def fed_laps(index: pd.DataFrame) -> pd.DataFrame:
+def fed_laps(index: pd.DataFrame, condition: str = "dry") -> pd.DataFrame:
+    """Per session of ``condition`` (the dry ones unless asked) of the lap
+    index, its median flying lap, as the pressure model takes a cell's
+    (``cleaning``'s lap filter without the TPMS: full laps of at least the
+    shortest lap time and within the slowest-lap limit of their stint's
+    best), where three such laps stand: ``session_id, car, date,
+    layout_id, lap_time_s, laps``."""
     from ..cleaning import FilterConfig
 
     cfg = FilterConfig()
-    own = index[(index["condition"] == "dry") & (index["lap_type"] == "full")]
+    own = index[(index["condition"] == condition) & (index["lap_type"] == "full")]
     own = own[own["lap_time_s"] >= cfg.min_lap_time_s]
     best = own.groupby(["session_id", "stint_id"])["lap_time_s"].transform("min")
     own = own[own["lap_time_s"] <= cfg.max_lap_time_vs_best_pct * best]
@@ -467,6 +480,7 @@ def load_sim(
         fed=cm.as_family(fed_laps(index)),
         sensor=hg.sensor_lap_bins(root, keys),
         tyres=hg.tyres_frame_lap_bins(root, keys, tracks_dir=tracks_dir, cache_dir=cache_dir),
+        fed_wet=cm.as_family(fed_laps(index, "wet")),
     )
 
 
@@ -631,10 +645,13 @@ class SimCell:
             lap_time_s=float(lap_time_s), q=q, out_s=out_s, out_q=out_q, source="direct"
         )
 
-    def use(self, arm: str, raw_car: str) -> float:
+    def use(self, arm: str, raw_car: str, condition: str = "dry") -> float:
         """The fed use of ``raw_car`` as ``arm``'s car reads it (NaN
-        where the raw car has no dry session at another layout)."""
-        return float((self.fed.get(arm) or {}).get(raw_car, {}).get("use", float("nan")))
+        where the raw car has no dry session at another layout); with
+        ``condition="wet"`` its wet fed use (:func:`fed_uses`; NaN where
+        the cell carries none)."""
+        own = (self.fed.get(arm) or {}).get(raw_car, {})
+        return float(own.get("use" if condition == "dry" else "use_wet", float("nan")))
 
 
 def sim_cell(sim: Sim, raw_car: str, layout_id: str, share: ShareParams) -> SimCell | None:
@@ -749,9 +766,58 @@ def without_sessions(tables: smp.CarTables, held: set[str]) -> smp.CarTables:
     )
 
 
+def fed_uses(
+    drive: cg.Drive, tracks: dict[str, trk.TrackModel], dry: pd.DataFrame, wet: pd.DataFrame
+) -> dict[str, dict]:
+    """The fed use per raw car (:func:`~.car_gate.fed_use` of its dry
+    sessions ``dry``) with its **wet fed use** under ``"wet"``: the same
+    reading of its wet sessions ``wet`` (:func:`fed_laps` of the wet), each
+    session's median flying lap solved as a lower use of the same car on
+    the dry track (gate D2's null, which is how the wet is driven, and how
+    ``meta.use_range_wet`` is read), the median over a layout's sessions
+    and then over the raw car's layouts.
+
+    A raw car with no wet session takes its car model's: the median over
+    the wet fed uses of the model's raw cars that have one (the KK-F-V2 is
+    a powertrain of the KK-F and is driven with the same model), with no
+    layout of its own and ``"from"`` naming them. A raw car has no
+    ``"wet"`` where no raw car of the model has a wet session."""
+    fed = cg.fed_use(drive, tracks, dry)
+    own = cg.fed_use(drive, tracks, wet) if len(wet) else {}
+    if not own:
+        return fed
+    carried = {
+        "use": float(np.median([v["use"] for v in own.values()])),
+        "layouts": {},
+        "spread": float("nan"),
+        "from": sorted(own),
+    }
+    return {car: {**got, "wet": own.get(car, carried)} for car, got in fed.items()}
+
+
+def _fed_left(
+    dry: pd.DataFrame, wet: pd.DataFrame, family: str, held: set[str]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The fed laps of ``family``, dry and wet, without the sessions ``held``."""
+
+    def _left(fed: pd.DataFrame) -> pd.DataFrame:
+        if fed.empty:
+            return fed
+        return fed[(fed["car"] == family) & ~fed["session_id"].astype(str).isin(held)]
+
+    return _left(dry), _left(wet)
+
+
 def held_out_drive(
     sim: Sim, family: str, held: set[str]
 ) -> tuple[cg.Drive | None, dict, pd.DataFrame]:
+    """A car with the sessions ``held`` out of everything it is made of,
+    at every layout: ``(drive, fed, rows)``. The car model is fitted from
+    the sample tables without them, its limit, its driver's braking use
+    and its typical use read on the laps that are left (as a fold of gate
+    C3, with sessions in place of a day); ``fed`` is the fed use per raw
+    car from the sessions that are left, the dry and the wet
+    (:func:`fed_uses`), and ``rows`` the build laps that are left."""
     tables = without_sessions(ch.car_only(sim.tables, family), held)
     rows = sim.rows[~sim.rows["session_id"].astype(str).isin(held)]
     best = cg.day_best_laps(rows, family)
@@ -774,8 +840,8 @@ def held_out_drive(
     ranged = cm.CarModel.from_json(drive.model.to_json())
     ranged.meta = {**drive.model.meta, "use_range": cg.use_range(drive, sim.tracks, rows, family)}
     drive = drive.but(model=ranged)
-    left = sim.fed[(sim.fed["car"] == family) & ~sim.fed["session_id"].astype(str).isin(held)]
-    return drive, cg.fed_use(drive, sim.tracks, left), rows
+    left = _fed_left(sim.fed, sim.fed_wet, family, held)
+    return drive, fed_uses(drive, sim.tracks, *left), rows
 
 
 LEAKS = ("tracks", "cars", "compounds", "cleaning")
@@ -813,9 +879,15 @@ class SignalStore:
 
 @dataclass
 class FoldSim:
-    """The simulation's side of a strict fold (:func:`fold_sim`): what the car is made of with the
-    fold's sessions out of it.
-    """
+    """The simulation's side of a strict fold (:func:`fold_sim`): what the
+    car is made of with the fold's sessions out of it. ``tracks`` are the
+    tracks the car is fitted and driven on (the fold's own where it has
+    one, the committed one elsewhere; a layout with neither is not
+    there), ``tables`` the sample tables of the sessions left (laid on
+    those tracks), ``rows`` and ``fed`` the build laps and fed laps of the
+    lap index made without the fold's sessions (``fed_wet``: the wet
+    sessions' fed laps), ``lap_time`` their lap times and ``no_track`` the
+    layouts whose own track could not be built."""
 
     tracks: dict[str, trk.TrackModel]
     tables: smp.CarTables
@@ -823,6 +895,7 @@ class FoldSim:
     fed: pd.DataFrame
     lap_time: pd.Series
     no_track: set[str]
+    fed_wet: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def fold_sim(
@@ -884,6 +957,8 @@ def fold_sim(
     rows = rows[rows["layout_id"].isin(set(tracks))].reset_index(drop=True)
     fed = cm.as_family(fed_laps(index))
     fed = fed[fed["layout_id"].isin(set(tracks))].reset_index(drop=True)
+    fed_wet = cm.as_family(fed_laps(index, "wet"))
+    fed_wet = fed_wet[fed_wet["layout_id"].isin(set(tracks))].reset_index(drop=True)
     return FoldSim(
         tracks=tracks,
         tables=tables,
@@ -891,12 +966,21 @@ def fold_sim(
         fed=fed,
         lap_time=rows.set_index(["session_id", "lap_num"])["lap_time_s"],
         no_track=no_track,
+        fed_wet=fed_wet,
     )
 
 
 def fold_drive(
     sim: Sim, fold: FoldSim, family: str, held: set[str]
 ) -> tuple[cg.Drive | None, dict, pd.DataFrame]:
+    """:func:`held_out_drive` of a strict fold: the car made, as
+    :func:`load_sim` makes it, of ``fold`` alone (:func:`fold_sim`): its
+    model fitted on the sample tables of the sessions left, its shift
+    points and gears per day from that fit (a day with no session left
+    has none, as a day never logged), its braking use read on the laps
+    left, its limit and typical use on their best laps, on the fold's
+    tracks; ``fed`` from the fed laps left, the dry and the wet
+    (:func:`fed_uses`)."""
     own = ch.car_only(fold.tables, family)
     best = cg.day_best_laps(fold.rows, family)
     if own.throttle.empty or best.empty:  # no build lap of the car is left
@@ -916,8 +1000,8 @@ def fold_drive(
         "use_range": cg.UseRanges(drive, fold.tracks, fold.rows, family),
     }
     drive = drive.but(model=ranged)
-    left = fold.fed[(fold.fed["car"] == family) & ~fold.fed["session_id"].astype(str).isin(held)]
-    return drive, cg.fed_use(drive, fold.tracks, left), fold.rows
+    left = _fed_left(fold.fed, fold.fed_wet, family, held)
+    return drive, fed_uses(drive, fold.tracks, *left), fold.rows
 
 
 def seen_cell(
@@ -931,6 +1015,20 @@ def seen_cell(
     *,
     fold_decides: bool = False,
 ) -> SimCell | None:
+    """The simulation's side of a cell the car *has* run, for a fold that
+    holds the sessions ``held`` out: the simulation as the heat source
+    where the calculator has logged laps. **The holdout applies to every
+    model under the entry**: the car model, its limit, the driver's
+    braking use and the typical use (:func:`held_out_drive`); the track's
+    curvature (``track``: :func:`track_without`); the frame factor (the
+    car's build laps that are left at the layout, per kind of source; its
+    other layouts' where the layout has too few of that kind); and the
+    fed use (the raw car's own sessions that are left at the layout; the
+    median over its layouts where it has none; the wet fed use likewise
+    from its wet sessions that are left, ``use_wet``). ``memo`` keeps a fold's
+    car per family between cells. With ``fold_decides`` whether the cell
+    has a car is the fold's alone (``memo``'s car of the sessions left),
+    not the run's; given a ``track`` the cell is on it."""
     family = cm.family_of(raw_car)
     if not fold_decides and family not in sim.full:
         return None
@@ -946,6 +1044,9 @@ def seen_cell(
         car: {**own, "use": own["layouts"].get(layout_id, own)["use"]}  # the layout's own first
         for car, own in carried.items()
     }
+    for own in fed.values():
+        if "wet" in own:
+            own["use_wet"] = own["wet"]["layouts"].get(layout_id, own["wet"])["use"]
     build = rows[(rows["car"] == family) & (rows["basis"] == "dry")]
     heats = pr.heats_frame(
         build[["session_id", "lap_num", "layout_id"]], sim.sensor, sim.tyres, share
@@ -2929,6 +3030,53 @@ def holdout_rows(
     fold_tracks: dict[str, trk.TrackModel | None] | None = None,
     signals: SignalStore | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """One fold of production's holdout scored on one fit by every arm of
+    :data:`HOLDOUT_ARMS`: ``(rows, sessions)``. ``rows`` are
+    ``validate._score_fold_laps``'s (every scored lap and tyre, calculator
+    inputs) with ``arm``. ``calculator`` is the fold model as it stands,
+    the standing holdout's own rows. The others are the same fit with the
+    session's cell and condition answered by the simulated stack, **in
+    which the fold's held-out sessions are out of every model**
+    (:func:`seen_cell`): ``table`` reads a pace table's knots at the lap
+    time typed in, the entry's own lap being that of the fed use;
+    ``direct`` drives the lap of the typed lap time in the session's air
+    (:meth:`SimCell.direct_entry`), ``direct_setup`` with the day's logged
+    shift point and gears as well. A wet session is the same car
+    at a lower use on the dry track (gate D2: no wet term); the ``served``
+    arm's wet entry is the table at the raw car's wet fed use, read from
+    the wet sessions left (:func:`fed_uses`). ``sessions``
+    says per held-out session which arms have an entry and, where one has
+    none, why.
+
+    With ``heat_frame="tyres"`` the fold is fitted on heat in the tyres'
+    frame (#376), its logged entries are of the same series, and every
+    simulated entry is served with a frame factor of 1: the sensor kind of
+    a session (``source``, still reported) is read by nothing. The frame in
+    force must be the fold's (``sim``'s logged laps were read in it; the
+    worker sets both, :func:`_score_job`): a mixed run is an error.
+
+    ``model`` is the fold's fit when it is already made (:func:`fold_model`
+    of ``ids``); else it is fitted here. With the ``calculator`` arm alone
+    (:func:`needs_simulation`) nothing of the simulation is read and
+    ``sim`` may be None: ``sessions`` then has the same columns, the
+    simulation's own empty.
+
+    ``leaks`` are what of :data:`LEAKS` the fold keeps as the holdout had
+    it before the strict holdout (none by default: strict): without
+    ``tracks`` the simulated arms are driven on
+    ``fold_tracks`` (the fold's own, built without its sessions, None where
+    the sessions left cannot support one; the heat is laid on them by the
+    caller, :func:`..heat_frame.laid_on`), without ``cars`` the car is
+    made of the sessions left alone (:func:`fold_sim`, :func:`fold_drive`,
+    reading each session's signals from ``signals``), without
+    ``cleaning`` the drifting tyres are flagged on the threshold of the
+    sessions left (:func:`..cleaning.holding_out`), the held-out ones'
+    judged against it too, without ``compounds`` a held-out session is
+    scored with the compound the
+    driver would type (a human label or a condition seed) and with the
+    car's own K of the condition where it has neither: ``labels`` are not
+    read. Every row says whether its session's compound is known
+    (``compound_known``)."""
     from ..cleaning import holding_out
     from ..heat_frame import SENSOR, HeatFrameError, current, frame_of
     from ..sim_entries import answer
@@ -2976,7 +3124,8 @@ def holdout_rows(
         kinds = _lap_kinds(prod.root, prep.flying[["session_id", "lap_num", "car"]])
     columns = ["session_id", "car", "raw_car", "track", "condition", "source", "why"]
     columns += [f"served_{name}" for name in (served_rules, *served_steps)]
-    columns += ["use", "table_status", *HOLDOUT_ARMS[1:], "fold_track", "compound_known"]
+    columns += ["use", "use_wet", "table_status", *HOLDOUT_ARMS[1:], "fold_track"]
+    columns += ["compound_known"]
 
     layout_of = {str(k): str(v) for k, v in meta["layout_id"].items()}
 
@@ -3099,6 +3248,8 @@ def holdout_rows(
                 else:
                     with clock("table"):
                         entries["table"] = src.entry(factor, use=use)
+                    # what ships: the cell served in the dry and in the session's condition
+                    wet_use = cell.use("sim", raw_car, "wet")
                     for name in (served_rules, *served_steps):
                         with clock("serve"):
                             got, how = srv.serve_cell(
@@ -3110,6 +3261,7 @@ def holdout_rows(
                                 use,
                                 ("dry", cond),
                                 srv.RULES[name],
+                                wet_use=wet_use if np.isfinite(wet_use) else None,
                             )
                         note[f"served_{name}"] = how.get(cond, "")
                         if how.get(cond) == srv.SIM:
@@ -3120,6 +3272,7 @@ def holdout_rows(
                                 )
                         served_models["served" if name == served_rules else f"served:{name}"] = got
                     note["use"] = use
+                    note["use_wet"] = wet_use
                     note["table_status"] = src.status(typed)
                 if src is not None and np.isfinite(typed) and "direct" in arms:
                     entries["direct"] = cell.direct_entry(raw_car, date, sid, typed, factor)

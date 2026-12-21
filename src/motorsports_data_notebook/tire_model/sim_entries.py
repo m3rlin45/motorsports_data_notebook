@@ -1,5 +1,30 @@
-"""Write simulated entries only to a shipped artifact fitted on tire-frame heat. Holdout folds build
-their own simulation inputs without reading the committed export.
+"""Simulated entries in ``tire_model.json`` (the cutover; #208's adoption).
+
+After the pressure model is fitted on logged heat in the tyres' frame
+(#376), the cells the lap simulation covers are served from the committed
+export of simulated laps (``data/lapsim/exports``,
+:mod:`.lapsim.sim_export`): per raw car and committed track, the pace
+table's laps split through this fit's own shares, read at the raw car's
+fed use, placed by the shipping rules of :mod:`.lapsim.served`, the same
+code the standing holdout's ``served`` arm is scored with.
+
+- **Only the shipped artifact.** :func:`place_simulated` runs where
+  ``tire_model.json`` is written (``build_warmup_table(write_artifacts=
+  True)``), never in a fold's fit: a fold's calculator stays logged, and the
+  export, which has seen every session, never answers a held-out one.
+- **Only the tyres' frame.** A simulated lap meets the fit with no factor
+  only there; a model fitted on the sensor's series gets no simulated row
+  (``simulation.placed`` false, with the reason).
+- **The cells.** A raw car's export at a layout serves the track the
+  layout is the main layout of (its venue's ``default_layout``), in each of
+  :data:`SIM_CONDITIONS`: the dry at the export's fed use, the wet at its
+  wet fed use (``fed.wet``), the wet car run on the same track. Every cell
+  with a committed track and a car model so has a dry and a wet row.
+- **What it says it did.** ``simulation`` records the export's making, the
+  conditions, the rules and GSI's attribution; ``entry_coverage`` is, per
+  cell the calculators offer, which kind of row each lookup answers with
+  (:func:`coverage`). Every cell whose answers are all logged reads exactly
+  as it did before the placement (:func:`unmoved`).
 """
 
 from __future__ import annotations
@@ -200,7 +225,18 @@ def place_simulated(
             notes[(track, raw)] = "no fed use"
             continue
         src = SimSource.of(exp, shares[raw])
-        out, why = srv.serve_cell(out, src, ones, track, raw, use, conditions, srv.SHIPPING)
+        wet = (exp.fed.get("wet") or {}).get("use")
+        out, why = srv.serve_cell(
+            out,
+            src,
+            ones,
+            track,
+            raw,
+            use,
+            conditions,
+            srv.SHIPPING,
+            wet_use=None if wet is None else float(wet),
+        )
         for cond, how in why.items():
             if how != srv.SIM:
                 notes[(track, raw, cond)] = how

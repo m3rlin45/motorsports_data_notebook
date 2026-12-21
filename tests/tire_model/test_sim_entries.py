@@ -29,7 +29,12 @@ def exports_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     exp = pace.build_table(_ranged(_model(), oval=(0.80, 0.97)), track).laps_export()
     exp.layout_id = TRACK
     exp.raw_car = "r"
-    exp.fed = {"use": 0.9, "from": "test", "sessions": 3}
+    exp.fed = {
+        "use": 0.9,
+        "from": "test",
+        "sessions": 3,
+        "wet": {"use": 0.6, "from": "test", "sessions": 2, "layouts": [TRACK]},
+    }
     out = tmp_path_factory.mktemp("exports")
     sx.write_exports({("r", TRACK): exp}, out, [{"car": "z", "why": "#378: never logged"}], {})
     return out
@@ -76,13 +81,14 @@ class TestPlace:
         exp = exp.rounded(sx.DIGITS)  # as the export is committed and served
         assert lap == exp.lap_time_at(0.9)
         assert _lookup_g2(got, TRACK, "r", "dry", "fl")[0] == dry["q_typ_by_corner"]["fl"]
-        # the wet: the dry table read at the logged wet lap time, which is kept
+        # the wet: the wet car on the same track, the table at the export's wet fed use,
+        # its own simulated lap time before the pooled car's logged one (68 s)
         wet = next(r for r in raw if r["condition"] == "wet")
-        assert _lookup_lap_time(got, TRACK, "r", "wet")[0] == 68.0
+        assert _lookup_lap_time(got, TRACK, "r", "wet")[0] == exp.lap_time_at(0.6)
         src = SimSource.of(exp, shares_of(model)["r"])
-        want = src.entry(np.ones(4), lap_time_s=68.0).q
+        want = src.entry(np.ones(4), use=0.6).q
         assert [wet["q_typ_by_corner"][c] for c in ("fl", "fr", "rl", "rr")] == list(want)
-        assert [r["source"] for r in got[RAW_LAP] if r["car"] == "r"] == ["sim"]  # the dry only
+        assert [r["source"] for r in got[RAW_LAP] if r["car"] == "r"] == ["sim", "sim"]
         assert got["simulation"]["attribution"] == sx.ATTRIBUTION
 
     def test_coverage_says_which_rows_answer(self, exports_dir) -> None:
@@ -108,14 +114,34 @@ class TestPlace:
         # a simulated row answers only its own condition: the wet reads the logged rows
         assert (wet["heat"], wet["lap_time"]) == ("logged", "logged") and "reason" in wet
 
-    def test_no_wet_row_without_a_logged_wet_lap_time(self, exports_dir) -> None:
+    def test_a_wet_row_needs_no_logged_wet_lap_time(self, exports_dir) -> None:
         model = _tyres_model()
         model["lap_time_typ_by_track_car_cond"] = [
             r for r in model["lap_time_typ_by_track_car_cond"] if r["condition"] != "wet"
         ]
         got = se.place_simulated(model, exports_dir)
         raw = [r for r in got[RAW_HEAT] if r["car"] == "r"]
-        assert [r["condition"] for r in raw] == ["dry"]  # a dry pace is no wet prefill
+        assert sorted(r["condition"] for r in raw) == ["dry", "wet"]
+        wet = next(
+            r
+            for r in got["entry_coverage"]
+            if (r["track_canonical"], r["car"], r["condition"]) == (TRACK, "r", "wet")
+        )
+        assert (wet["heat"], wet["lap_time"], wet["curve"]) == ("sim", "sim", "sim")
+
+    def test_no_wet_row_without_a_wet_fed_use(self, exports_dir, tmp_path: Path) -> None:
+        (exp,), index = sx.load_exports(exports_dir)
+        del exp.fed["wet"]
+        sx.write_exports({("r", TRACK): exp}, tmp_path, index["notes"], {})
+        got = se.place_simulated(_tyres_model(), tmp_path)
+        raw = [r for r in got[RAW_HEAT] if r["car"] == "r"]
+        assert [r["condition"] for r in raw] == ["dry"]  # the dry fed use is no wet prefill
+        wet = next(
+            r
+            for r in got["entry_coverage"]
+            if (r["track_canonical"], r["car"], r["condition"]) == (TRACK, "r", "wet")
+        )
+        assert wet["heat"] == "logged" and "no wet fed use" in wet["reason"]
 
 
 class TestNotPlaced:
