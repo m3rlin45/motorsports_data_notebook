@@ -20,7 +20,7 @@ from .energy_balance import (
 )
 
 CORNERS = ("fl", "fr", "rl", "rr")
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 RAW_CAR_TABLES = {
     "g2_typ_by_track_car_cond": "g2_typ_by_track_raw_car_cond",

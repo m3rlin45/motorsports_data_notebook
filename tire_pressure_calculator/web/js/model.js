@@ -10,7 +10,7 @@
 export const P_ATM_BAR = 1.0;
 export const T_ZERO_C_TO_K = 273.15;
 
-export const SUPPORTED_SCHEMA_VERSION = 5;
+export const SUPPORTED_SCHEMA_VERSION = 6;
 
 export const RAW_CAR_TABLES = {
   g2_typ_by_track_car_cond: 'g2_typ_by_track_raw_car_cond',

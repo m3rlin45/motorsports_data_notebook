@@ -1295,12 +1295,12 @@ def test_the_chains_averaged_fallbacks_read_logged_rows_only() -> None:
 
 @pytest.mark.parametrize(
     "artifact",
-    [{}, None] + [{"schema_version": v} for v in (4, 6, None, "5", "invalid", 5.5, True, {})],
+    [{}, None] + [{"schema_version": v} for v in (4, 5, 7, None, "6", "invalid", 5.5, True, {})],
 )
 def test_load_model_rejects_unsupported_schema_versions(tmp_path: Path, artifact: object) -> None:
     (tmp_path / "tire_model.json").write_text(json.dumps(artifact))
 
-    with pytest.raises(ValueError, match="tire_model.json.*schema_version.*expected 5"):
+    with pytest.raises(ValueError, match="tire_model.json.*schema_version.*expected 6"):
         _load_model(tmp_path)
 
 
