@@ -80,6 +80,12 @@ internal sealed record Side(
 
     public byte[] ViewBindingHash { get; } = World.MadeUp();
 
+    public Guid LedgerOperation { get; } = Guid.CreateVersion7();
+
+    public Guid LedgerEvent { get; } = Guid.CreateVersion7();
+
+    public Guid LedgerVaultOnlyEvent { get; } = Guid.CreateVersion7();
+
     /// <summary>The owner's address.</summary>
     public string OwnerAddress => $"owner@{Name}.example";
 
@@ -299,6 +305,32 @@ internal sealed record TwoTeams(
                 ("addressChangeHash", side.AddressChangeHash),
                 ("when", When),
                 ("later", Later)
+            );
+        }
+
+        // A has one event with neither copy confirmed and another with only its source copy.
+        // B's two events have both confirmations. The sign-in service's operator-owned ledger
+        // reads the transaction or outstanding copies, independently of which team made a change.
+        foreach (var side in new[] { A, B })
+        {
+            await connection.RunAsync(
+                """
+                insert into operator.security_ledger
+                    (id, at, transaction_id, kind, account_id, team_id, target_id, role, state, copied_at, protected_at)
+                values (@event, @when, @operation, 'membership-created', @owner, @team, @membership, 'owner', 'unscoped',
+                        case when @confirmed then @when end, case when @confirmed then @when end),
+                       (@vaultOnly, @when + interval '1 second', @operation, 'address-changed', @owner, null, null, null, null,
+                        @when, case when @confirmed then @when end)
+                """,
+                cancel,
+                ("event", side.LedgerEvent),
+                ("vaultOnly", side.LedgerVaultOnlyEvent),
+                ("operation", side.LedgerOperation),
+                ("owner", side.Owner),
+                ("team", side.Team),
+                ("membership", OwnerMembership),
+                ("when", When),
+                ("confirmed", side == B)
             );
         }
 
@@ -541,6 +573,7 @@ internal static class ServerAlone
         statement.CrossesTeams ? Sender.SignIn
         : statement.File == Path.Combine("Data", "TeamSql.cs") ? Sender.Server
         : statement.File == Path.Combine("Data", "SignInSql.cs") ? Sender.SignIn
+        : statement.File == Path.Combine("Data", "SecurityLedger.cs") ? Sender.SignIn
         : statement.File == Path.Combine("Data", "SystemSql.cs") ? Sender.System
         : statement.File == Path.Combine("Data", "MasterSql.cs") ? Sender.Master
         : null;
@@ -609,6 +642,7 @@ internal static class ServerAlone
         for (var run = 0; run < sample.Runs; run++)
         {
             await world.PlantAsync(superuser, tables, cancel);
+            await sample.PrepareAsync(senders, run);
             var before = await tables.RowsAsync(superuser, cancel);
             Answered answer;
             try

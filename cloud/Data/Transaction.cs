@@ -63,6 +63,13 @@ internal sealed class Transaction
         Actor = actor;
     }
 
+    internal async Task NameLedgerOperationAsync(Guid operation)
+    {
+        await using var name = new NpgsqlCommand("select set_config('recovery.transaction_id', @operation, true)", connection, transaction);
+        name.Parameters.AddWithValue("operation", operation.ToString("D"));
+        await name.ExecuteNonQueryAsync(cancel);
+    }
+
     internal async Task WaitAtMostAsync(TimeSpan most)
     {
         await using var wait = new NpgsqlCommand("select set_config('lock_timeout', @most, true)", connection, transaction);
@@ -138,7 +145,7 @@ internal sealed class Transaction
 // refused a statement. Whatever the method had written is rolled back. The message says what the database said,
 // without the detail that can quote a row's values (a service's connections never ask for it, `Database.Open`),
 // and the driver's own exception is not handed out.
-public sealed class DatabaseException : Exception
+public class DatabaseException : Exception
 {
     internal DatabaseException(string message, string? sqlState = null, string? constraint = null)
         : base(message)
@@ -152,4 +159,16 @@ public sealed class DatabaseException : Exception
     internal string? Constraint { get; }
 
     internal bool IsUniqueViolationOf(string constraint) => SqlState == "23505" && Constraint == constraint;
+}
+
+
+// A security transaction may already have committed locally while its independent copy is
+// incomplete. Its outbox remains durable, so the drain can retry without repeating the change.
+public sealed class SecurityProtectionException(bool locallyApplied) : DatabaseException(
+    locallyApplied
+        ? "the security change committed locally; independent protection is incomplete"
+        : "security administration is restricted while independent protection is incomplete"
+)
+{
+    public bool LocallyApplied { get; } = locallyApplied;
 }

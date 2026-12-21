@@ -340,14 +340,14 @@ cloud-local-make-team TEAM OWNER ADDRESS:
         DATABASE_NAME="${DATABASE_NAME:-inferno_test}" DATABASE_USER="${DATABASE_USER:-signin@example.iam}" \
         dotnet run --project SignIn/InfernoCloud.SignIn.csproj -- make-team {{quote(TEAM)}} {{quote(OWNER)}} {{quote(ADDRESS)}}
 
-# OpenTofu's formatting, validity and plan tests for both environments (reads no state), and the deploy scripts.
+# OpenTofu's formatting, validity and plan tests for all environments (reads no state), and the deploy scripts.
 # Needs tofu and shellcheck on the PATH; CI runs the same checks (build-cloud.yml), with ShellCheck 0.12.0,
 # and says so where the desk's ShellCheck is another version.
 cloud-infra-check:
     #!/usr/bin/env bash
     set -euo pipefail
     tofu fmt -check -recursive -diff infra/
-    for environment in staging production; do
+    for environment in staging production vault; do
         tofu -chdir="infra/envs/$environment" init -backend=false -input=false -lockfile=readonly > /dev/null
         tofu -chdir="infra/envs/$environment" validate
         tofu -chdir="infra/envs/$environment" test

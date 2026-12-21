@@ -1,0 +1,135 @@
+# Independent status checks. These are observations of recovery infrastructure,
+# not authorization to open a recovered database.
+main:
+  steps:
+    - backup:
+        call: check_backup
+    - ledger:
+        call: check_transfer
+        args:
+          job: ${sys.get_env("LEDGER_TRANSFER")}
+    - operator_log:
+        call: check_transfer
+        args:
+          job: ${sys.get_env("OPERATOR_TRANSFER")}
+    - rehearsal:
+        call: check_rehearsal
+    - healthy:
+        return: "Recent database backup, transfers and rehearsal report"
+
+check_backup:
+  steps:
+    - list_sources:
+        call: http.get
+        args:
+          url: ${"https://backupdr.googleapis.com/v1/" + sys.get_env("VAULT") + "/dataSources"}
+          auth:
+            type: OAuth2
+          query:
+            pageSize: 100
+        result: sources
+    - initialize:
+        assign:
+          - matches: []
+    - each_source:
+        for:
+          value: source
+          in: ${default(map.get(sources.body, "dataSources"), [])}
+          steps:
+            - identify:
+                switch:
+                  - condition: ${map.get(source, ["dataSourceGcpResource", "cloudSqlInstanceDatasourceProperties", "name"]) == sys.get_env("SOURCE_INSTANCE") and map.get(source, "configState") == "ACTIVE"}
+                    assign:
+                      - matches: ${list.concat(matches, source)}
+    - require_source:
+        switch:
+          - condition: ${len(matches) != 1 or default(map.get(sources.body, "nextPageToken"), "") != ""}
+            raise: "Cannot identify exactly one protected production database"
+    - check_state:
+        switch:
+          - condition: ${map.get(matches[0], ["backupConfigInfo", "lastBackupState"]) != "SUCCEEDED"}
+            raise: "The most recent database backup did not succeed"
+    - check_age:
+        switch:
+          - condition: ${sys.now() - time.parse(matches[0].backupConfigInfo.lastSuccessfulBackupConsistencyTime) >= 72000}
+            raise: "The recovery point is at least 20 hours old"
+
+check_transfer:
+  params: [job]
+  steps:
+    - query_job:
+        call: http.get
+        args:
+          url: ${"https://storagetransfer.googleapis.com/v1/" + job}
+          auth:
+            type: OAuth2
+          query:
+            projectId: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+        result: job_info
+    - enabled:
+        switch:
+          - condition: ${job_info.body.status != "ENABLED"}
+            raise: '${"Transfer is disabled or deleted: " + job}'
+    - recent_successes:
+        call: http.get
+        args:
+          url: https://storagetransfer.googleapis.com/v1/transferOperations
+          auth:
+            type: OAuth2
+          query:
+            filter: '${json.encode_to_string({"projectId": sys.get_env("GOOGLE_CLOUD_PROJECT_ID"), "jobNames": [job], "transferStatuses": ["SUCCESS"]})}'
+            pageSize: 1
+        result: operations
+    - verify_recent:
+        switch:
+          - condition: ${len(default(map.get(operations.body, "operations"), [])) == 0}
+            raise: '${"No successful transfer: " + job}'
+    - verify_age:
+        assign:
+          - last_success: ${operations.body.operations[0].metadata}
+    - check_success:
+        switch:
+          - condition: ${sys.now() - time.parse(last_success.startTime) >= 7200 or int(default(map.get(last_success, ["counters", "objectsFromSourceFailed"]), "0")) != 0}
+            raise: '${"Transfer is stale or incomplete: " + job}'
+    - latest_operation:
+        call: http.get
+        args:
+          url: ${"https://storagetransfer.googleapis.com/v1/" + job_info.body.latestOperationName}
+          auth:
+            type: OAuth2
+        result: latest
+    - verify_latest:
+        switch:
+          - condition: ${latest.body.metadata.status == "FAILED" or latest.body.metadata.status == "ABORTED" or latest.body.metadata.status == "PAUSED"}
+            raise: '${"Transfer failed or paused: " + job}'
+
+check_rehearsal:
+  steps:
+    - list_reports:
+        call: http.get
+        args:
+          url: ${"https://storage.googleapis.com/storage/v1/b/" + sys.get_env("REHEARSAL_BUCKET") + "/o"}
+          auth:
+            type: OAuth2
+          query:
+            fields: "items(name,timeCreated),nextPageToken"
+        result: reports
+    - initialize:
+        assign:
+          - newest: 0
+          - latest: ""
+    - each_report:
+        for:
+          value: report
+          in: ${default(map.get(reports.body, "items"), [])}
+          steps:
+            - newer:
+                switch:
+                  - condition: ${time.parse(report.timeCreated) > newest}
+                    assign:
+                      - newest: ${time.parse(report.timeCreated)}
+                      - latest: ${report.name}
+    - report_recent:
+        switch:
+          - condition: ${sys.now() - newest > 3024000 or default(map.get(reports.body, "nextPageToken"), "") != "" or not text.match_regex(latest, "-ok[.]json$")}
+            raise: "The last recorded restore rehearsal failed or is missing or over 35 days old"

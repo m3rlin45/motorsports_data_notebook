@@ -22,6 +22,8 @@ public sealed partial class SignInDatabase(MainDatabase database)
 {
     internal const string Role = "signin_role";
 
+    public bool SecurityLedgerConfigured => database.SecurityLedgerConfigured;
+
     internal const string TeamMadeAction = "team made";
 
     /// <summary>Creates the team and owner invitation in one transaction for the make-team command.</summary>

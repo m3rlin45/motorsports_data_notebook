@@ -225,6 +225,70 @@ MasterSql.Teams
   text
     | select id, name, status from operator.team order by name, id
 
+SecurityLedgerSql.HasPreviousPending
+  file Data/SecurityLedger.cs
+  arguments LedgerOperation
+    @Id uuid
+    @team uuid
+  row Taken
+    is_taken boolean
+  text
+    | select exists (select from operator.security_ledger where protected_at is null and transaction_id <> @Id) as is_taken
+
+SecurityLedgerSql.Mark
+  file Data/SecurityLedger.cs
+  arguments LedgerMark
+    @Copied boolean
+    @Id uuid
+    @Protected boolean
+    @team uuid
+  row None
+  text
+    | update operator.security_ledger
+    | set copied_at = case when @Copied then coalesce(copied_at, clock_timestamp()) else copied_at end,
+    |     protected_at = case when @Protected then coalesce(protected_at, clock_timestamp()) else protected_at end
+    | where id = @Id
+
+SecurityLedgerSql.OfOperation
+  file Data/SecurityLedger.cs
+  arguments LedgerOperation
+    @Id uuid
+    @team uuid
+  row SecurityLedgerEvent
+    id uuid
+    at timestamp with time zone
+    kind text
+    account_id uuid
+    team_id uuid
+    target_id uuid
+    role text
+    prior_role text
+    state text
+    copied_at timestamp with time zone
+    protected_at timestamp with time zone
+  text
+    | select id, at, kind, account_id, team_id, target_id, role, prior_role, state, copied_at, protected_at from operator.security_ledger where transaction_id = @Id order by at, id
+
+SecurityLedgerSql.Pending
+  file Data/SecurityLedger.cs
+  arguments LedgerPending
+    @Independent boolean
+    @team uuid
+  row SecurityLedgerEvent
+    id uuid
+    at timestamp with time zone
+    kind text
+    account_id uuid
+    team_id uuid
+    target_id uuid
+    role text
+    prior_role text
+    state text
+    copied_at timestamp with time zone
+    protected_at timestamp with time zone
+  text
+    | select id, at, kind, account_id, team_id, target_id, role, prior_role, state, copied_at, protected_at from operator.security_ledger where copied_at is null or (@Independent and protected_at is null) order by at, id limit 100
+
 SignInAcrossTeamsSql.DeleteMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
   arguments AccountId

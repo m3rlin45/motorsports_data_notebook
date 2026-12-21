@@ -1926,7 +1926,13 @@ public static partial class SignInApi
     private static IResult Unavailable(ILogger logger, DatabaseException failed)
     {
         logger.LogError(failed, "The database failed a request of the sign-in API.");
-        return Results.Json(Refusal.Unavailable, ApiJson.Strict.Refusal, statusCode: 503);
+        return Results.Json(
+            failed is SecurityProtectionException protection
+                ? new Refusal(protection.LocallyApplied ? "protection-incomplete" : "protection-pending")
+                : Refusal.Unavailable,
+            ApiJson.Strict.Refusal,
+            statusCode: 503
+        );
     }
 }
 

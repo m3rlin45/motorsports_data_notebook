@@ -109,3 +109,20 @@ variable "hosting_off_switch_bytes_per_day" {
   type        = number
   default     = 10000000000
 }
+
+variable "recovery_vault_ledger" {
+  description = "Independent vault ledger bucket, enabled after independent provisioning and verification."
+  type        = string
+  default     = ""
+}
+
+variable "recovery_vault_operator_log" {
+  description = "Independent operator log bucket, enabled with the vault ledger."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = (var.recovery_vault_ledger == "") == (var.recovery_vault_operator_log == "")
+    error_message = "Enable the independent ledger and operator log together."
+  }
+}
