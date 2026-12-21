@@ -1,6 +1,3 @@
-"""The gates' known misses, Okayama's (#558) and Fuji's (#572): reported as
-such, the command exits 0 on them and 1 on anything worse or new."""
-
 from __future__ import annotations
 
 import copy
@@ -15,7 +12,6 @@ KERB = "kerbs against the by-eye list"
 LINES = "pit lane: lines across against the by-eye list"
 EDGES = "pit lane: edges off the track"
 
-#: The figures of the build the misses were accepted on.
 RECORDED = {
     "width": {"P5 (m)": 11.43, "P95 (m)": 14.53},
     KERB: {
@@ -64,7 +60,6 @@ def test_known_misses_at_their_recorded_figures_exit_0(monkeypatch, tmp_path):
     )
     assert "**FAIL**" not in text
     for k, name in enumerate(RECORDED):
-        # the threshold and the measured text kept, the result its own word
         assert _row(text, name) == f"| {name} | threshold {k} | measured {k} | known miss |"
         assert rep.items[k + 1].passed is False
     assert _row(text, "centre-line length").endswith("| pass |")
@@ -168,10 +163,7 @@ def test_an_ordinary_report_is_unchanged():
     assert rep.passed and "\nOverall: pass\n" in rep.to_markdown()
 
 
-# ------------------------------------------------------------------ Fuji (#572)
-
 HEIGHTS = "kerbs' heights"
-#: The figures of the build Fuji's known miss was accepted on.
 FUJI_RECORDED = {
     HEIGHTS: {"figures off over 1 cm": ["left 2888-2904 top"], "left 2888-2904 top off (cm)": 3.5}
 }

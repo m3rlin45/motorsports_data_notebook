@@ -1,11 +1,3 @@
-"""Tests for GPS-based layout detection + lap re-splitting (tire_etl.layouts).
-
-Synthetic trajectories are built around the real Suzuka gate coordinates so
-the registry itself is exercised: a loop that passes through both the main
-and the West-course start/finish is a full-circuit lap; a loop that only
-passes the West line is a West-course lap.
-"""
-
 from __future__ import annotations
 
 import math
@@ -50,7 +42,6 @@ def _offset(lat: float, lon: float, dx_m: float, dy_m: float) -> tuple[float, fl
 def _loop_through(
     points: list[tuple[float, float]], *, bulge_m: float
 ) -> list[tuple[float, float]]:
-    """Closed loop: straight line through ``points`` out, arc offset north back."""
     a, b = points[0], points[-1]
     n_leg = 300
     out = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for t in np.linspace(0, 1, n_leg)]
@@ -63,7 +54,6 @@ def _loop_through(
 
 
 def _resample_const_speed(loop: list[tuple[float, float]], n_laps: int) -> tuple[np.ndarray, ...]:
-    """Walk the loop ``n_laps`` times at constant speed, 25 Hz samples."""
     pts = np.array(loop * n_laps + [loop[0]])
     k = math.pi / 180.0
     lat0 = pts[0, 0]
@@ -111,7 +101,6 @@ def _full_course(n_laps: int = 5):
 
 
 def _west_course(n_laps: int = 5):
-    # A short loop through the West S/F that never comes within 15 m of the main line.
     start = _offset(WEST.lat, WEST.lon, -400.0, 0.0)
     end = _offset(WEST.lat, WEST.lon, 400.0, 0.0)
     loop = _loop_through([start, (WEST.lat, WEST.lon), end], bulge_m=250.0)
@@ -119,13 +108,9 @@ def _west_course(n_laps: int = 5):
 
 
 def _logger_laps_at(trace_t: np.ndarray, lat, lon, gate) -> pa.Table:
-    """Logger-style laps whose boundaries are the crossings of ``gate``."""
     times = gate_crossings(GpsTrace(trace_t, lat, lon), gate)
     bounds = [(int(round(a)), int(round(b))) for a, b in zip(times[:-1], times[1:])]
     return _laps_table(bounds)
-
-
-# --------------------------------------------------------------------------
 
 
 def test_layout_aliases() -> None:
@@ -167,12 +152,6 @@ FUJI_SF = FUJI.gates["sf"]
 
 
 def _fuji_loop(length_m: float, n_laps: int = 4):
-    """A loop through the Fuji S/F whose GPS path length is ``length_m``.
-
-    The loop's shape (a straight leg through the gate and a bulged return)
-    is built once at unit scale, measured, and scaled so the lap length is
-    exact for the given ``length_m``: path length is linear in the scale.
-    """
 
     def build(scale: float):
         start = _offset(FUJI_SF.lat, FUJI_SF.lon, -scale / 2, 0.0)
@@ -201,7 +180,6 @@ def test_fuji_lap_length_measures_the_loop() -> None:
 
 
 def test_fuji_gp_laps_declared_as_short_resolve_to_gp() -> None:
-    """A "Fuji GP Sh" session with 4.5 km laps is the GP course (#209)."""
     t, lat, lon = _fuji_loop(4500.0, 5)
     laps = _logger_laps_at(t, lat, lon, FUJI_SF)
     det = detect_layout(_FakeLog(t, lat, lon, laps), declared_track_raw="Fuji GP Sh")
@@ -226,7 +204,6 @@ def test_fuji_short_laps_declared_as_gp_resolve_to_short() -> None:
 
 
 def test_fuji_single_crossing_falls_back_to_declared_variant() -> None:
-    """Without two S/F crossings there is no lap length; the declaration stands."""
     t, lat, lon = _fuji_loop(4500.0, 2)
     times = gate_crossings(GpsTrace(t, lat, lon), FUJI_SF)
     cut = int(np.searchsorted(t, times[0] + 5_000))
@@ -242,8 +219,6 @@ def test_find_venue_and_gate_crossings_full_course() -> None:
     t, lat, lon = _full_course(5)
     trace = GpsTrace(t, lat, lon)
     assert find_venue(trace) is SUZUKA
-    # 5 loops that start and end *on* the main gate: the endpoints themselves
-    # are not crossings, so expect n_laps - 1 .. n_laps.
     assert gate_crossings(trace, MAIN).size in (4, 5)
     assert gate_crossings(trace, WEST).size in (4, 5)
 
@@ -266,7 +241,6 @@ def test_full_course_logged_as_west_is_overridden_and_resplit() -> None:
     assert len(full) >= 4
     dur = (full.column("end_time").to_numpy() - full.column("start_time").to_numpy()) / 1000.0
     assert np.allclose(dur, dur[0], rtol=0.02)
-    # Boundaries now sit on the main line, not the West one.
     starts = full.column("start_time").to_numpy()
     main_times = gate_crossings(GpsTrace(t, lat, lon), MAIN)
     for s in starts:
@@ -313,7 +287,6 @@ def test_unknown_filename_token_resolves_from_venue_metadata_then_gps() -> None:
     assert det.track_resolution == TRACK_RES_DECLARED
     assert det.track_canonical == "suzuka"
 
-    # No usable declaration anywhere: GPS supplies the track.
     det2 = detect_layout(log, declared_track_raw="Generic testing", venue_meta="")
     assert det2.declared_track_canonical is None
     assert det2.track_resolution == TRACK_RES_GPS
@@ -332,7 +305,6 @@ def test_no_gps_falls_back_to_declaration_unverified() -> None:
 
 
 def test_unregistered_location_keeps_declaration() -> None:
-    # Central Tokyo road drive: no venue within range.
     t = np.arange(0, 400 * 40, 40, dtype=np.int64)
     lat = np.linspace(35.690, 35.700, len(t))
     lon = np.linspace(139.760, 139.770, len(t))
@@ -374,8 +346,6 @@ def test_resplit_drops_pit_stop_and_double_crossings() -> None:
 
 
 def test_resplit_uses_logger_lap_time_as_reference_when_few_laps() -> None:
-    """Two intervals (one real lap, one 20-minute pit stop) have a useless
-    median; the logger's own lap duration disambiguates."""
     t, lat, lon = _full_course(3)
     main_times = gate_crossings(GpsTrace(t, lat, lon), MAIN)
     lap_s = float(main_times[1] - main_times[0]) / 1000.0
@@ -396,7 +366,6 @@ def test_resplit_with_too_few_crossings_is_empty() -> None:
 
 @pytest.mark.parametrize("venue_id", sorted(VENUES))
 def test_venue_reference_is_within_track_registry_radius(venue_id: str) -> None:
-    """Every venue reference must sit near the tracks.py coordinates used for weather."""
     from motorsports_data_notebook.tire_etl.tracks import get_track
 
     ti = get_track(venue_id)
@@ -407,8 +376,6 @@ def test_venue_reference_is_within_track_registry_radius(venue_id: str) -> None:
 
 
 def test_wrong_beacon_fragment_without_full_lap_loses_its_laps() -> None:
-    """A one-lap fragment split on the West line while the trace shows the
-    full course (but no completed main-line lap) must not keep that lap."""
     t, lat, lon = _full_course(2)
     # Keep only the first ~1.3 loops: one West crossing, zero complete main laps
     # after the start, and a logger "lap" bounded by the start and the West gate.
@@ -449,7 +416,6 @@ def test_split_on_layout_separates_differing_fragments(tmp_path) -> None:
     split = _split_on_layout([([a, b, c], ["la", "lb", "lc"], [0, 1000, 2500])], dets)
     assert [sp for sp, _, _ in split] == [[a], [b, c]]
     assert [so for _, _, so in split] == [[0], [0, 1500]]
-    # Homogeneous groups pass through untouched.
     same = {str(a): det("suzuka_full"), str(b): det("suzuka_full")}
     assert _split_on_layout([([a, b], ["la", "lb"], [0, 10])], same) == [
         ([a, b], ["la", "lb"], [0, 10])
@@ -457,13 +423,9 @@ def test_split_on_layout_separates_differing_fragments(tmp_path) -> None:
 
 
 def test_resplit_emits_out_and_in_segments_at_the_edges() -> None:
-    """The trace before the first crossing is lap 0 typed "out" and the tail
-    after the last crossing is typed "in", like the logger does."""
     t, lat, lon = _full_course(4)
     main_times = gate_crossings(GpsTrace(t, lat, lon), MAIN)
     lap_ms = float(main_times[1] - main_times[0])
-    # Start the recording 30 s before the first crossing and stop it 20 s
-    # after a crossing (i.e. cut the last lap short).
     i0 = int(np.searchsorted(t, main_times[0] - 30_000))
     i1 = int(np.searchsorted(t, main_times[-2] + 20_000))
     t2, lat2, lon2 = t[i0:i1], lat[i0:i1], lon[i0:i1]
@@ -476,6 +438,5 @@ def test_resplit_emits_out_and_in_segments_at_the_edges() -> None:
     assert nums[1:-1] == list(range(1, len(types) - 1))
     out_s = (laps.column("end_time")[0].as_py() - laps.column("start_time")[0].as_py()) / 1000.0
     assert out_s == pytest.approx(30.0, abs=0.5)
-    # Edges shorter than min_edge_s are not emitted.
     short = resplit_laps(GpsTrace(t2, lat2, lon2), MAIN, ref_lap_s=lap_ms / 1000.0, min_edge_s=60.0)
     assert short.column("lap_type").to_pylist() == ["full"] * len(short)

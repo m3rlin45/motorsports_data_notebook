@@ -1,5 +1,3 @@
-"""Tests for tire grip analysis module."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -20,7 +18,6 @@ from motorsports_data_notebook.tire_grip import (
 )
 from motorsports_data_notebook.visualization import plot_tire_grip_scatter
 
-# Default channel name mapping matching profiles.py DEFAULT_CHANNEL_NAMES
 _DEFAULT_CHANNEL_NAMES = {
     "lateral_g": "LateralAcc",
     "inline_g": "InlineAcc",
@@ -43,7 +40,6 @@ def _make_pressure_log(
     press_rl: np.ndarray,
     press_rr: np.ndarray,
 ) -> MockLogFile:
-    """Create a MockLogFile with acceleration and pressure channels."""
     n = len(lateral)
     timecodes = np.arange(0, n * 10, 10, dtype=np.int64)
     channels = {
@@ -65,7 +61,6 @@ def _make_temperature_log(
     temp_rl: np.ndarray,
     temp_rr: np.ndarray,
 ) -> MockLogFile:
-    """Create a MockLogFile with acceleration and temperature channels."""
     n = len(lateral)
     timecodes = np.arange(0, n * 10, 10, dtype=np.int64)
     channels = {
@@ -80,10 +75,8 @@ def _make_temperature_log(
 
 
 class TestAnalyzeTireGrip:
-    """Tests for analyze_tire_grip function."""
 
     def test_pressure_mode(self):
-        """Happy path with pressure mode should return TireGripResult with all 4 corners."""
         n = 100
         np.random.seed(42)
         lateral = np.random.normal(0.5, 0.3, n)
@@ -103,7 +96,6 @@ class TestAnalyzeTireGrip:
         assert result.accel_unit == "g"
 
     def test_temperature_mode(self):
-        """Temperature mode should use temp channels and set correct metric_mode and unit."""
         n = 100
         np.random.seed(42)
         lateral = np.random.normal(0.5, 0.3, n)
@@ -121,7 +113,6 @@ class TestAnalyzeTireGrip:
         assert result.rear_right.corner_name == "RR"
 
     def test_total_g_computation(self):
-        """Total G should be sqrt(lateral^2 + inline^2); lat=3, inline=4 -> total=5."""
         n = 50
         lateral = np.full(n, 3.0)
         inline = np.full(n, 4.0)
@@ -130,7 +121,6 @@ class TestAnalyzeTireGrip:
 
         result = analyze_tire_grip(log, _DEFAULT_CHANNEL_NAMES, metric_mode="pressure")
 
-        # All total_g values should be 5.0 (3-4-5 triangle)
         np.testing.assert_array_almost_equal(result.front_left.total_g, np.full(n, 5.0))
         np.testing.assert_array_almost_equal(result.front_right.total_g, np.full(n, 5.0))
         np.testing.assert_array_almost_equal(result.rear_left.total_g, np.full(n, 5.0))
@@ -138,21 +128,18 @@ class TestAnalyzeTireGrip:
         assert result.front_left.mean_g == pytest.approx(5.0)
 
     def test_missing_channel_raises(self):
-        """Empty channel_names should raise KeyError for missing required keys."""
         log = MockLogFile(channels={})
 
         with pytest.raises(KeyError):
             analyze_tire_grip(log, {}, metric_mode="pressure")
 
     def test_invalid_metric_mode(self):
-        """Invalid metric_mode should raise ValueError."""
         log = MockLogFile(channels={})
 
         with pytest.raises(ValueError, match="metric_mode must be"):
             analyze_tire_grip(log, _DEFAULT_CHANNEL_NAMES, metric_mode="invalid")
 
     def test_empty_data(self):
-        """Empty arrays should be handled gracefully with zero statistics."""
         channels = {
             "LateralAcc": pa.table(
                 {
@@ -207,10 +194,8 @@ class TestAnalyzeTireGrip:
 
 
 class TestPlotTireGripScatter:
-    """Tests for plot_tire_grip_scatter visualization function."""
 
     def _make_result(self, metric_mode: str = "pressure") -> TireGripResult:
-        """Create a minimal TireGripResult for plotting tests."""
         n = 50
         total_g = np.random.uniform(0.5, 2.0, n)
         tire_metric = np.random.uniform(30.0, 35.0, n)
@@ -246,7 +231,6 @@ class TestPlotTireGripScatter:
         )
 
     def test_returns_figure(self):
-        """Should return a plotly go.Figure."""
         result = self._make_result()
 
         fig = plot_tire_grip_scatter(result)
@@ -254,7 +238,6 @@ class TestPlotTireGripScatter:
         assert isinstance(fig, go.Figure)
 
     def test_four_subplots(self):
-        """Should have 4 traces (one per corner)."""
         result = self._make_result()
 
         fig = plot_tire_grip_scatter(result)
@@ -262,7 +245,6 @@ class TestPlotTireGripScatter:
         assert len(fig.data) == 4
 
     def test_traces_are_lines(self):
-        """Traces should be line+marker plots using bucket data."""
         result = self._make_result()
 
         fig = plot_tire_grip_scatter(result)
@@ -272,12 +254,10 @@ class TestPlotTireGripScatter:
             assert len(trace.x) == 4  # 4 bucket centers
 
     def test_axis_labels_pressure_mode(self):
-        """X-axis label should contain 'Pressure' in pressure mode."""
         result = self._make_result(metric_mode="pressure")
 
         fig = plot_tire_grip_scatter(result)
 
-        # Check that at least one x-axis has "Pressure" in its title
         x_axis_titles = []
         for key, val in fig.layout.to_plotly_json().items():
             if key.startswith("xaxis") and isinstance(val, dict) and "title" in val:
@@ -292,7 +272,6 @@ class TestPlotTireGripScatter:
         ), f"Expected 'Pressure' in x-axis labels, got: {x_axis_titles}"
 
     def test_axis_labels_temperature_mode(self):
-        """X-axis label should contain 'Temperature' in temperature mode."""
         result = self._make_result(metric_mode="temperature")
 
         fig = plot_tire_grip_scatter(result)
@@ -312,10 +291,8 @@ class TestPlotTireGripScatter:
 
 
 class TestFormatTireGripStatsTable:
-    """Tests for format_tire_grip_stats_table function."""
 
     def _make_result(self, metric_mode: str = "pressure") -> TireGripResult:
-        """Create a minimal TireGripResult for table formatting tests."""
         metric_unit = "bar" if metric_mode == "pressure" else "C"
 
         corners = {}
@@ -345,7 +322,6 @@ class TestFormatTireGripStatsTable:
         )
 
     def test_returns_dataframe(self):
-        """Should return a pandas DataFrame with 4 rows and expected columns."""
         result = self._make_result()
 
         df = format_tire_grip_stats_table(result)
@@ -357,7 +333,6 @@ class TestFormatTireGripStatsTable:
         assert "Std Accel (g)" in df.columns
 
     def test_pressure_columns(self):
-        """Pressure mode should have 'Pressure' in metric column names."""
         result = self._make_result(metric_mode="pressure")
 
         df = format_tire_grip_stats_table(result)
@@ -368,7 +343,6 @@ class TestFormatTireGripStatsTable:
         assert any("Std Pressure" in col for col in df.columns)
 
     def test_temperature_columns(self):
-        """Temperature mode should have 'Temperature' in metric column names."""
         result = self._make_result(metric_mode="temperature")
 
         df = format_tire_grip_stats_table(result)
@@ -379,7 +353,6 @@ class TestFormatTireGripStatsTable:
         assert any("Std Temperature" in col for col in df.columns)
 
     def test_corner_names(self):
-        """DataFrame should contain all four corner names."""
         result = self._make_result()
 
         df = format_tire_grip_stats_table(result)
@@ -388,7 +361,6 @@ class TestFormatTireGripStatsTable:
         assert corner_values == ["FL", "FR", "RL", "RR"]
 
     def test_values_match_input(self):
-        """DataFrame values should match the input TireGripResult data."""
         result = self._make_result()
 
         df = format_tire_grip_stats_table(result)
@@ -400,11 +372,8 @@ class TestFormatTireGripStatsTable:
 
 
 class TestBucketComputation:
-    """Tests for bucketed percentile computation in _compute_corner."""
 
     def test_bucket_computation(self):
-        """Known linear data should produce expected bucket percentile values."""
-        # 100 points with tire_metric from 0 to 9, total_g = tire_metric + 1
         n = 100
         tire_metric = np.linspace(0, 9, n)
         total_g = tire_metric + 1.0
@@ -418,20 +387,15 @@ class TestBucketComputation:
             min_count=1,
         )
 
-        # Each bucket should have ~10 points, bucket centers at 0.45, 1.35, ...
         assert len(result.bucket_centers) == 10
         assert len(result.bucket_values) == 10
         assert len(result.bucket_counts) == 10
         assert result.percentile == 100.0
 
-        # p100 = max; for last bucket (center ~8.55), max total_g ~ 10.0
         assert result.bucket_values[-1] == pytest.approx(10.0, abs=0.2)
-        # First bucket max should be close to ~1.9
         assert result.bucket_values[0] == pytest.approx(1.9, abs=0.2)
 
     def test_min_count_filtering(self):
-        """Buckets with fewer than min_count samples should be excluded."""
-        # 5 points clustered at metric=1, 1 point at metric=10
         tire_metric = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 10.0])
         total_g = np.array([0.5, 0.6, 0.7, 0.8, 0.9, 2.0])
 
@@ -449,7 +413,6 @@ class TestBucketComputation:
         assert result.bucket_counts[0] == 5
 
     def test_custom_percentile_p50(self):
-        """p50 should give the median of total_g in each bucket."""
         n = 100
         tire_metric = np.full(n, 5.0)  # All same metric -> 1 bucket
         total_g = np.arange(1, n + 1, dtype=float)
@@ -468,7 +431,6 @@ class TestBucketComputation:
         assert result.percentile == 50.0
 
     def test_pressure_mode_has_buckets(self):
-        """analyze_tire_grip should populate bucket fields."""
         n = 100
         np.random.seed(42)
         lateral = np.random.normal(0.5, 0.3, n)
@@ -486,10 +448,8 @@ class TestBucketComputation:
 
 
 class TestAnalyzeTireGripMultiLap:
-    """Tests for analyze_tire_grip_multi_lap function."""
 
     def test_multi_lap_aggregates_data(self):
-        """Multi-lap analysis should aggregate data from all laps."""
         n = 50
         np.random.seed(42)
         lateral = np.random.normal(0.5, 0.3, n)
@@ -502,7 +462,6 @@ class TestAnalyzeTireGripMultiLap:
         )
 
         assert isinstance(result, TireGripResult)
-        # 3 laps of 50 points each = 150 total data points
         assert len(result.front_left.total_g) == n * 3
         assert len(result.front_left.tire_metric) == n * 3
         assert result.metric_mode == "pressure"
@@ -510,21 +469,18 @@ class TestAnalyzeTireGripMultiLap:
         assert result.accel_unit == "g"
 
     def test_multi_lap_empty_raises(self):
-        """Empty lap_numbers should raise ValueError."""
         log = MockLogFile(channels={})
 
         with pytest.raises(ValueError, match="lap_numbers cannot be empty"):
             analyze_tire_grip_multi_lap(log, [], _DEFAULT_CHANNEL_NAMES)
 
     def test_multi_lap_invalid_metric_mode(self):
-        """Invalid metric_mode should raise ValueError."""
         log = MockLogFile(channels={})
 
         with pytest.raises(ValueError, match="metric_mode must be"):
             analyze_tire_grip_multi_lap(log, [1], _DEFAULT_CHANNEL_NAMES, metric_mode="invalid")
 
     def test_multi_lap_has_buckets(self):
-        """Multi-lap analysis should populate bucket fields."""
         n = 100
         np.random.seed(42)
         lateral = np.random.normal(0.5, 0.3, n)
@@ -542,7 +498,6 @@ class TestAnalyzeTireGripMultiLap:
             assert len(corner.bucket_counts) == len(corner.bucket_centers)
 
     def test_multi_lap_temperature_mode(self):
-        """Multi-lap analysis should work with temperature mode."""
         n = 50
         np.random.seed(42)
         lateral = np.random.normal(0.5, 0.3, n)
@@ -561,29 +516,24 @@ class TestAnalyzeTireGripMultiLap:
 
 
 class TestGetChannelUnit:
-    """Tests for _get_channel_unit helper."""
 
     def test_reads_unit_from_metadata(self):
-        """Should read the 'units' key from field metadata."""
         schema = pa.schema([pa.field("ch", pa.float64(), metadata={"units": "kPa"})])
         table = pa.table({"ch": [1.0, 2.0]}, schema=schema)
 
         assert _get_channel_unit(table, "ch") == "kPa"
 
     def test_returns_empty_when_no_metadata(self):
-        """Should return empty string when field has no metadata."""
         table = pa.table({"ch": [1.0, 2.0]})
 
         assert _get_channel_unit(table, "ch") == ""
 
     def test_returns_empty_for_missing_field(self):
-        """Should return empty string when field name doesn't exist."""
         table = pa.table({"ch": [1.0, 2.0]})
 
         assert _get_channel_unit(table, "nonexistent") == ""
 
     def test_returns_empty_when_units_key_missing(self):
-        """Should return empty string when metadata exists but has no 'units' key."""
         schema = pa.schema([pa.field("ch", pa.float64(), metadata={"desc": "test"})])
         table = pa.table({"ch": [1.0, 2.0]}, schema=schema)
 

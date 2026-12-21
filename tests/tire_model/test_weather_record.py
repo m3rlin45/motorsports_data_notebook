@@ -1,5 +1,3 @@
-"""The circuit's hourly weather record: AMeDAS where it measures, the archive elsewhere (#448)."""
-
 from __future__ import annotations
 
 import datetime as dt
@@ -41,8 +39,6 @@ def _archive(n: int = 6, **cols) -> pd.DataFrame:
 
 
 def _station(track: str, rows: dict[str, dict[str, float | None]]) -> amedas.TrackObservations:
-    """``track``'s station with ``rows`` (``{"YYYY-MM-DDTHH:MM": {column: value}}``);
-    every column a row does not name is null."""
     stamps = sorted(rows)
     cols: dict[str, pa.Array] = {"ts_utc": pa.array(stamps, pa.string())}
     for name in amedas.SCHEMA.names[1:]:
@@ -55,13 +51,11 @@ def _station(track: str, rows: dict[str, dict[str, float | None]]) -> amedas.Tra
 
 
 def _ten_minutes(start: str, end: str) -> list[str]:
-    """The 10-minute stamps from ``start`` to ``end`` UTC, both included."""
     ts = pd.date_range(start, end, freq="10min", tz="UTC")
     return [t.strftime("%Y-%m-%dT%H:%M") for t in ts]
 
 
 def _whole_day(**values: float) -> dict[str, dict[str, float | None]]:
-    """Station rows covering every hour of :func:`_archive` (from 23:10 the day before)."""
     return {t: dict(values) for t in _ten_minutes("2026-02-24T23:10", f"{DAY}T05:00")}
 
 
@@ -181,13 +175,7 @@ class TestLoader:
         assert got.empty and list(got.columns) == ["track_canonical", *wr.RECORD_COLUMNS]
 
 
-# ---------------------------------------------------------------------------
-# The readers: the fit's weather, the lap-sim's label and air
-# ---------------------------------------------------------------------------
-
-
 def _laps(track: str = "fuji") -> pd.DataFrame:
-    """One session from 03:30 UTC, 45 minutes on track."""
     return pd.DataFrame(
         {
             "session_id": ["s1", "s1"],

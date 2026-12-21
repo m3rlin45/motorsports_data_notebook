@@ -1,5 +1,3 @@
-"""Tests for the wet readings (#206 D2)."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -37,7 +35,6 @@ class TestBestRatio:
         ratio, by_corner = wet.best_ratio(pd.concat(frames))
         assert ratio == pytest.approx(0.85, abs=0.015)
         assert len(by_corner) == 6 and (by_corner["m"] == 20).all()
-        # the same statistic on both sides: m of the dry passes, not their overall best
         assert (by_corner["dry"] < 1.4 * np.exp(3 * 0.03)).all()
 
     def test_m_is_half_the_wet_passes_and_a_thin_corner_is_left_out(self):
@@ -67,7 +64,6 @@ class TestBestRatio:
         assert days.loc["light", "ratio"] == pytest.approx(0.90, abs=0.02)
         assert days.loc["soaked", "ratio"] == pytest.approx(0.75, abs=0.02)
         assert (days["corners"] == 4).all() and (days["passes"] == 64).all()
-        # pooled, the best moments are the driest day's
         pooled, _ = wet.best_ratio(pd.concat(frames))
         assert pooled > 0.86
 
@@ -139,7 +135,6 @@ class TestWetTerms:
         assert (plain["value"].mean() - stops["value"].mean()) == pytest.approx(
             3.0e-4 * 40.0**2 / 9.80665, rel=1e-6
         )
-        # a stop under cornering is not a straight-line stop
         assert wet.braking_stops(brake.assign(lat_held_tyre_g=0.6), 0.0, 1.4).empty
 
     def test_a_fold_reads_without_its_wet_day(self):
@@ -189,7 +184,6 @@ class TestSolver:
         plain = sv.solve_laps(track, replace(car, wet_brake=1.0), [target], wet=True)
         termed = sv.solve_laps(track, car, [target], wet=True)
         assert termed.ok[0] and termed.u[0] < plain.u[0]  # less cornering for the same lap time
-        # harder braking: the highest deceleration of the lap rises
         ds = track.ds_m
 
         def peak(v):

@@ -1,5 +1,3 @@
-"""Tests for gate F's folds and scores (#208)."""
-
 from __future__ import annotations
 
 import json
@@ -58,7 +56,6 @@ class TestFolds:
                 _session("e", "Inferno 86", "tsukuba", "d1"),
             ],
         )
-        # the sibling, the wet session and the one that cannot be scored all go
         assert pg.cell_sessions(prod, "FJ", "tsukuba") == ["a", "b", "c"]
         assert pg.cell_sessions(prod, "Inferno 86", "tsukuba") == ["e"]
 
@@ -98,13 +95,11 @@ class TestFolds:
         assert first["value"] == 1.0 / 3.0  # the numbers come back as they were fitted
         other = pg.fold_model(tmp_path, ["a"], tmp_path / "cache")
         assert other["left_out"] == ["a"] and len(fits) == 2
-        # another dataset or another fit's source is another fold
         monkeypatch.setattr(pg, "_fit_signature", lambda root: "changed")
         pg.fold_model(tmp_path, ["a", "b"], tmp_path / "cache")
         assert len(fits) == 3
         files = list((tmp_path / "cache" / "pressure_folds").glob("*.json"))
         assert len(files) == 3 and json.loads(files[0].read_text())
-        # without a cache directory nothing is kept
         pg.fold_model(tmp_path, ["a", "b"], None)
         assert len(fits) == 4
 
@@ -182,7 +177,6 @@ def _row(raw_car, date, session, stint, corner, arm, d, form="heat", pick=0, **o
 class TestScores:
     def _rows(self):
         rows = []
-        # three days; another day is 4 mbar off on every one, the simulation 2, 3 and 9
         for date, sim in (("d1", 2.0), ("d2", -3.0), ("d3", 9.0)):
             for pick, off in enumerate((4.0, -6.0, 3.0)):
                 rows.append(
@@ -227,9 +221,6 @@ class TestScores:
         assert att["days"] == 3 and att["size"] == 3.0  # the fourth day has no other day beside it
 
     def test_two_arms_are_compared_on_the_stints_both_have(self):
-        """The simulation has no entry on the third day (no frame factor
-        for that day's kind of source, say): the yardstick beside it is
-        then of the first two days alone, not of all three."""
         rows = self._rows()
         rows.loc[rows["arm"] == "other_day", "d_mbar"] *= rows["date"].map(
             {"d1": 1.0, "d2": 1.0, "d3": 10.0}
@@ -239,7 +230,6 @@ class TestScores:
         att = pg.attain(stints, "sim").iloc[0]
         assert att["days"] == 2 and att["beside_days"] == 2
         assert att["beside"] == 4.0  # d3's 40 mbar is not in it
-        # the yardstick by itself is still of every day it has
         yard = pg.by_cell(stints)
         assert yard[yard["arm"] == "other_day"]["days"].iloc[0] == 3
 
@@ -281,12 +271,7 @@ class TestScores:
         assert pg.tally(empty)["scored"] == 0
 
 
-# ------------------------------------------------- a fold, end to end
-
-
 def _held(tmp_path, lap_times: dict[str, float]) -> pg.Held:
-    """A fold of car "c" at track "new" (the fold model has it at "a" and
-    "b"): one session a day, each lapping at its own pace."""
     frames = []
     for k, (date, pace_s) in enumerate(lap_times.items()):
         own = _laps(
@@ -343,8 +328,6 @@ def _held(tmp_path, lap_times: dict[str, float]) -> pg.Held:
 
 
 def _cell(lap_time_s: float) -> pg.SimCell:
-    """The simulated side at "oval": a car whose fed use laps it in about
-    ``lap_time_s``, and the same car with less power as the planted one."""
     track = _oval_track()
     track.meta["pit"] = {"s_join_m": 400.0, "v_join_ms": 15.0, "rolling_s": 20.0, "n": 12}
     model = _ranged(_model(), oval=(0.5, 1.0))
@@ -395,7 +378,6 @@ class TestAFold:
         d1 = rows[(rows["session_id"] == "s0") & (rows["arm"] == "other_day") & (rows["n"] == 5)]
         assert d1[d1["form"] == "heat"]["pick"].nunique() == 3
         assert d1[d1["form"] == "chain"]["pick"].nunique() == 3
-        # at a given lap time the pair's laps are the other day's own, a per cent or two away
         assert d1[d1["form"] == "heat"]["gap"].abs().between(0.005, 0.03).all()
 
     def test_a_planted_heat_error_is_seen_and_has_its_sign(self, scored):
@@ -403,7 +385,6 @@ class TestAFold:
         main = rows[(rows["n"] == 5) & (rows["form"] == "heat")]
         up = main[main["arm"] == "heat_up"]["d_mbar"]
         down = main[main["arm"] == "heat_down"]["d_mbar"]
-        # more heat, a hotter tyre, a lower cold pressure for the same hot one
         assert (up < 0).all() and (down > 0).all()
         assert up.abs().median() == pytest.approx(down.abs().median(), rel=0.1)
 
@@ -445,10 +426,8 @@ class TestAFold:
             "heat_up",
             "heat_down",
         }
-        # one row per day and tyre for each arm: the same rows under every entry
         counts = pg.at_lap(tpms).groupby("arm").size()
         assert (counts == 16).all()
-        # every scored lap is kept beside: the standing holdout's rows
         assert (tpms.groupby("arm").size() > 16).all() and set(tpms["flying_lap"]) >= {1, 5}
         table = pg.tpms_table(tpms)
         assert set(table.columns) >= {"rows", "mae_mbar", "bias_mbar", "set_aside"}
@@ -460,7 +439,6 @@ class TestAFold:
         held.stints["track_canonical"] = "a"
         held.prep.flying["track_canonical"] = "a"
         rows, tpms = pg.score_cell(held, {}, seen=True)
-        # the calculator as it is (the model's own entry), and the yardstick beside it
         assert set(rows["arm"]) == {"entry", "other_day"} and set(rows["form"]) == set(pg.FORMS)
         assert set(tpms["arm"]) == {"entry"}
         chain = rows[(rows["form"] == "chain") & (rows["arm"] == "entry")]
@@ -473,7 +451,6 @@ class TestAFold:
 class TestWetDays:
     def test_a_wet_day_is_set_against_a_run_of_the_same_day(self, tmp_path):
         held = _held(tmp_path, {"d1": 70.0, "d2": 71.0})
-        # a second session on the first day, and every session wet
         twin = _held(tmp_path, {"d1": 70.5})
         for frame in (twin.laps, twin.stints):
             frame["session_id"] = "s9"
@@ -515,7 +492,6 @@ class TestPooling:
                 "tire_usable": [True] * 26 + [False],
             }
         )
-        # with Tsukuba left out the pooled car's fit has the KK-SII's Suzuka and the KK-F's Fuji
         assert pg.pool_weights(prod, "FJ", ["a", "b"]) == {"KK-F": 3.0, "KK-SII": 6.0}
         assert pg.pool_weights(prod, "Inferno 86", []) == {"Inferno 86": 8.0}
 
@@ -536,12 +512,9 @@ class TestPooling:
         got = pg.pooled_sim_arms({"one": fast, "two": slow}, {"one": 1.0, "two": 1.0}, day)
         assert [a["form"] for a in got] == ["heat", "chain"]
         chain = got[1]["entry"]
-        # the reference lap time is between the two cars' own
         assert chain.lap_time_s == pytest.approx(np.sqrt(t_fast * t_slow), rel=1e-6)
         assert chain.source == "sim_pooled" and len(chain.curve_t) == len(pg.POOL_GRID)
-        # the day's own raw car alone under the name: the pooled entry is its own
         assert pg.pooled_sim_arms({"one": fast}, {"one": 1.0}, day) == []
-        # another raw car alone in the fit: the day is read through that car's entry
         other = pg.pooled_sim_arms({"one": fast, "two": slow}, {"two": 1.0}, day)
         assert other[1]["entry"].lap_time_s == pytest.approx(t_slow, rel=1e-6)
         # a raw car without a fed use has no part: what is left is the day's own car's
@@ -566,14 +539,11 @@ class TestFirstVisits:
                 "date": ["2026-01-01", "2026-02-01", "2026-03-01"],
             }
         )
-        # Suzuka was first run after Tsukuba; Tsukuba had nothing before it
         assert pg.first_visits(prod, days) == [("FJ", "suzuka", "2026-02-01")]
         assert pg.first_visits(prod, days.iloc[:0]) == []
 
 
 class TestHoldoutOnSimulatedHeat:
-    """The calculator's own measure (MAE over folds of held-out sessions)
-    for the two calculators, on the rows both have."""
 
     def _rows(self):
         rows = []
@@ -593,7 +563,6 @@ class TestHoldoutOnSimulatedHeat:
                                 "resid_bar": resid,
                             }
                         )
-        # a session the simulation has no entry for is in neither side's figures
         rows.append({**rows[0], "session_id": "s3", "arm": "calculator", "resid_bar": 0.5})
         return pd.DataFrame(rows)
 
@@ -607,12 +576,10 @@ class TestHoldoutOnSimulatedHeat:
         assert got.loc["fl", "sim_bias"] == pytest.approx(-0.01)
         pooled = pg.mae_table(self._rows(), [], arms)
         assert set(pooled["tyre"]) == {"fl", "rr", "all"}
-        # an arm with no rows: nothing to set beside the others
         assert pg.mae_table(self._rows(), [], ("calculator", "direct")).empty
 
     def test_the_difference_session_by_session(self):
         got = pg.paired_by_session(self._rows(), "sim")
-        # the simulation is 10 mbar nearer on one session and 30 further on the other
         assert got["sessions"] == 2 and got["nearer"] == 1
         assert got["mean"] == pytest.approx(0.01) and got["se"] == pytest.approx(0.02)
 
@@ -639,7 +606,6 @@ class TestHoldoutByPace:
         prod = _production(tmp_path, sessions)
         prod.raw_laps = pd.DataFrame(laps)
         folds, margins = pg.fastest_sessions(prod, 0.25, min_sessions=10)
-        # the fastest quarter of the one cell with ten dry sessions
         assert folds == [("KK-SII at tsukuba", ["s00", "s01", "s02"])]
         fastest = margins.set_index("session_id").loc["s00"]
         assert fastest["sessions_left"] == 9 and fastest["under_typed"] < 0
@@ -703,7 +669,6 @@ class TestRedoingTheComparisons:
         assert whole.loc["more than 3 % under the training pace", "sessions"] == 1
         assert whole.loc["every held-out session", "table_mae"] == pytest.approx(0.02)
         assert whole.loc["every held-out session", "table_less_calculator"].startswith("-10.0")
-        # every session is also given per cell
         assert set(got["cell"]) == {"every cell", "KK-F at tsukuba", "KK-SII at tsukuba"}
 
     def test_two_runs_of_the_holdout_row_for_row(self):
@@ -716,15 +681,10 @@ class TestRedoingTheComparisons:
         assert not empty.passed
 
 
-# ------------------------------------------------------------ draws of the folds
-
-
 def test_clustered_standard_error_by_hand() -> None:
     values = pd.Series([1.0, 2.0, 3.0, 4.0])
-    # one value a cluster: sd / sqrt(n)
     alone = pg._clustered_se(values, pd.Series(["a", "b", "c", "d"]))
     assert alone == pytest.approx(np.std(values, ddof=1) / 2.0)
-    # two clusters: sums of the deviations -2 and +2, sqrt(2 / 1 * 8) / 4 = 1
     assert pg._clustered_se(values, pd.Series(["a", "a", "b", "b"])) == pytest.approx(1.0)
     assert np.isnan(pg._clustered_se(values, pd.Series(["a"] * 4)))
 
@@ -736,7 +696,6 @@ def test_a_run_s_tag_tells_its_options_apart() -> None:
     assert pg.holdout_options(split=("KK-F", "KK-F-V2"))[1] == "__split-KK-F+KK-F-V2"
     assert pg.holdout_options(fastest=0.25)[1] == "__fast25"
     assert pg.holdout_options(heat_frame="sensor")[1] == "__sensor"
-    # the arms in another order are the same run
     arms = tuple(reversed(pg.HOLDOUT_ARMS))
     assert pg.holdout_options(arms=arms)[1] == ""
     draws = tuple(pg.holdout_draws(["16", "6:3"], 2))
@@ -795,9 +754,6 @@ def test_needs_simulation_only_for_a_simulated_arm_or_step() -> None:
 
 
 def _draw_rows() -> pd.DataFrame:
-    """Three draws of one scheme (2 per bucket) and one of another (3), the
-    same two sessions (dry ``d``, wet ``w``) in each, two rows a session;
-    |resid| in mbar chosen so that every figure is easy by hand."""
     ae = {  # draw -> (d rows, w rows), mbar
         0: ((10.0, 20.0), (30.0, 50.0)),
         1: ((12.0, 22.0), (36.0, 56.0)),
@@ -845,12 +801,9 @@ def test_noise_floor_by_hand() -> None:
     assert schemes.loc[(2, "wet"), "sd"] == pytest.approx(np.std([40.0, 46.0, 36.0], ddof=1))
     assert np.isnan(schemes.loc[(3, "total"), "sd"])  # one draw: no spread
     null = floor["null"].set_index(["n_per_bucket", "sessions_of"])
-    # per-session MAE: d 15, 17, 16; w 40, 46, 36. Pairs (0,1), (0,2), (1,2):
-    # every session (2+6)/2 = 4, (1-4)/2 = -1.5, (-1-10)/2 = -5.5
     every = null.loc[(2, "every session")]
     assert every["pairs"] == 3 and every["sessions"] == 2
     assert every["sd"] == pytest.approx(np.std([4.0, -1.5, -5.5], ddof=1))
-    # pairs (0,1), (0,2), (1,2) of the dry session: 2, 1, -1
     assert null.loc[(2, "dry"), "sd"] == pytest.approx(np.std([2.0, 1.0, -1.0], ddof=1))
     # the pairs share their draws: no tail of them is quoted as if they were independent
     assert not {"p95_abs", "max_abs"} & set(floor["null"].columns)
@@ -867,7 +820,6 @@ def test_noise_floor_in_the_report_and_draws_kept_apart() -> None:
     rep = GateReport("FH_draws", "test")
     pg.report_noise_floor(rep, rows, ("calculator",))
     assert len(rep.items) == 1 and "2 per bucket, 3 draws" in rep.items[0].measured
-    # the same lap of two draws is two rows, not one
     assert len(pg._common(rows, ("calculator",))) == len(rows)
     assert pg.mae_table(rows, [], ("calculator",)).iloc[-1]["rows"] == len(rows)
 
@@ -876,7 +828,6 @@ def test_noise_floor_per_arm_and_paired_with_the_calculator() -> None:
     from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
 
     calc = _draw_rows()
-    # served: every |resid| 2 mbar above the calculator's on dry rows, 4 below on wet ones
     served = calc.assign(
         arm="served",
         resid_bar=np.sign(calc["resid_bar"])
@@ -896,7 +847,6 @@ def test_noise_floor_per_arm_and_paired_with_the_calculator() -> None:
     schemes = floor["schemes"].set_index(["arm", "n_per_bucket", "measure"])
     one = schemes.loc[("served - calculator", 2, "wet")]
     assert [one["mean"], one["sd"], one["draws"]] == pytest.approx([-4.0, 0.0, 3])
-    # by session, averaged over the draws: d +2, w -4; one session a date, then one date
     by_session = floor["paired_sessions"].set_index("n_per_bucket")
     two = by_session.loc[2]
     assert [two["sessions"], two["dates"], two["nearer"]] == [2, 2, 1]
@@ -916,8 +866,6 @@ def test_noise_floor_per_arm_and_paired_with_the_calculator() -> None:
 def test_workers_read_the_simulation_one_process_loaded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``_sim_job`` loads the simulation's side once and writes it whole;
-    a worker given its path reads that object and loads nothing itself."""
     loads: list[str] = []
 
     def fake_sim(root, **kwargs):  # type: ignore[no-untyped-def]
@@ -955,8 +903,6 @@ def test_the_floor_is_on_the_sessions_of_every_draw_and_each_arm_on_its_own() ->
         session_id="e", resid_bar=0.5
     )
     calc = pd.concat([calc, extra], ignore_index=True)
-    # served has no rows for the wet session in draw 1: the calculator's floor
-    # does not move, served's leaves the wet session out
     served = calc[~((calc["draw"] == 1) & (calc["session_id"] == "w"))].assign(arm="served")
     rows = pd.concat([calc, served], ignore_index=True)
     floor = pg.noise_floor(rows, ("calculator", "served"))
@@ -971,8 +917,6 @@ def test_the_floor_is_on_the_sessions_of_every_draw_and_each_arm_on_its_own() ->
     cover = floor["coverage"].set_index("arm")
     assert cover.loc["calculator", ["sessions_some_draw", "left_out"]].tolist() == [3, 1]
     assert cover.loc["served", ["sessions_some_draw", "left_out"]].tolist() == [3, 2]
-    # paired: on the sessions both arms score in every draw, as the floors: the dry
-    # session alone (served misses the wet one in draw 1, the third is in draw 0 only)
     paired = floor["paired"].set_index("draw")
     assert paired["rows"].tolist() == [2, 2, 2]
     assert paired["total"].tolist() == pytest.approx([0.0, 0.0, 0.0])
@@ -985,8 +929,6 @@ def test_the_floor_is_on_the_sessions_of_every_draw_and_each_arm_on_its_own() ->
 
 
 def test_a_failure_in_the_parent_stops_the_run_at_once(tmp_path: Path) -> None:
-    """The labels failing while the workers fit: the error is raised at once
-    and the fits queued behind are cancelled, not run first."""
     import time
 
     def broken() -> dict[str, str]:
@@ -1013,8 +955,6 @@ def test_a_failure_in_the_parent_stops_the_run_at_once(tmp_path: Path) -> None:
 
 
 def test_a_strict_run_has_banked_fold_tracks_or_stops(tmp_path: Path) -> None:
-    """Without the ground elevation tiles a fold's own tracks would be flat
-    beside the banked committed ones: a strict run stops before it starts."""
     with pytest.raises(ValueError, match="ground_dir"):
         pg._run_folds(
             [["s0"]],
@@ -1033,9 +973,6 @@ def test_a_strict_run_has_banked_fold_tracks_or_stops(tmp_path: Path) -> None:
 
 
 def test_a_strict_run_refuses_the_sensor_frame(tmp_path: Path) -> None:
-    """The sensor frame's factors are read off laps laid on the committed
-    tracks: a strict run in it stops; with ``tracks`` leaked it is a
-    measurement and goes on (here to the missing dataset)."""
     with pytest.raises(ValueError, match="tyres' frame"):
         pg.check_pressure_holdout(tmp_path, heat_frame="sensor", workers=1)
     with pytest.raises(Exception) as got:
@@ -1044,8 +981,6 @@ def test_a_strict_run_refuses_the_sensor_frame(tmp_path: Path) -> None:
 
 
 def test_a_fold_runs_its_linear_algebra_on_one_thread() -> None:
-    """What a fold's fit and scoring run in: BLAS on one thread, so that a
-    fold's numbers do not move with the run's workers or the machine."""
     from threadpoolctl import threadpool_info  # type: ignore[import-untyped]
 
     with pg.one_blas_thread():
@@ -1054,7 +989,6 @@ def test_a_fold_runs_its_linear_algebra_on_one_thread() -> None:
 
 
 def _index_of(sessions: list[tuple[str, str, str]]) -> pd.DataFrame:
-    """A lap index of four build laps a session: ``(session, car, layout)``."""
     rows = []
     for sid, car, layout in sessions:
         for lap in range(1, 5):
@@ -1079,8 +1013,6 @@ def _index_of(sessions: list[tuple[str, str, str]]) -> pd.DataFrame:
 
 
 def _session_tables(sig, sid: str, track, grp: pd.DataFrame) -> dict:
-    """A session's sample tables as :func:`.samples.tables_on` gives them:
-    numbers of the session and its track alone."""
     rng = np.random.default_rng([int(sid[1:]), int(track.n)])
     laps = pd.DataFrame({"session_id": sid, "basis": grp["basis"].to_numpy()})
     laps["lap_num"] = grp["lap_num"].to_numpy()
@@ -1093,9 +1025,6 @@ def _session_tables(sig, sid: str, track, grp: pd.DataFrame) -> dict:
 
 
 def test_a_fold_lays_only_the_cars_it_drives_and_theirs_are_the_same(monkeypatch) -> None:
-    """``fold_sim(families=...)`` lays again only the sessions of the cars the
-    fold drives; what those cars read of its tables (their own rows, their
-    speed and lateral traces) is what the fold laying every car gives."""
     sessions = [
         ("s1", "KK-F", "a"),
         ("s2", "Inferno 86", "a"),
@@ -1155,15 +1084,11 @@ def test_a_fold_lays_only_the_cars_it_drives_and_theirs_are_the_same(monkeypatch
             assert np.array_equal(va, vb)
             la, lb = a.lap_laterals("KK-F", layout, basis), b.lap_laterals("KK-F", layout, basis)
             assert (la is None) == (lb is None) and (la is None or np.array_equal(la, lb))
-    # the car not driven has no rows at the layouts laid again, and the run's elsewhere
     other = pg.ch.car_only(some.tables, "Inferno 86").speed_laps
     assert set(other["session_id"]) == {"s8"}
 
 
 class TestUsableCpus:
-    """The pool shares out the CPUs the process may run on (#583): its
-    affinity, capped by the tightest CPU quota of its cgroup and those above
-    it, never the machine's count."""
 
     @pytest.fixture
     def allowed(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1213,7 +1138,6 @@ class TestUsableCpus:
         assert pg.usable_cpus(tmp_path, own) == 3  # the tightest up the tree
         (step / "cpu.max").write_text("150000 100000\n")
         assert pg.usable_cpus(tmp_path, own) == 2
-        # a sibling's quota is not the process's
         (tmp_path / "jobs" / "other").mkdir()
         (tmp_path / "jobs" / "other" / "cpu.max").write_text("100000 100000\n")
         assert pg.usable_cpus(tmp_path, own) == 2
@@ -1232,8 +1156,6 @@ class TestUsableCpus:
 
     @pytest.mark.usefixtures("allowed")
     def test_a_path_not_mounted_here_reads_the_mount_s_root(self, tmp_path: Path) -> None:
-        # in a container the cgroup file names the host's path; the container
-        # sees its own cgroup at the mount's root
         own = self._own(tmp_path, "5:cpu,cpuacct:/host/container")
         (tmp_path / "cpu").mkdir()
         (tmp_path / "cpu" / "cpu.cfs_period_us").write_text("100000\n")
@@ -1250,8 +1172,6 @@ class TestUsableCpus:
     def test_before_python_3_13_the_affinity_is_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Without ``os.process_cpu_count`` the affinity's own CPUs, as the
-        system gives them; without affinity either, the CPU count."""
         if not hasattr(os, "sched_getaffinity"):
             pytest.skip("this platform has no CPU affinity")
         monkeypatch.delattr(pg.os, "process_cpu_count", raising=False)
@@ -1264,8 +1184,6 @@ class TestUsableCpus:
 def test_a_run_of_draws_reports_its_floor_under_its_own_tag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run of several draws (the folds faked: two sessions a draw) saves its
-    rows under its tag with its options, and its report has the floor."""
     import pyarrow.parquet as pq
 
     from motorsports_data_notebook.tire_model import validate as va
@@ -1347,8 +1265,6 @@ def test_a_run_of_draws_reports_its_floor_under_its_own_tag(
 def test_a_strict_run_without_the_tiles_stops_before_it_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A fresh clone has no elevation tiles: the run stops before it reads
-    the dataset, and says how to fetch them."""
     import shutil
 
     from motorsports_data_notebook.tire_model.heat_frame import default_tracks_dir
@@ -1370,9 +1286,6 @@ def test_a_strict_run_without_the_tiles_stops_before_it_starts(
 def test_a_strict_run_that_simulates_needs_every_build_layout_committed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A layout with build laps and no committed track would be built from
-    every session by the simulation's side: a strict run that simulates
-    stops; one that does not, or a run that leaks the tracks, goes on."""
     tracks = tmp_path / "tracks"
     tracks.mkdir()
     (tracks / "here.json").write_text("{}")
@@ -1390,9 +1303,6 @@ def test_a_strict_run_that_simulates_needs_every_build_layout_committed(
     pg.check_strict_inputs(tmp_path, simulate=False, **kwargs)
     with pytest.raises(pg.StrictInputError, match="nowhere"):
         pg.check_pressure_holdout(tmp_path, tracks_dir=tracks, ground_dir=tmp_path, workers=1)
-
-
-# Jobs of the real pool, run in its spawned workers (found there by this module's name).
 
 
 def _fill_fails(job: tuple) -> int:
@@ -1415,7 +1325,6 @@ def _fit_nothing(job: tuple) -> tuple:
 
 
 def _score_labels(job: tuple) -> tuple:
-    """A scoring that says which compound labels it was handed."""
     k, ids, labels = job[0], job[5], job[7]
     rows = pd.DataFrame(
         {
@@ -1451,8 +1360,6 @@ def _score_labels(job: tuple) -> tuple:
 def test_a_failed_fill_stops_the_run_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A fill of the trace store failing at the run's start stops the run
-    then, not after every fold has been fitted."""
     import time
 
     monkeypatch.setattr(pg, "_fill_job", _fill_fails)
@@ -1481,9 +1388,6 @@ def test_a_failed_fill_stops_the_run_at_once(
 def test_a_strict_fold_through_the_real_pool_gets_no_inferred_label(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leaks: tuple[str, ...]
 ) -> None:
-    """The strict run's folds, scored in the pool's own processes, are
-    handed no inferred compound label, and none is inferred; with the
-    compounds leaked (the control) they are handed the inferred ones."""
     from motorsports_data_notebook.tire_model import validate as va
 
     ids = ["2026-01-10_a", "2026-01-11_b", "2026-01-12_c"]
@@ -1525,15 +1429,11 @@ def test_a_strict_fold_through_the_real_pool_gets_no_inferred_label(
         assert len(inferred) == 1 and (rows["labels_handed"] == len(ids)).all()
         return
     assert not inferred and (rows["labels_handed"] == 0).all()
-    # the strict calculator is not tire-predict-holdout's, and the report says why
     (own,) = [i for i in rep.items if i.name.startswith("The calculator's rows")]
     assert own.name == "The calculator's rows are not the standing holdout's"
     assert "prints other numbers" in own.threshold and "committed tracks" in own.threshold
 
 
-#: The modules the fit's keyed modules import that are not in its key, and
-#: why a change to one cannot change a fold's fit. A module the fit runs
-#: is keyed; the tracks a fold is laid on enter the key by their content.
 _FIT_KEY_EXEMPT = {
     "tire_etl/paths.py": "where the dataset's files are; the files are keyed",
     "tire_etl/extract.py": "a type of the extraction, named by the dataset's loader",
@@ -1545,7 +1445,6 @@ _FIT_KEY_EXEMPT = {
     "tire_model/sim_entries.py": "simulated entries placed in a model for export: a fit has none",
 }
 
-#: Files named in the keyed modules that are not a fit's input.
 _FIT_FILES_EXEMPT = {
     "lap_index.parquet": "a cache of numbers made from the keyed dataset files",
     "tire_model.json": "the committed model, written by a full build or read by gates",
@@ -1554,7 +1453,6 @@ _FIT_FILES_EXEMPT = {
 
 
 def _package_imports(path: Path, package: Path) -> set[Path]:
-    """The modules of the package ``path`` imports, anywhere in it."""
     import ast
 
     def module(parts: list[str]) -> Path | None:
@@ -1585,10 +1483,6 @@ def _package_imports(path: Path, package: Path) -> set[Path]:
 
 
 def test_every_module_a_fold_s_fit_imports_is_in_its_cache_key() -> None:
-    """A cached fold is keyed by the bytes of the modules its fit is made
-    by: a module those import and the key misses would leave an old fit
-    reused after an edit. Every import of a keyed module is keyed or
-    exempt for a reason, and every exemption is still imported."""
     package = Path(pg.__file__).resolve().parents[2]
     tire_model = package / "tire_model"
     keyed = {(tire_model / n).resolve() for n in pg._FIT_SOURCES + pg._TYRES_SOURCES}
@@ -1601,8 +1495,6 @@ def test_every_module_a_fold_s_fit_imports_is_in_its_cache_key() -> None:
 
 
 def test_every_file_a_fold_s_fit_names_is_in_its_cache_key() -> None:
-    """The dataset's files the fit's modules name (a sidecar such as the
-    compound labels the notes give) are keyed, or not an input of a fit."""
     import re
 
     package = Path(pg.__file__).resolve().parents[2]

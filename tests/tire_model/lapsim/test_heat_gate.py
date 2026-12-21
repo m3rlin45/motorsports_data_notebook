@@ -1,5 +1,3 @@
-"""Gate D1's clauses on logged laps: the chain against production's own (#206)."""
-
 from __future__ import annotations
 
 import math
@@ -24,8 +22,6 @@ SHARE = ShareParams(
 
 
 def _kin(laps=(3, 4), seconds=30.0, hz=50.0, discard=None, gps=False):
-    """A stint's kinematics: each lap ``seconds`` long, cornering both ways,
-    driving and braking, the speed moving with them."""
     t = np.arange(0.0, seconds * len(laps), 1.0 / hz) + 500.0
     lap = np.repeat(np.asarray(laps), int(seconds * hz))
     src = np.full(t.size, "gps_channel" if gps else "imu", dtype=object)
@@ -71,10 +67,8 @@ class TestAgainstProductionsBins:
         )
         assert got.loc[3, [f"q_{c}" for c in heat.CORNERS]].to_numpy(float) == pytest.approx(want)
         assert not got.loc[3, "hole"] and got.loc[3, "source"] == "imu"
-        # half a second of phase and half a second of smoothing each move it a little
         assert got.loc[3, "phase_fl"] == pytest.approx(got.loc[3, "q_fl"], rel=0.05)
         assert got.loc[3, "smooth_fl"] < got.loc[3, "q_fl"]
-        # the lap with a discarded window has no heat: an integral with a hole
         assert got.loc[4, "hole"]
         assert np.isnan(got.loc[4, [f"q_{c}" for c in heat.CORNERS]].to_numpy(float)).all()
 
@@ -110,7 +104,6 @@ class TestFrameFactor:
         assert by.loc["imu", "laps"] == 40 and by.loc["imu", "sessions"] == 2
         assert by.loc["imu", "f_fl"] == pytest.approx(1.05, abs=0.011)
         assert by.loc["gps", "f_rr"] == pytest.approx(1.10, abs=0.003)
-        # the two accelerometer sessions sit a per cent either side of their cell
         imu = left[left["source"] == "imu"].iloc[0]
         assert imu["sessions"] == 2 and imu["median"] == pytest.approx(0.0095, abs=0.002)
         assert left[left["source"] == "gps"].iloc[0]["median"] < 0.002
@@ -124,7 +117,6 @@ class TestFrameFactor:
 
 
 class TestBinsBeforeTheShares:
-    """A lap is read and binned once; any fit's shares split the bins (#208)."""
 
     def test_the_sensor_bins_split_to_the_chains_heat(self, monkeypatch):
         kin = _kin(discard=(545.0, 548.0))
@@ -152,7 +144,6 @@ class TestBinsBeforeTheShares:
                     got, want.loc[lap_num, [f"q_{c}" for c in heat.CORNERS]].to_numpy(float)
                 )
                 assert source == want.loc[lap_num, "source"] and hole == want.loc[lap_num, "hole"]
-        # the two fits do not split the lap alike: the bins are not a heat
         a = heat.lap_heat(bins[("s", 3)][0], SHARE)
         b = heat.lap_heat(bins[("s", 3)][0], other)
         assert np.abs(np.log(a / b)).max() > 0.02
@@ -168,7 +159,6 @@ class TestBinsBeforeTheShares:
         )
         laps = pd.DataFrame({"session_id": "s", "lap_num": [3, 4], "car": "car"})
         bins = heat_gate.sensor_lap_bins("root", laps)
-        # the label is the logger's sensor; the hole is the tyres' frame's own
         assert bins[("s", 3)][1:] == ("imu", False)
         assert bins[("s", 4)][1:] == ("gps", True)  # the discarded window is in lap 4
 

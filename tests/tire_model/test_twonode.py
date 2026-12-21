@@ -1,5 +1,3 @@
-"""Two-node tread + carcass model: integrator, parameter recovery, IR gate."""
-
 from __future__ import annotations
 
 import numpy as np

@@ -1,5 +1,3 @@
-"""Tests for the tire_etl CLI argument parser."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -11,8 +9,6 @@ from motorsports_data_notebook.tire_etl.cli import _parse_since, build_parser
 
 def test_build_parser_lists_all_subcommands() -> None:
     parser = build_parser()
-    # argparse exposes subparsers via the internal `_SubParsersAction`
-    # choices map.
     subactions = [
         action for action in parser._actions if hasattr(action, "choices") and action.choices
     ]

@@ -1,5 +1,3 @@
-"""GSI elevation tiles (the altitude check of gate B2), without the network."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -21,8 +19,6 @@ def _write_tile(cache, layer, zoom, x, y, values):
 
 
 def _plane_tile(x0, y0):
-    """A tile whose value at pixel (col, row) is 100 + col + 2·row, with
-    one pixel of no data."""
     rows = [[f"{100 + c + 2 * r:.2f}" for c in range(256)] for r in range(256)]
     rows[y0][x0] = "e"
     return rows
@@ -43,7 +39,6 @@ class TestTiles:
     def test_bilinear_inside_a_cached_tile(self, tmp_path):
         _write_tile(tmp_path, "dem5a", 15, 29028, 12928, _plane_tile(200, 200))
         dem = demmod.GsiDem(tmp_path, fetch=False)
-        # the point at pixel centre (10, 20) and one a quarter pixel on
         n = 2.0**15
 
         def _at(px, py):
@@ -57,7 +52,6 @@ class TestTiles:
         assert height[0] == pytest.approx(100 + 10 + 40)
         assert height[1] == pytest.approx(100 + 10.25 + 41.0)
         assert layer[0] == "dem5a"
-        # no data in the laser model there and no other layer cached
         assert np.isnan(height[2]) and layer[2] == ""
 
     def test_falls_back_to_the_next_layer(self, tmp_path):
@@ -79,7 +73,6 @@ class TestTiles:
 
 
 class _FlatGround:
-    """Ground at 55 m everywhere but a 6 m dip 80 m long: a bridge."""
 
     def __init__(self, gate, dip_at=None):
         self.gate, self.dip_at = gate, dip_at
@@ -93,7 +86,6 @@ class _FlatGround:
 
 
 class _TiltedGround:
-    """Ground rising to the east by ``slope``."""
 
     def __init__(self, gate, slope):
         self.gate, self.slope = gate, slope
@@ -128,7 +120,6 @@ class TestAltitudeCheck:
         assert "0 bridge notches" in item.measured
 
     def test_a_bridge_is_masked_and_listed(self, root):
-        # the middle of the east straight: x = 100 m, y = 0
         ground = _FlatGround(geo.layout_gate(LAYOUT_ID), dip_at=(100.0, 0.0))
         report = gates.check_track_truth(root, layouts=(LAYOUT_ID,), dem=ground)
         item = {i.name: i for i in report.items}["Altitude against the GSI DEM"]

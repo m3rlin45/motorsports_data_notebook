@@ -6,7 +6,6 @@ from motorsports_data_notebook.tire_model import solar
 
 
 def test_tokyo_summer_noon_elevation() -> None:
-    # 2025-06-21 12:00 JST at Tokyo: the sun is ≈ 77.7° up (NOAA calculator).
     e = solar.solar_elevation_deg(datetime(2025, 6, 21, 3, 0, tzinfo=timezone.utc), 35.68, 139.69)
     assert e == pytest.approx(77.7, abs=0.6)
 

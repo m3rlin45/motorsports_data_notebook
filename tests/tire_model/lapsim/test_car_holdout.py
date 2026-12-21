@@ -1,5 +1,3 @@
-"""Gate C3: the car on held-out days and layouts (lap simulation C3)."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -20,8 +18,6 @@ from .test_holdout import SHARE
 
 
 def _sim_dataset(monkeypatch, car=CAR):
-    """Tables and a lap index of ``car`` simulated on two ovals, three
-    "days" each, a lap a day at nearly one pace."""
     tracks = {"a": _oval_track("a"), "b": _oval_track("b", straight=700.0, radius=45.0)}
     monkeypatch.setattr(cg, "RECOVERY_U", (0.998, 1.0, 1.002))
     monkeypatch.setattr(ch, "MIN_FOLD_LAPS", 1)
@@ -53,7 +49,6 @@ class TestLayout:
         track = _oval_track()
         layout = ch.Layout.of(track)
         assert len(layout.apex_nodes) == len(layout.stretches) == 2
-        # each stretch runs from one apex to the next; together, once round
         assert sum(len(s) - 1 for s in layout.stretches) == track.n
         assert layout.stretches[1][-1] == layout.stretches[0][0]  # the second wraps the line
 
@@ -87,7 +82,6 @@ class TestLapStats:
 
 
 class TestLateralHeatBySide:
-    """Gate D3 of #206: lateral heat simulated over logged, and by side."""
 
     def _eight(self):
         # a figure of eight: a right-hand arc and a shorter, wider left-hand one
@@ -115,10 +109,8 @@ class TestLateralHeatBySide:
         got = ch.lap_stats(layout, v, v, lat_obs=more)
         assert got["side"] == pytest.approx(-np.log(1.1), abs=1e-6)
         assert -np.log(1.1) < got["lat_heat"] < 0.0
-        # a mirrored track: the simulated lap loads the other side
         mirrored = ch.lap_stats(layout, v, v, lat_obs=-own)
         assert abs(mirrored["side"]) > 0.12 and mirrored["lat_heat"] == pytest.approx(0.0, abs=1e-9)
-        # which is twice the layout's own balance, so a layout with like sides hides a mirror
         assert mirrored["side"] == pytest.approx(-2.0 * mirrored["balance"], abs=1e-9)
         assert same["balance"] == pytest.approx(-mirrored["balance"], abs=1e-9)
         assert "side" not in ch.lap_stats(layout, v, v)
@@ -198,8 +190,6 @@ class TestLateralHeatBySide:
 
 
 def _stop_lap(n=600, ds=2.0, at=150, level=0.8, top=50.0, low=25.0):
-    """A closed lap that cruises at ``top``, brakes from node ``at`` at a
-    constant ``level`` (g) down to ``low``, and speeds up again at 0.3 g."""
     g = 9.80665
     v2 = np.full(n, top**2)
     k = at
@@ -219,14 +209,12 @@ class TestBrakingMatch:
         assert a[170] == pytest.approx(0.8, abs=1e-9)  # well inside the stop
         assert a[60] == pytest.approx(0.0, abs=1e-12)  # cruising
         assert a[320] == pytest.approx(-0.3, abs=1e-9)  # gaining speed
-        # every lap of an array at once, along the last axis
         both = ch.deceleration_g(np.vstack([v, _stop_lap(level=1.0)]), self.DS)
         assert both.shape == (2, 600) and both[1, 170] == pytest.approx(1.0, abs=1e-9)
 
     def test_the_same_braking_is_no_distance_and_a_harder_one_is_some(self):
         logged = _stop_lap(level=0.8)
         assert ch.braking_match(logged, logged, self.DS) == 0.0
-        # the same speed shed, harder and so later: 0.2 g over where both brake, 1 g where one does
         harder = _stop_lap(level=1.0, at=150 + 30)
         little = _stop_lap(level=0.85, at=150 + 9)
         assert ch.braking_match(harder, logged, self.DS) > 0.2
@@ -254,7 +242,6 @@ class TestBrakingMatch:
         assert np.flatnonzero(ch.fast_laps(t, 90.0)).tolist() == [0, 1]
         assert np.flatnonzero(ch.fast_laps(t, 75.0)).tolist() == [0, 1, 2, 3, 4]
         assert ch.fast_laps(t[::-1], 90.0).tolist() == ch.fast_laps(t, 90.0).tolist()[::-1]
-        # rounded up: three laps keep one, eleven keep two, and a tie with the last is in
         assert ch.fast_laps(np.array([61.0, 60.0, 62.0]), 90.0).tolist() == [False, True, False]
         assert ch.fast_laps(np.arange(11.0), 90.0).sum() == 2
         assert ch.fast_laps(np.array([60.0, 60.0, 61.0]), 95.0).tolist() == [True, True, False]
@@ -272,11 +259,9 @@ class TestBrakingMatch:
         )
         v = np.vstack([a, a, np.roll(a, 2), np.roll(a, 3), np.roll(a, 5), np.roll(a, 9)])
         got = ch.pace_yardsticks(layout, laps, v, levels=(50.0, 80.0))
-        # the fastest three of six at the 50th percentile, the fastest two at the 80th
         assert got[got["level"] == 50.0]["lap"].tolist() == [0, 1, 2]
         assert got[got["level"] == 80.0]["lap"].tolist() == [0, 2]
         half = got[got["level"] == 50.0].set_index("lap")
-        # a lap is set against the other laps of its set whatever their lap times
         assert half.loc[0, "brake_g_same_day"] == 0.0 and half.loc[0, "S1_same_day"] == 0.0
         moved = ch.lap_stats(layout, np.roll(a, 2), a)
         assert half.loc[0, "brake_g_other_day"] == pytest.approx(moved["brake_g"])
@@ -312,8 +297,6 @@ class TestBrakingMatch:
     def test_attainment_counts_the_cells_no_further_than_a_second_logged_lap(self):
         pace = pd.DataFrame(
             [
-                # nearer than two logged laps on speed and braking, further at the apex,
-                # and nothing to set the end of the straights against
                 {"car": "c", "layout_id": "a", "level": 90.0, "laps": 8, "days": 3,
                  "S1": 0.9, "S1_other_day": 1.0, "S1_same_day": 0.7,
                  "S2": 0.3, "S2_other_day": np.nan, "S2_same_day": 0.2,
@@ -340,7 +323,6 @@ class TestScoreLaps:
         weak = ch.score_laps(
             replace(CAR, p_specific=85.0), layout, laps, sim.v_node_ms[None, :]
         ).iloc[0]
-        # the lap time is matched with more grip: slower down the straight, faster at the apex
         assert weak["u"] > 0.97 and weak["S2"] < -1.0 and weak["S3"] > 0.3
 
     def test_a_lap_the_car_cannot_do(self):
@@ -358,7 +340,6 @@ class TestCorners:
         assert list(frame["corner"]) == [1, 2]
         assert frame["s_apex_m"].is_monotonic_increasing
         assert frame["radius_m"].to_numpy() == pytest.approx([60.0, 60.0], rel=1e-6)
-        # each window holds its corner's apex
         ds = track.ds_m
         for nodes, s_apex in zip(layout.apex_nodes, frame["s_apex_m"]):
             assert int(round(s_apex / ds)) % track.n in set(nodes.tolist())
@@ -401,7 +382,6 @@ class TestCorners:
         )
         table = ch.corner_table(laps, {"oval": layout})
         first = table[table["corner"] == 1].iloc[0]
-        # days read 1.0, 3.0 and -1.0: the layout fold's lap is not in it
         assert first["error_ms"] == pytest.approx(1.0) and first["days"] == 3
         assert first["laps"] == 5 and first["v_apex_ms"] == pytest.approx(22.0)
         assert table[table["corner"] == 2].iloc[0]["error_ms"] == pytest.approx(0.5)
@@ -450,10 +430,8 @@ class TestFolds:
         lap_time = rows.set_index(["session_id", "lap_num"])["lap_time_s"]
         laps = cg.car_use_laps(tables, lap_time, "sim", tracks)
         assert set(laps) == {"a", "b"} and len(laps["a"].frame) == 3
-        # three laps a layout are too few nodes for a reading: braked at the limit
         plain = ch.convene(raw, tracks, best)
         assert ch.convene(raw, tracks, best, laps=laps).model.driver == {}
-        # a driver's use that was read elsewhere is kept, and the softer braking wants more grip
         use = {"brake_use": 0.8, "brake_use_ellipse": 0.4}
         kept = ch.convene(raw, tracks, best, use=use)
         assert kept.model.driver == use and kept.car().brake_use == 0.8
@@ -474,20 +452,15 @@ class TestFolds:
         assert wide["inside"].all()
         assert wide["powered_low_power"].all() and wide["powered_other_car"].all()
         assert set(by["result"]) == {"pass"}
-        # the layout folds carry the variants
         lay = laps[laps["kind"] == "layout"]
         assert {"S1_other", "top_other", "top_0.0", "top_1.0", "top_1.5"} <= set(lay)
-        # no drag at all is worse at the top of the speed range than the model's
         assert lay["top_0.0"].median() > lay["top_1.0"].median() + 0.3
         assert "S1_flat" not in lay  # no track has a bank
-        # every held-out lap has its braking beside what two logged laps differ by
         held = laps[laps["kind"] == "day"]
-        # and, braked at the limit, the same again: no driver's use could be read of three laps
         assert folds["brake_use"].isna().all()
         assert np.array_equal(held["S1_limit"].to_numpy(), held["S1"].to_numpy())
         assert np.array_equal(held["brake_g_limit"].to_numpy(), held["brake_g"].to_numpy())
         assert held["brake_g"].notna().all() and held["brake_g"].median() < 0.05
-        # and the yardsticks: at each level the fastest of a layout's three laps
         assert set(yard["level"]) == set(ch.PACE_LEVELS)
         assert yard.groupby(["layout_id", "level"]).size().tolist() == [1] * 6
         assert {"car", "session_id", "lap_num", "date", "S1_other_day", "brake_g_same_day"} <= set(
@@ -501,20 +474,15 @@ class TestFolds:
 
     def test_the_layout_folds_carry_the_flat_road_and_the_heat(self, monkeypatch):
         tables, rows, tracks = _sim_dataset(monkeypatch)
-        # the laps were driven on a flat road; one of the tracks is then said to lean
         tracks["a"].bank = 0.06 * np.sign(tracks["a"].kappa_heat)
         folds, laps, yard = ch.run_folds(tables, rows, tracks, "sim", None, shares={"sim": SHARE})
         lay = laps[laps["kind"] == "layout"].set_index("layout_id")
         assert {"S1_flat", "S3_flat", "top_flat", "u_flat"} <= set(lay.columns)
-        # held out, the leaning layout wants less of the grip than the flat one gave the car
         assert lay.loc["a", "u"].median() < lay.loc["a", "u_flat"].median() - 0.02
         assert lay.loc["a", "S1"].median() > lay.loc["a", "S1_flat"].median()
-        # and a car set on the leaning layout is short of grip on the flat one
         assert lay.loc["b", "u"].median() > lay.loc["b", "u_flat"].median() + 0.02
         day = laps[laps["kind"] == "day"]
         assert "S1_flat" not in day or day["S1_flat"].isna().all()
-        # heat: on the road the laps were driven on, the car set elsewhere gives it back,
-        # at the lap's own time and with the pace carried; on the wrong road it does not
         cell = laps[(laps["kind"] == "layout") & (laps["layout_id"] == "a")]
         assert ch.worst_tyre(cell, "h", "_flat") < 0.01
         assert ch.worst_tyre(cell, "hc", "_flat") < 0.03
@@ -527,8 +495,6 @@ class TestFolds:
         assert "h_fl" not in laps.columns and "sim_q_fl" not in laps.columns
 
     def test_a_simulated_laps_heat_is_kept_apart_from_the_heat_error(self, monkeypatch):
-        # gate E1 (#207): on a layout fold ``h_<tyre>`` is gate C3's heat error (a log
-        # ratio); the simulated lap's own heat is ``sim_q_<tyre>``, on every fold
         tables, rows, tracks = _sim_dataset(monkeypatch)
         other = _model(sv.SolverCar(mu_y=1.0, mu_b=0.8, p_specific=60.0, c_drag=2.0e-4))
         _, laps, _ = ch.run_folds(tables, rows, tracks, "sim", other, shares={"sim": SHARE})
@@ -538,7 +504,6 @@ class TestFolds:
             assert part["sim_q_fl"].min() > 1.0  # a heat rate, G·m/s
             assert part["sim_q_fl_low_power"].notna().all()
             assert part["sim_q_fl_other_car"].notna().all()
-        # the laps are the car's own simulated laps: the fitted car gives their heat back
         track = tracks["a"]
         want = heat.sim_heat(sv.simulate_lap(track, CAR, 1.0), SHARE)[0]
         got = day[(day["layout_id"] == "a")]["sim_q_fl"].median()
@@ -546,7 +511,6 @@ class TestFolds:
 
 
 def _folds(fit, low, other, floor=1.0, kinds=("day", "layout")):
-    """A hand-made folds frame: per kind one fold; each model's (S1, S2, S3)."""
     rows = []
     for kind in kinds:
         for name, (s1, s2, s3) in (("fit", fit), ("low_power", low), ("other_car", other)):
@@ -588,8 +552,6 @@ class TestVerdict:
         assert set(by["result"]) == {"not scored"}
 
     def test_outside_on_a_powered_fold_fails_even_when_a_control_has_no_power(self):
-        # the low-power car is inside everywhere, the other car is not, and
-        # the fitted car is outside too: that is a failure, not a gap
         _, by = ch.verdict(_folds((1.2, 1.4, 0.1), (1.2, -0.6, 0.4), (2.5, 0.0, 0.0)))
         assert set(by["result"]) == {"fail"}
 

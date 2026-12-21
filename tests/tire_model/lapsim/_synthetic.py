@@ -1,12 +1,4 @@
-"""A synthetic session on a stadium-shaped circuit with a known GPS lag.
-
-The circuit is two 200 m straights joined by two 50 m semicircles, driven
-clockwise (right turns), with the start/finish gate in the middle of the
-west straight at the registry's Tsukuba gate point. Position samples are
-exact; the Doppler quantities (speed, the heading whose one-sample
-difference is ``gps_yaw_rate_dps``) are those of ``lag_s`` earlier, as a
-receiver whose velocity solution trails its position solution reports them.
-"""
+"""A synthetic session on a stadium-shaped circuit with a known GPS lag."""
 
 from __future__ import annotations
 
@@ -31,7 +23,6 @@ START_S_M = -150.0  # the recording starts this far before the gate
 
 
 def stadium(s: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(x, y, heading)`` at lap distance ``s`` (heading unwrapped, rad)."""
     s = np.asarray(s, float)
     lap = np.floor(s / LENGTH_M)
     u = s - lap * LENGTH_M
@@ -56,7 +47,6 @@ def stadium(s: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def speed_at(s: np.ndarray) -> np.ndarray:
-    """36 m/s in the middle of the straights, 20 m/s in the middle of the corners."""
     return 28.0 + 8.0 * np.cos(4 * math.pi * np.asarray(s, float) / LENGTH_M)
 
 
@@ -81,18 +71,6 @@ def synthetic_session(
     pace: float = 1.0,
     seed: int = 0,
 ) -> tuple[pd.DataFrame, dict]:
-    """One recording: ``START_S_M`` before the gate, ``n_laps`` full laps and
-    100 m of an in-lap. ``mirror`` drives it anticlockwise. ``slew`` is
-    ``(lap_num, metres)``: a position excursion of that size, 0.6 s long, in
-    the middle of the lap's second straight. ``accel_delay_s`` adds an
-    accelerometer (``lat_g``, ``long_g``) that reports the true ground-frame
-    accelerations that much late, as a sensor with ``accel_frame`` (lateral
-    slope, lateral zero, longitudinal zero) reads them. ``pace`` multiplies
-    the lap time. ``controls`` adds a pedal (``throttle_pct``: 100 wherever
-    the car gains speed), a ``brake_bar`` proportional to the deceleration
-    and a ``gear`` that changes at 30 m/s. (``pace`` 1.1: a
-    wet session). Returns the per-sample frame
-    (GPS and gyro columns on one 25 Hz clock) and the truth."""
     fine = 0.001
     total_m = n_laps * LENGTH_M + 100.0 - START_S_M
     steps = int(total_m / 20.0 / fine) + 1
@@ -171,8 +149,6 @@ def synthetic_session(
 
 
 def lap_rows(session_id: str, truth: dict) -> pd.DataFrame:
-    """The dataset's lap rows for a synthetic session: an out-lap, the full
-    laps and an in-lap."""
     c = truth["crossings"]
     n = truth["n_laps"]
     times = [float(c[0])] + [float(d) for d in np.diff(c)] + [float(truth["t"][-1] - c[-1])]
@@ -190,10 +166,6 @@ def lap_rows(session_id: str, truth: dict) -> pd.DataFrame:
 
 
 def write_dataset(root: Path, sessions: dict[str, dict]) -> None:
-    """A dataset root holding synthetic sessions. ``sessions`` maps a
-    session id to ``{"car", "date", "kwargs"}`` (``kwargs`` for
-    :func:`synthetic_session`), optionally with ``accel_source`` (default
-    ``imu``) and ``has_tpms`` (default True)."""
     session_rows = []
     laps = []
     for sid, spec in sessions.items():
@@ -231,7 +203,6 @@ def write_dataset(root: Path, sessions: dict[str, dict]) -> None:
 
 
 def write_model_json(root: Path, cars: tuple[str, ...] = ("car",)) -> None:
-    """A ``tire_model.json`` holding only the force shares of ``cars``."""
     model = {
         "heat_input": {
             "fitted_by_car": {c: {"g_transfer": 2.5} for c in cars},

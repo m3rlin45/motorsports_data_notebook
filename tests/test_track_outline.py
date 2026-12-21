@@ -1,5 +1,3 @@
-"""Tests for the surveyed track outline (track_outline) and its map."""
-
 import json
 import math
 from pathlib import Path
@@ -20,13 +18,10 @@ OK_TABLE = TABLE.with_name("okayama_gp.csv")
 OK_PIT = TABLE.with_name("okayama_gp_pit.csv")
 #: What belongs to Fuji's survey and must not be in Okayama's assets.
 FUJI_WORDS = ("Shizuoka", "静岡", "SHIZUOKA", "LiDAR", "VIII", "6676", "2020-01", "measured on")
-# Position well outside the packaged survey extents.
 UNSURVEYED = (36.30, 139.80)
 
 
 def _segments_cross(ring_a: np.ndarray, ring_b: np.ndarray, same: bool) -> int:
-    """Number of proper crossings between the edges of two closed rings (or
-    of one ring with itself, neighbouring edges left out)."""
     a0, a1 = ring_a, np.roll(ring_a, -1, axis=0)
     b0, b1 = ring_b, np.roll(ring_b, -1, axis=0)
 
@@ -58,9 +53,6 @@ def _xy(outline, path):
     return np.column_stack([x, y])
 
 
-# ---------------------------------------------------------------- the asset
-
-
 @pytest.fixture(scope="module")
 def outline():
     return to.load_outline("fuji_gp")
@@ -90,10 +82,8 @@ class TestPackagedOutline:
         for path in rings + outline.paint + outline.kerbs:
             xy = _xy(outline, path)
             assert len(xy) >= 3
-            # stored without the closing point: the first and last differ
             assert np.hypot(*(xy[0] - xy[-1])) > 1e-3
             assert _segments_cross(xy, xy, same=True) == 0
-        # the edges never cross each other, nor do the limits
         el, er = _xy(outline, outline.edge_left), _xy(outline, outline.edge_right)
         assert _segments_cross(el, er, same=False) == 0
         ll, lr = _xy(outline, outline.limit_left), _xy(outline, outline.limit_right)
@@ -106,11 +96,9 @@ class TestPackagedOutline:
         )
         fit = to.lap_fit(outline, lat, lon)
         assert fit.on_asphalt == 1.0 and fit.within_limits == 1.0
-        # the centre line too, except where a blend line crosses it (survey s 601-680)
         centre = to.lap_fit(outline, t["lat"], t["lon"])
         assert centre.on_asphalt > 0.97 and centre.within_limits > 0.97
         assert to.find_outline(t["lat"], t["lon"]) is outline
-        # a lap 30 m off the course is not on it
         moved = outline.shift_latlon(t["lat"], t["lon"], (30.0, 0.0))
         assert to.find_outline(*moved) is None
 
@@ -123,8 +111,6 @@ class TestPackagedOutline:
         assert len(pit.lane_line) >= 1
         poly = outline.pit_polygon_xy()
         assert poly is not None and _segments_cross(poly, poly, same=True) == 0
-        # the lane and the track do not overlap: the pit polygon's inner points
-        # are off the track
         el, er = _xy(outline, pit.edge_left), _xy(outline, pit.edge_right)
         mid = (el[len(el) // 2] + er[len(er) // 2]) / 2
         lat, lon = outline.to_latlon(np.array([mid[0]]), np.array([mid[1]]))
@@ -153,15 +139,7 @@ def test_refuses_another_format():
         to.outline_from_dict({"format": "something/else"})
 
 
-# ---------------------------------------------------------------- builder
-
-
 def _ring_table(radius=100.0, half=7.0, n=None, centre=(35.3722, 138.9271), plane=sv.PLANE_VIII):
-    """A circular survey table near Fuji's gate (or ``centre`` in ``plane``),
-    driven clockwise: the left edge outside. Kerbs 1 m wide over a quarter, a
-    measured line 0.25 m wide over another, a one-sided opening on the right:
-    a blend line 4 m right of the centre, the asphalt beyond it to 10 m (the
-    merge area)."""
     e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), plane)
     n = n or int(round(2 * math.pi * radius))
     a = -np.arange(n) / radius  # clockwise
@@ -237,7 +215,6 @@ class TestBuilder:
         assert rr.min() == pytest.approx(90.0, abs=0.1) and rr.max() == pytest.approx(
             93.0, abs=0.08
         )
-        # the limit is the kerb's outer side (1 m) or the measured line's (0.25 m)
         ll = np.array([r(*(p - centre)) for p in _xy(outline, outline.limit_left)])
         lr = np.array([r(*(p - centre)) for p in _xy(outline, outline.limit_right)])
         assert ll.max() == pytest.approx(107.25, abs=0.08) and ll.min() == pytest.approx(
@@ -254,7 +231,6 @@ class TestBuilder:
 
     def test_shift_recovers_a_known_offset(self, ring_outline):
         outline, _ = ring_outline
-        # two lines hugging each limit 0.8 m inside it, then moved by a known offset
         a = np.linspace(0, 2 * np.pi, 2000, endpoint=False)
         cx, cy = _ring_centre(outline)
         r = np.r_[np.full(2000, 107.0 - 0.8), np.full(2000, 93.0 + 0.8)]
@@ -268,15 +244,12 @@ class TestBuilder:
         assert fit.north_m == pytest.approx(0.7, abs=0.05)
         assert fit.before.within_limits < 0.8 and fit.after.within_limits > 0.999
         assert "shifted 1.7 m" in fit.describe()
-        # a trace already inside the margin is not moved
         lat0, lon0 = outline.to_latlon(x, y)
         assert to.fit_shift(outline, lat0, lon0).magnitude_m < 0.05
 
     def test_the_merge_area_is_on_the_track(self, ring_outline):
         outline, _ = ring_outline
         cx, cy = _ring_centre(outline)
-        # at station 440: 2 m beyond the blend line (between it and the edge), 2 m on
-        # the track's side of it, and 1 m beyond the asphalt's edge
         ang = -440 / 100.0
         r = np.array([94.0, 98.0, 89.0])
         lat, lon = outline.to_latlon(cx + r * np.cos(ang), cy + r * np.sin(ang))
@@ -286,12 +259,8 @@ class TestBuilder:
         assert fit.on_asphalt == 1.0 and fit.within_limits == 1.0 and fit.beyond_blend == 1.0
         fit = to.lap_fit(outline, lat[1:], lon[1:])
         assert fit.on_asphalt == 0.5 and fit.beyond_blend == 0.0
-        # away from the opening there is no blend line beside the road
         lat2, lon2 = outline.to_latlon(np.array([cx + 95.0]), np.array([cy]))
         assert np.isnan(to.beyond_blend(outline, lat2, lon2)).all()
-
-
-# ---------------------------------------------------------------- the map
 
 
 def _plain_lap():
@@ -306,7 +275,6 @@ def test_a_pit_lane_beside_the_ring():
     assert pit is not None and [j["name"] for j in pit.joins] == ["entry", "exit"]
     assert [ln.label for ln in pit.lines][0].startswith("pit-entry")
     assert "OpenStreetMap" in doc["attribution"]
-    # on the track, in the wall between the two, in the lane, beyond it
     lat, lon = ring_xy_to_latlon(np.array([96.0, 92.0, 88.5, 84.0]), np.full(4, 200.0))
     assert to.surface_labels(outline, lat, lon).tolist() == ["track", "none", "pit", "none"]
     shifted = to.surface_labels(outline, *outline.shift_latlon(lat, lon, (-1.0, 0.0)), (1.0, 0.0))
@@ -332,7 +300,6 @@ class TestMap:
         assert fig.layout.meta == {"outline": None, "shift_m": None}
         plain = plot_lap_gps(lat, lon, [(speed, "Speed", "Viridis")])
         assert [t.name for t in fig.data] == [t.name for t in plain.data]
-        # the default of plot_lap_gps is unchanged: no outline is looked for
         assert [t.name for t in plain.data] == ["Speed", "Track Outline", "Start/Finish"]
 
     @pytest.mark.skipif(not ASSET.exists(), reason="the outline asset is not in this checkout")
@@ -343,7 +310,6 @@ class TestMap:
         speed = np.linspace(60, 200, len(lat))
         fig = plot_lap_gps(lat, lon, [(speed, "Speed (km/h)", "Viridis")], outline="auto")
         names = [tr.name for tr in fig.data]
-        # the pit lane first, under the track's asphalt
         assert names[:2] == ["Pit lane (surveyed)", "Asphalt (surveyed)"]
         assert "Kerbs" in names and "Speed (km/h)" in names
         assert fig.layout.meta["outline"] == "fuji_gp" and fig.layout.meta["shift_m"] is None
@@ -371,13 +337,7 @@ def test_asset_is_reproducible_from_the_table(tmp_path):
     assert (tmp_path / "fuji_gp.json").read_bytes() == ASSET.read_bytes()
 
 
-# ---------------------------------------------------------------- Okayama
-
-
 def _okayama_lines(t, inside_m=0.8):
-    """Two synthetic laps from Okayama's table: lines ``inside_m`` inside
-    each track limit (as a car's antenna hugging them), in latitude and
-    longitude."""
     h = t["heading_rad"]
     nx, ny = -np.sin(h), np.cos(h)  # left of the driving direction
     lats, lons = [], []
@@ -433,13 +393,11 @@ class TestOkayamaOutline:
 
     def test_on_the_table_in_plane_v(self, okayama, table):
         t = table
-        # the table's edges (plane rectangular V) lie on the outline's rings
         for side in ("left", "right"):
             lat, lon = sv.jpc_to_latlon(t[f"{side}_x_m"], t[f"{side}_y_m"], sv.PLANE_V)
             ring = to._RingIndex(_xy(okayama, getattr(okayama, f"edge_{side}")))
             d, *_ = ring.query(*okayama.to_xy(lat, lon))
             assert d.max() <= sm.TOLERANCE_M + 0.005
-        # the limits are the edge and 0.26 m of paint, or the kerb's outer side
         h = t["heading_rad"]
         lat, lon = sv.jpc_to_latlon(
             t["x_m"] - np.sin(h) * t["left_limit_m"],
@@ -448,7 +406,6 @@ class TestOkayamaOutline:
         )
         d, *_ = to._RingIndex(_xy(okayama, okayama.limit_left)).query(*okayama.to_xy(lat, lon))
         assert d.max() <= sm.TOLERANCE_M + 0.005
-        # the middle of the road is on the asphalt and within the limits
         lat, lon = sv.jpc_to_latlon(
             (t["left_x_m"] + t["right_x_m"]) / 2, (t["left_y_m"] + t["right_y_m"]) / 2, sv.PLANE_V
         )
@@ -463,7 +420,6 @@ class TestOkayamaOutline:
         lat = UNSURVEYED[0] + 1e-4 * np.sin(np.linspace(0, 6.28, 500))
         lon = UNSURVEYED[1] + 1e-4 * np.cos(np.linspace(0, 6.28, 500))
         assert to.find_outline(lat, lon) is None
-        # 30 m off the course is not on it
         assert (
             to.find_outline(*okayama.shift_latlon(table["lat"], table["lon"], (30.0, 0.0))) is None
         )
@@ -492,16 +448,11 @@ class TestOkayamaOutline:
         assert pit.joins[1]["track_s_to_m"] == pytest.approx(91.3, abs=1.0)
         poly = okayama.pit_polygon_xy()
         assert poly is not None and _segments_cross(poly, poly, same=True) == 0
-        # the lane's centre line is on the lane exactly where the table puts it
-        # between the lane's edges: not the entry's first metres (a wedge widening
-        # beside the track's edge, the centre line beyond it) nor the exit's last
-        # (inside the track's mouth, which is the track's)
         p = sv.read_table(OK_PIT)
         inside = (p["left_m"] > 0) & (p["right_m"] > 0)
         lab = to.surface_labels(okayama, p["lat"], p["lon"])
         assert ((lab == "pit") == inside).all() and inside.sum() >= 700
         assert (lab[~inside & (p["left_m"] <= 0)] == "track").all()
-        # and the track's centre line on the track, at the joins too
         assert (to.surface_labels(okayama, table["lat"], table["lon"]) == "track").all()
 
     def test_the_map(self, okayama, table):
@@ -523,8 +474,6 @@ class TestOkayamaOutline:
 
 
 def test_okayama_without_and_with_a_pit_lane():
-    """Okayama's builder with the pit lane's table and without it: a ring in
-    plane rectangular V near Okayama's gate, and the pit lane beside it."""
     table = _ring_table(centre=OKAYAMA, plane=sv.PLANE_V)
     bare = sm.build_outline(table, circuit="okayama_gp")
     assert "pit_lane" not in bare["features"] and "pit lane" not in bare["attribution"]
@@ -538,7 +487,6 @@ def test_okayama_without_and_with_a_pit_lane():
     outline = to.outline_from_dict(json.loads(json.dumps(doc)))
     pit = outline.pit
     assert pit is not None and [j["name"] for j in pit.joins] == ["entry", "exit"]
-    # the plane: the ring and the lane where the tables put them
     lat, lon = ring_xy_to_latlon(
         np.array([96.0, 92.0, 88.5, 84.0]), np.full(4, 200.0), centre=OKAYAMA, plane=sv.PLANE_V
     )

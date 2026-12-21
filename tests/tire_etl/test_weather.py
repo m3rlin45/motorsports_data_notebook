@@ -1,5 +1,3 @@
-"""Tests for Open-Meteo client + caching."""
-
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -15,7 +13,6 @@ from motorsports_data_notebook.tire_etl import weather
 
 
 def _payload(start: date, end: date, temperature: float = 10.0, **nulls: bool) -> dict:
-    """The archive's answer for ``start`` … ``end``: every hour, constant values."""
     times = []
     d = start
     while d <= end:
@@ -30,7 +27,6 @@ def _payload(start: date, end: date, temperature: float = 10.0, **nulls: bool) -
 
 
 def _archive(temperature: float = 10.0, **nulls: bool):
-    """A respx side effect answering each request for its own date range."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         start = date.fromisoformat(request.url.params["start_date"])
@@ -55,7 +51,6 @@ def _fetch(root: Path, *days: date, track: str = "tsukuba_2000") -> dict[str, in
 
 
 def test_utc_days_cover_the_jst_day_and_the_two_before() -> None:
-    # JST 2026-04-02 00:00 is 2026-04-01 15:00 UTC; JST 04-04 ends 04-04 15:00 UTC.
     assert weather.DAYS_BEFORE == 2
     want = {date(2026, 4, 1), date(2026, 4, 2), date(2026, 4, 3), date(2026, 4, 4)}
     assert weather.utc_days_for([date(2026, 4, 4)]) == want
@@ -86,15 +81,12 @@ def test_complete_days_are_not_fetched_again(tmp_path: Path) -> None:
 @respx.mock
 def test_one_request_per_contiguous_run(tmp_path: Path) -> None:
     route = respx.get(weather._API_URL).mock(side_effect=_archive())
-    # 04-04 and 04-06 overlap in their lead-ins; 04-20 is a run of its own.
     _fetch(tmp_path, date(2026, 4, 4), date(2026, 4, 6), date(2026, 4, 20))
     assert _ranges(route) == [("2026-04-01", "2026-04-06"), ("2026-04-17", "2026-04-20")]
 
 
 @respx.mock
 def test_a_track_day_after_a_hole_gets_its_lead_in(tmp_path: Path) -> None:
-    """The cache's old holes: a later track day was fetched from 00:00 UTC
-    of its own date, without the days before it."""
     route = respx.get(weather._API_URL).mock(side_effect=_archive())
     _fetch(tmp_path, date(2026, 4, 4))
     _fetch(tmp_path, date(2026, 4, 4), date(2026, 5, 10))
@@ -108,7 +100,6 @@ def test_cached_rows_are_kept_and_differences_counted(tmp_path: Path) -> None:
     respx.get(weather._API_URL).mock(side_effect=_archive(temperature=10.0))
     _fetch(tmp_path, date(2026, 4, 3))  # 03-31 … 04-03
     before = _cache(tmp_path, "tsukuba_2000", 2026)
-    # Drop one hour of 04-01: that day is incomplete, so it is fetched again.
     keep = pa.array([t != "2026-04-01T05:00" for t in before.column("ts_utc").to_pylist()])
     pq.write_table(
         before.filter(keep), tmp_path / "weather_hourly" / "tsukuba_2000" / "2026.parquet"

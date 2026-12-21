@@ -1,6 +1,3 @@
-"""The surveyed Fuji GP (#251): coordinates, tiles, the edge walk and the
-committed table, without the network or the raw tiles."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -18,7 +15,6 @@ TABLE = Path(__file__).resolve().parents[3] / "data" / "lapsim" / "survey" / "fu
 
 
 class TestCoordinates:
-    # EPSG:4326 -> EPSG:6676 by PROJ 9 (pyproj), read once and kept here
     POINTS = [
         (35.3647, 138.92, 38166.435242, -70400.508030),
         (35.3764, 138.934, 39432.966386, -69097.053465),
@@ -43,7 +39,6 @@ class TestCoordinates:
 
 class TestSheets:
     def test_extent_of_a_sheet(self):
-        # read off the 0.5 m grid of 08ME3926: east 38400-38800, north -69900 to -69600
         assert sv.tile_extent("08ME3926") == (38400.0, 38800.0, -69900.0, -69600.0)
         assert sv.tile_code(2, 6) == "08ME3926"
         with pytest.raises(ValueError):
@@ -52,7 +47,6 @@ class TestSheets:
             sv.tile_code(10, 0)
 
     def test_sheets_near_a_line(self):
-        # a line along the boundary between rows 2 and 3, columns 6 to 7
         east = np.array([38500.0, 39100.0])
         north = np.array([-69900.0, -69900.0])
         assert sv.tiles_near(east, north, buffer_m=0.0) == ["08ME3936", "08ME3937"]
@@ -62,8 +56,6 @@ class TestSheets:
 
 
 def _write_las(path: Path, pts: list[tuple]) -> None:
-    """A LAS 1.2 file of point format 3 (``east, north, z, intensity,
-    class, source``), scale 1 mm."""
     head = bytearray(227)
     head[0:4] = b"LASF"
     head[24], head[25] = 1, 2
@@ -134,7 +126,6 @@ class TestTiles:
         north = rng.uniform(-69640, -69600, n)
         truth = np.where(e < 38420, 500.0, 2000.0)
         src = rng.integers(0, 2, n) + 21
-        # line 22 reads 0.6 of line 21 everywhere
         inten = (truth * np.where(src == 22, 0.6, 1.0) * rng.uniform(0.95, 1.05, n)).astype(
             np.float32
         )
@@ -177,7 +168,6 @@ class TestWalk:
         assert 700 < t < 1300
 
     def _profile(self):
-        # asphalt 6 m, a 0.5 m painted line, a lighter shoulder 3 m, then grass
         o = np.arange(0, 20, 0.25)
         p = np.where(o < 6.0, 450.0, np.where(o < 6.5, 2200.0, np.where(o < 9.5, 800.0, 2000.0)))
         p[3] = np.nan  # a cell with no return inside the asphalt
@@ -221,7 +211,6 @@ class TestWalk:
         offs = [c.offset_m for c in cands]
         assert offs[0] == pytest.approx(5.9, abs=0.15)
         assert max(offs) < 10.0  # nothing in the pit lane behind the wall
-        # the path keeps to the line, not the wall behind it
         edge = sv.choose_edge([cands] * 50)
         assert np.allclose(edge, offs[0])
 
@@ -267,8 +256,6 @@ class TestWalk:
 
 
 def _ring_world(radius=100.0, half=7.0, tilt=0.03):
-    """A circular asphalt ring (dark) in grass (bright), on ground rising
-    east by ``tilt``; rasters at 0.5 m round the origin."""
     cell = 0.5
     size = int(2 * (radius + 40) / cell)
     east0, north1 = -(radius + 40), radius + 40
@@ -282,7 +269,6 @@ def _ring_world(radius=100.0, half=7.0, tilt=0.03):
 
 
 def _write_las_array(path: Path, e, n, z, inten, cls, src) -> None:
-    """:func:`_write_las` for many points at once."""
     rec = np.zeros(
         len(e),
         dtype=np.dtype(
@@ -305,9 +291,6 @@ def _write_las_array(path: Path, e, n, z, inten, cls, src) -> None:
 
 
 def _ring_points(path: Path, radius=100.0, half=7.0, tilt=0.03, line=0.0, seed=3):
-    """Ground points near the ring's edges (25 per m², intensity with 10 %
-    noise; a painted line ``line`` m wide inside each edge if given, its
-    inner side then at ``half - line``)."""
     rng = np.random.default_rng(seed)
     out = []
     for r0 in (radius - half, radius + half):
@@ -333,7 +316,6 @@ def _ring_points(path: Path, radius=100.0, half=7.0, tilt=0.03, line=0.0, seed=3
 def ring(tmp_path_factory):
     radius = 100.0
     dem, inten = _ring_world(radius)
-    # the seed: a 40-gon 2 m outside the ring's middle, driven clockwise
     a = -np.linspace(0, 2 * np.pi, 40, endpoint=False)
     seed_e, seed_n = 102.0 * np.cos(a), 102.0 * np.sin(a)
     walk = sv.walk_edges(inten, seed_e, seed_n)
@@ -348,7 +330,6 @@ class TestTable:
         survey, radius = ring
         c = survey.columns
         assert survey.length_m == pytest.approx(2 * np.pi * radius, rel=2e-3)
-        # the edges placed on the points: within a few centimetres
         assert survey.walk.n_refined[0] > 0.95 * len(survey.walk.east)
         assert np.median(c["width_m"]) == pytest.approx(14.0, abs=0.05)
         assert np.percentile(np.abs(c["width_m"] - 14.0), 95) < 0.1
@@ -356,7 +337,6 @@ class TestTable:
         # clockwise: the left edge is outside
         r_left = np.hypot(c["left_x_m"], c["left_y_m"])
         assert np.median(r_left) == pytest.approx(radius + 7.0, abs=0.05)
-        # the first station is the foot of the gate, due south
         assert c["x_m"][0] == pytest.approx(0.0, abs=0.5) and c["y_m"][0] < 0
         assert not survey.walk.bridges
 
@@ -368,7 +348,6 @@ class TestTable:
         k_west = int(np.argmin(c["x_m"]))
         assert c["cross_slope"][0] == pytest.approx(0.0, abs=2e-3)
         assert c["cross_slope"][k_west] == pytest.approx(-0.03, abs=2e-3)
-        # grade: driving west at the south point the ground falls by 3 %
         assert c["grade"][0] == pytest.approx(-0.03, abs=2e-3)
         assert np.nanmax(c["cross_rms_m"]) < 0.01
 
@@ -384,7 +363,6 @@ class TestTable:
     def test_gate_on_the_ring(self, ring):
         survey, radius = ring
         c = survey.columns
-        # a line 3 m inside the middle, and one that leaves the asphalt on one side
         a = -np.linspace(0, 2 * np.pi, 300, endpoint=False)
         m = sv.line_margins(c, survey.length_m, 97.0 * np.cos(a), 97.0 * np.sin(a))
         assert np.median(m["d"]) == pytest.approx(-3.0, abs=0.1)  # right of the middle
@@ -399,9 +377,6 @@ class TestTable:
 
     @staticmethod
     def _at_fuji(survey, line=None):
-        """The ring with its low point at the operator's 545 m (its top, 6 m
-        higher, misses 585 m) and, if given, a painted line ``line`` m wide
-        on both edges; a copy, the fixture's survey is shared."""
         c = dict(survey.columns)
         c["z_m"] = c["z_m"] - np.nanmin(c["z_m"]) + 545.0
         if line is not None:
@@ -411,8 +386,6 @@ class TestTable:
 
     @staticmethod
     def _b2_track(survey, relief_off=0.0):
-        """A B2 track on the ring (a 97 m circle from a gate at its south
-        point) whose altitudes have the survey's relief plus ``relief_off``."""
         z = survey.columns["z_m"]
         a = -np.linspace(0, 2 * np.pi, 300, endpoint=False) - np.pi / 2
         e, n = 97.0 * np.cos(a), 97.0 * np.sin(a)
@@ -431,8 +404,6 @@ class TestTable:
         return {i.name: i for i in report.items}
 
     def test_the_operators_figures_reported_beside_their_restated_checks(self, ring):
-        # the ring is 14 m wide: under the operator's 15 m, to the paint's
-        # outer side (0.5 m each side) 15 m
         survey = self._at_fuji(ring[0], line=0.5)
         items = self._items(sv.check_survey(survey, b2_track=self._b2_track(survey)))
         width = items["width outside the pit straight"]
@@ -447,7 +418,6 @@ class TestTable:
         assert "misses the operator's figure" in alt.measured
         assert items["altitude: low point and relief (restated)"].passed is True
         assert items["B2 line between the edges"].passed is True
-        # the two pairs alone pass: the figures missed are not gated
         pairs = [
             width,
             items["width to the paint's outer side (restated)"],
@@ -457,7 +427,6 @@ class TestTable:
         assert GateReport("SV", "pairs", pairs).passed
 
     def test_the_operators_figures_gate_without_their_restated_checks(self, ring):
-        # no painted line read, no B2 track: nothing restated, the figures gate
         survey = self._at_fuji(ring[0])
         assert not np.isfinite(survey.columns["left_line_m"]).any()
         report = sv.check_survey(survey)
@@ -473,7 +442,6 @@ class TestTable:
         assert not report.passed
 
     def test_a_failing_restated_check_fails_the_report(self, ring):
-        # a line 0.1 m wide: 14.2 m to the paint's outer side; the logs' relief 3 m more
         survey = self._at_fuji(ring[0], line=0.1)
         report = sv.check_survey(survey, b2_track=self._b2_track(survey, relief_off=3.0))
         items = self._items(report)
@@ -501,7 +469,6 @@ class TestOnPoints:
         off, width = sv.refine_offsets(st_e, 0 * ones, ones, 0 * ones, 6.8 * ones, 1.0, e, n, inten)
         assert np.median(off) == pytest.approx(7.0, abs=0.03)
         assert np.median(width) == pytest.approx(0.3, abs=0.05)
-        # no step there: the walk's edge is kept
         flat = np.full(k, 450.0) * rng.uniform(0.9, 1.1, k)
         off2, _ = sv.refine_offsets(st_e, 0 * ones, ones, 0 * ones, 6.8 * ones, 1.0, e, n, flat)
         assert np.isnan(off2).all()
@@ -541,11 +508,9 @@ class TestOpenings:
         assert mask["right"][150] and not mask["right"][50] and not mask["left"].any()
 
     def test_a_corner_off_the_seed_is_not_an_opening(self):
-        # both edges move together (the seed cuts a corner): no opening
         n = 1000
         shift = np.r_[np.zeros(400), np.linspace(0, 4, 20), np.full(580, 4.0)]
         assert not sv.openings(7.0 + shift, 7.0 - shift)
-        # a lasting change of width is not an opening either
         right = np.r_[np.full(500, 7.0), np.full(500, 3.0)]
         assert not sv.openings(np.full(n, 7.0), right)
 
@@ -564,7 +529,6 @@ class TestOpenings:
         kappa = sv.centre_curvature(c)
         assert np.max(np.abs(np.abs(kappa) - 1 / radius)) < 2e-3
         # the width carried across is interpolated to where it is back within
-        # OPEN_TOL_M: the centre moves by at most half that
         assert np.max(np.abs(np.hypot(c["x_m"], c["y_m"]) - radius)) < 0.3
         assert c["right_open"].sum() > 180 and not c["left_open"].any()
         assert np.min(c["width_m"]) == pytest.approx(10.0, abs=0.3)  # the edge as found
@@ -579,8 +543,6 @@ class TestOpenings:
 
 
 class TestMergeArea:
-    """Where a pit lane's blend line cuts into the track the asphalt beyond it
-    is track: the edge is the asphalt's physical edge, the line a marking."""
 
     def test_the_first_unbroken_line_beyond_the_blend_line(self):
         n = 60
@@ -595,7 +557,6 @@ class TestMergeArea:
             cands.append(here)
         out = sv.outer_edges(cands, np.full(n, 3.0))
         assert out == pytest.approx(9.0 + 0.2 * np.arange(n))
-        # nothing unbroken outside: no edge
         assert np.isnan(sv.outer_edges([[c(3.0, 1.0)]] * 10, np.full(10, 3.0))).all()
 
     @staticmethod
@@ -614,15 +575,11 @@ class TestMergeArea:
 
     def test_the_merge_area_is_track(self):
         n = int(round(2 * np.pi * 300.0))
-        # the asphalt beyond the line: widening from the edge (grass tapering
-        # off) to a lane 4 m wide, then a painted island's tip where the line
-        # meets the edge, so the lane's mouth is closed across
         outer = np.full(n, np.nan)
         outer[100:150] = np.linspace(7.0, 11.0, 50)
         outer[150:300] = 11.0
         plain = self._walk(None).columns
         c = self._walk(outer).columns
-        # the centre line is unchanged
         assert np.allclose(c["x_m"], plain["x_m"]) and np.allclose(c["y_m"], plain["y_m"])
         opened = c["right_open"] > 0
         # the edge is the physical one, 11 m inside the seed ring (driven clockwise,
@@ -631,8 +588,6 @@ class TestMergeArea:
         mid = opened & (r_edge < 289.1)
         assert mid.sum() > 100
         assert np.median(r_edge[mid]) == pytest.approx(289.0, abs=0.02)
-        # the line is kept, and the width between the lines; not where the walk
-        # jumped onto it (a step of 4 m at the opening's start)
         given = np.isfinite(c["right_blend_m"])
         assert given.sum() > 150 and not given[~opened].any()
         assert np.allclose(c["right_blend_m"][given], plain["right_m"][given], atol=1e-6)
@@ -642,16 +597,12 @@ class TestMergeArea:
         assert jump.any() and not (given[:-1] & jump).any()
         assert np.allclose(c["width_m"], c["left_m"] + c["right_m"])
         assert c["width_m"].max() == pytest.approx(18.0, abs=0.1)
-        # the start tapers off with the grass: nothing bridged; the end is closed
-        # across the lane's mouth by a 1:4 taper (4 m across, 16 m along), bridged
         bridged = np.flatnonzero(c["right_bridged"] > 0)
         assert 14 <= len(bridged) <= 18
         ramp = np.diff(c["right_m"][bridged])
         assert np.all(ramp < 0) and np.median(-ramp) == pytest.approx(0.25, abs=0.03)
-        # no notch: the edge moves by at most the taper's step from metre to metre
         step = np.abs(np.diff(c["right_m"]))
         assert step.max() < 0.3
-        # the painted line was measured at the blend line, not at this edge
         assert np.isnan(c["right_line_m"][mid]).all()
 
     def test_the_gate_lists_the_mouth(self):
@@ -667,7 +618,6 @@ class TestMergeArea:
 
 
 def test_project_and_offsets_along_a_square():
-    # a 100 m square, anticlockwise, stations every metre
     side = np.arange(100.0)
     e = np.r_[side, np.full(100, 100.0), 100.0 - side, np.zeros(100)]
     n = np.r_[np.zeros(100), side, np.full(100, 100.0), 100.0 - side]
@@ -684,7 +634,6 @@ def test_project_and_offsets_along_a_square():
 
 @pytest.mark.skipif(not TABLE.exists(), reason="the committed table is not in this checkout")
 class TestCommittedTable:
-    """The table in data/lapsim/survey/, as built from the tiles."""
 
     @pytest.fixture
     def table(self):
@@ -701,7 +650,6 @@ class TestCommittedTable:
         text = [k for k, (_, dec) in sv.TABLE_COLUMNS.items() if dec < 0]
         assert all(table[k].dtype == object for k in text)
         assert all(np.isfinite(table[k]).all() for k in table if k not in sparse and k not in text)
-        # the header says how to read it
         header = [r for r in TABLE.read_text(encoding="utf-8").splitlines() if r.startswith("#")]
         joined = " ".join(header)
         assert f"format: {sv.TABLE_FORMAT}" in joined and "clockwise" in joined
@@ -726,7 +674,6 @@ class TestCommittedTable:
         assert 0.2 < np.nanmedian(np.r_[table["left_line_m"], table["right_line_m"]]) < 0.35
 
     def test_the_pit_straight_is_straight(self, table):
-        # review of 2026-12-11: no S-bends from one-sided edge steps
         p0, p1 = sv.pit_straight(table)
         straight = sv.in_range_closed(table["s_m"], p0, p1)
         assert straight.sum() > 1200
@@ -737,8 +684,6 @@ class TestCommittedTable:
         assert np.median(table["cross_slope"][main]) == pytest.approx(0.025, abs=0.003)
 
     def test_the_pit_lanes_merge_areas_are_track(self, table):
-        # owner's review of the map, 2026-12-11: the blend line is a marking and the
-        # track is usable beyond it; the edge there is the asphalt's physical edge
         s = table["s_m"]
         opened = table["right_open"] > 0
         assert not (table["left_open"] > 0).any()
@@ -746,22 +691,16 @@ class TestCommittedTable:
         assert len(runs) == 2
         assert runs[0] == pytest.approx((512.0, 702.0), abs=3.0)  # pit exit
         assert runs[1] == pytest.approx((4103.0, 4371.0), abs=3.0)  # pit entry
-        # the blend line, where it is a line: from the island's tip to the line across
-        # the lane at T1, and from the dashed line's start to the island's tip
         given = np.isfinite(table["right_blend_m"])
         runs = [(s[a % len(s)], s[(b - 1) % len(s)]) for a, b in sv.runs(given)]
         assert np.ravel(runs) == pytest.approx([512.0, 681.0, 4114.0, 4371.0], abs=3.0)
         assert not given[~opened].any()
-        # the edge is outside the line (within the smoothing where the two meet)
         assert (table["right_m"][given] >= table["right_blend_m"][given] - 0.05).all()
         lines = table["left_m"] + np.where(given, table["right_blend_m"], table["right_m"])
         assert np.allclose(table["width_lines_m"], lines, atol=2e-3)
         # pit exit: the lane's outer edge line, 12.3 m right of the centre line
         exit_ = sv.in_range_closed(s, 540.0, 660.0)
-        # (from the measured centre line: the reference line is fitted loosely there)
         from_centre = table["right_m"] + table["centre_m"]
-        # (12.3 m from the single walk's centre line; 12.5 m since the walk is
-        # seeded twice: the edges did not move, the opening's construction did)
         assert np.median(from_centre[exit_]) == pytest.approx(12.5, abs=0.2)
         assert np.median(table["width_m"][exit_]) == pytest.approx(19.6, abs=0.2)
         assert np.ptp(from_centre[exit_]) < 0.5
@@ -770,10 +709,8 @@ class TestCommittedTable:
         assert np.median(from_centre[entry]) == pytest.approx(11.4, abs=0.2)
         assert np.median(table["width_m"][entry]) == pytest.approx(18.5, abs=0.2)
         assert np.ptp(from_centre[entry]) < 0.5
-        # the lanes' mouths, closed across from the painted islands' tips, are bridged
         for s0, s1 in ((520.0, 537.0), (4348.0, 4362.0)):
             assert (table["right_bridged"][sv.in_range_closed(s, s0, s1)] > 0).all()
-        # and the edge has no step: at most the taper's quarter metre per metre
         for a, b in sv.runs(opened):
             run = table["right_m"][np.arange(a, b) % len(s)]
             assert np.abs(np.diff(run)).max() < 0.5
@@ -782,7 +719,6 @@ class TestCommittedTable:
         lat, lon = sv.jpc_to_latlon(table["x_m"], table["y_m"])
         assert np.max(np.abs(lat - table["lat"])) < 1e-7
         assert np.max(np.abs(lon - table["lon"])) < 1e-7
-        # the start is at the registry's start/finish gate
         e, n = sv.latlon_to_jpc(np.array([35.37218]), np.array([138.92709]))
         assert math.hypot(table["x_m"][0] - e[0], table["y_m"][0] - n[0]) < 5.0
 
@@ -841,7 +777,6 @@ class TestLimits:
     def test_kerb_profile(self):
         rng = np.random.default_rng(0)
         b = rng.uniform(-1.2, 2.6, 20000)
-        # a kerb 1.5 m wide ramping to 5 cm at its outer side, then a 4 cm gutter
         h = np.where(b < 0, 0.0, np.where(b < 1.5, 0.05 * b / 1.5, -0.04))
         mid, top, beyond, count = sv.kerb_profile(b, h + rng.normal(0, 0.005, len(b)), 1.5)
         assert mid == pytest.approx(0.05 * 0.85 / 1.5, abs=0.005)
@@ -851,7 +786,6 @@ class TestLimits:
 
 @pytest.mark.skipif(not TABLE.exists(), reason="the committed table is not in this checkout")
 class TestCommittedLimits:
-    """The readiness review of 2026-12-12: limits, kerbs, islands, heights."""
 
     @pytest.fixture
     def table(self):
@@ -875,8 +809,6 @@ class TestCommittedLimits:
         assert np.isfinite(table["right_kerb_m"][k]).mean() > 0.9
 
     def test_kerb_heights(self, table):
-        # every figure within 1 cm of its reading but those a known miss (#627)
-        # accepts, and those no further off than it accepts
         _, bounds = sv.KNOWN_MISSES["kerbs' heights"]
         accepted = {b.figure: b for b in bounds}
         missing = set(accepted["figures off over 1 cm"].accepted)

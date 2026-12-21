@@ -1,5 +1,3 @@
-"""The heat-frame switch (#376): which series every loader of the fit hands out."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -134,7 +132,6 @@ class TestLoadHeatKinematics:
 
 
 class TestFallbacks:
-    """A session the tyres' frame cannot be built for is said so, never crashes."""
 
     @pytest.fixture(autouse=True)
     def _fresh(self, monkeypatch: pytest.MonkeyPatch) -> None:

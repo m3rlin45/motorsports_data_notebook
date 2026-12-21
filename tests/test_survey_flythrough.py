@@ -1,7 +1,3 @@
-"""Tests for scripts/survey_flythrough.py: the parts that need no tiles (the timeline,
-the heading-up window's orientation, the pit lane across the lap's line, what the
-tables decide)."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -111,7 +107,6 @@ class TestRaisedRoad:
         np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
         assert depth[32, 32] == pytest.approx(0.25)
 
-        # A line on the distant deck is visible to each side of the near deck.
         fly.depth_segments(
             rgb,
             depth,
@@ -124,7 +119,6 @@ class TestRaisedRoad:
         np.testing.assert_array_equal(rgb[32, 32], [200, 0, 0])
         np.testing.assert_array_equal(rgb[32, 8], [0, 200, 0])
 
-        # At the same depth as the underside, the road's top markings are hidden.
         rgb[32, 32] = [80, 80, 80]
         depth[32, 32] = -0.25
         fly.depth_segments(
@@ -344,8 +338,6 @@ def test_parse_at() -> None:
 
 
 def test_photo_cache_keeps_the_move(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fuji's photo is drawn where the survey moved it (#572); a cache made at
-    another move, or before the move was recorded, is made again."""
     root = tmp_path / "vshizuoka"
     (root / "Ortho" / "S").mkdir(parents=True)
     (root / "Ortho" / "S" / "a.tif").write_bytes(b"")
@@ -364,7 +356,6 @@ def test_photo_cache_keeps_the_move(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert len(made) == 1  # the same move: the cache is used
     _, e0, _, _ = fly.load_photo("fuji_gp", root, False, (0.0, 0.0))
     assert e0 == 100.0 and len(made) == 2
-    # a cache from before #572 records no move
     (tmp_path / "cache" / "ortho.json").write_text('{"east0": 100.0, "north1": 200.0, "cell": 0.2}')
     _, e0, _, _ = fly.load_photo("fuji_gp", root, False, (0.46, 0.06))
     assert e0 == pytest.approx(100.46) and len(made) == 3

@@ -1,5 +1,3 @@
-"""Tests for the pace table of gate D1 (#206)."""
-
 from __future__ import annotations
 
 import json
@@ -69,7 +67,6 @@ class TestTable:
             assert np.abs(np.log(got / want)).max() < 0.01
         read = np.array([table.use_at(float(t)) for t in times])
         assert np.abs(np.log(read / use)).max() < 0.01
-        # at a knot the table is the lap itself
         np.testing.assert_allclose(
             table.heat(float(table.lap_time_s[4]), SHARE), heat.sim_heat(table.lap(4), SHARE)
         )
@@ -105,7 +102,6 @@ class TestStatus:
         assert got.status == pace.NO_SOLUTION
         assert np.isnan(got.use) and np.isnan(got.heat).all()
         assert got.fastest_lap_s == table.fastest_lap_s
-        # a car with no driver entry brakes at its limit: the max driver's lap is the fast end
         assert got.max_driver_lap_s == table.fastest_lap_s
         assert np.isnan(table.heat(table.fastest_lap_s - 0.5, SHARE)).all()
 
@@ -254,11 +250,9 @@ class TestOutLap:
             lap, flying = table.out_lap(k), table.lap(k)
             assert lap.v_node_ms[0] == pytest.approx(15.0)
             assert lap.s_m[-1] + ds == pytest.approx((n - 200) * ds)
-            # begun slowly on the straight, it is the flying lap again by the next corner
             same = np.concatenate([flying.v_node_ms[-299:], flying.v_node_ms[:1]])
             np.testing.assert_allclose(lap.v_node_ms[-300:], same, rtol=1e-9)
             assert lap.lap_time_s > flying.dt_s[200:].sum()
-            # and it arrives at the line as a lap that goes on, at the flying lap's speed there
             assert lap.v_node_ms[-1] == pytest.approx(flying.v_node_ms[0], abs=1e-9)
 
     def test_its_time_and_heat_at_a_lap_time(self):
@@ -296,7 +290,6 @@ class TestExport:
         assert knot["use"] == pytest.approx(table.use[4]) and knot["q"] == pytest.approx(table.q[4])
         assert knot["cornering_use"] == knot["braking_use"] == knot["use"]  # no cap, no driver
         assert "out_part_s" not in knot and got["support"] == table.support
-        # read log-log between two knots, it is the table's own answer
         a, b = got["knots"][4], got["knots"][5]
         t = math.sqrt(a["lap_time_s"] * b["lap_time_s"])
         assert math.sqrt(a["q_fl"] * b["q_fl"]) == pytest.approx(table.heat(t, SHARE)[0])
@@ -335,7 +328,6 @@ class TestUseRange:
         assert got["max"] == pytest.approx(0.97, abs=1e-4)
         assert got["median"] == pytest.approx(0.90, abs=1e-4)
         assert cg.use_range(_model(), {}, rows, "car") == {}
-        # the wet laps, as a lower use of the same car on the dry track
         wet_only = cg.use_range(_model(), {"oval": track}, pd.concat([rows, wet]), "car", "wet")
         assert wet_only["oval"]["laps"] == 1 and wet_only["oval"]["max"] < got["min"]
 
@@ -355,7 +347,6 @@ class TestUseRange:
                         "lap_time_s": [sv.lap_time(track, CAR, float(u)) * f for u in uses],
                     }
                 )
-                # a layout whose laps no use can drive has no range
                 for layout, track, f in (("oval", oval, 1.0), ("small", small, 1.0), ("x", oval, 9))
             ]
         )
@@ -386,8 +377,6 @@ class TestUseRange:
 
 
 def _use_range_whole(who, tracks, rows, car, basis="dry"):  # type: ignore[no-untyped-def]
-    """:func:`.car_gate.use_range` as it was before :class:`.car_gate.UseRanges`:
-    every layout solved at once, each lap driven again at its use."""
     drive = cg.as_drive(who)
     own = rows[(rows["car"] == car) & (rows["basis"] == basis)]
     out: dict[str, dict] = {}
@@ -426,8 +415,6 @@ def piped():
 
 
 class TestLapsExport:
-    """The table as the laps the heat chain reads (#208): any fit's shares
-    split it, without a solver or a track."""
 
     def test_any_shares_split_the_export_as_they_split_the_table(self, piped):
         export = piped.laps_export({"commit": "abc", "date": "2026-11-24"})
@@ -472,7 +459,6 @@ class TestLapsExport:
 
 
 class TestPlantedCar:
-    """A planted wrong car (#208's controls): its knob is a free scale."""
 
     def test_no_cap_and_knots_past_one(self):
         model, track = _ranged(_model(), oval=(0.80, 0.97)), _oval_track()
@@ -481,11 +467,9 @@ class TestPlantedCar:
         assert len(free.use) == pace.KNOTS + pace.KNOTS_FREE
         assert free.use[-1] == 1.5 and free.use[pace.KNOTS - 1] == 1.0
         assert (np.diff(free.lap_time_s) < 0).all()
-        # up to a use of 1 the laps are the capped table's
         np.testing.assert_array_equal(free.lap_time_s[: pace.KNOTS], plain.lap_time_s[: pace.KNOTS])
         assert free.assumes["planted"] == {"use_cap": False, "power_scale": 1.0}
         assert "planted" not in plain.assumes
-        # a lap faster than the plain table's fastest has a use above 1
         assert free.use_at(float(free.lap_time_s[-1])) == pytest.approx(1.5)
 
     def test_less_power_is_a_slower_lap_at_the_same_use(self, tmp_path):

@@ -1,6 +1,3 @@
-"""The flight strips levelled and the sections measured on the ground points
-(lapsim/survey_strips.py, #251)."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -35,7 +32,6 @@ def test_moving_mean():
     w = v.copy()
     w[5] = np.nan
     assert ss.moving_mean(w, 1, closed=False)[5] == pytest.approx(5.0)
-    # a window of whole laps is the lap's mean
     assert np.allclose(ss.moving_mean(np.arange(9.0), 13, closed=True), 4.0)
 
 
@@ -44,14 +40,11 @@ def test_model_correction():
     off = np.zeros((nb, 256))
     off[:, 7] = [0.01, 0.02, 0.03, 0.04]
     m = ss.StripModel(off, np.full(40, 0.002), 1.0, 40.0, closed=True)
-    # block centres at 5, 15, 25, 35 m; linear between, round the lap
     c = m.correction(np.array([5.0, 10.0, 0.0, 15.0]), np.array([7, 7, 7, 8]))
     assert np.allclose(c, [0.008, 0.013, 0.025 - 0.002, -0.002])
 
 
 def test_level_ties_the_datum():
-    # a straight with a sag, two strips 30 mm apart over its two halves (an overlap in the
-    # middle), and a ground model 5 mm high on the whole and 15 mm low over 20 m
     tr = straight(n=400, bank=0.02)
     rng = np.random.default_rng(4)
     npt = 400 * 14 * 25
@@ -73,7 +66,6 @@ def test_level_ties_the_datum():
     err = lev.height - (true + 0.005)
     assert np.nanmax(np.abs(err[inner])) < 0.002
     assert np.allclose(lev.slope[inner], 0.02, atol=5e-4)
-    # the strips were found and their gap removed
     m = lev.model
     gap = m.strip_offset(np.full(1, 100.0), np.array([1])) - m.strip_offset(
         np.full(1, 100.0), np.array([2])

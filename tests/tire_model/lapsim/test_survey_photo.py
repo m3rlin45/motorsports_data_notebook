@@ -1,7 +1,3 @@
-"""The Fuji photo moved onto the LiDAR (#572): the shift measured by
-correlating the photo's brightness with the intensity, the moved photo, the
-gate's items and what the committed table holds of them."""
-
 from __future__ import annotations
 
 import re
@@ -23,10 +19,9 @@ FINE = 0.1
 
 
 def _scene(e: np.ndarray, n: np.ndarray) -> np.ndarray:
-    """A ring road (asphalt, a painted line at each edge, grass beyond) with
-    bright patches scattered over it all, so that every stretch holds both
-    directions of a shift. Brightness 0 to 1. ``e``, ``n``: a north-up grid
-    :data:`FINE` apart."""
+    """A ring road (asphalt, a painted line at each edge, grass beyond) with bright patches scattered
+    over it all, so that every stretch holds both directions of a shift.
+    """
     r = np.hypot(e, n)
     v = np.where(np.abs(r - RADIUS) < HALF, 0.25, 0.55)
     v = np.where((np.abs(r - RADIUS) >= HALF) & (np.abs(r - RADIUS) < HALF + 0.25), 0.95, v)
@@ -50,14 +45,10 @@ def _block(fine: np.ndarray, k: int) -> np.ndarray:
 
 @pytest.fixture(scope="module")
 def world() -> tuple[sv.Ortho, sv.Raster, np.ndarray, np.ndarray]:
-    """The intensity of the scene in 0.5 m cells where it is, and a 0.2 m
-    photo of it that puts everything :data:`SHIFT` off; the ring's middle
-    line every metre."""
     e0, n1, size = -80.0, 80.0, 160.0
     c = (np.arange(int(size / FINE)) + 0.5) * FINE
     ee, nn = np.meshgrid(e0 + c, n1 - c)
     inten = sv.Raster((_block(_scene(ee, nn), 5) * 2500.0).astype(np.float32), e0, n1, 0.5)
-    # the photo shows at P what is at P less the shift
     photo = _block(_scene(ee - SHIFT[0], nn - SHIFT[1]), 2)
     rgb = np.repeat((photo * 255).round().astype(np.uint8)[..., None], 3, axis=2)
     ortho = sv.Ortho(rgb, e0, n1, 0.2)
@@ -100,7 +91,6 @@ class TestPhotoShift:
         rng = np.random.default_rng(1)
         pe, pn = rng.uniform(-70, 70, 5000), rng.uniform(-70, 70, 5000)
         moved = ortho.moved(0.37, -0.13)
-        # a thing the photo shows at P is at P + move on the moved photo
         assert np.array_equal(moved.sample(pe + 0.37, pn - 0.13), ortho.sample(pe, pn))
         assert moved.extent() == pytest.approx(np.add(ortho.extent(), (0.37, 0.37, -0.13, -0.13)))
         assert moved.rgb is ortho.rgb  # the pixels are not resampled
@@ -113,14 +103,12 @@ class TestPhotoShift:
         z = 1.0 - (xx - 0.123) ** 2 - 2.0 * (yy + 0.071) ** 2
         x, y, peak = sv._quadratic_peak(z, xs, xs)
         assert (x, y, peak) == pytest.approx((0.123, -0.071, 1.0), abs=1e-9)
-        # at the grid's edge: not placed
         edge = 1.0 - (xx - 0.6) ** 2 - yy**2
         assert np.isnan(sv._quadratic_peak(edge, xs, xs)[0])
 
 
 class TestKerbHeading:
     def _table(self, shift: tuple[float, float]) -> dict[str, np.ndarray]:
-        """A ring's kerbs, each 1.0-1.4 m wide, read on a photo ``shift`` off."""
         m = 720
         hd = -np.arange(m) * 2 * np.pi / m
         c = {"heading_rad": hd, "left_m": np.full(m, 7.0), "right_m": np.full(m, 7.0)}
@@ -177,9 +165,6 @@ class TestGateItems:
 
 
 class TestKerbBeyondTheEdge:
-    """A kerb's outer side lies beyond the edge (#572): red that ends at or
-    inside it (a red-fringed pixel of a line painted across the track) is
-    no kerb."""
 
     def test_red_inside_the_edge_is_no_kerb(self):
         n = 400
@@ -206,7 +191,6 @@ class TestKerbBeyondTheEdge:
         assert np.nanmedian(left[110:140]) == pytest.approx(8.25, abs=0.11)
         assert np.isnan(left[240:275]).all()
         assert np.isnan(right).all()
-        # the same red just beyond the edge is a kerb
         rgb[fringe] = 90
         rgb[(ee > 250) & (ee < 260) & (nn > 6.8) & (nn < 7.2)] = (200, 60, 60)
         left, _ = sv.kerb_offsets(survey, sv.Ortho(rgb, e0, n1, cell))
@@ -229,13 +213,9 @@ class TestCommittedTable:
         # the move is the measured shift's opposite, and what is left is small
         assert move == pytest.approx((-float(got.group(1)), -float(got.group(2))), abs=0.006)
         assert np.hypot(float(left.group(1)), float(left.group(2))) < sv.SHIFT_TOL_M
-        # about half a metre west, as #572 found it two ways
         assert -0.6 < float(got.group(1)) < -0.4 and abs(float(got.group(2))) < 0.15
 
     def test_kerb_width_not_the_photo_shift(self, header):
-        """On the photo as published the kerbs' width leant on the heading by
-        -0.60 m (east) across the lap; moved, a slope near the shift itself
-        would mean the move was lost or went the wrong way."""
         move = sv.photo_move(header)
         assert move is not None
         got = sv.kerb_heading(sv.read_table(TABLE))

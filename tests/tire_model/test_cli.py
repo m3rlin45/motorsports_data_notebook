@@ -1,11 +1,3 @@
-"""Unit tests for the tire-model CLI argument parsing and helpers.
-
-These tests cover the argparse surface and the pure helpers in cli.py —
-not the subcommands themselves, which require a built model artifact
-and are exercised end-to-end by `just tire-build-warmup-table` +
-`just tire-predict-holdout`.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -19,7 +11,6 @@ from motorsports_data_notebook.tire_model.cli import (
 
 
 def _args(**kw: float | None) -> argparse.Namespace:
-    """Build a tiny Namespace with the hot-pressure fields _resolve_hot_pressures reads."""
     return argparse.Namespace(
         hot_all=kw.get("hot_all"),
         hot_fl=kw.get("hot_fl"),
@@ -27,9 +18,6 @@ def _args(**kw: float | None) -> argparse.Namespace:
         hot_rl=kw.get("hot_rl"),
         hot_rr=kw.get("hot_rr"),
     )
-
-
-# ---------- _resolve_hot_pressures ----------
 
 
 def test_resolve_hot_pressures_all_shorthand_broadcasts() -> None:
@@ -56,11 +44,7 @@ def test_resolve_hot_pressures_missing_corner_raises_systemexit() -> None:
     assert "rl" in msg and "rr" in msg
 
 
-# ---------- CLI parser ----------
-
-
 def test_cli_no_args_errors() -> None:
-    """Calling main() with no subcommand should exit non-zero (argparse: required=True)."""
     with pytest.raises(SystemExit):
         main([])
 
@@ -68,12 +52,9 @@ def test_cli_no_args_errors() -> None:
 def test_cli_predict_requires_track_car_lap_and_ambient() -> None:
     with pytest.raises(SystemExit):
         main(["predict", "--track", "tsukuba_2000", "--car", "KK-SII", "--hot-all", "1.95"])
-        # Missing --lap and --ambient
 
 
 def test_cli_predict_parses_full_invocation_then_fails_loading_model(tmp_path) -> None:
-    """The CLI should parse cleanly even if the dataset_root has no
-    tire_model.json — failure should come from the predictor, not argparse."""
     with pytest.raises(FileNotFoundError):
         main(
             [
@@ -95,13 +76,8 @@ def test_cli_predict_parses_full_invocation_then_fails_loading_model(tmp_path) -
 
 
 def test_cli_subcommands_are_registered() -> None:
-    """A regression guard so silently dropping a subcommand from main() trips."""
     import argparse
 
-    # Build the same parser the CLI does, by introspecting main's argv handling
-    # via a dry-run with --help and confirming all subcommands appear in the
-    # parser. Easier: just confirm each subcommand's argparser doesn't error
-    # when given its minimal required args.
     cases: list[list[str]] = [
         ["build-warmup-table", "--dataset-root", "/nonexistent"],
         ["audit-sensors", "--dataset-root", "/nonexistent"],

@@ -1,5 +1,3 @@
-"""Tests for profiles module."""
-
 import importlib.resources
 from pathlib import Path
 
@@ -33,17 +31,14 @@ from motorsports_data_notebook.suspension import MotionRatios
 
 
 class TestVehicleProfile:
-    """Tests for VehicleProfile dataclass."""
 
     def test_default_values(self):
-        """Default profile should have all canonical keys with default channel names."""
         profile = VehicleProfile(name="Test")
         assert profile.channel_names == DEFAULT_CHANNEL_NAMES
         assert profile.motion_ratios.front_left == pytest.approx(0.997)
         assert profile.motion_ratios.rear_left == pytest.approx(0.768)
 
     def test_custom_values(self):
-        """Should accept custom channel names and motion ratios."""
         channels = {"throttle": "TPS", "brake": "BP"}
         ratios = MotionRatios(front_left=0.9, front_right=0.9, rear_left=0.8, rear_right=0.8)
         profile = VehicleProfile(name="Custom", channel_names=channels, motion_ratios=ratios)
@@ -51,39 +46,32 @@ class TestVehicleProfile:
         assert profile.motion_ratios.front_left == pytest.approx(0.9)
 
     def test_get_channel_subset(self):
-        """get_channel_subset should return only requested keys."""
         profile = VehicleProfile(name="Test")
         subset = profile.get_channel_subset(["throttle", "brake"])
         assert subset == {"throttle": "PPS", "brake": "BrakePress"}
         assert "shock_fl" not in subset
 
     def test_get_channel_subset_missing_keys(self):
-        """get_channel_subset should skip keys not in channel_names."""
         profile = VehicleProfile(name="Test", channel_names={"throttle": "PPS"})
         subset = profile.get_channel_subset(["throttle", "nonexistent"])
         assert subset == {"throttle": "PPS"}
 
 
 class TestValidateChannelNames:
-    """Tests for validate_channel_names."""
 
     def test_valid_keys(self):
-        """Should not raise when all required keys are present."""
         validate_channel_names(
             {"throttle": "PPS", "brake": "BP"}, ["throttle", "brake"], "test_func"
         )
 
     def test_missing_keys(self):
-        """Should raise KeyError listing missing keys."""
         with pytest.raises(KeyError, match="Missing.*brake"):
             validate_channel_names({"throttle": "PPS"}, ["throttle", "brake"], "test_func")
 
 
 class TestProfileSerialization:
-    """Tests for profile serialization roundtrip."""
 
     def test_roundtrip(self):
-        """Serializing and deserializing should produce an equivalent profile."""
         original = VehicleProfile(
             name="Test Car",
             channel_names=DEFAULT_CHANNEL_NAMES.copy(),
@@ -100,27 +88,22 @@ class TestProfileSerialization:
         assert restored.motion_ratios.rear_left == pytest.approx(original.motion_ratios.rear_left)
 
     def test_missing_keys_use_defaults(self):
-        """Deserializing with missing channel keys should fill from defaults."""
         data = {
             "name": "Partial",
             "channel_names": {"throttle": "CustomTPS"},
         }
         profile = _profile_from_dict(data)
-        # Custom key preserved
         assert profile.channel_names["throttle"] == "CustomTPS"
-        # Missing keys filled from defaults
         assert profile.channel_names["brake"] == DEFAULT_CHANNEL_NAMES["brake"]
         assert profile.channel_names["shock_fl"] == DEFAULT_CHANNEL_NAMES["shock_fl"]
 
     def test_missing_motion_ratios_use_defaults(self):
-        """Deserializing without motion_ratios should use defaults."""
         data = {"name": "NoRatios"}
         profile = _profile_from_dict(data)
         assert profile.motion_ratios.front_left == pytest.approx(0.997)
         assert profile.motion_ratios.rear_left == pytest.approx(0.768)
 
     def test_forward_compatible_extra_keys(self):
-        """Extra keys in channel_names should be preserved through roundtrip."""
         data = {
             "name": "Future",
             "channel_names": {
@@ -133,10 +116,8 @@ class TestProfileSerialization:
 
 
 class TestLoadProfilesFile:
-    """Tests for _load_profiles_file."""
 
     def test_valid_file(self, tmp_path):
-        """Should parse a valid two-tier YAML file."""
         yaml_content = {
             "profiles": {
                 "car_a": {
@@ -164,26 +145,22 @@ class TestLoadProfilesFile:
         assert result["1234"].motion_ratios.front_left == pytest.approx(0.9)
 
     def test_missing_file(self, tmp_path):
-        """Should return empty dict for missing file."""
         result = _load_profiles_file(tmp_path / "nonexistent.yaml")
         assert result == {}
 
     def test_corrupt_file(self, tmp_path):
-        """Should return empty dict for corrupt YAML."""
         path = tmp_path / "bad.yaml"
         path.write_text("{{not valid yaml::")
         result = _load_profiles_file(path)
         assert result == {}
 
     def test_empty_file(self, tmp_path):
-        """Should return empty dict for empty file."""
         path = tmp_path / "empty.yaml"
         path.write_text("")
         result = _load_profiles_file(path)
         assert result == {}
 
     def test_unmapped_logger(self, tmp_path):
-        """Logger IDs pointing to nonexistent profiles should be skipped."""
         yaml_content = {
             "profiles": {"car_a": {"name": "Car A"}},
             "logger_map": {"1234": "car_b"},  # car_b doesn't exist
@@ -196,7 +173,6 @@ class TestLoadProfilesFile:
         assert "1234" not in result
 
     def test_numeric_logger_id(self, tmp_path):
-        """Numeric logger IDs in YAML should be converted to strings."""
         yaml_content = {
             "profiles": {"car_a": {"name": "Car A"}},
             "logger_map": {12345678: "car_a"},
@@ -210,10 +186,8 @@ class TestLoadProfilesFile:
 
 
 class TestUserProfiles:
-    """Tests for user profile save/load."""
 
     def test_save_and_load(self, tmp_path, monkeypatch):
-        """Saving and loading profiles should roundtrip."""
         user_path = tmp_path / "config" / "motorsports_data_notebook" / "profiles.yaml"
         monkeypatch.setattr(
             "motorsports_data_notebook.profiles._get_user_profiles_path",
@@ -237,7 +211,6 @@ class TestUserProfiles:
         assert loaded["ABCD1234"].motion_ratios.front_left == pytest.approx(0.95)
 
     def test_missing_file_returns_empty(self, tmp_path, monkeypatch):
-        """Loading from nonexistent path should return empty dict."""
         monkeypatch.setattr(
             "motorsports_data_notebook.profiles._get_user_profiles_path",
             lambda: tmp_path / "nonexistent" / "profiles.yaml",
@@ -246,7 +219,6 @@ class TestUserProfiles:
         assert result == {}
 
     def test_corrupt_file_returns_empty(self, tmp_path, monkeypatch):
-        """Loading from corrupt file should return empty dict."""
         user_path = tmp_path / "profiles.yaml"
         user_path.write_text("{{invalid yaml::")
         monkeypatch.setattr(
@@ -257,7 +229,6 @@ class TestUserProfiles:
         assert result == {}
 
     def test_save_multiple_loggers_same_profile(self, tmp_path, monkeypatch):
-        """Multiple loggers sharing a profile should not duplicate profile definitions."""
         user_path = tmp_path / "config" / "motorsports_data_notebook" / "profiles.yaml"
         monkeypatch.setattr(
             "motorsports_data_notebook.profiles._get_user_profiles_path",
@@ -267,7 +238,6 @@ class TestUserProfiles:
         profile = VehicleProfile(name="Shared Car")
         save_user_profiles({"AAA": profile, "BBB": profile})
 
-        # Read raw YAML to verify dedup
         with open(user_path) as f:
             raw = yaml.safe_load(f)
         assert len(raw["profiles"]) == 1
@@ -275,10 +245,8 @@ class TestUserProfiles:
 
 
 class TestGetProfileForLogger:
-    """Tests for get_profile_for_logger."""
 
     def test_unknown_logger(self, tmp_path, monkeypatch):
-        """Unknown logger ID should return None."""
         monkeypatch.setattr(
             "motorsports_data_notebook.profiles._get_user_profiles_path",
             lambda: tmp_path / "nonexistent.yaml",
@@ -287,11 +255,9 @@ class TestGetProfileForLogger:
         assert result is None
 
     def test_user_overrides_builtin(self, tmp_path, monkeypatch):
-        """User profile should take precedence over builtin."""
         user_path = tmp_path / "profiles.yaml"
         user_profile = VehicleProfile(name="User Car", channel_names={"throttle": "UserTPS"})
 
-        # Save user profile
         monkeypatch.setattr(
             "motorsports_data_notebook.profiles._get_user_profiles_path",
             lambda: user_path,
@@ -312,7 +278,6 @@ class TestGetProfileForLogger:
         assert result.name == "User Car"
 
     def test_falls_back_to_builtin(self, tmp_path, monkeypatch):
-        """Should fall back to builtin when user has no match."""
         monkeypatch.setattr(
             "motorsports_data_notebook.profiles._get_user_profiles_path",
             lambda: tmp_path / "nonexistent.yaml",
@@ -329,25 +294,20 @@ class TestGetProfileForLogger:
 
 
 class TestSaveProfileForLogger:
-    """Tests for save_profile_for_logger."""
 
     def test_merges_with_existing(self, tmp_path, monkeypatch):
-        """Saving a profile should merge with existing profiles."""
         user_path = tmp_path / "config" / "motorsports_data_notebook" / "profiles.yaml"
         monkeypatch.setattr(
             "motorsports_data_notebook.profiles._get_user_profiles_path",
             lambda: user_path,
         )
 
-        # Save first profile
         profile1 = VehicleProfile(name="Car 1")
         save_profile_for_logger("AAA", profile1)
 
-        # Save second profile
         profile2 = VehicleProfile(name="Car 2")
         save_profile_for_logger("BBB", profile2)
 
-        # Both should be present
         loaded = load_user_profiles()
         assert "AAA" in loaded
         assert "BBB" in loaded
@@ -356,25 +316,20 @@ class TestSaveProfileForLogger:
 
 
 class TestGetLoggerId:
-    """Tests for get_logger_id."""
 
     def test_extraction_from_metadata(self):
-        """Should extract Logger ID from metadata dict."""
         log = MockLogFile(metadata={"Logger ID": "12345678"})
         assert get_logger_id(log) == "12345678"
 
     def test_alternative_key(self):
-        """Should try logger_id as fallback key."""
         log = MockLogFile(metadata={"logger_id": "87654321"})
         assert get_logger_id(log) == "87654321"
 
     def test_missing_metadata(self):
-        """Should return None when metadata has no logger ID."""
         log = MockLogFile(metadata={"other_key": "value"})
         assert get_logger_id(log) is None
 
     def test_no_metadata_attr(self):
-        """Should return None when object has no metadata attribute."""
 
         class NoMetadata:
             pass
@@ -382,24 +337,19 @@ class TestGetLoggerId:
         assert get_logger_id(NoMetadata()) is None
 
     def test_none_metadata(self):
-        """Should return None when metadata is None."""
         log = MockLogFile(metadata=None)
-        # metadata is set to {} by __post_init__, so test with raw object
         log.metadata = None
         assert get_logger_id(log) is None
 
 
 class TestBuiltinProfiles:
-    """Tests for builtin profiles file."""
 
     def test_builtin_loads(self):
-        """Builtin profiles YAML should load and resolve logger mappings."""
         result = load_builtin_profiles()
         assert isinstance(result, dict)
         assert len(result) > 0
 
     def test_builtin_yaml_valid(self):
-        """Builtin YAML should be parseable and have expected structure."""
         ref = importlib.resources.files("motorsports_data_notebook.data").joinpath(
             "builtin_profiles.yaml"
         )
@@ -410,7 +360,6 @@ class TestBuiltinProfiles:
         assert "profiles" in data
         assert "logger_map" in data
 
-        # Each profile should have a name and channel_names dict
         for profile_id, profile_data in data["profiles"].items():
             assert "name" in profile_data, f"Profile '{profile_id}' missing 'name'"
             assert (
@@ -424,8 +373,6 @@ class TestBuiltinProfiles:
                     isinstance(value, str) and value
                 ), f"Profile '{profile_id}' channel '{key}' must be a non-empty string"
 
-        # Every logger_map entry should reference existing profiles. Entries are
-        # either a profile id or {default: id, by_vehicle: {vehicle: id}}.
         for logger_id, entry in data["logger_map"].items():
             if isinstance(entry, dict):
                 referenced = [entry.get("default")] + list(entry.get("by_vehicle", {}).values())
@@ -440,59 +387,47 @@ class TestBuiltinProfiles:
 
 
 class TestGetLoggerIdIRacing:
-    """Tests for get_logger_id with iRacing metadata."""
 
     def test_returns_iracing_for_ibt_metadata(self):
-        """iRacing metadata (session_info_yaml) should return 'iracing'."""
         log = MockLogFile(metadata={"session_info_yaml": "some_yaml_content"})
         assert get_logger_id(log) == "iracing"
 
     def test_aim_logger_id_takes_precedence(self):
-        """If both Logger ID and session_info_yaml exist, Logger ID wins."""
         log = MockLogFile(metadata={"Logger ID": "12345", "session_info_yaml": "yaml"})
         assert get_logger_id(log) == "12345"
 
 
 class TestIsIracingSession:
-    """Tests for is_iracing_session function."""
 
     def test_true_for_iracing(self):
-        """Should return True for iRacing metadata."""
         log = MockLogFile(metadata={"session_info_yaml": "some_yaml"})
         assert is_iracing_session(log) is True
 
     def test_false_for_aim(self):
-        """Should return False for AIM metadata."""
         log = MockLogFile(metadata={"Logger ID": "6701209"})
         assert is_iracing_session(log) is False
 
     def test_false_for_empty_metadata(self):
-        """Should return False for empty metadata."""
         log = MockLogFile(metadata={})
         assert is_iracing_session(log) is False
 
     def test_false_for_no_metadata(self):
-        """Should return False when metadata is not a dict."""
         log = MockLogFile()
         log.metadata = None
         assert is_iracing_session(log) is False
 
 
 class TestBuiltinIracingProfile:
-    """Tests for the builtin iRacing profile."""
 
     def test_iracing_profile_exists(self):
-        """The builtin profiles should include an 'iracing' entry."""
         profile = get_profile_for_logger("iracing")
         assert profile is not None
 
     def test_iracing_profile_name(self):
-        """The iRacing profile should have the correct name."""
         profile = get_profile_for_logger("iracing")
         assert profile.name == "iRacing"
 
     def test_iracing_profile_has_correct_channels(self):
-        """The iRacing profile should have correct channel mappings."""
         profile = get_profile_for_logger("iracing")
         assert profile.channel_names["throttle"] == "Throttle"
         assert profile.channel_names["brake"] == "Brake"
@@ -503,7 +438,6 @@ class TestBuiltinIracingProfile:
         assert profile.channel_names["steering"] == "SteeringWheelAngle"
 
     def test_iracing_profile_has_shock_velocity_channels(self):
-        """The iRacing profile should map shock channels to velocity names."""
         profile = get_profile_for_logger("iracing")
         assert profile.channel_names["shock_fl"] == "LFshockVel"
         assert profile.channel_names["shock_fr"] == "RFshockVel"
@@ -511,7 +445,6 @@ class TestBuiltinIracingProfile:
         assert profile.channel_names["shock_rr"] == "RRshockVel"
 
     def test_iracing_profile_motion_ratios_are_unity(self):
-        """The iRacing profile should have 1.0 motion ratios."""
         profile = get_profile_for_logger("iracing")
         assert profile.motion_ratios.front_left == pytest.approx(1.0)
         assert profile.motion_ratios.front_right == pytest.approx(1.0)
@@ -519,11 +452,7 @@ class TestBuiltinIracingProfile:
         assert profile.motion_ratios.rear_right == pytest.approx(1.0)
 
 
-# ── Shared loggers: vehicle name as second discriminator ─────────────────────
-
-
 class TestVehicleName:
-    """Tests for get_vehicle_name()."""
 
     def test_metadata_vehicle_wins(self):
         log = MockLogFile(
@@ -533,7 +462,6 @@ class TestVehicleName:
         assert get_vehicle_name(log) == "KK-F"
 
     def test_blank_metadata_falls_back_to_file_name(self):
-        """xrz exports have an empty Vehicle field; use the Race Studio file name."""
         log = MockLogFile(
             metadata={"Logger ID": 8401203, "Vehicle": ""},
             file_name="/data/2026-10-02/CMD_KK-F_Suzuka West_Generic testing_a_0351.xrz",
@@ -548,7 +476,6 @@ class TestVehicleName:
         assert get_vehicle_name(log) == "KK-F"
 
     def test_explicit_file_name_argument(self):
-        """Logs loaded from bytes have no file name; the caller can pass one."""
         log = MockLogFile(metadata={"Logger ID": 8401203}, file_name="")
         assert get_vehicle_name(log, file_name="CMD_KK-SII_Fuji GP_Race_a_0001.xrz") == "KK-SII"
 
@@ -557,7 +484,6 @@ class TestVehicleName:
         assert get_vehicle_name(log) is None
 
     def test_empty_logger_id_is_absent_like_get_logger_id(self):
-        """An empty Logger ID is no logger at all, so the file name is not parsed either."""
         log = MockLogFile(
             metadata={"Logger ID": ""}, file_name="CMD_KK-F_Tsukuba_Car_Race_a_0344.xrz"
         )
@@ -581,7 +507,6 @@ class TestProfileKeys:
 
 
 class TestVehicleLoggerMap:
-    """Nested logger_map entries: default + by_vehicle."""
 
     def _write(self, tmp_path, logger_entry):
         yaml_content = {
@@ -623,7 +548,6 @@ class TestVehicleLoggerMap:
         assert get_profile_for_logger("8401203", "kk-f").name == "Car B"  # case-insensitive
         assert get_profile_for_logger("8401203", "KK-SII").name == "Car A"
         assert get_profile_for_logger("8401203").name == "Car A"
-        # Unknown vehicle falls back to the logger default
         assert get_profile_for_logger("8401203", "Something Else").name == "Car A"
 
     def test_get_profile_for_log_uses_vehicle(self, tmp_path, monkeypatch):
@@ -671,7 +595,6 @@ class TestVehicleLoggerMap:
 
 
 class TestShockCalibrationProfiles:
-    """shock_calibration section: slopes kept, motion ratios derived."""
 
     def test_motion_ratios_derived_from_calibration(self):
         profile = _profile_from_dict(
@@ -734,7 +657,6 @@ class TestShockCalibrationProfiles:
         assert restored.shock_calibration.front.wheel_r2 == pytest.approx(0.9961)
         assert restored.shock_calibration.front.damper_per_wheel == pytest.approx(0.9082)
         assert restored.shock_calibration.front.damper_wheel_r2 == pytest.approx(0.9979)
-        # no direct fit stored -> falls back to the ratio of slopes
         assert restored.shock_calibration.rear.damper_per_wheel == pytest.approx(1.0407 / 1.3484)
         assert restored.shock_calibration.front.points == [
             [401.4, 300.0, 10.2],
@@ -745,18 +667,15 @@ class TestShockCalibrationProfiles:
 
 
 class TestBuiltinKKF:
-    """The KK-F shares logger 8401203 with the KK-SII."""
 
     def test_kk_f_resolves_by_vehicle(self):
         profile = get_profile_for_logger("8401203", "KK-F")
         assert profile is not None
         assert profile.name == "KK-F"
         assert profile.channel_names["shock_fl"] == "LF_Shock_Pot"
-        # analysis motion ratios are pot/wheel = 1 / wheel_per_sensor from the calibration
         assert profile.shock_calibration is not None
         assert profile.motion_ratios.front_left == pytest.approx(1 / 1.1433, rel=1e-3)
         assert profile.motion_ratios.rear_left == pytest.approx(1 / 1.3484, rel=1e-3)
-        # damper/wheel is the directly fitted slope, not the ratio of sensor slopes (0.910)
         assert profile.shock_calibration.front.damper_per_wheel == pytest.approx(0.9082)
         assert profile.shock_calibration.rear.damper_per_wheel == pytest.approx(0.7713)
         assert profile.shock_calibration.front.damper_wheel_r2 == pytest.approx(0.9979)
@@ -782,7 +701,6 @@ class TestBuiltinKKF:
 
 
 class TestBuiltinKKFDataLoggers:
-    """The KK-F before the SW4: two stand-alone loggers, one of them lent between cars (#254)."""
 
     def test_both_loggers_resolve_for_the_kk_f(self):
         for logger_id in ("6521016", "6520348"):
@@ -798,7 +716,6 @@ class TestBuiltinKKFDataLoggers:
         assert get_profile_for_logger("6521016").name == "KK-F (data logger)"
 
     def test_lent_logger_has_no_default(self):
-        """6520348 also recorded the 718 Cayman: another car must not get the KK-F's names."""
         assert get_profile_for_logger("6520348") is None
         assert get_profile_for_logger("6520348", "718 Cayman") is None
 
@@ -808,7 +725,6 @@ class TestBuiltinKKFDataLoggers:
 
 
 class TestDrivetrainChannelKeys:
-    """RPM, gear and wheel speeds per vehicle (#254)."""
 
     def test_defaults_are_the_toyota_86_names(self):
         assert DEFAULT_CHANNEL_NAMES["rpm"] == "RPM"
@@ -829,7 +745,6 @@ class TestDrivetrainChannelKeys:
 
 
 class TestBuiltinKKFV2:
-    """The KK-F-V2 is the KK-F with a new intake, logged under its own vehicle name."""
 
     def test_kk_f_v2_resolves_by_vehicle_to_its_own_profile(self):
         profile = get_profile_for_logger("8401203", "KK-F-V2")
@@ -862,7 +777,6 @@ class TestBuiltinKKFV2:
 
 
 class TestBuiltin86PotWheel:
-    """The 86 profile uses the same pot/wheel convention via shock_calibration."""
 
     def test_86_ratios_unchanged_and_from_calibration(self):
         profile = get_profile_for_logger("6701209")
@@ -883,7 +797,6 @@ class TestBuiltin86PotWheel:
 
 
 class TestTrackWidthsProfiles:
-    """track_width_mm section round-trips and the builtin cars carry it."""
 
     def test_roundtrip(self):
         from motorsports_data_notebook.roll_gradient import TrackWidths
@@ -912,7 +825,6 @@ class TestTrackWidthsProfiles:
         assert (t86.front_mm, t86.rear_mm) == (1520, 1540)
         kkf = get_profile_for_logger("8401203", "KK-F")
         assert (kkf.track_widths.front_mm, kkf.track_widths.rear_mm) == (1498, 1503)
-        # KK-F channel set from the Tsukuba race config (not the KK-SII names)
         assert kkf.channel_names["throttle"] == "Throttle_PCT"
         assert kkf.channel_names["brake"] == "P_Brake_Actual"
         assert kkf.channel_names["brake_rear"] == ""

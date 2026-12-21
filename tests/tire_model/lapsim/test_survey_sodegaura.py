@@ -1,5 +1,3 @@
-"""Offline checks for the Sodegaura format-3 survey and paired edge tracing."""
-
 from pathlib import Path
 
 import numpy as np
@@ -12,8 +10,6 @@ TABLE = Path(__file__).resolve().parents[3] / "data/lapsim/survey/sodegaura.csv"
 
 
 def test_colour_gradient_finds_verge_before_gravel_or_wall():
-    # The verge has almost the same luminance as the asphalt. Behind it
-    # are much stronger contrasts, the gravel and a dark barrier.
     rgb = np.empty((31, 60, 3))
     rgb[:, :28] = (145, 145, 151)
     rgb[:, 28:36] = (139, 150, 139)
@@ -37,8 +33,6 @@ def test_centre_search_uses_both_edges_across_gate():
 
 
 def test_sodegaura_asphalt_edges_at_photo_landmarks():
-    # GSI June 2024 aerial photo, processed. Approximate photo readings
-    # in plane IX, held fixed as the new fit changes the lap's stationing.
     controls = {
         "left": [
             (23449.03, -67262.29),  # verge, well before the barrier

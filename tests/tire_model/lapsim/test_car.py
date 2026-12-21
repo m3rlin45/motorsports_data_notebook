@@ -1,5 +1,3 @@
-"""The car model from the sample tables (lap simulation C2)."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -21,10 +19,6 @@ GEARS = {3: 5.0, 4: 6.5, 5: 8.0}  # m/s per 1,000 rpm
 
 
 def _throttle(layouts=None, *, p=P_TRUE, c=C_TRUE, k=0.0, days=None, car="car", n=80):
-    """Full-throttle samples of a car with power ``p`` and drag ``c`` in
-    standard air: ``layouts`` maps a layout to its top speed; ``days`` maps
-    a date to ``(level, rho)``, the day's power level and the density its
-    drag is met in."""
     layouts = layouts or {"long": 60.0, "short": 45.0}
     days = days or {"2026-01-10": (1.0, cm.RHO_REF)}
     rows = []
@@ -55,13 +49,10 @@ def _throttle(layouts=None, *, p=P_TRUE, c=C_TRUE, k=0.0, days=None, car="car", 
 
 
 def _curve(rpm):
-    """The planted engine: 60 W/kg at 5,000 rpm rising to 80 at 7,000."""
     return 60.0 + 20.0 * (np.clip(rpm, 5000.0, 7000.0) - 5000.0) / 2000.0
 
 
 def _geared(days=None, *, shift=7000.0, scale=1.0, car="car", layout="long", step=0.01):
-    """Full-throttle straight-line samples of a car with the planted
-    engine driven through :data:`GEARS`, shifting at ``shift``."""
     days = days or ["2026-01-10", "2026-01-11", "2026-01-12"]
     v = np.arange(25.0, 56.0, step)
     ratios = np.array(list(GEARS.values()))
@@ -213,7 +204,6 @@ class TestDragAcrossGears:
     def test_it_follows_the_air(self):
         thin = _geared()
         thin["rho"] = 0.9 * cm.RHO_REF
-        # the same accelerations met in thinner air: the drag at standard density is more
         assert cm.fit_drag_rpm(thin)["c_drag"] == pytest.approx(C_TRUE / 0.9, rel=0.02)
 
     def test_needs_rpm_and_two_gears(self):
@@ -233,14 +223,12 @@ class TestPower:
         assert got["by_layout"]["long"]["bins"] == 7 and got["by_layout"]["short"]["bins"] == 4
 
     def test_power_is_brought_to_standard_air(self):
-        # a hot day: the engine made 5 % less, and the factor gives it back
         th = _throttle(days={"2026-01-10": (1 / 1.05, cm.RHO_REF)})
         th["cf"] = 1.05
         got = cm.specific_power(cm.solid_bins(th), C_TRUE)
         assert got["p_specific"] == pytest.approx(P_TRUE, rel=0.005)
 
     def test_a_wrong_drag_shows_between_layouts(self):
-        # with no drag the long layout, which spends its time at speed, reads low
         got = cm.specific_power(cm.solid_bins(_throttle()), 0.0)
         assert got["by_layout"]["long"]["p_wkg"] < 0.93 * got["by_layout"]["short"]["p_wkg"]
 
@@ -261,7 +249,6 @@ class TestPower:
         assert len(levels) == 6
 
     def test_what_the_air_correction_leaves(self):
-        # the engine goes with the density and nothing corrects it: slope 1
         days = {
             f"2026-01-{10 + i}": (rho / cm.RHO_REF, cm.RHO_REF)
             for i, rho in enumerate((1.10, 1.15, 1.20, 1.25, 1.30, 1.18))
@@ -269,7 +256,6 @@ class TestPower:
         th = _throttle(days=days)
         for i, rho in enumerate((1.10, 1.15, 1.20, 1.25, 1.30, 1.18)):
             th.loc[th["date"] == f"2026-01-{10 + i}", "rho"] = rho
-        # drag at standard density whatever the label says
         levels = cm.day_levels(th, cm.solid_bins(th), 0.0)
         dens = cm.density_slope(levels)
         assert dens["slope"] > 0.5 and dens["r2"] > 0.8
@@ -314,7 +300,6 @@ class TestEngine:
         assert sorted(sets) == sorted(days)[:3] + ["2026-01-14"]
         for date in sets:
             assert sets[date] == cm.gear_sets_by_day(days[date])[date]
-        # without a gear the day's shift point is the quantile of all its rpm
         bare = days["2026-01-13"]
         assert shifts["2026-01-13"] == pytest.approx(bare["rpm"].quantile(cm.SHIFT_QUANTILE))
 
@@ -342,7 +327,6 @@ class TestEngine:
         assert a["2026-01-11"] > a["2026-01-10"] + 0.01
 
     def test_the_top_gear_is_not_a_shift_point(self):
-        # fifth is run to 7,000 rpm at the end of the straight; the shifts are at 6,500
         day = _geared(["2026-01-10"], shift=6500.0)
         assert day[day["gear"] == 5]["rpm"].max() > 6900.0
         assert cm.shift_rpm_by_day(day)["2026-01-10"] == pytest.approx(6500.0, abs=60.0)
@@ -359,10 +343,6 @@ SHORT = {3: 4.5, 4: 5.5, 5: 6.5}  # a second gear set, for a shorter circuit
 
 
 def _drag_strip(lost_s, laps=24, *, hz=25.0, guard_s=0.3, grade=0.0):
-    """Laps of full throttle through :data:`GEARS` with ``lost_s`` seconds
-    without drive at each upshift (shifting at 7,000 rpm), as the
-    full-throttle table has them: no sample within ``guard_s`` of a gear
-    change. ``lost_s`` is one time or one per gear shifted out of."""
     ratios, numbers = np.array(list(GEARS.values())), list(GEARS)
     lost = dict(zip(numbers, np.broadcast_to(lost_s, len(numbers) - 1)))
     dt, frames = 0.002, []
@@ -434,7 +414,6 @@ class TestShiftTimes:
 
 
 def _geared_with(gears, days, **kwargs):
-    """:func:`_geared` driven through another gear set."""
     saved = dict(GEARS)
     GEARS.clear()
     GEARS.update(gears)
@@ -459,7 +438,6 @@ class TestInferredGear:
         truth = day["gear"].to_numpy()
         got = cm.with_gears(day.drop(columns="gear"))
         assert got["gear_inferred"].all()
-        # numbered from 1 among the gears seen: third, fourth, fifth
         assert (got["gear"].to_numpy() == truth - 2).all()
 
     def test_a_logged_gear_is_kept(self):
@@ -494,7 +472,6 @@ class TestInferredGear:
         sets, found = cm.complete_sets(cm.gear_sets_by_day(got))
         assert [f["days"] for f in found] == [3, 3]
         assert sets["2026-02-11"] == pytest.approx({1: 4.5, 2: 5.5, 3: 6.5}, rel=1e-3)
-        # the day that never used its lowest gear still has it
         assert sets["2026-01-12"] == pytest.approx({1: 5.0, 2: 6.5, 3: 8.0}, rel=1e-3)
         assert sets["2026-01-12"] is sets["2026-01-10"]
 
@@ -508,7 +485,6 @@ class TestInferredGear:
         assert list(engine["gears"].values()) == pytest.approx([5.0, 6.5, 8.0], rel=1e-3)
         assert engine["shift_rpm"] == pytest.approx(7000.0, abs=60.0)
         assert [r for r, _ in engine["curve"]][0] == 5000.0
-        # one engine, one drag, whichever set it was driven through
         assert model.power["c_drag"] == pytest.approx(C_TRUE, rel=0.02)
         day_sets = work["engines"][cm.DEFAULT_ENGINE]["gear_sets"]
         assert list(day_sets["2026-02-10"].values()) == pytest.approx([4.5, 5.5, 6.5], rel=1e-3)
@@ -529,9 +505,6 @@ class TestInferredGear:
 
 
 def _zones(share, n=600, *, mu_b=1.0, level=1.4, c=0.0, seed=0):
-    """Braking zones of a car whose limit under cornering lies ``share``
-    of the way from the diamond to the ellipse: each zone's peak is some
-    way under the limit at its lateral, the best of them on it."""
     rng = np.random.default_rng(seed)
     x = rng.uniform(0.0, 1.0, n)
     limit = (1 - share) * (1 - x) + share * np.sqrt(1 - x**2)
@@ -621,9 +594,7 @@ class TestBrakingLevel:
         line = cm.braking_level(zones, C_TRUE, 1.4)
         assert not every["straight"] and every["zones"] == 1200
         assert line["straight"] and line["zones"] == int((zones["lat_peak_g"].abs() < 0.28).sum())
-        # the stops made while cornering pull the level over every zone down
         assert line["mu_b"] == pytest.approx(0.94, abs=0.05) and every["mu_b"] < line["mu_b"] - 0.03
-        # and against the straight-line level the shape comes back
         shape = cm.braking_shape(zones, C_TRUE, line["mu_b"], 1.4)["brake_ellipse"]
         assert shape == pytest.approx(0.6 + 0.06 * 0.6, abs=0.1)
 
@@ -731,7 +702,6 @@ class TestFit:
             "car",
             [{"name": "old", "until": "2026-01-31"}, {"name": "new", "from": "2026-02-01"}],
         )
-        # the new engine: 10 % more power on one short day, too little for a curve of its own
         new = _geared(["2026-02-10"], scale=1.1, step=0.05)
         th = pd.concat([_geared(), new], ignore_index=True)
         model, work = cm.fit_car(_tables(throttle=th), "car")
@@ -743,11 +713,8 @@ class TestFit:
         ratio = np.array([b[1] / a[1] for a, b in zip(old_e["curve"], new_e["curve"])])
         assert ratio == pytest.approx(new_e["scale"], rel=1e-3)
         assert new_e["gears"] == old_e["gears"]
-        # one drag, one braking peak, one lateral level for both
         assert model.power["c_drag"] == pytest.approx(C_TRUE, rel=0.01)
         assert "equal rpm" in work["drag"]["source"]
-        # the fit at the top of the straight table takes the power for one
-        # number over its bins, and this engine's is not: it reads 14 % low
         assert work["drag"]["top_of_table"] == pytest.approx(0.86 * C_TRUE, rel=0.03)
         assert set(work["days"]["engine"]) == {"old", "new"}
         assert work["days"]["level"].to_numpy() == pytest.approx(1.0, abs=0.02)

@@ -21,11 +21,7 @@ LAP_S = 60.0
 
 
 def _synthetic_lap(seed: int = 0):
-    """A 60 s lap: speed 20-45 m/s, alternating right/left corners.
-
-    Returns the 25 Hz GPS arrays (t, lat, lon, v) and the true lateral /
-    longitudinal g and yaw rate (deg/s, right-positive) on that clock.
-    """
+    """A 60 s lap: speed 20-45 m/s, alternating right/left corners."""
     rng = np.random.default_rng(seed)
     hz = 25.0
     t = np.arange(0.0, LAP_S, 1.0 / hz)
@@ -40,7 +36,6 @@ def _synthetic_lap(seed: int = 0):
     ):
         m = (t >= start) & (t < start + dur)
         kappa[m] = sign / radius
-    # smooth the curvature edges a little (a car cannot step its curvature)
     kern = np.ones(13) / 13.0
     kappa = np.convolve(kappa, kern, mode="same")
     heading = np.cumsum(-kappa * v / hz)  # right turn = clockwise = negative heading rate
@@ -71,19 +66,10 @@ def _session_table(
     imu_frozen_s: tuple[float, float] | None = None,
     gps_spike_at_s: float | None = None,
 ) -> pa.Table:
-    """One session of ``n_laps`` identical laps (lap numbers 1..n) driven as
-    one continuous path.
-
-    ``imu_stops_at_s`` ends the accelerometer and gyro streams at that
-    session time; ``imu_frozen_s`` holds the accelerometer on one value
-    inside ``(start, end)``; ``gps_spike_at_s`` puts a 12 g spike of half a
-    second into the logger's GPS-derived lateral channel.
-    """
     t, lat, lon, v, a_lat, a_long, yaw, rng = _synthetic_lap()
     if n_laps > 1:
         t = np.concatenate([t + i * LAP_S for i in range(n_laps)])
         v, a_lat, a_long, yaw = (np.tile(x, n_laps) for x in (v, a_lat, a_long, yaw))
-        # one continuous path: the laps follow each other, they do not restart
         heading = np.cumsum(-(a_lat * G / (v * v)) * v / 25.0)
         x_m = np.cumsum(v * np.cos(heading) / 25.0)
         y_m = np.cumsum(v * np.sin(heading) / 25.0)
@@ -203,7 +189,6 @@ def test_bad_gyro_falls_back_to_position_yaw() -> None:
     assert verdict.accel_source == "imu" and verdict.gyro_source == "gps_position"
     kin = k.session_kinematics(ts, verdict)
     assert kin is not None
-    # on the IMU clock (50 Hz) with the yaw from position interpolated onto it
     assert len(kin) == 50 * int(LAP_S)
     assert kin.column("yaw_source")[0].as_py() == "gps_position"
     assert np.nanmax(np.abs(kin.column("yaw_rate_dps").to_numpy())) > 10.0
@@ -252,13 +237,8 @@ def test_choose_reference_lap_prefers_fastest_full_lap() -> None:
 
 
 def test_position_reference_ignores_fix_acquisition_garbage() -> None:
-    """A receiver acquiring its fix reports positions anywhere on the globe
-    (lat 45, lon ±179 at zero speed for the first seconds of a file) and an
-    occasional spike mid-lap; the reference must interpolate across them
-    instead of laying a curvature grid over the planet."""
     t, lat, lon, v, a_lat, _, yaw, rng = _synthetic_lap()
     clean_lat, clean_long, clean_yaw = k.position_kinematics(t, lat, lon, v)
-    # Warm-up garbage before the lap: 4 s of (0, 0) then wandering fixes.
     hz = 25
     pre_n = 6 * hz
     t_pre = np.arange(-6.0, 0.0, 1.0 / hz)
@@ -268,7 +248,6 @@ def test_position_reference_ignores_fix_acquisition_garbage() -> None:
     la = np.concatenate([lat_pre, lat])
     lo = np.concatenate([lon_pre, lon])
     vv = np.concatenate([np.zeros(pre_n), v])
-    # And one isolated spike 500 m off the path mid-lap.
     la[pre_n + 700] += 500.0 / 111194.9
     got_lat, got_long, got_yaw = k.position_kinematics(tt, la, lo, vv)
     sel = np.ones(len(t), dtype=bool)
@@ -288,9 +267,6 @@ def test_position_reference_grid_cap_never_allocates(monkeypatch) -> None:
 
 
 def test_gyro_scale_outside_the_gate_band_falls_back() -> None:
-    """A gyro reading 0.87× the yaw rate (the Inferno 86 since 2025-06-09)
-    is a calibration fault: the position-derived yaw replaces it, while
-    the accelerometer keeps its wider band."""
     ts = _session_table(yaw_scale=0.87)
     v = k.validate_session(ts, 1)
     assert v.gyro_source == "gps_position" and v.checks["imu_yaw"].reason == "slope"
@@ -301,9 +277,6 @@ def test_gyro_scale_outside_the_gate_band_falls_back() -> None:
 
 
 def test_vibration_does_not_fail_a_healthy_imu() -> None:
-    """The reference is a 0.5 s window over 25 Hz GPS; a 50 Hz IMU carrying
-    0.3 g of vibration is the same sensor and must be compared at the
-    reference's bandwidth, not penalised for its own."""
     import pyarrow.compute as pc
 
     ts = _session_table()
@@ -321,11 +294,6 @@ def test_vibration_does_not_fail_a_healthy_imu() -> None:
 
 
 def test_swapped_axes_are_recovered_as_imu_swapped() -> None:
-    """A dash logging the longitudinal acceleration as LateralAcc and vice
-    versa (the KK-SII since 2026-03-18) keeps its 50 Hz accelerometer: the
-    verdict is ``imu_swapped`` and the loader hands the columns out
-    exchanged, matching the true lateral g, while the stored table is
-    untouched."""
     ts = _session_table(swap_axes=True)
     verdict = k.validate_session(ts, ref_lap=1)
     assert verdict.accel_source == "imu_swapped"
@@ -338,7 +306,6 @@ def test_swapped_axes_are_recovered_as_imu_swapped() -> None:
     long = np.interp(t, kin.column("t_session_s").to_numpy(), kin.column("long_g").to_numpy())
     assert np.corrcoef(lat, a_lat)[0, 1] > 0.99 and np.corrcoef(long, a_long)[0, 1] > 0.95
     assert kin.column("lat_source")[0].as_py() == "imu_swapped"
-    # the stored channels are still the logged (swapped) ones
     stored = ts.filter(ts.column("lat_g").is_valid()).column("lat_g").to_numpy(zero_copy_only=False)
     assert (
         np.corrcoef(
@@ -357,7 +324,6 @@ def test_swapped_and_scaled_imu_is_not_recovered() -> None:
     ts = _session_table(swap_axes=True, lat_scale=0.5)
     verdict = k.validate_session(ts, ref_lap=1)
     assert verdict.accel_source == "gps_channel"
-    # the scaled axis is the one that lands on the lateral reference after the exchange
     assert not verdict.checks["imu_swapped_lat"].passed
 
 
@@ -400,13 +366,10 @@ def test_rotated_verdict_without_angle_cannot_load_raw_as_rotated() -> None:
     assert k.session_kinematics(_session_table(), verdict) is None
 
 
-# ------------------------------------------------------------ per-window source
-
 N_WIN = 15  # five 60 s laps in 20 s windows
 
 
 def _sources(kin: pa.Table) -> dict[int, set[str]]:
-    """The lat_source values of the kinematics rows, per 20 s window."""
     w = np.floor(kin.column("t_session_s").to_numpy() / k.WINDOW_S).astype(int)
     src = np.array(kin.column("lat_source").to_pylist())
     return {int(i): set(src[w == i]) for i in np.unique(w)}
@@ -456,8 +419,6 @@ def test_healthy_session_uses_the_imu_in_every_window() -> None:
 
 
 def test_imu_that_stops_mid_run_hands_over_to_gps() -> None:
-    # The stream ends half-way through lap 3 (150 s): the windows it covers
-    # use it, the one it dies in and every later one use the GPS channels.
     ts = _session_table(n_laps=5, imu_stops_at_s=2.5 * LAP_S)
     verdict = k.validate_session(ts, ref_lap=1)
     assert verdict.accel_source == "imu" and verdict.gyro_source == "imu"
@@ -470,7 +431,6 @@ def test_imu_that_stops_mid_run_hands_over_to_gps() -> None:
     assert all(by_window[i] == {"gps_channel"} for i in range(7, N_WIN))
     assert sorted(set(kin.column("lap_num").to_pylist())) == [1, 2, 3, 4, 5]
     assert not np.isnan(kin.column("lat_g").to_numpy()).any()
-    # the yaw rate follows the gyro while it lasts, the position after
     yaw_src = np.array(kin.column("yaw_source").to_pylist())
     t = kin.column("t_session_s").to_numpy()
     assert set(yaw_src[t < 140.0]) == {"imu"} and set(yaw_src[t > 160.0]) == {"gps_position"}
@@ -481,7 +441,6 @@ def test_imu_that_stops_mid_run_hands_over_to_gps() -> None:
 
 def test_imu_dead_by_the_fastest_lap_is_scored_on_a_lap_it_covers() -> None:
     ts = _session_table(n_laps=5, imu_stops_at_s=2.5 * LAP_S)
-    # Scored on lap 5 alone the IMU has no samples: the session is all GPS.
     alone = k.validate_session(ts, ref_lap=5)
     assert alone.accel_source == "gps_channel" and alone.windows == "G" * N_WIN
     assert alone.checks["imu_lat"].reason in ("coverage", "no_samples")
@@ -494,7 +453,6 @@ def test_imu_dead_by_the_fastest_lap_is_scored_on_a_lap_it_covers() -> None:
 
 
 def test_frozen_imu_window_uses_gps() -> None:
-    # The accelerometer holds one value for two windows while the car corners.
     ts = _session_table(n_laps=5, imu_frozen_s=(200.0, 240.0))
     verdict = k.validate_session(ts, ref_lap=1)
     assert verdict.accel_source == "imu"
@@ -532,7 +490,6 @@ def test_gps_spike_without_an_imu_is_discarded() -> None:
     w = np.floor(kin.column("t_session_s").to_numpy() / k.WINDOW_S).astype(int)
     assert np.isnan(lat[w == 6]).all() and not np.isnan(lat[w != 6]).any()
     assert np.nanmax(np.abs(lat)) < k.GPS_SANE_MAX_G  # the spike never reaches a consumer
-    # the lap with the hole has no heat proxy; its neighbours do
     lap_of = kin.column("lap_num").to_numpy()
     dyn = {
         n: compute_lap_dynamics(
@@ -558,7 +515,6 @@ def test_window_codes_and_json_round_trip() -> None:
     assert back.windows == verdict.windows and back.gps_fallback == "gps_channel"
     codes = back.window_codes(np.array([0.0, 139.9, 140.0, 299.9, 300.0, -1.0, np.nan]))
     assert codes.tolist() == [b"I", b"I", b"G", b"G", b"-", b"-", b"-"]
-    # a verdict without windows (the whole session from accel_source) reads as empty
     plain = k.KinematicsVerdict(accel_source="imu")
     assert plain.window_codes(np.array([10.0])).tolist() == [b"-"]
     assert k.session_kinematics(ts, plain) is not None
@@ -569,7 +525,6 @@ def test_discard_mark_is_a_sparse_column_on_every_timebase() -> None:
     verdict = k.validate_session(ts, ref_lap=1)
     marked = k.mark_discarded(ts, verdict)
     assert marked.schema.field("discard").type == pa.bool_()
-    # after the key columns, before the channels
     names = marked.schema.names
     assert names.index("t_lap_s") < names.index("discard") < names.index("speed_ms")
     col = marked.column("discard")
@@ -577,15 +532,12 @@ def test_discard_mark_is_a_sparse_column_on_every_timebase() -> None:
     in_window = (t >= 120.0) & (t < 140.0)  # window 6, the one with the spike
     assert col.null_count == int((~in_window).sum())  # null everywhere else
     assert all(v is True for v in col.filter(pa.array(in_window)).to_pylist())
-    # the samples of the marked rows are still there
     spike = marked.filter(pa.array(in_window)).column("gps_lat_g").to_numpy()
     assert np.nanmax(spike) == pytest.approx(12.0)
-    # a session without a discarded window has the column, all null
     clean = k.mark_discarded(
         _session_table(n_laps=5), k.validate_session(_session_table(n_laps=5), 1)
     )
     assert clean.column("discard").null_count == len(clean)
-    # an IMU that stopped earlier has no rows there: the mark sits on the rows that exist
     frozen_and_spiky = _session_table(n_laps=5, imu_stops_at_s=100.0, gps_spike_at_s=130.0)
     v2 = k.validate_session(frozen_and_spiky, ref_lap=1)
     m2 = k.mark_discarded(frozen_and_spiky, v2)

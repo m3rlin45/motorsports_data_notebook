@@ -1,7 +1,4 @@
-"""Shared test fixtures and helpers.
-
-Provides a unified MockLogFile and factory functions used across test modules.
-"""
+"""Shared test fixtures and helpers."""
 
 from __future__ import annotations
 
@@ -13,11 +10,7 @@ import pyarrow as pa
 
 @dataclass
 class MockLogFile:
-    """Mock LogFile for testing.
-
-    Supports method chaining (filter_by_lap, select_channels, resample_to_channel)
-    and exposes channels, laps, metadata, and file_name attributes.
-    """
+    """Mock LogFile for testing."""
 
     channels: dict[str, pa.Table] = field(default_factory=dict)
     laps: pa.Table | None = None
@@ -42,7 +35,6 @@ class MockLogFile:
 
 
 def make_channel_table(timecodes: np.ndarray, name: str, values: np.ndarray) -> pa.Table:
-    """Create a PyArrow table with timecodes and a named column."""
     return pa.table(
         {
             "timecodes": pa.array(timecodes, type=pa.int64()),
@@ -54,7 +46,6 @@ def make_channel_table(timecodes: np.ndarray, name: str, values: np.ndarray) -> 
 def make_table_with_unit(
     timecodes: np.ndarray, name: str, values: np.ndarray, unit: str
 ) -> pa.Table:
-    """Create a PyArrow table with unit metadata on the value field."""
     schema = pa.schema(
         [
             pa.field("timecodes", pa.int64()),

@@ -1,5 +1,3 @@
-"""Tests for stint ID assignment."""
-
 from __future__ import annotations
 
 import pyarrow as pa
@@ -20,7 +18,6 @@ def _laps(starts_end_ms: list[tuple[int, int]]) -> pa.Table:
 
 
 def test_single_stint_close_gaps() -> None:
-    # Three laps with < 30s gaps -> single stint
     t = _laps([(0, 60_000), (60_500, 120_000), (120_500, 180_000)])
     ids = assign_stint_ids(t).to_pylist()
     assert ids == [1, 1, 1]
@@ -31,7 +28,6 @@ def test_new_stint_after_600s_gap() -> None:
         [
             (0, 60_000),
             (60_500, 120_000),
-            # 10-minute pit gap
             (720_500, 780_000),
             (780_500, 840_000),
         ]

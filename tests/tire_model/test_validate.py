@@ -1,10 +1,3 @@
-"""Unit tests for the held-out validation helpers.
-
-The full end-to-end ``run_holdout_validation`` requires the committed
-dataset and is exercised by ``just tire-predict-holdout``. These tests
-cover the pure pandas logic in ``_pick_holdout_sessions``.
-"""
-
 from __future__ import annotations
 
 import random
@@ -22,13 +15,11 @@ from motorsports_data_notebook.tire_model.validate import (
 
 
 def _make_sessions(rows: list[dict]) -> pd.DataFrame:
-    """Build a minimal sessions DataFrame matching the columns the picker reads."""
     defaults = {"status": "ok", "has_tpms": True}
     return pd.DataFrame([{**defaults, **r} for r in rows])
 
 
 def _make_laps_with_usable_per_session(counts: dict[str, int]) -> pd.DataFrame:
-    """Build a laps DataFrame where each session_id has ``counts[sid]`` usable laps."""
     rows = []
     for sid, n in counts.items():
         for lap in range(n):
@@ -61,7 +52,6 @@ def test_picker_returns_first_n_session_ids_sorted_within_eligible_bucket() -> N
 
 
 def test_picker_skips_sessions_with_too_few_usable_laps() -> None:
-    """A session needs at least 3 usable laps to be a valid held-out candidate."""
     sids = [f"sess_{i:02d}" for i in range(15)]
     sessions = _make_sessions(
         [{"session_id": sid, "track_canonical": "tsukuba_2000", "car": "CarA"} for sid in sids]
@@ -163,9 +153,6 @@ def test_picker_fold_index_returns_disjoint_slices() -> None:
 
 
 def test_picker_stratifies_by_condition_with_a_smaller_rain_threshold() -> None:
-    """With session conditions, buckets are (track, car, condition): the 12
-    dry sessions need min_bucket_size, the 4 wet sessions only need the
-    rain threshold, and unknown-condition sessions are never held out."""
     dry = [f"dry_{i:02d}" for i in range(12)]
     wet = [f"wet_{i:02d}" for i in range(4)]
     unk = ["unk_00", "unk_01", "unk_02"]
@@ -194,7 +181,6 @@ def test_picker_stratifies_by_condition_with_a_smaller_rain_threshold() -> None:
 
 
 def _seeded_case() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str]]:
-    """Two dry buckets (two tracks) and a wet one, as the production path sees them."""
     dry_a = [f"a_{i:02d}" for i in range(13)]
     dry_b = [f"b_{i:02d}" for i in range(11)]
     wet = [f"w_{i:02d}" for i in range(5)]
@@ -221,7 +207,6 @@ def _folds(seed: int | None, n_per_bucket: int = 2) -> list[list[str]]:
 
 
 class TestSeededPicker:
-    """``seed`` draws the folds another way (``check-pressure-holdout --draws``)."""
 
     def test_no_seed_and_seed_zero_are_the_time_sorted_folds(self) -> None:
         sessions, laps, cond = _seeded_case()
@@ -261,10 +246,6 @@ class TestSeededPicker:
 
 
 def test_calculator_lap_inputs_use_bucket_g2_pace_scaled_and_lap_clock() -> None:
-    """The calculator never sees the lap's own g² or clock: it gets the
-    bucket ⟨g²⟩ scaled along the pace curve at the entered target lap time,
-    t = N × target for flying lap N, and the bucket's typical out-lap when
-    the stint is anchored at pit exit."""
     model = {
         "g2_typ_by_track_car_cond": [
             {
@@ -322,11 +303,7 @@ def test_calculator_lap_inputs_use_bucket_g2_pace_scaled_and_lap_clock() -> None
     assert g2_wet == 0.8 and out_w == 80.0
 
 
-# ---------- one fit, several heat sources (#208's harness) ----------
-
-
 def _harness_model() -> dict:
-    """A fold model with one car's constants and one cell's entries."""
     return {
         "K_buckets": [
             {"key": {"car": "c", "corner": k, "condition": "dry"}, "value_kelvin_per_g2": 5.0}
@@ -423,8 +400,6 @@ def test_fold_constants_take_the_compound_k_and_fall_back_to_dry() -> None:
 
 
 def _wet_harness_model() -> dict:
-    """The harness model with a wet K for the car on every corner, a wet K
-    for the compound on the rear left, and a multiplier for the compound."""
     model = _harness_model()
     model["K_buckets"] += [
         {
@@ -455,7 +430,6 @@ def test_fold_constants_take_the_cars_wet_k_times_the_multiplier_before_the_comp
     assert K == 3.0 * 1.2
     # the compound's own wet K still wins
     assert pick("c", "rl", "wet", "soft")[0] == 2.5
-    # the dry is unchanged
     assert pick("c", "fl", "dry", "soft")[0] == 7.0
     # no compound: the car's wet K
     assert pick("c", "fl", "wet", None)[0] == 3.0
@@ -475,9 +449,6 @@ def test_fold_constants_fall_to_the_compounds_dry_k_without_a_fitted_car_wet_k()
 
 
 def test_score_fold_laps_scores_one_preparation_under_several_entry_tables() -> None:
-    """The laps are prepared once and scored against any number of models:
-    another entry in the cell's table moves the prediction, the rows stay
-    the same rows."""
     prep, model = _harness_laps(), _harness_model()
     base = _score_fold_laps(prep, model)
     assert list(base["corner"].unique()) == ["fl"] and len(base) == 4
@@ -499,8 +470,6 @@ def test_score_fold_laps_can_take_the_laps_of_some_sessions() -> None:
 
 
 def test_score_fold_laps_feeds_the_curve_from_a_given_function() -> None:
-    """A heat source that is not a table of entries is a function with the
-    signature of ``_calculator_lap_inputs``."""
     seen: list[tuple] = []
 
     def source(model, track, car, cond, n, lap_time_s, *, with_outlap, corner=None):  # type: ignore[no-untyped-def]
@@ -516,8 +485,6 @@ def test_score_fold_laps_feeds_the_curve_from_a_given_function() -> None:
 
 
 def test_evaluate_fold_does_not_fit_when_given_the_fold_model(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
-    """With ``model=`` the fold is not fitted again: the model given is the
-    one the laps are prepared and scored with."""
     from motorsports_data_notebook.tire_model import validate
 
     def no_fit(*args, **kwargs):  # type: ignore[no-untyped-def]
@@ -535,9 +502,6 @@ def test_evaluate_fold_does_not_fit_when_given_the_fold_model(monkeypatch, tmp_p
     got = validate._evaluate_fold(tmp_path, ["s1", "s2"], model=model)
     assert asked == [model]
     pd.testing.assert_frame_equal(got, _score_fold_laps(prep, model))
-
-
-# ---------- the calculator's N on a first-lap anchor (#374) ----------
 
 
 def _stint(t_anchor: float, kind: str = "first_lap", *, out_lap: bool = False) -> FoldLaps:
@@ -584,7 +548,6 @@ def _stint(t_anchor: float, kind: str = "first_lap", *, out_lap: bool = False) -
 
 
 def _fed(prep: FoldLaps) -> tuple[list[tuple[int, int, bool]], pd.DataFrame]:
-    """``[(lap_within_stint, N fed, with_outlap)]`` per scored lap, and the rows."""
     seen: list[tuple[int, bool]] = []
 
     def source(model, track, car, cond, n, lap_time_s, *, with_outlap, corner=None):  # type: ignore[no-untyped-def]
@@ -597,31 +560,22 @@ def _fed(prep: FoldLaps) -> tuple[list[tuple[int, int, bool]], pd.DataFrame]:
 
 
 def test_a_stint_anchored_at_its_first_laps_start_is_fed_that_lap_too() -> None:
-    """No pit-exit reading and the first lap's start reading as the anchor:
-    by the end of lap N the tyre has run N + 1 laps from the reading, and
-    the calculator, whose clock starts at the reading, is fed N + 1."""
     fed, rows = _fed(_stint(0.0))
     assert fed == [(1, 2, False), (2, 3, False), (3, 4, False)]
     assert rows["n_flying"].tolist() == [2, 3, 4]
     # the calculator's clock is then the stint's: N laps of the typed 60 s
     assert (rows["t_used_s"] == rows["t_cum_s"] - rows["t_anchor_s"]).all()
-    # the same when the first lap is an out-lap that did not leave the pits
     fed_out, _ = _fed(_stint(0.0, out_lap=True))
     assert fed_out == fed
 
 
 def test_a_stint_anchored_at_its_first_laps_end_keeps_its_lap_number() -> None:
-    """The first lap's end reading (or the next lap's start reading, whose
-    time is a few hundredths of a second off the stint clock) leaves that
-    lap behind the anchor: N is the lap number."""
     want = [(1, 1, False), (2, 2, False), (3, 3, False)]
     assert _fed(_stint(60.0))[0] == want
     assert _fed(_stint(59.98))[0] == want
 
 
 def test_a_lap_ending_on_a_later_anchor_is_not_scored() -> None:
-    """An anchor at lap 2's start: lap 1 ends on it (the anchor's own lap)
-    and is not scored, in either inputs mode; the laps after count from it."""
     fed, _ = _fed(_stint(119.97))
     assert fed == [(2, 1, False), (3, 2, False)]
     oracle = _score_fold_laps(_stint(119.97), _harness_model(), inputs="oracle")
@@ -629,16 +583,11 @@ def test_a_lap_ending_on_a_later_anchor_is_not_scored() -> None:
 
 
 def test_a_pit_exit_anchor_is_fed_the_flying_laps_after_the_out_lap() -> None:
-    """A pit-exit reading is inside the out-lap, which the calculator
-    integrates by itself: N is the flying-lap number, as before."""
     fed, _ = _fed(_stint(12.0, "pit_exit", out_lap=True))
     assert fed == [(1, 1, True), (2, 2, True), (3, 3, True)]
 
 
 def test_score_fold_laps_reads_the_raw_cars_own_entry() -> None:
-    """A held-out lap is answered by its raw car's own entry where the
-    model has one (#383) and by the pooled car's otherwise; the constants
-    are the pooled car's either way."""
     model = _harness_model()
     model["car_aliases"] = {"r1": "c", "r2": "c"}
     model["g2_typ_by_track_raw_car_cond"] = [

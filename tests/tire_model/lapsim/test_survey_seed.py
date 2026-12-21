@@ -1,8 +1,3 @@
-"""The survey's walk does not depend on where its seed lies (#251; the
-readiness review of 2026-12-12). Needs the survey's cached rasters in
-workspace/lapsim/vshizuoka/ (``just tire-lapsim survey-fuji`` makes them);
-skipped without them. About a minute: one walk of the lap, seeded twice."""
-
 from __future__ import annotations
 
 import json
@@ -25,10 +20,6 @@ pytestmark = pytest.mark.skipif(
     not (HAVE and TABLE.exists()), reason="the survey's cached rasters are not here"
 )
 
-#: the walk's own edges (on the 0.5 m raster, before they are placed on the
-#: points) are within this of the table's at 99 % of the stations outside the
-#: flagged stretches; the single walk moved the right edge by 1.17 m at
-#: s 1723-1757 with the seed 1.5 m to the right
 WALK_TOL_M = 0.5
 
 
@@ -73,7 +64,6 @@ def test_the_same_openings(shifted_walk):
         if op.side == "right" and op.stop - op.start > 20
     ]
     assert len(found) == 2
-    # the table's openings carry the smoothing's reach either side
     s = t["s_m"]
     length = float(s[-1] + (s[-1] - s[-2]))
 

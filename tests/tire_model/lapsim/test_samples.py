@@ -1,5 +1,3 @@
-"""The car's sample tables (lap simulation C1)."""
-
 from __future__ import annotations
 
 import math
@@ -56,7 +54,6 @@ def _signals(n=500, **over):
 
 
 def _where(n=500, grade=0.0):
-    """Track position of a hand-made session: 1.6 m per fix, one lap."""
     return np.arange(n) * 1.6, np.full(n, grade), np.ones(n, dtype=np.int64)
 
 
@@ -89,7 +86,6 @@ class TestThrottleSamples:
         thr[100:300] = 1.0  # t = 4.0 .. 11.96 s
         sig = _signals(throttle=thr, long_g=np.full(n, 0.10))
         got = smp.throttle_samples(sig, *_where(grade=0.03))
-        # full for 0.8 s before and 0.25 s after
         assert got["t_s"].min() == pytest.approx(4.0 + 0.8, abs=DT)
         assert got["t_s"].max() == pytest.approx(11.96 - 0.25, abs=DT)
         assert got["a_g"].to_numpy() == pytest.approx(0.13)
@@ -102,7 +98,6 @@ class TestThrottleSamples:
         got = smp.throttle_samples(sig, *_where())
         assert (got["straight"] == (got["t_s"] < 250 * DT)).all()
         assert (~got["straight"]).sum() > 100
-        # the tyres' frame beside the ground frame: the same on a flat road
         assert np.array_equal(got["lat_tyre_g"], got["lat_g"])
         sig.lat_tyre = lat * 0.9
         banked = smp.throttle_samples(sig, *_where())
@@ -171,7 +166,6 @@ class TestBrakeZones:
         assert z["duration_s"] == pytest.approx(74 * DT)
         assert z["s_on_m"] == pytest.approx(160.0) and z["s_off_m"] == pytest.approx(174 * 1.6)
         assert z["v_on_ms"] == pytest.approx(40.0) and z["v_min_ms"] == pytest.approx(22.0)
-        # uphill at 5 %: the slope gives 0.05 g of the 0.8 g
         assert z["decel_median_g"] == pytest.approx(0.75)
         assert z["lat_peak_g"] == pytest.approx(0.3)
         assert z["brake_max"] == pytest.approx(20.0)
@@ -278,9 +272,7 @@ class TestApexRows:
         assert a["lat_accel_g"] == pytest.approx(1.1)
         assert b["lat_doppler_g"] == pytest.approx(0.9)  # from both ends of the lap
         assert np.isnan(b["lat_accel_g"])
-        # a flat road: the tyres hold what the ground frame reads, under the car's weight
         assert a["lat_tyre_g"] == pytest.approx(1.5) and a["load"] == pytest.approx(1.0)
-        # each sensor where the other peaks: the Doppler's spike is its own
         assert a["lat_tyre_cross_g"] == pytest.approx(1.2)
         assert a["lat_accel_cross_g"] == pytest.approx(1.1)
         assert np.isnan(b["lat_tyre_cross_g"]) and np.isnan(b["lat_accel_cross_g"])
@@ -300,15 +292,12 @@ class TestApexRows:
         a = got.iloc[0]
         # leaning into the corner by 0.05 rad, the road carries part of the cornering
         assert a["lat_tyre_g"] == pytest.approx(1.2 * math.cos(0.05) - math.sin(0.05))
-        # the same pass on the track's line: the track's curvature at the lap's apex speed
         on_line = 25.0**2 * 0.02 / G
         assert a["lat_track_tyre_g"] == pytest.approx(on_line * math.cos(0.05) - math.sin(0.05))
         cos = math.cos(0.05) / math.sqrt(1 + 0.03**2)
         assert a["load"] == pytest.approx(cos + 25.0**2 * (1e-4 + 0.02 * math.sin(0.05)) / G)
 
     def test_a_laps_corners_are_looked_for_on_its_own_fixes_alone(self, monkeypatch):
-        # five laps, a gap off any lap, a lap whose fixes come back after
-        # another's, and holes in the speed and the lateral
         n = 2600
         rng = np.random.default_rng(4)
         s = np.mod(np.arange(n) * 1.6, 800.0)
@@ -327,7 +316,6 @@ class TestApexRows:
             own = np.flatnonzero(lap_of == num)
             assert (first, last) == (own[0], own[-1])
         got = smp.apex_rows(sig, self._track(), s, lap_of)
-        # every lap over the whole session, as the rows were read before
         monkeypatch.setattr(
             smp, "_lap_spans", lambda laps: [(k, 0, len(laps) - 1) for k, _, _ in spans]
         )
@@ -385,16 +373,13 @@ class TestSession:
         assert got["sessions"].iloc[0]["n_laps"] == len(laps) > 0
         th = got["throttle"]
         assert set(th["basis"]) == {"dry"}
-        # the planted speed trace: dV/dt = V·dV/ds, on a flat track
         k = 4 * math.pi / LENGTH_M
         want = speed_at(th["s_m"]) * (-8.0 * k * np.sin(k * th["s_m"])) / G
         assert (th["a_g"] - want).abs().max() < 0.02
         assert (th["a_g"] > 0).all()
-        # the car gains speed out of each corner and down the straight after it
         straight = th[th["straight"]]
         assert len(straight) > 50
         assert ((straight["s_m"] > 250) & (straight["s_m"] < 360) | (straight["s_m"] > 600)).all()
-        # braking: one application into each corner, peak about 0.39 g
         br = got["brake"]
         assert len(br) == 2 * len(laps)
         assert br["decel_p95_g"].median() == pytest.approx(0.39, abs=0.04)
@@ -406,7 +391,6 @@ class TestSession:
         assert apex["lat_track_g"].median() == pytest.approx(20.0**2 / RADIUS_M / G, rel=0.05)
         assert 1.2 < apex["lat_doppler_g"].median() < 26.5**2 / RADIUS_M / G
         assert apex["lat_accel_g"].notna().all()
-        # each lap's own lateral at the nodes, row for row with its speed
         speed, own = np.asarray(got["speed"]), np.asarray(got["lateral"])
         assert own.shape == speed.shape == (len(got["speed_laps"]), track.n)
         kappa = np.asarray(track.kappa_heat, float)
@@ -423,7 +407,6 @@ class TestSession:
         s, _, lap_of = smp.track_position(sig, track, laps[laps["session_id"] == "2026-01-10_s0"])
         lap_nums, v = smp.speed_on_track(sig, track, s, lap_of)
         whole = smp.lateral_on_track(sig, track, s, lap_of, lap_nums)
-        # without one lap's lateral its row is empty and the others stay where they were
         sig.lat_tyre = np.where(lap_of == lap_nums[1], np.nan, sig.lat_tyre_g)
         holed = smp.lateral_on_track(sig, track, s, lap_of, lap_nums)
         assert holed.shape == v.shape and np.isnan(holed[1]).all()

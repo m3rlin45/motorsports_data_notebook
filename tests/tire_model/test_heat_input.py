@@ -1,5 +1,3 @@
-"""Heat-input forms: units, linear-slip limit, activation and glitch clipping."""
-
 from __future__ import annotations
 
 import numpy as np

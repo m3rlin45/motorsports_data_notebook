@@ -1,5 +1,3 @@
-"""The car's cornering limit as its best moments (lap simulation, #312)."""
-
 from __future__ import annotations
 
 from itertools import combinations
@@ -23,8 +21,6 @@ def _apex(
     seed: int = 0,
     accel: bool = True,
 ) -> pd.DataFrame:
-    """An apex table of one corner: ``values`` are the passes' true lateral
-    over load, spread over ``days`` days (one session a day)."""
     rng = np.random.default_rng(seed)
     n = len(values)
     day = np.arange(n) % days
@@ -49,7 +45,6 @@ def _apex(
             "lat_accel_g": x2 * load * accel_scale if accel else np.nan,
             "lat_tyre_g": tyre,
             "load": load,
-            # where the other sensor peaks, each reads 2 % under its own peak
             "lat_track_tyre_g": tyre * 0.96,  # the track's line reads under the car's own path
             "lat_tyre_cross_g": tyre * 0.98,
             "lat_accel_cross_g": x2 * load * accel_scale * 0.98 if accel else np.nan,
@@ -124,7 +119,6 @@ class TestPasses:
         values = np.linspace(1.1, 1.3, 60)
         own = lim.passes(_apex(values))
         cross = lim.passes(_apex(values), cross=True)
-        # both readings 2 % lower, on the scale the sessions' own peaks set
         assert np.allclose(cross["x1"], own["x1"] + np.log(0.98))
         assert np.allclose(cross["x2"], cross["x1"])
         assert lim.passes(_apex(values), cross=True, one_sensor=True).empty
@@ -229,7 +223,6 @@ class TestCarLimit:
 
 
 def _brake(n=120, *, accel=True, seed=0):
-    """Braking zones at three places of one layout: two braked hard, one a dab."""
     rng = np.random.default_rng(seed)
     rows = []
     for place, (s_on, level) in enumerate(((100.0, 1.0), (800.0, 1.05), (1500.0, 0.6))):
@@ -268,7 +261,6 @@ class TestBrakingBest:
         got = lim.stops(brake, C_DRAG, 1.3)
         assert set(got["corner"]) == {0, 1}  # the dab's place is not braked at the limit
         assert len(got) == 240 - 3
-        # the drag out, and the accelerometer on the GPS's scale for its session
         first = brake.iloc[3]
         assert np.exp(got["x1"]).iloc[0] == pytest.approx(first["decel_held_g"] - 0.05)
         assert np.allclose(got["x2"], got["x1"])

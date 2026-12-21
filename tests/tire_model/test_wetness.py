@@ -1,5 +1,3 @@
-"""Surface water balance: the expected track wetness at roll-out."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -29,7 +27,6 @@ FUJI = {"lat_deg": 35.372, "lon_deg": 138.927}
 
 
 def _balance(weather: pd.DataFrame, **kw) -> pd.Series:
-    """:func:`wetness.surface_water_series` at Fuji."""
     return wx.surface_water_series(weather, **{**FUJI, **kw})
 
 
@@ -42,8 +39,6 @@ def test_evaporation_rises_with_heat_sun_and_wind_and_falls_with_humidity() -> N
     assert hot_sunny > 10 * cool_cloudy
     assert e(20.0, 60.0, 20.0, 50.0) > e(20.0, 60.0, 0.0, 50.0)
     assert e(20.0, 100.0, 0.0, 100.0) == pytest.approx(0.0)
-    # A summer afternoon still dries a 0.6 mm shower well inside the hour: 2.0 mm/h
-    # at Penman's coefficient and the 2 m wind (4.4 mm/h at the old 0.2 and 10 m wind).
     assert hot_sunny == pytest.approx(2.03, abs=0.01)
 
 
@@ -158,8 +153,6 @@ def test_surface_water_caps_at_storage_and_forgets_rain_once_dry() -> None:
 
 
 def test_tsukuba_2025_07_26_scenario_is_dry() -> None:
-    """0.6 mm in the hour BEFORE a 14:08 JST start on a 38 °C, clear day: the
-    old start-hour rule said damp; the surface is dry by roll-out."""
     w = _hours(
         "2025-07-26T00:00",
         10,
@@ -210,8 +203,6 @@ def test_session_outside_series_is_unknown() -> None:
 
 
 def _carried_forward(weather: pd.DataFrame) -> np.ndarray:
-    """The balance as it was before holes restarted it: one state through every
-    row, the sun read one hour at a time with the scalar elevation."""
     from motorsports_data_notebook.tire_model.solar import solar_elevation_deg
 
     depth, out = 0.0, []
@@ -245,8 +236,6 @@ def test_a_gap_free_series_is_integrated_as_before() -> None:
 
 
 def test_a_hole_restarts_the_balance_dry() -> None:
-    """Weeks between two stretches of the cache: the film of the first does
-    not reach the second (it used to be carried across unchanged)."""
     soaked = _hours(
         "2026-01-01T00:00",
         4,
@@ -287,11 +276,7 @@ def test_history_hours_counts_back_to_the_last_hole() -> None:
     assert np.isnan(wx.history_hours(pd.Series(dtype=float), pd.Timestamp("2026-02-20")))
 
 
-# ------------------------------------------------- the owner's word (#395)
-
-
 def _rain_day() -> pd.DataFrame:
-    """The steady rain of the test above: a wet track at 03:30 UTC."""
     return _hours(
         "2026-02-25T00:00",
         6,
@@ -327,7 +312,6 @@ def test_overrides_are_keyed_by_track_and_day(tmp_path) -> None:
     "entry",
     [
         "  - track: fuji\n    date: 2026-11-25\n    condition: drizzly\n    evidence: x\n",
-        # no third state since 2026-12-12
         "  - track: fuji\n    date: 2026-11-25\n    condition: damp\n    evidence: x\n",
         "  - track: fuji\n    date: 2026-11-25\n    condition: dry\n",
         "  - date: 2026-11-25\n    condition: dry\n    evidence: x\n",
@@ -425,13 +409,7 @@ def test_lapsim_label_takes_the_override(tmp_path) -> None:
     assert geo._index_signature(tmp_path) != sig
 
 
-# ------------------------------------------- history before a session (#448)
-
-
 class TestHistory:
-    """The weather must reach back ``LEAD_IN_HOURS`` before every session:
-    the archive cache once started some track days at 00:00 UTC of the day
-    itself, and the balance knew nothing of the night before."""
 
     def test_the_fetched_archive_holds_the_lead_in_of_every_session(self, tmp_path) -> None:
         import datetime as dt
@@ -487,13 +465,7 @@ class TestHistory:
         assert "less than 48 h" not in caplog.text
 
 
-# ---------------------------------------------------------------------------
-# Air temperature: AMeDAS where it covers the session, else the archive (#448)
-# ---------------------------------------------------------------------------
-
-
 def _station_series(track: str, readings: dict[str, float | None]):
-    """An AMeDAS series for ``track``'s station: ``{"HH:MM" (UTC, 2026-02-25): °C}``."""
     import pyarrow as pa
 
     from motorsports_data_notebook.tire_etl import amedas
@@ -512,7 +484,6 @@ def _station_series(track: str, readings: dict[str, float | None]):
 
 
 def _session_at_fuji() -> pd.DataFrame:
-    """One Fuji session from 03:30 UTC with 45 min on track: its middle is 03:52:30."""
     laps = _one_session_laps()
     laps["on_track_s"] = [1200.0, 1500.0]
     return laps

@@ -1,5 +1,3 @@
-"""Tests for scripts/pr_screenshots.py (the parts that do not call GitHub)."""
-
 from __future__ import annotations
 
 import importlib.util

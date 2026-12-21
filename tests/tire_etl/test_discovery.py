@@ -1,5 +1,3 @@
-"""Tests for filename discovery + parsing."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -71,7 +69,6 @@ def test_scan_prefers_xrk_over_xrz(tmp_path: Path) -> None:
 
 
 def test_scan_prefers_xrk_over_xrz_regardless_of_case(tmp_path: Path) -> None:
-    """A lowercase .xrk and an uppercase .xrz of one run are one recording."""
     d = tmp_path / "2026-10-24"
     d.mkdir()
     (d / "cmd_kk-f_tsukuba_car_generic testing_a_0370.xrk").write_bytes(b"\x00")
@@ -101,7 +98,6 @@ def test_scan_only_car_filter(tmp_path: Path) -> None:
 
 
 def test_parse_filename_missing_suffix(tmp_path: Path) -> None:
-    """Names without the _letter_0000.xrk anchor still parse, just with run=None."""
     d = tmp_path / "2026-01-01"
     d.mkdir()
     p = d / "CMD_Inferno 86_Tsukuba.xrk"
@@ -128,20 +124,17 @@ def _make_cand(
 
 
 def test_group_split_sessions_merges_consecutive_run_nums() -> None:
-    # Three files in a row with run_num 139, 140, 141 → one merged group.
     groups = group_split_sessions([_make_cand(139), _make_cand(140), _make_cand(141)])
     assert len(groups) == 1
     assert [c.run_num for c in groups[0]] == [139, 140, 141]
 
 
 def test_group_split_sessions_splits_on_run_num_gap() -> None:
-    # 139, 140 are contiguous; 143 has a gap of 3 from 140, so it's its own group.
     groups = group_split_sessions([_make_cand(139), _make_cand(140), _make_cand(143)])
     assert [[c.run_num for c in g] for g in groups] == [[139, 140], [143]]
 
 
 def test_group_split_sessions_splits_on_session_type_change() -> None:
-    # Same date / car but different session_type → never merged even if run_nums are consecutive.
     a = _make_cand(139, session_type="Qualifying testing")
     b = _make_cand(140, session_type="Generic testing")
     groups = group_split_sessions([a, b])

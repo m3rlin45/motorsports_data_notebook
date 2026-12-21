@@ -1,9 +1,3 @@
-"""Tests for the report module.
-
-Uses mocked LogFile and analysis functions to test orchestration
-and graceful degradation.
-"""
-
 from __future__ import annotations
 
 import json
@@ -48,7 +42,6 @@ def _make_corner(
     apex_dist=150.0,
     max_curvature=0.01,
 ) -> Corner:
-    """Create a test Corner."""
     return Corner(
         id=id,
         name=name,
@@ -64,7 +57,6 @@ def _make_corner(
 
 
 def _make_log_mock(channel_names_present=None, laps=None):
-    """Create a mock LogFile with specified channels available."""
     log = MagicMock()
     if channel_names_present is None:
         channel_names_present = []
@@ -84,7 +76,6 @@ def _make_log_mock(channel_names_present=None, laps=None):
 
 
 class TestCheckChannelsAvailable:
-    """Tests for _check_channels_available."""
 
     def test_all_present(self):
         log = _make_log_mock(["PPS", "BrakePress"])
@@ -115,7 +106,6 @@ class TestCheckChannelsAvailable:
 
 
 class TestCornerToInfo:
-    """Tests for _corner_to_info."""
 
     def test_correct_field_mapping(self):
         corner = _make_corner(
@@ -139,7 +129,6 @@ class TestCornerToInfo:
         assert info.radius == pytest.approx(50.0)
 
     def test_numpy_float_conversion(self):
-        """Ensure numpy floats are converted to Python floats."""
         corner = _make_corner(start_dist=np.float64(100.0), end_dist=np.float64(200.0))
         info = _corner_to_info(corner)
         assert type(info.start_dist) is float
@@ -147,7 +136,6 @@ class TestCornerToInfo:
 
 
 class TestComputeBestLap:
-    """Tests for _compute_best_lap."""
 
     def test_returns_none_when_no_exit_speeds(self):
         result = _compute_best_lap([], [], [], [], [])
@@ -168,7 +156,6 @@ class TestComputeBestLap:
         assert result.throttle_acceptance_pct == 65.0
 
     def test_selects_best_composite(self):
-        # Lap 2 has the best exit speed, lap 3 has best min speed
         result = _compute_best_lap(
             bp_vals=[(1, 450.0), (2, 452.0), (3, 448.0)],
             min_speed_vals=[(1, 80.0), (2, 82.0), (3, 85.0)],
@@ -177,7 +164,6 @@ class TestComputeBestLap:
             ta_entries=[(1, 65.0), (2, 60.0), (3, 70.0)],
         )
         assert result is not None
-        # Lap 2 should win (highest exit speed, weighted 50%)
         assert result.lap_num == 2
         assert result.exit_speed == 128.0
         assert "exit_speed" in result.vs_mean
@@ -191,14 +177,12 @@ class TestComputeBestLap:
             ta_entries=[],
         )
         assert result is not None
-        # Lap 2 is better in all metrics
         assert result.vs_mean["exit_speed"] > 0
         assert result.vs_mean["min_speed"] > 0
         assert result.vs_mean["braking_point"] > 0
 
 
 class TestExtractSuspensionSummary:
-    """Tests for _extract_suspension_summary."""
 
     def _make_corner_velocity_data(self, **overrides):
         data = MagicMock()
@@ -245,7 +229,6 @@ class TestExtractSuspensionSummary:
 
 
 class TestExtractTireGripSummary:
-    """Tests for _extract_tire_grip_summary."""
 
     def test_extracts_stats_and_units(self):
         result = MagicMock()
@@ -269,7 +252,6 @@ class TestExtractTireGripSummary:
 
 
 class TestGenerateSessionReport:
-    """Integration tests for generate_session_report using mocked analysis functions."""
 
     def _make_channel_names(self):
         return {
@@ -289,7 +271,6 @@ class TestGenerateSessionReport:
     @patch("motorsports_data_notebook.report.get_profile_for_log", return_value=None)
     @patch("motorsports_data_notebook.report.get_logger_id", return_value=None)
     def test_minimal_report_no_channels(self, mock_logger, mock_profile):
-        """Report should work with just lap times when no channels are available."""
         log = _make_log_mock(channel_names_present=[])
         channel_names = self._make_channel_names()
 
@@ -308,13 +289,11 @@ class TestGenerateSessionReport:
     @patch("motorsports_data_notebook.report.get_logger_id", return_value="12345")
     @patch("motorsports_data_notebook.report.identify_corners")
     def test_corners_detected(self, mock_corners, mock_logger, mock_profile):
-        """Report should include corners when GPS channels are available."""
         corners = [_make_corner(id=1), _make_corner(id=2, name="Turn 2", start_dist=400.0)]
         mock_corners.return_value = corners
 
         log = _make_log_mock(channel_names_present=["GPS Latitude", "GPS Longitude"])
 
-        # Mock the filter_by_lap chain
         dist_arr = np.linspace(0, 2000, 100)
         lat_arr = np.linspace(35.0, 35.1, 100)
         lon_arr = np.linspace(139.0, 139.1, 100)
@@ -332,7 +311,6 @@ class TestGenerateSessionReport:
                 return MagicMock(to_numpy=lambda: np.linspace(0, 10000, 100))
             return MagicMock(to_numpy=lambda: np.zeros(100))
 
-        # Set up all channel mocks to return column data
         channels_dict = {}
         for ch_name in ["GPS Latitude", "GPS Longitude", "distance_m"]:
             ch_table = MagicMock()
@@ -357,7 +335,6 @@ class TestGenerateSessionReport:
     @patch("motorsports_data_notebook.report.get_profile_for_log", return_value=None)
     @patch("motorsports_data_notebook.report.get_logger_id", return_value=None)
     def test_skipped_analyses_recorded(self, mock_logger, mock_profile):
-        """All skipped analyses should have explanations."""
         log = _make_log_mock(channel_names_present=[])
         channel_names = self._make_channel_names()
 
@@ -370,7 +347,6 @@ class TestGenerateSessionReport:
     @patch("motorsports_data_notebook.report.get_profile_for_log", return_value=None)
     @patch("motorsports_data_notebook.report.get_logger_id", return_value=None)
     def test_lap_time_summary(self, mock_logger, mock_profile):
-        """Lap time summary should correctly compute stats."""
         laps = pd.DataFrame(
             {
                 "num": [0, 1, 2, 3, 4],
@@ -419,7 +395,6 @@ class TestGenerateSessionReport:
 
 
 class TestSessionReportSerialization:
-    """Tests for to_dict() and to_json() methods."""
 
     def _make_minimal_report(self):
         return SessionReport(
@@ -533,7 +508,6 @@ class TestSessionReportSerialization:
 
 
 class TestBrakingMetrics:
-    """Tests for new braking fields on CornerConsistency and CornerBestLap."""
 
     def _make_corner_info(self):
         return CornerInfo(
@@ -548,7 +522,6 @@ class TestBrakingMetrics:
         )
 
     def test_corner_consistency_braking_fields_serialize(self):
-        """Test that CornerConsistency with braking fields serializes correctly."""
         cc = CornerConsistency(
             corner=self._make_corner_info(),
             ta_mean=65.0,
@@ -582,7 +555,6 @@ class TestBrakingMetrics:
         assert d["mean_decel_g_mean"] == 1.2
 
     def test_corner_best_lap_braking_fields(self):
-        """Test CornerBestLap with new braking fields."""
         best = CornerBestLap(
             lap_num=2,
             selection_reason="fastest exit speed",
@@ -606,7 +578,6 @@ class TestBrakingMetrics:
         assert best.mean_decel_g == 1.15
 
     def test_compute_best_lap_includes_braking_vs_mean(self):
-        """Test _compute_best_lap includes new braking metrics in vs_mean."""
         result = _compute_best_lap(
             bp_vals=[(1, 450.0), (2, 452.0)],
             min_speed_vals=[(1, 80.0), (2, 82.0)],
@@ -626,16 +597,13 @@ class TestBrakingMetrics:
         assert result.brake_release_point is not None
         assert result.braking_distance is not None
         assert result.mean_decel_g is not None
-        # vs_mean should include the new braking metrics
         assert "peak_brake" in result.vs_mean
         assert "entry_speed" in result.vs_mean
 
 
 class TestBrakingBalance:
-    """Tests for BrakingBalanceSummary dataclass and serialization."""
 
     def test_create_braking_balance_summary(self):
-        """Test creating a BrakingBalanceSummary with test data."""
         summary = BrakingBalanceSummary(
             available=True,
             front_channel="BrakePress",
@@ -658,7 +626,6 @@ class TestBrakingBalance:
         assert summary.overall_balance_pct == 62.5
 
     def test_session_report_with_braking_balance(self):
-        """Test SessionReport serialization with braking_balance populated."""
         report = SessionReport(
             metadata=SessionMetadata(
                 file_name="test.xrz",
@@ -711,7 +678,6 @@ class TestBrakingBalance:
         assert parsed["braking_balance"]["front_channel"] == "BrakePress"
 
     def test_session_report_braking_balance_none(self):
-        """Test SessionReport serialization with braking_balance=None."""
         report = SessionReport(
             metadata=SessionMetadata(
                 file_name="test.xrz",
@@ -756,7 +722,6 @@ class TestBrakingBalance:
         assert parsed["braking_balance"] is None
 
     def test_brake_balance_filtering_excludes_low_brake_corners(self):
-        """Low-brake corners (< 20% of session max) are excluded from balance stats."""
         # Corner 1: high brake (100 bar total) -> 60% front bias
         # Corner 2: high brake (90 bar total) -> 70% front bias
         # Corner 3: low brake (15 bar total, < 20% of 100) -> 50% front bias (noise)
@@ -796,7 +761,6 @@ class TestBrakingBalance:
             ),
         ]
 
-        # Reproduce the filtering logic from report.py
         session_max_peak = max(e["peak_brake_mean"] for e, _ in per_corner_data)
         assert session_max_peak == 100.0
 
@@ -831,7 +795,6 @@ class TestBrakingBalance:
         assert len(summary.per_corner) == 2
 
     def test_brake_balance_filtering_keeps_all_when_all_high(self):
-        """All corners kept when all have significant brake pressure."""
         per_corner_data = [
             (
                 {
@@ -866,7 +829,6 @@ class TestBrakingBalance:
         assert len(filtered_corners) == 2
 
     def test_brake_balance_threshold_serialization(self):
-        """min_brake_threshold round-trips through JSON."""
         summary = BrakingBalanceSummary(
             available=True,
             front_channel="BrakeF",
@@ -927,7 +889,6 @@ class TestBrakingBalance:
 
 
 class TestDetectOffTrackLaps:
-    """Tests for _detect_off_track_laps GPS deviation detection."""
 
     @staticmethod
     def _make_gps_data(
@@ -937,13 +898,7 @@ class TestDetectOffTrackLaps:
         *,
         offsets: dict[int, float] | None = None,
     ) -> dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]:
-        """Build synthetic per-lap GPS data.
-
-        Creates a straight east-west track line. Each lap has the same path
-        unless an offset (in meters, north-south) is specified for that lap.
-        """
         offsets = offsets or {}
-        # Track line: 0 to 500m, heading east at lat=35.0, lon=136.0
         base_lat = 35.0
         base_lon = 136.0
         R = 6371000.0
@@ -952,10 +907,8 @@ class TestDetectOffTrackLaps:
         for lap in range(1, n_laps + 1):
             dist = np.arange(0.0, 500.0, 1.0)
             lat = np.full_like(dist, base_lat)
-            # Convert distance to longitude delta
             lon = base_lon + np.degrees(dist / (R * np.cos(np.radians(base_lat))))
 
-            # Apply north-south offset for this lap (shift lat)
             if lap in offsets:
                 offset_m = offsets[lap]
                 lat = lat + np.degrees(offset_m / R)
@@ -965,14 +918,12 @@ class TestDetectOffTrackLaps:
         return per_lap
 
     def test_no_off_track_when_all_laps_on_path(self):
-        """All laps on the same line -> no off-track detections."""
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
         gps = self._make_gps_data(5, 100.0, 200.0)
         result = _detect_off_track_laps(gps, [corner])
         assert result == {}
 
     def test_detects_large_deviation(self):
-        """One lap offset 20m from the path is flagged."""
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
         gps = self._make_gps_data(5, 100.0, 200.0, offsets={3: 20.0})
         result = _detect_off_track_laps(gps, [corner])
@@ -980,14 +931,12 @@ class TestDetectOffTrackLaps:
         assert 3 in result[1]
 
     def test_small_deviation_not_flagged(self):
-        """5m offset is within the default 10m threshold."""
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
         gps = self._make_gps_data(5, 100.0, 200.0, offsets={3: 5.0})
         result = _detect_off_track_laps(gps, [corner])
         assert result == {}
 
     def test_custom_threshold(self):
-        """8m offset detected with a tighter 6m threshold."""
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
         gps = self._make_gps_data(5, 100.0, 200.0, offsets={2: 8.0})
         result = _detect_off_track_laps(gps, [corner], deviation_threshold=6.0)
@@ -995,7 +944,6 @@ class TestDetectOffTrackLaps:
         assert 2 in result[1]
 
     def test_multiple_corners(self):
-        """Off-track detection works independently per corner."""
         corner1 = _make_corner(id=1, start_dist=50.0, end_dist=120.0)
         corner2 = _make_corner(id=2, start_dist=300.0, end_dist=400.0)
 
@@ -1009,14 +957,12 @@ class TestDetectOffTrackLaps:
         lat2_mod[mask_c1] += np.degrees(25.0 / R)
         gps[2] = (dist2, lat2_mod, lon2)
 
-        # Shift lap 4 everywhere (affects both corners)
         dist4, lat4, lon4 = gps[4]
         lat4_shifted = lat4 + np.degrees(25.0 / R)
         gps[4] = (dist4, lat4_shifted, lon4)
 
         result = _detect_off_track_laps(gps, [corner1, corner2])
 
-        # Corner 1: laps 2 and 4 off-track
         assert 1 in result
         assert {2, 4}.issubset(result[1])
 
@@ -1026,14 +972,12 @@ class TestDetectOffTrackLaps:
         assert 2 not in result[2]
 
     def test_too_few_laps_skips_corner(self):
-        """Need at least 3 laps for median reference; 2 laps -> skip."""
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
         gps = self._make_gps_data(2, 100.0, 200.0, offsets={2: 30.0})
         result = _detect_off_track_laps(gps, [corner])
         assert result == {}
 
     def test_corner_outside_gps_range_skipped(self):
-        """Corner beyond GPS distance range produces no detections."""
         corner = _make_corner(id=1, start_dist=600.0, end_dist=700.0)
         gps = self._make_gps_data(5, 600.0, 700.0)  # GPS only covers 0-499m
         result = _detect_off_track_laps(gps, [corner])
@@ -1041,14 +985,12 @@ class TestDetectOffTrackLaps:
         assert result == {}
 
     def test_empty_inputs(self):
-        """Empty GPS data or empty corners list -> empty result."""
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
         assert _detect_off_track_laps({}, [corner]) == {}
         gps = self._make_gps_data(5, 100.0, 200.0)
         assert _detect_off_track_laps(gps, []) == {}
 
     def test_negative_offset_detected(self):
-        """Negative (south) offset is also detected."""
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
         gps = self._make_gps_data(5, 100.0, 200.0, offsets={1: -15.0})
         result = _detect_off_track_laps(gps, [corner])
@@ -1056,23 +998,14 @@ class TestDetectOffTrackLaps:
         assert 1 in result[1]
 
     def test_majority_off_track_flags_minority(self):
-        """When 3 of 5 laps are offset, the 2 normal laps get flagged instead.
-
-        The median path follows the majority, so the outlier detection
-        is relative — this tests that the function correctly identifies
-        laps deviating from the median regardless of which group is larger.
-        """
         corner = _make_corner(id=1, start_dist=100.0, end_dist=200.0)
-        # Offset 3 laps by 20m; the 2 "normal" laps become the outliers
         gps = self._make_gps_data(5, 100.0, 200.0, offsets={1: 20.0, 2: 20.0, 3: 20.0})
         result = _detect_off_track_laps(gps, [corner])
         assert 1 in result
-        # Laps 4,5 are now deviating from the median (which follows 1,2,3)
         assert {4, 5}.issubset(result[1])
 
 
 class TestMakeSessionId:
-    """Tests for _make_session_id."""
 
     def test_standard_date_time(self):
         assert _make_session_id("01/12/2026", "13:00:05", 1) == "2026-01-12_1300_s01"
@@ -1101,10 +1034,8 @@ class TestMakeSessionId:
 
 
 class TestCornerLapMetrics:
-    """Tests for CornerLapMetrics dataclass."""
 
     def test_serialization_round_trip(self):
-        """CornerLapMetrics should round-trip through dict/JSON."""
         from dataclasses import asdict
 
         m = CornerLapMetrics(
@@ -1131,7 +1062,6 @@ class TestCornerLapMetrics:
         assert parsed["braking_point"] == 450.0
 
     def test_none_fields(self):
-        """CornerLapMetrics with None fields serializes correctly."""
         from dataclasses import asdict
 
         m = CornerLapMetrics(
@@ -1157,7 +1087,6 @@ class TestCornerLapMetrics:
 
 
 class TestCollatePerLapMetrics:
-    """Tests for _collate_per_lap_metrics."""
 
     def test_basic_collation(self):
         result = _collate_per_lap_metrics(
@@ -1217,7 +1146,6 @@ class TestCollatePerLapMetrics:
 
 
 class TestPerLapMetricsInCornerConsistency:
-    """Tests that per_lap_metrics appears in CornerConsistency serialized output."""
 
     def test_per_lap_metrics_serializes(self):
         from dataclasses import asdict
@@ -1266,14 +1194,12 @@ class TestPerLapMetricsInCornerConsistency:
         assert d["per_lap_metrics"][0]["lap_num"] == 1
         assert d["per_lap_metrics"][0]["exit_speed"] == 120.0
 
-        # JSON round-trip
         json_str = json.dumps(d)
         parsed = json.loads(json_str)
         assert parsed["per_lap_metrics"][0]["braking_point"] == 450.0
 
 
 class TestSessionIdInMetadata:
-    """Tests that session_id appears in SessionMetadata."""
 
     def test_session_id_in_serialized_output(self):
         from dataclasses import asdict
@@ -1320,7 +1246,6 @@ class TestSessionIdInMetadata:
 
 
 class TestGUtilizationWithoutInlineG:
-    """G utilization derived from speed must match the inline G channel's (sample session)."""
 
     SAMPLE = (
         Path(__file__).resolve().parents[1]

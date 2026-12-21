@@ -1,5 +1,3 @@
-"""The smooth reference line and its profiles (lapsim/survey_line.py, #251)."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -41,7 +39,6 @@ class TestTrendFilter:
         y = truth + rng.normal(0, 0.01, len(s))
         fit = sl.trend_filter(y, 2, 5.0, closed=False, eps=1e-6)
         assert np.sqrt(np.mean((fit - truth) ** 2)) < 0.004
-        # the kink is kept: the slope on each side
         assert np.median(np.diff(fit[20:180])) == pytest.approx(0.01, abs=5e-4)
         assert np.median(np.diff(fit[220:380])) == pytest.approx(-0.02, abs=5e-4)
 

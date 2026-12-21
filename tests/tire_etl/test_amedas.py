@@ -1,5 +1,3 @@
-"""Tests for the JMA AMeDAS 10-minute client, parser, cache and loader."""
-
 from __future__ import annotations
 
 import logging
@@ -28,7 +26,6 @@ def _rows(tbl: pa.Table) -> dict[str, dict]:
 
 
 def _full_day_page(n_rows: int = amedas.ROWS_PER_DAY) -> str:
-    """The a1 fixture's page with ``n_rows`` generated rows (00:10 onwards)."""
     html = A1.read_text(encoding="utf-8")
     first = html.index('<tr class="mtx" style="text-align:right;">')
     end = html.index("</table>", first)
@@ -51,11 +48,6 @@ def _day_of(request: httpx.Request) -> date:
 
 def _a1_route() -> respx.Route:
     return respx.get(url__startswith=amedas.PAGE_URL.format(kind="a"))
-
-
-# ---------------------------------------------------------------------------
-# Parsing
-# ---------------------------------------------------------------------------
 
 
 class TestParseDayPage:
@@ -166,7 +158,6 @@ class TestParseDayPage:
         assert "unrecognised" in caplog.text
 
     def test_columns_found_by_header_not_position(self) -> None:
-        """Swap the a1 page's 気温 and 相対湿度 columns, header and cells alike."""
         html = A1.read_text(encoding="utf-8")
         html = html.replace("気温<br>(℃)", "TMP").replace("相対湿度<br>(％)", "気温<br>(℃)")
         html = html.replace("TMP", "相対湿度<br>(％)")
@@ -197,11 +188,6 @@ class TestParseDayPage:
             amedas.parse_day_page(html, date(2025, 10, 26))
 
 
-# ---------------------------------------------------------------------------
-# Registry
-# ---------------------------------------------------------------------------
-
-
 def test_station_for_track_and_url() -> None:
     ts = amedas.station_for_track("fuji")
     assert ts is not None
@@ -212,11 +198,6 @@ def test_station_for_track_and_url() -> None:
         "https://www.data.jma.go.jp/stats/etrn/view/10min_a1.php"
         "?prec_no=50&block_no=0441&year=2026&month=4&day=4&view="
     )
-
-
-# ---------------------------------------------------------------------------
-# Fetching and the cache
-# ---------------------------------------------------------------------------
 
 
 @respx.mock
@@ -368,11 +349,6 @@ def test_run_enrich_amedas(tmp_path: Path) -> None:
     assert (tmp_path / "weather_amedas_10min" / "50136" / "2026.parquet").exists()
 
 
-# ---------------------------------------------------------------------------
-# Loading
-# ---------------------------------------------------------------------------
-
-
 def test_load_track_observations(tmp_path: Path) -> None:
     amedas.store_days(
         tmp_path,
@@ -424,7 +400,6 @@ class TestInterpolateBracketed:
         assert got.tolist() == pytest.approx([10.0, 10.5, 11.0])
 
     def test_nulls_are_skipped_and_the_bracket_is_per_side(self) -> None:
-        # 1500 s: the readings either side are 600 s (11) and 1800 s (13), 900 / 300 s away.
         got = amedas.interpolate_bracketed(self.T, self.V, np.array([1500.0]))
         assert got[0] == pytest.approx(11.0 + 2.0 * 900.0 / 1200.0)
         tight = amedas.interpolate_bracketed(self.T, self.V, np.array([1500.0]), max_gap_s=600.0)

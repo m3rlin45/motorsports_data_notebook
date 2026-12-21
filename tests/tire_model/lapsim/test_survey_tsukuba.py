@@ -1,5 +1,3 @@
-"""Offline image and geometry checks for the Tsukuba Course 2000 car layout."""
-
 from pathlib import Path
 
 import numpy as np

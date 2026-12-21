@@ -1,5 +1,3 @@
-"""The session frame record (lap simulation C0)."""
-
 from __future__ import annotations
 
 import math
@@ -62,7 +60,6 @@ class TestGroundSeries:
         geom = geo.load_session_geometry(root, SID, LAYOUT_ID)
         _, lng = frm.ground_series(geom)
         tr = geo.lap_trace(geom, 2)
-        # dV/dt = V·dV/ds of the planted speed trace, an eighth of a lap in
         s = LENGTH_M / 8.0
         at = float(np.interp(s, tr.s, tr.t))
         i = int(np.argmin(np.abs(geom.t - at)))

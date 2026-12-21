@@ -1,5 +1,3 @@
-"""Simulated entries in tire_model.json (tire_model/sim_entries.py)."""
-
 from __future__ import annotations
 
 import copy
@@ -38,8 +36,6 @@ def exports_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _tyres_model() -> dict:
-    """A fold-like model in the tyres' frame: pooled car "c" with raw cars
-    "r" and "s", logged entries at TRACK (renamed from "a") and "b"."""
     model = copy.deepcopy(_fold_model())
     for name in (HEAT, "lap_time_typ_by_track_car_cond", "outlap_typ_by_track_car_cond"):
         for r in model[name]:
