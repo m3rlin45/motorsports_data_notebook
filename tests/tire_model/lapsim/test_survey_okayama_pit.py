@@ -251,6 +251,75 @@ class TestLinesAcross:
         assert all(r["off (m)"] == pytest.approx(0.4) for r in got["rows"][1:])
 
 
+def _garage_shadow_fixture():
+    s = np.arange(350.1, 632.0)
+    shadow = (s >= 586.0) & (s <= 601.5)
+    right = np.where(shadow, 6.2, 7.4)
+    columns = {
+        "s_m": s,
+        "x_m": s.copy(),
+        "y_m": np.zeros_like(s),
+        "heading_rad": np.zeros_like(s),
+        "right_x_m": s.copy(),
+        "right_y_m": -right,
+        "left_m": np.full_like(s, 3.0),
+        "right_m": right,
+        "width_m": 3.0 + right,
+        "working_lane": np.ones(len(s), dtype=int),
+        "right_bridged": np.zeros(len(s), dtype=int),
+        "left_join": np.zeros(len(s), dtype=int),
+        "covered": np.zeros(len(s), dtype=int),
+        "line_s_m": np.full_like(s, np.nan),
+        "line_kind": np.zeros(len(s), dtype=int),
+    }
+    return SimpleNamespace(columns=columns, meta={"bridges": {"right": []}}), shadow
+
+
+def _garage_shadow_photo(bright_roof: bool):
+    cell = so.ORTHO_CELL_M
+    east0, north1 = 348.0, 3.0
+    ee = east0 + (np.arange(1144) + 0.5) * cell
+    out = -north1 + (np.arange(100) + 0.5) * cell
+    # A thin painted band is brighter than the eave. At s 587–591 the
+    # actual eave is hidden in the image, so the straight fit must carry it.
+    roof = (out[:, None] >= 7.5) & ((ee < 587.0) | (ee > 591.0))
+    paint = ((out >= 4.7) & (out <= 5.2))[:, None]
+    y = np.where(paint, 220, np.where(roof & bright_roof, 190, 110))
+    return sv.Ortho(np.repeat(y[..., None], 3, axis=2).astype(np.uint8), east0, north1, cell)
+
+
+def test_garage_eave_bridges_shadow_on_the_original_normals():
+    pit, shadow = _garage_shadow_fixture()
+    old = {key: value.copy() for key, value in pit.columns.items()}
+    sop.correct_garage_shadow(pit, _garage_shadow_photo(bright_roof=True))
+    c = pit.columns
+    assert "garage_shadow" in pit.meta
+    assert np.array_equal(c["right_m"][~shadow], old["right_m"][~shadow])
+    assert np.all(np.abs(c["right_m"][shadow] - 7.5) < 0.40)
+    # A clearly visible eave in the transition agrees with its neighbor
+    # inside the window even when the old edge is displaced.
+    full, transition = np.searchsorted(c["s_m"], [600.0, 601.0])
+    assert c["right_m"][transition] == pytest.approx(c["right_m"][full])
+    inferred = c["right_bridged"] > 0
+    assert inferred[shadow].any() and (~inferred[shadow]).any()
+    assert not inferred[~shadow].any()
+    assert pit.meta["bridges"]["right"]
+    assert np.allclose(c["right_x_m"], old["x_m"])
+    assert np.allclose(c["right_y_m"], -c["right_m"])
+    assert np.allclose(c["width_m"], c["left_m"] + c["right_m"])
+    for key in ("s_m", "x_m", "y_m", "heading_rad", "left_m"):
+        assert np.array_equal(c[key], old[key])
+
+
+def test_garage_shadow_keeps_original_edge_without_coherent_roof_evidence():
+    pit, _ = _garage_shadow_fixture()
+    old = pit.columns["right_m"].copy()
+    sop.correct_garage_shadow(pit, _garage_shadow_photo(bright_roof=False))
+    assert "garage_shadow" not in pit.meta
+    assert np.array_equal(pit.columns["right_m"], old)
+    assert not pit.columns["right_bridged"].any()
+
+
 # ------------------------------------------------------------- the committed table
 
 
