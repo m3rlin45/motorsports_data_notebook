@@ -1855,3 +1855,16 @@ test("an open log is read again from its newest entry when the team is shown afr
   assert.deepEqual(page.sent.at(-1).body, { ...view, before: null });
   assert.equal(page.text("done"), "Sam Support no longer has access to Alpha Racing.");
 });
+
+test("an invitation revocation refused by recovery protection warns that access may remain", async () => {
+  const page = await opened({ "/api/members/invitation/revoke": answer(503, { error: "protection-not-applied" }) });
+  const entry = page.found.get("invitations").children[0];
+  actionsOf(entry).children[0].fire("click");
+  await settle();
+  question(entry).children[1].fire("click");
+  await settle();
+
+  assert.match(page.text("problem"), /Previous access may remain in effect. Try again later/);
+  assert.deepEqual(page.paths().slice(-2), ["/api/members/invitation/revoke", "/api/view/team"]);
+  assert.equal(page.shown("done"), false);
+});
