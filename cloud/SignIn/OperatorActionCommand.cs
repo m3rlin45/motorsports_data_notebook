@@ -88,7 +88,7 @@ public static class OperatorActionCommand
             }
 
             string outcome;
-            if (unlogged is not null)
+            if (unlogged is not null && action.Kind is not (OperatorActions.SupportPersonRemove or OperatorActions.BreakGlassEnd))
             {
                 outcome = $"{Name}: failed: the operator's log took no entry of the action ({unlogged}). Nothing is done.";
             }

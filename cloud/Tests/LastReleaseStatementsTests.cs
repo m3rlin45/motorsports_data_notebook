@@ -187,6 +187,7 @@ internal static class Released
     public static readonly IReadOnlyDictionary<string, string> RoleOfFile = new Dictionary<string, string>
     {
         ["Data/SignInSql.cs"] = SignInDatabase.Role,
+        ["Data/SecurityLedger.cs"] = SignInDatabase.Role,
         ["Data/SignInAcrossTeamsSql.cs"] = SignInDatabase.Role,
         ["Data/TeamSql.cs"] = TeamDatabase.Role,
         ["Data/SystemSql.cs"] = SystemDatabase.Role,
