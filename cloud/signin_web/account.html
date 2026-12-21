@@ -17,11 +17,7 @@
       <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
 
       <section id="ready" hidden>
-        <p>
-          Sign in with your passkey to see your account: its email address, its passkeys, and what
-          has happened to it. Your phone or computer will ask for your fingerprint, your face or its screen
-          lock.
-        </p>
+        <p>Sign in to manage your email and passkeys and view your login history.</p>
         <button id="sign-in" type="button">Sign in with a passkey</button>
       </section>
 
@@ -35,21 +31,20 @@
 
         <section id="asking" class="asking">
           <p>
-            To change it, give the new address. A link is mailed to it, and the address changes
-            only when the link is opened and this account's passkey confirms it. The old address is
-            then told.
+            Open the link we send to your new email address and confirm with your passkey.
+            We’ll notify your old address once the change is complete.
           </p>
-          <label for="new-address">New email</label>
+          <label for="new-address">New email address</label>
           <input id="new-address" type="email" autocomplete="email" maxlength="254" required>
-          <button id="ask" type="button">Mail a link to the new address</button>
+          <button id="ask" type="button">Send verification email</button>
         </section>
 
         <p id="sending" hidden>Sending…</p>
 
         <p id="asked" hidden>
-          If the address can be given to this account, a link is on its way to it. It works once,
-          within 30 minutes. If nothing arrives in a few minutes, look in spam, then ask again (at
-          most 3 links a day).
+          If we can use that address for your account, you’ll receive a link. It works once and
+          expires after 30 minutes. Check spam before trying again. You can request up to three
+          links in 24 hours.
         </p>
 
         <h2>Your passkeys</h2>
@@ -78,20 +73,13 @@
           <button id="add" type="button" class="begin">Add a passkey…</button>
           <div id="add-question" hidden>
             <p>
-              Another passkey lets you sign in when this phone or computer is lost: on another phone,
-              another computer, or a security key. You can give it a name, so that you know it
-              later.
-            </p>
-            <p>
-              Your passkey is asked for once more; then your browser opens its own window to make
-              the new one. For a phone, choose the phone in that window and scan the code it shows
-              with the phone's camera. For another computer, sign in there with your phone first,
-              then add one there.
+              First verify with an existing passkey. Then choose a different device or passkey
+              provider in your browser to create the new one. You can name it to tell it apart.
             </p>
             <label for="add-name">Name (you can leave it empty)</label>
             <input id="add-name" type="text" autocomplete="off" maxlength="60">
-            <button id="add-confirm" type="button">Go on with my passkey</button>
-            <button id="add-make" type="button" hidden>Make the new passkey</button>
+            <button id="add-confirm" type="button">Verify with existing passkey</button>
+            <button id="add-make" type="button" hidden>Create new passkey</button>
             <button id="add-keep" type="button" class="begin">Cancel</button>
           </div>
           <p id="adding-wait" hidden>Working…</p>
@@ -111,7 +99,7 @@
           <p id="team-moved" class="done" hidden></p>
         </section>
 
-        <h2>What has happened to your account</h2>
+        <h2>Login history</h2>
         <p id="no-events" hidden>Nothing yet.</p>
         <ol id="events" class="events"></ol>
 

@@ -173,15 +173,21 @@ const token = "A".repeat(42) + "w";
 
 const phone = { id: "p-1", name: "Phone", addedAt: "2026-12-01T09:00:00+00:00", lastUsedAt: "2026-12-12T12:00:00+00:00" };
 const key = { id: "p-2", name: null, addedAt: "2026-12-10T09:00:00+00:00", lastUsedAt: null };
+const inferno = { id: "00000000-0000-0000-0000-000000000001", name: "Inferno", role: "owner" };
+const bravo = { id: "00000000-0000-0000-0000-000000000002", name: "<b>Bravo</b>", role: "engineer" };
+const formerTeam = "00000000-0000-0000-0000-000000000003";
+const rowId = "00000000-0000-0000-0000-000000000004";
+const event = (kind, detail) => ({ kind, detail, at: "2026-12-12T12:00:00+00:00" });
+const eventItems = (page) => page.found.get("events").children;
+const eventLabels = (page) => eventItems(page).map((item) => item.children[0].textContent);
 
 const account = {
   address: "ada@example.com",
   passkeys: [phone, key],
   events: [
-    { kind: "address changed", at: "2026-12-12T12:05:00+00:00", detail: "by change 0193" },
-    { kind: "passkey used", at: "2026-12-12T12:00:00+00:00", detail: "passkey 0192" },
-    { kind: "a kind of tomorrow's", at: "2026-12-12T11:00:00+00:00", detail: null },
-    { kind: "<b>enrolled</b>", at: "2026-12-11T09:00:00+00:00", detail: "<img src=x onerror=alert(1)>" },
+    { ...event("address changed", `by change ${rowId}`), at: "2026-12-12T12:05:00+00:00" },
+    event("passkey used", `passkey ${rowId}`),
+    event("<b>enrolled</b>", "<img src=x onerror=alert(1)>"),
   ],
 };
 
@@ -191,7 +197,7 @@ async function signedIn(answers, more = {}) {
   const page = load("account", {
     answers: {
       "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
-      "/api/sign-in/finish": answer(200, { pass, teams: [{ id: "t", name: "Alpha Racing", role: "owner" }] }),
+      "/api/sign-in/finish": answer(200, { pass, teams: [inferno, bravo] }),
       "/api/account/read": answer(200, account),
       "/api/account/teams-deleting": answer(200, { teams: [] }),
       ...answers,
@@ -216,19 +222,36 @@ test("the account page signs in, reads the account with the pass, and lists its 
   assert.equal(page.shown("ready"), false);
   assert.equal(page.shown("account"), true);
   assert.equal(page.text("address"), "ada@example.com");
-  const items = page.found.get("events").children;
-  assert.equal(items.length, 4);
-  assert.equal(items[0].children[0].textContent, "Email address changed");
+  const items = eventItems(page);
+  assert.deepEqual(eventLabels(page), ["Email address changed", "Signed in with a passkey", "Account activity"]);
   assert.equal(items[0].children[2].dateTime, "2026-12-12T12:05:00+00:00");
-  assert.equal(items[0].children[3].textContent, "by change 0193");
-  assert.equal(items[2].children[0].textContent, "a kind of tomorrow's");
-  assert.equal(items[2].children.length, 3);
-  // Whatever an event holds is text, never markup.
-  assert.equal(items[3].children[0].textContent, "<b>enrolled</b>");
-  assert.equal(items[3].children[3].textContent, "<img src=x onerror=alert(1)>");
+  for (const item of items) assert.equal(item.children.length, 3);
+  assert.doesNotMatch(page.text("events"), /00000000-|enrolled|onerror/);
   assert.equal(page.shown("no-events"), false);
-  // No team is picked or named.
-  assert.doesNotMatch(page.text("account"), /Alpha Racing/);
+});
+
+test("login history uses current team names for stored IDs and keeps names recorded in a join", async () => {
+  const events = [
+    event("signed out", `sign-in ${rowId} to team ${bravo.id}`),
+    event("signed in", `sign-in ${rowId} to team ${inferno.id}`),
+    event("enrolled", `by invitation ${rowId} of team ${inferno.id}, passkey ${rowId}`),
+    event("joined", `the team Maranello, South, by invitation ${rowId}, passkey ${rowId}`),
+    event("signed in", `sign-in ${rowId} to team ${formerTeam}`),
+    event("signed out", `sign-in ${rowId} to team ${formerTeam}`),
+    event("enrolled", `by invitation ${rowId} of team ${formerTeam}, passkey ${rowId}`),
+    event("role changed", "in the team Inferno, from driver to engineer"),
+    event("recovered", `by recovery ${rowId}: passkey ${rowId} saved`),
+  ];
+  const page = await signedIn({ "/api/account/read": answer(200, { ...account, events }) });
+
+  assert.deepEqual(eventLabels(page), [
+    "Signed out of <b>Bravo</b>", "Signed in to Inferno", "Joined Inferno", "Joined Maranello, South",
+    "Signed in to the app", "Signed out of the app", "Joined by an invitation",
+    "Your role in a team changed", "Recovered by email",
+  ]);
+  assert.equal(eventItems(page)[0].children[0].children.length, 0);
+  assert.equal(eventItems(page)[7].children[3].textContent, "in the team Inferno, from driver to engineer");
+  assert.doesNotMatch(page.text("events"), /00000000-/);
 });
 
 test("a new address is asked for with the pass, and the page says one thing whatever became of it", async () => {
@@ -597,9 +620,9 @@ const spare = { id: "p-3", name: "Spare key", addedAt: "2026-12-16T09:00:00+00:0
 
 // The sign-in's finish as the service answers it: the sitting's pass first, then a fresh pass for
 // the passkey asked again.
-function finishing() {
+function finishing(teams = [], refreshedTeams = teams) {
   let answered = 0;
-  return () => answer(200, { pass: answered++ === 0 ? pass : freshPass, teams: [] });
+  return () => answer(200, answered++ === 0 ? { pass, teams } : { pass: freshPass, teams: refreshedTeams });
 }
 
 test("the passkeys are listed as text, an unnamed one called so, each with when it was added and last used", async () => {
@@ -645,17 +668,22 @@ async function adding(answers, name = "  Spare key ", more = {}) {
 
 test("a passkey is added: the passkey once more, the account read with the fresh pass, then a press of its own for the browser's window", async () => {
   let added = false;
-  const addedEvent = { kind: "passkey added", at: "2026-12-16T09:00:00+00:00", detail: "passkey p-3" };
+  const addedEvent = { ...event("passkey added", `passkey ${rowId}`), at: "2026-12-16T09:00:00+00:00" };
+  const sessionEvent = event("signed in", `sign-in ${rowId} to team ${inferno.id}`);
   const page = await adding({
-    "/api/sign-in/finish": finishing(),
+    "/api/sign-in/finish": finishing([inferno], [{ ...inferno, name: "Inferno Racing" }]),
     "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
     "/api/account/passkeys/finish": () => {
       added = true;
       return answer(200, { passkeys: [phone, key, spare] });
     },
-    "/api/account/read": () =>
-      answer(200, added ? { ...account, passkeys: [phone, key, spare], events: [addedEvent, ...account.events] } : account),
+    "/api/account/read": () => answer(200, {
+      ...account,
+      passkeys: added ? [phone, key, spare] : account.passkeys,
+      events: added ? [addedEvent, sessionEvent, ...account.events] : [sessionEvent, ...account.events],
+    }),
   });
+  assert.equal(eventLabels(page)[0], "Signed in to Inferno");
   assert.equal(page.shown("add-question"), true);
   assert.equal(page.shown("add-make"), false);
   const before = page.sent.length;
@@ -686,7 +714,8 @@ test("a passkey is added: the passkey once more, the account read with the fresh
   });
   assert.deepEqual(page.sent.at(-2).body, { pass: freshPass });
   assert.deepEqual(page.sent.at(-1).body, { pass: freshPass });
-  assert.equal(page.found.get("events").children[0].children[0].textContent, "A passkey was added");
+  assert.deepEqual(eventLabels(page).slice(0, 2), ["A passkey was added", "Signed in to Inferno Racing"]);
+  assert.doesNotMatch(page.text("events"), /00000000-/);
   assert.equal(page.found.get("passkeys").children.length, 3);
   assert.equal(page.found.get("passkeys").children[2].children[0].textContent, "Spare key");
   assert.equal(page.shown("add-question"), false);
@@ -857,12 +886,15 @@ async function removing(answers, index = 0) {
 
 test("a passkey is removed: the question names it, the passkey is asked again, and the passkeys that remain are shown with the sitting ended", async () => {
   const page = await removing({
-    "/api/sign-in/finish": finishing(),
+    "/api/sign-in/finish": finishing([], [bravo]),
     "/api/account/passkeys/remove": answer(200, {
       removed: true,
       last: false,
       passkeys: [key],
-      events: [{ kind: "passkey removed", at: "2026-12-16T09:00:00+00:00", detail: "passkey p-1: 2 passes removed, 0 codes and 1 sign-ins ended" }],
+      events: [
+        event("passkey removed", `passkey ${rowId}: 2 passes removed, 0 codes and 1 sign-ins ended`),
+        event("signed out", `sign-in ${rowId} to team ${bravo.id}`),
+      ],
     }),
   });
   assert.equal(page.shown("removing"), true);
@@ -878,9 +910,8 @@ test("a passkey is removed: the question names it, the passkey is asked again, a
   assert.deepEqual(page.sent[before + 2].body, { pass: freshPass, passkey: "p-1" });
   assert.equal(page.found.get("passkeys").children.length, 1);
   // The events come with the answer, since the page's pass went with the removal.
-  const events = page.found.get("events").children;
-  assert.equal(events.length, 1);
-  assert.equal(events[0].children[0].textContent, "A passkey was removed");
+  assert.deepEqual(eventLabels(page), ["A passkey was removed", "Signed out of <b>Bravo</b>"]);
+  assert.doesNotMatch(page.text("events"), /00000000-|passes removed/);
   assert.equal(page.shown("removing"), false);
   assert.match(page.text("passkey-done"), /signed out on every phone and computer/);
   // The pass went with the removal: the page asks to sign in again, and holds none to send.
