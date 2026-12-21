@@ -1454,12 +1454,6 @@ def _assemble_model(
             ["car"],
             [],
         ],
-        "fallback_order_for_condition_lookups": [
-            ["track", "car", "condition"],
-            ["track", "car", "dry"],
-            ["track", "car"],
-            ["track"],
-        ],
         "sensor_blacklist_applied": sorted(
             blacklist_applied or [], key=lambda r: (r["session_id"], r["corner"])
         ),

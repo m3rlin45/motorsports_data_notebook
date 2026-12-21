@@ -73,14 +73,21 @@ def _tyres_model() -> dict:
 
 
 class TestPlace:
-    def test_the_raw_cars_cells_are_served_and_nothing_else_moves(self, exports_dir) -> None:
+    def test_the_raw_cars_cells_are_served_and_no_logged_row_ships(self, exports_dir) -> None:
         model = _tyres_model()
+        logged = copy.deepcopy(model)
         got = se.place_simulated(model, exports_dir)
-        assert got["simulation"]["placed"] and got["simulation"]["logged_cells_moved"] == []
+        assert got["simulation"]["placed"] and "logged_cells_moved" not in got["simulation"]
         raw = [r for r in got[RAW_HEAT] if r["car"] == "r"]
         assert sorted(r["condition"] for r in raw) == ["dry", "wet"]
         assert all(r["source"] == "sim" and r["g2_vs_lap_time"]["method"] == "sim" for r in raw)
-        assert got[HEAT] == model[HEAT]  # the pooled rows stay the logged ones
+        # #547: the logged entries leave the artifact (the pooled car's too);
+        # the fit's own model keeps them
+        for name in (HEAT, "lap_time_typ_by_track_car_cond", "outlap_typ_by_track_car_cond"):
+            assert got[name] == []
+            assert got.get(name.replace("_car_", "_raw_car_")) is not None
+            assert all(r["source"] == "sim" for r in got[name.replace("_car_", "_raw_car_")])
+        assert model == logged and model[HEAT]
         # the raw car reads its own simulated heat, at its fed use's lap
         dry = next(r for r in raw if r["condition"] == "dry")
         lap = _lookup_lap_time(got, TRACK, "r", "dry")
@@ -102,10 +109,20 @@ class TestPlace:
         rows = {(r["track_canonical"], r["car"], r["condition"]): r for r in got["entry_coverage"]}
         sim = rows[(TRACK, "r", "dry")]
         assert (sim["heat"], sim["lap_time"], sim["outlap"]) == ("sim", "sim", "sim")
-        assert sim["layout_id"] == TRACK and not sim["sim_only"]
+        assert sim["layout_id"] == TRACK and "reason" not in sim and "sim_only" not in sim
         assert rows[(TRACK, "r", "wet")]["outlap"] == "sim"
-        # offered: the tracks and cars with a simulated row (not "b", nor "s" with no export)
-        assert sorted(rows) == [(TRACK, "r", "dry"), (TRACK, "r", "wet")]
+        # the cells: the tracks with a simulated row (not "b", which has logged
+        # rows only) x the simulated, fitted, raw and noted cars; a cell with
+        # no answer says why
+        assert sorted(rows) == [(TRACK, c, k) for c in ("c", "r", "s", "z") for k in ("dry", "wet")]
+        for k in ("dry", "wet"):
+            assert (
+                rows[(TRACK, "c", k)]["reason"]
+                == "a pooled car: the simulation answers its raw cars (r, s)"
+            )
+            assert rows[(TRACK, "s", k)]["reason"] == "no simulated laps for the car at this track"
+            assert rows[(TRACK, "z", k)]["reason"] == "#378: never logged"
+            assert all(rows[(TRACK, c, k)][x] == "none" for c in "csz" for x in se.LOOKUPS)
 
     def test_the_out_lap_is_the_simulated_one_at_the_exports_out_lap_use(self, exports_dir) -> None:
         """#377: the cell has a logged out-lap (the pooled car's, 80 s); the
@@ -174,11 +191,11 @@ class TestNotPlaced:
         del model["heat_input"]["frame"]
         got = se.place_simulated(model, exports_dir)
         assert not got["simulation"]["placed"] and "sensor" in got["simulation"]["why"]
-        assert "entry_coverage" not in got and RAW_HEAT not in got
+        assert "entry_coverage" not in got and RAW_HEAT not in got and got[HEAT] == []
 
     def test_no_export_no_simulated_row(self, tmp_path: Path) -> None:
         got = se.place_simulated(_tyres_model(), tmp_path)
-        assert not got["simulation"]["placed"] and RAW_HEAT not in got
+        assert not got["simulation"]["placed"] and RAW_HEAT not in got and got[HEAT] == []
 
     def test_a_main_layout_maps_to_its_track_and_another_layout_to_none(self) -> None:
         assert se.track_of("fuji_gp") == "fuji" and se.track_of("fuji_short") is None

@@ -458,6 +458,9 @@ cd "$repo" && just lint && just typecheck
 `just lint` (black) and `just typecheck` (mypy) must pass; if you edited anything
 under `src/` in step 2 or step 5, run `just format` first.
 
+Schema 6 ships simulated entries only. Check `entry_coverage` after a
+retrain and report any unanswered cells and their reasons.
+
 The fixture pins the JavaScript predictor to Python. Regenerate it whenever
 predictions or `tire_model.json` change. Parity tests compare against the fixture
 and must pass unchanged. A few web tests assert *model facts*

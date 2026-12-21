@@ -72,19 +72,19 @@ test('parity with Python predictor fixture', () => {
 });
 
 test('rejects unsupported schema versions', () => {
-  for (const v of [4, 6, undefined, null, '5', 'invalid', 5.5, true, {}]) {
-    assert.throws(() => new TireModel({ ...modelDto, schema_version: v }), /schema_version.*expected 5/);
+  for (const v of [4, 5, 7, undefined, null, '6', 'invalid', 5.5, true, {}]) {
+    assert.throws(() => new TireModel({ ...modelDto, schema_version: v }), /schema_version.*expected 6/);
   }
   assert.throws(() => new TireModel({}), /schema_version missing/);
   assert.throws(() => new TireModel(null), /schema_version missing/);
   assert.doesNotThrow(() => new TireModel(modelDto));
 });
 
-test('legacy c_track keys in a v5 artifact are ignored', () => {
+test('legacy c_track keys in a v6 artifact are ignored', () => {
   // An artifact written by an older trainer may still carry the keys (all
   // 1.0); the model never reads them.
   const withLegacy = {
-    ...modelDto, schema_version: 5,
+    ...modelDto, schema_version: 6,
     priors_when_no_fit: { ...modelDto.priors_when_no_fit, c_track: 1.0 },
     c_track_by_track: [{ track_canonical: 'synth', value: 1.0, stderr: 0, n_buckets_used: 4, anchor: true }],
   };
@@ -93,7 +93,7 @@ test('legacy c_track keys in a v5 artifact are ignored', () => {
   assert.equal(typeof model.lookupCTrack, 'undefined');
 });
 
-// Tiny synthetic v5 artifact: one car, one track, with per-corner heat
+// Tiny synthetic v6 artifact: one car, one track, with per-corner heat
 // inputs on the exact (track, car, dry) entries. Every corner shares the
 // same K/tau so any hot-temp difference comes from q_typ_by_corner /
 // outlap_q_by_corner alone.
@@ -113,7 +113,7 @@ function syntheticV5Model({ withPerCorner = true } = {}) {
     outlapEntry.outlap_q_by_corner = { fl: 0.6, fr: 0.3, rl: 0.5, rr: 0.2 };
   }
   return {
-    schema_version: 5,
+    schema_version: 6,
     fit_at_utc: '2026-10-08T00:00:00Z',
     model_form: 'synthetic',
     gay_lussac: { p_atm_bar: 1.0, t_zero_c_to_k: 273.15, t_cold_uses: 'T_air' },
@@ -154,7 +154,7 @@ function syntheticV5Model({ withPerCorner = true } = {}) {
   };
 }
 
-test('schema v5: per-corner q_typ / outlap_q drive the corner prediction', () => {
+test('schema v6: per-corner q_typ / outlap_q drive the corner prediction', () => {
   const model = new TireModel(syntheticV5Model());
   const args = {
     track: 'synth', car: 'Car', condition: 'dry', lapWithinStint: 5,
@@ -188,7 +188,7 @@ test('schema v5: per-corner q_typ / outlap_q drive the corner prediction', () =>
   assert.ok(flFast.g2Scale > 1);
 });
 
-test('schema v5: entries without per-corner fields fall back to g2_typ / outlap_g2', () => {
+test('schema v6: entries without per-corner fields fall back to g2_typ / outlap_g2', () => {
   const model = new TireModel(syntheticV5Model({ withPerCorner: false }));
   const args = {
     track: 'synth', car: 'Car', condition: 'dry', lapWithinStint: 5,
@@ -389,7 +389,7 @@ test('car aliases resolve raw names to the pooled label', () => {
   assert.equal(model.resolveCar('Inferno 86'), 'Inferno 86');
 });
 
-// A synthetic v5 model whose 'Car' pools two raw cars, RawA and RawB:
+// A synthetic v6 model whose 'Car' pools two raw cars, RawA and RawB:
 // RawA has its own dry entry at 'synth' (heat, lap time, pace curve,
 // out-lap), RawB has none; the pooled car also has a wet entry (heat and
 // lap time, no out-lap). Every row simulated (`source: 'sim'`); `logged`
@@ -607,7 +607,13 @@ test('the bundled artifact\'s entry_coverage is what the lookup answers', (t) =>
       for (const condition of model.availableConditions) offered.add(`${track}|${car}|${condition}`);
     }
   }
-  assert.deepEqual(new Set(cells.map((c) => `${c.track_canonical}|${c.car}|${c.condition}`)), offered);
+  const listed = new Set(cells.map((c) => `${c.track_canonical}|${c.car}|${c.condition}`));
+  // every offered cell is listed and answered; the others listed are the
+  // cells with no answer (a pooled car, a car not simulated), with a reason
+  for (const key of offered) {
+    assert.ok(listed.has(key), `${key}: listed`);
+    assert.ok(model.hasPrediction(...key.split('|')), `${key}: answered`);
+  }
   for (const cell of cells) {
     const label = `${cell.track_canonical}/${cell.car}/${cell.condition}`;
     const kind = (table) => (model.cellRow(table, cell.track_canonical, cell.car, cell.condition) ? 'sim' : 'none');
@@ -616,8 +622,9 @@ test('the bundled artifact\'s entry_coverage is what the lookup answers', (t) =>
     assert.equal(kind('outlap_typ_by_track_car_cond'), cell.outlap, `${label}: out-lap`);
     const curve = model.lookupG2PaceCurve(cell.track_canonical, cell.car, cell.condition);
     assert.equal(curve ? 'sim' : 'none', cell.curve, `${label}: curve`);
-    assert.equal(model.hasPrediction(cell.track_canonical, cell.car, cell.condition),
-      [cell.heat, cell.lap_time, cell.outlap].every((k) => k === 'sim'), `${label}: answered`);
+    const answered = [cell.heat, cell.lap_time, cell.outlap].every((k) => k === 'sim');
+    assert.equal(model.hasPrediction(cell.track_canonical, cell.car, cell.condition), answered, `${label}: answered`);
+    assert.equal('reason' in cell, !answered, `${label}: a cell with no answer says why`);
   }
 });
 
