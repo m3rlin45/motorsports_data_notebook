@@ -1,18 +1,4 @@
-"""Build the tire warmup model from the committed dataset.
-
-Reads ``data/tire_dataset/{laps,sessions}/*.parquet`` and the circuit's hourly
-weather record (:mod:`.weather_record`: the AMeDAS cache ``weather_amedas_10min/``
-where its station measures the hour, the archive ``weather_hourly/`` elsewhere;
-the air temperature at the session's middle from the same cache,
-:func:`_attach_weather`), fits the energy-balance parameters in two
-passes (see the plan / Model section), and writes two artifacts side-by-side:
-
-- ``data/tire_dataset/warmup_table.parquet`` — fast-load Python format.
-- ``data/tire_dataset/tire_model.json`` — schema-versioned JSON for the
-  Python predictor and web calculator.
-
-The Python predictor reads either; the JSON is the canonical hand-off.
-"""
+"""Build the tire warmup model from the committed dataset."""
 
 from __future__ import annotations
 
@@ -48,108 +34,43 @@ logger = logging.getLogger(__name__)
 
 CORNERS = ("fl", "fr", "rl", "rr")
 
-# Cars pooled under one label for every fitted quantity. KK-F and KK-SII are
-# near-identical FJ-series machines running the same tires, so their laps
-# train a single "FJ" car; the KK-F-V2 is the KK-F with a new intake (from
-# 2026-11-13) and is pooled exactly as the KK-F is. The map is emitted into
-# tire_model.json as ``car_aliases`` so predictors keep accepting the raw car
-# names.
 CAR_FIT_ALIASES = {"KK-F": "FJ", "KK-F-V2": "FJ", "KK-SII": "FJ"}
 
-# The logged entries (typical heat per tyre and its pace curve, typical lap
-# time, typical out-lap) are also written per raw car, for every raw car the
-# map above pools under another name: tables ``*_by_track_raw_car_cond``
-# beside the pooled ``*_by_track_car_cond``, the same rows with ``car`` the car
-# the session names (#383). The predictors read a raw car's own entry where it
-# has one at the (track, condition) and the pooled car's otherwise; every
-# constant (K, tau, kappa, shares, compound K, corner defaults) stays pooled.
-# A pooled entry at a cell that one raw car seldom runs rests on the other
-# car's laps, a bias the per-raw-car simulation does not have.
-# The table names are ``predict.RAW_CAR_TABLES``.
 RAW_CAR_ENTRIES = True
-# The guard (rule (b), chosen 2026-11-26): a raw car's own entry is
-# written only where it rests on at least RAW_CAR_MIN_SESSIONS training
-# sessions and has a pace curve (RAW_CAR_NEEDS_CURVE); elsewhere the raw car
-# reads the pooled entry. On the standing holdout's folds it changes no
-# scored session (docs §2.5a); it drops the thin entries no held-out session
-# read (at the time, the KK-SII's damp entry at Tsukuba: one session, no
-# curve).
 RAW_CAR_MIN_SESSIONS = 2
 RAW_CAR_NEEDS_CURVE = True
 
 
-# Energy-balance config (see plan)
 W_ROAD = 0.2  # fixed in v0
 DELTA_SUN_MAX_C = 10.0
 SUN_FACTOR_DEFAULT = 1.0
 
-# Physical priors used when a (car, corner) bucket lacks enough data to fit
 PRIOR_TAU_SEC = 240.0
 PRIOR_K_KELVIN_PER_G2 = 60.0
 
-# Percentile (0–100) of per-lap heat_proxy/on_track_s used as the bucket's
-# representative ⟨g²⟩. This was 75 while the fit target was the TPMS
-# temperature: the sensor lags the gas by 2–3 min, which depressed the
-# fitted K, and a hot ⟨g²⟩ compensated so the predicted pressures came out
-# unbiased. With the pressure-implied gas temperature as the observable
-# (2026-10) K is honest and the 75th percentile over-predicted held-out hot
-# pressure by +0.015 bar, so the representative is the median; pace enters
-# through the entered target lap time and the sector curve instead.
 G2_TYP_PERCENTILE = 50.0
 
-# Bucket-size thresholds
 MIN_LAPS_FOR_K_BUCKET = 5  # per (car, track, corner) bucket to factor in Pass 2
 
-# Laps this deep into a stint count as steady-state for the UI prefill
-# medians (hot temp / hot pressure per car+corner+condition). Buckets with
-# fewer than CORNER_DEFAULTS_MIN_LAPS steady laps are dropped so a couple
-# of outlier laps (e.g. two crawling wet laps) can't seed the prefill —
-# the UI's condition chain falls back to a denser bucket instead.
 CORNER_DEFAULTS_MIN_LAP_IN_STINT = 4
 CORNER_DEFAULTS_MIN_LAPS = 5
 
-# ---- Target-lap-time feature: heat input as a function of pace ----
-# Each ⟨q⟩ bucket carries a piecewise-linear g2_vs_lap_time curve with one
-# series per corner: the bucket's reference laps simulated per second at
-# other lap times through the fitted force shares (tire_model.pace_sim).
-# Buckets without a curve fall back to the physics exponent below
-# (q = V·|F| with F ∝ V²; pace_sim.DEFAULT_EXPONENT).
 G2_LAP_TIME_EXPONENT_FALLBACK = 3.0
-# Prediction-time clamp on the g² multiplier so an unrealistic target lap
-# time can't extrapolate the asymptote into nonsense.
 G2_SCALE_MULTIPLIER_CLAMP = (0.4, 2.5)
 
-# ---- Compound-aware K (Inferno 86 runs A052 and RE-71RS interchangeably) ----
-# Labeled sessions (tire_compounds.yaml sidecar + notes extraction) get a
-# per-(car, compound, corner, condition) K fitted with the pooled τ held
-# fixed — closed-form weighted least squares, so sparse
-# compound buckets stay stable. Unlabeled sessions keep the pooled K.
 MIN_LAPS_FOR_COMPOUND_K = 10
 
-# Rain thermal parameters are fitted per condition (dry / wet) with
-# the one bound the physics supports placed inside the fit: rain only adds
-# cooling (evaporation off the tread, conduction into a wet, cold surface),
-# so τ_rain ≤ τ_dry for any tire; K = α/h is left free because a rain
-# compound has a different hysteresis α. A rain bucket is fitted on its own
-# only when it has enough independent sessions; otherwise the predictors'
-# wet → dry fallback chain resolves it to the dry parameters.
 MIN_SESSIONS_FOR_RAIN_FIT = 3
 
 # How tau/K are fitted: "per_lap" = the closed form on lap-end gas temperatures
 # (Pass 1); "per_second" = the 1 Hz recurrence on the pressure-implied gas
 # temperature (tire_model/statespace.py). Both feed Pass 2 and the artifact.
 
-# Per-(session, corner) sensor sanity check: flag stuck/broken TPMS channels so
-# the fit doesn't learn from them. Pure heuristic — easy to tune later.
 BROKEN_CORNER_STD_THRESHOLD_C = 1.0  # std(temp) across session's tire-usable laps
 BROKEN_CORNER_MIN_LAPS = 4  # need at least this many laps to call it "stuck"
 
-#: The track states the model is fitted and asked for (:mod:`.wetness`).
 CONDITIONS = _wetness.CONDITION_LABELS
 DEFAULT_CONDITION = "dry"  # used at inference when caller doesn't supply one
-
-
-# ---------- Public entry point ----------
 
 
 def build_warmup_table(
@@ -160,32 +81,6 @@ def build_warmup_table(
     write_artifacts: bool = True,
     heat_frame: str | None = None,
 ) -> dict[str, Any]:
-    """Fit the energy-balance model (:func:`statespace.fit_physical`) and
-    write both artifacts.
-
-    Parameters
-    ----------
-    exclude_session_ids
-        If given, drop these session_ids from training. Used by held-out
-        validation to avoid evaluating the model on its own training data.
-    Rain conditions are fitted on their own (τ_rain ≤ τ_dry bounded inside
-    the fit, K free) when they have ``MIN_SESSIONS_FOR_RAIN_FIT`` sessions
-    in a (car, track) bucket; otherwise they fall back to dry at prediction.
-    write_artifacts
-        If False (used by held-out validation), skip writing
-        ``tire_model.json`` and ``warmup_table.parquet`` — return the in-memory
-        model dict only.
-    heat_frame
-        The frame of the heat input every part of the fit reads
-        (:mod:`.heat_frame`; None: the frame in force, ``tyres`` outside
-        any ``using``): ``tyres`` (rebuilt from GPS and the committed track,
-        the frame a simulated lap is in; recorded as ``heat_input.frame``
-        with what fell back, ``frame_fallbacks``) or ``sensor`` (the sensor
-        verdict's series, for comparison).
-
-    Returns the fitted model as a dict (matching the JSON schema) so callers
-    can inspect without re-reading the file.
-    """
     from .heat_frame import resolve, using
 
     with using(resolve(heat_frame)):
@@ -204,7 +99,6 @@ def _build_warmup_table(
     exclude_session_ids: set[str] | None = None,
     write_artifacts: bool = True,
 ) -> dict[str, Any]:
-    """:func:`build_warmup_table` in the heat frame in force."""
     from .heat_frame import SENSOR, current
 
     root = Path(dataset_root) if dataset_root else default_dataset_root()
@@ -242,10 +136,6 @@ def _build_warmup_table(
     q_corner_lookup: dict[tuple[str, str, str], tuple[dict[str, float], int]] = {}
     outlap_corner_lookup: dict[tuple[str, str, str], dict[str, float]] = {}
 
-    # Schema v5: force × slip-fraction × speed input |g|·V/V_ref with the
-    # per-corner force-path split (load transfer, drive, brake), one gain per
-    # (car, condition), cooling per (car, axle, condition), κ per car,
-    # no track constants.
     from .statespace import fit_physical, lap_heat_frame
 
     pf = fit_physical(root, laps_for_fit)
@@ -299,8 +189,6 @@ def _build_warmup_table(
         "shared": "gain per (car, condition); cooling per (car, axle, condition); no track constants",
     }
     if current() != SENSOR:
-        # the frame of every heat this model's constants and entries are in (#376),
-        # and what of the fit's sessions it could not build as such
         from .heat_frame import fallbacks
 
         heat_input_block["frame"] = current()
@@ -308,14 +196,6 @@ def _build_warmup_table(
             {str(s) for s in laps_for_fit["session_id"].unique()}
         )
 
-    # Compound-aware K: multi-task fit with partial supervision. The
-    # compound-assignment task is supervised where labels exist (sidecar +
-    # notes, plus weather-driven condition seeds like the FJ cars'
-    # DRY/WET, matched on the raw car) and latent elsewhere; the temperature-regression task
-    # shares the per-compound K parameters. Solved jointly by EM
-    # (mixture of regressions with pinned responsibilities). Soft
-    # assignments are training-only — held-out evaluation uses human/seed
-    # labels exclusively (see validate._evaluate_fold).
     from .compound_infer import apply_condition_seeds, fit_compounds_em
     from .compounds import load_compound_labels, load_condition_seeds
 
@@ -377,10 +257,6 @@ def _build_warmup_table(
 
 
 def _write_artifacts(root: Path, model: dict[str, Any]) -> dict[str, Any]:
-    """The shipped artifact: the fitted model with the simulated entries of
-    the committed export placed in it (:mod:`.sim_entries`; never in a
-    fold's fit, which writes nothing), written as ``tire_model.json`` and
-    ``warmup_table.parquet``."""
     from .sim_entries import place_simulated
 
     model = place_simulated(model)
@@ -389,14 +265,8 @@ def _write_artifacts(root: Path, model: dict[str, Any]) -> dict[str, Any]:
     return model
 
 
-# ---------- Data prep ----------
-
-
 def apply_car_aliases(laps: pd.DataFrame) -> pd.DataFrame:
-    """Map aliased car labels (see CAR_FIT_ALIASES) onto their pooled name.
-
-    The car as the session names it stays beside it as ``raw_car``: the
-    logged entries are also keyed by it (:data:`RAW_CAR_ENTRIES`)."""
+    """Map aliased car labels (see CAR_FIT_ALIASES) onto their pooled name."""
     if laps.empty or "car" not in laps.columns:
         return laps
     df = laps.copy()
@@ -407,14 +277,6 @@ def apply_car_aliases(laps: pd.DataFrame) -> pd.DataFrame:
 
 
 def _load_filtered_laps(root: Path) -> pd.DataFrame:
-    """Read laps + sessions, clean, filter to ok + has_tpms + tire_usable.
-
-    The dataset on disk is raw: :func:`cleaning.clean_laps` masks the TPMS
-    wake-up samples, rebuilds the per-lap TPMS summaries and sets
-    ``tire_usable`` here. Car labels are alias-pooled (see CAR_FIT_ALIASES)
-    so every consumer — the fit, held-out evaluation, sensor audit — sees
-    the pooled car names.
-    """
     from .statespace import _REUSE, of_run
 
     if _REUSE is None:
@@ -434,7 +296,6 @@ def _load_filtered_laps(root: Path) -> pd.DataFrame:
 
 
 def _read_laps(root: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The laps and sessions tables of the dataset at ``root``, as read."""
     laps_files = sorted((laps_dir(root)).glob("*.parquet"))
     sessions_files = sorted((sessions_dir(root)).glob("*.parquet"))
     if not laps_files or not sessions_files:
@@ -451,8 +312,6 @@ def _read_laps(root: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def _filtered_laps(laps: pd.DataFrame, sessions: pd.DataFrame) -> pd.DataFrame:
-    """The cleaned ``laps`` of the sessions kept (ok, with TPMS), filtered
-    to the usable laps with a track and a car, the car labels pooled."""
     sessions_keep = sessions[(sessions["status"] == "ok") & sessions["has_tpms"]]
     cols_from_sessions = ["session_id", "track_canonical", "car", "session_start_utc", "date"]
     df = laps.merge(sessions_keep[cols_from_sessions], on="session_id", how="inner")
@@ -464,16 +323,6 @@ def _filtered_laps(laps: pd.DataFrame, sessions: pd.DataFrame) -> pd.DataFrame:
 
 
 def _load_weather(root: Path) -> pd.DataFrame:
-    """Every track's hourly weather record, one frame keyed by
-    (``track_canonical``, ``ts_utc``).
-
-    This is the merged record of :mod:`.weather_record`, not the archive:
-    the AMeDAS station's rain gauge, thermometer (at the circuit's
-    altitude), hygrometer and anemometer wherever its cache covers the hour,
-    the Open-Meteo archive (``weather_hourly/``) for everything else, cloud
-    cover always. Nothing else in the model reads ``weather_hourly/``
-    directly; :func:`.lapsim.car.air_state` reads the same record.
-    """
     from .statespace import of_run
 
     kept: pd.DataFrame = of_run(("weather", str(Path(root).resolve())), lambda: _read_weather(root))
@@ -481,7 +330,6 @@ def _load_weather(root: Path) -> pd.DataFrame:
 
 
 def _read_weather(root: Path) -> pd.DataFrame:
-    """:func:`_load_weather` as read from the files."""
     cols = [
         "track_canonical",
         "ts_utc",
@@ -505,8 +353,6 @@ def _read_weather(root: Path) -> pd.DataFrame:
 
 
 def _load_amedas(root: Path) -> dict[str, _amedas.TrackObservations]:
-    """Every station-assigned track's AMeDAS series with rows in the cache
-    (``weather_amedas_10min/``); empty when there is no cache."""
     out: dict[str, _amedas.TrackObservations] = {}
     for track in _amedas.mapped_tracks():
         obs = _amedas.load_track_observations(root, track)
@@ -521,37 +367,6 @@ def _attach_weather(
     overrides: Mapping[tuple[str, str], str] | None,
     amedas: Mapping[str, _amedas.TrackObservations],
 ) -> pd.DataFrame:
-    """Join the weather onto laps and derive the track condition.
-
-    ``t_air_c`` is the AMeDAS air temperature where it covers the session
-    (``amedas``, :func:`_load_amedas` of the same root): the track's station
-    read at the session's middle (``session_start_utc`` plus half the
-    session's summed ``on_track_s``), linearly between the 10-minute
-    readings, and carried from the station's altitude to the circuit's at
-    6.5 K/km (:func:`tire_etl.amedas.circuit_air_temperature`). It covers the
-    session when a reading at or before the middle and one at or after it
-    each lie within 30 minutes of it. Elsewhere ``t_air_c`` is the hourly
-    archive's value of the hour containing the session start, and where that
-    is missing the track's median of those archive values. ``t_air_source``
-    says which (``amedas`` / ``archive`` / ``median`` / ``none``); ``archive``
-    means the hourly record of :func:`_load_weather`, which holds the
-    station's reading where the cache has the hour.
-
-    ``weather`` is :func:`_load_weather` of the same root: the circuit's
-    merged hourly record (:mod:`.weather_record`), not the bare archive.
-    ``cloud_cover`` is its value of the start hour (always the archive's);
-    ``precipitation`` (mm/hr, start hour, preceding-hour sum) is kept for
-    reference. ``condition`` comes from the surface water balance in
-    :mod:`.wetness` over that hourly record (which restarts from a dry track
-    after a hole in it; a session with less than ``wetness.LEAD_IN_HOURS`` of
-    record before roll-out is logged): the film depth on the track at roll-out
-    and over the run (``track_wetness_start_mm``, ``track_wetness_run_max_mm``),
-    classified dry or wet by :func:`wetness.classify_wetness`, and then the
-    owner's word where ``overrides``
-    (:func:`wetness.load_condition_overrides` of the same root) lists the day
-    (#395). Every caller passes both ``overrides`` and ``amedas``, so the
-    fit, the folds and the scoring read one label and one air temperature.
-    """
     from .wetness import (
         LEAD_IN_HOURS,
         apply_condition_overrides,
@@ -582,12 +397,10 @@ def _attach_weather(
     )
     out = out.drop(columns=["_hour_key"])
     from_archive = out["t_air_c"].notna()
-    # Fill T_air with historical-median by track when weather is missing.
     median_t_air = out.groupby("track_canonical")["t_air_c"].transform("median")
     out["t_air_c"] = out["t_air_c"].fillna(median_t_air)
     out = _attach_amedas_air(out, amedas, from_archive=from_archive)
 
-    # Expected track wetness per session from the surface water balance.
     depth_by_track = _surface_water(weather)
     duration = out.groupby("session_id")["on_track_s"].sum()
     feats: dict[str, dict[str, float]] = {}
@@ -644,11 +457,6 @@ def _attach_amedas_air(
     *,
     from_archive: pd.Series,
 ) -> pd.DataFrame:
-    """Put the AMeDAS air temperature in ``t_air_c`` where it covers the
-    session and say where every session's value came from
-    (``t_air_source``); see :func:`_attach_weather`. ``from_archive`` marks
-    the laps whose ``t_air_c`` is the archive's own value (not the median
-    fill)."""
     laps = laps.copy()
     source = np.where(from_archive, "archive", np.where(laps["t_air_c"].notna(), "median", "none"))
     if len(laps) and amedas:
@@ -689,16 +497,10 @@ def _is_outlap_col(df: pd.DataFrame) -> pd.Series:
 
 
 def _flying_laps(laps: pd.DataFrame) -> pd.DataFrame:
-    """Laps that are not out-laps: what the per-bucket lookups (typical lap
-    time, ⟨g²⟩, pace curves, corner defaults) describe. The out-lap has its
-    own lookup (:func:`_build_outlap_typ`)."""
     return laps[~_is_outlap_col(laps)]
 
 
 def _rolling_time_s(df: pd.DataFrame) -> pd.Series:
-    """Per-lap rolling time: ``moving_s`` when the dataset carries it (schema
-    v3), else ``on_track_s``. An out-lap's ``on_track_s`` includes the grid /
-    pit-lane wait, which is not warm-up time."""
     if "moving_s" in df.columns:
         return df["moving_s"].where(df["moving_s"].notna(), df["on_track_s"])
     return df["on_track_s"]
@@ -718,31 +520,6 @@ def _compute_stint_clock(laps: pd.DataFrame) -> pd.DataFrame:
 
 
 def _compute_stint_anchor(laps: pd.DataFrame) -> pd.DataFrame:
-    """Per (session, stint, corner): the stint's initial condition.
-
-    Adds ``t_anchor_{c}`` (rolling seconds, same clock as ``t_cum_s``),
-    ``t_start_{c}`` (°C), ``p_start_{c}`` (gauge bar at the same reading, for
-    the pressure-domain evaluation) and ``anchor_kind_{c}``:
-
-    - ``"pit_exit"``: the stint begins with an out-lap that left the pits
-      and the channel's first valid reading in it — the temperature and
-      the cold pressure the driver actually set. Its time on the rolling
-      clock is the reading's lap-relative time minus the standstill before
-      the car moved (clipped at 0).
-    - ``"first_lap"``: no usable out-lap; the first finite reading of the
-      first lap(s), the pre-schema-v3 behaviour. The warmup curve is integrated from that point:
-    ``T(t) = T_eff + K·c·g²·(1 − e^{−(t−t_a)/τ}) + (T_a − T_eff)·e^{−(t−t_a)/τ}``.
-
-    Candidates in order: the first lap's start reading (t_a = its own
-    first-valid time on the rolling clock, as for a pit exit: the masked
-    TPMS streams of :func:`cleaning.mask_stale_tpms` can start mid-lap),
-    its end reading (t_a = the lap's end), then the next lap's start/end,
-    and so on —
-    TPMS channels are NaN for the first samples of nearly every session
-    (stale-prefix masking in the ETL), so the anchor is often a few seconds
-    to one lap in. Laps at or before the anchor cannot be scored and are
-    dropped by the fit.
-    """
     df = laps.sort_values(["session_id", "stint_id", "lap_num"]).copy()
     n = len(df)
     for c in CORNERS:
@@ -799,9 +576,6 @@ def _compute_stint_anchor(laps: pd.DataFrame) -> pd.DataFrame:
         first_valid = np.where(np.isfinite(first_valid), first_valid, 0.0)
         wait_s = at_least_0(on_track[first] - roll[first])
         pit_t = at_least_0(first_valid - wait_s)
-        # Else the first lap of the stint with a start or an end reading: its
-        # start reading at the reading's own time (#371), else its end reading
-        # at the lap's end.
         cand = np.where((has_s | has_e) & (stint >= 0), rows, n)
         pick = np.minimum.reduceat(cand, first)
         found = pick < n
@@ -836,9 +610,6 @@ def _compute_stint_anchor(laps: pd.DataFrame) -> pd.DataFrame:
 
 
 def _anchor_terms(df: pd.DataFrame, corner: str) -> tuple[np.ndarray, np.ndarray]:
-    """``(t_anchor, start_excess)`` arrays for ``corner``; the excess is
-    ``T_start − T_eff``. Frames without anchor columns (synthetic tests,
-    legacy callers) get the v0 behaviour: anchor at t = 0 with T_start = T_eff."""
     n = len(df)
     if f"t_anchor_{corner}" not in df.columns or f"t_start_{corner}" not in df.columns:
         return np.zeros(n), np.zeros(n)
@@ -848,14 +619,8 @@ def _anchor_terms(df: pd.DataFrame, corner: str) -> tuple[np.ndarray, np.ndarray
 
 
 def detect_suspect_corners(laps: pd.DataFrame) -> pd.DataFrame:
-    """Return a DataFrame of (session, corner) pairs whose TPMS temperature
-    looks stuck/broken (std below threshold over ≥ N usable laps).
-
-    Pure detection — no laps are modified. Use the output as a candidate
-    list for human review; confirmed entries go into ``sensor_blacklist.yaml``.
-
-    Columns: session_id, car, track_canonical, corner, n_laps, std_c, min_c,
-    max_c, mean_c, sample_values (first 5).
+    """Return a DataFrame of (session, corner) pairs whose TPMS temperature looks stuck/broken (std
+    below threshold over ≥ N usable laps).
     """
     if laps.empty:
         return pd.DataFrame()
@@ -910,13 +675,7 @@ def detect_suspect_corners(laps: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_hot_pressure_targets(dataset_root: Path) -> dict[tuple[str, str], float]:
-    """Team hot-pressure targets per (car, compound) from ``hot_pressure_targets.yaml``.
-
-    UI prefill values for the calculators' target hot pressure, keyed by
-    the model's pooled car label and canonical compound name. A missing
-    file yields an empty table (the calculators then fall back to the
-    measured steady-state medians).
-    """
+    """Team hot-pressure targets per (car, compound) from ``hot_pressure_targets.yaml``."""
     path = dataset_root / "hot_pressure_targets.yaml"
     if not path.exists():
         return {}
@@ -938,10 +697,8 @@ def load_hot_pressure_targets(dataset_root: Path) -> dict[tuple[str, str], float
 
 
 def load_sensor_blacklist(dataset_root: Path) -> set[tuple[str, str]]:
-    """Read ``sensor_blacklist.yaml`` and return the set of
-    (session_id, corner) pairs to exclude from training.
-
-    Missing file is treated as an empty blacklist (no exclusions).
+    """Read ``sensor_blacklist.yaml`` and return the set of (session_id, corner) pairs to exclude from
+    training.
     """
     path = dataset_root / "sensor_blacklist.yaml"
     if not path.exists():
@@ -965,15 +722,7 @@ def _apply_blacklist(
     *,
     warn_on_unknown: bool = True,
 ) -> tuple[pd.DataFrame, list[dict]]:
-    """NaN out tpms_temp_{c}_end / _start for each (session_id, corner) in the blacklist.
-
-    Returns ``(laps_with_nans, applied_records)`` where ``applied_records``
-    is what was actually masked (for the artifact's audit trail).
-
-    ``warn_on_unknown=False`` silences the per-entry "unknown session_id"
-    warning — used when the caller has intentionally filtered the laps to
-    a subset (e.g., the held-out validation evaluates only a few sessions).
-    """
+    """NaN out tpms_temp_{c}_end / _start for each (session_id, corner) in the blacklist."""
     if not blacklist:
         return laps, []
     df = laps.copy()
@@ -1007,16 +756,7 @@ def _apply_blacklist(
 def gas_temperature_c(
     t_anchor_c: np.ndarray, p_anchor_bar: np.ndarray, p_bar: np.ndarray
 ) -> np.ndarray:
-    """Cavity-gas temperature implied by pressure, from an anchor state.
-
-    Constant-volume ideal gas: ``T_gas_K = T_anchor_K · P_abs / P_anchor_abs``.
-    The anchor is the stint's pit-exit reading, where the tire has rested
-    long enough for the separate temperature measurement and the gas to
-    agree. The pressure channel responds to the tread within seconds while
-    the valve-mounted TPMS temperature lags it by 2–3 minutes, and pressure
-    is what the calculator predicts — so this, not the TPMS temperature, is
-    the model's observable (2026-10). NaN where any input is missing.
-    """
+    """Cavity-gas temperature implied by pressure, from an anchor state."""
     t_k = np.asarray(t_anchor_c, dtype=float) + T_ZERO_C_TO_K
     p_a = np.asarray(p_anchor_bar, dtype=float) + P_ATM_BAR
     p = np.asarray(p_bar, dtype=float) + P_ATM_BAR
@@ -1030,12 +770,10 @@ def gas_temperature_c(
 def apply_speed_correction(
     root: Path, laps: pd.DataFrame, kappa_by_car: dict[str, float]
 ) -> pd.DataFrame:
-    """Recompute ``t_gas_{c}_end`` / ``delta_t_{c}`` with the speed-pressure
-    correction (``energy_balance.gas_temperature_at_speed_c``): the lap-end
-    reading is taken at the lap-end speed, the anchor at the anchor speed.
-    Attaches ``speed_end_ms`` and ``speed_anchor_{c}_ms`` from the
-    timeseries. Cars without a fitted κ are left on the constant-volume
-    gas law."""
+    """Recompute ``t_gas_{c}_end`` / ``delta_t_{c}`` with the speed-pressure correction
+    (``energy_balance.gas_temperature_at_speed_c``): the lap-end reading is taken at the lap-end
+    speed, the anchor at the anchor speed.
+    """
     from .energy_balance import gas_temperature_at_speed_c
     from .statespace import stint_speed_terms
 
@@ -1071,12 +809,6 @@ def apply_speed_correction(
 
 
 def _compute_delta_t(laps: pd.DataFrame) -> pd.DataFrame:
-    """Compute T_road proxy, the pressure-implied gas temperature at lap end
-    (``t_gas_{c}_end``) and the regression target
-    ``delta_t_{c} = t_gas_{c}_end − T_eff``.
-
-    Falls back to the TPMS end temperature for frames without anchor
-    pressures (synthetic tests, pre-schema-v3 data)."""
     df = laps.copy()
     df["t_road_c"] = [
         (
@@ -1134,14 +866,6 @@ def _build_lap_time_typ(
 def _build_outlap_typ(
     laps: pd.DataFrame,
 ) -> dict[tuple[str, str, str], tuple[float, float, int]]:
-    """Typical out-lap per (track, car, condition): median rolling time and
-    median g² (``heat_proxy / moving_s``) over from-pit out-laps.
-
-    The calculator integrates this segment first, from the typed pit-exit
-    temperature, before the N flying laps. Returns
-    ``{(track, car, condition): (moving_s, g2, n)}``; empty when the dataset
-    predates schema v3.
-    """
     out: dict[tuple[str, str, str], tuple[float, float, int]] = {}
     if "is_outlap" not in laps.columns or "moving_s" not in laps.columns:
         return out
@@ -1172,17 +896,6 @@ def _build_g2_typ(
     *,
     percentile: float = G2_TYP_PERCENTILE,
 ) -> dict[tuple[str, str, str], tuple[float, int]]:
-    """Representative total ``heat_proxy/on_track_s`` per (track, car, condition).
-
-    Total (un-decomposed) ⟨g²⟩ kept here as a production-prediction fallback
-    when the per-corner statistic (see :func:`_build_g2_typ_per_corner`)
-    isn't available. ``percentile=50`` recovers the legacy median; the
-    default :data:`G2_TYP_PERCENTILE` shifts toward the hot-lap end of the
-    distribution so the warmup asymptote reflects what tires actually see
-    on pace.
-
-    Drops `unknown` condition. Returns ``{(track, car, condition): (g2, n)}``.
-    """
     out: dict[tuple[str, str, str], tuple[float, int]] = {}
     for (track, car, cond), grp in laps.groupby(["track_canonical", "car", "condition"]):
         if cond == "unknown":
@@ -1232,8 +945,6 @@ def _build_outlap_typ_with_corners(
     dict[tuple[str, str, str], tuple[float, float, int]],
     dict[tuple[str, str, str], dict[str, float]],
 ]:
-    """:func:`_build_outlap_typ` plus the per-corner median out-lap driving
-    intensity ``q_lap_{corner}`` (schema v5)."""
     base = _build_outlap_typ(laps)
     per_corner: dict[tuple[str, str, str], dict[str, float]] = {}
     cols = [f"q_lap_{c}" for c in CORNERS]
@@ -1310,11 +1021,6 @@ def _build_g2_typ_per_corner(
     *,
     percentile: float = G2_TYP_PERCENTILE,
 ) -> dict[tuple[str, str, str, str], tuple[float, int]]:
-    """Per-corner percentile of ``heat_proxy_{corner}/on_track_s``.
-
-    Falls back to the total ``heat_proxy`` when a corner column is missing
-    (older extracts). Returns ``{(track, car, condition, corner): (g2, n)}``.
-    """
     out: dict[tuple[str, str, str, str], tuple[float, int]] = {}
     for (track, car, cond), grp in laps.groupby(["track_canonical", "car", "condition"]):
         if cond == "unknown":
@@ -1339,16 +1045,6 @@ def _build_corner_defaults(
     min_lap_within_stint: int = CORNER_DEFAULTS_MIN_LAP_IN_STINT,
     min_laps: int = CORNER_DEFAULTS_MIN_LAPS,
 ) -> dict[tuple[str, str, str], tuple[float, float, int]]:
-    """Median steady-state hot temp/pressure per (car, corner, condition).
-
-    UI prefill values: what this car's tires actually settle at once warm
-    (``lap_within_stint >= min_lap_within_stint``). The hot temperature is
-    the pressure-implied gas temperature (the model's observable), not the
-    TPMS display. Blacklisted corners are already NaN-masked upstream, so
-    they drop out of the medians.
-
-    Returns ``{(car, corner, condition): (hot_temp_c, hot_pressure_bar, n)}``.
-    """
     steady = laps[laps["lap_within_stint"] >= min_lap_within_stint]
     steady = steady[steady["condition"] != "unknown"]
     out: dict[tuple[str, str, str], tuple[float, float, int]] = {}
@@ -1381,8 +1077,6 @@ class EntryLookups:
 
 
 def _raw_car_rows(laps: pd.DataFrame) -> pd.DataFrame:
-    """The laps of the raw cars that are pooled under another name, with
-    ``car`` the raw car (empty without a ``raw_car`` column)."""
     if laps.empty or "raw_car" not in laps.columns:
         return laps.iloc[0:0]
     own = laps[laps["raw_car"].notna() & (laps["raw_car"] != laps["car"])].copy()
@@ -1396,16 +1090,6 @@ def _build_raw_car_entries(
     laps_for_fit: pd.DataFrame,
     share_by_car: dict[str, Any],
 ) -> EntryLookups:
-    """The logged entries per raw car (:data:`RAW_CAR_ENTRIES`): the pooled
-    entries' own builders on each raw car's laps alone, the pace curve
-    through the pooled car's shares (the constants stay pooled).
-
-    A raw car answers a (track, condition) with its own heat, typical lap
-    time and pace curve together, so a lap time or an out-lap is kept only
-    where the raw car has a heat there; without one the predictors read the
-    pooled car's entry whole. The heat itself is kept only where it rests on
-    at least :data:`RAW_CAR_MIN_SESSIONS` training sessions and has a pace
-    curve (:data:`RAW_CAR_NEEDS_CURVE`), the guard."""
     from .pace_sim import build_pace_model
 
     raw_flying = _raw_car_rows(flying)
@@ -1443,25 +1127,16 @@ def _laps_for_fit(
     laps: pd.DataFrame,
     g2_lookup: dict[tuple[str, str, str], tuple[float, int]],
 ) -> pd.DataFrame:
-    """Drop rows without a valid t_eff, g², or known condition.
-
-    The first lap of a stint is kept: with the stint anchored on its first
-    finite TPMS reading it is a legitimate warmup observation (the fit drops
-    per-corner rows at or before the anchor itself)."""
     df = laps.copy()
     df = df[df["t_eff_c"].notna()]
     df = df[df["t_cum_s"] > 0]
     df = df[df["condition"] != "unknown"]
-    # Attach the bucket's condition-specific g2_typ (used in Pass 2)
     df["g2_typ"] = [
         g2_lookup.get((t, c, cond), (np.nan, 0))[0]
         for t, c, cond in zip(df["track_canonical"], df["car"], df["condition"])
     ]
     df = df[df["g2_typ"].notna()]
     return df.reset_index(drop=True)
-
-
-# ---------- Pass 1: fit τ_sec[car, corner] + per-bucket gains ----------
 
 
 @dataclass(frozen=True)
@@ -1472,16 +1147,7 @@ class FitParam:
     from_prior: bool = False
 
 
-# ---------- Assemble + write artifacts ----------
-
-
 def _data_through_for_fit(laps: "pd.DataFrame") -> tuple[str | None, str | None]:
-    """(date, local datetime) of the newest session that fed the fit.
-
-    Returns ``("2026-10-02", "2026-10-02 14:23 JST")``: the first is the
-    track-local calendar date of the newest session, the second its start time
-    rendered in the track's time zone for display. Both None when no laps.
-    """
     if laps is None or len(laps) == 0 or "date" not in laps.columns:
         return None, None
     df = laps.dropna(subset=["date"])
@@ -1507,9 +1173,6 @@ def _data_through_for_fit(laps: "pd.DataFrame") -> tuple[str | None, str | None]
 
 
 def _entry_tables(lookups: EntryLookups) -> dict[str, list[dict[str, Any]]]:
-    """The three entry tables of the artifact, keyed by their pooled names:
-    the heat per tyre with its pace curve, the out-lap and the typical lap
-    time per (track, car, condition)."""
 
     def _g2_entry(track: str, car: str, cond: str, value: float, n: int) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -1584,15 +1247,6 @@ def _assemble_model(
     outlap_corner_lookup: dict[tuple[str, str, str], dict[str, float]] | None = None,
     raw_car_entries: EntryLookups | None = None,
 ) -> dict[str, Any]:
-    """Build the in-memory model dict that matches the JSON artifact schema.
-
-    Schema version 3 added the target-lap-time feature — a per-bucket
-    ``g2_vs_lap_time`` curve on each ⟨g²⟩ entry plus the top-level
-    ``g2_lap_time_model`` block (default exponent + multiplier clamp); the
-    curves now carry per-corner series (``g2_by_corner``, additive).
-    Version 2 keyed K and τ_sec by (car, corner, condition) and the ⟨g²⟩ +
-    lap_time_typ lookups by (track, car, condition).
-    """
     k_by_compound = k_by_compound or {}
     compound_multipliers = compound_multipliers or {}
     corner_defaults = corner_defaults or {}
@@ -1615,7 +1269,6 @@ def _assemble_model(
 
     fit_at = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
 
-    # tracks where K-bucket data was seen for a (car, corner, condition)
     seen_tracks_per_kcell: dict[tuple[str, str, str], set[str]] = {}
     for car, track, corner, cond in bucket_n_samples:
         seen_tracks_per_kcell.setdefault((car, corner, cond), set()).add(track)
@@ -1623,14 +1276,8 @@ def _assemble_model(
     return {
         "schema_version": SCHEMA_VERSION,
         "fit_at_utc": fit_at,
-        # Newest session that fed the fit: its track-local calendar date and
-        # a display-ready local start time ("2026-10-02 14:23 JST"). Shown
-        # in the calculators' footer so a user can tell whether the build in
-        # front of them has the latest data.
         "data_through_date": data_through_date,
         "data_through_local": data_through_local,
-        # Raw car label -> pooled fit label. Predictors resolve an input car
-        # through this map before any lookup, so old car names keep working.
         "car_aliases": dict(CAR_FIT_ALIASES),
         "fit_method": "physical",
         "heat_input": heat_input_block,
@@ -1686,13 +1333,6 @@ def _assemble_model(
                 "delta_sun_max_c": DELTA_SUN_MAX_C,
                 "sun_factor_default": SUN_FACTOR_DEFAULT,
             },
-            # The TPMS pressure read at speed sits below the cavity gas-law
-            # pressure: the tyre grows under centrifugal load (and the
-            # valve-mounted sensor sees the same ∝ V² acceleration). Fitted
-            # per car in the per-second fit so the thermal constants are not
-            # polluted by the within-lap swing; the calculators' hot pressure
-            # is the standstill gas-law value, a dash reading at speed V
-            # (m/s) is lower by the factor (1 + kappa * V^2).
             "speed_pressure": {
                 "form": "P_read = P_gas / (1 + kappa * V_ms^2)",
                 "kappa_by_car": {k: float(v) for k, v in (kappa_by_car or {}).items()},
@@ -1773,18 +1413,11 @@ def _assemble_model(
             for (car, corner, cond), fp in sorted(k_by_car_corner_cond.items())
         ],
         "g2_typ_by_track_car_cond": entries["g2_typ_by_track_car_cond"],
-        # Compound decomposition: K_effective = K_base × m[compound].
-        # The multipliers are the fitted per-compound ratios; the table below
-        # carries the ready-to-use products. In the wet, a compound with no
-        # wet K is predicted with the car's wet K times m
-        # (predict._lookup_compound_k).
         "K_compound_multipliers": [
             {"car": car, "compound": comp, "multiplier": mult}
             for car, comps in sorted(compound_multipliers.items())
             for comp, mult in sorted(comps.items())
         ],
-        # Compound-specific K overrides (schema v3 additive; consumers that
-        # don't know about compounds ignore this table and use K_buckets).
         "K_by_car_compound_corner_cond": [
             {
                 "car": car,
@@ -1797,9 +1430,6 @@ def _assemble_model(
             }
             for (car, compound, corner, cond), fp in sorted(k_by_compound.items())
         ],
-        # UI prefill medians: what the tires settle at once warm (additive;
-        # calculators use these to seed the target hot temp / hot pressure
-        # inputs when the car or condition selection changes).
         "corner_defaults_by_car_corner_cond": [
             {
                 "car": car,
@@ -1811,24 +1441,12 @@ def _assemble_model(
             }
             for (car, corner, cond), (temp, press, n) in sorted(corner_defaults.items())
         ],
-        # Team targets (data/tire_dataset/hot_pressure_targets.yaml): the
-        # calculators prefill a corner's target hot pressure from this by
-        # (car, compound) before falling back to the measured median above.
         "target_hot_pressure_by_car_compound": [
             {"car": car, "compound": compound, "target_hot_pressure_bar": bar}
             for (car, compound), bar in sorted(hot_pressure_targets.items())
         ],
-        # Typical out-lap (pit exit to the first start/finish crossing):
-        # rolling time and g², integrated first from the typed pit-exit
-        # temperature. Consumers without this table treat the out-lap as
-        # zero-length (pre-v0.26 behaviour).
         "outlap_typ_by_track_car_cond": entries["outlap_typ_by_track_car_cond"],
         "lap_time_typ_by_track_car_cond": entries["lap_time_typ_by_track_car_cond"],
-        # The same entries per raw car where CAR_FIT_ALIASES pools the car
-        # under another name (#383; RAW_CAR_ENTRIES). A predictor given a raw
-        # car reads its row at each step of the condition chain before the
-        # pooled car's; consumers that do not know these tables read the
-        # pooled entries as before.
         **raw_tables,
         "fallback_order_for_K": [
             ["car", "corner", "condition"],
@@ -1849,12 +1467,6 @@ def _assemble_model(
 
 
 def _write_warmup_table_parquet(root: Path, model: dict[str, Any]) -> None:
-    """Flatten the model into a single per-bucket table for Python fast-load.
-
-    Rows are the cross-product (K bucket × track with a ⟨q⟩ entry), filtered to those
-    with matching ⟨g²⟩ and lap_time_typ entries for the same (track, car,
-    condition).
-    """
     rows: list[dict[str, Any]] = []
     tau_idx = {
         (d["car"], d["corner"], d["condition"]): d for d in model["tau_sec_by_car_corner_cond"]

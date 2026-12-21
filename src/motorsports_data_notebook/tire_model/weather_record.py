@@ -1,39 +1,6 @@
-"""The circuit's hourly weather record: the AMeDAS station where it measures, the archive elsewhere.
-
-The model reads the weather of a circuit as one hourly record per track,
-in the shape of the Open-Meteo archive the ETL caches
-(``weather_hourly/<track>/<year>.parquet``: ``ts_utc`` hour stamps and the
-same columns in the same units). Where the track's AMeDAS station
-(:mod:`..tire_etl.amedas`) has the hour in its 10-minute cache, the record
-holds the station's measurement; every other hour, every quantity the
-station does not give for that hour, and every quantity no station
-measures (``cloud_cover``, ``surface_pressure``, ``wind_direction_10m``)
-are the archive's (#448).
-
-Per archive hour ``ts`` of a track with a station, each quantity is
-replaced on its own, and only where the station gives it:
-
-- ``precipitation``: the sum of the six 10-minute rows stamped in
-  ``(ts − 1 h, ts]`` (the archive's preceding-hour sum), only where all six
-  rows are present and none is null;
-- ``temperature_2m``: the row stamped ``ts``, carried from the station's
-  altitude to the circuit's (:func:`..tire_etl.amedas.temperature_at_altitude`);
-- ``relative_humidity_2m``: the row stamped ``ts``, as measured;
-- ``wind_speed_10m``: the row stamped ``ts`` (the 10-minute mean ending at
-  ``ts``), m/s converted to the archive's km/h (Open-Meteo's default unit;
-  the ETL's request asks for no other).
-
-The record's hours are the archive's: a station hour the archive does not
-hold is not added, since its cloud cover and pressure would be missing. Both
-caches hold every track day and the two JST days before it, so the record
-has the history the water balance needs before every session.
-A track without a station, or without rows in the cache, keeps the archive
-unchanged.
-
-:func:`load_weather_record` is the one way the model reads the hourly
-weather: :func:`.warmup_table._load_weather` (the water balance, the
-condition label and the start-hour weather of every lap) and
-:func:`.lapsim.car.air_state` both read it.
+"""Use matching AMeDAS values per quantity and keep archive-only hours and fields. Precipitation sums
+all six 10-minute rows in the preceding hour. Convert wind to km/h and adjust temperature to
+circuit altitude.
 """
 
 from __future__ import annotations
@@ -51,7 +18,6 @@ from ..tire_etl.paths import weather_dir
 
 logger = logging.getLogger(__name__)
 
-#: The archive's columns, as ``weather_hourly/`` holds them.
 RECORD_COLUMNS = (
     "ts_utc",
     "temperature_2m",
@@ -62,7 +28,6 @@ RECORD_COLUMNS = (
     "precipitation",
     "cloud_cover",
 )
-#: The record's quantities the station replaces, in the order it reports them.
 STATION_QUANTITIES = (
     "precipitation",
     "temperature_2m",
@@ -106,12 +71,9 @@ def station_hours(archive: pd.DataFrame, obs: _amedas.TrackObservations) -> dict
 def merge_track_record(
     archive: pd.DataFrame, obs: _amedas.TrackObservations | None
 ) -> pd.DataFrame:
-    """One track's hourly record: ``archive`` (its ``weather_hourly`` rows)
-    with the station's measurement in place of each quantity of
-    :data:`STATION_QUANTITIES` the station gives for the hour (see the
-    module docstring). Columns, rows, order and dtypes are the archive's;
-    with no station (``obs`` None) or no station rows the archive is
-    returned as it is."""
+    """Replace each archive quantity where the station has a value for that hour. Preserve the
+    archive's rows, columns, order and dtypes.
+    """
     if obs is None or obs.table.num_rows == 0 or archive.empty:
         return archive
     return _replaced(archive, station_hours(archive, obs))
@@ -135,13 +97,8 @@ def load_weather_record(
     root: Path, amedas: Mapping[str, _amedas.TrackObservations] | None = None
 ) -> pd.DataFrame:
     """Every track's hourly record (:func:`merge_track_record` of its
-    ``weather_hourly/<track>/*.parquet`` and its station's cache), one frame
-    with ``track_canonical`` first and the archive's columns after it.
-
-    ``amedas`` is the stations' series by track (as
-    :func:`.warmup_table._load_amedas` gives them); None reads them from
-    the same ``root``. Empty, with :data:`RECORD_COLUMNS`, when there is no
-    archive.
+    ``weather_hourly/<track>/*.parquet`` and its station's cache), one frame with
+    ``track_canonical`` first and the archive's columns after it.
     """
     root = Path(root)
     wx_root = weather_dir(root)

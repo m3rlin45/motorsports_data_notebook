@@ -408,7 +408,6 @@ def _cmd_predict(args: argparse.Namespace) -> int:
 
 
 def _print_prediction(result: dict[str, Prediction], args: argparse.Namespace) -> None:
-    # Header from the first corner (all share track-level lookups)
     any_p = next(iter(result.values()))
     print(f"Track:        {args.track:<20} per-corner q (FL): {any_p.g2_typ:.2f}")
     print(
@@ -439,12 +438,9 @@ def _print_prediction(result: dict[str, Prediction], args: argparse.Namespace) -
     print(header)
     for c in CORNERS:
         p = result[c]
-        # Propagate uncertainty: dominant term is K stderr × q
         dT_inf_stderr = p.K_stderr * p.g2_typ
-        # Roughly: |dCold/dT_hot| · stderr of T_hot
         t_hot_k = p.predicted_hot_temp_c + 273.15
         t_cold_k = p.t_air_c + 273.15
-        # P_cold = (HotIn+1) · T_cold_K / T_hot_K  →  ∂/∂T_hot = -(HotIn+1) · T_cold_K / T_hot_K²
         d_cold_d_thot = -(p.target_hot_pressure_bar + 1.0) * t_cold_k / (t_hot_k**2)
         cold_stderr = abs(d_cold_d_thot) * (dT_inf_stderr * p.warmup_frac)
         src = ",".join(p.K_source_bucket) if p.K_source_bucket else "prior"
@@ -512,7 +508,6 @@ def _cmd_clean_laps(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit_sensors(args: argparse.Namespace) -> int:
-    """Detect candidate broken sensors and print them for human review."""
     from .warmup_table import (
         _attach_weather,
         _compute_stint_clock,
@@ -555,7 +550,6 @@ def _cmd_audit_sensors(args: argparse.Namespace) -> int:
     _pd.set_option("display.width", 240)
     _pd.set_option("display.max_columns", 30)
     _pd.set_option("display.max_colwidth", 80)
-    # Show whether each candidate is already in the blacklist
     candidates = candidates.copy()
     candidates["already_blacklisted"] = [
         (sid, c) in blacklisted for sid, c in zip(candidates["session_id"], candidates["corner"])

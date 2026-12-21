@@ -1,27 +1,6 @@
-"""Per-second (1 Hz) fit of the tire energy balance on the pressure-implied
-cavity-gas temperature.
-
-Model (per stint, per corner), integrated exactly with the inputs held
-constant over each 1 s step of the stint's rolling clock (standstill
-excluded; a lap the usability filters dropped mid-stint still heats the
-tire and advances the clock, it is only not scored)::
-
-    dT_i/dt = a · q_i(t) − b_axle(i) · (T_i − T_eff),   T(t_anchor) = T_start
-
-``q_i`` is the per-corner driving intensity of :mod:`.heat_input` (schema
-v5: |g|·V/V_ref with the weight-transfer / drive / brake split). The
-production fit (:func:`fit_physical`) shares the gain ``a`` across the
-corners of a (car, condition), fits the cooling ``b`` per (car, axle,
-condition), the drive and brake coefficients and the speed-pressure
-constant κ per car, and carries **no track constants**.
-
-Observation: the pressure-implied cavity-gas temperature
-``T_gas_K = T_start_K · P(t)_abs / P_start_abs · (1 + κV²)/(1 + κV_anchor²)``
-from the stint's pit-exit (T, P) anchor, for every 1 s bin with a finite
-pressure at or after the anchor (a (stint, corner) needs ≥ 60 scored
-seconds). Rain conditions are fitted after dry with ``b_rain ≥ b_dry``
-(τ_rain ≤ τ_dry) as a bound. Parameter recovery on synthetic stints is
-unit-tested.
+"""Fit the lumped heat model on 1 Hz stints against pressure ratios anchored at the first live packet.
+Preserve discarded windows on the time axis while excluding them from fitting. See
+docs/tire_model.md §2.6a.
 """
 
 from __future__ import annotations
@@ -76,8 +55,6 @@ P_EXP_BOUNDS = (0.0, 4.0)
 P_MODES = ("anchor", "instant")
 V_REF_MS = 30.0  # the cooling coefficient ``b`` is quoted at this speed
 IR_VALID_C = (-40.0, 200.0)  # IR samples outside this range are sentinels (−200 = unplugged)
-# "speed": one convection slope; "speed_axle": one per axle (f/r); "speed_car": one
-# per car; "power": b_eff = b·(ΔT/ΔT_ref)^(n−1), nonlinear in the temperature gap.
 COOL_MODES = ("speed", "speed_axle", "speed_car", "power")
 COOL_EXP_BOUNDS = (0.5, 2.0)
 COOL_DT_REF_K = 20.0
@@ -117,7 +94,6 @@ class StintSeries:
     # the two sinks T_eff is blended from (NaN when the prep lacks them)
     t_air_c: float = float("nan")
     t_road_c: float = float("nan")
-    # irradiance on the asphalt as a fraction of overhead clear sky (solar.sun_index)
     sun: float = float("nan")
     sun_clear: float = float("nan")  # the same without the cloud attenuation
     # (n,) False where the heat input is unknown (a discarded sensor window);
@@ -130,11 +106,10 @@ class StintSeries:
 
 
 def sink_temperature(s: StintSeries, cool_params: dict[str, float], corner: str) -> float:
-    """``T_eff`` of a stint corner: the prepped blend, or ``T_air + w·(T_road −
-    T_air)`` with the fitted sink weight (shared ``w|road``, per axle
-    ``w|road|f*`` / ``w|road|r*`` or per car ``w|road|<car>``) when both
-    sinks are known. A fitted solar coefficient (``s|sun``, or per axle
-    ``s|sun|f*`` / ``s|sun|r*``) replaces the blend with ``T_air + c_sun·sun``."""
+    """``T_eff`` of a stint corner: the prepped blend, or ``T_air + w·(T_road − T_air)`` with the
+    fitted sink weight (shared ``w|road``, per axle ``w|road|f*`` / ``w|road|r*`` or per car
+    ``w|road|<car>``) when both sinks are known.
+    """
     c_clear = cool_params.get("s|sunclear")
     if c_clear is not None:
         if np.isfinite(s.t_air_c) and np.isfinite(s.sun_clear):
@@ -164,21 +139,9 @@ def cooling_power_factor(T: np.ndarray, t_eff: float | np.ndarray, n: float) -> 
     return np.asarray((dT / COOL_DT_REF_K) ** (n - 1.0))
 
 
-# ---------------------------------------------------------------- data prep
-
-
 @dataclass
 class SessionSeries:
-    """One session's native-rate inputs for the fit, each on its own clock.
-
-    ``kin``: the validated kinematics (``t_session_s, lap_num, speed_ms,
-    lat_g, long_g`` on the chosen sensor's clock — the IMU's 50-100 Hz
-    when it passed validation, see :mod:`..tire_etl.kinematics`);
-    ``tpms``: the masked TPMS streams on each corner's 1.25 Hz clock (a
-    corner's columns are NaN outside its own rows); ``surf``: the IR zone
-    channels on the IR controller's clocks. :func:`_bin_stint` maps the
-    TPMS and IR samples onto the rolling clock defined by ``kin``.
-    """
+    """One session's native-rate inputs for the fit, each on its own clock."""
 
     kin: pd.DataFrame
     tpms: pd.DataFrame | None
@@ -186,27 +149,16 @@ class SessionSeries:
 
 
 def _session_timeseries(root_str: str, session_id: str) -> SessionSeries | None:
-    """The session's :class:`SessionSeries` with its heat input in the
-    frame in force (:mod:`.heat_frame`: the tyres' frame by default, the
-    sensor's series inside ``using("sensor")``), laid on the track
-    :func:`.heat_frame.heat_track` names for it."""
     from .heat_frame import current
 
     return _series_on(str(root_str), str(session_id), current(), _placed(root_str, session_id))
 
 
-#: The last few series made (:func:`_series_on`), by dataset root, session,
-#: heat frame and the identity of the track they are laid on.
 _SERIES: OrderedDict[tuple[str, str, str, str], SessionSeries | None] = OrderedDict()
 _SERIES_KEPT = 4
 
 
 def _placed(root: Path | str, session_id: str) -> tuple[str, Any]:
-    """``(identity, track)`` of the track the session's heat is laid on now
-    (:func:`.heat_frame.heat_track`, :func:`.lapsim.tyres_frame.track_identity`);
-    ``("unplaced", None)`` where the dataset has no sessions table to place
-    it by, which only a session with kinematics in the tyres' frame finds
-    out (:func:`.heat_frame.heat_inputs` raises then, as before)."""
     from .heat_frame import HeatFrameError, heat_track
     from .lapsim.tyres_frame import track_identity
 
@@ -220,8 +172,6 @@ def _placed(root: Path | str, session_id: str) -> tuple[str, Any]:
 def _series_on(
     root_str: str, session_id: str, frame: str, placed: tuple[str, Any]
 ) -> SessionSeries | None:
-    """The session's series in ``frame`` laid on ``placed``'s track; the
-    last :data:`_SERIES_KEPT` are kept, each under its track's identity."""
     key = (root_str, session_id, frame, placed[0])
     if key in _SERIES:
         _SERIES.move_to_end(key)
@@ -252,11 +202,10 @@ _STORE: dict[str, Path | None] = {"dir": None}
 
 @contextmanager
 def storing_inputs(directory: Path | None) -> Iterator[None]:
-    """Inside the block each session's :class:`SessionInputs` (of its own
-    files alone: no track, nothing of another session) is read once and
-    kept as a file in ``directory``, written whole, for every fold of every
-    process of a run to read; None keeps nothing. Keep a directory to one
-    run: the dataset is read as it is when a session is first read."""
+    """Inside the block each session's :class:`SessionInputs` (of its own files alone: no track,
+    nothing of another session) is read once and kept as a file in ``directory``, written whole,
+    for every fold of every process of a run to read; None keeps nothing.
+    """
     before = _STORE["dir"]
     _STORE["dir"] = Path(directory) if directory is not None else None
     try:
@@ -266,8 +215,6 @@ def storing_inputs(directory: Path | None) -> Iterator[None]:
 
 
 def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs:
-    """The session's :class:`SessionInputs`, from :func:`storing_inputs`'s
-    directory where one is in force."""
     import hashlib
     import os
     import pickle
@@ -316,8 +263,6 @@ def _read_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs:
 
 
 def _laid_series(inputs: SessionInputs, track: Any) -> SessionSeries | None:
-    """The second step of :class:`SessionSeries`: the session's heat laid on
-    ``track`` (:func:`.heat_frame.lay_heat`) beside its TPMS and IR."""
     from .heat_frame import lay_heat
 
     if inputs.heat.kin is None:
@@ -350,23 +295,10 @@ _REUSE: dict[tuple, Any] | None = None
 
 @contextmanager
 def reusing_sessions(memo: dict[tuple, Any] | None = None) -> Iterator[dict[tuple, Any]]:
-    """Inside the block a session's stints are binned once and handed out
-    again (as copies) to every fit and scoring that asks for the same laps
-    binned the same way: what the folds of a holdout have in common.
-
-    Only what is of one session's own files and the track it is laid on is
-    kept, keyed by the dataset root, the session, the heat frame, the
-    identity of the track (:func:`.lapsim.tyres_frame.track_identity` of
-    the one :func:`.heat_frame.heat_track` names; none in the sensor's
-    frame), the stint's laps and the binning's arguments: a session laid on
-    another track is another entry. The series a stint is binned from is
-    made in two steps, what no track enters (:class:`SessionInputs`) and
-    its laying on the track (:func:`_laid_series`). Nothing fitted or
-    summarised over sessions is kept, so a fit reads nothing of a session
-    it leaves out. The dataset is read as it is when a session is first
-    read: keep a block to one run (``memo`` carries it across calls, e.g.
-    the folds a worker process fits). Outside any block nothing is kept and
-    a fit reads every session as before."""
+    """Inside the block a session's stints are binned once and handed out again (as copies) to every
+    fit and scoring that asks for the same laps binned the same way: what the folds of a holdout
+    have in common.
+    """
     global _REUSE
     before = _REUSE
     _REUSE = {} if memo is None else memo
@@ -385,18 +317,12 @@ def forget_laid_on(memo: dict[tuple, Any], identities: set[str]) -> None:
 
 
 def _session_key(root: Path | str, session_id: str) -> tuple[str, str, str]:
-    """What a session's series is of beside its files and its track."""
     from .heat_frame import current
 
     return (str(Path(root).resolve()), str(session_id), current())
 
 
 def of_session(root: Path | str, session_id: str, what: tuple, make: Callable[[], Any]) -> Any:
-    """``make()``, something read off the session's series alone (``what``
-    says which, e.g. its laps' kinds of sensor): kept inside a
-    :func:`reusing_sessions` block beside its bins, under the same key (the
-    dataset root, the session, the heat frame and the track it is laid
-    on), made each time outside one."""
     if _REUSE is None:
         return make()
     own = _session_key(root, session_id) + (_placed(root, session_id)[0],)
@@ -407,24 +333,6 @@ def of_session(root: Path | str, session_id: str, what: tuple, make: Callable[[]
 
 
 def of_run(what: tuple, make: Callable[[], Any]) -> Any:
-    """``make()``, kept inside a :func:`reusing_sessions` block for every
-    fold the block's memo serves (a worker's run) under ``what``, and made
-    each time outside one. Only for what no fold enters: a frame of rows
-    each of one session's own files, or the weather. The caller hands out
-    a copy of what is kept.
-
-    Parameters
-    ----------
-    what : tuple
-        What is kept, with the dataset root it is read from.
-    make : callable
-        Makes it.
-
-    Returns
-    -------
-    Any
-        What ``make`` made, now or for an earlier fold.
-    """
     if _REUSE is None:
         return make()
     key = ("of_run",) + tuple(what)
@@ -457,12 +365,6 @@ class _SessionBins:
         return _series_on(self.root, self.session_id, self.frame, self.placed)
 
     def _on_fold(self) -> bool:
-        """Whether the session is laid on a track of the fold's own
-        (:func:`.heat_frame.laid_on`) inside a :func:`reusing_sessions`
-        block: its stints are then binned from what no track enters, kept
-        for the run (:func:`_stint_clock`), and its laying on the fold's
-        track, kept for the block (:func:`.heat_frame.laid_rows`), without
-        a series made."""
         from .heat_frame import SENSOR, is_laid_on
 
         return _REUSE is not None and self.frame != SENSOR and is_laid_on(self.placed[1])
@@ -476,8 +378,6 @@ class _SessionBins:
         return laid_rows(self.root, self.session_id, self.placed[1], lambda: self._inputs().heat)
 
     def _fold_has_series(self) -> bool:
-        """:meth:`has_series` on a fold's track: what :func:`_laid_series`
-        says, read off what it is made of."""
         assert _REUSE is not None
         if self._laid_rows() is None:  # laid first, as _laid_series lays it
             return False
@@ -513,10 +413,7 @@ class _SessionBins:
         return _REUSE[key]  # type: ignore[no-any-return]
 
     def speeds(self, lap_nums: list[int]) -> dict[str, Any] | None:
-        """``v`` and ``lap_end`` of :meth:`bins` (all
-        :func:`stint_speed_terms` reads). On a fold's track they are read
-        off the stint's clock, which no track enters, and kept for the run;
-        None where :meth:`bins` is None."""
+        """``v`` and ``lap_end`` of :meth:`bins` (all :func:`stint_speed_terms` reads)."""
         if not (self.key is not None and _REUSE is not None and self._on_fold()):
             return self.bins(lap_nums)
         clock = self._fold_clock(lap_nums)
@@ -591,18 +488,7 @@ def _bin_stint(
     load_exp: float = 0.0,
     long_split: bool = False,
 ) -> dict[str, Any] | None:
-    """1 Hz bins on the rolling clock for the given laps of one stint.
-
-    The clock is the validated kinematics' (``ss.kin``, the IMU rate when
-    the IMU passed): ``heat`` picks the heat-input form and ``q`` is
-    evaluated per sample before binning so a nonlinear slip activation sees
-    the native-rate g, as are the non-negative acceleration parts. TPMS
-    pressures and IR temperatures keep their own clocks and are mapped onto
-    the same rolling second. With a ``geometry`` and ``load_exp > 0`` the
-    per-corner input ``q_i = (W_i/W_i,static)^p · q`` is binned too
-    (``"q4"``). ``"valid"`` is False for the seconds whose heat input is
-    unknown: the car was moving through a window the sensor verdict
-    discarded (kinematics rows with source ``discard``)."""
+    """1 Hz bins on the rolling clock for the given laps of one stint."""
     kin = ss.kin
     cols = [c for c in ("t_session_s", "lap_num", "speed_ms") if c in kin.columns]
     clock = _stint_clock(kin[cols].reset_index(drop=True), ss.tpms, ss.surf, lap_nums)
@@ -620,12 +506,6 @@ def _stint_clock(
     surf: pd.DataFrame | None,
     lap_nums: list[int],
 ) -> dict[str, Any] | None:
-    """What of :func:`_bin_stint` no track enters: the stint's rows of the
-    kinematics' clock (``kin``: ``t_session_s``, ``lap_num`` and, when it
-    has one, ``speed_ms``; row ``i`` is the kinematics' row ``i``) in time
-    order (``"rows"``), the rolling clock and its bins, and the TPMS and IR
-    binned on it: of the session's own files alone, the same on any track.
-    None where the stint has too few rows or seconds."""
     # The clock and g² span every lap from the first to the last fitted one (a lap
     # the usability filters dropped mid-stint still heats the tire and advances the
     # clock); observations are scored only in the fitted laps.
@@ -671,8 +551,6 @@ def _stint_clock(
         m = lap == ln
         lap_end[int(b[m].max())] = True
     # IR tread temperature: mean and spread across the zones, sentinel-masked.
-    # A corner's eight zones sit on two IR clocks (zones 1-4 and 5-8): each
-    # row carries the zones of its own clock, the second averages both.
     surf_bin = np.full((n, 4), np.nan)
     zr = np.full((n, 4), np.nan)
     if surf is not None and len(surf):
@@ -739,11 +617,6 @@ def _bin_on_clock(
     load_exp: float = 0.0,
     long_split: bool = False,
 ) -> dict[str, Any]:
-    """The rest of :func:`_bin_stint`, what a track enters: the heat input
-    of the stint's rows (``clock``, :func:`_stint_clock`) from the
-    kinematics' lateral and longitudinal g ``lat`` and ``lng`` and whether
-    the sensor verdict discarded the row (``gone``; None: no verdict), all
-    per row of the kinematics."""
     rows, v, moving, b = clock["rows"], clock["v"], clock["moving"], clock["b"]
     n, cnt = clock["n"], clock["cnt"]
     lat_s = lat[rows]
@@ -832,10 +705,9 @@ def build_stint_series(
     load_exp: float = 0.0,
     long_split: bool = False,
 ) -> list[StintSeries]:
-    """One :class:`StintSeries` per (session, stint) present in ``laps_for_fit``
-    (which carries the anchors, T_eff, condition, car and track). With a
-    ``geometry`` map and ``load_exp`` the per-corner load-transfer input is
-    attached as ``q4``."""
+    """One :class:`StintSeries` per (session, stint) present in ``laps_for_fit`` (which carries the
+    anchors, T_eff, condition, car and track).
+    """
     out: list[StintSeries] = []
     need = ["t_eff_c", "condition", "car", "track_canonical"] + [
         f"{p}_{c}" for c in CORNERS for p in ("t_anchor", "t_start", "p_start")
@@ -944,16 +816,7 @@ def build_stint_series(
 
 
 def _segment_scored(scored: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Split a corner's scored seconds at the holes in the heat input.
-
-    ``valid`` is False where the heat input is unknown. The seconds before
-    the first hole after the first scored one stay on the stint's pit-exit
-    anchor (−1); each later stretch of valid seconds is anchored on its own
-    first scored second, and dropped when it has fewer than
-    :data:`MIN_SCORED_SECONDS` scored seconds (too short to say anything
-    about the thermal model once its start is taken from the data). Returns
-    ``(scored, seg_anchor)``.
-    """
+    """Split a corner's scored seconds at the holes in the heat input."""
     scored = scored.copy()
     n = scored.size
     anchor = np.full(n, -1, dtype=int)
@@ -978,12 +841,8 @@ def _segment_scored(scored: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray, 
 
 
 def stint_log_pressure_ratio(s: StintSeries, mode: str) -> np.ndarray:
-    """``log(P_abs(t) / P_REF_ABS_BAR)`` per (second, corner) for the
-    pressure dependence of the heat input.
-
-    ``"anchor"``: the stint's pit-exit absolute pressure, constant.
-    ``"instant"``: the measured pressure at each second (from the observed
-    gas temperature and the anchor), forward-filled over gaps.
+    """``log(P_abs(t) / P_REF_ABS_BAR)`` per (second, corner) for the pressure dependence of the heat
+    input.
     """
     n = len(s.g2)
     out = np.zeros((n, 4))
@@ -1011,35 +870,12 @@ def cooling_factor(v: np.ndarray, beta: float) -> np.ndarray:
 
 
 def _sum_blocks(seg_start: np.ndarray) -> list[list[int]]:
-    """Where the running sums of :meth:`_Design._integrate` restart.
-
-    A row's temperature is a difference of running sums taken between the
-    row and its segment's start, so the sums may restart anywhere no segment
-    spans. Restarting there keeps each sum to the rows of one stint (or one
-    stretch of it): a difference never comes from a sum that other stints
-    grew, whose size would set the rounding error of every later row.
-
-    Parameters
-    ----------
-    seg_start : np.ndarray
-        ``(n, 4)`` int, the row each (row, corner) is integrated from
-        (``_Design.seg_start``).
-
-    Returns
-    -------
-    list of list of int
-        Per corner, the block edges ``[0, e_1, …, n]``: rows ``e_k`` to
-        ``e_{k+1} − 1`` are a block, the smallest such that every row and
-        its segment's start lie in the same block. A stint always starts a
-        block, since its segments never leave it.
-    """
     n = seg_start.shape[0]
     rows = np.arange(n)
     edges = []
     for j in range(seg_start.shape[1]):
         lo = np.minimum(rows, seg_start[:, j])
         hi = np.maximum(rows, seg_start[:, j])
-        # covered[r] > 0: some segment spans the step from row r to row r + 1
         covered = np.cumsum(np.bincount(lo, minlength=n + 1) - np.bincount(hi, minlength=n + 1))
         cuts = np.flatnonzero(covered[: max(n - 1, 0)] == 0) + 1
         edges.append([0, *cuts.tolist(), n])
@@ -1047,21 +883,6 @@ def _sum_blocks(seg_start: np.ndarray) -> list[list[int]]:
 
 
 def _blockwise_cumsum(x: np.ndarray, blocks: list[list[int]]) -> np.ndarray:
-    """Cumulative sum down each column of ``x``, restarted at every block.
-
-    Parameters
-    ----------
-    x : np.ndarray
-        ``(n, 4)`` float, the terms.
-    blocks : list of list of int
-        Per column, the block edges from :func:`_sum_blocks`.
-
-    Returns
-    -------
-    np.ndarray
-        ``(n, 4)``: in each block, ``np.cumsum`` of that block's terms
-        alone, so a block's sums do not depend on the rows outside it.
-    """
     out = np.empty_like(x)
     for j, edges in enumerate(blocks):
         col, res = x[:, j], out[:, j]
@@ -1070,12 +891,7 @@ def _blockwise_cumsum(x: np.ndarray, blocks: list[list[int]]) -> np.ndarray:
     return out
 
 
-# ---------------------------------------------------------------- design + fit
-
-
 class _Design:
-    """Flattened arrays for a set of stints and the (car, condition) cells
-    being fitted; other cells' parameters are held fixed."""
 
     def __init__(
         self,
@@ -1108,7 +924,6 @@ class _Design:
         self.cells = cells
         self.fixed_a = fixed_a  # ablation: the gain is not a parameter
         self.fixed_b = fixed_b  # ablation: the cooling rate is not a parameter
-        # cooling / sink parameters held at given values (rain cells reuse dry)
         self.fixed_cool: dict[str, float] = dict(fixed_cool or {})
         if fixed_cool_beta is not None:
             self.fixed_cool["m|v"] = fixed_cool_beta
@@ -1149,8 +964,6 @@ class _Design:
         troad: list[np.ndarray] = []
         suns: list[np.ndarray] = []
         n0 = 0
-        # (rows, corner, anchor rows): rows whose simulation starts from the
-        # measured state at ``anchor rows`` instead of the pit-exit anchor.
         self.reanchors: list[tuple[np.ndarray, int, np.ndarray]] = []
         for s in stints:
             n = len(s.g2)
@@ -1190,9 +1003,6 @@ class _Design:
             car_i.append(np.full(n, self.cars.index(s.car)))
             va = np.zeros((n, 4))
             for j in range(4):
-                # the pit-exit anchor's speed for every row: a re-anchored
-                # stretch starts from the *corrected* observation, which is
-                # already on the pit-exit scale (see simulate)
                 a_i = s.anchor_idx[j] if s.anchor_idx[j] >= 0 else 0
                 va[:, j] = s.v[a_i]
             v_anchor.append(va)
@@ -1311,7 +1121,6 @@ class _Design:
         )
 
     def _share_free(self, car: str, nme: str) -> bool:
-        """Whether a share parameter is fitted for this car (not fixed, not tied)."""
         if nme in self.share_fixed.get(car, {}) or nme in self.share_fixed.get("*", {}):
             return False
         if self.share_tie_gc and nme == "g_transfer_rear":
@@ -1538,29 +1347,6 @@ class _Design:
         teff: np.ndarray,
         t0: np.ndarray | None = None,
     ) -> np.ndarray:
-        """Temperatures per (second, corner), the exact per-second update.
-
-        Each (row, corner) is integrated from its segment's start
-        (``seg_start``) through two running sums: of ``b``, and of the
-        heat terms, which grow like ``exp(b · seconds since the segment's
-        start)``. The sums restart at every block of :func:`_sum_blocks`
-        (at least every stint), so a row's rounding error is set by its own
-        stint's sums, not by every stint before it in the design.
-
-        Parameters
-        ----------
-        a, b, q, teff : np.ndarray
-            ``(n, 4)``: gain, cooling rate (1/s), heat input and sink
-            temperature per (second, corner).
-        t0 : np.ndarray, optional
-            ``(n, 4)`` the temperature each row's segment starts from;
-            ``self.t0`` when omitted.
-
-        Returns
-        -------
-        np.ndarray
-            ``(n, 4)`` the simulated temperatures.
-        """
         S = _blockwise_cumsum(b, self.sum_blocks)
         S_prev = S - b
         d = np.exp(-b)
@@ -1644,23 +1430,14 @@ class _Design:
                 hil.append(SHARE_BOUNDS[key][1])
         x0a, loa, hia = np.array(x0l), np.array(lol), np.array(hil)
         if warm:
-            # Warm start (solver-space values by parameter name), clipped inside the bounds.
             for i, nme in enumerate(self.names):
                 if nme in warm and np.isfinite(warm[nme]):
                     x0a[i] = float(np.clip(warm[nme], loa[i] + 1e-9, hia[i] - 1e-9))
         return x0a, loa, hia
 
     def jac_sparsity(self) -> Any:
-        """Residual-by-parameter sparsity: a car's parameters touch only its
-        own residuals, so grouped finite differences need one evaluation per
-        parameter *slot* rather than per parameter.
-
-        Returns
-        -------
-        scipy.sparse.csr_matrix
-            ``(residuals, parameters)`` of ``int8`` ones, its column indices
-            ascending in every row: a residual row holds the columns of its
-            own car's parameters and of every parameter that names no car.
+        """Residual-by-parameter sparsity: a car's parameters touch only its own residuals, so grouped
+        finite differences need one evaluation per parameter *slot* rather than per parameter.
         """
         from scipy.sparse import csr_matrix  # type: ignore[import-untyped]
 
@@ -1690,8 +1467,6 @@ class _Design:
 
 
 class _Kept:
-    """The last few values made, by the bytes of what they were made from
-    (the most recently used kept longest)."""
 
     def __init__(self, size: int) -> None:
         self.size = size
@@ -1710,34 +1485,6 @@ class _Kept:
 
 
 class _StagedResiduals:
-    """:meth:`_Design.residuals` made in stages, each kept while the
-    parameters it reads are unchanged to the last bit.
-
-    A finite-difference sweep moves one or two kinds of parameter at a
-    time, so most of a residual evaluation is what the last one made. The
-    stages and what they read:
-
-    * the cooling rates' part of :meth:`_Design._integrate` (``b``,
-      ``exp(min(srel_next, 600))·(1 − exp(−b))`` and ``exp(−srel)``): the
-      ``b|`` parameters;
-    * the heat input (:meth:`_Design.heat_input`): the ``sh|`` parameters;
-    * the observations and the start temperatures read off them
-      (:meth:`_Design.observed`, :meth:`_Design._start_temperatures`): the
-      ``k|`` parameters;
-    * the summed heat (``CG_prev − cg_at``): the ``a|``, ``b|`` and ``sh|``
-      parameters.
-
-    Every stage is made by the statements of :meth:`_Design.simulate`,
-    :meth:`_Design._integrate` and :meth:`_Design.residuals` in their order
-    of arithmetic, on arrays of the same shape and layout, so every residual
-    vector is the same to the last bit. Only the designs :meth:`applies`
-    to are staged.
-
-    Parameters
-    ----------
-    d : _Design
-        The design whose residuals these are.
-    """
 
     KINDS = ("a", "b", "k", "sh")
 
@@ -1751,7 +1498,6 @@ class _StagedResiduals:
         self.cell_rows = d.cell[self.rows]
         self.teff = np.repeat(d.teff[:, None], 4, axis=1)  # _Design.sink without a sink parameter
         self.mask = d.fin & (d.cell >= 0)[:, None]
-        # the point and the two axles' steps of a sweep
         self.cooling = _Kept(3)
         self.heat = _Kept(2)
         self.observations = _Kept(2)
@@ -1830,18 +1576,6 @@ class _StagedResiduals:
         return r
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
-        """The residuals at ``x`` (a copy: the caller may write into it).
-
-        Parameters
-        ----------
-        x : numpy.ndarray
-            The solver's parameter vector.
-
-        Returns
-        -------
-        numpy.ndarray
-            :meth:`_Design.residuals` of ``x``.
-        """
         key = bytes(np.asarray(x).tobytes())
         if self.last is None or self.last[0] != key:
             self.last = (key, self._residuals(x))
@@ -1849,32 +1583,6 @@ class _StagedResiduals:
 
 
 class _GroupedDifferences:
-    """The Jacobian :func:`scipy.optimize.least_squares` makes by grouped
-    two-point differences from ``jac_sparsity``, written straight into the
-    compressed rows scipy ends with.
-
-    The steps are scipy's (``_compute_absolute_step``, then
-    ``_adjust_scheme_to_bounds`` one-sided), the groups are scipy's
-    (``group_columns`` of the same pattern), the perturbed points, the
-    differences and the divisions are scipy's statements; what is left out
-    is scipy's search of the pattern and its assembly of the matrix at every
-    Jacobian. :meth:`of` gives None where scipy lacks these functions, and
-    the caller then lets scipy difference; a test compares the two to the
-    last bit.
-
-    Parameters
-    ----------
-    fun : callable
-        The residual function.
-    pattern : scipy.sparse.csr_matrix
-        The sparsity, its column indices ascending in every row.
-    lo, hi : numpy.ndarray
-        The bounds the solve is given.
-    steps : tuple of callable
-        scipy's ``_compute_absolute_step`` and ``_adjust_scheme_to_bounds``.
-    groups : numpy.ndarray
-        scipy's ``group_columns`` of ``pattern``.
-    """
 
     def __init__(
         self,
@@ -1904,22 +1612,6 @@ class _GroupedDifferences:
     def of(
         cls, fun: Callable[[np.ndarray], np.ndarray], pattern: Any, lo: np.ndarray, hi: np.ndarray
     ) -> _GroupedDifferences | None:
-        """The Jacobian of ``fun`` on ``pattern``; None where scipy lacks
-        the functions it is made with.
-
-        Parameters
-        ----------
-        fun : callable
-            The residual function.
-        pattern : scipy.sparse.csr_matrix
-            The sparsity (:meth:`_Design.jac_sparsity`).
-        lo, hi : numpy.ndarray
-            The bounds of the solve.
-
-        Returns
-        -------
-        _GroupedDifferences or None
-        """
         try:
             from scipy.optimize._numdiff import (  # type: ignore[import-untyped]
                 _adjust_scheme_to_bounds,
@@ -1940,18 +1632,6 @@ class _GroupedDifferences:
         )
 
     def __call__(self, x: np.ndarray) -> Any:
-        """The Jacobian at ``x``.
-
-        Parameters
-        ----------
-        x : numpy.ndarray
-            The solver's parameter vector.
-
-        Returns
-        -------
-        scipy.sparse.csr_matrix
-            The differences on the pattern's entries.
-        """
         from scipy.sparse import csr_matrix
 
         absolute_step, to_bounds = self.steps
@@ -1969,26 +1649,6 @@ class _GroupedDifferences:
 
 
 def _solve(d: _Design, x0: np.ndarray, lo: np.ndarray, hi: np.ndarray, max_nfev: int) -> Any:
-    """``least_squares`` of the design's residuals as :func:`fit_cells` has
-    always called it (trf, ``x_scale="jac"``, lsmr, grouped two-point
-    differences on :meth:`_Design.jac_sparsity`), with the residuals staged
-    (:class:`_StagedResiduals`) and the Jacobian written straight into its
-    compressed rows (:class:`_GroupedDifferences`): the same solve to the
-    last bit.
-
-    Parameters
-    ----------
-    d : _Design
-        The design.
-    x0, lo, hi : numpy.ndarray
-        The start and the bounds.
-    max_nfev : int
-        The solver's budget of residual evaluations.
-
-    Returns
-    -------
-    scipy.optimize.OptimizeResult
-    """
     fun: Callable[[np.ndarray], np.ndarray] = (
         _StagedResiduals(d) if _StagedResiduals.applies(d) else d.residuals
     )
@@ -2011,11 +1671,9 @@ def _laps_with_holes(s: StintSeries, lap_idx: np.ndarray, n_laps: int) -> np.nda
 
 
 def lap_heat_components(stints: list[StintSeries]) -> pd.DataFrame:
-    """Per (session, stint, lap_num, corner): the lap sums of the three
-    heat-input parts (``base``, ``drive``, ``brake``; see
-    :func:`heat_input.corner_heat_parts`) and the lap's moving seconds.
-    A corner-blind stint (no geometry) carries its ``g2`` as ``base``.
-    The lap's driving intensity is ``(base + d·drive + c_b·brake) / seconds``."""
+    """Per (session, stint, lap_num, corner): the lap sums of the three heat-input parts (``base``,
+    ``drive``, ``brake``; see :func:`heat_input.corner_heat_parts`) and the lap's moving seconds.
+    """
     rows = []
     for s in stints:
         lap_idx = np.cumsum(s.lap_ends) - s.lap_ends  # 0-based lap index per bin
@@ -2147,15 +1805,6 @@ def fit_physical(
     *,
     facts: dict[str, CarFacts] | None = None,
 ) -> PhysicalFit:
-    """The production fit (schema v5): ``q_i = V·|F_i|`` with the corner's
-    force from bounded shares of the car's accelerations (one lateral
-    transfer scale ``g_transfer`` fitted per car; weight split and brake
-    bias from :data:`CAR_FACTS`; braking and drive force heat exactly like
-    cornering force — the efficiencies are 1, not fitted: the ablation of
-    2026-10-09 showed fitted efficiencies absorb circuit-specific braking
-    and predict worse on an unseen circuit), one gain per (car, condition),
-    cooling per (car, axle, condition), the speed-pressure constant κ per
-    car, and **no track constants**."""
     from .warmup_table import FitParam
 
     facts_all = dict(CAR_FACTS)
@@ -2319,20 +1968,14 @@ def fit_cells(
     fit_sun: bool | str = False,
     fixed_cool: dict[str, float] | None = None,
 ) -> CellFit:
-    """Fit ``(a, b)`` per (car, corner, condition) on the given stints (dry
-    first; rain cells after with ``b_rain ≥ b_dry`` and the per-car
-    constants held).
-
-    ``p_mode`` enables the pressure dependence of the heat input,
-    ``q ∝ (P_ref / P)^n`` with one global exponent ``n`` fitted with the dry
-    cells (or fixed at ``p_exp``) and held for the rain cells.
+    """Fit ``(a, b)`` per (car, corner, condition) on the given stints (dry first; rain cells after
+    with ``b_rain ≥ b_dry`` and the per-car constants held).
     """
     if p_mode is not None and p_mode not in P_MODES:
         raise ValueError(f"p_mode must be one of {P_MODES}; got {p_mode!r}")
     if cool_mode is not None and cool_mode not in COOL_MODES:
         raise ValueError(f"cool_mode must be one of {COOL_MODES}; got {cool_mode!r}")
     if conditions_shared:
-        # One (a, b) per car for every condition: fit everything as "dry".
         import dataclasses
 
         stints = [dataclasses.replace(s, condition="dry") for s in stints]

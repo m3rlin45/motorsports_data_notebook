@@ -57,9 +57,6 @@ logger = logging.getLogger(__name__)
 G_REF_PERCENTILE = 99.5  # per-car grip reference: this percentile of moving total g (dry)
 
 
-# ---------------------------------------------------------------- data prep
-
-
 def prepare_laps_for_fit(root: Path) -> pd.DataFrame:
     """The ``laps_for_fit`` frame of ``build_warmup_table`` for every session
     (anchors, T_eff, condition); folds split it by session afterwards."""
@@ -113,9 +110,6 @@ def car_g_reference(root: Path, laps_for_fit: pd.DataFrame) -> dict[str, float]:
     }
 
 
-# ---------------------------------------------------------------- simulation
-
-
 def simulate_corner(
     q: np.ndarray,
     t_eff: float,
@@ -134,7 +128,6 @@ def simulate_corner(
     bb = np.broadcast_to(np.asarray(b, dtype=float), (n,))[start:]
     teq = t_eff + a * q[start:] / bb
     d = np.exp(-bb)
-    # With S_k = Σ_{j<k} b_j:  T[s+k] = e^{-S_k} (T_s + Σ_{j<k} (1-d_j) teq_j e^{S_{j+1}})
     S_next = np.cumsum(bb)
     S = S_next - bb
     w = (1.0 - d) * teq * np.exp(np.minimum(S_next, 600.0))
@@ -171,8 +164,6 @@ def simulate_corner_own_pressure(
 
 
 def _corner_params(fit: CellFit, s: StintSeries, corner: str) -> tuple[float, float] | None:
-    """Cell parameters for a stint, with a ``car/compound`` label falling
-    back to the pooled car."""
     ab = fit.params_for(s.car, corner, s.condition)
     if ab is None and "/" in s.car:
         ab = fit.params_for(s.car.split("/", 1)[0], corner, s.condition)
@@ -180,8 +171,6 @@ def _corner_params(fit: CellFit, s: StintSeries, corner: str) -> tuple[float, fl
 
 
 def _effective_q(s: StintSeries, j: int, fit: CellFit) -> np.ndarray:
-    """``q`` for a corner, including the anchor-pressure factor when the fit
-    used ``p_mode == "anchor"``."""
     q = _corner_q(s, j, fit)
     if fit.p_mode == "anchor":
         q = q * np.exp(-fit.p_exp * stint_log_pressure_ratio(s, "anchor")[:, j])
@@ -189,8 +178,6 @@ def _effective_q(s: StintSeries, j: int, fit: CellFit) -> np.ndarray:
 
 
 def _corner_q(s: StintSeries, j: int, fit: CellFit) -> np.ndarray:
-    """Per-corner driving intensity with the fitted drive/brake terms (or the
-    bounded force-share model when the fit carries one)."""
     car = s.car.split("/", 1)[0]
     if fit.share and car in fit.share and s.lat_pos is not None:
         return share_heat_rate(
@@ -280,8 +267,6 @@ def score_stints(stints: list[StintSeries], fit: CellFit) -> pd.DataFrame:
                 obs = s.obs[e, j]
                 if not np.isfinite(obs):
                     continue
-                # The reading at speed sits below the gas-law pressure by
-                # (1 + κV²): compare in the *observed* pressure domain.
                 f_e = float(speed_pressure_factor(np.array([s.v[e]]), kap)[0]) / f_anchor
                 obs = (obs + T_ZERO_C_TO_K) * f_e - T_ZERO_C_TO_K  # gas temperature implied
                 rows.append(
@@ -308,9 +293,6 @@ def score_stints(stints: list[StintSeries], fit: CellFit) -> pd.DataFrame:
     return df
 
 
-# ---------------------------------------------------------------- stability
-
-
 def implied_gains(stints: list[StintSeries], fit: CellFit) -> pd.DataFrame:
     """Per (stint, corner): the gain ``a`` that best explains that stint
     alone with ``b`` held at the pooled fit, as a ratio to
@@ -326,8 +308,6 @@ def implied_gains(stints: list[StintSeries], fit: CellFit) -> pd.DataFrame:
                 continue
             a, b = ab
             t0 = float(s.t_start[j])
-            # Implied gain uses the measured pressure for the instant mode
-            # (an input, like g²), keeping T affine in a.
             q = _corner_q(s, j, fit)
             if fit.p_mode is not None:
                 q = q * np.exp(-fit.p_exp * stint_log_pressure_ratio(s, fit.p_mode)[:, j])
@@ -366,7 +346,6 @@ def stability_report(stints: list[StintSeries], fit: CellFit) -> dict[str, Any]:
         return out
     dry = ig[ig["condition"] == "dry"].copy()
     dry["car"] = dry["car"].str.split("/", n=1).str[0]
-    # Spread of per-stint gains around the pooled value, per car (robust: IQR/median).
     per_car = {}
     for car, g in dry.groupby("car"):
         q25, q50, q75 = np.percentile(g["a_ratio"], [25, 50, 75])
@@ -379,7 +358,6 @@ def stability_report(stints: list[StintSeries], fit: CellFit) -> dict[str, Any]:
         for (car, trk), g in dry.groupby(["car", "track"])
         if len(g) >= 8
     }
-    # Wet/dry gain ratio from the fitted cells, averaged over corners.
     wd: dict[str, list[float]] = {}
     for (car, corner, cond), (a, _b) in fit.ab.items():
         if cond == "dry":
@@ -389,9 +367,6 @@ def stability_report(stints: list[StintSeries], fit: CellFit) -> dict[str, Any]:
             wd.setdefault(f"{car}|{cond}", []).append(a / dry_ab[0])
     out["gain_ratio_vs_dry"] = {k: float(np.mean(v)) for k, v in wd.items()}
     return out
-
-
-# ---------------------------------------------------------------- driver
 
 
 def parse_form(spec: str, g_ref: dict[str, float]) -> HeatInput:
@@ -582,8 +557,6 @@ def run(
         )
         frames = []
         if loto:
-            # Leave one track out: the circuit is unseen by the fit (both cars);
-            # its track factor is the session-weighted mean of the fitted ones.
             by_track: dict[str, set[str]] = {}
             for s in stints:
                 if s.condition == "dry":

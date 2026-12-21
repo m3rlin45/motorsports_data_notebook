@@ -1,31 +1,5 @@
-"""Parquet I/O, partitioning, and MANIFEST ledger for the tire dataset.
-
-Design principles
------------------
-- **Deterministic output.** Partition files are always rewritten sorted by
-  ``(session_id, lap_num, sample_idx)``. No row ordering surprises in diffs.
-- **Atomic writes.** Write to ``{target}.tmp``, fsync, rename.
-- **MANIFEST.jsonl is canonical.** Each line is ``{session_id, xrk_path,
-  xrk_mtime_ns, file_size, extractor_version, status, n_laps, n_samples,
-  extracted_at}``, sorted by ``(date, session_id)``.
-
-Timeseries layout (dataset schema 9)
-------------------------------------
-One parquet per session, ``timeseries/YYYY-MM/<session_id>.parquet``, holding
-every selected channel **verbatim at its native rate**: one row per raw
-sample, one row group per raw *timebase* (a set of channels the logger
-sampled on one timecode array), the ``timebase`` and ``family`` columns
-naming it, and every channel column an Arrow null outside the rows of its
-own timebase. Nothing is resampled or aligned here; merging onto one clock
-is done at query time by :func:`load_group` consumers,
-:func:`~.kinematics.load_kinematics` and the per-lap aggregates. The file's
-schema metadata carries the per-timebase summary and the session's sensor
-verdict (``tire_etl.timebases`` / ``tire_etl.kinematics``). The verdict's
-discarded windows are also marked on the rows: the sparse boolean key
-column ``discard`` is true on every row, of any timebase, whose session
-time falls in a window with no usable acceleration sensor, and null
-everywhere else (:func:`~.kinematics.mark_discarded`). The samples of
-those rows are stored like any other.
+"""Raw tire telemetry in Arrow and Parquet. Each row group is one native timebase, with nulls in other
+families' columns. See data/tire_dataset/README.md for the schema.
 """
 
 from __future__ import annotations
@@ -105,19 +79,13 @@ def _write_manifest(dataset_root: Path, entries: list[dict]) -> None:
 
 
 def _update_manifest(dataset_root: Path, new_entry: dict) -> None:
-    """Insert-or-replace a manifest entry keyed by xrk_path."""
     existing = load_manifest(dataset_root)
     existing[new_entry["xrk_path"]] = new_entry
     _write_manifest(dataset_root, list(existing.values()))
 
 
 def remove_manifest_entries(dataset_root: Path, xrk_paths: list[str]) -> int:
-    """Drop the manifest rows of ``xrk_paths``; returns how many were removed.
-
-    The session rows those entries pointed at become orphans for
-    :func:`prune_orphan_sessions` unless another manifest row still
-    references the same ``session_id``.
-    """
+    """Drop the manifest rows of ``xrk_paths``; returns how many were removed."""
     existing = load_manifest(dataset_root)
     removed = 0
     for p in xrk_paths:
@@ -196,15 +164,8 @@ def family_columns(names: Iterable[str], family: str) -> list[str]:
 
 
 def narrowest_float(values: np.ndarray, *, float64: bool = False) -> pa.Array:
-    """``values`` as the narrowest Arrow float array that holds them exactly.
-
-    libxrk returns every logger channel as float32 although the AIM file
-    stores the IMU, the gyro and the CAN channels as float16 (CHS decoder
-    type 20; libxrk issue #115). A channel whose finite samples are all
-    float16-representable is stored as float16: the cast is exact, the
-    column halves, and a channel the logger really logged as float32 (an
-    analog input, an IR zone, a TPMS pressure) never satisfies the test on
-    real data. ``float64`` keeps the column at float64 (positions).
+    """Use the narrowest float dtype that round-trips every finite sample exactly. GPS positions keep
+    float64.
     """
     v = np.asarray(values)
     if float64:
@@ -221,14 +182,7 @@ def narrowest_float(values: np.ndarray, *, float64: bool = False) -> pa.Array:
 
 
 def build_timeseries_table(session_id: str, parts: list[tuple[str, str, pa.Table]]) -> pa.Table:
-    """Assemble the session table from per-timebase parts.
-
-    Each part is ``(timebase, family, table)`` where ``table`` has the key
-    columns ``lap_num, stint_id, sample_idx, t_session_s, t_lap_s`` and the
-    timebase's channel columns. The parts are stacked with the channels of
-    the other timebases as nulls, key columns first, then the channels
-    ordered by family and name.
-    """
+    """Assemble the session table from per-timebase parts."""
     tables: list[pa.Table] = []
     for timebase, family, tbl in parts:
         if len(tbl) == 0:
@@ -250,15 +204,7 @@ def build_timeseries_table(session_id: str, parts: list[tuple[str, str, pa.Table
 
 
 def timeseries_summary(table: pa.Table) -> list[dict]:
-    """One entry per timebase: name, family, row count, rate (Hz) and the
-    channels it carries.
-
-    The rate is the number of samples over the time they cover, counting
-    only the intervals shorter than :data:`RATE_GAP_S`: a median interval
-    would call the KK-SII's accelerometer, logged as pairs 2 ms apart on
-    50 Hz frames, 500 Hz, and a span-based mean under-reports a stream
-    with dropouts (an IMU that stops for minutes mid-session). The gap
-    time and count are reported alongside (``gap_s``, ``n_gaps``)."""
+    """One entry per timebase: name, family, row count, rate (Hz) and the channels it carries."""
     if len(table) == 0 or "timebase" not in table.schema.names:
         return []
     out: list[dict] = []
@@ -304,21 +250,8 @@ def write_timeseries(
     summary: list[dict] | None = None,
     kinematics: dict | None = None,
 ) -> None:
-    """Atomically write a session table with one row group per timebase.
-
-    Rows are sorted by ``(timebase, t_session_s)``; readers filter on
-    ``family`` / ``timebase`` and parquet's row-group statistics skip the
-    other timebases. ``summary`` (see :func:`timeseries_summary`) and the
-    sensor ``kinematics`` verdict go into the schema metadata so a loader
-    needs only the file.
-
-    Encoding: zstd level 9 over byte-stream-split for the float32/float64
-    columns, PLAIN for float16 (DuckDB cannot read byte-stream-split
-    float16), delta packing for ``sample_idx``, dictionary encoding only on
-    the string keys. Parquet's default dictionary attempt on a float
-    column of mostly distinct values falls back to PLAIN, which zstd
-    barely compresses: the same 20 MB session file is 8.7 MB this way,
-    identical values.
+    """Write one Parquet row group per native timebase. Store schema, timebase, and kinematics
+    metadata alongside the samples.
     """
     if "timebase" in table.schema.names and len(table) > 1:
         idx = pc.sort_indices(
@@ -377,7 +310,6 @@ def timeseries_metadata(path: Path) -> dict:
 
 
 def _read_timeseries_schema(path: Path) -> pa.Schema:
-    """Read and validate the native-rate layout before projecting or filtering it."""
     schema = pq.read_schema(path)
     raw = (schema.metadata or {}).get(_META_SCHEMA)
     expected = f"this code reads schema {TIMESERIES_SCHEMA_VERSION} only — re-extract the dataset"
@@ -441,11 +373,10 @@ def _read_timeseries(
 def load_group(
     dataset_root: Path, session_id: str, family: str, columns: Iterable[str] | None = None
 ) -> pa.Table | None:
-    """The rows of one sensor family (``gps`` / ``accel`` / ``gyro`` /
-    ``tpms`` / ``surface`` / ``controls`` / ``drivetrain``) with the key columns and the
-    family's channels (all of them, or the subset ``columns``); None when
-    the session has no file or no such family. Each channel column is
-    valid only on its own timebase's rows (:func:`channel_series`)."""
+    """The rows of one sensor family (``gps`` / ``accel`` / ``gyro`` / ``tpms`` / ``surface`` /
+    ``controls`` / ``drivetrain``) with the key columns and the family's channels (all of them, or
+    the subset ``columns``); None when the session has no file or no such family.
+    """
     path = timeseries_path(dataset_root, session_id)
     if path is None:
         return None
@@ -464,12 +395,7 @@ def _anti_join_and_concat(
     key: str = "session_id",
     drop_ids: set[str] | None = None,
 ) -> pa.Table:
-    """Return ``existing`` rows with matching session_id removed, then concat ``new_rows``.
-
-    ``drop_ids`` are removed from ``existing`` even when ``new_rows`` is empty:
-    a session whose re-extraction produced no lap rows (it became a zero-lap
-    error) must not keep the rows of an earlier run.
-    """
+    """Return ``existing`` rows with matching session_id removed, then concat ``new_rows``."""
     if existing is None or len(existing) == 0:
         return new_rows
     incoming_ids = set(new_rows.column(key).to_pylist()) if len(new_rows) > 0 else set()
@@ -478,7 +404,6 @@ def _anti_join_and_concat(
         if len(new_rows) == 0:
             return existing
         return pa.concat_tables([existing, new_rows], promote_options="default")
-    # Filter out rows from existing whose key is in the incoming set.
     mask = pc.invert(pc.is_in(existing.column(key), pa.array(list(incoming_ids))))
     keep = existing.filter(mask)
     if len(new_rows) == 0:
@@ -522,17 +447,7 @@ def upsert_session(
     all_xrk_paths: list[Path] | None = None,
     car_overrides: dict[str, str] | None = None,
 ) -> None:
-    """Write one session's tables into the dataset, replacing prior rows.
-
-    The timeseries table gets its own file; sessions and laps partitions are
-    rewritten from the union of their prior contents (minus this session) and
-    the new rows. When ``all_xrk_paths`` is given (a merged multi-file
-    session), one manifest entry is written per constituent file — they all
-    point at the same ``session_id`` so any file changing invalidates the
-    whole group's cache on the next run. ``car_overrides`` maps the path of
-    each file ``session_overrides.yaml`` corrects to its corrected car; the
-    manifest row records it as ``car_override``.
-    """
+    """Write one session's tables into the dataset, replacing prior rows."""
     if len(result.session_row) != 1:
         raise ValueError("ExtractResult.session_row must have exactly one row")
 
@@ -541,9 +456,6 @@ def upsert_session(
     partition = _partition_for_date(date_str)
     extracted_at = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
 
-    # Timeseries: one file per session, one row group per raw timebase. A
-    # session that now extracts without samples (an error) loses the file
-    # an earlier run wrote for it, so no stale layout survives a re-extract.
     if len(result.timeseries) > 0:
         ts_path = timeseries_dir(dataset_root) / partition / f"{session_id}.parquet"
         write_timeseries(
@@ -557,15 +469,12 @@ def upsert_session(
         if stale is not None:
             stale.unlink()
 
-    # Sessions partition.
     sess_path = sessions_dir(dataset_root) / f"{partition}.parquet"
     existing_sessions = _read_partition(sess_path)
     merged_sessions = _anti_join_and_concat(existing_sessions, result.session_row)
     merged_sessions = _sort_sessions(merged_sessions)
     _atomic_write_parquet(merged_sessions, sess_path)
 
-    # Laps partition. Rewritten even when this extraction produced no laps,
-    # so a session that turned into a zero-lap error drops its earlier rows.
     laps_path = laps_dir(dataset_root) / f"{partition}.parquet"
     existing_laps = _read_partition(laps_path)
     if len(result.laps_rows) > 0 or existing_laps is not None:
@@ -578,7 +487,6 @@ def upsert_session(
 
     extractor_version = result.session_row.column("extractor_version")[0].as_py()
     n_laps = result.session_row.column("n_laps")[0].as_py()
-    # Manifest: one row per constituent file pointing at the merged session_id.
     if all_xrk_paths is None:
         all_xrk_paths = [Path(result.session_row.column("xrk_path")[0].as_py())]
     for p in all_xrk_paths:
@@ -587,7 +495,6 @@ def upsert_session(
             mtime_ns = stat.st_mtime_ns
             size = stat.st_size
         except OSError:
-            # Best-effort: fall back to whatever the session row carries.
             mtime_ns = result.session_row.column("xrk_mtime_ns")[0].as_py()
             size = result.session_row.column("file_size")[0].as_py()
         entry = {
@@ -610,15 +517,7 @@ def upsert_session(
 
 
 def prune_orphan_sessions(dataset_root: Path) -> dict[str, int]:
-    """Drop session/lap rows and timeseries files whose session_id the manifest no longer lists.
-
-    ``upsert_session`` replaces rows by ``session_id`` only. When the grouping
-    of split files changes between runs (a restart pair that used to be two
-    sessions is now one, or vice versa) the old grouping's session_id is
-    never written again, so its rows would linger next to the new ones and
-    double-count laps. The manifest is keyed by file and always reflects the
-    latest grouping, so anything it does not reference is an orphan.
-    """
+    """Drop session/lap rows and timeseries files whose session_id the manifest no longer lists."""
     live = {e["session_id"] for e in load_manifest(dataset_root).values() if "session_id" in e}
     counts = {"session_rows": 0, "lap_rows": 0, "timeseries_files": 0}
     if not live:
@@ -657,11 +556,7 @@ def prune_orphan_sessions(dataset_root: Path) -> dict[str, int]:
 
 
 def manifest_groups(entries: list[dict]) -> dict[tuple[str, ...], dict]:
-    """Group manifest entries by session, keyed by the sorted tuple of file paths.
-
-    ``session_id`` changes whenever merge grouping changes, so comparing two
-    manifests by id over-reports; the file set is the stable identity.
-    """
+    """Group manifest entries by session, keyed by the sorted tuple of file paths."""
     by_sid: dict[str, dict] = {}
     for e in entries:
         g = by_sid.setdefault(
@@ -672,14 +567,7 @@ def manifest_groups(entries: list[dict]) -> dict[tuple[str, ...], dict]:
 
 
 def compare_manifests(base: list[dict], current: list[dict]) -> dict[str, list]:
-    """Describe how ``current`` differs from ``base`` at the file-group level.
-
-    Returns ``{"regrouped": [...], "added": [...], "removed": [...],
-    "changed": [...]}`` where regrouped lists file sets whose grouping changed
-    (a base group whose files now span other groups, or vice versa), added /
-    removed list file sets only present on one side with no overlap, and
-    changed lists identical file sets whose status or ``n_laps`` differ.
-    """
+    """Describe how ``current`` differs from ``base`` at the file-group level."""
     gb = manifest_groups(base)
     gc = manifest_groups(current)
     base_files = {p for key in gb for p in key}

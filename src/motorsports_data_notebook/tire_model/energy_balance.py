@@ -1,35 +1,5 @@
-"""Pure physics functions for the lumped-capacity tire thermal model.
-
-Energy balance:
-
-    m·c · dT/dt  =  α · q(t)  −  h_air·(T−T_air)  −  h_road·(T−T_road)
-
-with ``q`` the driving intensity (schema v5: |g|·V/V_ref with the
-per-corner force-path split, see ``heat_input``). Closed-form solution at
-constant q ≈ ⟨q⟩ starting from T(0) = T_start:
-
-    T_hot(t) − T_eff  =  K · ⟨q⟩ · (1 − exp(−t / τ_sec))
-                         + (T_start − T_eff) · exp(−t / τ_sec)
-
-The second term is the decaying memory of the tire's actual temperature at
-the start of the stint. Tires are rarely at T_eff when a run begins (the
-previous run's heat is still in them; measured first-lap TPMS readings sit a
-median ~8 °C above T_eff), so the predictor takes the tire's current
-temperature as the initial condition and the fit anchors every stint on its
-first finite TPMS reading.
-
-    with K     = α / (h_air + h_road)        [Kelvin per G²]
-         τ_sec = m·c / (h_air + h_road)      [seconds]
-         T_eff = (1 − w_road)·T_air + w_road·T_road
-
-Gay-Lussac inversion at constant volume (absolute pressure / absolute temp):
-
-    P_cold_abs  =  P_hot_abs · T_cold_K / T_hot_K
-
-T_cold uses **T_air** (not T_eff) — cold tires equilibrate to ambient air, not
-to the hot track surface.
-
-All functions in this module are pure: no I/O, no global state.
+"""Lumped tire heat balance and gas-law pressure inversion. Pressures at the interfaces are gauge bar,
+with absolute pressure and kelvin used in the gas law. See docs/tire_model.md §2.
 """
 
 from __future__ import annotations
@@ -38,22 +8,13 @@ import math
 
 import numpy as np
 
-# Atmospheric pressure offset shared with the web calculator.
 P_ATM_BAR = 1.0
 T_ZERO_C_TO_K = 273.15
 
 
 def speed_pressure_factor(v_ms: np.ndarray | float, kappa: float) -> np.ndarray:
-    """``P_gas / P_read = 1 + κ·V²``: the TPMS pressure read at speed sits
-    below the cavity gas-law pressure.
-
-    The tyre grows under centrifugal load (and the valve-mounted sensor sees
-    the same ∝ V² acceleration), so the cavity volume — and with it the
-    reading — depends on speed: ``P_read·V(v) = n·R·T`` with
-    ``V(v) = V₀·(1 + κ·v²)``. ``κ`` is a constant of the tyre + sensor
-    (per car), fitted in the per-second fit; ``κ = 0`` is the constant-volume
-    gas law. The gas temperature implied by a reading at speed is the raw
-    ratio times this factor (relative to the anchor's own factor).
+    """``P_gas / P_read = 1 + κ·V²``: the TPMS pressure read at speed sits below the cavity gas-law
+    pressure.
     """
     v = np.asarray(v_ms, dtype=float)
     return np.asarray(1.0 + kappa * v * v)
@@ -67,12 +28,8 @@ def gas_temperature_at_speed_c(
     v_anchor_ms: np.ndarray,
     kappa: float,
 ) -> np.ndarray:
-    """Cavity-gas temperature implied by a pressure reading at speed ``v``
-    from an anchor reading at ``v_anchor``::
-
-        T_gas_K = T_anchor_K · (P_abs / P_anchor_abs) · (1 + κ v²) / (1 + κ v_anchor²)
-
-    NaN where any input is missing or a pressure is implausible.
+    """Infer gas temperature in °C relative to a pressure and temperature anchor, correcting both
+    readings for speed.
     """
     t_k = np.asarray(t_anchor_c, dtype=float) + T_ZERO_C_TO_K
     p_a = np.asarray(p_anchor_bar, dtype=float) + P_ATM_BAR
@@ -90,14 +47,7 @@ def t_effective_c(
     t_road_c: float,
     w_road: float,
 ) -> float:
-    """Blend air and road temperatures by the energy-OUT path weighting.
-
-    ``T_eff = (1 − w_road) · T_air + w_road · T_road``
-
-    ``w_road = h_road / (h_air + h_road)`` is the fraction of energy-OUT going
-    to the track via conduction at the contact patch. ``0 ≤ w_road ≤ 1``;
-    v0 fixes it at 0.2 (convection dominates).
-    """
+    """Blend air and road temperatures by the energy-OUT path weighting."""
     if not 0.0 <= w_road <= 1.0:
         raise ValueError(f"w_road must be in [0, 1]; got {w_road}")
     return (1.0 - w_road) * t_air_c + w_road * t_road_c
@@ -112,35 +62,6 @@ def warmup_curve_c(
     tau_sec: float,
     t_start_c: float | None = None,
 ) -> float:
-    """Predicted tire temperature at on-track time ``t_seconds`` from stint start.
-
-    Implements the closed-form solution of the lumped-capacity energy balance
-    with constant ``g² ≈ g2_typ`` starting from ``T(0) = t_start_c``:
-
-        T(t) = T_eff + K · g2_typ · (1 − exp(−t / τ_sec))
-                     + (T_start − T_eff) · exp(−t / τ_sec)
-
-    Parameters
-    ----------
-    t_seconds
-        Cumulative on-track seconds since stint start. Must be ≥ 0.
-    t_eff_c
-        Effective ambient temperature (blended air + road) in °C.
-    k_kelvin_per_g2
-        Warmup gain K = α / (h_air + h_road), kelvin per unit of ``g2_typ``.
-    g2_typ
-        Session-average squared total acceleration, units G² (dimensionless).
-    tau_sec
-        Thermal time constant in seconds. Must be > 0.
-    t_start_c
-        Tire temperature at ``t = 0`` (the stint start). ``None`` means the
-        tire starts in equilibrium with its surroundings (``T_start = T_eff``),
-        which reduces to the v0 closed form.
-
-    Returns
-    -------
-    Predicted tire temperature in °C.
-    """
     if tau_sec <= 0:
         raise ValueError(f"tau_sec must be > 0; got {tau_sec}")
     if t_seconds < 0:
@@ -163,18 +84,7 @@ def warmup_two_stage_c(
     tau_sec: float,
     t_start_c: float,
 ) -> tuple[float, float]:
-    """Warm-up from pit exit: an out-lap segment, then the flying laps.
-
-    The out-lap is slower and gentler than a flying lap (lower g²) and its
-    rolling time is not a lap time, so it is integrated as its own
-    constant-g² segment from the pit-exit temperature ``t_start_c``; the
-    flying laps then continue from the temperature at the end of the
-    out-lap. Exact for piecewise-constant g² (each segment is
-    :func:`warmup_curve_c`).
-
-    Returns ``(T_after_outlap, T_hot)`` in °C. ``t_outlap_s = 0`` reduces to
-    the single-segment curve.
-    """
+    """Warm-up from pit exit: an out-lap segment, then the flying laps."""
     t_after_out = warmup_curve_c(
         t_seconds=max(0.0, t_outlap_s),
         t_eff_c=t_eff_c,
@@ -201,26 +111,8 @@ def gay_lussac_cold_pressure_bar(
     t_cold_c: float,
     p_atm_bar: float = P_ATM_BAR,
 ) -> float:
-    """Invert Gay-Lussac's Law to compute cold pressure.
-
-    At constant volume, P/T = const using **absolute** pressure and temperature.
-    We convert gauge ↔ absolute by adding/subtracting ``p_atm_bar`` and °C ↔ K
-    by adding/subtracting ``T_ZERO_C_TO_K``.
-
-    Parameters
-    ----------
-    target_hot_pressure_bar
-        Desired hot gauge pressure in bar.
-    t_hot_c
-        Predicted hot tire temperature in °C.
-    t_cold_c
-        Cold (ambient) temperature in °C — use **T_air**, not T_eff.
-    p_atm_bar
-        Atmospheric pressure offset (defaults to 1.0 bar).
-
-    Returns
-    -------
-    Cold gauge pressure in bar (not rounded; caller can round to display).
+    """Use the gas law at fixed volume via absolute pressure in bar and temperature in kelvin. Return
+    cold gauge pressure in bar.
     """
     t_cold_k = t_cold_c + T_ZERO_C_TO_K
     t_hot_k = t_hot_c + T_ZERO_C_TO_K
@@ -241,16 +133,7 @@ def t_road_proxy_c(
     sun_factor: float = 1.0,
     delta_sun_max_c: float = 10.0,
 ) -> float:
-    """Estimate track surface temperature from air temp + cloud cover.
-
-    On a clear day, asphalt can be 10+ K above the air. Cloud cover blocks
-    incoming solar, so we scale a peak offset by (1 − cloud_cover/100). The
-    ``sun_factor`` lets callers vary the peak by season / latitude / time of
-    day if they want; the default 1.0 corresponds to a midday summer sun at
-    Japan-typical latitudes.
-
-    If ``cloud_cover_pct`` is None, fall back to ``T_road = T_air`` (no offset).
-    """
+    """Estimate track surface temperature from air temp + cloud cover."""
     if cloud_cover_pct is None:
         return t_air_c
     clamped = max(0.0, min(100.0, cloud_cover_pct))
@@ -266,21 +149,7 @@ def warmup_recurrence_step_c(
     k_kelvin_per_g2: float,
     tau_sec: float,
 ) -> float:
-    """One step of the discretized energy-balance ODE (for sanity checks).
-
-    The exact integrator of the linear ODE over one Δt step under the
-    assumption ``g²`` is constant within the step:
-
-        T_{i+1} = T_eff + (T_i − T_eff) · exp(−Δt/τ)
-                        + K · g²_i · (1 − exp(−Δt/τ))
-
-    Run repeatedly with a constant ``g²`` starting from any ``T_0`` to
-    recover :func:`warmup_curve_c` (with ``t_start_c=T_0``) to within float
-    precision (asserted in tests).
-
-    Not used at inference in v0 — the closed-form is faster — but useful
-    for tests and a future within-lap mode.
-    """
+    """One step of the discretized energy-balance ODE (for sanity checks)."""
     if tau_sec <= 0:
         raise ValueError(f"tau_sec must be > 0; got {tau_sec}")
     if dt_seconds <= 0:

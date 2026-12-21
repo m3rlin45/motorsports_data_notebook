@@ -1,29 +1,5 @@
-"""Simulated entries in ``tire_model.json`` (the cutover; #208's adoption).
-
-After the pressure model is fitted on logged heat in the tyres' frame
-(#376), the cells the lap simulation covers are served from the committed
-export of simulated laps (``data/lapsim/exports``,
-:mod:`.lapsim.sim_export`): per raw car and committed track, the pace
-table's laps split through this fit's own shares, read at the raw car's
-fed use, placed by the shipping rules of :mod:`.lapsim.served`, the same
-code the standing holdout's ``served`` arm is scored with.
-
-- **Only the shipped artifact.** :func:`place_simulated` runs where
-  ``tire_model.json`` is written (``build_warmup_table(write_artifacts=
-  True)``), never in a fold's fit: a fold's calculator stays logged, and the
-  export, which has seen every session, never answers a held-out one.
-- **Only the tyres' frame.** A simulated lap meets the fit with no factor
-  only there; a model fitted on the sensor's series gets no simulated row
-  (``simulation.placed`` false, with the reason).
-- **The cells.** A raw car's export at a layout serves the track the
-  layout is the main layout of (its venue's ``default_layout``), in each of
-  :data:`SIM_CONDITIONS`, the dry first (a wet row is read at the
-  lap time the chain then gives it).
-- **What it says it did.** ``simulation`` records the export's making, the
-  conditions, the rules and GSI's attribution; ``entry_coverage`` is, per
-  cell the calculators offer, which kind of row each lookup answers with
-  (:func:`coverage`). Every cell whose answers are all logged reads exactly
-  as it did before the placement (:func:`unmoved`).
+"""Write simulated entries only to a shipped artifact fitted on tire-frame heat. Holdout folds build
+their own simulation inputs without reading the committed export.
 """
 
 from __future__ import annotations
@@ -39,12 +15,8 @@ from .wetness import CONDITION_LABELS
 
 logger = logging.getLogger(__name__)
 
-#: The conditions the simulation serves: both track states (the holdout's
-#: ``served`` arm scores each).
 SIM_CONDITIONS: tuple[str, ...] = ("dry", "wet")
-#: The conditions the calculators offer (:data:`.wetness.CONDITION_LABELS`).
 CONDITIONS = CONDITION_LABELS
-#: The lookups a prediction reads an entry through.
 LOOKUPS = ("heat", "lap_time", "outlap", "curve")
 _TABLE_OF = {
     "heat": "g2_typ_by_track_car_cond",
@@ -87,12 +59,6 @@ def offered_cells(model: dict[str, Any]) -> list[tuple[str, str, str]]:
 
 
 def answer(model: dict[str, Any], lookup: str, track: str, car: str, condition: str) -> str:
-    """The kind of row a lookup answers (track, car, condition) with, by
-    the calculators' one chain (:func:`~.predict._answering_rows`):
-    ``sim`` or ``logged`` (a row found by the condition chain, the raw
-    car's before the pooled car's), ``averaged`` (a track or global
-    average, of logged rows only) or ``none`` (nothing answers, or for the
-    curve a row without one: the exponent)."""
     from .predict import _AVERAGED_STEPS, _answering_rows, row_provenance
 
     rows, step = _answering_rows(
@@ -108,8 +74,6 @@ def answer(model: dict[str, Any], lookup: str, track: str, car: str, condition: 
 
 
 def _reading(model: dict[str, Any], track: str, car: str, condition: str) -> tuple:
-    """What a prediction reads of a cell: the heat per tyre, the lap time,
-    the out-lap per tyre and the pace curve."""
     from .predict import _lookup_g2, _lookup_g2_pace_curve, _lookup_lap_time, _lookup_outlap
 
     corners = ("fl", "fr", "rl", "rr")
@@ -134,11 +98,6 @@ def coverage(
     notes: dict[tuple, str],
     conditions: tuple[str, ...] = SIM_CONDITIONS,
 ) -> list[dict[str, Any]]:
-    """``entry_coverage``: per offered cell, the kind of row each lookup
-    answers with on the placed ``model``, its layout where the simulation
-    has one, and the reason a cell the simulation does not answer is
-    logged; and ``moved``, whether anything it reads changed from
-    ``before`` (true only where something answers ``sim``)."""
     layout_of = {}
     from ..tire_etl.layouts import VENUES
 
@@ -198,11 +157,9 @@ def place_simulated(
     conditions: tuple[str, ...] | None = None,
     strict: bool = True,
 ) -> dict[str, Any]:
-    """``model`` with the simulated entries of the committed export
-    (module docstring), ``simulation`` and ``entry_coverage`` added. A
-    model with no export to read, or in the sensor's frame, comes back with
-    ``simulation.placed`` false and why. ``strict``: a logged cell that
-    moved is a :class:`LoggedCellMoved`, not an artifact."""
+    """``model`` with the simulated entries of the committed export (module docstring), ``simulation``
+    and ``entry_coverage`` added.
+    """
     from .heat_frame import TYRES, frame_of
     from .lapsim import served as srv
     from .lapsim import sim_export as sx

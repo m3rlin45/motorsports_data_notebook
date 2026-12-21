@@ -1,16 +1,5 @@
-"""Extract a single AIM session into per-sample timeseries + per-lap summaries.
-
-This is the heart of the ETL: one function reads one xrk/xrz and returns three
-PyArrow tables (session row, laps, timeseries). Caller is responsible for
-upserting them into the dataset via :mod:`dataset`.
-
-The timeseries keeps every selected channel **verbatim at its native rate**
-(dataset schema 7): channels the logger sampled on one timecode array form a
-*timebase*, each timebase is a block of rows with its own ``t_session_s``,
-and a channel column is null outside its timebase. Nothing is resampled or
-aligned here — see :mod:`.dataset` for the layout and the loaders that merge
-at query time, and :mod:`.kinematics` for the IMU validation whose verdict
-is recorded on the session row.
+"""Build the raw tire dataset without resampling or training-time cleaning. See
+data/tire_dataset/README.md for the manifest and artifact schema.
 """
 
 from __future__ import annotations
@@ -55,9 +44,6 @@ CORNER_AIM_CODES = {"fl": "LF", "fr": "RF", "rl": "LR", "rr": "RR"}
 
 # Channel families stored at their native rate: profile key -> canonical
 # column, per family. The AIM names come from the profile's channel_names.
-# ``imu_lateral_g`` / ``imu_inline_g`` name the raw IMU regardless of what
-# the analysis-side ``lateral_g`` / ``inline_g`` keys point at for a vehicle
-# (the KK profiles alias those to the logger's GPS-derived channels).
 FAMILY_KEYS: dict[str, dict[str, str]] = {
     "gps": {
         "gps_latitude": "gps_lat",
@@ -151,15 +137,9 @@ def session_id_for(
     track: str | None,
     run_nums: list[int | None],
 ) -> str:
-    """The session's id, readable and sortable:
-    ``2026-10-24_122053_KK-F_tsukuba_a0370-0372`` — the date, the logger's
-    wall-clock start (``000000`` when unknown), the car, the canonical track
-    (or the filename's token when unresolved) and the run number(s) of the
-    constituent files. It names the timeseries file and keys every table.
-    It changes when the session's identity changes (another car tag, a
-    different grouping of files), not when a file is merely rewritten: the
-    manifest's mtime / size check decides re-extraction, and a re-extract
-    replaces the rows under the same id.
+    """The session's id, readable and sortable: ``2026-10-24_122053_KK-F_tsukuba_a0370-0372`` — the
+    date, the logger's wall-clock start (``000000`` when unknown), the car, the canonical track (or
+    the filename's token when unresolved) and the run number(s) of the constituent files.
     """
     parts = [
         date_str,
@@ -221,18 +201,9 @@ def _localize_to_utc(dt_local: datetime, track_canonical: str | None) -> datetim
 
 
 def _try_parse_log_start_utc(log: "LogFile", track_canonical: str | None) -> datetime | None:
-    """Parse the wall-clock session start from AIM metadata, or None.
-
-    Unlike :func:`_extract_session_datetime_utc` this has NO fallback —
-    callers that need to reason about wall-clock adjacency (split-session
-    grouping) must be able to tell "parsed" from "guessed".
-    """
+    """Parse the wall-clock session start from AIM metadata, or None."""
     meta = getattr(log, "metadata", {}) or {}
 
-    # AIM RaceStudio splits the start timestamp into two fields:
-    #   "Log Date": "MM/DD/YYYY" (US format, confirmed empirically)
-    #   "Log Time": "HH:MM:SS"   (track-local, 24-hour)
-    # Combine and parse in the track's local tz.
     log_date = meta.get("Log Date")
     log_time = meta.get("Log Time")
     if log_date and log_time:
@@ -242,7 +213,6 @@ def _try_parse_log_start_utc(log: "LogFile", track_canonical: str | None) -> dat
         except ValueError:
             pass
 
-    # Legacy / alternate metadata spellings we've seen on other loggers.
     raw = None
     for key in ("Session date", "session date", "Date", "date", "Start time", "start_time"):
         if key in meta and meta[key]:
@@ -268,11 +238,7 @@ def _extract_session_datetime_utc(
     fallback_date: str,
     track_canonical: str | None,
 ) -> datetime:
-    """Derive a UTC timestamp for session start.
-
-    Prefers AIM metadata if it exposes a parseable "Date" field, else falls
-    back to midnight of the parsed filename date in the track's local tz.
-    """
+    """Derive a UTC timestamp for session start."""
     from .tracks import get_track
 
     parsed = _try_parse_log_start_utc(log, track_canonical)
@@ -293,21 +259,11 @@ def _extract_session_datetime_utc(
     return datetime(y, m, d, tzinfo=timezone.utc)
 
 
-# Max wall-clock gap between the END of one constituent file and the START
-# of the next for the two to still count as one physical session. Genuine
-# logger restarts (spin, power cycle) resume within a couple of minutes;
-# anything longer is a separate track session even when AIM numbers the
-# files consecutively.
 MERGE_MAX_GAP_S = 300.0
 
 
 def file_comment(log: "LogFile") -> str | None:
-    """The free-text comment typed into RaceStudio for this file, or None.
-
-    AIM stores it as the ``Long Comment`` metadata field. The driver uses it
-    for the tire fitted ("re-71rs", "qually, slick tires, damp track"), setup
-    changes and race results; the model's compound labelling reads it.
-    """
+    """The free-text comment typed into RaceStudio for this file, or None."""
     try:
         raw = (log.metadata or {}).get("Long Comment")
     except Exception:  # noqa: BLE001 — metadata is best-effort
@@ -330,17 +286,7 @@ def session_comment(logs: list) -> str | None:
 
 
 def load_and_correct_session(path: Path) -> tuple["LogFile", LayoutDetection]:
-    """Load one AIM file and reconcile its laps/track with the GPS trace.
-
-    The logger's track *variant* selection decides where the lap beacon sits
-    and what the filename/``Venue`` say; both can be wrong (full Suzuka laps
-    logged as "Suzuka West"). :func:`~.layouts.detect_layout` resolves the
-    layout actually driven from the GPS trace and, when the beacon is not on
-    that layout's start/finish, :func:`~.layouts.apply_layout_correction`
-    rebuilds ``log.laps`` from GPS crossings of the correct line. The
-    detection travels with the log so the session row can record what
-    happened.
-    """
+    """Load one AIM file and reconcile its laps/track with the GPS trace."""
     from .._util import load_session
 
     # Keep the out-lap (pit exit to the first start/finish crossing) and the
@@ -359,21 +305,11 @@ def load_and_correct_session(path: Path) -> tuple["LogFile", LayoutDetection]:
     return log, det
 
 
-# Channels whose last sample marks the end of the recording (GPS timebase).
 _END_OF_DATA_CHANNELS = ("GPS Speed", "GPS Latitude", "GPS Longitude")
 
 
 def _log_end_ms(log: "LogFile") -> int:
-    """End of the recording in ms on the file's own clock; 0 if nothing usable.
-
-    Uses the last GPS sample when available and falls back to the last lap
-    end. libxrk (>= 0.13) types the first/last laps as out/in; the tire ETL
-    keeps them, but older extractions and the notebook loader drop them, so
-    the last lap in the table can end minutes before the logger stopped.
-    Merge decisions in
-    :func:`split_group_by_wallclock` must see the real end, or a restart
-    pair whose gap is measured from the in-lap would wrongly split.
-    """
+    """End of the recording in ms on the file's own clock; 0 if nothing usable."""
     end = 0
     laps = log.laps
     if len(laps) > 0:
@@ -395,21 +331,8 @@ def split_group_by_wallclock(
     track_canonical: str | None,
     max_gap_s: float = MERGE_MAX_GAP_S,
 ) -> list[tuple[list[Path], list, list[int]]]:
-    """Split a filename-grouped candidate list into wall-clock-contiguous runs.
-
-    Filename grouping (consecutive ``run_num``) cannot tell a mid-run logger
-    restart from two separate track sessions that happen to be numbered
-    consecutively. This uses each file's metadata wall-clock start plus its
-    lap-table duration: whenever the next file starts more than ``max_gap_s``
-    after the previous file ends, the group is split.
-
-    Returns ``[(paths, logs, offsets_ms), ...]`` — one tuple per physical
-    session. ``offsets_ms[i]`` places file *i* on its subgroup's first file's
-    clock (for :class:`~motorsports_data_notebook._util.MergedLogFile`).
-
-    If any file's wall-clock start can't be parsed, the group is kept whole
-    (legacy behavior) but each file is stitched immediately after the
-    previous one so the merged timeline is at least monotonic.
+    """Split candidate file groups by the wall-clock gap after the previous file ends. Long continuous
+    runs can have start times much farther apart than the gap limit.
     """
     if len(logs) == 1:
         return [(list(paths), list(logs), [0])]
@@ -448,21 +371,7 @@ class RawTimebase:
 
 
 def session_channel_names(log: Any, vehicle: str | None = None) -> tuple[dict[str, str], str, str]:
-    """``(channel_names, profile_name, logger_id)`` for a loaded session.
-
-    The profile is resolved by logger ID plus vehicle name
-    (:func:`~motorsports_data_notebook.profiles.get_profile_for_log`): the
-    KK-SII, the KK-F and the KK-F-V2 share one SW4 logger and differ in
-    their channel names, so the logger ID alone picks the wrong car's names
-    (#254). Keys the profile leaves out fall back to the defaults; without a
-    logger ID or a matching profile the defaults are used and the profile
-    name is ``"default"``.
-
-    ``vehicle`` replaces the file's own vehicle name. It is given for a
-    recording that ``session_overrides.yaml`` corrects: the dash config
-    (and so the channel names) was the right car's, only the vehicle name
-    was left on the previous one.
-    """
+    """``(channel_names, profile_name, logger_id)`` for a loaded session."""
     from ..profiles import (
         DEFAULT_CHANNEL_NAMES,
         get_logger_id,
@@ -504,9 +413,6 @@ def _wanted_channels(channel_names: dict[str, str]) -> dict[str, tuple[str, str]
 
 
 def _raw_timebases(log: Any, wanted: dict[str, tuple[str, str]]) -> list[RawTimebase]:
-    """Group the wanted channels by identical timecode array (within a file)
-    and family; the same channel set across a merged session's files is one
-    timebase (their clocks are disjoint once offset)."""
     groups: dict[tuple[str, tuple[str, ...]], list[tuple[np.ndarray, dict[str, np.ndarray]]]] = {}
     for part, offset in _log_parts(log):
         chans = getattr(part, "channels", None) or {}
@@ -537,9 +443,6 @@ def _raw_timebases(log: Any, wanted: dict[str, tuple[str, str]]) -> list[RawTime
 
 
 def _timebase_names(tbs: list[RawTimebase]) -> list[str]:
-    """``family`` when a family has one timebase, else ``family/<tag>`` with
-    the tag naming the channels (``tpms/fl``, ``surface/fl_ch1-4``,
-    ``accel/long_g+vert_g``)."""
     counts = Counter(tb.family for tb in tbs)
     names: list[str] = []
     for tb in tbs:
@@ -592,18 +495,8 @@ def build_session_timeseries(
     lap_ends_ms: list[int],
     stint_ids: list[int],
 ) -> tuple[pa.Table, list[dict]]:
-    """The session's native-rate table and its per-timebase summary.
-
-    Every wanted channel that exists on the log is stored verbatim: its raw
-    timecodes (on the merged clock for a multi-file session) become
-    ``t_session_s``, each sample is assigned the lap whose
-    ``[start, end)`` window holds it (samples outside every lap are
-    dropped, as the per-lap extraction always did), and ``t_lap_s`` /
-    ``sample_idx`` count from that lap's start. Channel values are stored
-    at the narrowest float width that holds them exactly (float16 for the
-    channels the logger logged as float16, see
-    :func:`~.dataset.narrowest_float`; float64 for positions); TPMS
-    pressures are normalised to bar.
+    """Store samples on their native clocks with lap-relative and session-relative timestamps. Missing
+    channel values are null outside their row group.
     """
     tbs = _raw_timebases(log, _wanted_channels(channel_names))
     if not tbs or not lap_nums:
@@ -655,35 +548,8 @@ def extract_session(
     _offsets_ms: list[int] | None = None,
     _preloaded_detections: list[LayoutDetection] | None = None,
 ) -> ExtractResult:
-    """Extract one AIM session into session/laps/timeseries tables.
-
-    Accepts either a single path or a list of paths. When given multiple
-    paths, they're loaded and stitched together with
-    :class:`~motorsports_data_notebook._util.MergedLogFile` so the AIM
-    logger's "new file per restart" splits become one logical session
-    with sequentially-renumbered laps and one continuous timeseries on the
-    first file's clock (later files' lap times are shifted by the wall-clock
-    delta between file starts). Boundary partial laps (truncated mid-spin)
-    are dropped automatically by ``MergedLogFile``.
-
-    ``_preloaded_logs``/``_offsets_ms``/``_preloaded_detections`` let
-    :func:`run_extract` reuse the logs (and their layout detections) it
-    already loaded for wall-clock split grouping; external callers should
-    pass paths only.
-
-    Track identity and lap boundaries come from
-    :func:`load_and_correct_session`: the GPS trace decides the layout, the
-    filename/``Venue`` only break ties, and laps are re-split when the
-    logger's beacon sat on the wrong start/finish line.
-
-    ``overrides`` (:func:`~.overrides.load_overrides`) corrects the car of
-    a recording whose vehicle name was left on the previous car: the row's
-    ``car``, the session id and the vehicle profile follow the corrected
-    car, and ``car_declared`` keeps what the file says.
-
-    On failure returns an ExtractResult with ``status="error"`` and empty
-    data tables — callers still record the attempt in the manifest so we
-    don't retry forever.
+    """Resolve the GPS layout, preserve native-rate channels, and aggregate laps with validated
+    kinematics. The manifest determines which recordings need re-extraction.
     """
     from .._util import MergedLogFile
     from . import EXTRACTOR_VERSION
@@ -698,7 +564,6 @@ def extract_session(
     stats = [(p, p.stat().st_mtime_ns, p.stat().st_size) for p in paths]
     primary_mtime_ns = stats[0][1]
     total_file_size = sum(s for _, _, s in stats)
-    # Use filename date if parent is YYYY-MM-DD
     parsed = parse_filename(primary_path)
     override = override_for(overrides, primary_path)
     cand = apply_override(parsed, overrides)
@@ -769,7 +634,6 @@ def extract_session(
                 det.layout_id,
                 other.layout_id,
             )
-    # A merged row reports the strongest reconciliation any file needed.
     from .layouts import LAP_SOURCE_RESPLIT, TRACK_RES_GPS_OVERRIDE
 
     det = replace(
@@ -791,7 +655,6 @@ def extract_session(
     cand = replace(
         cand,
         track_canonical=det.track_canonical,
-        # A corrected car is taken as written in the overrides file.
         car=cand.car if override is not None else _car_name(cand.car, vehicle_meta),
     )
 
@@ -827,13 +690,10 @@ def extract_session(
         car_declared=car_declared,
     )
 
-    # Resolve profile + channel names (logger ID plus vehicle name; the
-    # corrected car's when the file's own vehicle name is overridden).
     channel_names, profile_name, logger_id = session_channel_names(
         log, vehicle=cand.car if override is not None else None
     )
 
-    # The channels to keep, per family, in this profile's AIM names.
     wanted = _wanted_channels(channel_names)
     present = [aim for aim in wanted if aim in log.channels]
 
@@ -904,7 +764,6 @@ def extract_session(
     kin = session_kinematics(timeseries, verdict)
     timeseries = mark_discarded(timeseries, verdict)
 
-    # Build per-lap summary.
     laps_rows = _build_laps_table(
         session_id=session_id,
         lap_nums=lap_nums,
@@ -916,9 +775,6 @@ def extract_session(
         kinematics=kin,
     )
 
-    # A pit exit is a new stint whatever the gap: the tire's starting
-    # temperature is re-measured there. Re-split stints at every from-pit
-    # out-lap and carry the new ids onto the timeseries.
     laps_rows, timeseries = _restint_at_pit_exits(laps_rows, timeseries)
 
     names = timeseries.schema.names
@@ -964,14 +820,7 @@ def extract_session(
 
 
 def _restint_at_pit_exits(laps_rows: pa.Table, timeseries: pa.Table) -> tuple[pa.Table, pa.Table]:
-    """Start a new stint at each out-lap that left the pits.
-
-    :func:`assign_stint_ids` splits stints on long gaps only; a short pit
-    visit (tyre pressures, a quick check) keeps the stint id although the
-    tire cooled and its temperature was read again at pit exit. Stint ids
-    stay 1-based and monotonic; the timeseries ``stint_id`` column follows
-    the lap table.
-    """
+    """Start a new stint at each out-lap that left the pits."""
     if len(laps_rows) == 0 or "outlap_from_pit" not in laps_rows.column_names:
         return laps_rows, timeseries
     lap_nums = laps_rows.column("lap_num").to_pylist()
@@ -991,7 +840,6 @@ def _restint_at_pit_exits(laps_rows: pa.Table, timeseries: pa.Table) -> tuple[pa
         return laps_rows, timeseries
     idx = laps_rows.schema.get_field_index("stint_id")
     laps_rows = laps_rows.set_column(idx, "stint_id", pa.array(new, type=pa.int16()))
-    # Vectorised: the session table has millions of rows at native rates.
     keys = np.asarray(lap_nums, dtype=np.int64)
     vals = np.asarray(new, dtype=np.int16)
     ts_laps = timeseries.column("lap_num").to_numpy().astype(np.int64)
@@ -1016,16 +864,6 @@ def _vehicle_meta(log) -> str | None:
 
 
 def _car_name(filename_car: str | None, vehicle_meta: str | None) -> str | None:
-    """Car name for the session row: the filename token in the logger's spelling.
-
-    Race Studio names the file after the ``Vehicle`` metadata, so the two
-    normally agree. When they differ only in letter case (a recording that
-    reached the AIM tree as ``cmd_kk-f_...xrk`` next to the ``CMD_KK-F_...``
-    files of the same day) the metadata spelling wins, otherwise the model
-    would see a separate ``kk-f`` car. A token that differs in substance
-    stays as written in the filename — the filename is the operator's
-    classification, the metadata only its spelling.
-    """
     if filename_car is None:
         return vehicle_meta
     if vehicle_meta and vehicle_meta.casefold() == filename_car.casefold():
@@ -1125,9 +963,6 @@ def _build_session_row(
             ),
             "track": [cand.track_raw],
             "track_canonical": [cand.track_canonical],
-            # GPS layout reconciliation (see layouts.py). ``track_canonical``
-            # above is already the GPS-resolved value; these columns record
-            # how it was reached so misidentified variants can be audited.
             "venue_meta": pa.array([lay.venue_meta if lay else None], type=pa.string()),
             "layout_id": pa.array([lay.layout_id if lay else None], type=pa.string()),
             "track_declared_canonical": pa.array(
@@ -1140,8 +975,6 @@ def _build_session_row(
             "lap_length_m": pa.array([lay.lap_length_m if lay else None], type=pa.float64()),
             "session_type": [cand.session_type],
             "run_num": pa.array([cand.run_num], type=pa.int32()),
-            # RaceStudio "Long Comment" of the file(s): the driver's own note
-            # on tires / setup / result (see file_comment).
             "comment": pa.array([comment], type=pa.string()),
             "logger_id": [logger_id],
             "profile_name": [profile_name],
@@ -1156,8 +989,6 @@ def _build_session_row(
             "has_surface_temp": [has_surface_temp],
             "has_ambient_temp": [has_ambient],
             "has_track_temp": [has_track],
-            # Native-rate storage (schema 7): the raw timebases the file
-            # carries, "name:rate:n" per timebase, and the sensor verdict.
             "n_timebases": pa.array([len(timebases) if timebases else 0], type=pa.int32()),
             "timebases": pa.array([tb_text], type=pa.string()),
             **kin_cols,
@@ -1176,19 +1007,6 @@ def _build_laps_table(
     lap_types: list[str] | None = None,
     kinematics: pa.Table | None = None,
 ) -> pa.Table:
-    """Per-lap summary rows.
-
-    ``kinematics`` (:func:`~.kinematics.session_kinematics`) supplies the
-    accelerations the dynamics columns are computed from — the session's
-    validated sensor on its own clock; without it the raw ``lat_g`` /
-    ``long_g`` columns of the timeseries are used.
-
-    ``lap_types`` (libxrk's ``full`` / ``out`` / ``in``) sets ``is_outlap`` /
-    ``is_inlap`` directly. Without it (legacy callers) the last lap of a
-    stint is an in-lap when it is > 1.2× the stint median; no lap is an
-    out-lap — the first *full* lap of a stint is a flying lap and used to
-    be mis-flagged as the out-lap before the real out-lap was retained.
-    """
     if lap_types is None:
         lap_types = ["full"] * len(lap_nums)
     rows: dict[str, list] = {
@@ -1234,13 +1052,11 @@ def _build_laps_table(
         else None
     )
 
-    # Per-stint last-lap detection (potential in-lap, legacy heuristic).
     stint_last_lap: dict[int, int] = {}
     for i, s in enumerate(stint_ids):
         if s not in stint_last_lap or lap_nums[i] > stint_last_lap[s]:
             stint_last_lap[s] = lap_nums[i]
 
-    # Per-stint median lap time (for in-lap detection: > 1.2x median).
     lap_times_s = [(lap_ends_ms[i] - lap_starts_ms[i]) / 1000.0 for i in range(len(lap_nums))]
     stint_laps: dict[int, list[float]] = {}
     for i, s in enumerate(stint_ids):
@@ -1258,8 +1074,6 @@ def _build_laps_table(
         rows["lap_type"].append(lap_types[i])
         is_outlap = lap_types[i] == "out"
         rows["is_outlap"].append(is_outlap)
-        # In-lap: typed by the logger, else the legacy heuristic — last lap
-        # of the stint AND lap_time > 1.2 × stint median.
         is_inlap = lap_types[i] == "in" or (
             ln == stint_last_lap.get(stint_ids[i])
             and lap_times_s[i] > 1.2 * stint_median.get(stint_ids[i], float("inf"))
@@ -1357,8 +1171,6 @@ def _build_laps_table(
             schema_fields.append(pa.field(f"surf_temp_{c}_{stat}", pa.float32()))
     schema = pa.schema(schema_fields)
 
-    # Build table with explicit schema — pa.table handles type coercion via
-    # construction, but we cast after to be safe.
     return pa.table(rows).cast(schema)
 
 
@@ -1366,14 +1178,7 @@ def _split_on_layout(
     split: list[tuple[list[Path], list, list[int]]],
     det_by_path: dict[str, LayoutDetection],
 ) -> list[tuple[list[Path], list, list[int]]]:
-    """Break wall-clock subgroups further wherever the detected layout changes.
-
-    Filename grouping pools dash variants of one venue ("Suzuka West" +
-    "Suzuka Car" both resolve to ``suzuka``), so a one-lap wrong-variant
-    fragment can sit next to a proper session with consecutive run numbers.
-    Their GPS-detected layouts differ, and merging them would stamp the
-    fragment's layout and beacon on the real session.
-    """
+    """Break wall-clock subgroups further wherever the detected layout changes."""
     out: list[tuple[list[Path], list, list[int]]] = []
     for sp, sl, so in split:
         start = 0
@@ -1479,43 +1284,15 @@ def run_extract(
     force: bool = False,
     retry_errors: bool = False,
 ) -> dict[str, int]:
-    """Extract all new sessions and upsert them into the dataset.
-
-    Files are parsed by libxrk's Rust backend (``LIBXRK_BACKEND=rust``, set
-    by the CLI): the Cython parser leaks ~30 MB of native memory per file
-    (m3rlin45/libxrk#111), which took a full re-extract past 14 GB; the Rust
-    parser is flat and its output matches the Cython one on every logger
-    channel, timecode and lap (its derived GPS latitude / altitude / lateral
-    g differ by 1e-14° / 3e-9 m / one float32 ulp).
-
-    Files that the AIM logger split across a single physical run (matching
-    ``date / driver / car / track / session_type`` and with consecutive
-    ``run_num`` values) are grouped via
-    :func:`~motorsports_data_notebook.tire_etl.discovery.group_split_sessions`,
-    then verified against wall-clock metadata with
-    :func:`split_group_by_wallclock` — consecutive run numbers more than
-    ``MERGE_MAX_GAP_S`` apart are separate track sessions, not restart
-    splits, and are extracted individually. Each constituent file still gets
-    its own manifest row (so re-runs detect when any file changed) pointing
-    at its (sub)group's session_id.
-    """
+    """Extract all new sessions and upsert them into the dataset."""
     from .dataset import load_manifest, prune_orphan_sessions, remove_manifest_entries
     from .discovery import group_split_sessions, stem_key
 
     existing = load_manifest(dataset_root)
     counts = {"scanned": 0, "skipped": 0, "extracted": 0, "errors": 0}
 
-    # Corrections to the car a recording names (session_overrides.yaml):
-    # applied at discovery, so grouping, ids and profiles follow them.
     overrides = load_overrides(dataset_root)
     candidates = scan_aim_tree(aim_root, since=since, only_car=only_car, overrides=overrides)
-    # A recording the scan now lists under another spelling (the lowercase
-    # .xrk that appeared next to the .xrz an earlier run extracted) supersedes
-    # the manifest row of the old spelling; left in place, both spellings
-    # would stay in the dataset and the session would be counted twice. Only
-    # a same-stem replacement is removed here — a file that merely vanished
-    # from the tree keeps its row, so an unmounted or half-synced AIM drive
-    # cannot empty the dataset.
     scanned_by_stem = {stem_key(c.path): str(c.path) for c in candidates}
     scanned_paths = set(scanned_by_stem.values())
     superseded = [
@@ -1551,8 +1328,6 @@ def run_extract(
                 or prior.get("xrk_mtime_ns") != mtime_ns
                 or prior.get("file_size") != size
                 or prior.get("extractor_version") != EXTRACTOR_VERSION
-                # A correction added, changed or withdrawn since the file
-                # was extracted re-extracts it without --force.
                 or prior.get("car_override") != (override.car if override else None)
                 or (prior.get("status") == "error" and retry_errors)
             ):
@@ -1577,8 +1352,6 @@ def run_extract(
                 "extractor_version": EXTRACTOR_VERSION,
                 "status": status_by_path.get(str(cand.path), "error"),
             }
-    # Grouping changes leave the previous grouping's rows behind (they are
-    # keyed by a session_id nothing writes any more); drop them.
     pruned = prune_orphan_sessions(dataset_root)
     counts["pruned_sessions"] = pruned["session_rows"]
     return counts

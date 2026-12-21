@@ -10,7 +10,6 @@ DEFAULT_NOTES_ROOT = Path("/mnt/c/Users/m3rli/OneDrive/Documents/Car Running Not
 
 def repo_root() -> Path:
     """Return the repository root (three parents up from this file)."""
-    # src/motorsports_data_notebook/tire_etl/paths.py -> repo root
     return Path(__file__).resolve().parents[3]
 
 

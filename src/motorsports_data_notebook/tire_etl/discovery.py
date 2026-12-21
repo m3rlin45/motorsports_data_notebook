@@ -14,13 +14,6 @@ from .tracks import normalize_track_name
 if TYPE_CHECKING:
     from .overrides import FileOverride, OverrideKey
 
-# Filename examples:
-#   CMD_Inferno 86_Tsukuba_Car_Generic testing_a_0192.xrk
-#   CMD + Maruyama_Inferno 86_Sodegaura_a_0045.xrk
-#   CMD_Inferno 86_Sodegaura_Qualifying testing_a_0226.xrk
-#
-# Be liberal: split on underscores, then heuristically assign. The suffix
-# "_{letter}_{4-digit-run}.xrk" is the most reliable anchor — strip it first.
 _SUFFIX_RE = re.compile(r"_([a-zA-Z])_(\d{3,5})\.xr[kz]$")
 
 
@@ -37,11 +30,7 @@ class SessionCandidate:
 
 
 def parse_filename(path: Path, date_hint: _date | None = None) -> SessionCandidate:
-    """Parse an AIM filename into structured fields.
-
-    The directory one level up is expected to be a ``YYYY-MM-DD`` folder; if so,
-    we use it as the session date. Fields inside the filename are best-effort.
-    """
+    """Parse an AIM filename into structured fields."""
     stem = path.name
     m = _SUFFIX_RE.search(stem)
     run_num: int | None = None
@@ -53,9 +42,6 @@ def parse_filename(path: Path, date_hint: _date | None = None) -> SessionCandida
 
     parts = [p.strip() for p in body.split("_") if p.strip()]
 
-    # Infer date: prefer parent dir name if it matches YYYY-MM-DD, else hint,
-    # else fall back to today's date (should not happen in practice since the
-    # AIM tree is date-partitioned).
     session_date = date_hint
     parent_name = path.parent.name
     try:
@@ -66,7 +52,6 @@ def parse_filename(path: Path, date_hint: _date | None = None) -> SessionCandida
     if session_date is None:
         session_date = _date(1970, 1, 1)
 
-    # Positional heuristic: driver_car_track_[sessiontype...]
     driver = parts[0] if len(parts) >= 1 else None
     car = parts[1] if len(parts) >= 2 else None
     track_raw = parts[2] if len(parts) >= 3 else None
@@ -93,19 +78,7 @@ def scan_aim_tree(
     only_car: str | None = None,
     overrides: Mapping[OverrideKey, FileOverride] | None = None,
 ) -> list[SessionCandidate]:
-    """Walk ``aim_root`` and return parsed session candidates.
-
-    Prefers ``.xrk`` over ``.xrz`` when both exist for the same session (xrk
-    is the loss-less raw format; xrz is compressed). The match is
-    case-insensitive on the stem: the AIM tree lives on a Windows volume
-    where ``cmd_kk-f_..._a_0370.xrk`` and ``CMD_KK-F_..._a_0370.xrz`` are
-    the same recording, and extracting both would count the session twice.
-
-    ``overrides`` (:func:`~.overrides.load_overrides`) replaces the car of
-    the recordings it lists before the ``only_car`` filter and before the
-    candidates are grouped, so a corrected file is filtered and merged as
-    the car it really recorded.
-    """
+    """Walk ``aim_root`` and return parsed session candidates."""
     from .overrides import apply_override
 
     if not aim_root.exists():
@@ -116,10 +89,8 @@ def scan_aim_tree(
     # Two passes: collect xrk first, then xrz only where no xrk exists.
     for ext in (".xrk", ".xrz"):
         for p in sorted(aim_root.rglob(f"*{ext}")):
-            # Skip drive-download / drive-upload temp areas
             if any(seg.startswith(".tmp.") for seg in p.parts):
                 continue
-            # If xrk already picked this session, skip the xrz.
             if ext == ".xrz" and stem_key(p) in picked_stems:
                 continue
             cand = apply_override(parse_filename(p), overrides)
@@ -143,24 +114,7 @@ def group_split_sessions(
     *,
     max_run_num_gap: int = 1,
 ) -> list[list[SessionCandidate]]:
-    """Group candidates that belong to the same physical on-track session.
-
-    The AIM logger creates a new file whenever the car restarts (e.g. after
-    a spin or shutdown). Candidates that share the same
-    ``(date, driver, car, track_canonical, session_type)`` and have
-    consecutive ``run_num`` values within ``max_run_num_gap`` are treated as
-    one logical session; their files should be loaded together and merged
-    before downstream processing so the warm-up curve sees one continuous
-    timeseries.
-
-    The default ``max_run_num_gap=1`` means only strictly-consecutive
-    ``run_num`` values group. Set higher to tolerate small gaps when the
-    logger skipped numbers for unrelated activity in between.
-
-    Returns a list of groups (each itself a list of SessionCandidate),
-    each group sorted by ``run_num``. Singleton groups (one candidate) are
-    included so callers can iterate uniformly.
-    """
+    """Group candidates that belong to the same physical on-track session."""
     if not candidates:
         return []
     ordered = sorted(
@@ -175,9 +129,6 @@ def group_split_sessions(
         ),
     )
 
-    # Token case is ignored: a recording whose file name RaceStudio folded
-    # to lower case (see scan_aim_tree) still belongs with its cased
-    # neighbours of the same run.
     def _same(a: str | None, b: str | None) -> bool:
         return (a or "").casefold() == (b or "").casefold()
 

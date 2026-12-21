@@ -52,7 +52,6 @@ from .statespace import (
 
 logger = logging.getLogger(__name__)
 
-# ------------------------------------------------------------ IR quality gate
 
 IR_MIN_SECONDS = 300
 IR_MIN_MEDIAN_C = 25.0
@@ -151,12 +150,6 @@ def gate_ir(stints: list[StintSeries], cars: tuple[str, ...] = ("Inferno 86",)) 
     return pd.DataFrame(rows)
 
 
-# ------------------------------------------------------------ model
-
-
-# ------------------------------------------------------------ model
-
-
 @dataclass(frozen=True)
 class TwoNodeParams:
     a_s: float  # K/s per unit q into the surface node
@@ -192,8 +185,6 @@ class TwoNodeParams:
 
 
 def _eig2(A: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Real eigen-decomposition ``A = P diag(λ) P⁻¹`` of the 2×2 compartment
-    matrix (``a12·a21 > 0`` guarantees real, distinct eigenvalues)."""
     a11, a12, a21, a22 = A[0, 0], A[0, 1], A[1, 0], A[1, 1]
     tr = a11 + a22
     det = a11 * a22 - a12 * a21
@@ -212,8 +203,6 @@ def _expm2(A: np.ndarray) -> np.ndarray:
 
 @dataclass
 class _Batch:
-    """All (stint, corner) series of one corner as padded ``(m, n)`` arrays,
-    from each series' anchor; ``valid`` marks the real samples."""
 
     Q: np.ndarray  # q
     V: np.ndarray  # speed m/s
@@ -287,12 +276,9 @@ def build_batch(
 
 
 def _modal_response(lam: float, z0: np.ndarray, zeq: np.ndarray) -> np.ndarray:
-    """Scalar recurrence ``z[k+1] = e^λ z[k] + (1 − e^λ) zeq[k]`` from
-    ``z[0] = z0`` in closed form (cumulative sum), vectorised over rows."""
     n = zeq.shape[1]
     k = np.arange(n, dtype=float)
     d = np.exp(lam)
-    # z[k] = e^{λk} (z0 + Σ_{j<k} (1 − d) zeq_j e^{−λ(j+1)})
     w = (1.0 - d) * zeq * np.exp(np.minimum(-lam * (k + 1.0), 600.0))[None, :]
     acc = np.concatenate([np.zeros((zeq.shape[0], 1)), np.cumsum(w, axis=1)[:, :-1]], axis=1)
     return np.asarray(np.exp(lam * k)[None, :] * (z0[:, None] + acc))
@@ -301,9 +287,6 @@ def _modal_response(lam: float, z0: np.ndarray, zeq: np.ndarray) -> np.ndarray:
 def _solve_constant(
     p: TwoNodeParams, b: _Batch, u1: np.ndarray, u2: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Exact per-second solution of ``x' = A x + u(t)`` with constant ``A``
-    and ``u`` held constant over each second: diagonalise and solve the two
-    decoupled modes in closed form (no loop over time)."""
     A = p.matrix()
     lam, P, Pinv = _eig2(A)
     Ainv = np.linalg.inv(A)
@@ -321,11 +304,7 @@ PICARD_ITERATIONS = 4
 
 
 def simulate_batch(p: TwoNodeParams, b: _Batch) -> tuple[np.ndarray, np.ndarray]:
-    """``(T_s, T_c)`` as ``(m, n)`` arrays. With ``beta > 0`` the surface
-    cooling coefficient varies with speed; the varying part is moved to the
-    input side, ``−δ(t)·(T_s − T_eff)`` with ``δ = b_sa·(f(V) − 1)``, and
-    the constant-coefficient solver is iterated (Picard) on the midpoint
-    surface temperature of the previous pass. Loop-free throughout."""
+    """``(T_s, T_c)`` as ``(m, n)`` arrays."""
     m, n = b.Q.shape
     u1 = p.a_s * b.Q + (p.b_sa * b.teff)[:, None]
     u2 = np.broadcast_to((p.b_c * b.teff)[:, None], (m, n))
@@ -366,14 +345,10 @@ def _simulate_reference_loop(
     return Ts, Tc
 
 
-# ------------------------------------------------------------ fit
-
 BETA_BOUNDS = (0.0, 20.0)
 
 
 def _bounds(q_typ: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    # Surface τ ~ 10–60 s, carcass τ ~ minutes; a_s sized for a ~40 K
-    # steady surface rise at typical q.
     b_sa0, b_sc0 = 1 / 40.0, 1 / 40.0
     a0 = 40.0 * (b_sa0 + b_sc0) / max(q_typ, 1e-6)
     x0 = [a0, b_sa0, b_sc0, 1 / 300.0, 1 / 600.0]
@@ -494,9 +469,6 @@ def fit_two_node_shared(
     )
 
 
-# ------------------------------------------------------------ scoring
-
-
 def score_two_node(stints: list[StintSeries], fit: TwoNodeFit) -> pd.DataFrame:
     """Lap-end gas/pressure residuals (anchor lap skipped) and per-stint
     surface MAE for held-out stints."""
@@ -562,9 +534,6 @@ def _summ(df: pd.DataFrame, label: str) -> str:
     return "\n".join(parts)
 
 
-# ------------------------------------------------------------ driver
-
-
 def _fit(
     stints: list[StintSeries],
     mode: str,
@@ -624,7 +593,6 @@ def run(
         f1 = fit_cells(train, v_corr=False, kappa=kappa_by_car)
         d1 = score_stints(test, f1)
         d1["fold"] = k
-        # mark the IR-valid subset in the single-node rows too
         ir_keys = {(r.session_id, r.stint_id, r.corner) for r in ok.itertuples()}
         d1["has_ir"] = [
             (a, b, c) in ir_keys for a, b, c in zip(d1["session_id"], d1["stint_id"], d1["corner"])

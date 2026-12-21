@@ -1,21 +1,4 @@
-"""Per-track-day extraction of run notes + logger file comments via ``claude -p``.
-
-One model call per track day receives both human inputs for the day — the
-free-form run-notes ``.txt`` file(s) from the OneDrive notes folder and the
-short "Long Comment" the driver typed into each AIM file (``sessions.comment``,
-dataset schema 5) — together with the list of logged sessions (id, local
-start time, car, track, laps). It returns one structured record per logged
-session: which notes block describes it, cold pressures, tire compound,
-track condition, setup changes, incidents. The model does the matching,
-which used to be a separate time-window step.
-
-The call is cached per day in ``data/tire_dataset/session_notes/<date>.json``
-(committed), keyed by the hashes of the prompt, the model, the notes text
-and the session listing: an unchanged day never re-invokes the model, and a
-day gains a re-parse when a session is added or a note edited. The flat
-table ``notes_matches.parquet`` is rebuilt from the caches every run; it is
-what the compound labelling and the notes validation read.
-"""
+"""Per-track-day extraction of run notes + logger file comments via ``claude -p``."""
 
 from __future__ import annotations
 
@@ -47,11 +30,6 @@ _PROMPT_RESOURCE = ("motorsports_data_notebook.tire_etl", "session_notes_prompt.
 _FILENAME_DATE_RE = re.compile(r"(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})")
 _FALLBACK_TZ = ZoneInfo("Asia/Tokyo")
 MATCHES_FILE = "notes_matches.parquet"
-
-
-# ---------------------------------------------------------------------------
-# Schema — mirrors the prompt exactly so validation is meaningful.
-# ---------------------------------------------------------------------------
 
 
 class CornerValue(BaseModel):
@@ -89,19 +67,8 @@ class DayData(BaseModel):
     sessions: list[SessionRecord] = Field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# Inputs: notes files by day, logged sessions by day
-# ---------------------------------------------------------------------------
-
-
 def infer_date_track_from_filename(path: Path) -> tuple[_date | None, str | None]:
-    """Best-effort ``(date, track_canonical)`` from a notes filename.
-
-    Note files are named for the day ("2026-04-04 Tsukuba.txt",
-    "Tsukuba KKSII 2026-04-04.txt"); the date in the name is authoritative.
-    A filename can contain several track-ish tokens ("2025-10-05-Sodegaura
-    Marutai"); the leftmost match wins.
-    """
+    """Best-effort ``(date, track_canonical)`` from a notes filename."""
     stem = path.stem
     d: _date | None = None
     m = _FILENAME_DATE_RE.search(stem)
@@ -222,11 +189,6 @@ def logged_sessions_by_day(dataset_root: Path) -> dict[_date, list[LoggedSession
     return out
 
 
-# ---------------------------------------------------------------------------
-# The model call and its cache
-# ---------------------------------------------------------------------------
-
-
 def _load_system_prompt() -> str:
     package, resource = _PROMPT_RESOURCE
     return importlib.resources.files(package).joinpath(resource).read_text()
@@ -269,7 +231,6 @@ def _invoke_claude_p(
 
 
 def _strip_code_fences(text: str) -> str:
-    """LLMs sometimes wrap JSON in ```json fences despite instructions."""
     t = text.strip()
     if t.startswith("```"):
         lines = t.splitlines()
@@ -282,7 +243,6 @@ def _strip_code_fences(text: str) -> str:
 
 
 def _validate_day(payload: object, sessions: list[LoggedSession]) -> DayData:
-    """Validate the model output and keep exactly one record per logged session."""
     data = DayData.model_validate(payload)
     wanted = {s.session_id for s in sessions}
     by_id: dict[str, SessionRecord] = {}
@@ -363,10 +323,6 @@ def parse_day(
     tmp.replace(cache_path)
     return ParsedDay(day=day, data=data, from_cache=False)
 
-
-# ---------------------------------------------------------------------------
-# The flat table
-# ---------------------------------------------------------------------------
 
 _MATCH_SCHEMA = pa.schema(
     [

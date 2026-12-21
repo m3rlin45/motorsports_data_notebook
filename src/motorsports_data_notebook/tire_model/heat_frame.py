@@ -1,42 +1,4 @@
-"""Which frame the pressure model's heat input is in (#376).
-
-``tyres`` (the default since the owner's promotion of 2026-11-26) rebuilds
-the lateral and longitudinal accelerations from each session's GPS laid on
-the committed track, in the frame a simulated lap is in
-(:mod:`.lapsim.tyres_frame`): what the tyres hold on the road's bank and
-``dV/dt`` with the grade. A model fitted on it is served a simulated lap
-with a frame factor of 1, and no sensor verdict is read anywhere.
-``sensor`` is the heat the model was fitted on before: the accelerations
-the sensor verdict chose for each 20 s window, the accelerometer or a
-GPS-derived fallback (:func:`~..tire_etl.kinematics.load_kinematics`); it
-is kept for comparison (``--heat-frame sensor``), and only there does a
-frame factor exist.
-
-The frame is a query-time choice, never the extractor's. Every loader of
-the fit's kinematics goes through :func:`load_heat_kinematics`, which reads
-the frame set by :func:`using` (``tyres`` outside any); a function that
-takes ``heat_frame=None`` means the frame in force (:func:`resolve`). A
-fitted model records it as ``heat_input.frame`` (absent: ``sensor``, a
-model fitted before the option existed), and the scorers set it from the
-model they are given (:func:`frame_of`). The lap-sim gates other than the
-standing holdout read heat in the frame of the committed
-``tire_model.json`` (:func:`model_frame`), the model they compare with.
-
-Where the tyres' frame cannot be built as such, it says so and falls back
-(:func:`fallbacks`; a warning once per layout or session, and the fitted
-model's ``heat_input.frame_fallbacks``):
-
-- a layout with no committed track in ``data/lapsim/tracks/`` (a new
-  circuit, before gate B2 has built and committed its track): its sessions
-  are in the ground frame, bank and grade 0;
-- a session with no GPS geometry (no layout, a layout the lap simulation's
-  geometry does not know, or no GPS family): it has no heat in this frame
-  and is left out of the fit. (The fit already leaves out a session with no
-  track, :func:`~.warmup_table._load_filtered_laps`.)
-
-A dataset root with no sessions table cannot be placed at all: that is a
-:class:`HeatFrameError`, never a silent skip.
-"""
+"""Which frame the pressure model's heat input is in (#376)."""
 
 from __future__ import annotations
 
@@ -70,15 +32,8 @@ _LEFT_OUT: dict[str, str] = {}
 
 
 def fallbacks(session_ids: set[str] | None = None) -> dict[str, Any]:
-    """What the tyres' frame fell back on in this process, for the
-    sessions ``session_ids`` (all when None): ``ground_frame_layouts``
-    (layout -> its sessions put in the ground frame: no committed track,
-    or no track of its own where :func:`laid_on` says so)
-    and ``left_out_sessions`` (session -> why it has no heat in this
-    frame)."""
     keep = (lambda s: True) if session_ids is None else (lambda s: s in session_ids)
     grounds = {lay: set(sids) for lay, sids in _GROUND.items()}
-    # a layout whose own track (laid_on) could not be built: all its sessions
     for lay in sorted(k for k, v in (_STATE.get("tracks") or {}).items() if v is None):
         own = grounds.setdefault(lay, set())
         for layouts in _LAYOUTS.values():
@@ -163,11 +118,10 @@ def using(frame: str, tracks_dir: Path | None = None) -> Iterator[str]:
 
 @contextmanager
 def laid_on(tracks: "Mapping[str, TrackModel | None]") -> Iterator[None]:
-    """Inside the block a session of a layout of ``tracks`` is laid on that
-    track in the tyres' frame (None: the ground frame, said so in
-    :func:`fallbacks`) in place of the layout's committed one: a fold's own
-    tracks, built without the sessions it holds out. Restored on the way
-    out."""
+    """Inside the block a session of a layout of ``tracks`` is laid on that track in the tyres' frame
+    (None: the ground frame, said so in :func:`fallbacks`) in place of the layout's committed one:
+    a fold's own tracks, built without the sessions it holds out.
+    """
     before = _STATE.get("tracks"), _STATE.get("laid")
     _STATE["tracks"] = dict(tracks)
     _STATE["laid"] = {}  # what a session laid on one of them is, inside the block
@@ -306,8 +260,6 @@ def lay_heat(inputs: HeatInputs, track: "TrackModel | None") -> "pa.Table | None
     over = _STATE.get("tracks") or {}
     laid = _STATE.get("laid")
     if laid is not None and track is not None and over.get(layout) is track:
-        # a track of laid_on's: the session laid on it once in the block
-        # (its fit and its pace model both read it)
         from .lapsim.session_lay import laid_columns_of, session_lay
         from .lapsim.tyres_frame import with_laid
 
@@ -330,13 +282,10 @@ def lay_heat(inputs: HeatInputs, track: "TrackModel | None") -> "pa.Table | None
 def laid_rows(
     root: str, session_id: str, track: "TrackModel", inputs: "Callable[[], HeatInputs]"
 ) -> "tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None":
-    """What :func:`lay_heat` lays on ``track``, one of :func:`laid_on`'s,
-    before it is put in the kinematics' table
-    (:func:`.lapsim.tyres_frame.laid_columns`): kept for the block, as
-    :func:`lay_heat` keeps it, so a session is laid on the fold's track
-    once whichever asks first. ``inputs`` makes the session's
-    :class:`HeatInputs` when they are needed. None where :func:`lay_heat`
-    has no table."""
+    """What :func:`lay_heat` lays on ``track``, one of :func:`laid_on`'s, before it is put in the
+    kinematics' table (:func:`.lapsim.tyres_frame.laid_columns`): kept for the block, as
+    :func:`lay_heat` keeps it, so a session is laid on the fold's track once whichever asks first.
+    """
     laid = _STATE.get("laid")
     if laid is None:
         raise RuntimeError("laid_rows is for a track of laid_on's, inside its block")
@@ -346,7 +295,6 @@ def laid_rows(
     from .lapsim.geometry import LAYOUTS
     from .lapsim.session_lay import laid_columns_of, session_lay
 
-    # the session's own part, kept for the run: its inputs are read once
     got = session_lay(key[0], str(session_id), inputs)
     if not got.has_kin:
         return None
@@ -375,13 +323,6 @@ def is_laid_on(track: "TrackModel | None") -> bool:
 def load_heat_kinematics(
     root: Path, session_id: str, frame: str | None = None
 ) -> "pa.Table | None":
-    """The session's kinematics as the fit reads them, in ``frame`` (the
-    one in force when None): ``load_kinematics`` itself for ``sensor``;
-    for ``tyres`` the same clock, laps and speed with both accelerations
-    rebuilt from GPS and the track (:func:`.lapsim.tyres_frame.tyres_kinematics`).
-    None when the session has no usable series in that frame. Two steps:
-    what is of the session alone (:func:`heat_inputs`) and its laying on
-    the track (:func:`lay_heat`)."""
     inputs = heat_inputs(root, session_id, frame)
     if inputs.kin is None or inputs.frame == SENSOR:
         return inputs.kin
