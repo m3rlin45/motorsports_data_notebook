@@ -90,10 +90,10 @@ const key = (place) => ({ place, createdAt: "2026-12-17T01:02:03Z", lastUsedAt: 
 
 test("with one key the home page asks for the second before anything else, and shows no team", () => {
   const view = plain(page.homeView({ name: "Operator", keys: [key(1)], secondKeyNeeded: true, teams: [{ name: "alpha", status: "active" }] }));
-  assert.equal(view.notice, "Enrol your second security key before anything else. Keep the two apart.");
+  assert.equal(view.notice, "Register a second security key to continue. Store it separately from your first key.");
   assert.equal(view.teams, null);
   assert.equal(view.canAddKey, true);
-  assert.match(view.keys[0], /^Key 1: enrolled .+, last used never$/);
+  assert.match(view.keys[0], /^Key 1: registered .+, last used never$/);
 });
 
 test("with two keys the home page shows the teams, as text, and four keys are the most", () => {
@@ -105,8 +105,8 @@ test("with two keys the home page shows the teams, as text, and four keys are th
 
 test("an action's line says what it was for, who asked, how it stands and how it ended, as text", () => {
   const action = { what: "Make the team <i>New</i>", operator: "Ada Operator", askedAt: "2026-12-17T01:02:03Z", stands: "running", outcome: null };
-  assert.match(page.actionLine(action), /^Make the team <i>New<\/i>: asked by Ada Operator, .+; running$/);
-  assert.match(page.actionLine({ ...action, stands: "ended", outcome: "make-team: made team 1." }), /; ended\. make-team: made team 1\.$/);
+  assert.match(page.actionLine(action), /^Make the team <i>New<\/i>\. Requested by Ada Operator on .+ \(running\)$/);
+  assert.match(page.actionLine({ ...action, stands: "ended", outcome: "make-team: made team 1." }), /\(ended\)\. make-team: made team 1\.$/);
 });
 
 test("a form sends its fields by name, as typed", () => {

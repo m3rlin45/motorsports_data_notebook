@@ -13,31 +13,29 @@
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <p id="opening">Getting sign-in ready…</p>
+      <p id="opening">Preparing sign-in…</p>
       <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
 
       <section id="ready" hidden>
         <p>
-          Sign in with the passkey you saved for your account. Your phone or computer will ask for
-          your fingerprint, your face or its screen lock.
+          Use your passkey to sign in.
         </p>
         <button id="sign-in" type="button">Sign in with a passkey</button>
       </section>
 
       <section id="teams" class="teams" hidden>
-        <p id="teams-question">Which team are you signing in to?</p>
+        <p id="teams-question">Choose a team</p>
         <ul id="team-list"></ul>
       </section>
 
       <section id="no-team" hidden>
-        <p>Your account is not a member of any team now.</p>
-        <p>To join one, ask its owner or an admin for an invitation.</p>
+        <p>You aren't a member of an active team. Ask a team owner or admin for an invitation.</p>
       </section>
 
       <p id="going" hidden>Signing you in…</p>
 
       <section id="no-app" hidden>
-        <p>Sign-in starts from the app.</p>
+        <p>Open the app to sign in.</p>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>
@@ -45,7 +43,7 @@
 
       <p class="aside"><a id="app" hidden>Back to app</a></p>
       <p class="aside"><a href="/account">Your account</a></p>
-      <p class="aside"><a href="/recover">Lost every passkey? Recover your account by email.</a></p>
+      <p class="aside"><a href="/recover">Lost access to all your passkeys? Recover your account by email.</a></p>
     </main>
   </body>
 </html>

@@ -13,31 +13,30 @@
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <noscript><p class="problem">This page needs JavaScript to ask for a link.</p></noscript>
+      <noscript><p class="problem">Enable JavaScript to request a recovery link.</p></noscript>
 
       <section id="asking" class="asking">
         <p>
-          Lost every passkey? Give your account's email address, and a link to recover the account
-          is mailed to it. Opening the link lets you save a new passkey.
+          Enter your account's email address to request a recovery link and set up a new passkey.
         </p>
-        <label for="address">Email</label>
+        <label for="address">Email address</label>
         <input id="address" type="email" autocomplete="email" maxlength="254" required>
-        <button id="ask" type="button">Mail me a link</button>
+        <button id="ask" type="button">Send recovery email</button>
       </section>
 
       <p id="sending" hidden>Sending…</p>
 
       <section id="asked" hidden>
         <p>
-          If an account has this address, a link to recover it is on its way. It works once,
-          within 30 minutes. If nothing arrives in a few minutes, look in spam, then ask again (at
-          most 3 links a day).
+          If an account uses this email address, we'll send a one-time recovery link that expires
+          in 30 minutes. Check your spam folder if it doesn't arrive. You can request up to 3
+          links in 24 hours.
         </p>
         <button id="different-email" type="button">Use a different email</button>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>
-      <p class="aside"><a id="back-to-sign-in" href="/account">Back to sign in</a></p>
+      <p class="aside"><a id="back-to-sign-in" href="/account">Your account</a></p>
     </main>
   </body>
 </html>

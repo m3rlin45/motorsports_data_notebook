@@ -723,7 +723,7 @@ to the web app, in three steps:
 |---|---|
 | The web app's `/invited` | Hosting serves it with the same five page headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
 | The sign-in host's `/invitation` | removes the fragment from the address bar and opens the invitation only when it contains the team and token, the web app's 32-byte PKCE challenge and its 16-byte state. The page holds the fragment's values in memory. Reloading asks for the link again. Hosting serves the page with a content policy that allows the host's own scripts, stylesheets and requests and with `Cache-Control: no-store` |
-| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s. An invitation of a team being deleted opens nothing and answers `{"teamDeleting":true}`, which the page shows as "This team cannot be joined now." (#433, ruling 107) |
+| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s. An invitation of a team being deleted opens nothing and answers `{"teamDeleting":true}`, which the page shows as "This team is unavailable." (#433, ruling 107) |
 | `POST /api/invitation/accept` | given the browser's answer to the ceremony, and to a registration's the birth date and the country the person declared ("Who may join" below): in one transaction the ceremony is used, the invitation closed and its address cleared, and, to a registration's, the account (its address the invitation's, verified by the link, with what it declared), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; to an assertion's, what "Accepting with an account" says. Answers the pass and the team. A refusal makes no pass |
 
 - **What the person sees where it does not sign in.** Enrolling stands whatever comes after it:
@@ -784,7 +784,7 @@ team only by an invitation to its own address.
   the passkey again under the hold, since a recovery deletes passkeys; the account named as who
   acts; the invitation closed by the one update that finds it pending; the membership with the invitation's role and person, scoped where it is
   and with the consent it carries (its audit row the trigger's, naming the account as `user`); the account's events `passkey used` and `joined`
-  (naming the team, the invitation and the passkey; "Joined a team by an invitation" on the
+  (naming the team, the invitation and the passkey; "Joined a team by invitation" on the
   account's page); the account's pass. Nothing of its other teams, its sign-ins or its other
   passkeys is touched. A refusal commits what came before it and nothing more (above). A
   membership that is ended counts: its account and person
@@ -1083,8 +1083,8 @@ it is in, which is a stated limit.
 account's pass and names no team) and shows the account's address, its passkeys and its last 50
 security events as text under **Login history**. The page uses team names from sign-in to label
 enrollment, sign-in and sign-out events. It leaves out technical details and uses a general label
-when it has no team name. The page lets the person ask for a new address. The sign-in and members
-pages link to it as **Your account**.
+when it has no team name. The page offers **Send verification email** for changing the account's
+email address. The sign-in and members pages link to it as **Your account**.
 
 | | |
 |---|---|
@@ -1322,7 +1322,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   it, as they alone see members' addresses, which a change of address writes into the log
   (#433, ruling 100); the owner may rule otherwise. The members page shows it in a section of its
   own, closed until it is asked for and read again from its newest entry whenever the team is
-  shown afresh: newest first, 50 entries at a time, "Show older" asking for the page after the
+  shown afresh: newest first, 50 entries at a time, **Show older activity** asking for the page after the
   last entry shown (by its id: an entry's id is a version 7 UUID, so the table's key reads the
   entries in the order they were written, and no index is added); no search. The page puts words
   to each action from a fixed table and shows an action it has none for as written, never leaving
@@ -1661,24 +1661,24 @@ infra/bootstrap/support_person.sh staging list
   a replaced ended row writes its `membership removed` row just before. **Nobody is mailed** (ruling
   15): the team tells support where it asked for help.
 - **What ends it**: its end (the guard refuses from the next statement, and the team chooser drops
-  the team); "End now" on the members page, which is the removal (`/api/members/remove`: the owner
+  the team); **End access** on the members page, which is the removal (`/api/members/remove`: the owner
   or an admin, a support membership being a viewer's; never a break-glass, below), ending its sign-ins, passes and codes there;
   the person taken off the list (`remove`: the account held where it exists, the list's row `for
   update`, the account's support memberships read across teams, each team's lock in team order,
   then, as the operator, every one removed with the account's passes, codes and sign-ins in that
   team and an event `support ended` for each team); the account's deletion; the team no longer
   active. A natural end writes nothing and revokes nothing (the guard refuses by `ends_at` alone): the "made" row says until when. So a grant, whatever it replaces, first ends every pass, code and sign-in the account still holds for the team, as a removal does and in the same order (after the membership, the account held), and a sign-in of an ended grant is never admitted again. An invitation cannot bring such an account back: its acceptance refuses an account with any membership of the team, ended ones included (`MembershipOfAccountOrPerson`). A team cannot extend a
-  grant; it grants again after the end. "End now" on support that has ended or was ended by
+  grant; it grants again after the end. **End access** on support that has ended or was ended by
   someone else is no error for whoever pressed it: the page reads the team again.
-- **The page** (the block "Inferno Racing support", to an owner and an admin): Who (the list),
-  What they are to look at, For how long (hours, 24 first), then the question "Let NAME see TEAM
-  until TIME?" before anything is sent. A support membership is shown as "Inferno Racing support:
-  NAME. Why: REASON. Ends TIME." with "End now", labelled from the membership's own columns
+- **The page** shows the **Inferno Racing support** section to owners and admins. The form asks
+  for a **Support staff member**, a **Reason for access**, and a **Duration (hours)**, with 24 hours
+  selected by default. The confirmation names the person, team
+  and end time before granting read-only access. The support membership shows the staff member's
+  name, reason and end time, with **End access**, labelled from the membership's own columns
   (`support_reason`, and `by_operator`) and named by the list's latest row for the account, never
   by the person's name, which the web server can write; the account's address is shown as for any
-  member. A break-glass (`by_operator`, below) reads "Inferno Racing support: NAME, let in by
-  Inferno Racing without your team's consent." and "Only Inferno Racing can end it.", with no
-  "End now".
+  member. A break-glass (`by_operator`, below) says Inferno Racing granted emergency access without
+  the team's consent and that only Inferno Racing can end it.
 - **Races, tested with real concurrency** (`SupportLockTests`): two grants of one account (one
   grants, one is refused); a grant against the person's removal from the list, both orders (never
   a live membership of a person off the list); against the support account's deletion; against
@@ -1814,8 +1814,8 @@ The pages' entry and return paths are shown below (#765).
 | Web `/signed-in` | The sign-in service returns the browser here. A successful callback returns to home. A callback that cannot finish offers a home link. |
 | Sign-in host `/account` | **Your account** opens it. It verifies the person's passkey. **Back to app** returns to home, and **Recover account** opens recovery before signing in. |
 | Sign-in host `/members` | **Members** opens it with a team hint. Passkey verification and the current membership determine access. **Back to app** returns to home. |
-| Web `/invited` and sign-in host `/invitation` | The team invitation email opens the first page, which takes the person to the second. Accepting continues the sign-in, and an invalid invitation offers **Back to app**. |
-| Sign-in host `/recover` and `/recovery` | **Recover account** asks for an email. **Use a different email** opens a blank form. **Back to sign in** leads to passkey sign-in on Account. The mailed link opens `/recovery`, where saving the replacement passkey offers a link to the app. |
+| Web `/invited` and sign-in host `/invitation` | The team invitation email opens the first page, which takes the person to the second. Choose **Create passkey and join** or **Join with your passkey**. Accepting continues the sign-in, and an invalid invitation offers **Back to app**. |
+| Sign-in host `/recover` and `/recovery` | **Recover account** asks for an email. **Use a different email** opens a blank form. **Your account** opens the account page. The mailed link opens `/recovery`, where saving the replacement passkey offers a link to the app. |
 | Sign-in host `/address` | The new address's mail opens it after Account requests a change. **Back to your account** returns to Account. |
 | Operator tool `/` | The operator uses the separate IAP-protected origin documented under “The master tool”. |
 

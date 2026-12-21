@@ -11,13 +11,13 @@
 
 const messages = {
   noPasskeys:
-    "This browser cannot use a passkey. Sign in on a recent phone or computer, in its usual browser.",
+    "Passkeys are unavailable in this browser. Try signing in with another browser or device.",
   cancelled:
-    "You were not signed in: the passkey was cancelled, or took too long. Press the button to try again.",
-  notSignedIn: "That passkey could not sign you in. Press the button to try again.",
-  notFinished: "Your sign-in did not finish. Press the button to sign in again.",
-  pressAgain: "Press the button again to sign in.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+    "Passkey verification was canceled or timed out. Try signing in again.",
+  notSignedIn: "We couldn't verify that passkey. Try signing in again.",
+  notFinished: "We couldn't finish signing you in. Try again.",
+  pressAgain: "Select Sign in with a passkey again.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
 const request = readRequest();
@@ -120,10 +120,10 @@ function list(pass, teams, deleting) {
     if (team.own) {
       const link = document.createElement("a");
       link.href = "/account";
-      link.textContent = "Restore it on your account page.";
-      item.append(name, ": you are deleting it. ", link);
+      link.textContent = "Restore team";
+      item.append(name, " is scheduled for deletion. ", link);
     } else {
-      item.append(name, ": being deleted by its owner.");
+      item.append(name, " is scheduled for deletion by its owner.");
     }
     items.append(item);
   }

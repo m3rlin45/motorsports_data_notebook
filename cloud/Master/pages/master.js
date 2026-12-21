@@ -11,21 +11,21 @@
 "use strict";
 
 const texts = {
-  touch: "Inferno Racing: operator. Touch your security key.",
-  secondKey: "Enrol your second security key before anything else. Keep the two apart.",
-  enrol: "Enrol your security key. It is the first of two: the second is enrolled once you are signed in.",
-  enrolGone: "This enrolment link has been used, has expired, or is not one. Ask for a new one.",
-  refused: "That did not work. Nothing was changed.",
-  lost: "The service did not answer. Reload the page; if Google asks you to sign in again, do.",
-  approve: "Touch a security key you have already enrolled, to let the new one in.",
-  newKey: "Now touch the new security key.",
-  added: "The new key is enrolled.",
+  touch: "Follow your browser's prompt to use your security key.",
+  secondKey: "Register a second security key to continue. Store it separately from your first key.",
+  enrol: "Register your first security key. You'll add a second key after signing in.",
+  enrolGone: "We couldn't register your security key. Reopen your registration link or request a new one.",
+  refused: "We couldn't complete that request.",
+  lost: "We couldn't reach the service. Reload the page and sign in to Google if prompted.",
+  approve: "Verify with a registered security key to add a new one.",
+  newKey: "Follow your browser's prompt to register the new security key.",
+  added: "Security key registered.",
   signedOut: "You are signed out.",
-  asked: "Read what it will do, then touch your security key to do it.",
-  approved: "Approved. The action is being done.",
+  asked: "Review the action, then approve it with your security key.",
+  approved: "Approved. The job has started.",
   approvedOnly: "Approved.",
-  notStartedAgain: "The job did not start again. The action still waits for it, for an hour from its approval.",
-  waiting: "The action has not ended yet. Its line below says how it stands.",
+  notStartedAgain: "The job still couldn't start. The approval expires one hour after it was given.",
+  waiting: "The action is still pending. Check the action history for its status.",
 };
 
 // The request every write of the page makes: JSON, the write header the service holds every page's
@@ -134,7 +134,7 @@ function when(text) {
 function homeView(home) {
   return {
     name: home.name,
-    keys: home.keys.map((key) => "Key " + key.place + ": enrolled " + when(key.createdAt) + ", last used " + when(key.lastUsedAt)),
+    keys: home.keys.map((key) => "Key " + key.place + ": registered " + when(key.createdAt) + ", last used " + when(key.lastUsedAt)),
     notice: home.secondKeyNeeded ? texts.secondKey : null,
     teams: home.secondKeyNeeded || home.teams === null ? null : home.teams.map((team) => team.name + " (" + team.status + ")"),
     canAddKey: home.keys.length < 4,
@@ -144,7 +144,7 @@ function homeView(home) {
 // An action's line in the record: what it was for, who asked and when, how it stands, and how it
 // ended where it has.
 function actionLine(action) {
-  const line = action.what + ": asked by " + action.operator + ", " + when(action.askedAt) + "; " + action.stands;
+  const line = action.what + ". Requested by " + action.operator + " on " + when(action.askedAt) + " (" + action.stands + ")";
   return action.outcome === null ? line : line + ". " + action.outcome;
 }
 
@@ -213,7 +213,7 @@ if (typeof document !== "undefined") {
     list.replaceChildren(
       ...answer.body.supportList.map((person) => {
         const item = Object.assign(document.createElement("li"), { textContent: person.name + " " });
-        const off = Object.assign(document.createElement("button"), { type: "button", textContent: "Take off the list" });
+        const off = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove from support list" });
         off.addEventListener("click", () => ask("/api/actions/support-person/remove", { supportPerson: person.id }));
         item.append(off);
         return item;

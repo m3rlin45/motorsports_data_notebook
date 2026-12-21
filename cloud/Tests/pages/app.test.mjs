@@ -637,8 +637,8 @@ test("/signed-in does not reload when the kept mark changes while it finishes", 
 });
 
 for (const [what, set, said] of [
-  ["no crypto.subtle", (browser) => (browser.subtle = false), /needs a recent browser, on a secure \(https\) address/],
-  ["the site's storage refused", (browser) => (browser.storing = false), /does not let the page keep what signing in needs/],
+  ["no crypto.subtle", (browser) => (browser.subtle = false), /Open the app over HTTPS/],
+  ["the site's storage refused", (browser) => (browser.storing = false), /Allow this site to store data/],
 ]) {
   test(`home signed out where the browser cannot sign in (${what}) says why and offers no "Sign in"`, async () => {
     const browser = new Browser();
@@ -711,7 +711,7 @@ test("a code that comes back with a state this tab did not make is not redeemed,
   await settle();
 
   assert.deepEqual(page.sent, []);
-  assert.match(page.text("problem"), /could not be finished here/);
+  assert.match(page.text("problem"), /Finish signing in in the tab where you started/);
   assert.equal(browser.cookie, null);
   assert.equal(browser.mark, null);
 });
@@ -789,7 +789,7 @@ test("an invitation's link opened on an origin the page's table does not hold: i
     assert.equal(tab.page, page, origin);
     assert.equal(tab.atSignInHost, null, origin);
     assert.deepEqual(page.sent, [], origin);
-    assert.match(page.text("problem"), /cannot be accepted at this address/, origin);
+    assert.match(page.text("problem"), /This site can't accept invitations/, origin);
     assert.equal(page.shown("opening"), false, origin);
     assert.equal(tab.session.getItem("inferno.sign-in"), null, origin);
     assert.ok(!heldAnywhere(browser, tab).includes(invitedToken), origin);
@@ -805,7 +805,7 @@ test("the page opened without an invitation asks for the link and sends nothing"
 
     assert.deepEqual(page.sent, [], hash);
     assert.equal(tab.atSignInHost, null, hash);
-    assert.match(page.text("problem"), /opens from the link in your invitation/, hash);
+    assert.match(page.text("problem"), /Open the link from your invitation email/, hash);
     assert.equal(page.shown("back-to-app"), true, hash);
     assert.equal(page.document.getElementById("back-to-app").href, "/", hash);
     assert.equal(tab.session.getItem("inferno.sign-in"), null, hash);

@@ -9,17 +9,17 @@
 "use strict";
 
 const messages = {
-  noLink: "This page opens from the link in a mail that confirms a new address. Open the link from the mail again.",
+  noLink: "Open the link from your verification email.",
   noPasskeys:
-    "This browser cannot use a passkey. Open the link on a recent phone or computer, in its usual browser.",
+    "This browser cannot use a passkey. Open the link in another browser or on another device.",
   cancelled:
-    "Nothing was changed: the passkey was cancelled, or took too long. Press the button to try again.",
-  notSignedIn: "That passkey could not sign you in. Press the button to try again.",
+    "Passkey verification was canceled or timed out. Try confirming again.",
+  notSignedIn: "We couldn't verify that passkey. Try confirming again.",
   refused:
-    "The address was not changed. The link may have been used, replaced by a newer one or expired, " +
-    "the address may have been taken, or the passkey may be another account's than the one that asked.",
-  pressAgain: "Press the button again to confirm.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+    "We couldn't change your email address. Request a new link and confirm " +
+    "with a passkey for the account that requested it.",
+  pressAgain: "Select Confirm with a passkey again.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
 const token = readLink();

@@ -130,12 +130,12 @@ test("an address the service refuses can be corrected, and a service that does n
   await settle();
   assert.equal(page.shown("asked"), false);
   assert.equal(page.found.get("ask").disabled, false);
-  assert.match(page.text("problem"), /not an email address/);
+  assert.match(page.text("problem"), /Check the email address/);
 
   answers["/api/recovery/ask"] = undefined;
   page.found.get("ask").fire("click");
   await settle();
-  assert.match(page.text("problem"), /Something went wrong on our side/);
+  assert.match(page.text("problem"), /The service is temporarily unavailable/);
   assert.equal(page.sent.length, 2);
 });
 
@@ -166,7 +166,7 @@ test("an empty address is not sent", async () => {
   await settle();
 
   assert.equal(page.sent.length, 0);
-  assert.match(page.text("problem"), /Give your account's email address/);
+  assert.match(page.text("problem"), /Enter your account's email address/);
 });
 
 test("Use a different email reopens the form and sends only after a new submission", async () => {
@@ -233,7 +233,7 @@ test("a link that is used, replaced or expired says so and offers a new one", as
   await settle();
 
   assert.equal(page.shown("recovering"), false);
-  assert.match(page.text("problem"), /used, replaced by a newer one, or has expired/);
+  assert.match(page.text("problem"), /recovery link is no longer valid/);
   assert.equal(page.shown("ask-again"), true);
   assert.equal(page.found.get("ask-again").href, "/recover");
 });
@@ -244,7 +244,7 @@ test("a page opened without a token asks for the mail's link and sends nothing",
     await settle();
 
     assert.equal(page.sent.length, 0, hash);
-    assert.match(page.text("problem"), /opens from the link in a recovery mail/, hash);
+    assert.match(page.text("problem"), /Open the link from your recovery email/, hash);
     assert.equal(page.shown("ask-again"), true, hash);
   }
 });
@@ -264,7 +264,7 @@ test("a passkey the service did not take is not kept, and a fresh ceremony is op
   page.found.get("save").fire("click");
   await settle();
 
-  assert.match(page.text("problem"), /could not be saved/);
+  assert.match(page.text("problem"), /couldn't save your new passkey/);
   assert.equal(page.shown("saved"), false);
   assert.deepEqual(page.sent.map((request) => request.path), ["/api/recovery/open", "/api/recovery/finish", "/api/recovery/open"]);
 });

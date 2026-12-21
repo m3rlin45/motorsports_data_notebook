@@ -17,51 +17,47 @@
       <noscript><p class="problem">This page needs JavaScript to use a passkey.</p></noscript>
 
       <section id="invited" class="invited" hidden>
-        <p>You are invited to join <strong id="team"></strong> as <strong id="role"></strong>.</p>
+        <p>You've been invited to join <strong id="team"></strong> as <strong id="role"></strong>.</p>
         <dl>
           <dt>Name</dt>
           <dd id="person"></dd>
-          <dt>Email</dt>
+          <dt>Email address</dt>
           <dd id="address"></dd>
         </dl>
         <div id="declare" class="declare" hidden>
           <p>
-            First, your date of birth and the country where you live. They are used only to check the
-            ages of 13, 16 and 18 (to have an account, to join without a parent or guardian agreeing,
-            to own a team) and whether the service is offered where you live. Both are kept with
-            your account and are not shown to your team: if its owner tries to hand the team over
-            to you, they learn only whether you can own it.
+            Enter your date of birth and country of residence so we can check whether you're
+            eligible to join. You must be at least 13 to have an account and at least 18 to own
+            a team. If you're under 16, you need a parent or guardian's consent to join.
+            We store these details with your account. Team owners see only whether you qualify
+            to take ownership when they try to transfer a team to you.
           </p>
           <label for="birth-date">Date of birth</label>
           <input id="birth-date" type="date" min="1900-01-01" autocomplete="bday" required>
-          <label for="country">Country where you live</label>
+          <label for="country">Country of residence</label>
           <select id="country" autocomplete="country" required>
             <option value="">Choose a country</option>
           </select>
         </div>
         <p id="to-enrol">
-          To accept, save a passkey for this address. Your phone or computer will ask for your
-          fingerprint, your face or its screen lock. No password is made.
+          Your new passkey will let you sign in to this account.
         </p>
         <p id="to-sign-in" hidden>
-          This address already has an account. To accept, use its passkey: your phone or computer
-          will ask for your fingerprint, your face or its screen lock.
+          Use a passkey for the account at this email address to accept the invitation.
         </p>
-        <button id="save" type="button">Save a passkey</button>
+        <button id="save" type="button">Create passkey and join</button>
       </section>
 
       <p id="going" hidden>Signing you in…</p>
 
       <section id="saved" hidden>
-        <p>Your passkey is saved and you are a member of the team.</p>
-        <p>Sign in with it from the app.</p>
-        <a id="app" class="action" href="/">Go to the app</a>
+        <p>You've joined the team. Open the app and sign in with your new passkey.</p>
+        <a id="app" class="action" href="/">Open the app</a>
       </section>
 
       <section id="joined" hidden>
-        <p>You are a member of the team.</p>
-        <p>Sign in from the app to open it.</p>
-        <a id="app-joined" class="action" href="/">Go to the app</a>
+        <p>You've joined the team. Open the app to sign in.</p>
+        <a id="app-joined" class="action" href="/">Open the app</a>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>

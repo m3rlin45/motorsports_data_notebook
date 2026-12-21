@@ -151,10 +151,10 @@ test("a team being deleted is listed under the teams to pick, with no button, an
   assert.equal(items.length, 3);
   assert.equal(items[0].children[0].tag, "button");
   assert.equal(items[1].className, "deleting");
-  assert.equal(textOf(items[1]), "<b>Bravo</b>: you are deleting it. Restore it on your account page.");
+  assert.equal(textOf(items[1]), "<b>Bravo</b> is scheduled for deletion. Restore team");
   assert.equal(items[1].children[0].textContent, "<b>Bravo</b>");
   assert.equal(items[1].children[2].href, "/account");
-  assert.equal(textOf(items[2]), "Charlie Racing: being deleted by its owner.");
+  assert.equal(textOf(items[2]), "Charlie Racing is scheduled for deletion by its owner.");
   assert.equal(page.found.get("team-list").querySelectorAll("button").length, 1);
 });
 
@@ -164,7 +164,7 @@ test("an account whose one team is being deleted is shown it, not told it has no
   assert.equal(page.shown("no-team"), false);
   assert.equal(page.shown("teams"), true);
   assert.equal(page.shown("teams-question"), false);
-  assert.equal(page.text("team-list"), "Alpha Racing: you are deleting it. Restore it on your account page.");
+  assert.equal(page.text("team-list"), "Alpha Racing is scheduled for deletion. Restore team");
   assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
 });
 

@@ -13,31 +13,30 @@
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <p id="opening">Getting sign-in ready…</p>
+      <p id="opening">Preparing sign-in…</p>
       <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
 
       <section id="ready" hidden>
         <p>
-          Sign in with your passkey to see your team's members and its pending invitations. Your
-          phone or computer will ask for your fingerprint, your face or its screen lock.
+          Sign in to manage your team or view the invitations you've sent.
         </p>
         <button id="sign-in" type="button">Sign in with a passkey</button>
       </section>
 
       <section id="teams" class="teams" hidden>
-        <p>Which team's members?</p>
+        <p>Choose a team</p>
         <ul id="team-list"></ul>
       </section>
 
       <section id="no-team" hidden>
-        <p>This page is for a team's owner, its admins and its engineers, and your account is none of these in any team now.</p>
+        <p>You need to be a team owner, admin, or engineer to use this page.</p>
       </section>
 
-      <p id="reading" hidden>Opening the team…</p>
+      <p id="reading" hidden>Loading your team…</p>
 
       <section id="team" class="team" hidden>
         <h2 id="team-name"></h2>
-        <p>You are <strong id="role"></strong> here.</p>
+        <p>You are <strong id="role"></strong> on this team.</p>
         <p id="done" class="done" role="status" hidden></p>
 
         <section id="members-part">
@@ -46,17 +45,15 @@
         </section>
 
         <h2 id="invitations-title">Pending invitations</h2>
-        <p id="no-invitations" hidden>None.</p>
+        <p id="no-invitations" hidden>No pending invitations.</p>
         <ul id="invitations" class="people"></ul>
 
         <section id="support-part" hidden>
           <h2>Inferno Racing support</h2>
           <p>
-            Let someone from Inferno Racing see this team, to help with something you asked about.
-            They see what a viewer sees in the app, which today is the team's name and their own,
-            change nothing, and are let in for the time you choose: 72 hours at most. Your owner and
-            admins see them here, and you can end it at any time. Nobody is mailed: tell them
-            yourself, where you asked for help.
+            Grant a support staff member read-only access for up to 72 hours. The team owner and
+            admins can see and end this access here. Contact the support staff member where you
+            requested help to let them know.
           </p>
           <ul class="people"><li id="support-entry"></li></ul>
         </section>
@@ -67,15 +64,15 @@
         </section>
 
         <section id="audit-part" hidden>
-          <h2>What was done in this team</h2>
+          <h2>Team activity log</h2>
           <p>
-            Who changed the team's members, invitations and support, and when, newest first. It goes
-            back 180 days: older entries are deleted. The owner and admins see it.
+            The team owner and admins can review the last 180 days of changes to members, invitations,
+            and support access.
           </p>
-          <button id="audit-show" type="button">Show what was done</button>
-          <p id="audit-none" hidden>Nothing yet.</p>
+          <button id="audit-show" type="button">Show activity</button>
+          <p id="audit-none" hidden>No team activity yet.</p>
           <ul id="audit" class="people"></ul>
-          <button id="audit-more" type="button" hidden>Show older</button>
+          <button id="audit-more" type="button" hidden>Show older activity</button>
         </section>
       </section>
 

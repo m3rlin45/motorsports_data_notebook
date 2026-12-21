@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="robots" content="noindex">
-    <title>Confirm your new address: Inferno Racing</title>
+    <title>Confirm your new email address: Inferno Racing</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/common.js" defer></script>
     <script src="/address.js" defer></script>
@@ -13,27 +13,26 @@
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <p id="opening">Getting sign-in ready…</p>
+      <p id="opening">Preparing verification…</p>
       <noscript><p class="problem">This page needs JavaScript to confirm with a passkey.</p></noscript>
 
       <section id="confirming" hidden>
         <p>
-          This link makes the address it was mailed to your Inferno Racing account's address. To
-          confirm, sign in with the account's passkey: your phone or computer will ask for your
-          fingerprint, your face or its screen lock. The account's old address is then told.
+          Confirm with your account's passkey to use the email address that received this link.
+          We'll send a notice to your old address.
         </p>
         <button id="confirm" type="button">Confirm with a passkey</button>
       </section>
 
-      <p id="going" hidden>Changing the address…</p>
+      <p id="going" hidden>Updating your email address…</p>
 
       <section id="changed" hidden>
-        <p>Done: the account has this address now. Sign in as before.</p>
+        <p>Your email address has been updated. You can still sign in with your existing passkeys.</p>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>
       <a id="account" class="action" href="/account">Back to your account</a>
-      <a id="ask-again" class="action" href="/account" hidden>Ask for a new link</a>
+      <a id="ask-again" class="action" href="/account" hidden>Request a new link</a>
       <button id="retry" type="button" hidden>Try again</button>
     </main>
   </body>

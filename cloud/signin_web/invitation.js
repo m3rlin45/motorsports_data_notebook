@@ -23,26 +23,26 @@
 
 const messages = {
   noLink:
-    "This page opens from the link in your invitation. Open the link from your invitation again.",
+    "Open the link from your invitation email.",
   noPasskeys:
-    "This browser cannot save a passkey. Open the link on a recent phone or computer, in its usual browser.",
+    "This browser cannot save a passkey. Open the link in another browser or on another device.",
   unusable:
-    "This invitation link has already been used or has expired. Ask your team for a new invitation.",
-  teamDeleting: "This team cannot be joined now.",
+    "This invitation link is no longer valid. Ask your team for a new invitation.",
+  teamDeleting: "This team is unavailable.",
   cancelled:
-    "The passkey was not saved: it was cancelled, or took too long. Press the button to try again.",
-  notSaved: "The passkey could not be saved. Press the button to try again.",
-  pressAgain: "Press the button again to save your passkey.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+    "Passkey setup was canceled or timed out. Try again.",
+  notSaved: "We couldn't save your passkey. Try again.",
+  pressAgain: "Select Create passkey and join again.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
 // Where an account has the invitation's address: the same steps, with that account's passkey.
 const withAccount = {
   cancelled:
-    "The invitation was not accepted: the passkey was cancelled, or took too long. Press the button to try again.",
+    "Passkey verification was canceled or timed out. Try accepting the invitation again.",
   notJoined:
-    "That passkey could not accept the invitation. Use the passkey of your account at this address, then try again. If your address has changed since you were invited, ask for a new invitation to it. An account must also be old enough for the invitation: 13 for any team, 16 unless a parent or guardian has agreed, 18 to own a team.",
-  pressAgain: "Press the button again to use your passkey.",
+    "We couldn't accept this invitation. Use a passkey for the account at the invited email address. If your email address changed, ask for a new invitation. You must be at least 13 to join, have a parent or guardian's consent if you're under 16, and be at least 18 to own a team.",
+  pressAgain: "Select Join with your passkey again.",
 };
 
 // Why a new account cannot join by the invitation, in plain words: the page's own check, before
@@ -50,11 +50,11 @@ const withAccount = {
 const declaring = {
   noBirthDate: "Enter your date of birth.",
   noCountry: "Choose the country where you live.",
-  notOffered: "Inferno Racing is not offered where you live, so this invitation cannot be accepted.",
-  underAccount: "You must be 13 or older to have an account on Inferno Racing, so this invitation cannot be accepted.",
-  underOwner: "You must be 18 or older to own a team, and this invitation is to own one, so it cannot be accepted.",
+  notOffered: "Inferno Racing is unavailable in your country.",
+  underAccount: "You must be at least 13 to have an Inferno Racing account.",
+  underOwner: "You must be at least 18 to accept an invitation to own a team.",
   underConsent:
-    "If you are under 16, you can join only when whoever invited you has said that a parent or guardian agrees, and this invitation does not say so. Ask them for a new invitation once a parent or guardian has agreed.",
+    "You need a parent or guardian's consent to join before age 16. Once you have consent, ask the person who invited you for a new invitation that confirms it.",
 };
 
 // The ages that decide who may join (the service's Ages): 13 for an account, 16 to join without a
@@ -183,7 +183,7 @@ function mode(hasAccount) {
   if (!hasAccount) {
     fillCountries();
   }
-  document.getElementById("save").textContent = hasAccount ? "Use your passkey" : "Save a passkey";
+  document.getElementById("save").textContent = hasAccount ? "Join with your passkey" : "Create passkey and join";
 }
 
 const link = readLink();
