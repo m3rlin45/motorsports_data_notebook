@@ -1,36 +1,4 @@
-"""Is one track profile every car's? (lap simulation segment B3, issue #204)
-
-**Statistic.** Profile against profile, never lap against profile: the
-curvature built from one group of laps against the curvature built from
-another, both driven with the *same* speed trace (the held-out group's
-per-bin median) through production's own heat chain,
-``heat_input.share_heat_rate`` with the held-out car's force shares:
-lateral g from ``V²κ``, longitudinal g from the speed trace. The result is
-the log ratio of lap-mean heat per tyre, ``Δq``; a gate reads the largest
-of the four in magnitude. Beside it: lateral heat by the sign of κ, the
-share under 0.004 /m and ``V²Δκ`` rms.
-
-**Ladder.** The same statistic on ever wider splits, so that a difference
-between cars can be read against the differences that have nothing to do
-with the car:
-
-1. random halves of a car's laps within each day;
-2. random halves of a car's days (cells with four days or more);
-3. a car's early days against its late days;
-4. same class: the KK-F against the KK-SII;
-5. other class: each class against every other car at the layout.
-
-All of it is computed on one projection, the layout's build laps on the
-build's reference line, by taking the per-bin median course of subsets of
-laps; the reference line is a coordinate system and one more
-re-projection moves V²κ by 0.0003–0.0013 g (gate B2). The voting
-comparisons of rungs 4 and 5 are also rebuilt from scratch, each side on
-its own reference line (``dq_max_strict``), and those donor tracks are
-saved for C3 and D1.
-
-**Votes.** A comparison between cars counts when the held-out group has
-three days and the donor laps three days and thirty laps (#204, #207).
-"""
+"""Is one track profile every car's?"""
 
 from __future__ import annotations
 
@@ -52,11 +20,8 @@ from .gates import TRACK_LAYOUTS, GateItem, GateReport, md_table
 logger = logging.getLogger(__name__)
 
 CORNERS = ("fl", "fr", "rl", "rr")
-#: Cars pooled as one class for rung 5; every other car is its own.
 CLASS_OF = {"KK-F": "FJ", "KK-SII": "FJ", "KK-F-V2": "FJ"}
 SAME_CLASS_PAIRS = (("KK-F", "KK-SII"), ("KK-SII", "KK-F"))
-#: Whose production force shares a car without a fitted model is read
-#: through (the statistic needs a lens, not that car's own heat model).
 SHARE_OF = {"SFJ": "FJ", "EK9": "Inferno 86", "RX8": "Inferno 86", "718 Cayman": "Inferno 86"}
 LONG_WINDOW_M = 12.0
 LOW_KAPPA = 0.004
@@ -72,10 +37,9 @@ LAP_METRIC_SMOOTH_S = 0.5
 
 
 def shares_of(model: dict) -> dict[str, ShareParams]:
-    """The fitted force shares of a pressure model (the dict
-    ``tire_model.json`` holds, or a fold's) per fitted car, and per raw
-    car the model was fitted under an alias for. A heat is of one fit's
-    shares: read them from the model in hand, never from another."""
+    """The fitted force shares of a pressure model (the dict ``tire_model.json`` holds, or a fold's)
+    per fitted car, and per raw car the model was fitted under an alias for.
+    """
     hi = model.get("heat_input") or {}
     out: dict[str, ShareParams] = {}
     for car, fitted in hi.get("fitted_by_car", {}).items():
@@ -128,15 +92,9 @@ def tyre_heat(
     ds: float,
     bank: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Lap-mean heat rate per tyre (``fl, fr, rl, rr``; G·m/s) of a lap on
-    the profile ``kappa`` at the speed trace ``speed``.
-
-    ``bank`` is the road's bank at the nodes (rad, positive where the left
-    side is higher; :attr:`~.track.TrackModel.bank`). With it the lateral
-    is what the tyres hold on the banked road
-    (:func:`~.bank.tyre_lateral_g`), which is what production's chain
-    reads from an accelerometer; without it the road is taken as flat and
-    the lateral is ``V²κ``."""
+    """Lap-mean heat rate per tyre (``fl, fr, rl, rr``; G·m/s) of a lap on the profile ``kappa`` at
+    the speed trace ``speed``.
+    """
     lat = bankmod.tyre_lateral_g(kappa, speed, bank)
     long = longitudinal_g(speed, ds)
     dt = ds / np.maximum(speed, 1.0)
@@ -159,11 +117,10 @@ def _log_ratio(a: float, b: float) -> float:
 def compare_profiles(
     kappa_a: np.ndarray, kappa_b: np.ndarray, speed: np.ndarray, ds: float, share: ShareParams
 ) -> dict:
-    """``a`` against ``b`` at one speed trace: ``dq_<tyre>`` (log ratio of
-    lap-mean heat), ``dq_max`` (the largest in magnitude), ``right`` /
-    ``left`` (log ratio of lateral heat in right / left turns), ``low``
-    (difference of the share of lateral heat under 0.004 /m) and
-    ``v2dk_rms_g``."""
+    """``a`` against ``b`` at one speed trace: ``dq_<tyre>`` (log ratio of lap-mean heat), ``dq_max``
+    (the largest in magnitude), ``right`` / ``left`` (log ratio of lateral heat in right / left
+    turns), ``low`` (difference of the share of lateral heat under 0.004 /m) and ``v2dk_rms_g``.
+    """
     qa, qb = tyre_heat(share, kappa_a, speed, ds), tyre_heat(share, kappa_b, speed, ds)
     dq = np.log(qa / qb)
     w = speed * speed
@@ -200,11 +157,6 @@ def ladder(
     n_repeat: int = 20,
     seed: int = 0,
 ) -> pd.DataFrame:
-    """Every comparison of the ladder at one layout, one row each:
-    ``layout, rung, held_out, donor, laps_held, days_held, laps_donor,
-    days_donor, vote`` and the columns of :func:`compare_profiles`. In a
-    row the donor's profile is ``a`` and the held-out group's own ``b``,
-    on the held-out group's speed and force shares."""
     proj, ds = build.proj, build.model.ds_m
     layout = build.model.layout_key
     cars = np.array([lap.car for lap in build.laps])
@@ -273,9 +225,6 @@ def ladder(
 
 
 def layout_verdict(lad: pd.DataFrame) -> dict:
-    """The gate's reading of one layout's ladder: the floor (P90 of rung 2,
-    of rung 1 where no cell has four days), the largest voting ``dq_max``
-    of rungs 4 and 5, and the verdict."""
     r2, r1 = lad[lad["rung"] == 2]["dq_max"], lad[lad["rung"] == 1]["dq_max"]
     floor_rung = 2 if len(r2) else 1
     floor = float((r2 if len(r2) else r1).quantile(0.9)) if len(r2) or len(r1) else float("nan")
@@ -317,7 +266,6 @@ def strict_comparison(
     k_donor = np.interp(
         frac, np.arange(donor.model.n) / donor.model.n, donor.model.kappa_heat, period=1.0
     )
-    # one lap of the donor's track, stretched onto the held-out track's length
     k_donor = k_donor * (donor.model.length_m / held.model.length_m)
     res = compare_profiles(
         k_donor, held.model.kappa_heat, held.speed_median, held.model.ds_m, share
@@ -373,11 +321,6 @@ def extra_laps_against_build(
 def _lap_metric(
     k_laps: np.ndarray, v_laps: np.ndarray, k_prof: np.ndarray, ds: float
 ) -> np.ndarray:
-    """Per lap, ``log(Σ|V²κ_lap| / Σ|V²κ_profile|)`` at the lap's own speed,
-    both lateral accelerations smoothed over :data:`LAP_METRIC_SMOOTH_S`
-    of the lap's median speed first (unsmoothed, ``|·|`` turns the lap's
-    own noise on the straights into heat and biases the ratio low by
-    0.01–0.06)."""
     out = np.full(len(k_laps), np.nan)
     for i, (kl, vl) in enumerate(zip(k_laps, v_laps)):
         ok = np.isfinite(kl) & np.isfinite(vl)
@@ -394,12 +337,6 @@ def _lap_metric(
 
 
 def per_lap_metric(build: trk.TrackBuild) -> pd.DataFrame:
-    """The first revision's lap-against-profile metric, as distance from
-    the same-car floor: for each car, its laps against the profile of its
-    *own other days* (``own``) and against the profile of *every other
-    car* (``others``), medians over its laps, and their difference. A
-    bias the two profiles share shows in both; the difference is the car's
-    line against the other cars'."""
     from .gates import lap_curvature
 
     proj, ds = build.proj, build.model.ds_m
@@ -460,7 +397,6 @@ def check_track_holdout(
         verdicts.append({"layout": layout, **layout_verdict(lad)})
         lap_metrics.append(per_lap_metric(build))
 
-        # The voting comparisons again, each side on its own reference line.
         cars = np.array([lap.car for lap in build.laps])
         classes = np.array([CLASS_OF.get(c, c) for c in cars])
         voting = lad[(lad["rung"] >= 4) & lad["vote"]]
@@ -504,15 +440,12 @@ def check_track_holdout(
                     )
                 )
 
-        # Beside the ladder: the line moving with pace, and wet sessions.
         here = index[(index["layout_id"] == layout) & index["clean"] & ~index["flagged"]]
         ratio = here["lap_time_s"] / here["session_best_s"]
         slow = here[(here["build_reason"] == "slow_lap") & ratio.between(*PACE_BAND)]
         beside += extra_laps_against_build(
             root, build, slow, shares, f"laps at {PACE_BAND[0]}–{PACE_BAND[1]} × session best"
         )
-        # Build laps of sessions the wetness model labels wet against the
-        # same car's other build laps (the build does not use the label).
         label = index.drop_duplicates("session_id").set_index("session_id")["condition"]
         is_wet = np.array([label.get(lap.session_id) == "wet" for lap in build.laps])
         for car in np.unique(cars):

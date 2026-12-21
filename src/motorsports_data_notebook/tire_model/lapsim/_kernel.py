@@ -1,14 +1,4 @@
-"""The solver compiled, where numba is installed: one lane per lap.
-
-The statements of :mod:`._tensor` (numpy, the laps as an axis) written
-for one lap at a time so that numba can compile them: the same
-trapezoidal steps in ``V²``, the same fixed-point rounds and the same
-bisection where they do not settle, the same search for u, in the same
-order of arithmetic. A batch is the lanes side by side on the machine's
-cores (:func:`solve_lanes_parallel`, :func:`drive_lanes_parallel`). Tests
-hold the two forms to the same numbers; without numba this module's
-functions are plain Python and the solver uses :mod:`._tensor` instead.
-"""
+"""The solver compiled, where numba is installed: one lane per lap."""
 
 from __future__ import annotations
 
@@ -50,25 +40,17 @@ def _drive(v, i, kap, cos, kv, grd, gsb, ptab, inv_dv, mu, c, kc, g):  # type: i
 def _brake(v, i, kap, cos, kv, grd, gsb, mu, mub, c, g, be):  # type: ignore[no-untyped-def]
     load = g * cos[i] + v * v * kv[i]
     a_y = mu * load
-    # of the grip, by cornering
     used = abs(v * v * kap[i] - gsb[i]) / a_y if a_y > 0.0 else 1.0
     left = 1.0 - used
     if left < 0.0:
         left = 0.0
     elif be > 0.0:
-        # between the diamond (what the lateral leaves, taken linearly) and
-        # the ellipse, ``be`` of the way
         left = (1.0 - be) * left + be * math.sqrt(1.0 - used * used)
     return -mub * load * left - c * v * v - g * grd[i]
 
 
 @njit(cache=True)
 def _in_table(lim, ptab, inv_dv, v_start):  # type: ignore[no-untyped-def]
-    """Whether every speed the passes can reach from ``lim`` and ``v_start``
-    reads the power table within its bounds: each limit and a given start
-    at least zero, and each limit with the 5 m/s over it that a step's
-    bisection brackets short of the table's last speed (its last entry is
-    not power). NaN fails every comparison, so a NaN fails."""
     reach = (ptab.shape[0] - 2) / inv_dv - 5.0
     for i in range(len(lim)):
         if not (0.0 <= lim[i] <= reach):
@@ -147,19 +129,6 @@ def _sane_road(kap, grd, kv, cos, gsb, lim, mu, mub, c, be, g, ds, floor, rounds
 
 @njit(cache=True)
 def _cannot_lower(v_j, v_i, i, j, kv, cos, grd, lim, g, ds, floor):  # type: ignore[no-untyped-def]
-    """Whether :func:`_step_back` from node j at ``v_j`` comes out at
-    ``v_i`` or above at node i, told without taking the step (on a road
-    and a car :func:`_sane_road` passed).
-
-    Each round of the step is ``sqrt(max(v_j² − ds·(b_j + b_i), floor²))``
-    with b_j :func:`_brake` at j and b_i at i at a speed up to ``lim[i]``.
-    Where the load on the tyres is not negative a brake is its tyres' part
-    and the drag, neither of which is positive, less the grade's part: at
-    most ``0 − g·grd``, as rounded. Every operation of a round is rounded
-    monotonically and the bound below is made of the same ones, so every
-    round, the last among them, is at least the bound. The loads are made
-    as :func:`_brake` makes them: at j at ``v_j``, at i at ``lim[i]`` where
-    the load falls with speed (``kv < 0``) and at no speed otherwise."""
     if not (0.0 <= v_j <= SANE):
         return False
     if not g * cos[j] + v_j * v_j * kv[j] >= 0.0:
@@ -200,23 +169,9 @@ def passes(  # type: ignore[no-untyped-def]
     close_tol,
     close_rounds,
 ):
-    """Node speeds from the arrays of a profile already turned to start at
-    its slowest apex. ``v_start`` and ``v_end`` are NaN where none is
-    given.
-
-    The track's arrays are as :func:`.solver._road` makes them. On a flat
-    road ``kap`` is ``|κ|``, ``kv`` the vertical curvature, ``cos`` the
-    grade's cosine and ``gsb`` zero. On a road leaning into the turn by
-    the angle b they are ``|κ|·cos b``, ``κ_v + |κ|·sin b``,
-    ``cos θ·cos b`` and ``g·sin b``: the tyres then hold
-    ``V²·kap − gsb`` sideways under the load ``g·cos + V²·kv``, and the
-    statements are the flat road's with those two read so.
-
-    A limit that is not a speed the power table covers (NaN, infinite,
-    negative, or within 5 m/s of the table's end, where a step's bracket
-    would read past it), or a negative ``v_start``, gives NaN at every
-    node: the lap fails as a NaN lap time does, and no speed indexes the
-    table outside its bounds."""
+    """Node speeds from the arrays of a profile already turned to start at its slowest apex.
+    ``v_start`` and ``v_end`` are NaN where none is given.
+    """
     n = len(lim)
     if not _in_table(lim, ptab, inv_dv, v_start):
         return np.full(n, np.nan)
@@ -272,11 +227,6 @@ def passes(  # type: ignore[no-untyped-def]
             v[0] = closing
             if abs(gap) < close_tol:
                 break
-        # The pass back, twice over. A node's step back is a function of the
-        # node after it (and of the road) alone, so a node the second pass
-        # leaves as the first made it steps back as the first pass did, which
-        # lowers nothing: the second pass ends at the first node it does not
-        # lower, and is the first again (nothing) where the first left v[0].
         v0 = v[0]
         back = _step_back(
             v[0], n - 1, 0, kap, cos, kv, grd, gsb, lim, mu, mub, c, g, be, ds, floor, rounds
@@ -376,21 +326,7 @@ def passes(  # type: ignore[no-untyped-def]
 
 @njit(cache=True)
 def open_peaks(v, ds, tau, closed, out):  # type: ignore[no-untyped-def]
-    """``v`` with every speed peak cut flat where it is ``tau`` seconds
-    long, into ``out``.
-
-    Between full drive and full braking the car coasts for a while: the
-    driver's foot goes from one pedal to the other and the brake builds.
-    A lap that does this has a flat top ``tau`` long on each of its speed
-    peaks: it leaves the drive curve early and joins the same braking
-    curve. That is the opening of the speed trace by a window of ``tau``
-    in time: the lowest speed in the ``tau`` after each node, then the
-    highest of those in the ``tau`` before it. Minima are left as they
-    are, and a peak already flatter than ``tau`` is too. A window's end
-    falls between two nodes and is read linearly there, so the result
-    moves smoothly with the lap. An open profile's ends are not peaks:
-    a window reaching past either holds only what is inside.
-    """
+    """``v`` with every speed peak cut flat where it is ``tau`` seconds long, into ``out``."""
     n = len(v)
     steps = n if closed else n - 1
     dt = np.empty(n)  # from each node to the next
@@ -445,14 +381,8 @@ def open_peaks(v, ds, tau, closed, out):  # type: ignore[no-untyped-def]
         out[i] = m if m < v[i] else v[i]
 
 
-# ------------------------------------------------- the track's own geometry
-
-
 @njit(cache=True)
 def nearest_vertex(xr, yr, x, y, centre, half, last):  # type: ignore[no-untyped-def]
-    """For each point ``(x, y)`` the vertex of the line ``(xr, yr)`` nearest
-    to it among those within ``half`` of ``centre`` (clipped to
-    ``0..last``); the first of equals, as ``argmin`` has it."""
     out = np.empty(len(x), np.int64)
     for i in range(len(x)):
         first = centre[i] - half
@@ -480,12 +410,6 @@ def nearest_vertex(xr, yr, x, y, centre, half, last):  # type: ignore[no-untyped
 
 @njit(cache=True)
 def drop_onto(xr, yr, seg, sr, x, y, near, last):  # type: ignore[no-untyped-def]
-    """The drop of :func:`.track.project_onto` once its nearest vertex
-    ``near`` of each point is found: the point dropped onto the two
-    segments meeting there (the segment from ``near − 1`` first, both
-    clipped to ``0..last − 1``), the nearer kept (the first where they are
-    as near). Its statements, one point at a time, in their order of
-    arithmetic; the segments are finite. ``(along, offset)``."""
     m = len(x)
     best_s = np.full(m, np.nan)
     best_off = np.full(m, np.nan)
@@ -524,14 +448,6 @@ def drop_onto(xr, yr, seg, sr, x, y, near, last):  # type: ignore[no-untyped-def
 
 @njit(cache=True)
 def grid_nearest(xn, yn, x0, y0, cell, nx, ny, start, items, x, y, rings, near_tie):  # type: ignore[no-untyped-def]
-    """The node of ``(xn, yn)`` nearest each point (squared distance
-    ``dx·dx + dy·dy``), from the nodes binned on a grid of ``cell``-sided
-    squares from ``(x0, y0)`` (``items[start[c]:start[c + 1]]`` are cell
-    ``c``'s, ``c = row·nx + column``): rings of cells around the point's
-    own until every node not looked at is further than the nearest by more
-    than ``near_tie`` relatively, every node where that takes more than
-    ``rings`` rings. ``(node, unsure)``: unsure where another node is
-    within ``near_tie`` of the nearest, relatively."""
     m = len(x)
     out = np.empty(m, np.int64)
     unsure = np.zeros(m, np.bool_)
@@ -569,7 +485,6 @@ def grid_nearest(xn, yn, x0, y0, cell, nx, ny, start, items, x, y, rings, near_t
                             gx += 1
                         else:
                             gx += 2 * r
-                # a node not looked at yet is in a ring past r: r cells away at least
                 bound = r * cell - 1e-6
                 if best >= 0 and bound > 0.0 and best_d * (1.0 + near_tie) < bound * bound:
                     found = True
@@ -612,17 +527,9 @@ def sorted_bounds(key, query, right):  # type: ignore[no-untyped-def]
     return out
 
 
-# --------------------------------------------------------- a batch of laps
-#
-# A lane is one lap: its own car (grip, drag, power table), its own pace
-# knob or its own lap time to be met. The lanes share the track and nothing
-# else, so they run side by side on the machine's cores.
-
-#: Where the constants sit in the ``cst`` array the batch functions take.
 INV_DV, G, DS, V_MAX, FLOOR, STEP_TOL, CLOSE_TOL, ROUNDS, CLOSE_ROUNDS, U_MIN, U_MAX, U_TOL = range(
     12
 )
-#: Brent's method as scipy runs it: its default ``rtol`` and ``maxiter``.
 BRENT_RTOL = 4.0 * 2.220446049250313e-16
 BRENT_MAXITER = 100
 OK, NO_ROOT = 0, 1
@@ -699,7 +606,6 @@ def _miss(u, target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons
 
 @njit(cache=True)
 def _bisect_u(target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
-    """:func:`.solver.solve_u`: bisection over the whole range of u."""
     lo = cst[U_MIN]
     hi = cst[U_MAX]
     f_lo = _miss(lo, target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out)
@@ -722,8 +628,6 @@ def _bisect_u(target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, on
 
 @njit(cache=True)
 def _bracket(guess, cst):  # type: ignore[no-untyped-def]
-    """The two ends of the first bracket :func:`_solve_u` opens around a
-    finite ``guess``."""
     lo = guess * 0.94
     if lo < cst[U_MIN]:
         lo = cst[U_MIN]
@@ -735,11 +639,9 @@ def _bracket(guess, cst):  # type: ignore[no-untyped-def]
 
 @njit(cache=True)
 def bracket_times(guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
-    """The lap times at the two ends of the first bracket around ``guess``
-    (:func:`_bracket`), driven as :func:`_solve_u` drives them; NaN for a
-    guess that is not finite, which opens no bracket. They are the car's
-    and the guess's, not the lap time's: lanes of one car and one guess
-    share them (:func:`solve_lanes`)."""
+    """The lap times at the two ends of the first bracket around ``guess`` (:func:`_bracket`), driven
+    as :func:`_solve_u` drives them; NaN for a guess that is not finite, which opens no bracket.
+    """
     if not math.isfinite(guess):
         return np.nan, np.nan
     lo, hi = _bracket(guess, cst)
@@ -754,9 +656,6 @@ def bracket_times(guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be,
 
 @njit(cache=True)
 def _solve_u(target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
-    """:func:`.solver.solve_u_near`: a bracket opened around the guess and
-    widened until it holds the lap time, then Brent's method (scipy's
-    ``brentq``, statement for statement)."""
     if not (math.isfinite(target) and math.isfinite(guess)):
         return _bisect_u(
             target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
@@ -772,8 +671,6 @@ def _solve_u(target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, 
 
 @njit(cache=True)
 def _search_u(target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out):  # type: ignore[no-untyped-def]
-    """:func:`_solve_u` from the lap times at its first bracket's two ends
-    (:func:`bracket_times`)."""
     if not (math.isfinite(target) and math.isfinite(guess)):
         return _bisect_u(
             target, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out
@@ -888,9 +785,6 @@ def solve_lane(target, guess, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc
 
 @njit(cache=True)
 def _lane(target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be, ons, cst, out, nodes):  # type: ignore[no-untyped-def]
-    """:func:`solve_lane` from its first bracket's lap times; with
-    ``nodes`` False the lap is not driven again at the u found and
-    ``out`` holds whatever the search left in it."""
     if math.isfinite(target) and math.isfinite(guess):
         u, status = _search_u(
             target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w, c, kc, be,
@@ -912,11 +806,6 @@ def _lane(target, guess, t_lo, t_hi, kap, grd, kv, cos, gsb, ptab, mu_y, mu_b, w
 
 @njit(cache=True)
 def solve_lanes(target, guess, group, first, nodes, kap, grd, kv, cos, gsb, ptabs, which, mu_y, mu_b, w, c, kc, be, ons, cst):  # type: ignore[no-untyped-def]
-    """:func:`solve_lane` for every lane, one after the other, the first
-    bracket's two laps driven once for each group of lanes of one car and
-    one guess (``group``: each lane's; ``first``: a lane of each group;
-    :func:`bracket_times`). Without ``nodes`` no lap is driven at the u
-    found and ``v`` has no rows."""
     lanes = len(target)
     n = len(kap)
     t_lo = np.empty(len(first))

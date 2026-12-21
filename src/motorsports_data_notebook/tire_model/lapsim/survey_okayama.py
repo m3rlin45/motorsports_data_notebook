@@ -1,43 +1,5 @@
-"""Okayama International Circuit from the Okayama iBox survey (#558).
-
-Okayama Prefecture's open survey data (おかやまインフラボックス, Okayama iBox,
-CC BY 4.0) has no point cloud with return intensity, as Fuji's had
-(:mod:`.survey`): it has a 0.5 m ground model as text whose heights are
-rounded to 0.1 m, and a 0.25 m orthophoto. So this module reads the circuit
-differently and hands the rest to the Fuji survey's shared steps (the
-walk, the choice and bridging of an edge, the openings, the reference
-line, the limits, the table, the gate's common items):
-
-1. **Tiles.** The 12 quarter sheets of the 1/2500 sheets (``05ND9733`` …
-   ``05OD0724``: plane rectangular V, 1000 m east by 750 m north each,
-   :func:`tile_extent`) of both products, fetched once into
-   ``workspace/lapsim/okayama_ibox/<product>/<code>.zip`` and unpacked
-   into ``<product>/<code>/`` (:func:`fetch_tile`): ``grid`` (the ground
-   model, CSV ``id, east, north, height, flag``) and ``ortho`` (GeoTIFF with a
-   world file). Nothing of them is committed and nothing in them is run.
-2. **Heights.** From GSI's 1 m airborne-laser elevation model
-   (``dem1a_png`` at zoom 17, 0.01 m steps; :class:`GsiSurface`), not from
-   the iBox grid, whose 0.1 m rounding is several times the road's
-   cross-fall over a section. The iBox grid is kept as the check
-   (:func:`height_models`): offset, rms and relief against GSI along the
-   line.
-3. **Edges** from the orthophoto (:class:`OrthoProfiler`): each section is
-   compared with its own asphalt (the colour of the road at the line, per
-   station), and every place where the surface turns brighter or more
-   coloured than that asphalt by enough (a painted line, a kerb, grass,
-   gravel) is an edge candidate for the shared walk
-   (:func:`.survey.walk_reseeded`). The chosen edge is then placed at the
-   half-rise of the step on the photo itself (:func:`refine_on_ortho`).
-4. **Table** (format 3, as Fuji's, so that :class:`.survey_path.SurveyTrack`
-   reads it): :func:`.survey.derive_table` with GSI's model as the surface.
-   What these data cannot measure is left empty: the painted line's width
-   on the points, the kerbs' heights, the residual surface.
-
-Coordinates: plane rectangular V (EPSG:6673; origin 36° N 134° 20′ E). The
-orthophoto's GeoTIFF says JGD2000; JGD2011 kept JGD2000's coordinates
-outside the area GSI revised after 2011, which Okayama is not in, so the
-two frames are the same here (:func:`registration` measures the photo
-against the height model).
+"""Survey Okayama from registered orthophotos and GSI elevations. Use the photos for horizontal edges
+and GSI for height. See data/lapsim/survey/README.md.
 """
 
 from __future__ import annotations
@@ -58,12 +20,9 @@ from .gates import apply_known_misses as _apply_known_misses
 
 logger = logging.getLogger(__name__)
 
-# ------------------------------------------------------------------ sources
 
 BASE_URL = "https://gic-okayama.s3.ap-northeast-1.amazonaws.com/2024"
-#: Product: (folder under the base URL, folder in the cache).
 PRODUCTS = {"grid": "05mcsv/01", "ortho": "photo/01"}
-#: The 12 sheets the circuit lies in (#558; each 1000 m east by 750 m north).
 TILES = (
     "05ND9733",
     "05ND9734",
@@ -80,23 +39,12 @@ TILES = (
 )
 TILE_E_M, TILE_N_M = 1000.0, 750.0
 PLANE = sv.PLANE_V
-#: The OSM way of the GP course and the version the seed was read from.
 OSM_WAY = 177330893
 OSM_WAY_VERSION = 7
-#: GSI's 1 m model.
 GSI_LAYER, GSI_ZOOM = "dem1a_png", 17
 
 
-# ------------------------------------------------------------------ sheets
-
-
 def tile_extent(code: str) -> tuple[float, float, float, float]:
-    """``(east_min, east_max, north_min, north_max)`` of a sheet such as
-    ``05OD0712`` in plane V: the 1/50000 sheet by its row and column letters
-    (30 km rows from 300 km north, 40 km columns from 160 km west), the
-    1/5000 sheet by its row and column digits (3 km by 4 km), then a quarter
-    (1 north-west, 2 north-east, 3 south-west, 4 south-east) of that and a
-    quarter of the quarter. Checked against the 12 sheets' world files."""
     c = code.upper()
     ok = (
         len(c) == 8
@@ -142,10 +90,6 @@ def fetch_tile(root: Path, product: str, code: str, *, fetch: bool = True) -> Pa
     return folder / code
 
 
-# ------------------------------------------------------------------ the iBox grid
-
-#: The grid's flag where the prefecture wrote no 0 or 1 (its heights look
-#: ordinary; none lies within 20 m of the track).
 FLAG_NONE = -9999
 
 
@@ -208,8 +152,6 @@ def grid_mosaic(
     return frame, flag
 
 
-# ------------------------------------------------------------------ the orthophoto
-
 ORTHO_CELL_M = 0.25
 
 
@@ -268,9 +210,6 @@ def ortho_bilinear(ortho: sv.Ortho, pe: np.ndarray, pn: np.ndarray) -> np.ndarra
     return out
 
 
-# ------------------------------------------------------------------ GSI's model
-
-
 class GsiSurface:
     """GSI's elevation tiles read at plane-V coordinates (through latitude
     and longitude, so nothing is resampled on the way): anything the
@@ -285,19 +224,6 @@ class GsiSurface:
         return np.asarray(self.tiles.elevation(lat, lon))
 
 
-# ------------------------------------------------------------------ edges on the photo
-
-#: :class:`OrthoProfiler`: a section's asphalt is the colour of the road at
-#: the line: the median over ± ``REF_HALF_M`` across and ± ``REF_ALONG``
-#: stations along, taken again over the pixels within ``REF_KEEP`` spreads of
-#: it (so a painted line or a verge in the window does not move it). A
-#: pixel's distance from it is its brightening, a darkening weighted
-#: ``DARK_W`` (a shadow, a patch: not an edge) and its change of colour
-#: weighted ``CHROMA_W`` (grass, gravel, a red kerb); in spreads of the
-#: asphalt's own (``1.4826 ×`` the median distance of the asphalt's pixels, at
-#: least ``SPREAD_MIN`` in 8-bit units). The profile is ``1 + max(0, c −
-#: NOISE_C)`` for a distance of ``c`` spreads, so the asphalt's texture reads
-#: 1; a section's split between asphalt and the rest is ``SPLIT_C`` spreads.
 REF_HALF_M = 5.0
 REF_ALONG = 2
 REF_KEEP = 3.0
@@ -361,10 +287,6 @@ def asphalt_reference(
     half_m: float = REF_HALF_M,
     closed: bool = True,
 ) -> Asphalt:
-    """Each station's asphalt (:data:`REF_HALF_M`, or ``half_m`` either side
-    of the line) from its section's colours ``rgb`` (stations × offsets × 3,
-    a closed lap, or an open line whose ends take their neighbours on one
-    side)."""
     m = rgb.shape[0]
     win = np.abs(offsets) <= half_m
     px = rgb[:, win, :]
@@ -392,15 +314,9 @@ def asphalt_reference(
 
 
 class OrthoProfiler:
-    """The walk's sections read on the orthophoto (:data:`.survey.Profiler`):
-    each pixel's distance from its station's asphalt in spreads, as
-    :data:`REF_HALF_M` says. Keeps the last asphalt it read and the
-    sections' luminance (``lum``). ``along_m``: each section the mean of
-    the photo's sections every 0.25 m over ± this along the line (0: one
-    section); ``ref_half_m``: the asphalt is read this far either side of
-    the line; ``closed``: the line is a lap (else open); ``grass_b_min``: a
-    station whose asphalt reads as grass takes its nearest neighbour's
-    (:meth:`Asphalt.without_grass`; None: as read)."""
+    """The walk's sections read on the orthophoto (:data:`.survey.Profiler`): each pixel's distance
+    from its station's asphalt in spreads, as :data:`REF_HALF_M` says.
+    """
 
     def __init__(
         self,
@@ -451,13 +367,6 @@ class OrthoProfiler:
         return prof, np.full(len(east), 1.0 + SPLIT_C - NOISE_C)
 
 
-#: :func:`refine_on_ortho`: across each chosen edge, in steps of
-#: ``FINE_STEP_M``, the asphalt's level is the median distance over
-#: ``FINE_INSIDE_M`` inside the edge, the bright level the highest within
-#: ``FINE_PEAK_M`` of it, and the edge where the distance first reaches the
-#: middle of the two, searched outward from ``FINE_SEARCH_M`` inside (the
-#: half-rise, as Fuji's edge on the points). It must stay within
-#: ``FINE_MAX_M`` of the walk's edge.
 FINE_STEP_M = 0.05
 FINE_INSIDE_M = (1.5, 0.5)
 FINE_PEAK_M = (-0.25, 0.75)
@@ -528,12 +437,6 @@ def refine_on_ortho(
     )
 
 
-#: :func:`centred_seed`: OSM's way runs up to 7 m off the road's middle at
-#: Okayama, and right of the pit exit's blend line for a while, where the
-#: first walk takes the blend line for the left edge. So the seed is first
-#: moved to the middle of a walk's edges (carried through the openings), its
-#: offset taken as the running median over ± ``CENTRE_MEDIAN_M`` (a stretch
-#: where that walk went wrong is shorter) and smoothed over ± ``CENTRE_SMOOTH_M``.
 CENTRE_MEDIAN_M = 50.0
 CENTRE_SMOOTH_M = 10.0
 
@@ -554,28 +457,13 @@ def centred_seed(
     return np.r_[me, me[:1]], np.r_[mn, mn[:1]]
 
 
-# ------------------------------------------------------------------ the checks
-
-#: The operator's course drawing (course.pdf, 2025-01-28): the lap on the
-#: centre line, the width, and the sector lines' distances from the control
-#: line (sector 1 962 m, sector 2 1,558 m, sector 3 1,183 m). The
-#: motorcycle course with the chicane at corner 2 (3,747 m) is not surveyed.
 OFFICIAL_LENGTH_M = 3703.0
 LENGTH_TOL = sv.LENGTH_TOL
 OFFICIAL_WIDTH_M = (12.0, 15.0)
 SECTOR_LINES_M = (962.0, 2520.0)
-#: Whether a line across the track shows in the orthophoto at the sector
-#: lines (looked for in the strips at full resolution, 60 m either side:
-#: none; the lines found across the track are at the control line, at the
-#: pit-in line and on the grid; issue #558).
 SECTOR_LINES_SEEN = False
-#: The width gates on these percentiles of the stations outside the
-#: pit lanes' openings and mouths.
 WIDTH_PERCENTILES = (5.0, 95.0)
 
-#: The drawing's corners: name, the radii it gives (m, in the order driven)
-#: and the stretch of this table's stations (m from the control line) the
-#: corner lies in, taken from the curvature (reported, not gated).
 CORNERS: tuple[tuple[str, tuple[float, ...], float, float], ...] = (
     ("first corner", (45.0, 100.0), 180.0, 360.0),
     ("Williams", (80.0,), 440.0, 610.0),
@@ -590,15 +478,8 @@ CORNERS: tuple[tuple[str, tuple[float, ...], float, float], ...] = (
     ("Mike Knight", (50.0,), 3040.0, 3135.0),
     ("last corner", (50.0,), 3205.0, 3340.0),
 )
-#: A corner's part is where the radius is a local minimum under this.
 CORNER_MAX_R_M = 600.0
 
-#: The drawing's elevation profile read by eye (m): at the control line,
-#: the low point (near Attwood), near 2 km, at Piper, the high point (near
-#: 3 km). Each reading is good to `ELEV_READ_TOL_M`; the relief (high less
-#: low) to that times sqrt 2. Fixed before the first full run, but after
-#: the prototype had shown the table's range (low about 245.6, high about
-#: 274.7 m): the 2 m is the reading's own error, chosen knowing the result.
 ELEV_READ_M = {
     "control line": 263.0,
     "low": 245.0,
@@ -609,15 +490,8 @@ ELEV_READ_M = {
 ELEV_READ_TOL_M = 2.0
 ELEV_RELIEF_TOL_M = ELEV_READ_TOL_M * math.sqrt(2.0)
 
-#: The distance from the control line to the first corner on the drawing:
-#: the control line is 200 m before the first corner's distance zero.
 FIRST_CORNER_M = 200.0
 
-#: Sharp breaks for the photo's registration (`registration`): straight
-#: stretches of a step of about 1 m in the ground (a wall's foot, the top
-#: of a bank beside the track) seen in the photo, the iBox ground model and
-#: GSI's model, picked by eye; name, then the stretch's ends (east, north,
-#: plane V, m).
 BREAKS: tuple[tuple[str, float, float, float, float], ...] = (
     ("Attwood's exit, wall east of the track", -9940.0, -119779.0, -9941.0, -119852.0),
     ("before the back straight's bend, bank east", -10012.0, -120066.0, -10030.0, -120136.0),
@@ -625,25 +499,6 @@ BREAKS: tuple[tuple[str, float, float, float, float], ...] = (
     ("Mike Knight, bank east of the track", -10198.5, -120687.0, -10203.5, -120763.0),
     ("last corner, bank south of the track", -10379.0, -120898.0, -10346.0, -120885.0),
 )
-#: Kerbs (:func:`kerb_pattern`). Fuji's reader (:func:`.survey.kerb_offsets`)
-#: takes red over a fixed threshold in single sections; this photo is paler
-#: and its colour fringes beside a white line read red too, so here a kerb
-#: is the alternation of its red and white blocks along the track: the
-#: red (red less green, above the asphalt's own) high-passed along over
-#: :data:`KERB_HP_M` and its rms over :data:`KERB_RMS_M`, sampled every
-#: :data:`KERB_ALONG_M` along and :data:`KERB_ACROSS_M` across. A kerb is
-#: where that peaks between :data:`KERB_BAND_M` beyond the edge above the
-#: largest it reaches anywhere on the asphalt inside the edges
-#: (:data:`KERB_ASPHALT_M`, the whole lap, both sides: the photo's own
-#: noise, not a tuned figure), in runs joined over :data:`KERB_JOIN_M` and at
-#: least :data:`KERB_MIN_RUN_M` long, whose band of alternation across (over
-#: half its peak) is at least :data:`KERB_MIN_WIDTH_M` wide (Okayama's kerbs
-#: read 0.7-0.9 m; added after the first score against
-#: :data:`KERB_REFERENCE` found one false run, the red dots on the white
-#: line at right s 172-201, 0.5 m wide). A run's ends are its red blocks'
-#: (red over half the run's upper-quartile red, gaps under 1 m), and the
-#: kerb's outer side at a station is where the alternation falls below half
-#: its peak across.
 KERB_ALONG_M = 0.25
 KERB_ACROSS_M = 0.1
 KERB_HP_M = 6.0
@@ -654,15 +509,6 @@ KERB_BAND_M = (0.0, 1.5)
 KERB_JOIN_M = 3.0
 KERB_MIN_RUN_M = 5.0
 KERB_MIN_WIDTH_M = 0.6
-#: The kerbs as read by eye (#558) on plain strips of the photo (no lines
-#: drawn) at 3x, 40 m a panel, the ends again at 16 m a panel, before the
-#: reader above was written: (side, s from, s to, what), the red blocks'
-#: extent, to about 2 m, kept as first read. After the first score one end
-#: was looked at again at 5x: right 1259 shows red blocks to about 1265 (the
-#: reader's 1263.5); it is left at 1259, a reported disagreement. Not
-#: read here: the white tapers at the kerbs' ends, the pit-in separator's
-#: orange line (right 3062-3073), the hatched islands. Right 2305-2322
-#: starts on the joining road's corner, curving onto the edge by 2312.
 KERB_REFERENCE: tuple[tuple[str, float, float, str], ...] = (
     ("left", 267, 365, "first corner"),
     ("left", 491, 574, "Williams"),
@@ -687,9 +533,6 @@ KERB_REFERENCE: tuple[tuple[str, float, float, str], ...] = (
     ("right", 3073, 3101, "Mike Knight, after the pit-in line"),
     ("right", 3243, 3296, "last corner"),
 )
-#: The gate's item: every kerb of the list found, none found that is not in
-#: it, and every end within this of the list's (the list's own 2 m and the
-#: reader's 1 m; set after the first score's end errors were known).
 KERB_END_TOL_M = 3.0
 
 BREAK_HALF_M = 5.0
@@ -729,11 +572,6 @@ def half_step(off: np.ndarray, p: np.ndarray, reach: float = 3.0) -> tuple[float
 
 
 def photo_step(off: np.ndarray, lum: np.ndarray, near: float, downhill: float) -> float:
-    """Where the photo's brightness falls from the lit top of a step to the
-    shadow below it: within 2 m of `near`, the brightest point on the high
-    side and the darkest beyond it on the low (`downhill`: +1 where the
-    low side is at larger offsets), and where the brightness crosses their
-    mean between them."""
     w = np.abs(off - near) <= 2.0
     t, y = off[w], lum[w]
     k_hi = int(np.argmax(np.where(downhill * (t - near) <= 0.5, y, -np.inf)))
@@ -754,12 +592,6 @@ def registration(
     grid: sv.Surface,
     breaks: tuple[tuple[str, float, float, float, float], ...] = BREAKS,
 ) -> list[dict[str, Any]]:
-    """The photo against the ground models at sharp breaks (`BREAKS`): per
-    break, the cross-profiles stacked (each moved onto the iBox model's
-    steepest point, a straight line fitted to those), the half-step of each
-    model and the photo's fall from light to shadow (`photo_step`), as
-    offsets along the downhill normal (m; positive: the first named lies
-    downhill of the second)."""
     from scipy import ndimage as ndi
 
     off = np.arange(-BREAK_HALF_M, BREAK_HALF_M + 1e-9, BREAK_STEP_M)
@@ -823,10 +655,6 @@ def registration_shift(rows: list[dict[str, Any]], key: str) -> tuple[float, flo
 
 
 def height_models(survey: sv.Survey, grid: sv.Surface) -> dict[str, float]:
-    """GSI's model (the table's) against the iBox grid along the line: the
-    sections' height on each (as `.survey.cross_plane`), the offset
-    (median of GSI less iBox), the rms about it, each one's relief and
-    white noise per station."""
     c = survey.columns
     te, tn = np.cos(c["heading_rad"]), np.sin(c["heading_rad"])
     _, _, z_ibox = sv.cross_plane(grid, c["x_m"], c["y_m"], te, tn, c["left_m"], c["right_m"])
@@ -847,12 +675,6 @@ def height_models(survey: sv.Survey, grid: sv.Surface) -> dict[str, float]:
 
 
 def corner_radii(survey: sv.Survey) -> list[dict[str, Any]]:
-    """Per corner of `CORNERS`: the drawing's radii beside every local
-    minimum of the radius in its stretch (under `CORNER_MAX_R_M`, in the
-    order driven), on the reference line and on each edge (the inside
-    edge's radius is the line's less the edge's distance, the outside's
-    plus). Which minimum is which of the drawing's radii is left to the
-    reader."""
     c = survey.columns
     s = c["s_m"]
     k = c["kappa_1_per_m"]
@@ -883,8 +705,6 @@ def corner_radii(survey: sv.Survey) -> list[dict[str, Any]]:
         out.append({"corner": name, "sheet": sheet, "found": found})
     return out
 
-
-# ------------------------------------------------------------------ the table
 
 ATTRIBUTION = (
     "Derived from: おかやまインフラボックス（おかやまiボックス） / Okayama Infrastructure Box "
@@ -980,8 +800,6 @@ def default_table_path() -> Path:
     return repo_root() / "data" / "lapsim" / "survey" / "okayama_gp.csv"
 
 
-# ------------------------------------------------------------------ figures
-
 STRIP_SPAN_M = 100.0
 STRIP_PER_FIGURE = 6
 STRIP_HALF_M = 22.0
@@ -998,13 +816,6 @@ def draw_strips(
     half_m: float = STRIP_HALF_M,
     up: int = STRIP_UP,
 ) -> list[Path]:
-    """The lap straightened along the reference line at the photo's full
-    resolution (each 0.25 m cell drawn `up` pixels), `span_m` per panel and
-    `per_figure` panels per image, left of the line on the left: the edges
-    (cyan left, magenta right, yellow where bridged), the limits (green),
-    the kerbs' outer side (red), the blend lines (orange), the measured
-    centre line (light yellow) and, at the panel's sides, orange ticks
-    where a side is a one-sided opening."""
     from PIL import Image, ImageDraw
 
     c = survey.columns
@@ -1082,13 +893,6 @@ def draw_strips(
     return paths
 
 
-# ------------------------------------------------------------------ known misses
-
-
-#: The gate's misses the owner has accepted (#558): item name to its
-#: reason and accepted figures. Such an item is reported as a known miss
-#: and the command exits 0; worse than these, or any other item missing, it
-#: is a FAIL (exit 1); an item here that passes says its entry can go.
 KNOWN_MISSES: dict[str, tuple[str, tuple[Bound, ...]]] = {
     "width": (
         "the edges are the painted line's inner side, as Fuji's, and the drawing's 12-15 m may "
@@ -1130,10 +934,6 @@ KNOWN_MISSES: dict[str, tuple[str, tuple[Bound, ...]]] = {
 
 
 def apply_known_misses(report: Any, figures: dict[str, dict[str, Any]]) -> None:
-    """Mark the report's items that miss within their :data:`KNOWN_MISSES`
-    entry as known misses, and say in its notes (first) why, what was
-    accepted, which got worse and which entry can be removed
-    (:func:`.gates.apply_known_misses`)."""
     _apply_known_misses(report, figures, KNOWN_MISSES, "survey_okayama.py")
 
 
@@ -1177,11 +977,7 @@ def known_miss_figures(survey: sv.Survey, pit: Any) -> dict[str, dict[str, Any]]
     return figs
 
 
-# ------------------------------------------------------------------ the gate (#558)
-
-
 def _width_stations(survey: sv.Survey) -> np.ndarray:
-    """The stations the width is gated on: outside the openings and mouths."""
     c = survey.columns
     s = c["s_m"]
     mouth = np.zeros(len(s), bool)
@@ -1234,12 +1030,10 @@ def check_okayama(
         gate="SVO",
         title="Okayama International Circuit surveyed from Okayama iBox and GSI (#558)",
     )
-    # 1. length, 2. edges
     report.items.append(sv.length_item(survey, OFFICIAL_LENGTH_M, LENGTH_TOL))
     item, _ = sv.edges_item(survey)
     report.items.append(item)
 
-    # 3. width, outside the openings and mouths
     out = _width_stations(survey)
     w = c["width_m"][out]
     lo_w, hi_w = OFFICIAL_WIDTH_M
@@ -1270,10 +1064,8 @@ def check_okayama(
         )
     )
 
-    # 4. the sector lines
     report.items.append(_sector_item())
 
-    # 5. the first corner from the control line
     k = c["kappa_1_per_m"]
     bent = np.flatnonzero((np.abs(k) > 1.0 / CORNER_MAX_R_M) & (s > 50.0))
     first = float(s[bent[0]]) if len(bent) else float("nan")
@@ -1289,7 +1081,6 @@ def check_okayama(
         )
     )
 
-    # 6. corners' radii
     rows = []
     for r in corner_radii(survey):
         found = r["found"]
@@ -1319,7 +1110,6 @@ def check_okayama(
         )
     )
 
-    # 7. elevation against the drawing
     z = c["z_m"]
     i_lo, i_hi = int(np.argmin(z)), int(np.argmax(z))
     got = {
@@ -1360,7 +1150,6 @@ def check_okayama(
         )
     )
 
-    # 8. heights: GSI against the iBox grid
     report.items.append(
         GateItem(
             "heights: GSI against iBox",
@@ -1378,7 +1167,6 @@ def check_okayama(
         )
     )
 
-    # 9. the photo against the height models
     use = [r for r in breaks if r["used"]]
     med = {
         key: float(np.median([r[key] for r in use])) if use else float("nan")
@@ -1425,7 +1213,6 @@ def check_okayama(
 
 
 def _fuji_item(rows: list[dict[str, Any]] | None) -> Any:
-    """The edge finder's accuracy on Fuji (:func:`fuji_check`), reported."""
     import pandas as pd
 
     from .gates import GateItem, md_table
@@ -1474,9 +1261,6 @@ def _fuji_item(rows: list[dict[str, Any]] | None) -> Any:
         "where a LiDAR would put them; no correction is applied to them.\n\n"
         + md_table(pd.DataFrame(shown), floats="{:+.3f}"),
     )
-
-
-# ------------------------------------------------------------------ the whole run
 
 
 def gate_point() -> tuple[float, float]:
@@ -1579,7 +1363,6 @@ def run_survey_okayama(
     ]
     out = write_table(survey, table_path or default_table_path(), header)
     report.notes.append(f"Table: {out}")
-    # the pit lane, between its joins on the table just written
     from . import survey_okayama_pit as sop
 
     pit = sop.survey_pit_lane(
@@ -1617,9 +1400,6 @@ def write_table(survey: sv.Survey, path: Path, header: list[str]) -> Path:
     return sv.write_table(survey, path, header, columns=TABLE_COLUMNS, attribution=ATTRIBUTION)
 
 
-# ------------------------------------------------------------------ kerbs
-
-
 @dataclass
 class KerbRun:
     """One kerb as read (:func:`kerb_pattern`): side, its red blocks' first
@@ -1632,8 +1412,6 @@ class KerbRun:
 
 
 def _runs_closed(mask: np.ndarray) -> list[tuple[int, int]]:
-    """Runs of True as ``(start, stop)`` indices of a closed series (a run
-    through the start has ``stop`` beyond the end)."""
     m = len(mask)
     if not mask.any():
         return []
@@ -1806,7 +1584,6 @@ def kerb_score(runs: list[KerbRun]) -> dict[str, Any]:
 
 
 def _kerb_item(score: dict[str, Any] | None, threshold: float | None) -> Any:
-    """The gate's item: the kerbs against the list read by eye."""
     import pandas as pd
 
     from .gates import GateItem, md_table
@@ -1844,8 +1621,6 @@ def _kerb_item(score: dict[str, Any] | None, threshold: float | None) -> Any:
     )
 
 
-# ------------------------------------------------------------------ the photo's position
-
 #: :func:`position_sensitivity`: the line the heights are read on moved by
 #: this (m) east, west, north and south, as the photo's own position is
 #: not known better than about this (Fuji's photo as published sits 0.46-0.50 m
@@ -1854,7 +1629,6 @@ POSITION_SHIFT_M = 0.5
 
 
 class _Moved:
-    """A surface read at points moved by ``(de, dn)``."""
 
     def __init__(self, surface: sv.Surface, de: float, dn: float) -> None:
         self.surface, self.de, self.dn = surface, de, dn
@@ -1868,10 +1642,6 @@ class _Moved:
 def position_sensitivity(
     survey: sv.Survey, surface: sv.Surface, walk: sv.Walk, gate: tuple[float, float]
 ) -> list[dict[str, Any]]:
-    """How much ``z_m`` and ``cross_slope`` change when the table is derived
-    with the heights read :data:`POSITION_SHIFT_M` east, west, north or
-    south of where the photo puts the track (a sensitivity, not a
-    correction): rms and largest change over the lap."""
     d = POSITION_SHIFT_M
     rows = []
     for name, de, dn in (
@@ -1896,7 +1666,6 @@ def position_sensitivity(
 
 
 def _position_item(rows: list[dict[str, Any]] | None) -> Any:
-    """The gate's (reported) item: :func:`position_sensitivity`."""
     import pandas as pd
 
     from .gates import GateItem, md_table
@@ -1921,10 +1690,6 @@ def _position_item(rows: list[dict[str, Any]] | None) -> Any:
     )
 
 
-# ------------------------------------------------------------------ the method on Fuji
-
-#: :func:`fuji_check`: an edge from the photo is "far" from Fuji's surveyed
-#: edge beyond this (m).
 FUJI_FAR_M = 0.3
 #: Stations this near a bridge or an opening of either survey are left out.
 FUJI_MARGIN = 3
@@ -1946,14 +1711,6 @@ def resample_ortho(ortho: sv.Ortho, cell: float) -> sv.Ortho:
 
 
 def compare_edges(walk: sv.Walk, table: dict[str, np.ndarray]) -> list[dict[str, Any]]:
-    """The photo walk's edges against a surveyed table's (`left_m`,
-    `right_m`) at the table's stations, per side and per what borders the
-    edge there (the table's limit type: paint or kerb): count, median of
-    photo less table (positive: the photo's edge further out, the track
-    wider), quartiles, P5 and P95, and the share more than
-    :data:`FUJI_FAR_M` off. Stations bridged, open, in a mouth or with an
-    uncertain edge in the table, or bridged or open in the walk (and
-    :data:`FUJI_MARGIN` stations either side), are left out."""
     s = table["s_m"]
     m = len(s)
     length = float(m * (s[1] - s[0]))
@@ -2033,11 +1790,9 @@ def compare_edges(walk: sv.Walk, table: dict[str, np.ndarray]) -> list[dict[str,
 
 
 def fuji_check(workspace: Path) -> list[dict[str, Any]] | None:
-    """This module's edge finder, as it is, on Fuji's 0.2 m orthophoto
-    resampled to Okayama's 0.25 m, against the committed Fuji table (the
-    edges from the LiDAR's intensity): :func:`compare_edges`. None where
-    Fuji's tiles or table are not at hand (`<workspace>/vshizuoka`, as
-    `survey-fuji` leaves them)."""
+    """This module's edge finder, as it is, on Fuji's 0.2 m orthophoto resampled to Okayama's 0.25 m,
+    against the committed Fuji table (the edges from the LiDAR's intensity): :func:`compare_edges`.
+    """
     root = Path(workspace) / "vshizuoka"
     table_path = sv.default_table_path()
     cache = root / f"osm_way_{sv.OSM_WAY}.json"

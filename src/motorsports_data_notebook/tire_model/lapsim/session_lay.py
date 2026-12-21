@@ -1,30 +1,6 @@
-"""A session laid on a fold's track in two steps: what no track enters,
-made once per session and kept for a run (:class:`SessionLay`), and what
-the track enters (:func:`lay_on`), with the numbers of
+"""A session laid on a fold's track in two steps: what no track enters, made once per session and kept
+for a run (:class:`SessionLay`), and what the track enters (:func:`lay_on`), with the numbers of
 :func:`.tyres_frame.laid_columns` to the last bit.
-
-What no track enters, all of the session's own files:
-
-* the ground-frame series and its still-fill (``frame.ground_series``);
-* which fixes are usable (both accelerations finite, not discarded) and
-  the whole index structure of :func:`.tyres_frame.on_clock` built on
-  them: a track only lays finite values on finite values, which
-  :func:`lay_on` checks on every lay, so a lay is two gathers and a blend
-  per kinematics row;
-* the kinematics' stillness, and the columns the pace model cuts its lap
-  samples from.
-
-What a track enters is made faster without changing a value:
-
-* the nearest node of every fix from a uniform grid over the nodes
-  (:func:`nearest_nodes`) in place of a k-d tree built per session; where
-  another node is nearly as near (a relative :data:`NEAR_TIE` apart) the
-  k-d tree answers, as it always did;
-* the drop onto the two segments at the nearest vertex compiled
-  (:func:`_kernel.drop_onto`: the statements of
-  :func:`.track.project_onto` in its order of arithmetic, one fix at a
-  time); :func:`project_fixes` with ``compiled=False`` is the numpy
-  reference it is tested against.
 """
 
 from __future__ import annotations
@@ -47,14 +23,9 @@ if TYPE_CHECKING:
 
     from .track import TrackModel
 
-#: The side of a cell of the nearest-node grid (m).
 GRID_CELL_M = 8.0
-#: Rings of cells searched before every node is.
 GRID_RINGS = 32
-#: Two nodes this near in squared distance, relatively, are left to the k-d
-#: tree: far wider than any difference of rounding between the two.
 NEAR_TIE = 1e-9
-#: The kinematics' columns the pace model's lap samples are cut from.
 PACE_COLUMNS = ("lap_num", "t_lap_s", "speed_ms")
 
 
@@ -102,7 +73,6 @@ def track_grid(track: TrackModel) -> TrackGrid:
     cell = iy * nx + ix
     order = np.argsort(cell, kind="stable")
     start = np.searchsorted(cell[order], np.arange(nx * ny + 1), side="left").astype(np.int64)
-    # track.project_onto(xr, yr, ..., closed=True) before its search
     xr = np.concatenate([track.x_m, track.x_m[:1]])
     yr = np.concatenate([track.y_m, track.y_m[:1]])
     seg = np.hypot(np.diff(xr), np.diff(yr))
@@ -142,22 +112,6 @@ def track_grid(track: TrackModel) -> TrackGrid:
 
 
 def nearest_nodes(track: TrackModel, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The node of ``track`` nearest each point ``(x, y)`` (finite), as the
-    k-d tree of :func:`.tyres_frame.project_session` finds it.
-
-    Parameters
-    ----------
-    track : TrackModel
-        The track.
-    x, y : numpy.ndarray
-        The points (m), finite.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-        The index of each point's nearest node, and whether another node is
-        nearly as near (those the k-d tree answered).
-    """
     g = track_grid(track)
     near, unsure = _kernel.grid_nearest(
         g.xn,
@@ -188,31 +142,6 @@ def nearest_nodes(track: TrackModel, x: np.ndarray, y: np.ndarray) -> tuple[np.n
 def project_fixes(
     track: TrackModel, x: np.ndarray, y: np.ndarray, *, compiled: bool = True
 ) -> tuple[np.ndarray, np.ndarray]:
-    """:func:`.tyres_frame.project_session` of finite fixes: ``(along the
-    line modulo its length, offset)``.
-
-    The compiled form finds the vertex :func:`.track.project_onto` would
-    find around the guess, searching its window only where that is not
-    already known: where the fix's nearest node is the one nearest node of
-    the whole line (no other within :data:`NEAR_TIE`) and lies inside the
-    window, that node is the window's nearest vertex (the padded line holds
-    a node twice only a lap apart, further than a window is wide).
-
-    Parameters
-    ----------
-    track : TrackModel
-        The track, with three nodes or more.
-    x, y : numpy.ndarray
-        The fixes (m), finite.
-    compiled : bool
-        Drop the fixes onto the line with the compiled statements
-        (:func:`._kernel.drop_onto`); False: with :func:`.track.project_onto`
-        itself, the reference.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-    """
     g = track_grid(track)
     node, unsure = nearest_nodes(track, x, y)
     guess = np.asarray(node, float) * track.ds_m
@@ -242,15 +171,6 @@ def project_fixes(
 
 @dataclass
 class LayBase:
-    """What of :func:`.tyres_frame.laid_columns` of a session no track
-    enters: its fixes (``n``), those with a finite position and where they
-    are, the ground-frame series with its still fixes filled, the
-    discarded fixes, the usable ones (``idx``) and, per kinematics row
-    (``n_kin``), how :func:`.tyres_frame.on_clock` reads them: between two
-    usable fixes (``inside``, the earlier one ``a_in`` and the later's
-    weight ``w_in``), at one (``at_rows``, which ``hi_at``), just before
-    the first or after the last (``head``, ``tail``); and whether the row
-    stands still."""
 
     n: int
     okxy: np.ndarray
@@ -272,26 +192,10 @@ class LayBase:
 
 
 def lay_base(geom: Any, kin: pa.Table) -> LayBase | None:
-    """The :class:`LayBase` of a session's geometry (``geom``,
-    :func:`.geometry.load_session_geometry`) and kinematics; None where
-    :func:`.tyres_frame.laid_columns` is None (no geometry).
-
-    Parameters
-    ----------
-    geom : SessionGeometry or None
-        The session's GPS geometry.
-    kin : pyarrow.Table
-        Its kinematics.
-
-    Returns
-    -------
-    LayBase or None
-    """
     from .tyres_frame import FILL_MAX_S, STILL_SPEED_MS
 
     if geom is None or len(geom) < 2:
         return None
-    # tyres_frame.session_series before the track
     lat, lng = frm.ground_series(geom)
     lat = np.asarray(lat, float).copy()
     lng = np.asarray(lng, float).copy()
@@ -301,7 +205,6 @@ def lay_base(geom: Any, kin: pa.Table) -> LayBase | None:
     n = len(geom)
     okxy = np.isfinite(geom.x) & np.isfinite(geom.y)
     disc = np.asarray(geom.discard, bool) if len(geom.discard) == n else np.zeros(n, bool)
-    # tyres_frame.on_clock, all but the values
     usable = np.isfinite(lat) & np.isfinite(lng) & ~disc
     idx = np.flatnonzero(usable)
     t = np.asarray(kin.column("t_session_s").to_numpy(zero_copy_only=False), float)
@@ -367,25 +270,6 @@ def lay_base(geom: Any, kin: pa.Table) -> LayBase | None:
 def lay_on(
     base: LayBase, track: TrackModel, *, compiled: bool = True
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
-    """:func:`.tyres_frame.laid_columns` of the session of ``base`` on
-    ``track``; None where the track would make a usable fix unusable or the
-    reverse (it never does: the caller then lays the session the long way).
-
-    Parameters
-    ----------
-    base : LayBase
-        The session's own part.
-    track : TrackModel
-        The track it is laid on.
-    compiled : bool
-        As :func:`project_fixes`.
-
-    Returns
-    -------
-    tuple of numpy.ndarray or None
-        Per kinematics row the lateral and longitudinal g in the tyres'
-        frame, whether the fix is on the line and whether it is discarded.
-    """
     from .tyres_frame import OFF_LINE_M
 
     lat = base.lat0.copy()
@@ -407,7 +291,6 @@ def lay_on(
     lng[base.disc] = np.nan
     if not np.array_equal(np.flatnonzero(np.isfinite(lat) & np.isfinite(lng)), base.idx):
         return None
-    # tyres_frame.on_clock on the structure kept
     n = base.n_kin
     out_lat = np.full(n, np.nan)
     out_lng = np.full(n, np.nan)
@@ -427,7 +310,6 @@ def lay_on(
         last = len(idx) - 1
         for sel, j in ((base.head, 0), (base.tail, last)):
             out_lat[sel], out_lng[sel], on[sel] = la[j], lo_[j], ln_[j]
-    # tyres_frame.laid_columns after on_clock
     hole = ~(np.isfinite(out_lat) & np.isfinite(out_lng))
     out_lat = np.where(hole & base.still, 0.0, out_lat)
     out_lng = np.where(hole & base.still, 0.0, out_lng)
@@ -439,10 +321,6 @@ def lay_on(
 
 @dataclass
 class SessionLay:
-    """What of a session its lays on fold tracks read, of its own files
-    alone: whether it has kinematics, its layout, its :class:`LayBase`
-    (None: no geometry) and the kinematics' columns the pace model's lap
-    samples are cut from (:data:`PACE_COLUMNS`)."""
 
     has_kin: bool
     layout: str | None
@@ -452,23 +330,6 @@ class SessionLay:
 
 
 def session_lay(root: str, session_id: str, inputs: Callable[[], Any]) -> SessionLay:
-    """The session's :class:`SessionLay`, made from ``inputs()`` (its
-    :class:`.heat_frame.HeatInputs`) and kept for the run inside a
-    :func:`..statespace.reusing_sessions` block (:func:`..statespace.of_run`).
-
-    Parameters
-    ----------
-    root : str
-        The dataset root, resolved.
-    session_id : str
-        The session.
-    inputs : callable
-        Makes its heat inputs.
-
-    Returns
-    -------
-    SessionLay
-    """
     from ..statespace import of_run
 
     def make() -> SessionLay:
@@ -491,23 +352,6 @@ def session_lay(root: str, session_id: str, inputs: Callable[[], Any]) -> Sessio
 def laid_columns_of(
     lay: SessionLay, track: TrackModel, inputs: Callable[[], Any]
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
-    """:func:`.tyres_frame.laid_columns` of the session of ``lay`` on
-    ``track``, from its kept part; the long way, from ``inputs()``, where
-    :func:`lay_on` declines.
-
-    Parameters
-    ----------
-    lay : SessionLay
-        The session's kept part.
-    track : TrackModel
-        The fold's track.
-    inputs : callable
-        Makes the session's heat inputs.
-
-    Returns
-    -------
-    tuple of numpy.ndarray or None
-    """
     from .tyres_frame import laid_columns
 
     if lay.base is None:

@@ -1,10 +1,4 @@
-"""Read alternating blocks along the fitted GSI edges without moving those edges.
-
-Like Okayama's kerb_pattern, follow the first band of alternating paint
-and measure to half its peak response across the road. At GSI zoom 18
-JPEG chroma subsampling can almost erase the red/white alternation.
-The green channel still resolves the light and dark blocks.
-"""
+"""Read alternating blocks along the fitted GSI edges without moving those edges."""
 
 from __future__ import annotations
 
@@ -69,10 +63,6 @@ MOTEGI = {
     ),
 }
 
-# Tsukuba's individual blocks are near the sampling limit (~1 m per
-# light/dark pair). Measure only the broad bands picked on plain strips,
-# leaving the first hairpin's green apron, tree shadows, gantry and pit
-# wall out. These are estimates of visible paint extent, not kerb type.
 TSUKUBA = {
     "left": ((156, 202), (309, 382), (448, 506), (1323, 1378), (2034, 2108)),
     "right": (
@@ -97,8 +87,6 @@ class Pattern:
     max_width: float  # m
 
 
-# Frequencies measured on the light and dark blocks along each edge.
-# Sodegaura has longer blocks and wider bands than Suzuka.
 PATTERNS = {
     "suzuka": Pattern((0.375, 0.69, 0.03), 4.5, 2.3),
     "sodegaura": Pattern((0.2, 0.46, 0.02), 2.4, 3.0),
@@ -111,7 +99,6 @@ OFFSETS = np.arange(-10, 41) * ACROSS_M
 
 
 def _smooth(width: np.ndarray, *, span_m: int = 8) -> np.ndarray:
-    """Suppress isolated noisy cross-sections, without smoothing across gaps."""
     from scipy.ndimage import gaussian_filter1d, median_filter
 
     filtered = median_filter(width, size=int(span_m / STEP_M) + 1)
@@ -119,11 +106,6 @@ def _smooth(width: np.ndarray, *, span_m: int = 8) -> np.ndarray:
 
 
 def _bright_bands(red: np.ndarray, ss: np.ndarray, side: str) -> np.ndarray:
-    """Measure visible Tsukuba strips by their outer half-fall in red.
-
-    Green runoff is dark in this channel. Require contrast against both
-    the road and verge and reject narrow lines even in a search window.
-    """
     from scipy.ndimage import gaussian_filter1d
 
     smoothed = gaussian_filter1d(red, 3 / STEP_M, axis=0)
@@ -152,10 +134,6 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
 
     model = PATTERNS[track]
 
-    # Remove slow changes of lighting. Find the dominant local pitch of
-    # the blocks 0.4–1.1 m outside the edge by correlating with sinusoids
-    # over a Gaussian window (sigma 3 m). Coherence is the fraction of
-    # the RMS variation explained by this one sinusoid.
     hp = green - gaussian_filter1d(green, 1 / STEP_M, axis=0)
     band = hp[:, 14:22].mean(axis=1)
     freqs = np.arange(*model.frequencies)
@@ -168,13 +146,9 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
     rms = np.sqrt(gaussian_filter1d(band**2, sigma))
     coherence = amplitude / np.maximum(np.sqrt(2) * rms, 1e-5)
 
-    # Project the whole cross-section onto this phase. A second band of
-    # opposite colours beyond the kerb now contributes *negatively*.
     carrier = (wave[idx] * response[idx].conj()).real / np.maximum(amplitude, 1e-5)
     profile = gaussian_filter1d(hp * carrier[:, None], sigma, axis=0)
 
-    # Reject changes spanning the whole verge (e.g. a bridge shadow),
-    # join gaps under 9 m, require >=14 m and reject irregular repeats.
     narrow = profile[:, np.argmin(abs(OFFSETS - model.max_width))] < 0.5 * amplitude
     mask = (amplitude > model.contrast) & (coherence > 0.52) & narrow
     widths = np.full_like(ss, np.nan)
@@ -190,7 +164,6 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
             or np.median(coherence[run]) < (0.55 if track == "motegi" else 0.68)
         ):
             continue
-        # Trim tips where the pattern dies away or its pitch changes.
         freq = freqs[j[run]]
         keep = np.flatnonzero(
             (amplitude[run] >= 0.5 * np.median(amplitude[run]))
@@ -200,8 +173,6 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
         if not len(keep) or keep[-1] - keep[0] < 10 / STEP_M:
             continue
         run = slice(start + keep[0], start + keep[-1] + 1)
-        # The pitch may change through a turn. Use all locally coherent
-        # sections between the two tips, including changed pitch.
         sample = np.arange(run.start, run.stop)
         if track == "motegi":
             sample = sample[mask[run]]
@@ -216,8 +187,6 @@ def _widths(green: np.ndarray, ss: np.ndarray, track: Track, side: str) -> np.nd
         valid = (measured >= 0.6) & (measured < model.max_width)
         if not valid.any():
             continue
-        # Exclude gaps in the evidence longer than 22 m. In the faded
-        # Motegi image, aggregate measurements over a longer baseline.
         good = sample[valid]
         for segment in np.split(good, np.flatnonzero(np.diff(good) > 22 / STEP_M) + 1):
             if segment[-1] - segment[0] < 10 / STEP_M:

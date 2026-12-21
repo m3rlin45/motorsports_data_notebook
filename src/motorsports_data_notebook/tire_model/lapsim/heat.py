@@ -1,16 +1,5 @@
-"""Production's heat chain on one lap (lap simulation, issues #205, #206).
-
-The pressure model's heat input is ``heat_input.share_heat_rate`` on 1 s
-means of the four non-negative parts of the accelerations (right turns,
-left turns, drive, braking) and of speed (``statespace._bin_stint`` and
-``statespace.lap_heat_share``). The positive parts are taken sample by
-sample, *before* the 1 s means: 15–20 % of seconds hold both drive and
-braking, and taking them after the mean loses 0.9–1.8 % of the heat.
-
-:func:`bin_1s` and :func:`lap_heat` are that chain for one lap of any
-series (a logged lap, the same lap in the ground frame, a simulated one),
-with the seconds counted from the lap's start so that two series of one lap
-are binned alike: the phase of the bins moves a lap's heat by 0.5–1.8 %.
+"""Run the tire heat chain on logged and simulated lap kinematics. Both feeds use the same per-corner
+load and heat conventions.
 """
 
 from __future__ import annotations
@@ -26,8 +15,6 @@ if TYPE_CHECKING:
     from .solver import SimLap
 
 CORNERS = ("fl", "fr", "rl", "rr")
-#: A lap whose samples leave more than this share of its seconds empty has
-#: no heat: an integral with a hole is not a smaller integral.
 COVERAGE_MIN = 0.98
 
 
@@ -35,8 +22,6 @@ COVERAGE_MIN = 0.98
 class LapBins:
     """One lap as 1 s means, the seconds counted from the lap's start."""
 
-    #: Seconds of the lap each bin stands for: 1, less in the last bin, 0
-    #: where the bin holds no sample.
     dur_s: np.ndarray
     v_ms: np.ndarray
     lat_pos: np.ndarray  # right turns (they load the left tyres)
@@ -62,18 +47,7 @@ def bin_1s(
     g_clip: float = DEFAULT_G_CLIP,
     phase_s: float = 0.0,
 ) -> LapBins:
-    """The samples with ``t_start ≤ t < t_end`` as 1 s means.
-
-    Each bin is the plain mean of its samples, as production takes it (a
-    series on an irregular clock is not re-weighted by its time steps). A
-    sample with a non-finite speed or acceleration is left out; it is not
-    counted as zero. Accelerations are clipped to ``± g_clip``.
-
-    ``phase_s`` (0 to 1) moves the bins' edges that far back: the first
-    bin is then the lap's first ``1 − phase_s`` seconds. It is there to
-    measure what the phase of the bins is worth; production's bins start
-    where its stint's rolling clock does.
-    """
+    """The samples with ``t_start ≤ t < t_end`` as 1 s means."""
     t = np.asarray(t, float)
     v = np.asarray(v, float)
     lat = np.asarray(lat_g, float)
@@ -153,13 +127,9 @@ SIM_SERIES_HZ = 100.0
 def sim_series(
     sim: "SimLap", *, hz: float = SIM_SERIES_HZ
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """A simulated lap as ``(t, v, lat_g, long_g)`` on an even clock from
-    the lap's start: at each instant the values of the step the car is
-    in. The lateral is what the tyres hold (``lat_tyre_g``; the
-    ground-frame ``lat_g`` on a flat road) and the longitudinal what an
-    accelerometer reads (``long_sf_g``: ``dV/dt`` and the grade), which
-    are the two production's chain is given by a car with a sound
-    sensor."""
+    """A simulated lap as ``(t, v, lat_g, long_g)`` on an even clock from the lap's start: at each
+    instant the values of the step the car is in.
+    """
     t = (np.arange(int(np.floor(sim.lap_time_s * hz))) + 0.5) / hz
     ends = np.cumsum(sim.dt_s)
     step = np.minimum(np.searchsorted(ends, t, side="right"), len(ends) - 1)

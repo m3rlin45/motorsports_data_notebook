@@ -1,46 +1,5 @@
-"""The Fuji GP pit lane, surveyed from the same LiDAR as the track (#251).
-
-The track's table (:mod:`.survey`) stops at the pit lanes' mouths: across
-each, the track's right edge is closed by a taper from the painted island's
-tip to the lane's outer line. This module surveys the lane between the two
-mouths as a second reference line with its own stations, in the same
-per-metre form as the track (``data/lapsim/survey/fuji_gp_pit.csv``,
-:func:`run_pit_survey`, run by ``just tire-lapsim survey-fuji`` after the
-track):
-
-1. **Seed.** OpenStreetMap's pit-lane way (:data:`PIT_OSM_WAY`), cut to the
-   stretch between the two mouths and carried :data:`SEED_EXTEND_M` past
-   each end along its end segment. The way runs along the lane's left line,
-   so the lane is walked twice (:func:`walk_lane`): once along the seed, then
-   along the middle of what that walk found.
-2. **Edges.** The walk is the track's (:func:`.survey.side_candidates`,
-   :func:`.survey.choose_edge`, :func:`.survey.bridge_edge`, placed on the
-   ground points by :func:`.survey.refine_walk`), along an open line. The
-   lane's left edge is the first bright thing left of the lane: the painted
-   island's edge line at the entry and the exit, the line painted at the base
-   of the pit wall along the garages. The walk's right edge is the first
-   bright thing right of it: the lane's edge line in front of the guard rail
-   at the entry and the exit, and along the garages the line between the
-   fast lane and the working lane (``lane_line_m``). Along the garages the
-   working lane (the pit boxes' apron) is part of the lane: there its right
-   edge is where the ground returns end at the garages' roofs
-   (:func:`apron_edges`; a stretch where the left is the pit wall and the
-   right reaches a building over open, paved ground).
-3. **Line.** The centre line is the midpoint of the edges, smoothed over
-   :data:`CENTRE_SMOOTH_M` and resampled every metre from the foot of the
-   entry mouth's outer end to the foot of the exit mouth's outer end. At each
-   mouth the lane's left edge is the track's right edge across the mouth
-   (the taper, :class:`Join`): the lane and the track share that line, so the
-   asphalt has neither a gap nor an overlap there (``left_join``,
-   ``join_track_s_m``).
-4. **Lines across the lane** (:func:`cross_lines`): painted lines across the
-   fast lane, read on the intensity along the centre line: the pit-entry
-   speed-limit line, the control line carried across the lane and the
-   pit-exit speed-limit line.
-
-The rest is the track's: elevation, grade, cross-slope from the ground
-model. Stations where the lane's own ground has no returns (under a roof or
-a bridge) are flagged (``covered``) and their edges bridged.
+"""Survey the Fuji pit lane separately. Match it to the track at the blend lines while keeping the
+connector and lane geometry distinct.
 """
 
 from __future__ import annotations
@@ -58,7 +17,6 @@ from . import survey_line
 
 logger = logging.getLogger(__name__)
 
-#: The OSM way of the pit lane and the version the seed was read from.
 PIT_OSM_WAY = 148621414
 PIT_OSM_WAY_VERSION = 8
 
@@ -68,48 +26,24 @@ PIT_ATTRIBUTION = sv.ATTRIBUTION.replace(
     "(the pit lane),",
 )
 
-#: The seed: the way's nodes whose foot on the track's centre line is
-#: within this of the two mouths (outside them), carried this far past its
-#: two ends along the end segments.
 SEED_MARGIN_M = 40.0
 SEED_EXTEND_M = 20.0
-#: The section across the lane: out to this either side.
 SECTION_HALF_M = 20.0
-#: The centre line is smoothed over ± this.
 CENTRE_SMOOTH_M = 10.0
-#: The centre line is kept this far inside the lane's edges (a quarter of
-#: the width where the lane is narrower than four times it), the clamped
-#: stretch smoothed over ``± CENTRE_MARGIN_SMOOTH_M``.
 CENTRE_MARGIN_M = 1.0
 CENTRE_MARGIN_SMOOTH_M = 2.0
-#: The working lane (:func:`apron_edges`): open ground from the walk's right
-#: edge to a building's band of no return at least ``APRON_MIN_M`` and at
-#: most ``APRON_MAX_M`` beyond it, beside a pit wall (no return within
-#: ``WALL_NEAR_M`` beyond the left edge); runs shorter than ``APRON_RUN_M``
-#: are dropped, gaps up to ``APRON_GAP_M`` bridged (a passage between two
-#: garage blocks).
 APRON_MIN_M = 4.0
 APRON_MAX_M = 14.0
 APRON_RUN_M = 30.0
 APRON_GAP_M = 30.0
 WALL_NEAR_M = 2.0
-#: A station is covered where more than this share of the lane's section
-#: (the edges ``COVER_INSET_M`` inside) has no ground return.
 COVER_SHARE = 0.3
 COVER_INSET_M = 0.5
-#: Lines across the lane (:func:`cross_lines`): read every ``CROSS_STEP_M``
-#: along the centre line, the median intensity across the fast lane
-#: (``CROSS_INSET_M`` inside its sides) at least ``CROSS_RATIO`` times the
-#: running median over ± ``CROSS_BACK_M``, the peak no wider than
-#: ``CROSS_WIDTH_M`` at half height.
 CROSS_STEP_M = 0.1
 CROSS_INSET_M = 0.4
 CROSS_RATIO = 1.6
 CROSS_BACK_M = 4.0
 CROSS_WIDTH_M = 0.8
-
-
-# ------------------------------------------------------------------ open lines
 
 
 def resample_open(
@@ -159,7 +93,6 @@ def grade_open(z: np.ndarray, ds: float, half_m: float) -> np.ndarray:
 
 
 def _fill(v: np.ndarray) -> np.ndarray:
-    """NaNs of an open series filled linearly (held at the ends)."""
     ok = np.isfinite(v)
     if ok.all() or not ok.any():
         return np.asarray(v, float).copy()
@@ -172,17 +105,12 @@ def open_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return sorted(sv.runs(np.r_[np.asarray(mask, bool), False]))
 
 
-# ------------------------------------------------------------------ the joins
-
-
 @dataclass(frozen=True)
 class Join:
-    """Where the lane meets the track: across the lane's mouth the track's
-    right edge runs from ``track_s_from_m`` to ``track_s_to_m`` (the track
-    table's arc lengths) as a taper between the painted island's tip and the
-    lane's outer line; the lane's left edge is that same line. ``name`` is
-    ``"entry"`` (the lane leaves the track at the taper's end, the island's
-    tip) or ``"exit"`` (it rejoins at the taper's start)."""
+    """Where the lane meets the track: across the lane's mouth the track's right edge runs from
+    ``track_s_from_m`` to ``track_s_to_m`` (the track table's arc lengths) as a taper between the
+    painted island's tip and the lane's outer line; the lane's left edge is that same line.
+    """
 
     name: str
     track_s_from_m: float
@@ -204,7 +132,6 @@ def joins_from_mouths(mouths: list[dict[str, Any]]) -> tuple[Join, Join]:
 
 
 class _Track:
-    """The track's table: centre line, right edge and its lap length."""
 
     def __init__(self, cols: dict[str, np.ndarray]):
         self.c = cols
@@ -249,9 +176,6 @@ class _Track:
         return np.array([p[0] for p in pts]), np.array([p[1] for p in pts]), np.mod(ss, self.length)
 
 
-# ------------------------------------------------------------------ the walk
-
-
 def seed_line(
     osm: dict[str, Any],
     track: _Track,
@@ -261,10 +185,6 @@ def seed_line(
     way: int = PIT_OSM_WAY,
     plane: tuple[float, float] = sv.PLANE_VIII,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The pit lane's seed: the OSM way's nodes (``way``, in plane
-    rectangular ``plane``) from :data:`SEED_MARGIN_M` before the entry's
-    mouth to as far past the exit's, carried :data:`SEED_EXTEND_M` past
-    both ends, every metre, smoothed."""
     lat, lon, _ = sv.osm_line(osm, way)
     e, n = sv.latlon_to_jpc(lat, lon, plane)
     s, _ = track.foot(e, n)
@@ -274,7 +194,6 @@ def seed_line(
     e, n = e[keep], n[keep]
     if len(e) < 3:
         raise ValueError("the pit lane's way has too few nodes between the mouths")
-    # carried on beside the track, at the end nodes' offsets from it
     s0, d0 = track.foot(e[:1], n[:1])
     s1, d1 = track.foot(e[-1:], n[-1:])
     head = track.beside(float(s0[0]) - SEED_EXTEND_M, float(s0[0]) - 1.0, float(d0[0]))
@@ -348,12 +267,7 @@ def walk_once(
     profiler: sv.Profiler | None = None,
     left_max: Any = None,
 ) -> tuple[sv.Walk, np.ndarray, np.ndarray]:
-    """One walk along an open line: ``(walk, offsets, profiles)``. The
-    sections are the intensity raster's, split at its Otsu threshold (or
-    ``threshold``), or what ``profiler`` reads (:data:`.survey.Profiler`:
-    a split per station). ``left_max``: a function of the stations (``east,
-    north, te, tn``) giving the furthest left a left edge may be (NaN: no
-    limit); candidates beyond it are not taken."""
+    """One walk along an open line: ``(walk, offsets, profiles)``."""
     te, tn = tangents_open(e, n, max(1, int(round(3.0 / sv.DS_M))))
     offsets = np.arange(-SECTION_HALF_M, SECTION_HALF_M + 1e-9, sv.SECTION_STEP_M)
     splits: float | np.ndarray
@@ -405,18 +319,9 @@ def apron_edges(
     empty: np.ndarray | None = None,
     wall_along_m: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The working lane's outer edge, metres right of the line (NaN where
-    there is none), whether a wall stands beyond the left edge and whether
-    the edge was bridged, per station. The edge is the start of the first band of no ground return
-    (:data:`.survey.WALL_RUN_M`: a building) right of the walk's right edge,
-    from :data:`APRON_MIN_M` to :data:`APRON_MAX_M` beyond it, with returns
-    all the way to it; it is kept beside a pit wall on the left, over runs
-    of :data:`APRON_RUN_M` or more (gaps up to :data:`APRON_GAP_M`
-    bridged), and placed at the band's start (half a cell outside the last
-    return). ``empty``: the cells that count as no return (a building, a
-    wall), per section; by default where ``prof`` has none; ``wall_along_m``:
-    the working lane is kept only beside a wall seen over at least this
-    along the lane (a station's flag alone is not a pit wall)."""
+    """The working lane's outer edge, metres right of the line (NaN where there is none), whether a
+    wall stands beyond the left edge and whether the edge was bridged, per station.
+    """
     step = float(offsets[1] - offsets[0])
     wall_k = max(1, int(round(sv.WALL_RUN_M / step)))
     m = len(prof)
@@ -471,8 +376,6 @@ def apron_edges(
     return out, wall, filled
 
 
-#: The lane is walked this many times: along the seed, then each time along
-#: the middle of the last walk's edges.
 WALKS = 3
 
 
@@ -487,23 +390,10 @@ def walk_lane(
     join_margin_m: float | None = None,
     wall_along_m: float = 0.0,
 ) -> LaneWalk:
-    """Walk the lane :data:`WALKS` times: along the seed, then along the
-    middle of the last walk's edges (where its left edge held; elsewhere
-    its right edge and half the lane's median width), smoothed over
-    :data:`CENTRE_SMOOTH_M`. The seed runs along the lane's left line, where
-    a walk can start on the wrong side of it; from the middle it cannot.
-    ``profiler``: the sections' reader where there is no intensity
-    (:func:`walk_once`); ``empty``: a function of the last walk's
-    profiles and offsets giving the cells that count as no return for
-    :func:`apron_edges` (by default the cells with none); ``join_left``: a
-    function of a walk's stations (``east, north, te, tn``) giving the
-    offset of a join's line left of each (NaN where none), which caps the
-    left edge the next walk is centred on (a join along the lane, where the
-    walk may not see the track's edge as the lane's: :func:`join_crossings`);
-    ``join_margin_m``: if given, no walk takes a left edge further than this
-    beyond a join's line (on the track, past the line the two share), so
-    that its edge is not carried from the track past the join's end;
-    ``wall_along_m``: :func:`apron_edges`'s."""
+    """Walk the lane :data:`WALKS` times: along the seed, then along the middle of the last walk's
+    edges (where its left edge held; elsewhere its right edge and half the lane's median width),
+    smoothed over :data:`CENTRE_SMOOTH_M`.
+    """
     left_max = None
     if join_left is not None and join_margin_m is not None:
         jl, jm = join_left, join_margin_m
@@ -556,9 +446,6 @@ def walk_lane(
     )
 
 
-# ------------------------------------------------------------------ the table
-
-
 def _cross(
     ce: np.ndarray,
     cn: np.ndarray,
@@ -572,7 +459,6 @@ def _cross(
     segment index plus the fraction along it (NaN where it does not)."""
     ax, ay = pe[:-1], pn[:-1]
     dx, dy = np.diff(pe), np.diff(pn)
-    # c + t n = a + f d  ->  t n - f d = a - c
     det = nx[:, None] * (-dy[None, :]) - ny[:, None] * (-dx[None, :])
     rx, ry = ax[None, :] - ce[:, None], ay[None, :] - cn[:, None]
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -656,8 +542,6 @@ def cross_lines(
         while b < m - 1 and across[b + 1] >= level:
             b += 1
         width = (b - a + 1) * CROSS_STEP_M
-        # two runs above the ratio either side of a dip in one line widen to
-        # the same or overlapping half-level extents: one line
         if width <= CROSS_WIDTH_M and a > last_b:
             last_b = b
             out.append(
@@ -671,13 +555,7 @@ def cross_lines(
     return out
 
 
-#: The plane across the lane is fitted over at least this width of asphalt
-#: (inside the margins): at a mouth the lane narrows to a point and the
-#: section is carried on to the left over the track's asphalt.
 MOUTH_SECTION_M = 4.0
-#: Across a mouth the lane's height on the line it shares with the track is
-#: held to the track's (:func:`pit_profiles`): the weight of those stations
-#: and the rounds.
 MOUTH_WEIGHT = 50.0
 MOUTH_ROUNDS = 3
 #: A station's left edge is put on a mouth's line only where its foot on
@@ -709,13 +587,6 @@ def pit_profiles(
     z_mu: float = survey_line.Z_MU,
     cs_mu: float = survey_line.CS_MU,
 ) -> tuple[survey_line.Profiles, dict[str, float]]:
-    """The lane's fitted height and bank (:func:`.survey_line.fit_profile`)
-    with one height on the line it shares with the track across each mouth:
-    there the section's height is replaced by the track's road height at the
-    shared point less the lane's fitted cross-slope times the offset, weighted
-    :data:`MOUTH_WEIGHT`, and fitted again (:data:`MOUTH_ROUNDS`). Returns
-    the profiles and the largest and rms height difference on the shared
-    line before and after."""
     joined = np.isfinite(join_s)
     w = np.where(joined, MOUTH_WEIGHT, 1.0)
     prof = survey_line.fit_profile(z_sec, slope, h, closed=False, z_mu=z_mu, cs_mu=cs_mu)
@@ -749,11 +620,6 @@ def pit_profiles(
 def bridged_stations(
     bridges: list[Any], ws: np.ndarray, s: np.ndarray, ds: float, by_walk_s: bool
 ) -> dict[str, np.ndarray]:
-    """Per side, the lane's stations (arc lengths ``s``) that a walk's
-    bridges cover: the walk's stations (each at lane arc length ``ws``)
-    within a bridge, which runs over the walk's own arc length (its station
-    index times ``ds``) if ``by_walk_s``; otherwise its bounds are read
-    as the lane's arc length (Fuji's table was built so)."""
     out = {"left": np.zeros(len(s), bool), "right": np.zeros(len(s), bool)}
     walk_s = np.arange(len(ws)) * ds
     for b in bridges:
@@ -812,40 +678,7 @@ def derive_pit_table(
     join_bridged: bool = False,
     join_shared: tuple[bool, bool] = (True, True),
 ) -> PitSurvey:
-    """The pit lane's table from the walk (see the module's docstring).
-    ``intensity`` is read for the lines across the lane
-    (:func:`cross_lines`) and, unless ``covered_of`` is given (a function
-    of the section's points, ``(east, north)`` arrays of stations by
-    points, giving whether each station is covered), for where the lane has
-    no ground returns. ``plane``: the plane rectangular system of the
-    coordinates; ``sf_track_s``: the track's s of its line across it that
-    the lane's control line continues (:data:`SF_TRACK_S_M` by default);
-    ``speed_lines``: name the first and last other line the pit-entry and
-    pit-exit speed-limit lines (Fuji, where their positions say so), or
-    leave every other line a line across the lane; ``cross_ratio``: the lines'
-    contrast on ``intensity`` (:func:`cross_lines`); ``join_line_m``: across a
-    join the left edge is put on the track's right edge also where that lies
-    up to this right of it (a painted line between the two, the track's edge
-    on one side of it and the lane's on the other: the lane takes the line;
-    Fuji's taper crosses the lane, 0); ``centre_on_join``: the centre line is
-    taken from the join's line where the walk's normals cross it (a join that
-    runs along the lane), not from the walk's left edge held across the
-    mouth (Fuji's, a taper across the lane); ``join_pins``: the first and last
-    stations are on the joins even where their normals miss the joins' lines
-    by the feet's rounding, and a bridge of the right edge that reaches the
-    lane's first or last station runs from A or D; ``control_tol_m``: how near the track's line
-    the lane's control line lies (:data:`CONTROL_TOL_M` by default);
-    ``bridges_by_walk_s``: a walk's bridges are placed by the walk's own arc
-    length (its station index), which is what they carry; by default they
-    are read as the lane's arc length, which shifts them by the walk's start
-    before the lane's (Fuji's table was built so); ``join_bridged``: a
-    station whose foot lies between a join's ends and whose left edge the
-    walk did not read (bridged) is joined, its edge the join's line, however
-    far the bridge lies from it (a join's line too faint for the walk);
-    ``join_shared``: for the entry and the exit, whether ``join_line_m``,
-    ``centre_on_join`` and ``join_bridged`` apply to it (a line the lane
-    shares with the track); a join they do not apply to is Fuji's taper
-    across the lane."""
+    """The pit lane's table from the walk (see the module's docstring)."""
     walk = lane.walk
     track = _Track(track_cols)
     entry, exit_ = joins
@@ -853,8 +686,6 @@ def derive_pit_table(
     apron = np.asarray(lane.apron, float)
     has_apron = np.isfinite(apron)
     right_edge = np.where(has_apron, apron, walk.right)
-    # the centre: the left edge held across each mouth, from beyond the
-    # island's tip (the walk's left edge there is the track's)
     a_e, a_n = track.right_edge_at(entry.track_s_from_m)
     b_e, b_n = track.right_edge_at(entry.track_s_to_m)
     c_e, c_n = track.right_edge_at(exit_.track_s_from_m)
@@ -875,9 +706,6 @@ def derive_pit_table(
         on = np.isfinite(tj)
         on[on] &= tj[on] < held_left[on] + join_line_m + 1e-9
         held_left[on] = tj[on]
-        # before the entry's line (the lane is not there yet) and past the
-        # exit's, the left edge is held from its first or last station on
-        # it, as Fuji's is held from beyond the taper
         k_on = np.flatnonzero(on)
         if k_on.size and entry in on_line:
             held_left[: k_on[0]] = held_left[k_on[0]]
@@ -896,8 +724,6 @@ def derive_pit_table(
     me = walk.east - walk.tn * mid
     mn = walk.north + walk.te * mid
     me, mn = moving_mean_open(me, half), moving_mean_open(mn, half)
-    # kept inside the edges where the lane narrows faster than the smoothing
-    # follows (the end of the working lane: the right edge steps in by 8 m)
     off = (me - walk.east) * -walk.tn + (mn - walk.north) * walk.te
     margin = np.minimum(CENTRE_MARGIN_M, 0.25 * (held_left + right_edge))
     held = np.clip(off, -right_edge + margin, held_left - margin)
@@ -911,14 +737,11 @@ def derive_pit_table(
         steps = np.arange(1, int(SEED_EXTEND_M / ds) + 1) * ds
         me, mn = np.r_[me, me[-1] + ue / k * steps], np.r_[mn, mn[-1] + un / k * steps]
         me, mn = me[::-1].copy(), mn[::-1].copy()
-    # stations from the foot of the entry's outer end (A) to the exit's (D)
     s_line = np.r_[0.0, np.cumsum(np.hypot(np.diff(me), np.diff(mn)))]
     sf, _ = sv.project_closed(me, mn, np.array([a_e, d_e]), np.array([a_n, d_n]), closed=False)
     m = max(2, int(round((sf[1] - sf[0]) / ds)) + 1)
     q = np.linspace(sf[0], sf[1], m)
     ce0, cn0 = np.interp(q, s_line, me), np.interp(q, s_line, mn)
-    # the smooth reference line through it (its ends where the measured
-    # line's are), as the track's (:mod:`.survey_line`)
     ref = survey_line.fit_line(ce0, cn0, closed=False, ds=float(q[1] - q[0]))
     ce, cn = ref.x, ref.y
     s = ref.s
@@ -938,7 +761,6 @@ def derive_pit_table(
     right = -offsets_of(moving_mean_open(re_, 1), moving_mean_open(rn, 1))
     lle, lln = walk.east + walk.tn * walk.right, walk.north - walk.te * walk.right
     lane_line = -offsets_of(lle, lln)
-    # the lane's own stations' flags, read at the nearest walk station
     ws, _ = sv.project_closed(ce, cn, walk.east, walk.north, closed=False)
     nearest = np.clip(np.searchsorted(ws, s), 0, len(ws) - 1)
     apron_here = has_apron[nearest]
@@ -951,8 +773,6 @@ def derive_pit_table(
     right[0] = -((a_e - ce[0]) * nx[0] + (a_n - cn[0]) * ny[0])
     right[-1] = -((d_e - ce[-1]) * nx[-1] + (d_n - cn[-1]) * ny[-1])
     if join_pins:
-        # a bridge of the right edge that reaches an end is bridged from that
-        # end's point (A, D), not from the walk's edge held past the bridge
         runs = open_runs(bridged["right"])
         if runs and runs[0][0] <= 1 and runs[0][1] < m:
             k = runs[0][1]
@@ -1007,9 +827,6 @@ def derive_pit_table(
         left[-1] = -right[-1]
     width = left + right
     z = dem.sample(ce, cn)
-    # the plane across the lane, over at least MOUTH_SECTION_M of asphalt:
-    # where a mouth leaves the lane narrower, carried on to the left over the
-    # track's asphalt (the same road surface)
     left_sec = np.maximum(left, MOUTH_SECTION_M + 2 * sv.SLOPE_MARGIN_M - right)
     slope, rms, z_sec = sv.cross_plane(dem, ce, cn, te, tn, left_sec, right)
     slope, z_sec = _fill(slope), _fill(z_sec)
@@ -1067,7 +884,6 @@ def derive_pit_table(
         "line_s_m": np.full(m, np.nan),
         "line_kind": np.zeros(m, int),
     }
-    # lines across the lane itself, not across a mouth (the track's paint)
     lines = [
         ln
         for ln in cross_lines(intensity, cols, ratio_min=cross_ratio)
@@ -1111,8 +927,6 @@ def derive_pit_table(
     return PitSurvey(columns=cols, length_m=length, lane=lane, joins=joins, meta=meta)
 
 
-#: The track's painted line across it (``survey_map.SF_LINE_S_M``): the
-#: line across the lane nearest it is the control line carried across.
 SF_TRACK_S_M = -4.9
 CONTROL_TOL_M = 10.0
 LINE_ENTRY, LINE_CONTROL, LINE_EXIT, LINE_OTHER = 1, 2, 3, 4
@@ -1348,7 +1162,6 @@ def survey_pit_lane(
         lane.apron = np.where(np.isfinite(lane.apron), walk.right_outer, np.nan)
     lane.walk = walk
     pit = derive_pit_table(dem, intensity, lane, track_cols, joins)
-    # the sections and profiles again on the ground points, the strips levelled
     from . import survey_strips
 
     survey_strips.refit_pit(pit, track_cols, las, dem)
@@ -1365,9 +1178,7 @@ def check_pit(
     way: int = PIT_OSM_WAY,
     way_version: int = PIT_OSM_WAY_VERSION,
 ) -> tuple[list[Any], list[str]]:
-    """The pit lane's items for the survey's gate report and its notes.
-    ``speed_lines``: the two speed-limit lines are a check (Fuji's);
-    otherwise the lines across the lane are reported."""
+    """The pit lane's items for the survey's gate report and its notes."""
     from .gates import GateItem
 
     c = pit.columns

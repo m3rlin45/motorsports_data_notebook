@@ -1,39 +1,9 @@
-"""The operators' published geometry, transcribed (gate B2, issue #204).
-
-Each circuit's corners in lap order from the start/finish line, as the
-operator prints them: direction as driven, centre-line radius, and where
-the document gives them the arc length, the station and the track width.
-Transcribed on 2026-11-15 from the documents named in ``source``; every
-radius was read from the document itself. Directions are printed for some
-corners and otherwise read off the plan (noted per circuit).
-
-What a driven line can be held to:
-
-- **The order of lefts and rights.** Consecutive elements turning the
-  same way are one group; the groups alternate, and the profile's corner
-  table must alternate the same way (:func:`turn_sequence`).
-- **Net turning between long straights** (:func:`straight_to_straight`),
-  where the document gives arc lengths. On a long straight the car is
-  aligned with the track whatever line it took through the corners, so the
-  heading change from one long straight to the next is the drawing's. It
-  is not the same corner by corner: through two corners close together
-  the driven line cuts across the short straight between them.
-- **A bound on the apex.** A centre-line radius is not the driven radius
-  (the line is straighter), but the car cannot turn tighter than the
-  inside edge, ``R − w/2``.
-
-Fuji is absent: its operator publishes no radii for the current surface.
-"""
+"""The operators' published geometry, transcribed (gate B2, issue #204)."""
 
 from __future__ import annotations
 
 import math
 
-#: A straight at least this long separates two independent pieces of the
-#: lap. At Sodegaura the 92 m and 94 m straights either side of the 100R
-#: kink are not straight on the driven line (the car is still unwinding
-#: from the hairpin before it): cut there, the two pieces differ from the
-#: drawing by +9.5° and −9.6°, which cancel.
 LONG_STRAIGHT_M = 100.0
 
 # (direction, radius_m, arc_m or None, station_from_m or None, width_m or None)
@@ -53,7 +23,6 @@ _SODEGAURA = [
     ("R", 94, 28.3, 2013.5, None),
     ("R", 50, 95.0, 2095.7, None),
 ]
-# Width is the widest section the table lists for the corner.
 _TSUKUBA = [
     ("R", 55, None, None, 15.05),
     ("R", 35, None, None, 10.10),
@@ -160,12 +129,6 @@ def groups(elements: list[dict]) -> list[list[dict]]:
 
 
 def straight_to_straight(drawing: dict) -> list[dict]:
-    """The lap cut at the middle of every straight of
-    :data:`LONG_STRAIGHT_M` or more: ``station_from_m, station_to_m`` (the
-    last piece runs through the start line, so its end exceeds the lap
-    length) and ``turn_deg``, the drawing's net turning in the piece
-    (right positive). Empty unless every element has an arc length and a
-    station."""
     els = drawing["elements"]
     if any(e["arc_m"] is None or e["station_m"] is None for e in els):
         return []

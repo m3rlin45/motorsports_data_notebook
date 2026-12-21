@@ -1,31 +1,5 @@
-"""A session's heat input in the tyres' frame, from GPS and the track (#376).
-
-The pressure model's heat is production's chain on a lateral and a
-longitudinal acceleration. By default those are the series the sensor
-verdict chose (the accelerometer, or the GPS-derived fallback,
-:func:`~...tire_etl.kinematics.load_kinematics`). This module rebuilds them
-in the frame a simulated lap is in, so that a fit on them and a simulated
-lap served to them need no frame factor and no sensor verdict:
-
-- lateral: what the tyres hold on the road's bank, ``V·Δψ/Δt / g`` from the
-  Doppler course laid on the track (``L·cos b − sin b``,
-  :func:`.bank.to_tyres_frame`);
-- longitudinal: ``ΔV/Δt / g`` plus the track's grade;
-
-both on the position clock (:func:`.frame.ground_series`), over the whole
-session: out-lap, flying laps, in-lap and pit lane. A stretch of at most
-:data:`FILL_MAX_S` without a value is bridged; a longer one, and one over a
-fix the extractor discarded, is a hole. A fix more than
-:data:`OFF_LINE_M` from the track's reference line (the pit lane, the
-paddock), and every fix of a layout without a committed track, is in the
-ground frame with bank and grade 0 (``on_line`` false). Where the car stands the course is
-undefined and the car's own acceleration is 0 (on the line the tyres still
-hold the road's slope; the heat, the speed times the force, is 0 there).
-
-Nothing here touches the extractor: it is computed at query time from the
-stored GPS family and the committed track JSON, and handed to the fit on
-the kinematics clock (:func:`tyres_kinematics`) with the same columns
-``load_kinematics`` has.
+"""Resolve motion into the road frame for tire loading. Bank changes the lateral force the tires must
+carry and the normal load available.
 """
 
 from __future__ import annotations
@@ -45,27 +19,10 @@ from . import track as trk
 if TYPE_CHECKING:
     from .track import TrackModel
 
-#: A fix further than this from the reference line is off the track (m):
-#: the pit lane and the paddock. The line is the one driven, and a car
-#: runs up to about 10 m to the side of it on a wide straight.
 OFF_LINE_M = 15.0
-#: Below this speed the car stands: the course is undefined and the heat
-#: input is 0 (m/s; the fit's own threshold, ``statespace.MOVING_SPEED_MS``).
 STILL_SPEED_MS = 5.0 / 3.6
-#: The longest stretch without a usable value that is bridged (s), one bin
-#: of production's chain: a kinematics row between two usable values at most
-#: this far apart is linear between them (the Doppler course is undefined
-#: for a few fixes now and then, and each of its 0.5 s differences then
-#: lacks a value for about 0.3 s, at speed), and a row before the first or
-#: after the last usable value of the session by at most this much holds it
-#: (a file that starts or ends at speed: the differences and the velocity
-#: lag leave its first and last fixes without one). Anything longer, and
-#: any stretch over a fix the extractor marked as discarded, is a hole.
 FILL_MAX_S = 1.0
 
-#: Source labels of the rows :func:`tyres_kinematics` hands out: one source
-#: for every row with a value (the ``on_line`` column says which of them are
-#: laid on the track's bank and grade), and the holes.
 TYRES = "tyres"
 DISCARD = "discard"  # moving with no usable fix: a hole in the heat input
 
@@ -79,18 +36,15 @@ class TyresSeries:
     lat_g: np.ndarray
     long_g: np.ndarray
     on_line: np.ndarray  # bool: laid on the track's line (bank and grade applied)
-    #: bool: a fix the extractor marked as discarded (never bridged)
     hard: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
 
 
 def project_session(
     track: "TrackModel", x: np.ndarray, y: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``(s, offset)`` of every fix on ``track``'s closed reference line,
-    with no lap needed: the nearest node is the guess and
-    :func:`.track.project_onto` drops the fix onto the line near it.
-    ``offset`` is positive to the right of the direction of travel; both
-    are NaN where the fix is not finite."""
+    """``(s, offset)`` of every fix on ``track``'s closed reference line, with no lap needed: the
+    nearest node is the guess and :func:`.track.project_onto` drops the fix onto the line near it.
+    """
     from scipy.spatial import cKDTree
 
     n = len(x)
@@ -142,12 +96,6 @@ def session_series(geom: geo.SessionGeometry, track: "TrackModel | None") -> Tyr
 
 
 def on_clock(series: TyresSeries, t: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(lat_g, long_g, on_line)`` of ``series`` at the times ``t``, from its
-    usable fixes (both accelerations finite): linear between the two either
-    side when they are at most :data:`FILL_MAX_S` apart and no discarded fix
-    lies between them; the first (last) usable value for a time before (after)
-    it by at most :data:`FILL_MAX_S`; NaN elsewhere. ``on_line`` is the nearer
-    usable fix's."""
     n = len(t)
     lat = np.full(n, np.nan)
     lng = np.full(n, np.nan)
@@ -163,7 +111,6 @@ def on_clock(series: TyresSeries, t: np.ndarray) -> tuple[np.ndarray, np.ndarray
     m = len(ts)
     hi = np.searchsorted(ts, t, side="left")  # first usable fix at or after t
     exact = (hi < m) & (ts[np.minimum(hi, m - 1)] == t)
-    # inside: between two usable fixes close enough, with no discarded fix between
     a = np.clip(hi - 1, 0, m - 1)
     b = np.clip(hi, 0, m - 1)
     between = (hi > 0) & (hi < m)
@@ -176,10 +123,8 @@ def on_clock(series: TyresSeries, t: np.ndarray) -> tuple[np.ndarray, np.ndarray
         v = (1.0 - w) * src[a] + w * src[b]
         dst[inside] = v[inside]
     on[inside] = np.where(w < 0.5, ln_[a], ln_[b])[inside]
-    # at a usable fix itself
     at = exact
     lat[at], lng[at], on[at] = la[hi[at]], lo_[hi[at]], ln_[hi[at]]
-    # before the first and after the last usable value, by a little
     head = (hi == 0) & ~exact & (ts[0] - t <= FILL_MAX_S)
     tail = (hi >= m) & (t - ts[-1] <= FILL_MAX_S)
     for sel, j in ((head, 0), (tail, m - 1)):
@@ -194,23 +139,12 @@ def tyres_kinematics(
     layout_id: str,
     track: "TrackModel | None",
 ) -> pa.Table | None:
-    """``kin`` (a :func:`~...tire_etl.kinematics.load_kinematics` table:
-    its clock, laps, stints and speed) with ``lat_g`` and ``long_g`` in the
-    tyres' frame, ``lat_source`` / ``long_source`` :data:`TYRES` or (moving
-    with no usable fix) :data:`DISCARD`, and ``on_line`` true where the row
-    is laid on the track's bank and grade. ``sensor_source`` keeps the
-    sensor verdict's ``lat_source`` as a label (what the session's logger
-    measured with: reports and the pairing by kind of source read it; no
-    heat does). None when the session has no GPS geometry."""
     return laid_kinematics(geo.load_session_geometry(root, session_id, layout_id), kin, track)
 
 
 def laid_kinematics(
     geom: geo.SessionGeometry | None, kin: pa.Table, track: "TrackModel | None"
 ) -> pa.Table | None:
-    """:func:`tyres_kinematics` of a session whose geometry is already
-    loaded (``geom``, :func:`~.geometry.load_session_geometry`): the part of
-    it a track enters, laid on ``track``."""
     got = laid_columns(geom, kin, track)
     return None if got is None else with_laid(kin, got)
 
@@ -277,16 +211,14 @@ def with_laid(
     return out
 
 
-#: track_identity's digests, per live track object.
 _IDENTITIES: dict[int, tuple[Any, str]] = {}
 
 
 def track_identity(track: "TrackModel | None") -> str:
-    """A digest of everything of ``track`` (every array's bytes, every other
-    field's repr): what a session laid on it is keyed by, so that a session
-    laid on another track (one built without some sessions, say) is never
-    taken for it. ``"none"`` for no track (the ground frame). Made once per
-    track object: a track is not changed once sessions are laid on it."""
+    """A digest of everything of ``track`` (every array's bytes, every other field's repr): what a
+    session laid on it is keyed by, so that a session laid on another track (one built without some
+    sessions, say) is never taken for it. ``"none"`` for no track (the ground frame).
+    """
     import hashlib
     import weakref
     from dataclasses import fields

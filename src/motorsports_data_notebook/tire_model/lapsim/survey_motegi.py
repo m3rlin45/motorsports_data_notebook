@@ -31,8 +31,6 @@ class GsiSurface:
 
 
 # Metres along the initial photo fit. The oval passes over the road twice.
-# Also exclude gantries, paved connections and the aprons of the two pits
-# (main straight and the eastern short course) from their respective edges.
 OVAL = ((1740, 1837), (4118, 4186))
 BRIDGE = {
     "left": (*OVAL, (13, 24), (982, 1033), (3476, 3492), (3810, 3860)),
@@ -54,12 +52,7 @@ _PIT_APPROACH_LEFT_M = (4256.0, 4344.0)
 
 
 def _turn_three_exit(photo: sv.Ortho, walk: sv.Walk) -> None:
-    """At T3–4 several parallel bands of paint border the gravel on the right.
-
-    Find the bright course-side stripe within the asphalt apron and the
-    fainter line opposite. Re-centre on that pair, retaining the width
-    carried through the access road from the two unambiguous turns.
-    """
+    """At T3–4 several parallel bands of paint border the gravel on the right."""
     from scipy.ndimage import gaussian_filter1d
 
     idx = np.arange(948, 1060)
@@ -81,13 +74,6 @@ def _turn_three_exit(photo: sv.Ortho, walk: sv.Walk) -> None:
 
 
 def _second_underpass(photo: sv.Ortho, walk: sv.Walk) -> None:
-    """Constrain the straight below the oval from both visible approaches.
-
-    The approach and departure markings lie on the same chord. The first
-    walk can bow towards the B2 racing line under the bridge, so sample
-    both stripes at distances from that chord. Convert the
-    inboard half-contrast positions back to offsets for the straight fit.
-    """
     z = walk.east + 1j * walk.north
     direction = z[-566] - z[-735]
     direction /= abs(direction)
@@ -119,8 +105,6 @@ def _pit_approach_left(photo: sv.Ortho, survey: sv.Survey) -> np.ndarray:
     t = np.exp(1j * c["heading_rad"][idx])
     left = c["left_m"][idx]
 
-    # Read the paint independently of the width fit. The stripe stays straight
-    # here while the opposite edge curves away towards the pit entry.
     sample = (s[idx] >= 4280) & (s[idx] <= 4330)
     if sample.sum() < 2:
         raise ValueError("Missing Motegi pit approach reference stations")
@@ -141,7 +125,6 @@ def _pit_approach_left(photo: sv.Ortho, survey: sv.Survey) -> np.ndarray:
     edge = d[j - 1] + (d[j] - d[j - 1]) * (half[rows] - inner) / (outer - inner)
     measured = z[sample][rows] + 1j * t[sample][rows] * (left[sample][rows] + edge)
 
-    # Fit in a local frame and intersect the resulting chord with each normal.
     mid = len(idx) // 2
     local = (measured - z[mid]) / t[mid]
     slope, offset = np.polyfit(local.real, local.imag, 1)
@@ -150,7 +133,6 @@ def _pit_approach_left(photo: sv.Ortho, survey: sv.Survey) -> np.ndarray:
     normal = 1j * t / t[mid]
     reference = (z - z[mid]) / t[mid]
     fit = (slope * reference.real + offset - reference.imag) / (normal.imag - slope * normal.real)
-    # A quintic taper matches the trace's slope and curvature at both ends.
     fade = np.clip(np.minimum(s[idx] - start, stop - s[idx]) / 16, 0, 1)
     delta = (fit - left) * (fade**3 * (10 + fade * (-15 + 6 * fade)))
     corrected = left + delta
@@ -166,10 +148,6 @@ def _pit_approach_left(photo: sv.Ortho, survey: sv.Survey) -> np.ndarray:
 
 
 def _road_profiles(c: dict[str, np.ndarray]) -> None:
-    """Preserve raw DEM sections but bridge both underpasses in the fitted surface."""
-    # DEM5A has just two to three source samples across the course. At
-    # the oval the grid gives spurious banking and a terrace in the
-    # downhill grade. Extend the adjoining trends through these gaps.
     s = c["s_m"]
     hidden = ((s >= 1730) & (s <= 1845)) | ((s >= 4105) & (s <= 4190))
     prof = survey_line.fit_profile(

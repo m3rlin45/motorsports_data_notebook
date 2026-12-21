@@ -1,40 +1,5 @@
-"""The car's cornering limit as its best moments (lap simulation, issue
-#312; the driver committee's design, ``docs/lapsim_driver_model.md``
-clause 1.1).
-
-The true limit cannot be read from one driver's laps, so the car holds the
-best it has been shown to do: per corner the *expected best of m passes*,
-the median over the corners. It is a floor under the true limit (whatever
-the driver leaves unused at their best moments is still missing from it).
-
-- **A pass** is one dry build lap through one corner of the track's corner
-  table (a row of the apex table) with both readings above
-  :data:`MIN_READING_G`.
-- **Two readings of a pass**, each the lateral the tyres hold over the
-  load on them (the tyres' frame: ``lat_tyre_g`` and ``load`` of the apex
-  table): the Doppler's, and the accelerometer's after it has been put on
-  the Doppler's scale for its session (divided by the session's median of
-  ``lat_accel_g / lat_tyre_g``; an accelerometer reads less than the tyres
-  hold by the body's roll). The pass's value is their geometric mean.
-- **Per corner**, every dry day pooled, the expected largest of m passes
-  drawn from its n without replacement (:func:`expected_best`). A maximum
-  or a 99th percentile rises as days are added and reads the sensor; a
-  90th percentile reads the driver.
-- **The sensors' noise.** The independent noise left in the two-reading
-  mean has a quarter of the variance of the difference of the two
-  readings' logs (taken within a corner and day). A corner's passes are
-  drawn towards the corner's mean by ``σ_T / σ``, with ``σ`` the spread of
-  the logs of its values and ``σ_T² = σ² −`` that noise, before the
-  expected best is taken. An error the two readings share (the line, a
-  kerb) is not removed.
-- **The car's level** is the median over the grip-limited corners with
-  :data:`SUPPORT_FACTOR` × m passes or more, every layout together. A car
-  with no such corner (no accelerometer beside the Doppler, or too few
-  passes) is read on the Doppler alone, uncorrected, and says so
-  (``one_sensor``): that reading is high by the Doppler's own noise.
-
-Nothing here fits anything or touches the solver; :mod:`.car_gate` puts
-the level into the car.
+"""The car's cornering limit as its best moments (lap simulation, issue #312; the driver committee's
+design, ``docs/lapsim_driver_model.md`` clause 1.1).
 """
 
 from __future__ import annotations
@@ -49,31 +14,18 @@ from scipy.special import gammaln
 from ...tire_etl.kinematics import G_MS2
 from . import samples as smp
 
-#: How rare a moment counts as the car's: the best of this many passes
-#: (the owner's choice, 2026-11-23); the others are reported beside it.
 M_DEFAULT = 20
 M_REPORTED = (10, 20, 50)
-#: A reading under this (g) is not a pass through a corner at speed.
 MIN_READING_G = 0.1
-#: A corner's day counts with this many passes or more.
 CELL_MIN_PASSES = 5
-#: A corner supports m with this many times m passes.
 SUPPORT_FACTOR = 2
 BOOT_RESAMPLES = 300
 BOOT_SEED = 7
 
 CORNER = ["layout_id", "corner"]
-#: Stops that begin within this of each other along the track are at one
-#: stopping place.
 PLACE_GAP_M = 60.0
-#: A stop's held part counts from this long.
 HELD_MIN_S = 0.4
-#: A stop is in a straight line with under this share of the car's
-#: lateral level held sideways.
 STRAIGHT_SHARE = 0.2
-#: A stopping place is braked at the limit when its 90th percentile is
-#: within this of the highest of the car's places at the layout (as a
-#: corner is grip-limited, :data:`~.samples.GRIP_LIMITED_SHARE`).
 PLACE_LIMITED_SHARE = smp.GRIP_LIMITED_SHARE
 
 
@@ -87,16 +39,12 @@ def expected_best(x: np.ndarray, m: int) -> float:
     if n < m or m < 1:
         return float("nan")
     i = np.arange(m - 1, n)
-    # log C(i, m−1) − log C(n, m)
     logw = gammaln(i + 1) - gammaln(m) - gammaln(i - m + 2)
     logw -= gammaln(n + 1) - gammaln(m + 1) - gammaln(n - m + 1)
     return float(np.sum(np.exp(logw) * x[i]))
 
 
 def best_of_normal(m: int) -> float:
-    """The expected largest of ``m`` standard normal values: how many
-    spreads above a corner's typical pass its expected best of m sits
-    when the passes are bell-shaped."""
     z = np.linspace(-8.0, 8.0, 16001)
     pdf = np.exp(-0.5 * z * z) / np.sqrt(2.0 * np.pi)
     cdf = np.cumsum(pdf) * (z[1] - z[0])
@@ -106,21 +54,6 @@ def best_of_normal(m: int) -> float:
 def passes(
     apex: pd.DataFrame, *, one_sensor: bool = False, cross: bool = False, track: bool = False
 ) -> pd.DataFrame:
-    """The passes of one car's dry apex table as the statistic takes them:
-    the rows at its grip-limited corners with the readings it needs,
-    ``x1`` and ``x2`` the logs of the two readings over the load (``x2``
-    NaN-free unless ``one_sensor``, where only the Doppler's is asked
-    for), ``y`` the log of the pass's value, on days with
-    :data:`CELL_MIN_PASSES` passes at the corner.
-
-    A reading is the sensor's own largest value in the corner; with
-    ``cross`` it is the sensor's value where the other one peaks
-    (``lat_tyre_cross_g``, ``lat_accel_cross_g``): the first is raised by
-    the sensor's own noise, the second is not and reads low where the
-    peaks are apart (:func:`~.samples.apex_rows`). With ``track`` the
-    one reading is the pass on the *track's* line (``lat_track_tyre_g``:
-    the track's curvature at the apex at the lap's speed there), which
-    is what the solver spends the limit on; it is a single reading."""
     need = {"lat_tyre_g", "load", "lat_doppler_g", "lat_accel_g", "basis", "session_id", "date"}
     if cross:
         need |= {"lat_tyre_cross_g", "lat_accel_cross_g"}
@@ -153,7 +86,6 @@ def passes(
         a["x2"] = np.nan
         a["y"] = a["x1"]
     else:
-        # the accelerometer on the Doppler's scale, by the session's own peaks
         scale = (a["lat_accel_g"] / a["lat_tyre_g"]).groupby(a["session_id"]).transform("median")
         a["x2"] = np.log(a[accel] / scale / a["load"])
         a["y"] = 0.5 * (a["x1"] + a["x2"])
@@ -164,19 +96,9 @@ def passes(
 def stops(
     brake: pd.DataFrame, c_drag: float, lat_level: float, *, one_sensor: bool = False
 ) -> pd.DataFrame:
-    """The stops of one car's dry braking zones as the braking limit's
-    statistic takes them, in the shape of :func:`passes` (``corner`` is
-    the stopping place).
-
-    A stop counts when its *held part* (the pressure at 80 % or more of
-    the zone's highest; the tables' ``*held*`` columns) lasts
-    :data:`HELD_MIN_S` and is in a straight line (:data:`STRAIGHT_SHARE`
-    of ``lat_level``). Its two readings are the mean deceleration over
-    the held part from the GPS speed and from the accelerometer (put on
-    the GPS's scale per session), each less the drag at the held part's
-    speed (``c_drag``). Stops that begin within :data:`PLACE_GAP_M` of
-    each other are one place, and the places kept are those braked at the
-    limit (:data:`PLACE_LIMITED_SHARE`)."""
+    """The stops of one car's dry braking zones as the braking limit's statistic takes them, in the
+    shape of :func:`passes` (``corner`` is the stopping place).
+    """
     need = {"decel_held_g", "decel_held_accel_g", "v_held_ms", "lat_held_tyre_g", "held_s"}
     need |= {"s_on_m", "basis", "session_id", "date", "layout_id"}
     cols = [*CORNER, "date", "session_id", "x1", "x2", "y"]
@@ -230,9 +152,6 @@ def _corner_stat(
 
 
 def _pieces(got: pd.DataFrame) -> dict[tuple, dict[str, tuple[np.ndarray, float]]]:
-    """``corner -> day -> (y, ssd)``: the logs of a corner's values on a
-    day and the sum of squares of the two readings' difference about that
-    day's mean (NaN without two readings)."""
     out: dict[tuple, dict[str, tuple[np.ndarray, float]]] = {}
     for (layout, corner, date), grp in got.groupby([*CORNER, "date"], sort=True):
         ssd = float("nan")
@@ -249,9 +168,6 @@ def _corner_rows(
     correct: bool,
     times: dict[str, int] | None = None,
 ) -> list[list]:
-    """Per corner ``[layout, corner, n, raw, level, sd, sd_noise,
-    supports]``; ``times`` says how often each day counts (a resample of
-    the days; None: once each)."""
     rows = []
     for key, days in pieces.items():
         ys, ssd, dof = [], 0.0, 0
@@ -270,18 +186,11 @@ def _corner_rows(
 
 
 def corner_levels(got: pd.DataFrame, m: int, *, correct: bool = True) -> pd.DataFrame:
-    """Per corner of ``got`` (:func:`passes`): ``n`` passes, ``raw`` (the
-    expected best of m of the values as read), ``level`` (the same with
-    the sensors' noise taken out, where there are two readings and
-    ``correct``), ``sd`` (the spread of the logs), ``sd_noise`` (the
-    independent noise left in the two-reading mean) and ``supports``
-    (:data:`SUPPORT_FACTOR` × m passes or more)."""
     cols = [*CORNER, "n", "raw", "level", "sd", "sd_noise", "supports"]
     return pd.DataFrame(_corner_rows(_pieces(got), m, correct), columns=cols)
 
 
 def _median_level(rows: list[list]) -> tuple[float, float]:
-    """``(level, raw)``: the medians over the supporting corners."""
     own = [r for r in rows if r[-1]]
     if not own:
         return float("nan"), float("nan")
@@ -290,13 +199,6 @@ def _median_level(rows: list[list]) -> tuple[float, float]:
 
 @dataclass
 class Limit:
-    """A car's cornering limit (module docstring): ``level`` with the
-    noise taken out and ``raw`` as read, both NaN when no corner supports
-    ``m``; the supporting ``corners`` and their ``passes``; the
-    ``layouts`` that have a supporting corner (the others borrow the
-    car's level); ``one_sensor`` when it was read on the Doppler alone;
-    ``lo`` and ``hi``, the 5 % and 95 % ends of a day bootstrap (NaN when
-    none was asked for); ``by_corner``, the workings."""
 
     level: float
     raw: float
@@ -340,13 +242,7 @@ def car_limit(
     cross: bool = False,
     track: bool = False,
 ) -> Limit:
-    """The cornering limit of the one car whose apex table ``apex`` is
-    (:class:`Limit`). Read on two readings where a corner supports ``m``
-    with them, else on the Doppler alone (``one_sensor``). ``boot`` asks
-    for that many resamples of the car's days for ``lo`` and ``hi``.
-    ``cross`` reads each sensor where the other peaks (:func:`passes`);
-    it has no one-sensor form. ``track`` reads the passes on the track's
-    line, a single reading."""
+    """The cornering limit of the one car whose apex table ``apex`` is (:class:`Limit`)."""
     return _limit(
         lambda single: passes(apex, one_sensor=single, cross=cross, track=track),
         m,
@@ -366,11 +262,6 @@ def braking_best(
     boot: int = 0,
     seed: int = BOOT_SEED,
 ) -> Limit:
-    """The best braking the car has been shown to hold (the driver
-    committee's clause 1.2): :func:`car_limit`'s statistic on
-    :func:`stops`, the expected best of ``m`` stops per stopping place,
-    the median over the places with enough of them. ``corners`` and
-    ``by_corner`` of the result are stopping places."""
     return _limit(
         lambda single: stops(brake, c_drag, lat_level, one_sensor=single),
         m,
@@ -390,8 +281,6 @@ def _limit(
     seed: int,
     correct: bool,
 ) -> Limit:
-    """:class:`Limit` of the passes ``frame(one_sensor)`` gives, on two
-    readings where a corner supports ``m`` with them, else on one."""
     cols = [*CORNER, "n", "raw", "level", "sd", "sd_noise", "supports"]
     for single in singles:
         got = frame(single)

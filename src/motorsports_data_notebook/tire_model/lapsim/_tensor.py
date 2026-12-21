@@ -1,26 +1,4 @@
-"""The solver in numpy, with the laps as a batch axis.
-
-Every array here has one entry per lap of the batch: a step along the
-track is taken by all the laps at once, and so is a step of the search
-for u. A lap of a batch is driven exactly as it would be alone (the same
-arithmetic in the same order), which takes three things a naive batch
-does not have:
-
-- each lap is turned to start at its own slowest apex;
-- a forward step that does not settle is bisected for the laps it does
-  not settle on, each until its own bracket is closed;
-- a lap that has closed (its speed at the start line repeats) is left
-  alone while the others go round again.
-
-This is the reference the compiled lanes of :mod:`._kernel` are held to,
-and what runs where numba is not installed. It returns what
-:func:`._kernel.solve_lanes` and :func:`._kernel.drive_lanes` do, and takes
-what they take but the compiled solve's own shortcuts (``group`` and
-``first``, the lanes that share a first bracket, and ``nodes``, whether
-the lap is driven again at its u), which change no number. Along
-the track it is a loop in Python over the nodes, so it pays from a few
-hundred laps at once; one lap alone costs about 200 µs a node.
-"""
+"""The solver in numpy, with the laps as a batch axis."""
 
 from __future__ import annotations
 
@@ -47,8 +25,6 @@ from ._kernel import (
 
 
 class _Lanes:
-    """The laps being driven, node first: row ``i`` of an array holds node
-    ``i`` of every lap (already turned to the lap's own start)."""
 
     def __init__(
         self,
@@ -134,11 +110,9 @@ class _Lanes:
         load = self.g_cos[i] + v * v * self.kv[i]
         a_y = self.mu * load
         with np.errstate(divide="ignore", invalid="ignore"):
-            # of the grip, by cornering
             used = np.where(a_y > 0.0, np.abs(v * v * self.kap[i] - self.g_sb[i]) / a_y, 1.0)
             left = 1.0 - used
             if self.curved:
-                # between the diamond and the ellipse, each lap its own share of the way
                 round_ = np.sqrt(np.where(left > 0.0, 1.0 - used * used, 0.0))
                 bent = (1.0 - self.be) * left + self.be * round_
                 left = np.where((left > 0.0) & (self.be > 0.0), bent, left)
@@ -158,9 +132,6 @@ class _Lanes:
             v_j = new
         bad = np.flatnonzero(~(moved < self.tol))
         if bad.size:
-            # At the edge of the envelope the iteration hops across the
-            # root; those laps are bisected, each until its own bracket
-            # is closed.
             e_b, f_b = e_i[bad], f_i[bad]
             lo = np.full(bad.size, self.floor)
             hi = np.maximum(v_i[bad], self.lim[j][bad]) + 5.0
@@ -188,10 +159,9 @@ class _Lanes:
 
 
 def open_peaks(v: np.ndarray, ds: float, tau: np.ndarray, closed: bool) -> np.ndarray:
-    """:func:`._kernel.open_peaks` for every lap at once: ``v`` is nodes ×
-    laps and ``tau`` each lap's own time (a lap with none is left as it
-    is). Every lap's windows advance a node at a time together; a lap
-    whose window has closed stands still."""
+    """:func:`._kernel.open_peaks` for every lap at once: ``v`` is nodes × laps and ``tau`` each lap's
+    own time (a lap with none is left as it is).
+    """
     n, laps = v.shape
     steps = n if closed else n - 1
     lane = np.arange(laps)[None, :]
@@ -254,15 +224,7 @@ def passes(
     v_start: float = float("nan"),
     v_end: float = float("nan"),
 ) -> np.ndarray:
-    """Node speeds of every lap, ``(laps, nodes)`` in the profile's order.
-
-    ``kap``, ``grd``, ``kv``, ``cos`` and ``gsb`` are the track's, as
-    :func:`.solver._road` makes them (see :func:`._kernel.passes`); ``mu``
-    and ``mub`` each lap's grip at its own u, ``c`` and ``kc`` its drag and
-    cornering drag, ``be`` how far its braking limit is from the diamond
-    towards the ellipse, ``ons`` the time it coasts between drive and
-    braking, ``which`` the row of ``ptabs`` its engine reads.
-    """
+    """Node speeds of every lap, ``(laps, nodes)`` in the profile's order."""
     n, laps = len(kap), len(mu)
     g, v_max = float(cst[G]), float(cst[V_MAX])
     floor2 = float(cst[FLOOR]) * float(cst[FLOOR])
@@ -270,9 +232,7 @@ def passes(
     with np.errstate(divide="ignore", invalid="ignore"):
         held = (mu[:, None] * g * cos[None, :] + gsb[None, :]) / np.maximum(den, 1e-9)
         v2 = np.where(den > 1e-9, held, v_max**2)
-    # a road leaning out by more than the grip holds leaves the floor
     lim = np.minimum(np.sqrt(np.where(v2 < floor2, floor2, v2)), v_max)
-    # each lap from its own slowest apex
     start = lim.argmin(axis=1) if closed else np.zeros(laps, dtype=np.int64)
     idx = (np.arange(n)[None, :] + start[:, None]) % n
 
@@ -394,13 +354,8 @@ def solve_lanes(
     *,
     closed: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The u at which each lap is done in its ``target`` time, its status
-    and its node speeds at that u (NaN without a root).
-
-    :func:`.solver.solve_u_near` for every lap at once: the bracket around
-    the guess, its widening and Brent's method all advance one step per
-    pass over the track, each lap by its own rule, and a lap that is done
-    drops out of the passes that follow.
+    """The u at which each lap is done in its ``target`` time, its status and its node speeds at that
+    u (NaN without a root).
     """
     laps, n = len(target), len(kap)
     u_min, u_max, u_tol = float(cst[U_MIN]), float(cst[U_MAX]), float(cst[U_TOL])
@@ -452,15 +407,12 @@ def solve_lanes(
         f_lo[slow] = got[slow[looking]]
         f_hi[fast] = got[fast[looking]]
     held = (f_lo >= 0.0) & (0.0 >= f_hi)
-    # still looking after eight widenings: over the whole range, like a
-    # lap without a finite time or guess
     whole_range(np.concatenate([np.flatnonzero(~finite), at[looking & ~held]]))
     at_lo = held & (f_lo == 0.0)
     at_hi = held & ~at_lo & (f_hi == 0.0)
     u[at[at_lo]], u[at[at_hi]] = lo[at_lo], hi[at_hi]
     status[at[held]] = OK
 
-    # Brent's method (scipy's brentq), every lap by its own branch.
     go = held & ~at_lo & ~at_hi
     at = at[go]
     xpre, xcur, fpre, fcur = lo[go], hi[go], f_lo[go], f_hi[go]

@@ -1,40 +1,5 @@
-"""The ground points with the flight strips levelled, and the profiles
-refitted to them (#251).
-
-The prefecture's survey was flown in overlapping strips, and the strips
-disagree in height by ±2–3 cm (up to 7 cm), by strip, along it and with the
-scan angle. A section's plane read on the ground model, or on the raw
-points, mixes them; where the strips over the road change, the road seems
-to step by a centimetre or two. This module levels the strips on the road's
-own points and measures the sections' planes on the levelled points; the
-base pipeline fits the profiles to those (:func:`refit_track`,
-:func:`refit_pit`), and the residual grid (:mod:`.survey_residual`, an
-optional layer) reads the same levelled points, so the plane and the grid
-share one datum.
-
-1. **Points** (:func:`collect_points`): class 2 and the road's class-1
-   returns within :data:`.survey.GROUND_DZ_M` of the ground model, in the
-   table's corridor, one LAS tile at a time.
-2. **Where** (:func:`locate_points`): each point's station and offset on
-   the reference line.
-3. **Strips** (:func:`adjust_strips`): where two or more strips see the
-   same 1 m × 0.5 m cell of asphalt, each strip's median less the mean of
-   the strips'; per :data:`STRIP_BLOCK_M` of ``s`` the median of that,
-   smoothed over ±:data:`STRIP_SMOOTH_BLOCKS` blocks, held at zero mean per
-   block (weighted by the strips' points), iterated. A real surface feature
-   is seen by every strip alike and is not taken out.
-4. **Datum** (:class:`StripModel`): the levelled points' level is the
-   strips' mean, which is not the ground model's. The difference between
-   the ground model's section heights and the levelled points' is averaged
-   over ±:data:`DATUM_HALF_M` and added back, so the lap's long-wave level
-   stays the ground model's (the terrain, GSI, the 544–581 m figures) and
-   only the strips' consistent shape comes from the points.
-5. **Sections** (:func:`section_planes`): per station a least-squares line
-   across the asphalt (edges less :data:`.survey.SLOPE_MARGIN_M`, the merge
-   area beyond a blend line left out) through the levelled points: the
-   height at the reference line and the cross-slope.
-6. **Profiles**: :func:`.survey_line.fit_profile` on those, regularised for
-   their noise (:func:`regularisation`).
+"""Level overlapping LiDAR flight strips before measuring cross-sections. Local strip offsets
+otherwise become discontinuities when the contributing points switch strips.
 """
 
 from __future__ import annotations
@@ -52,43 +17,20 @@ from . import survey_path as spth
 
 logger = logging.getLogger(__name__)
 
-#: Flight-strip offsets: per block of s (m), smoothed over ± this many
-#: blocks, iterated.
 STRIP_BLOCK_M = 10.0
 STRIP_SMOOTH_BLOCKS = 2
 STRIP_ITERATIONS = 4
-#: Points kept: within this of the plane (m); a car or a person is not ground.
 POINT_MAX_M = 0.3
-#: The asphalt the strips are levelled on stays this far inside the edges
-#: (m), clear of the painted line.
 EDGE_MARGIN_M = 0.5
-#: Cells the strips are compared in: a station by this across (m).
 CELL_DD_M = 0.5
-#: The datum: the ground model's level is kept over this half-window (m).
-#: The strips' disagreements run 30–130 m along the lap; a 500 m window
-#: passes under a quarter of the longest, and the lap's long-wave level is
-#: the ground model's.
 DATUM_HALF_M = 250.0
-#: A section's plane needs this many points and this width (m) ...
 SECTION_MIN_POINTS = 50
 SECTION_MIN_WIDTH_M = 3.0
-#: ... and drops points this far off the first line (m): a painted arrow's
-#: sheen, a leaf.
 SECTION_CLIP_M = 0.04
-#: The profiles' regularisation on the levelled points' sections is the
-#: ground model's (:data:`.survey_line.Z_MU`, :data:`.survey_line.CS_MU`)
-#: scaled by the ratio of the two's white noise per station
-#: (:func:`regularisation`: at Fuji about a fifth on the track, 0.36 mm
-#: against 1.82 for the height, 0.010 points against 0.047 for the
-#: cross-slope, and 0.28 on the pit lane), so that the fit leaves the same
-#: share of noise; the ratio is held within these bounds.
 MU_RATIO_MIN = 0.1
 MU_RATIO_MAX = 1.0
 
 _NS = 256  # flight-line ids are packed with a block number
-
-
-# ------------------------------------------------------------------ points
 
 
 @dataclass
@@ -145,8 +87,6 @@ def _col(c: dict[str, np.ndarray], name: str, n: int) -> np.ndarray:
 
 
 def _outer(c: dict[str, np.ndarray], side: str) -> np.ndarray:
-    """How far the surface reaches on ``side`` (m, outward): the outermost of
-    the edge (plus its paint), the limit, a kerb and an island."""
     n = len(c["s_m"])
     edge = _col(c, f"{side}_m", n)
     parts = [edge + np.nan_to_num(_col(c, f"{side}_paint_m", n))]
@@ -158,11 +98,6 @@ def _outer(c: dict[str, np.ndarray], side: str) -> np.ndarray:
 def locate_points(
     track: spth.SurveyTrack, east: np.ndarray, north: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """``(s, d, plane, along_miss)``: each point's station and offset on the
-    reference line (the nearest station, then Newton steps on the smooth
-    line, as :meth:`.survey_path.SurveyTrack.locate`), the plane's height
-    there (``z + d·tan(bank)``, the path's) and how far the foot misses the
-    line's ends (m; 0 on a closed line)."""
     from scipy.spatial import cKDTree
 
     _, k = cKDTree(np.c_[track.x, track.y]).query(np.c_[east, north])
@@ -186,11 +121,7 @@ def locate_points(
     return s, d, r["z"] + r["cross"] * d, miss
 
 
-# ------------------------------------------------------------------ strips
-
-
 def _medians(key: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per distinct key: the key, the median of ``v`` and the count."""
     if len(key) == 0:
         return np.zeros(0, np.int64), np.zeros(0), np.zeros(0, np.int64)
     o = np.lexsort((v, key))
@@ -218,14 +149,6 @@ def adjust_strips(
     length_m: float,
     closed: bool,
 ) -> StripAdjustment:
-    """Each flight strip's height offset from the others, read where
-    ``level_on`` (the asphalt) in the cells two or more strips see: there,
-    each strip's median in the cell less the mean of the strips' medians;
-    per block of :data:`STRIP_BLOCK_M`, the median of that over the cells,
-    smoothed along ``s`` over ± :data:`STRIP_SMOOTH_BLOCKS` blocks
-    (weighted by cells), with the mean per block weighted by the strips'
-    points held at zero (the level stays the mixture's), linear between
-    block centres; :data:`STRIP_ITERATIONS` times."""
     nb = max(1, int(np.ceil(length_m / STRIP_BLOCK_M)))
     blk = np.minimum((s // STRIP_BLOCK_M).astype(np.int64), nb - 1)
     src = np.asarray(source, np.int64) % _NS
@@ -234,14 +157,11 @@ def adjust_strips(
     off_tot = np.zeros((nb, _NS))
     steps: list[float] = []
     lv = np.flatnonzero(level_on)
-    # the strips' points per block: the gauge's weights
     pw = np.zeros((nb, _NS))
     np.add.at(pw, (blk[lv], src[lv]), 1.0)
-    # each cell's block (from its first point)
     cells_lv, first_pt = np.unique(cell[lv], return_index=True)
     blk_of = blk[lv][first_pt]
     for _ in range(STRIP_ITERATIONS):
-        # each strip's median in each cell it has 3 points in
         key = cell[lv] * _NS + src[lv]
         ucs, mcs, ncs = _medians(key, r[lv])
         ok = ncs >= 3
@@ -287,9 +207,6 @@ def adjust_strips(
         r -= step
         steps.append(float(np.sqrt(np.mean(step[lv] ** 2))) if len(lv) else 0.0)
     return StripAdjustment(corr, off_tot, pw, steps)
-
-
-# ------------------------------------------------------------------ the model
 
 
 @dataclass
@@ -360,13 +277,6 @@ def section_planes(
     hi: np.ndarray,
     n: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(height, slope, points)`` per station: a least-squares line
-    ``z = a + b·d`` through the points of station ``st`` with ``lo ≤ d ≤
-    hi`` (``a`` the height at the reference line, ``b`` the cross-slope,
-    positive where the left is higher), fitted again without the points
-    more than :data:`SECTION_CLIP_M` off the first; NaN where there are
-    fewer than :data:`SECTION_MIN_POINTS` points or they span under
-    :data:`SECTION_MIN_WIDTH_M`."""
     use = (d >= lo[st]) & (d <= hi[st])
     a = b = np.full(n, np.nan)
     cnt = np.zeros(n)
@@ -473,8 +383,6 @@ def level(
 
 
 def regularisation(lev: Levelled) -> tuple[float, float]:
-    """``(z_mu, cs_mu)`` for :func:`.survey_line.fit_profile` on the points'
-    sections: the ground model's scaled by the ratio of the white noise."""
 
     def ratio(a: float, b: float) -> float:
         r = a / b if b > 0 and np.isfinite(a / b) else MU_RATIO_MAX
@@ -503,8 +411,6 @@ def _span(c: dict[str, np.ndarray], *, merge: bool) -> tuple[np.ndarray, np.ndar
 
 
 def _measured(lev: Levelled, dem_z: np.ndarray, dem_slope: np.ndarray) -> tuple[np.ndarray, ...]:
-    """The sections' heights and slopes from the points, the ground model's
-    where the points are too few (a bridge's shadow): ``(z, slope, from_points)``."""
     ok = np.isfinite(lev.height) & np.isfinite(lev.slope)
     z = np.where(ok, lev.height, dem_z)
     slope = np.where(ok, lev.slope, dem_slope)
@@ -512,10 +418,6 @@ def _measured(lev: Levelled, dem_z: np.ndarray, dem_slope: np.ndarray) -> tuple[
 
 
 def refit_track(survey: Any, las_files: list[Path], dem: sv.Raster) -> Levelled:
-    """The track's sections and profiles from the levelled points: the
-    columns ``z_section_m``, ``cross_slope``, ``z_m``, ``grade``,
-    ``kappa_v_1_per_m``, ``bank_rad``, ``twist_rad_per_m`` replaced (the
-    plan geometry is not touched); the model in ``survey.meta["strips"]``."""
     c = survey.columns
     track = spth.SurveyTrack.from_columns(c, closed=True)
     pts = collect_points([c], las_files, dem)

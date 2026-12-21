@@ -51,10 +51,6 @@ class GsiSurface:
         return self.tiles._sample("dem5a", 15, lat.ravel(), lon.ravel()).reshape(lat.shape)
 
 
-# Station ranges on the re-centred walk, counted from the B2 gate.
-# Ignore the deck and its shadow on the lower pass, the gantries, road
-# junctions, bypasses and grid markings beside the pit wall. Each intact
-# opposite edge continues to constrain the fit through a one-sided gap.
 BRIDGE = {
     "left": (
         (30, 43),
@@ -93,9 +89,6 @@ def _observe(
 
     # Some stretches of Suzuka are narrow
     # with only a faint white stripe before a much brighter barrier.
-    # Sample a central 3 m strip for the local road colour. Saturate
-    # deviations in both brightness and chroma, then pool along the road
-    # to keep alternating kerb colours from cancelling one another.
     offsets = np.arange(-11.0, 11.01, sd.BIN_M)
     z = line.x[:, None] + 1j * line.y[:, None] + 1j * np.exp(1j * line.heading[:, None]) * offsets
     y, a, b = so.colour_parts(so.ortho_bilinear(photo, z.real, z.imag))
@@ -109,9 +102,6 @@ def _observe(
     departure = gaussian_filter1d(np.clip(contrast, 0, 1.3), 2.0, axis=0, mode="wrap")
 
     def side(name: str, sign: int) -> tuple[np.ndarray, np.ndarray]:
-        # Prefer a rise across 1 m whose inboard side is still asphalt.
-        # At this resolution the rising gradient precedes the stripe.
-        # Move one quarter-metre bin towards the bright band.
         mask = departure[:, ::sign]
         rise = np.roll(mask, -2, axis=1) - np.roll(mask, 2, axis=1)
         score = rise - 0.5 * np.roll(mask, 5, axis=1)
@@ -128,9 +118,6 @@ def _observe(
 def trace_edges(photo: sv.Ortho, east: np.ndarray, north: np.ndarray) -> sv.Walk:
     from scipy.ndimage import gaussian_filter1d
 
-    # Two readings on successive sets of normals. The photo suggests
-    # wider pavement on the front straight and around the hairpin.
-    # Use that rough width as a weak prior, especially across gaps.
     line = sd._guide(photo, east, north, 10.0, ordered=True)
     for penalty, mu in ((0.035, 120), (0.08, 2200)):
         prior = np.interp(
@@ -149,9 +136,6 @@ def trace_edges(photo: sv.Ortho, east: np.ndarray, north: np.ndarray) -> sv.Walk
             eps=1e-6,
         )
         width = gaussian_filter1d(width, 5.0, mode="wrap")
-        # A single edge can locate the middle, but it takes a pair to
-        # measure width. Penalise changes of taper and of curvature rate
-        # separately, relaxing the latter through the chicane.
         shift = (wl * (left - width / 2) - wr * (right - width / 2)) / (wl + wr + 0.05)
         old = line
         line = survey_line.fit_line(
@@ -188,8 +172,6 @@ def trace_edges(photo: sv.Ortho, east: np.ndarray, north: np.ndarray) -> sv.Walk
         (0.0, 0.0),
     )
 
-    # The pit straight, run to the Esses, underpass, and back straight.
-    # Negative indices count from the gate backwards.
     for start, stop in ((-60, 645), (915, 1075), (2482, 2744), (-1310, -858)):
         sd._straight_edges(walk, start, stop)
     return walk
@@ -199,8 +181,6 @@ def _profiles(result: sv.Survey, seed: Path) -> None:
     c = result.columns
     east, north, *_ = seed_line(seed)
     s, _ = sv.project_closed(east, north, c["x_m"], c["y_m"], ordered=True)
-    # Map feet on projected chords back to B2 stationing. An unrestricted
-    # nearest-point search can assign the lower road to the upper one.
     b2 = json.loads(seed.read_text(encoding="utf-8"))
     chord = np.r_[0.0, np.cumsum(np.hypot(np.diff(east), np.diff(north)))]
     chord = np.r_[chord, chord[-1] + np.hypot(east[-1] - east[0], north[-1] - north[0])]
@@ -225,8 +205,6 @@ def _profiles(result: sv.Survey, seed: Path) -> None:
         raise ValueError("Incomplete Suzuka road elevation coverage")
     cs[raised] = np.interp(c["s_m"][raised], c["s_m"][~raised], cs[~raised])
     c["cross_rms_m"][raised] = np.nan
-    # A 5 m DEM pixel contributes to several sections. Smooth both
-    # profiles more strongly than with independent metre samples.
     prof = survey_line.fit_profile(z, cs, c["s_m"][1], closed=True, z_mu=65, cs_mu=2)
     c.update(
         z_m=prof.z,
@@ -251,8 +229,6 @@ def _paint_chord(
     peak = light[rows, peak_bin]
     asphalt = np.median(light[:, (offsets > -4.1) & (offsets < -2.1)], axis=1)
     half = (asphalt + peak) / 2
-    # Walk inboard from the peak so another bright feature farther inside
-    # the road cannot supply the crossing.
     bins = np.arange(len(offsets))
     below = (light < half[:, None]) & (bins < peak_bin[:, None])
     inner = np.maximum(0, np.where(below, bins, -1).max(axis=1))
@@ -268,8 +244,6 @@ def _paint_chord(
         & (crossing < offsets[peak_bin])
     )
 
-    # Fit in plane VI coordinates, rotated so the along-track coordinate
-    # is real. Intersect with each reference normal to recover the offset.
     middle = np.flatnonzero(visible)[len(rows) // 2]
     rotation = -1j * normal[middle]
     base = (edge - edge[middle]) / rotation
@@ -312,22 +286,15 @@ def _refine_front_straight(photo: sv.Ortho, survey: sv.Survey) -> None:
         return _paint_chord(photo, edge, normal, visible)
 
     def blend(start: float, end: float) -> np.ndarray:
-        # Match the slope and curvature of the adjoining edge at each end.
         t = np.clip((s - start) / (end - start), 0, 1)
         return t**3 * (10 + t * (-15 + 6 * t))
 
     gate = fit(-35, 335, ((30, 43), (311, 324)))
     approach = fit(360, 620, ((601, 611),))
-    # The visible stripe between the two stretches stays outward of the
-    # original edge. Fit this connector as well so the joins stay on paint.
     connector = fit(325, 375)
     correction = gate + blend(303, 333) * (connector - gate)
     correction += blend(367, 397) * (approach - correction)
 
-    # Ease into the bends by matching the correction and its first two
-    # derivatives at the chord end, and matching the old trace at the
-    # outer end. Blending a long extrapolation of either chord here would
-    # bend the taper away from the stripe first.
     step = survey.length_m / len(station)
     for outer, inner in ((-65, -41), (654, 629)):
         direction = np.sign(inner - outer)

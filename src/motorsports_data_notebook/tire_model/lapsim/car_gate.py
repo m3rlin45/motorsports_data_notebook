@@ -1,39 +1,4 @@
-"""Gate C2 through the solver (lap simulation segment C2, issue #205).
-
-:mod:`.car` reads a car from its tables. What needs the solver is here:
-
-- **The car at its limit, and the driver's use of it** (:func:`at_limit`,
-  :func:`set_limit`; issue #312). ``mu_y`` is the car's cornering limit
-  (``grip.mu_y_limit``, :mod:`.limits`), which no pace moves; the
-  solver's knob u is the share of it a lap uses, in cornering and
-  braking alike (q = −ln u). A layout's reference is the median over
-  its days of the use of the day's best build lap (``ref_u``), and the
-  median of those over the car's layouts is its *typical use*
-  (:func:`typical_use`): what is carried to a layout the car has not
-  run. :func:`max_driver_rows` is the lap with every use at 1.
-- **The convention for ``mu_y``** (:func:`set_convention`), for a model
-  without a limit (no corner supports the statistic): the value at which
-  the median over the car's layouts of the reference lap's u is 1. It
-  is what limit × typical use comes to.
-- **The driver's braking use** (:func:`set_use`, with the car at its
-  limit). The car's braking limit is the car's; the level the driver
-  brakes at and the shape held under cornering are read from the logged
-  deceleration of the car's laps, each at its own use, and go into the
-  model's ``driver``. The laps are then braked as the driver brakes.
-- **The limit's statistic on a planted car** (:func:`plant_limit`).
-- **In-sample speed** (:func:`lap_scores`): each build lap simulated at
-  its own lap time (its own u), the RMS difference of speed at the track's
-  nodes, beside the **day floor** (:func:`day_floor`): the same difference
-  between two logged laps of the car at the layout, from different days
-  and of nearly the same lap time. A simulation cannot be asked to be
-  closer to a lap than the car's own laps are to each other.
-- **Recovery** (:func:`recover`): laps simulated from a known car, put
-  through C1's selection rules and C2's estimator, must give that car
-  back. A simulated lap becomes a session by the same definitions the
-  logged ones use: 25 Hz, accelerations as 0.5 s differences, full
-  throttle where the engine is what limits, brakes on where the tyres
-  slow the car.
-"""
+"""Gate C2 through the solver (lap simulation segment C2, issue #205)."""
 
 from __future__ import annotations
 
@@ -59,68 +24,32 @@ logger = logging.getLogger(__name__)
 
 CONVENTION_TOL = 1e-3
 CONVENTION_ROUNDS = 6
-#: Two laps are of the same pace when their lap times differ by less.
 FLOOR_LAP_TIME_TOL = 0.005
 FLOOR_PAIRS_PER_LAP = 3
 SPEED_OVER_FLOOR_MAX = 0.4
 RECOVERY_POWER_MAX = 0.03
 RECOVERY_DRAG_MAX = 0.20
 RECOVERY_U = (0.97, 1.0, 1.03)
-#: The driver's braking use read back from laps simulated with it: the
-#: level within this share, the shape within this much.
 RECOVERY_USE_MAX = 0.02
 RECOVERY_USE_SHAPE_MAX = 0.05
-#: Three simulated laps a layout have few braking zones in a band of lateral.
 RECOVERY_BAND_MIN_ZONES = 5
 SIM_HZ = 25.0
-#: The driver's braking use is read on the nodes where the logged lap
-#: slows by this much (g) or more (the braking measure's own zone,
-#: :data:`~.car_holdout.BRAKE_MATCH_MIN_G`), this long (s) or more into
-#: the stop: past the brake's build.
 USE_MIN_G = 0.2
 USE_BUILD_S = 0.5
-#: The bands of lateral use (width, and how many from 0) the level is
-#: read in, and the nodes a band needs.
 USE_BAND = 0.1
 USE_BANDS = 9
 USE_BAND_MIN_NODES = 200
-#: A lap's u depends on how it is braked, so the reading is repeated at
-#: the u the laps have under it: until the level moves by less than
-#: ``USE_TOL``, at most ``USE_ROUNDS`` times. Each repeat moves the level
-#: by about a ninth of what the one before moved it (0.11–0.13 on the
-#: three cars), so a move under 0.015 leaves the reading within 0.002 of
-#: where it would settle: two readings from a car braked at its limit.
 USE_ROUNDS = 6
 USE_TOL = 0.015
-#: Deceleration from node speeds is the change of V² over this distance (m).
 DECEL_WINDOW_M = 16.0
-#: A simulated step is at full throttle when its tyre force is this share
-#: of what the engine can give at its speed.
 SIM_FULL_SHARE = 0.98
-#: The in-sample table's comparison column: cornering drag the other way.
 OTHER_COLUMN = "without_corner_drag" if sv.CORNER_DRAG_DEFAULT else "with_corner_drag"
-
-
-# ----------------------------------------------------- a lap's own settings
 
 
 @dataclass
 class Drive:
-    """What turns a lap's keys into the car the solver drives: the model
-    with the powertrain the raw car had that day, the driver's shift point
-    of the day and the air of the session.
-
-    ``shifts`` maps a date to the day's shift rpm
-    (:func:`~.car.shift_rpm_by_day`; a day without one takes the
-    powertrain's own median), ``gears`` a date to the gear set fitted
-    that day (:func:`~.car.gear_sets_by_day`; a day without one takes the
-    powertrain's own) and ``air`` is :func:`~.car.air_state` (a
-    session without weather runs in standard air). ``power_scale`` and
-    ``drag_scale`` plant a wrong power or drag; ``corner_drag`` is passed
-    to :meth:`~.solver.SolverCar.from_model`. ``bank`` is the road's and
-    not the car's, and rides here because it is a setting of the lap like
-    the others: the laps are driven on the track's bank unless it is
-    switched off here (:func:`profile_of`).
+    """What turns a lap's keys into the car the solver drives: the model with the powertrain the raw
+    car had that day, the driver's shift point of the day and the air of the session.
     """
 
     model: cm.CarModel
@@ -137,16 +66,10 @@ class Drive:
     brake_shape: bool | None = None
     #: Whether a stop begins with the car's measured coast (None: the default).
     brake_onset: bool | None = None
-    #: Whether the laps are driven on the track's bank, where it has one.
     bank: bool = True
-    #: Whether the laps are braked as the driver brakes, where the model
-    #: carries the driver's use, or at the car's limit.
     brake_use: bool = True
     #: Whether the drive goes through the driven axle (None: the default).
     driven_axle: bool | None = None
-    #: Whether a use is capped at 1 where the model's ``mu_y`` is its limit:
-    #: asked for where a lap is answered. Off in the fit's own workings, a
-    #: recovery and a planted wrong car, where the knob is a free scale.
     use_cap: bool = False
     _cache: dict = field(default_factory=dict, repr=False, compare=False)
 
@@ -181,8 +104,6 @@ class Drive:
         return got
 
     def _air_of(self, session_id: str) -> tuple[float, float | None]:
-        """A session's SAE factor and density (standard air without it),
-        from one table read per :class:`Drive`."""
         if "air" not in self._cache:
             air = self.air
             self._cache["air"] = (
@@ -228,9 +149,6 @@ def _lap_car(who: Drive | sv.SolverCar, row: dict) -> sv.SolverCar:
 def _records(frame: pd.DataFrame) -> list[dict]:
     keep = [c for c in ("raw_car", "date", "session_id", "lap_time_s") if c in frame.columns]
     return [dict(zip(keep, vals)) for vals in zip(*(frame[c] for c in keep))]
-
-
-# ------------------------------------------------------- the reference laps
 
 
 def day_best_laps(rows: pd.DataFrame, car: str) -> pd.DataFrame:
@@ -293,43 +211,10 @@ def use_range(
     car: str,
     basis: str = "dry",
 ) -> dict:
-    """The range of the knob over the dry build laps of ``car``, per
-    layout: ``{"min", "p05", "median", "p95", "max", "laps", "days"}`` of
-    the use each lap solves to, driven with its own day's powertrain,
-    shift point, gear set and air (one batch a layout). It is the car's
-    logged range of pace: what a pace table's ``support`` is, and where a
-    target lap time is ``outside_support`` (#206; owner, 2026-11-23: a
-    target outside it is answered and flagged). With ``basis="wet"`` it
-    is the wet build laps', each as a lower use of the same car on the dry
-    track (gate D2's null, which is how the wet is driven): the use of
-    the dry limit a wet lap comes to, down to the wettest logged day.
-    :class:`UseRanges` is the same, solved a layout at a time as it is
-    read."""
     return dict(UseRanges(who, tracks, rows, car, basis).items())
 
 
 class UseRanges(Mapping[str, dict]):
-    """:func:`use_range` as a mapping that solves a layout's laps the first
-    time the layout is read (``in``, ``[]``, ``get``), and every layout's
-    only when all are (iterated, counted or compared): what reads one
-    layout's range, as a pace table's support does, solves that layout
-    alone. The cars, the lap times, the tracks' profiles and the guess
-    are taken when it is made, so what it gives is what :func:`use_range`
-    would have given then, whenever it is read; the layouts come in the
-    same order.
-
-    Parameters
-    ----------
-    who : CarModel, Drive or SolverCar
-        The car the laps are driven with.
-    tracks : dict
-        Layout -> its track.
-    rows : DataFrame
-        Build laps (``car, layout_id, basis, lap_time_s`` and the day's keys).
-    car : str
-        The car whose laps are read.
-    basis : str
-        ``dry`` or ``wet``."""
 
     def __init__(
         self,
@@ -397,12 +282,6 @@ class UseRanges(Mapping[str, dict]):
 
 
 def _with_mu_y(model: cm.CarModel, mu_y: float, *, hold_use: bool = False) -> cm.CarModel:
-    """The model with ``mu_y`` moved. The driver's braking level is a
-    share of ``mu_b·u`` and u goes as ``1 / mu_y``, so the share moves
-    with ``mu_y``: every lap is then the same lap (the same cornering and
-    braking in g, the same lateral use) at ``u`` over the ratio.
-    ``hold_use`` leaves the share as it is: for a level that was read at
-    the convention (u = 1 on the reference lap) and is to stay there."""
     out = cm.CarModel.from_json(model.to_json())
     new = round(mu_y, 4)
     out.grip = {**model.grip, "mu_y": new}
@@ -412,14 +291,10 @@ def _with_mu_y(model: cm.CarModel, mu_y: float, *, hold_use: bool = False) -> cm
     return out
 
 
-# ------------------------------------------------- the driver's braking use
-
-
 def deceleration_g(v: np.ndarray, ds: float, window_m: float = DECEL_WINDOW_M) -> np.ndarray:
-    """Deceleration along a closed lap (g, positive where the car slows)
-    from its speed at the track's nodes: the change of ``V²`` over
-    ``window_m`` centred on each node, ``−Δ(V²) / (2·Δs)``. The last axis
-    is the nodes."""
+    """Deceleration along a closed lap (g, positive where the car slows) from its speed at the track's
+    nodes: the change of ``V²`` over ``window_m`` centred on each node, ``−Δ(V²) / (2·Δs)``.
+    """
     half = max(int(round(window_m / 2.0 / ds)), 1)
     v2 = np.asarray(v, float) ** 2
     drop = np.roll(v2, half, axis=-1) - np.roll(v2, -half, axis=-1)
@@ -435,22 +310,12 @@ def time_into_stop(slowing: np.ndarray, v: np.ndarray, ds: float) -> np.ndarray:
     lap = np.sum(ds / v, axis=-1, keepdims=True)
     begins = slowing & ~np.roll(slowing, 1, axis=-1)
     began = np.maximum.accumulate(np.where(begins, reach, -np.inf), axis=-1)
-    # a run that was under way at the start line began on the lap before
     began = np.where(np.isfinite(began), began, began[..., -1:] - lap)
     return np.asarray(np.where(slowing & np.isfinite(began), reach - began, np.nan))
 
 
 @dataclass
 class UseLaps:
-    """What the driver's braking use is read from at one layout: the laps
-    (``session_id, lap_num, date, raw_car, lap_time_s``) and their braking
-    nodes past the build (:data:`USE_MIN_G`, :data:`USE_BUILD_S`), in the
-    solver's terms less the car's numbers: per node the lap it is of
-    (``lap``, a row of ``frame``), the deceleration less the grade's over
-    the load (``slowing``), ``V²`` over the load (``v2``: times the lap's
-    drag coefficient it is the drag's part) and the tyres' lateral over
-    the load (``lat``). ``bank`` is whether the road was taken with its
-    bank (:func:`use_laps`)."""
 
     frame: pd.DataFrame
     lap: np.ndarray
@@ -478,12 +343,9 @@ class UseLaps:
 def use_laps(
     track: trk.TrackModel, frame: pd.DataFrame, v_obs: np.ndarray, *, bank: bool = True
 ) -> UseLaps:
-    """:class:`UseLaps` of a car's laps at a layout (``v_obs`` their
-    logged speed at the track's nodes, gaps filled here). The braking
-    force is what slows the car less the drag and the grade, as the
-    solver's braking law has it, over the load on the tyres; the lateral
-    is what the tyres hold on the road's bank (``bank=False``: on a flat
-    road, for a lap driven so)."""
+    """:class:`UseLaps` of a car's laps at a layout (``v_obs`` their logged speed at the track's
+    nodes, gaps filled here).
+    """
     profile = sv.Profile.from_track(track, bank=bank)
     kap, grd, kv, cos, gsb = sv._road(profile)
     if not len(frame):
@@ -506,19 +368,10 @@ def use_laps(
 
 
 def read_use(braking: np.ndarray, lateral: np.ndarray) -> tuple[float, float, pd.DataFrame]:
-    """The driver's level and held shape from braking nodes: ``braking``
-    the braking force over the lap's braking limit (``mu_b·u`` times the
-    load), ``lateral`` the lateral over the lap's cornering limit.
-
-    Per band of lateral (:data:`USE_BAND` wide from 0, :data:`USE_BANDS`
-    of them, each with :data:`USE_BAND_MIN_NODES` nodes or more) the
-    median of each; then ``braking = A·(1 − x) + B·√(1 − x²)`` by least
-    squares over the bands, the solver's own form: a level ``A + B`` in a
-    straight line and ``B / (A + B)`` of the way from the diamond to the
-    ellipse (held to 0..1). Returns ``(level, shape, bands)``; NaN with
-    fewer than two bands. The median and not a high percentile: this is
-    what the driver does, where :func:`~.car.braking_shape` reads what
-    the car can."""
+    """The driver's level and held shape from braking nodes: ``braking`` the braking force over the
+    lap's braking limit (``mu_b·u`` times the load), ``lateral`` the lateral over the lap's
+    cornering limit.
+    """
     rows = []
     for k in range(USE_BANDS):
         inside = (lateral >= k * USE_BAND) & (lateral < (k + 1) * USE_BAND)
@@ -552,22 +405,9 @@ def with_use(model: cm.CarModel, use: dict) -> cm.CarModel:
 def set_use(
     who: Drive | cm.CarModel, tracks: dict[str, trk.TrackModel], laps: dict[str, UseLaps]
 ) -> tuple[cm.CarModel, dict]:
-    """The model with the driver's braking use read from ``laps`` (per
-    layout, :func:`use_laps`) into its ``driver``, and the workings.
-
-    Each lap is simulated at its own lap time, which gives its u; its
-    braking nodes are then put over the car's limits at that u
-    (:func:`read_use`). How a lap is braked moves its u, so the reading is
-    repeated with the laps braked as read, until the level holds
-    (:data:`USE_TOL`). The level is a share of ``mu_b·u`` at the model's
-    ``mu_y``: read it with the car at its limit (:func:`at_limit`), where
-    u is the driver's use. A model without a limit is set by the
-    convention after this, not before (:func:`set_convention` moves the
-    share with ``mu_y``). Without two bands of nodes the
-    ``driver`` is left empty and the laps are braked at the limit.
-
-    The workings: ``rounds`` (level and shape after each), ``bands`` (the
-    last reading's), ``laps`` and ``nodes``."""
+    """The model with the driver's braking use read from ``laps`` (per layout, :func:`use_laps`) into
+    its ``driver``, and the workings.
+    """
     drive = who if isinstance(who, Drive) else Drive(who)
     model = with_use(drive.model, {})
     guess: dict[str, np.ndarray] = {}
@@ -640,11 +480,6 @@ def car_use_laps(
 def recover_use(
     drive: Drive, tracks: dict[str, trk.TrackModel], laps: dict[str, UseLaps]
 ) -> dict[str, float]:
-    """The reading put to its own test: the laps of ``laps`` simulated at
-    their lap times by a model that carries a braking use, and the use
-    read back from the simulated speeds as it is from the logged ones.
-    ``level`` and ``shape`` are the model's, ``level_back`` and
-    ``shape_back`` what comes back."""
     planted = drive.model.driver
     sims: dict[str, UseLaps] = {}
     for layout, own in laps.items():
@@ -675,18 +510,9 @@ def set_convention(
     *,
     hold_use: bool = False,
 ) -> tuple[cm.CarModel, dict[str, dict]]:
-    """The model with ``mu_y`` moved to where the median over layouts of
-    the reference u is 1, and ``ref_u`` filled; and the workings of
-    :func:`reference_u` at that value. A layout's reference u is the
-    median over its days of the u of the day's best build lap, each lap
-    driven with its day's powertrain, shift point and air (those of
-    ``who``, a :class:`Drive`; a bare model is driven in standard air with
-    its default powertrain). ``mu_b`` is a measurement and stays. A
-    driver's braking use in the model moves with ``mu_y`` so that the
-    laps stay as they are (:func:`set_use` reads it before the
-    convention); ``hold_use`` keeps its share instead, for a use that was
-    read under a convention already (a planted wrong car that keeps the
-    fitted car's driver)."""
+    """The model with ``mu_y`` moved to where the median over layouts of the reference u is 1, and
+    ``ref_u`` filled; and the workings of :func:`reference_u` at that value.
+    """
     drive = who if isinstance(who, Drive) else Drive(who)
     model = drive.model
     mu_y = float(model.grip["mu_y"])
@@ -715,11 +541,10 @@ def set_convention(
 
 
 def at_limit(model: cm.CarModel) -> cm.CarModel:
-    """The model with ``mu_y`` at the car's cornering limit and the apex
-    table's level kept in ``meta.mu_y_apex_table`` (the braking level and
-    shape were read against it); the model itself where it has no limit.
-    The driver's braking use is read after this (:func:`set_use`), as a
-    share of the limit the laps are driven on."""
+    """The model with ``mu_y`` at the car's cornering limit and the apex table's level kept in
+    ``meta.mu_y_apex_table`` (the braking level and shape were read against it); the model itself
+    where it has no limit.
+    """
     limit = model.grip.get("mu_y_limit")
     if limit is None or not np.isfinite(limit):
         return model
@@ -732,10 +557,6 @@ def at_limit(model: cm.CarModel) -> cm.CarModel:
 
 
 def typical_use(who: Who) -> float:
-    """The car's typical use of its cornering limit: the median over the
-    layouts it was set on of the use of a day's best lap
-    (:func:`set_limit`). 1 for a car set by the convention, where that
-    lap's knob is 1 by definition, and for a bare solver's car."""
     model = who.model if isinstance(who, Drive) else who
     if not isinstance(model, cm.CarModel):
         return 1.0
@@ -743,25 +564,7 @@ def typical_use(who: Who) -> float:
 
 
 def fed_use(who: Who, tracks: dict[str, trk.TrackModel], fed: pd.DataFrame) -> dict[str, dict]:
-    """The use of the lap an entry of the pressure model stands for, per
-    raw car (#208's *fed use*).
-
-    The typical use (:func:`typical_use`) is the use of a day's best lap.
-    An entry of the pressure model is the median of a cell's flying laps
-    with the median of their heat, which is 1.4-3.4 % slower than the
-    day's best, so a simulated lap that is to stand in for one is driven
-    at the use of such a lap. ``fed`` has one row per session: the
-    session's median flying lap (``lap_time_s``) with ``layout_id, date,
-    session_id, raw_car``. Each is solved for its use on its layout's
-    track with its own day's powertrain, shift point, gears and air, as
-    the reference laps are (:func:`reference_u`); a layout's use is the
-    median over its sessions and a raw car's the median over its layouts,
-    which is what is carried to a layout the car has not run. Per raw
-    car: ``{"use", "layouts": {layout: {"use", "sessions", "days",
-    "low", "high"}}, "spread"}``, the spread being the largest less the
-    smallest of the layouts' uses (NaN on one layout). It is read per raw
-    car and never off a pooled entry: two cars pooled in one entry do not
-    lap alike."""
+    """The use of the lap an entry of the pressure model stands for, per raw car (#208's *fed use*)."""
     drive = as_drive(who)
     by_layout: dict[str, dict[str, dict]] = {}
     for layout, grp in fed.groupby("layout_id", sort=True):
@@ -805,27 +608,9 @@ def set_limit(
     *,
     hold: dict | None = None,
 ) -> tuple[cm.CarModel, dict[str, dict]]:
-    """The model with ``mu_y`` at the car's cornering limit
-    (``grip.mu_y_limit``, :func:`~.limits.car_limit`), and the workings
-    of :func:`reference_u` there.
-
-    The limit is the car's and no pace moves it; the solver's knob u is
-    then the share of it the driver uses on a lap (q = −ln u), the same in
-    cornering and braking. ``ref_u`` keeps each layout's use (the median
-    over its days of the use of the day's best build lap) and
-    ``meta.use_ref`` their median over the layouts, the car's *typical
-    use*: what is carried to a layout the car has not run.
-
-    A driver's braking use in the model was read at the model's present
-    ``mu_y`` and is a share of ``mu_b`` times the use, so it moves with
-    ``mu_y`` and every lap stays the lap it was (:func:`_with_mu_y`).
-    ``hold`` is for a planted wrong car that keeps another model's driver
-    (that model's ``driver``, as this function left it): the braking
-    level in g at the typical use is held at that driver's, whatever the
-    wrong car's typical use turns out to be.
-
-    A model without a limit (no corner supports the statistic) is set by
-    the convention instead (:func:`set_convention`)."""
+    """The model with ``mu_y`` at the car's cornering limit (``grip.mu_y_limit``,
+    :func:`~.limits.car_limit`), and the workings of :func:`reference_u` there.
+    """
     drive = who if isinstance(who, Drive) else Drive(who)
     model = drive.model
     limit = model.grip.get("mu_y_limit")
@@ -873,9 +658,6 @@ def _rounded(v: float, nd: int) -> float | None:
     return None if not np.isfinite(v) else round(float(v), nd)
 
 
-# ------------------------------------------------------------ in-sample speed
-
-
 def _rms(a: np.ndarray) -> float:
     a = a[np.isfinite(a)]
     return float(np.sqrt(np.mean(a * a))) if a.size else float("nan")
@@ -884,13 +666,6 @@ def _rms(a: np.ndarray) -> float:
 def lap_scores(
     who: Who, track: trk.TrackModel, laps: pd.DataFrame, v_obs: np.ndarray
 ) -> pd.DataFrame:
-    """Each lap of ``laps`` (``lap_time_s`` beside its keys; ``v_obs`` its
-    speed at the track's nodes) simulated at its own lap time, with its
-    day's powertrain, shift point and air when ``who`` is a
-    :class:`Drive`: ``use`` (the lap's use of the car's limit, the
-    solver's knob), ``u`` (that over the car's typical use,
-    :func:`typical_use`: 1 is the car's reference pace), ``status`` and
-    ``speed_rmse`` (m/s over the nodes)."""
     drive = as_drive(who)
     profile = profile_of(drive, track)
     typical = typical_use(drive)
@@ -932,23 +707,11 @@ def day_floor(laps: pd.DataFrame, v_obs: np.ndarray) -> dict:
     return {"floor": float(np.median(vals)) if vals else float("nan"), "pairs": len(vals)}
 
 
-# ------------------------------------------------------------------ recovery
-
-
 def signals_from_sim(
     sim: sv.SimLap, profile: sv.Profile, car: sv.SolverCar
 ) -> tuple[smp.Signals, np.ndarray, np.ndarray, np.ndarray]:
-    """A simulated lap as a logged session would look: ``(signals, s,
-    grade, lap_of)`` for :mod:`.samples`.
-
-    Three laps end to end at :data:`SIM_HZ`, the middle one the lap (so
-    that a rule looking 0.8 s back sees what came before the line).
-    Accelerations are those of :func:`~.frame.ground_series`: differences
-    over 0.5 s. A car driven through gears has its ``gear`` and ``rpm``
-    channels. The throttle is full where the tyre force is the engine's
-    (:data:`SIM_FULL_SHARE` of what it gives at that speed and lateral g)
-    and closed elsewhere; the brakes
-    are on, in proportion, where the tyres slow the car.
+    """A simulated lap as a logged session would look: ``(signals, s, grade, lap_of)`` for
+    :mod:`.samples`.
     """
     n = len(sim.dt_s)
     lap = sim.lap_time_s
@@ -969,7 +732,6 @@ def signals_from_sim(
     s_abs = np.interp(t, t3, s3)
     s = np.mod(s_abs, length)
     long_g = (np.interp(t + h, t3, v3) - np.interp(t - h, t3, v3)) / (2.0 * h) / G_MS2
-    # the course is the integral of κ along the lap; its difference over 0.5 s
     psi3 = np.concatenate([[0.0], np.cumsum(np.tile(profile.kappa, 3) * profile.ds_m)])
     psi_s = np.arange(3 * n + 1) * profile.ds_m - length
 
@@ -1061,20 +823,6 @@ def simulated_tables(
 
 
 def recover(car: sv.SolverCar, tracks: dict[str, trk.TrackModel]) -> dict:
-    """Simulate ``car`` on ``tracks``, apply C1 and C2 to the laps and
-    compare: power and ``c_drag`` returned over the truth, the layouts
-    whose simulated straight table reached 50 m/s, and the returned
-    braking peak and lateral level over the truth (reported: a 0.5 s
-    difference rounds a peak off).
-
-    For a car driven through gears the power compared is the curve's, the
-    median over its rpm bins of returned over true, and the gears and the
-    shift point come back too (``gear_ratio``: the largest departure of a
-    returned gear from the true one; ``shift_rpm`` beside ``shift_true``).
-    """
-    # The estimator is what is tested: the laps are driven without the time
-    # lost in the shifts, which the solver spreads over a band of speed and
-    # a logged car loses in the shift itself.
     car = replace(car, shift_s=())
     tables = simulated_tables(car, tracks)
     model, work = cm.fit_car(tables, "sim")
@@ -1131,17 +879,10 @@ def recover(car: sv.SolverCar, tracks: dict[str, trk.TrackModel]) -> dict:
     }
 
 
-# ------------------------------------------- the limit's statistic on a plant
-
-#: The plant of the cornering limit's statistic (clause 5.4 of the driver
-#: committee's design): days and laps a day, the tops of a corner's
-#: passes, and the rule it is held to.
 PLANT_DAYS = 12
 PLANT_LAPS = 10
 PLANT_TOPS = ("bell", "capped", "mistakes")
-#: A capped top: the driver's typical use sits this close under the limit.
 PLANT_CAPPED_USE = 0.97
-#: Slow-side mistakes: this share of passes, this many spreads down.
 PLANT_MISTAKE_SHARE = 0.02
 PLANT_MISTAKE_SDS = 3.0
 #: The level read must be within this of the expected best of m of the
@@ -1150,10 +891,6 @@ PLANT_MAX_OFF = 0.01
 
 
 def _smooth_noise(rng: np.random.Generator, n: int, sd: float) -> np.ndarray:
-    """Noise of standard deviation ``sd`` as a series smoothed over
-    :data:`~.frame.GROUND_SMOOTH_S` at :data:`SIM_HZ` has it: neighbouring
-    fixes share most of it, so the largest of a corner's fixes is raised
-    by less than white noise would raise it."""
     if sd <= 0.0:
         return np.zeros(n)
     width = max(int(round(frm.GROUND_SMOOTH_S * SIM_HZ)), 1)
@@ -1177,32 +914,7 @@ def plant_limit(
     m: int = lim.M_DEFAULT,
     seed: int = 0,
 ) -> dict:
-    """The cornering limit's statistic put to a car whose limit is known.
-
-    ``car`` (its ``mu_y`` the planted limit) is driven round ``track`` for
-    ``days`` × ``laps`` laps. On each lap every corner is taken at its own
-    use of the limit, drawn about ``use`` with the spread ``sd_pass`` (in
-    logs): the lap is driven at the limit on the track with that corner's
-    curvature divided by its use, which is the same lap. ``top`` is the
-    shape of the top of a corner's passes: ``bell`` (as drawn), ``capped``
-    (drawn about :data:`PLANT_CAPPED_USE` and cut off at the limit) or
-    ``mistakes`` (``bell`` with :data:`PLANT_MISTAKE_SHARE` of the passes
-    :data:`PLANT_MISTAKE_SDS` spreads slower). Each lap goes through the
-    package's own table builder (:func:`signals_from_sim`,
-    :func:`~.samples.apex_rows`) twice: as driven, and with noise of
-    ``noise_g`` added to each of the two readings' series *before* the
-    corner's largest value is taken, the accelerometer reading
-    ``accel_scale`` of what the tyres hold. ``sd_shared`` is an error the
-    two readings share, one per corner and day (the line, a kerb).
-
-    Returns the planted ``limit``; ``truth``, the expected best of m of
-    the planted passes (limit × use) by the statistic's own rule;
-    ``clean``, the statistic on the tables without noise (what the table
-    builder alone does to it); ``raw`` and ``level``, the statistic on the
-    noisy tables before and after its noise correction; ``cross``, the
-    same with each sensor read where the other peaks; ``sd_noise``, the
-    noise it found in the two-reading mean; and ``corners`` and
-    ``passes``."""
+    """The cornering limit's statistic put to a car whose limit is known."""
     if top not in PLANT_TOPS:
         raise ValueError(f"top must be one of {PLANT_TOPS}")
     rng = np.random.default_rng(seed)
@@ -1281,19 +993,10 @@ def plant_limit(
     }
 
 
-#: The plant in the gate: the error the two readings share, by day and
-#: corner (the whole of the committee's day-and-corner spread taken as
-#: shared error: an upper size).
 PLANT_SHARED_SD = 0.025
 
 
 def limit_rows(car: str, apex: pd.DataFrame, layouts: list[str]) -> list[dict]:
-    """The car's cornering limit at each m of :data:`~.limits.M_REPORTED`
-    for the gate's table: the level with its day bootstrap, what it
-    stands on, the layouts that borrow it, and beside it the same passes
-    read where the other sensor peaks (``cross``), on the Doppler alone
-    (``doppler``) and on the track's line in place of the car's own path
-    (``track_line``)."""
     rows = []
     for m in lim.M_REPORTED:
         got = lim.car_limit(apex, m, boot=lim.BOOT_RESAMPLES)
@@ -1328,17 +1031,10 @@ def plant_rows(
     tracks: dict[str, trk.TrackModel],
     apex: pd.DataFrame | None = None,
 ) -> list[dict]:
-    """:func:`plant_limit` for a car as the logs have it: its limit
-    planted, on the layout most of its supporting corners are at, the
-    passes' typical use and spread as read from its own corners, and the
-    sensors' noise set so that the statistic finds in the plant the noise
-    it finds in the logs. One row per top, without and with an error the
-    two readings share (:data:`PLANT_SHARED_SD`). ``own_over_cross`` is
-    how far the level by own peaks sits above the level read where the
-    other sensor peaks, in the plant; with ``apex`` (the car's apex
-    table) ``logs_own_over_cross`` is the same on the logs at that
-    layout's corners: a number the plant was not set to, and so a check
-    on it."""
+    """:func:`plant_limit` for a car as the logs have it: its limit planted, on the layout most of its
+    supporting corners are at, the passes' typical use and spread as read from its own corners, and
+    the sensors' noise set so that the statistic finds in the plant the noise it finds in the logs.
+    """
     own = limit.by_corner[limit.by_corner["supports"]]
     if not limit.found or limit.one_sensor or own.empty:
         return []
@@ -1355,7 +1051,6 @@ def plant_rows(
         )
     noise_logs = float(at["sd_noise"].median())
     sd_pass = float(np.sqrt(max(float(at["sd"].median()) ** 2 - noise_logs**2, 0.0)))
-    # a corner's typical pass over its expected best: that far under the level
     use = float(np.exp(-lim.best_of_normal(limit.m) * sd_pass))
     car = replace(
         sv.SolverCar.from_model(model, brake_use=False), mu_y=float(limit.level), shift_s=()
@@ -1402,18 +1097,9 @@ def plant_rows(
 
 
 def best_segments(track: trk.TrackModel, v: np.ndarray, m: int) -> tuple[float, float]:
-    """A car's laps at a layout put together from their best parts:
-    ``(stitched, fastest)`` in seconds, both from the laps' speed at the
-    track's nodes (``v``, laps × nodes).
-
-    The lap is cut half-way between each pair of neighbouring apexes
-    (on the straights, where a lap that gives time in one part does not
-    take it back in the next), and per part the expected best of ``m``
-    laps is taken, as the cornering limit takes the expected best of m
-    passes (a plain best of every lap is a minimum many times over and
-    reads fast). ``stitched`` is the sum over the parts and ``fastest``
-    the quickest whole lap by the same clock. NaN with fewer than ``m``
-    laps or no corner."""
+    """A car's laps at a layout put together from their best parts: ``(stitched, fastest)`` in
+    seconds, both from the laps' speed at the track's nodes (``v``, laps × nodes).
+    """
     n = track.n
     apexes = sorted({int(round(c["s_apex"] / track.ds_m)) % n for c in track.corners})
     if len(v) < m or not apexes:
@@ -1439,20 +1125,6 @@ def max_driver_rows(
     traces: dict[str, np.ndarray] | None = None,
     m: int = lim.M_DEFAULT,
 ) -> list[dict]:
-    """The max driver against the car's best logged lap at each layout
-    (the committee's clause 1.8): the lap with every use at 1 and the
-    driver's habits off (braked at the car's limit, on the limit's own
-    shape), driven with the powertrain, shift point, gears and air of the
-    best lap's day. ``laps`` are the car's dry build laps
-    (``layout_id, date, lap_time_s`` and the keys a :class:`Drive`
-    reads); ``levels`` names the cornering limits to drive it at. A row
-    per layout: the best lap, and per level the max driver's lap time
-    over it less 1 (negative: faster). ``borrowed`` marks a layout the
-    limit does not stand on. With ``traces`` (per layout the car's laps'
-    speed at the track's nodes) ``stitched`` is the lap put together from
-    the expected best of ``m`` laps in each of its parts
-    (:func:`best_segments`), over the fastest whole lap less 1: a
-    diagnostic beside the best lap, not the check."""
     rows = []
     limit_car = drive.but(brake_use=False)
     for layout, track in tracks.items():
@@ -1480,9 +1152,6 @@ def max_driver_rows(
             row["stitched"] = stitched / fastest - 1.0 if fastest > 0 else float("nan")
         rows.append(row)
     return rows
-
-
-# ------------------------------------------------------------------ the gate
 
 
 def day_shifts(work: dict) -> dict[str, float]:
@@ -1534,13 +1203,6 @@ def era_ladder(
     days: pd.DataFrame,
     compounds: dict[tuple[str, str, str], str],
 ) -> pd.DataFrame:
-    """A car's days in order: ``date, layout_id, engine`` (the powertrain
-    the raw car had that day), ``compound``, the day's best build lap
-    (``best_lap_s``), its pace knob (``u``, from ``refs`` of
-    :func:`set_convention`), the day's full-throttle level over its
-    powertrain's at equal rpm (``level``) and the driver's shift point
-    (``shift_rpm``), the last two from the fit's ``days``. What changed on
-    a car, or in how it was driven, shows as a step in a column."""
     cols = ["car", "date", "layout_id", "engine", "compound", "best_lap_s", "u", "level"]
     cols += ["shift_rpm"]
     by_day = (
@@ -1575,12 +1237,6 @@ def era_ladder(
 def class_lap_rows(
     tables: smp.CarTables, rows: pd.DataFrame, models: dict[str, cm.CarModel]
 ) -> pd.DataFrame:
-    """Another driver's lap in a car's class (:data:`~.car.CLASS_LAPS`)
-    beside what the car's own dry build laps hold at the same layout: the
-    best lap, the lateral level of the apex table (the median over the
-    grip-limited corners of the corner's 90th percentile, ground frame)
-    and the 90th percentile of the braking zones' peaks, with the model's
-    ``mu_y`` and ``mu_b``."""
     out: list[dict] = []
     level = smp.lateral_level(smp.apex_summary(tables.apex)) if len(tables.apex) else None
     for car, lap in cm.CLASS_LAPS.items():
@@ -1626,11 +1282,10 @@ def check_car_fit(
     tracks_dir: Path | None = None,
     cars_dir: Path | None = None,
 ) -> GateReport:
-    """Gate C2: every model car's numbers from its tables
-    (:func:`.car.table_clauses`), then through the solver: the convention
-    for ``mu_y`` with ``ref_u``, the recovery of a known car, and the
-    in-sample speed RMSE beside the day floor. Every logged lap is driven
-    with its day's powertrain, shift point and air (:class:`Drive`)."""
+    """Gate C2: every model car's numbers from its tables (:func:`.car.table_clauses`), then through
+    the solver: the convention for ``mu_y`` with ``ref_u``, the recovery of a known car, and the
+    in-sample speed RMSE beside the day floor.
+    """
     tables = cm.as_families(smp.car_tables(root, cache_dir=cache_dir, tracks_dir=tracks_dir))
     rows = cm.as_family(smp.build_laps(geo.clean_lap_index(root, cache_dir=cache_dir)))
     rep, fits = cm.table_clauses(root, tables)
@@ -1656,13 +1311,10 @@ def check_car_fit(
         own = {k: v for k, v in tracks.items() if k in set(best["layout_id"])}
         fitted, work = fits[car_name]
         drive = Drive(fitted, air=air, shifts=day_shifts(work), gears=day_gears(work))
-        # how the driver brakes, then the car's limit under it: the knob is
-        # from here on the driver's use of that limit
         braked = car_use_laps(tables, lap_time, car_name, own)
         used, use_work = set_use(drive.but(model=at_limit(fitted)), own, braked)
         model, uses = set_limit(drive.but(model=used), own, best)
 
-        # the car's logged range of pace per layout: a pace table's support (#206)
         def _kept(ranges: dict) -> dict:
             return {
                 k: {f: _rounded(v, 5) if isinstance(v, float) else v for f, v in r.items()}
@@ -1675,13 +1327,11 @@ def check_car_fit(
             meta={
                 **model.meta,
                 "use_range": _kept(use_range(ranged, own, rows, car_name)),
-                # the wet laps as a lower use on the dry track: down to the wettest logged day
                 "use_range_wet": _kept(use_range(ranged, own, rows, car_name, basis="wet")),
             },
         )
         drive = drive.but(model=model)
         typical = typical_use(model)
-        # the pace against the car's typical use, as the convention had it
         refs = {
             k: {
                 **r,
@@ -1777,7 +1427,6 @@ def check_car_fit(
         for name in model.power["engines"]:
             if model.power["engines"][name]["p_specific"] is None:
                 continue
-            # a known car is one driven at its limits
             got = recover(sv.SolverCar.from_model(model, engine=name, brake_use=False), own)
             rec_rows.append(
                 {
@@ -1817,7 +1466,6 @@ def check_car_fit(
                 }
             )
 
-    # The convention and ref_u.
     ref = pd.DataFrame(ref_rows)
     mu = pd.DataFrame(
         [
@@ -1875,7 +1523,6 @@ def check_car_fit(
         )
     )
 
-    # The car's cornering limit as its best moments, and the statistic on a plant.
     limits = pd.DataFrame(lim_rows)
     if len(limits):
         main = limits[limits["m"] == lim.M_DEFAULT]
@@ -1970,7 +1617,6 @@ def check_car_fit(
             )
         )
 
-    # The braking limit read as the cornering limit is: a reading, beside mu_b.
     stopped = pd.DataFrame(stop_rows)
     if len(stopped) and stopped["best"].notna().any():
         stops_at = stopped[stopped["m"] == lim.M_DEFAULT]
@@ -2000,7 +1646,6 @@ def check_car_fit(
             )
         )
 
-    # The max driver against the best logged lap: the owner's check on the car.
     maxed = pd.DataFrame(max_rows)
     key = f"m{lim.M_DEFAULT}"
     if len(maxed) and key in maxed.columns:
@@ -2038,7 +1683,6 @@ def check_car_fit(
             )
         )
 
-    # The era ladder: each day's pace level, in order.
     ladder = pd.concat(ladders, ignore_index=True) if ladders else pd.DataFrame()
     if len(ladder):
         rep.items.append(
@@ -2062,7 +1706,6 @@ def check_car_fit(
             )
         )
 
-    # Another driver's lap in the class.
     outside = class_lap_rows(tables, rows, models)
     if len(outside):
         rep.items.append(
@@ -2089,7 +1732,6 @@ def check_car_fit(
             )
         )
 
-    # The driver's braking use.
     use = pd.DataFrame(use_rows)
     if len(use):
         back_ok = bool(
@@ -2130,7 +1772,6 @@ def check_car_fit(
             )
         )
 
-    # Recovery.
     rec = pd.DataFrame(rec_rows)
     p_ok = bool(((rec["p_ratio"] - 1.0).abs() <= RECOVERY_POWER_MAX).all()) if len(rec) else None
     with_drag = rec[rec["drag_layouts"] != ""] if len(rec) else rec
@@ -2161,7 +1802,6 @@ def check_car_fit(
         )
     )
 
-    # In-sample speed.
     score = pd.DataFrame(score_rows)
     scored = score[score["day_floor"].notna()] if len(score) else score
     rep.items.append(

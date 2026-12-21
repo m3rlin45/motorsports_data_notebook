@@ -1,9 +1,4 @@
-"""Gate reports of the lap simulation's track segment (issue #204).
-
-A gate is a list of :class:`GateItem`: a statement with a threshold, the
-number measured on the dataset and whether it holds. ``passed`` is None for
-an item that is reported and not gated. :func:`check_geometry` is gate B1.
-"""
+"""Gate reports of the lap simulation's track segment (issue #204)."""
 
 from __future__ import annotations
 
@@ -17,7 +12,6 @@ import pandas as pd
 
 from . import geometry as geo
 
-#: Operators' published lap lengths (m); sources on issue #204.
 OFFICIAL_LENGTH_M = {
     "tsukuba_2000": 2045.0,
     "fuji_gp": 4563.0,
@@ -37,8 +31,6 @@ FLAGGED_OVERALL_MAX = 0.02
 FLAGGED_CELL_MAX = 0.05
 GYRO_SPREAD_MAX = 0.01
 MIN_VOTE_DAYS = 3
-#: An unmatched lap this much longer than the session's median lap holds a
-#: stop or the start of the recording; this much shorter, it is a fragment.
 NOT_FLYING_FACTOR = 1.3
 FRAGMENT_FACTOR = 0.5
 PATH_PROFILE_BIN_M = 250.0
@@ -53,8 +45,6 @@ class GateItem:
     measured: str
     threshold: str = ""
     detail: str = ""  # markdown shown under the summary table
-    #: A miss its gate has accepted against recorded figures (``passed``
-    #: stays False): shown as a known miss, not counted against the gate.
     known_miss: bool = False
 
 
@@ -67,8 +57,6 @@ class GateReport:
     #: A gate that is a score to be raised and not a pass or a fail says
     #: here what it reached ("41 of 96"); it then heads the report.
     score: str = ""
-    #: Appended to the report's file name: what tells a run apart from
-    #: another of the same gate (``pressure_gate.holdout_options``).
     tag: str = ""
 
     @property
@@ -99,11 +87,6 @@ class GateReport:
 
 
 class Bound(NamedTuple):
-    """One accepted figure of a known miss: the item's figure (a key of the
-    figures the gate passes to :func:`apply_known_misses`), ``at least`` /
-    ``at most`` the accepted value, or ``only`` (every entry among the
-    accepted ones), compared as the report prints it (``decimals``): worse
-    beyond rounding is worse."""
 
     figure: str
     kind: str
@@ -145,10 +128,6 @@ def apply_known_misses(
     known: dict[str, tuple[str, tuple[Bound, ...]]],
     where: str,
 ) -> None:
-    """Mark the report's items that miss within their entry of ``known``
-    (item name to its reason and accepted figures; ``KNOWN_MISSES`` in the
-    module ``where``) as known misses, and say in its notes (first) why,
-    what was accepted, which got worse and which entry can be removed."""
     notes = []
     for item in report.items:
         entry = known.get(item.name)
@@ -209,11 +188,6 @@ def expected_turns(index: pd.DataFrame) -> pd.Series:
 
 
 def unmatched_causes(index: pd.DataFrame) -> pd.DataFrame:
-    """Full laps on a scored layout that match no crossing interval, with
-    the cause: ``not_flying`` (well over the session's median lap: a stop or
-    the start of the recording inside it), ``fragment`` (well under),
-    ``no_crossings`` (the session crosses the gate fewer than twice) or
-    ``unexplained``."""
     full = index[
         (index["lap_type"] == "full")
         & index["layout_id"].notna()
@@ -240,13 +214,7 @@ def path_excess_profile(
     max_sessions: int = 6,
     laps_per_session: int = 5,
 ) -> pd.DataFrame:
-    """Where along a lap the XY path gains on the integral of speed.
-
-    For a sample of the layout's build laps, ``Σ(Δs − V·Δt)`` in bins of
-    lap distance, median over the laps: ``s_from_m, excess_m``. A position
-    error that sits at one place every lap (an underpass) shows as metres
-    of extra path in its bin; sample noise spreads over the lap.
-    """
+    """Where along a lap the XY path gains on the integral of speed."""
     bin_m = PATH_PROFILE_BIN_M if bin_m is None else bin_m
     rows = build[build["layout_id"] == layout_id]
     top = rows.groupby("session_id").size().sort_values(ascending=False).index[:max_sessions]
@@ -287,7 +255,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         f"{build['date'].nunique()} days."
     )
 
-    # 1. The Doppler course closes.
     turns = expected_turns(index)
     want = build["layout_id"].map(turns)
     closes = (build["closure"].abs() <= CLOSURE_MAX_TURNS) & (build["turns"] == want)
@@ -316,7 +283,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # 2. Lag by logger.
     sess = (
         index.dropna(subset=["lag_s"])
         .groupby("session_id")
@@ -359,7 +325,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # 3. Path length against the integral of speed.
     rel = build["length_m"] / build["v_integral_m"] - 1.0
     inside = rel.abs() <= PATH_VS_SPEED_MAX
     by_cell = (
@@ -397,9 +362,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # 4. Lap length against the session row and its spread.
-    # The session row's figure is the median over every crossing interval,
-    # so it is compared with the median of every matched full lap.
     matched_full = index[index["matched"] & (index["lap_type"] == "full")]
     matched_full = matched_full[matched_full["layout_id"].isin(clean["layout_id"].unique())]
     per_session = (
@@ -452,7 +414,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # 5. No unflagged clean lap over 3 g.
     over_g = clean[
         ~clean["flagged"]
         & ((clean["peak_position_g"] > PEAK_G_MAX) | (clean["peak_doppler_g"] > PEAK_G_MAX))
@@ -505,7 +466,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # 6. Every lap maps to a crossing interval or has a cause.
     causes = unmatched_causes(index)
     unexplained = causes[causes["cause"] == "unexplained"]
     n_edge = int((clean["edge"]).sum())
@@ -523,7 +483,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # 7. Gyro scale.
     gyro = clean.dropna(subset=["gyro_scale"])
     by_era = (
         gyro.groupby(["car", "logger_id"])
@@ -548,7 +507,6 @@ def check_geometry(root: Path, *, cache_dir: Path | None = None) -> GateReport:
         )
     )
 
-    # 8. Build population.
     pop = (
         build.groupby(["layout_id", "car"])
         .agg(
@@ -617,9 +575,6 @@ def write_report(report: GateReport, out_dir: Path) -> Path:
     return path
 
 
-# ------------------------------------------------------------------ gate B2
-
-#: Whole turns of a lap: +1 clockwise, 0 for Suzuka's figure of eight.
 LAYOUT_TURNS = {
     "tsukuba_2000": 1,
     "fuji_gp": 1,
@@ -640,25 +595,17 @@ SIDE_MIN_KAPPA = 0.0015
 SIDE_MAX = 0.02
 GRADE_BETWEEN_CARS_MAX = 0.01
 MIN_CAR_LAPS = 10
-#: A car's own accelerometer profile is a median over its laps; under this
-#: many it is too rough to gate the Doppler profile against.
 INERTIAL_MIN_LAPS = 30
-#: A layout gets a wet track from this many wet-basis laps on this many days.
 WET_MIN_LAPS = 30
 WET_MIN_DAYS = 3
 DEM_GRADE_RMS_MAX = 0.01
-#: Net turning between long straights: a car crossing a 150 m straight from
-#: one side to the other is 3° off the track's axis.
 DRAWING_TURN_MAX_DEG = 5.0
 DRAWING_EDGE_MIN = 0.95
 DEM_RELIEF_MAX_M = 3.0
-#: The bank is held against a car's accelerometer where the car has this
-#: many unflagged nodes with both.
 BANK_SENSOR_MIN_NODES = 200
 
 
 def _bank_row(info: dict) -> dict:
-    """The line of gate B2's bank table from :func:`.bank.road_bank`'s numbers."""
     return {
         "nodes": info["nodes"],
         "filled": info["no_data"] + info["bridge"] + info["not_plane"],
@@ -674,21 +621,7 @@ def _bank_row(info: dict) -> dict:
 
 
 def bank_against_sensor(bank: np.ndarray, proxy_g: np.ndarray, lat_ms2: np.ndarray) -> dict | None:
-    """The bank against what an accelerometer reads of it.
-
-    Node by node, ``proxy_g`` is the ground-frame lateral less the
-    accelerometer's (g, right-positive): on a road whose left side is
-    higher by the angle ``bank`` the accelerometer reads that much less.
-    The accelerometer has been divided by its session's audit slope,
-    which takes out whatever goes with the lateral (``lat_ms2``): the
-    body's roll, and with it the bank's own habit of leaning into the
-    turns. So the proxy is fitted as ``slope × bank + per_g × lateral +
-    constant`` and the bank is read where it does not follow the lateral:
-    ``slope`` (1 where the bank is read in full), ``per_g``, the partial
-    correlation of the proxy with the bank (``partial_r``), and the rms of
-    the proxy with the lateral and the constant taken out, before and
-    after the bank is (``rms_g``, ``rms_g_fitted``). None under
-    :data:`BANK_SENSOR_MIN_NODES` nodes."""
+    """The bank against what an accelerometer reads of it."""
     if len(bank) < BANK_SENSOR_MIN_NODES:
         return None
     lat = np.asarray(lat_ms2, float) / 9.80665
@@ -758,15 +691,6 @@ def _rms(v: np.ndarray) -> float:
 
 
 def against_drawing(model, drawing: dict) -> tuple[dict, str]:  # type: ignore[no-untyped-def]
-    """A track (``TrackModel``) against the operator's transcribed
-    geometry: a summary row and the tables behind it (markdown).
-
-    ``sequence_matches``: the corner table alternates between right and
-    left as the drawing does. ``turn_worst_deg``: the largest difference
-    in net turning between long straights (NaN without arc lengths).
-    ``apex_vs_inside_edge_min``: the smallest ratio of a group's tightest
-    driven radius to the inside-edge radius ``R − w/2`` of its tightest
-    printed element (NaN when the orders differ)."""
     from . import drawings as dr
 
     ds, n = model.ds_m, model.n
@@ -834,11 +758,6 @@ def against_drawing(model, drawing: dict) -> tuple[dict, str]:  # type: ignore[n
 
 
 def wet_against_dry(wet, dry, shares: dict) -> dict:  # type: ignore[no-untyped-def]
-    """A layout's wet track beside its dry one (two ``TrackBuild``): how
-    the wet one closes, how far its line lies from the dry line, how its
-    apexes compare in the dry track's corners, and the heat difference at
-    the dry speed trace (the largest per tyre, through the force shares
-    of the dry build's commonest car where production has them)."""
     from . import holdout
     from . import track as trk
 
@@ -846,7 +765,6 @@ def wet_against_dry(wet, dry, shares: dict) -> dict:  # type: ignore[no-untyped-
     n, ds = dm.n, dm.ds_m
     frac = np.arange(n) / n
     at = np.arange(wm.n) / wm.n
-    # one lap of the wet track, stretched onto the dry track's length
     k_wet = np.interp(frac, at, wm.kappa_heat, period=1.0) * (wm.length_m / dm.length_m)
     wx = np.interp(frac, at, wm.x_m, period=1.0)
     wy = np.interp(frac, at, wm.y_m, period=1.0)
@@ -886,13 +804,9 @@ def check_track_truth(
     dem: object | None = None,
     drawings: dict[str, dict] | None = None,
 ) -> GateReport:
-    """Gate B2: the profile is right in scale, apex curvature and gentle
-    curvature, against sensors it was not built from. ``dem`` (an object
-    with ``elevation(lat, lon) -> (height, layer)``, see :mod:`.dem`) adds
-    the altitude check against the ground elevation model and gives each
-    track its bank (:mod:`.bank`); ``drawings`` (layout -> the operator's
-    transcribed geometry, see :mod:`.drawings`) adds the check against the
-    published corners."""
+    """Gate B2: the profile is right in scale, apex curvature and gentle curvature, against sensors it
+    was not built from.
+    """
     from ...tire_etl.kinematics import G_MS2
     from . import bank as bankmod
     from . import track as trk
@@ -921,7 +835,6 @@ def check_track_truth(
 
         model.meta["pit"] = pitmod.pit_exit(root, build)
         pit_rows.append({"layout": layout, **model.meta["pit"]})
-        # The road's bank, from the elevation model across the track's line.
         banked = bankmod.attach(model, dem)  # type: ignore[arg-type]
         if banked is not None:
             bank_rows.append({"layout": layout, "basis": "dry", **_bank_row(banked.info)})
@@ -949,7 +862,6 @@ def check_track_truth(
         for f in model.fills:
             fills.append({"layout": layout, **f})
 
-        # Against the inertial profile: every car's laps, then car by car.
         in_fill = np.zeros(n, dtype=bool)
         for f in model.fills:
             a, b = int(round(f["s_from"] / ds)), int(round(f["s_to"] / ds))
@@ -974,7 +886,6 @@ def check_track_truth(
                 own = trk._kappa_from_course(proj.course[rows], ds)[0]
             d = v * v * (own - k_in) / G_MS2
             if banked is not None and name != "all":
-                # what the accelerometer reads of the bank, on sensors it was not made from
                 keep = (banked.flag == 0) & ~in_fill & np.isfinite(d)
                 row_b = bank_against_sensor(banked.left_rad[keep], d[keep], (v * v * own)[keep])
                 if row_b is not None:
@@ -994,19 +905,11 @@ def check_track_truth(
                 }
             )
 
-        # Apexes: against the unsmoothed course, the accelerometer and the laps' own.
-        # What the 10 m window takes off an apex. A boxcar of width w lowers
-        # a peak by an amount that goes with w², so the profile over twice
-        # the window loses four times as much and a third of the difference
-        # between the two is the loss of the first. (The peak of the course
-        # differenced over one bin is no reference: the largest of a
-        # corner's noisy bins reads 2–5 % high.)
         wide = trk.curvature(build.psi, ds, model.turns, 2.0 * trk.KAPPA_WINDOW_M)
         a_track = corner_apexes(build.kappa_doppler, model.corners, ds)
         a_wide = corner_apexes(wide, model.corners, ds)
         a_in = np.full(len(model.corners), np.nan)
         if k_in_all is not None:
-            # the accelerometer profile at the track's own bandwidth
             smooth = trk._periodic_mean(
                 trk._fill_nan_periodic(k_in_all), int(round(trk.KAPPA_WINDOW_M / 2.0 / ds))
             )
@@ -1030,7 +933,6 @@ def check_track_truth(
                 }
             )
 
-        # Gentle curvature and its day-split floor.
         uniq = np.unique(days)
         halves = [np.isin(days, uniq[i::2]) for i in (0, 1)]
         shares = [
@@ -1073,7 +975,6 @@ def check_track_truth(
                     }
                 )
 
-        # Grade between cars.
         grades = {}
         for car in np.unique(cars):
             rows = np.flatnonzero(cars == car)
@@ -1098,7 +999,6 @@ def check_track_truth(
                     }
                 )
 
-        # Altitude against the ground elevation model, along the track's own line.
         if dem is not None:
             lat, lon = geo.local_lat_lon(model.x_m, model.y_m, model.gate["lat"], model.gate["lon"])
             ground, layer = dem.elevation(lat, lon)  # type: ignore[attr-defined]
@@ -1108,8 +1008,6 @@ def check_track_truth(
                 )
                 half = max(int(round(trk.GRADE_WINDOW_M / 2.0 / ds)), 1)
                 g_dem = (np.roll(ground, -half) - np.roll(ground, half)) / (2 * half * ds)
-                # A bridge: the bare-earth model steps away from the logged
-                # altitude and back within a few tens of metres.
                 zones, departure = bankmod.notch_zones(ground, model.alt_m, ds)
                 masked = np.zeros(n, dtype=bool)
                 for a, b in zones:
@@ -1154,14 +1052,11 @@ def check_track_truth(
                     }
                 )
 
-        # Against the operator's drawing.
         if drawings and layout in drawings:
             row_d, text = against_drawing(model, drawings[layout])
             draw_rows.append({"layout": layout, **row_d})
             draw_detail.append(f"**{layout}** ({drawings[layout]['source']})\n\n{text}")
 
-        # The wet version of the track, where the layout has the laps for one.
-        # Every car's wet laps are pooled, as the dry track pools its cars.
         wet_laps = index[index["in_build_wet"] & (index["layout_id"] == layout)]
         if len(wet_laps):
             row: dict = {
@@ -1184,7 +1079,6 @@ def check_track_truth(
                 row.update(built="yes", **wet_against_dry(wet, build, force_shares))
             wet_rows.append(row)
 
-        # Motegi was resurfaced for 2026: the profile per year before pooling.
         years = np.array([d[:4] for d in days])
         if layout == "motegi_full" and len(np.unique(years)) > 1:
             per = {

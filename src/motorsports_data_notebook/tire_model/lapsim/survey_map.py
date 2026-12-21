@@ -1,17 +1,4 @@
-"""The surveyed tracks' map assets (``data/track_outlines/<layout>.json``).
-
-:func:`build_outline` turns a surveyed table (``data/lapsim/survey/*.csv``)
-into the small outline the package ships and
-:mod:`motorsports_data_notebook.track_outline` reads: the edges, the outer
-side of the paint and the kerbs, the paint and kerb strips, the pit lanes'
-blend lines and the painted line across the track, simplified by
-Douglas-Peucker to :data:`TOLERANCE_M` and stored as 1e-7 degree integers.
-What differs between the circuits (the plane, the sources' attribution and
-credit, the line across the track, the texts) is a :class:`Circuit`
-(:data:`CIRCUITS`). It reads the table alone (and the pit lane's beside it,
-where there is one), so the asset is remade from what is committed:
-``just tire-lapsim survey-map [LAYOUT]``.
-"""
+"""The surveyed tracks' map assets (``data/track_outlines/<layout>.json``)."""
 
 from __future__ import annotations
 
@@ -37,18 +24,11 @@ from .survey_suzuka import PLANE as SUZUKA_PLANE
 from .survey_tsukuba import ATTRIBUTION as TSUKUBA_ATTRIBUTION
 from .survey_tsukuba import PLANE as TSUKUBA_PLANE
 
-#: Largest distance of a surveyed point from the simplified line.
 TOLERANCE_M = 0.05
-#: A painted line whose outer side was measured on fewer stations in a row
-#: than this is left out; gaps up to ``PAINT_JOIN`` stations are bridged.
 PAINT_MIN = 4
 PAINT_JOIN = 6
 #: Kerb runs shorter than this many stations are left out.
 KERB_MIN = 3
-#: The painted line across the track, measured on the LiDAR intensity
-#: (``survey.build_mosaics``): the median intensity across the asphalt peaks
-#: at s = -4.9 m (half height -5.1 to -4.6 m), 4.9 m before the registry's
-#: lap gate; the grid's boxes lie on both sides of it.
 SF_LINE_S_M = -4.9
 SF_LABEL = "line across the track (painted)"
 CREDIT = "Track outline: VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka Prefecture, CC BY 4.0, processed"
@@ -56,7 +36,6 @@ CREDIT = "Track outline: VIRTUAL SHIZUOKA 2019 LiDAR (c) Shizuoka Prefecture, CC
 LAYOUT_ID = "fuji_gp"
 NAME = "Fuji Speedway GP (surveyed)"
 
-#: GSI's credit as the Okayama survey's README words it (its heights).
 GSI_CREDIT = (
     "出典：国土地理院ウェブサイト, "
     "地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
@@ -70,13 +49,6 @@ _OKAYAMA_IBOX = "Okayama iBox (c) Okayama Prefecture (岡山県), CC BY 4.0, pro
 
 @dataclass(frozen=True)
 class Circuit:
-    """What the assets of one surveyed circuit take from it: the layout
-    (``tire_etl.layouts``), the table's plane rectangular system, the
-    sources' attribution and the figures' credit lines, the painted line
-    across the track (its arc length on the table and its label) and the
-    texts of the assets' ``meta``. ``pit_seed`` is the pit lane's seed
-    as the attribution names it, or None to read it from the pit lane's
-    table's first line (:func:`pit_seed_of`)."""
 
     layout_id: str
     venue: str
@@ -97,8 +69,6 @@ class Circuit:
     heights: str
     report: str
     pit_seed: str | None = None
-    #: What the outline and the 3D track say of the painted edge line's width
-    #: where none is measured (None: as Fuji's, no statement).
     paint_note: str | None = None
     kerbs_from_gsi: bool = False
 
@@ -133,7 +103,6 @@ FUJI = Circuit(
     "contributors, ODbL",
 )
 
-#: Okayama: the painted control line is s = 0 of the table (its README).
 OKAYAMA_PAINT = (
     "the painted line's width is not measured at Okayama (the 0.25 m photo does not resolve "
     "it): no painted line is drawn, and the limits take 0.26 m of paint everywhere (Fuji's "
@@ -271,10 +240,8 @@ TSUKUBA = Circuit(
     kerbs_from_gsi=True,
 )
 
-#: The circuits by layout id; the first is the default.
 CIRCUITS = {c.layout_id: c for c in (FUJI, OKAYAMA, SODEGAURA, SUZUKA, MOTEGI, TSUKUBA)}
 
-#: Half-length of each branch used to resolve ambiguous plan positions at the crossover.
 CROSSING_HALF_M = 40.0
 
 
@@ -283,7 +250,6 @@ def crossing_stations(table: dict[str, np.ndarray]) -> tuple[float, float]:
     s = table["s_m"]
     p = np.column_stack([table["x_m"], table["y_m"]])
     v = np.diff(p, axis=0)
-    # Restrict intersection checks to the neighbourhood of each pass.
     i = np.flatnonzero((s[:-1] > 2400) & (s[:-1] < 2650))
     j = np.flatnonzero((s[:-1] > 4750) & (s[:-1] < 5000))
     a, b = v[i, None], v[None, j]
@@ -324,9 +290,6 @@ def default_table_path(layout_id: "str | Circuit" = LAYOUT_ID) -> Path:
 
 def default_asset_path(layout_id: str = LAYOUT_ID) -> Path:
     return Path(__file__).resolve().parents[2] / "data" / "track_outlines" / f"{layout_id}.json"
-
-
-# ------------------------------------------------------------------ geometry
 
 
 def simplify(x: np.ndarray, y: np.ndarray, tol: float) -> np.ndarray:
@@ -386,8 +349,6 @@ def max_departure(x: np.ndarray, y: np.ndarray, keep: np.ndarray, closed: bool) 
 
 
 def _runs(mask: np.ndarray, join: int = 0, min_len: int = 1) -> list[tuple[int, int]]:
-    """Runs of True in a closed series, gaps of up to ``join`` bridged,
-    shorter than ``min_len`` dropped (stops may pass the length)."""
     mask = np.asarray(mask, bool).copy()
     n = len(mask)
     if join:
@@ -414,11 +375,7 @@ def _running_median(v: np.ndarray, half: int) -> np.ndarray:
     return out
 
 
-# ------------------------------------------------------------------ build
-
-
 class _Frame:
-    """The table's stations: centre line, edges and the outward normals."""
 
     def __init__(self, table: dict[str, np.ndarray]):
         self.t = table
@@ -473,11 +430,10 @@ def strip_runs(
     *,
     kerbs_from_gsi: bool = False,
 ) -> list[Strip]:
-    """The painted lines where their outer side was measured (gaps of up to
-    :data:`PAINT_JOIN` stations bridged, the width smoothed within the run)
-    and the kerbs (from the edge to the visible footprint's outer side),
-    each side in turn. Use the fitted GSI footprint widths as supplied.
-    The Fuji and Okayama tables are smoothed within each kerb run."""
+    """The painted lines where their outer side was measured (gaps of up to :data:`PAINT_JOIN`
+    stations bridged, the width smoothed within the run) and the kerbs (from the edge to the
+    visible footprint's outer side), each side in turn.
+    """
     f = frame or _Frame(table)
     t = table
     n = f.n
@@ -539,7 +495,6 @@ def _strip_doc(
     stats: list[float],
     plane: tuple[float, float] = sv.PLANE_VIII,
 ) -> dict[str, Any]:
-    """A closed strip polygon: ``inner`` forward, ``outer`` back."""
     ki = simplify(*inner, tol)
     ko = simplify(*outer, tol)
     stats.append(max_departure(*inner, ki, closed=False))
@@ -678,10 +633,9 @@ def build_outline(
     circuit: "str | Circuit" = LAYOUT_ID,
     pit_seed: str | None = None,
 ) -> dict[str, Any]:
-    """The outline document (JSON-ready) of a surveyed table (and, with
-    ``pit``, of the pit lane's table) of ``circuit`` (a layout id of
-    :data:`CIRCUITS`). ``pit_seed`` names the pit lane's seed where the
-    circuit does not (:func:`pit_seed_of`)."""
+    """The outline document (JSON-ready) of a surveyed table (and, with ``pit``, of the pit lane's
+    table) of ``circuit`` (a layout id of :data:`CIRCUITS`).
+    """
     from ...tire_etl.layouts import VENUES
 
     c = _circuit(circuit)
@@ -712,8 +666,6 @@ def build_outline(
         have = extra[strip.side]
         have[strip.idx] = np.maximum(have[strip.idx], w)
 
-    # the limit: the table's (its definition in the table's header), else
-    # the outer side of the paint or the kerb, else the edge
     limits = {}
     for side in ("left", "right"):
         if f"{side}_limit_m" in t:
@@ -744,8 +696,6 @@ def build_outline(
             "branches": branches,
         }
 
-    # the pit lanes' blend lines over a flagged opening (a marking on the
-    # track: the asphalt beyond it is track, the edge is outside it)
     openings = []
     for side in ("left", "right"):
         for idx, off in blend_runs(t, side):
@@ -762,7 +712,6 @@ def build_outline(
                 }
             )
 
-    # the painted line across the track
     cx, cy, nx, ny, lm, rm = f.at_s(c.sf_s_m)
     sx = np.array([cx - nx * rm, cx + nx * lm])
     sy = np.array([cy - ny * rm, cy + ny * lm])

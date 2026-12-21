@@ -1,41 +1,4 @@
-"""The road's surface off the per-station plane: a residual grid (#251).
-
-The survey's tables describe the road across each station as a plane:
-height ``z_m + d·tan(bank_rad)`` at ``d`` metres left of the reference line
-(the plane :meth:`.survey_path.SurveyTrack.path` uses). This module measures
-what the real surface does beyond that plane, from the raw LiDAR ground
-points, and writes it as an optional layer beside each table
-(``data/lapsim/survey/fuji_gp_residual.npz`` and
-``fuji_gp_pit_residual.npz``; read by :func:`.survey_path.read_residual`):
-
-1. **Points.** The ground points (class 2 and the road's class-1 returns
-   within :data:`.survey.GROUND_DZ_M` of the ground model) in the corridor of
-   the track and of the pit lane, read one tile at a time.
-2. **Where they are.** Each point's station ``s`` and offset ``d`` on the
-   smooth reference line (the nearest station, then Newton steps on the
-   clothoids), and its height minus the plane at that ``(s, d)``.
-3. **Flight strips.** The survey's flight strips disagree in height by up to
-   7 cm (by flight line, along the line and with the scan angle), which is
-   more than the surface's own shape; a cell's median mixes them. They are
-   levelled as the table's profiles were fitted (:mod:`.survey_strips`:
-   each strip's offset from the others per :data:`STRIP_BLOCK_M` of ``s``,
-   the level over ±:data:`DATUM_HALF_M` the ground model's), so that the
-   plane and the grid share one datum. A surface feature is seen by every
-   strip alike and is not taken out.
-4. **The grid.** One row per station (the cell from half a station before
-   to half after), cells every :data:`RES_DD_M` across on a uniform ``d``
-   axis; the value is the median of the points' residuals in the cell,
-   with the count and the points' robust spread. A cell is on the surface
-   from the right limit's (or kerb's or island's) outer side to the left
-   one's; outside it, or with fewer than :data:`RES_MIN_POINTS` points, it
-   is empty. Each cell has a kind (:data:`.survey_path.RESIDUAL_KINDS`:
-   asphalt, paint, raised or flat kerb, island, merge area), so that a
-   crown can be read on the asphalt alone.
-
-:func:`analyse` reads the grid back for the gate's report: the noise (split
-halves of each cell's points), the crown across each station (a parabola
-across the asphalt), the cross-slope's bias and the coherent features.
-"""
+"""The road's surface off the per-station plane: a residual grid (#251)."""
 
 from __future__ import annotations
 
@@ -69,20 +32,14 @@ from .survey_strips import (
 
 logger = logging.getLogger(__name__)
 
-#: Cell width across (m); the rows are the stations (1 m).
 RES_DD_M = 0.5
-#: Fewest points for a cell's value.
 RES_MIN_POINTS = 5
-#: The crown is read this far inside the edges (m), clear of the painted line.
 CROWN_MARGIN_M = 0.75
 CROWN_MIN_CELLS = 8
 #: A crown stretch counts only stations whose crown is this well known (m).
 CROWN_MAX_SD_M = 0.003
-#: Coherent features: cells off the plane by more than this (m) ...
 FEATURE_MIN_M = 0.01
-#: ... in a connected group of at least this many cells.
 FEATURE_MIN_CELLS = 6
-#: A crown stretch: the crown over 11 stations at least this (m).
 CROWN_STRETCH_M = 0.005
 CROWN_STRETCH_MIN_M = 20
 
@@ -90,9 +47,6 @@ CROWN_STRETCH_MIN_M = 20
 def residual_path(table_path: Path) -> Path:
     """The residual grid beside a table (``<stem>_residual.npz``)."""
     return spth.residual_path_for(table_path)
-
-
-# ------------------------------------------------------------------ the grid
 
 
 @dataclass
@@ -111,10 +65,6 @@ class Grid:
 
 
 def cell_kinds(c: dict[str, np.ndarray], d_axis: np.ndarray) -> np.ndarray:
-    """Each cell's kind by its centre (:data:`.survey_path.RESIDUAL_KINDS`):
-    asphalt inside the edges (the merge area beyond a blend line apart),
-    paint from the edge to the line's outer side, then a raised or flat
-    kerb or an island to its outer side; off the surface beyond."""
     K = spth.RESIDUAL_KIND_CODES
     n = len(c["s_m"])
     kind = np.full((n, len(d_axis)), K["off"], np.uint8)
@@ -154,13 +104,9 @@ def build_grid(
     seed: int = 0,
     strips: StripModel | None = None,
 ) -> tuple[Grid, dict[str, Any]]:
-    """The residual grid of one table from the ground points, and the
-    workings :func:`analyse` reads (per point: station, offset, residual,
-    strip, tile). ``strips``: the flight strips' levelling the table's
-    profiles were fitted on (:func:`.survey_strips.refit_track`), so that
-    the plane and the grid share its datum; without it the strips are
-    levelled here (:func:`.survey_strips.adjust_strips`, the strips' mean
-    level)."""
+    """The residual grid of one table from the ground points, and the workings :func:`analyse` reads
+    (per point: station, offset, residual, strip, tile).
+    """
     c = track.columns
     n = len(track.s)
     s, d, plane, miss = locate_points(track, pts.east, pts.north)
@@ -186,7 +132,6 @@ def build_grid(
     else:
         adj = StripAdjustment(strips.correction(s, src), strips.offsets, np.zeros(0))
     r = res - adj.correction
-    # the grid
     u, med, cnt = _medians(cell, r)
     value = np.full(n * nd, np.nan)
     count = np.zeros(n * nd, np.int64)
@@ -228,10 +173,6 @@ def build_grid(
 
 
 def grid_arrays(grid: Grid, meta: dict[str, Any]) -> dict[str, np.ndarray]:
-    """The arrays of the committed file (:func:`.survey_path.read_residual`):
-    millimetres as int16 with :data:`.survey_path.RESIDUAL_EMPTY` where
-    empty, the count (uint8, capped at 255), the spread in millimetres
-    (uint8, capped; 0 where empty), the kind, and the meta as UTF-8 JSON."""
     mm = np.round(grid.residual_m * 1000.0)
     val = np.where(np.isfinite(mm), np.clip(mm, -32767, 32767), spth.RESIDUAL_EMPTY)
     spread = np.round(np.where(np.isfinite(grid.residual_m), grid.spread_m, 0.0) * 1000.0)
@@ -251,9 +192,6 @@ def write_grid(path: Path, grid: Grid, meta: dict[str, Any]) -> Path:
     from ...track3d import write_npz
 
     return write_npz(path, grid_arrays(grid, meta))
-
-
-# ------------------------------------------------------------------ the analysis
 
 
 @dataclass
@@ -280,10 +218,6 @@ class Analysis:
 
 
 def split_half_noise(work: dict[str, Any], r: np.ndarray, sel: np.ndarray) -> float:
-    """The noise of a cell's median: the points of each cell split in two at
-    random (seeded), the halves' medians differenced; half their robust
-    spread (a median of half the points is √2 noisier, and their difference
-    √2 more)."""
     rng = np.random.default_rng(int(work["seed"]))
     half = rng.integers(0, 2, len(r))
     cell = work["cell"]
@@ -309,13 +243,6 @@ def _point_sd(work: dict[str, Any], r: np.ndarray, sel: np.ndarray) -> float:
 def crowns(
     grid: Grid, track: spth.SurveyTrack, noise_m: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per station, a parabola ``a + b·x + c·x²`` across the asphalt cells
-    (kerbs, paint, merge area and :data:`CROWN_MARGIN_M` inside the edges
-    left out; ``x`` from the middle of the cells fitted): the crown, the
-    height of the middle above the chord across the cells fitted
-    (``−c·w²/4``, ``w`` their span; positive crowned, negative dished), its
-    noise from the cells' and the slope ``b`` (the plane's cross-slope's
-    bias where the residual leans)."""
     n, nd = grid.residual_m.shape
     d_axis = grid.d0 + grid.dd * np.arange(nd)
     crown = np.full(n, np.nan)
@@ -359,8 +286,6 @@ def _smooth(v: np.ndarray, half: int, closed: bool) -> np.ndarray:
 
 
 def _components(mask: np.ndarray, closed: bool) -> list[np.ndarray]:
-    """Connected groups (4-neighbour; rows wrap on a closed line) of
-    ``mask``'s cells, as flat indices."""
     n, nd = mask.shape
     label = -np.ones(mask.size, np.int64)
     flat = mask.reshape(-1)
@@ -410,9 +335,6 @@ def _features(
     track: spth.SurveyTrack,
     work: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Groups of :data:`FEATURE_MIN_CELLS` or more connected asphalt cells
-    beyond ±:data:`FEATURE_MIN_M`, largest first, with the flight strips
-    that see each (their own medians over it) and the LAS tiles in it."""
     d_axis = grid.d0 + grid.dd * np.arange(g.shape[1])
     cell, r = work["cell"], work["r"]
     feats = []
@@ -464,7 +386,6 @@ def analyse(grid: Grid, track: spth.SurveyTrack, work: dict[str, Any]) -> Analys
     noise_raw = split_half_noise(work, r_raw, level)
     psd = _point_sd(work, r, level)
     psd_raw = _point_sd(work, r_raw, level)
-    # each strip's offset from the others before levelling
     cell = work["cell"]
     u, med, _ = _medians(cell[level], r[level])
     dev_raw = r_raw[level] - med[np.searchsorted(u, cell[level])]
@@ -476,15 +397,12 @@ def analyse(grid: Grid, track: spth.SurveyTrack, work: dict[str, Any]) -> Analys
         v = dev_raw[m]
         p5, p50, p95 = np.percentile(v, [5, 50, 95])
         strips.append((int(sid), float(p50), float((p95 - p5) / 2)))
-    # the asphalt's cells
     g = grid.residual_m
     asp = np.isin(grid.kind, (K["asphalt"], K["merge"])) & np.isfinite(g)
     va = g[asp]
     ai = np.unravel_index(np.argmax(np.where(asp, np.abs(g), -1.0)), g.shape)
     d_axis = grid.d0 + grid.dd * np.arange(g.shape[1])
     crown, crown_sd, slope = crowns(grid, track, noise)
-    # crown stretches: the crown over 11 stations past CROWN_STRETCH_M for 20 m
-    # or more, on the stations where it is well known
     firm = np.where(crown_sd <= CROWN_MAX_SD_M, crown, np.nan)
     c11 = _smooth(firm, 5, grid.closed)
     stretches = []
@@ -504,9 +422,6 @@ def analyse(grid: Grid, track: spth.SurveyTrack, work: dict[str, Any]) -> Analys
                 }
             )
     stretches.sort(key=lambda x: x["s_from"])
-    # coherent features on the asphalt: off the plane, and off each
-    # station's own line across (the shape alone, the plane's tilt and level
-    # taken out)
     feats = _features(g, asp, grid, track, work)
     detr = detrend(g, asp, d_axis)
     shape = _features(detr, asp, grid, track, work)
@@ -520,7 +435,6 @@ def analyse(grid: Grid, track: spth.SurveyTrack, work: dict[str, Any]) -> Analys
                     if np.isfinite(row[jp]):
                         pb.append(row[jp] - row[nb])
     paint_bias = float(np.median(pb)) if pb else float("nan")
-    # steps at tile seams: cells holding points of two tiles, the tiles' medians apart
     tstep = []
     tl = work["tile"]
     key = cell * 64 + tl
@@ -715,9 +629,6 @@ def analysis_items(an: Analysis, *, label: str, track: spth.SurveyTrack) -> tupl
     return items, notes
 
 
-# ------------------------------------------------------------------ the whole
-
-
 def run_residuals(
     table_path: Path,
     pit_table_path: Path | None,
@@ -726,11 +637,9 @@ def run_residuals(
     strips: dict[str, StripModel] | None = None,
     points: dict[str, GroundPoints] | None = None,
 ) -> tuple[list, list[str], dict[str, Any]]:
-    """Both grids from the written tables: written beside them; the gate's
-    items and notes, and the workings (for figures). ``strips``: the
-    levelling each table was fitted on, by label (``"track"``, ``"pit
-    lane"``); ``points``: the ground points already read in each table's
-    corridor (else they are read here)."""
+    """Both grids from the written tables: written beside them; the gate's items and notes, and the
+    workings (for figures).
+    """
     tables = [(Path(table_path), True)]
     if pit_table_path is not None and Path(pit_table_path).exists():
         tables.append((Path(pit_table_path), False))

@@ -1,34 +1,5 @@
-"""Gate E1 and arm B of gate E2 (#207): a simulated lap's heat per tyre
-against the heat production has for the logged lap.
-
-It rides on gate C3's folds (:func:`~.car_holdout.run_folds`): a
-held-out dry build lap is solved at its own lap time by the fold's car
-(fitted without the lap's day: **E1**; without the lap's layout: **E2's
-arm B**), and that lap, not a pace-table read, goes through production's
-chain (:func:`~.heat.sim_heat`).
-
-By the owner's rulings of 2026-11-24 production is not retrained for
-this and the score is in gate C3's form:
-
-- **Observed heat** is production's chain on the sensor's series of the
-  lap (:func:`~.heat_gate.chain_lap_heat`). A lap with a discarded
-  window or of mixed source is left out.
-- **The frame factor** brings the simulated lap (the tyres' frame) to it.
-  A fold reads it from logged laps that are not held out
-  (:func:`fold_factors`): in a day fold the car's laps at the layout,
-  from the same kind of source, without the day; in a layout fold the
-  car's laps at its other layouts.
-- **A cell** is a car at a layout at a level of pace on one tyre; it
-  passes when the simulated lap's heat is no further from the logged
-  lap's than a logged lap of another day and like lap time, *from the
-  same kind of source*, is (:func:`yardsticks`).
-
-Beside it, the same comparison with no sensor in it: simulated heat over
-the logged lap's own heat in the tyres' frame
-(:func:`~.heat_gate.tyres_frame_lap_heat`), no factor (``g_<tyre>``
-where the sensor-frame measure is ``e_<tyre>``). And, so that the count
-can be seen to rank or not, the fold's planted wrong cars and "the car's
-other layouts, unscaled" on the same cells.
+"""Compare simulated and logged heat per tire in the sensor frame (e, with a train-only frame factor)
+and tire frame (g). Day and layout holdouts reuse the car gate's folds.
 """
 
 from __future__ import annotations
@@ -50,13 +21,9 @@ from . import solver as sv
 from . import track as trk
 from .heat import CORNERS, sim_heat
 
-#: The measures: log of simulated over observed heat per tyre, in
-#: production's frame through the factor (``e``) and in the tyres' (``g``).
 E_MEASURES = tuple(f"e_{c}" for c in CORNERS)
 G_MEASURES = tuple(f"g_{c}" for c in CORNERS)
-#: Fewest laps a fold's frame factor is read from.
 FACTOR_MIN_LAPS = 8
-#: The simulated arms of a fold, and the logged one of a layout fold.
 SIM_MODELS = ("fit", "low_power", "other_car")
 OTHER_LAYOUTS = "other_layouts"
 
@@ -98,8 +65,6 @@ def usable(obs: pd.DataFrame) -> pd.DataFrame:
 
 
 def _factor(pool: pd.DataFrame) -> np.ndarray:
-    """Per tyre, the median over ``pool`` of production's heat over the
-    tyres'-frame heat (NaN under :data:`FACTOR_MIN_LAPS` laps)."""
     q = pool[[f"q_{c}" for c in CORNERS]].to_numpy(float)
     t = pool[[f"t_{c}" for c in CORNERS]].to_numpy(float)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -113,10 +78,6 @@ def _factor(pool: pd.DataFrame) -> np.ndarray:
 def fold_factors(
     car_obs: pd.DataFrame, layout_id: str, kind: str, date: str
 ) -> dict[str, np.ndarray]:
-    """``source -> factor per tyre`` for a fold of one car, from the car's
-    logged laps (``car_obs``: ``layout_id, date, source, q_*, t_*``) that
-    the fold does not hold out: the layout's without ``date`` (a day
-    fold), or the other layouts' (a layout fold)."""
     if kind == "day":
         pool = car_obs[(car_obs["layout_id"] == layout_id) & (car_obs["date"] != date)]
     else:
@@ -127,20 +88,7 @@ def fold_factors(
 def errors(
     laps: pd.DataFrame, obs: pd.DataFrame, where: pd.DataFrame | None = None
 ) -> pd.DataFrame:
-    """One row per held-out lap, fold kind and arm: ``e_<tyre>`` and
-    ``g_<tyre>`` (module docstring).
-
-    ``laps`` is gate C3's per-lap frame (``car, kind, layout_id,
-    session_id, lap_num, date`` with the simulated heats ``sim_q_<tyre>``
-    of the fitted car and ``sim_q_<tyre>_<name>`` of the planted ones;
-    not gate C3's own ``h_<tyre>``, which is a heat error); ``obs``
-    is :func:`observed` of the same laps, usable or not. ``model`` is one
-    of :data:`SIM_MODELS` or, on a layout fold, :data:`OTHER_LAYOUTS`
-    (the car's median logged heat at its other layouts from the same
-    kind of source, unscaled: no simulated lap). ``where`` names the
-    car's logged laps the factors and the other layouts are read from
-    (``car, layout_id, session_id, lap_num, date``; ``laps`` itself
-    when it is not given)."""
+    """One row per held-out lap, fold kind and arm: ``e_<tyre>`` and ``g_<tyre>`` (module docstring)."""
     keys = ["car", "kind", "layout_id", "session_id", "lap_num", "date"]
     cols = keys + ["source", "model", *E_MEASURES, *G_MEASURES]
     if laps.empty or "sim_q_fl" not in laps.columns:
@@ -201,14 +149,6 @@ def _rows(base: pd.DataFrame, model: str, e: np.ndarray, g: np.ndarray) -> pd.Da
 
 
 def yardsticks(cell: pd.DataFrame, levels: tuple[float, ...] = ch.PACE_LEVELS) -> pd.DataFrame:
-    """Reality against itself in heat, for the usable laps of one car at
-    one layout (``session_id, lap_num, date, lap_time_s, source, q_*,
-    t_*``): per lap above each level's percentile of pace, the median
-    over its :data:`~.car_gate.FLOOR_PAIRS_PER_LAP` nearest laps in lap
-    time of the size of the log ratio of their heats, per tyre, from
-    another day and from its own. A pair is two laps of the same kind of
-    source. ``e_<tyre>_other_day`` and ``_same_day`` compare production's
-    heats, ``g_<tyre>_…`` the tyres'-frame ones."""
     t = cell["lap_time_s"].to_numpy(float)
     day = cell["date"].to_numpy()
     src = cell["source"].astype(str).to_numpy()
@@ -301,10 +241,6 @@ def signed(errs: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index()
 
 
-# ------------------------------------------------- arms C and D of gate E2
-
-#: The arms: the car fitted on everything or without the layout, on its
-#: own track or on the track from other cars.
 ARMS = ("A", "B", "C", "D")
 ARM_NAMES = {
     "A": "the car's own fit, its own track",
@@ -312,9 +248,6 @@ ARM_NAMES = {
     "C": "the car's own fit, the track from other cars",
     "D": "the car fitted without the layout, the track from other cars",
 }
-#: The same with the lap time not given: each day's best lap driven at
-#: the car's typical use of its limit (what is carried to a layout it has
-#: not run), on the arm's car and track.
 CARRIED = {"A*": "A", "B*": "B", "D*": "D"}
 _TRANSFER_TITLE = "Per-tyre heat on a track from other cars (gate E2 of #207, arms C and D)"
 
@@ -326,10 +259,9 @@ def fold_track_name(car: str, layout_id: str) -> str:
 
 
 def laid_track(own: trk.TrackModel, other: trk.TrackModel) -> trk.TrackModel:
-    """``own`` with the curvature of ``other`` (the same layout from other
-    cars' laps) laid on its nodes, so that a lap driven on it has its
-    speed where the logged laps have theirs. The bank and the grade stay
-    ``own``'s: the bank is the road's, from the elevation model."""
+    """``own`` with the curvature of ``other`` (the same layout from other cars' laps) laid on its
+    nodes, so that a lap driven on it has its speed where the logged laps have theirs.
+    """
     from .wet_gate import wet_line
 
     return replace(own, kappa_heat=wet_line(own, other))
@@ -348,13 +280,6 @@ def transfer_laps(
     shifts: dict[str, float] | None = None,
     gears: dict[str, tuple[float, ...]] | None = None,
 ) -> pd.DataFrame:
-    """One row per dry build lap of ``car`` and arm of :data:`ARMS`, at
-    each layout that has a track from other cars (``others``, by
-    layout): the simulated lap's heat per tyre (``sim_q_<tyre>``; the
-    tyres' frame) and the knob it solved to, with ``car, layout_id,
-    session_id, lap_num, date, arm``. ``full`` is the car fitted on
-    everything (gate C3's); the car without the layout is fitted here as
-    a layout fold of gate C3 is."""
     own = ch.car_only(tables, car)
     best_all = cg.day_best_laps(rows, car)
     lap_time = rows.set_index(["session_id", "lap_num"])["lap_time_s"]
@@ -410,7 +335,6 @@ def transfer_laps(
                     for tyre, q in zip(CORNERS, sim_heat(sim, share)):
                         row[f"sim_q_{tyre}"] = float(q)
                 out.append(row)
-        # the lap time not given: each day's best lap at the car's typical use
         best = cell.loc[cell.groupby("date")["lap_time_s"].idxmin()].reset_index(drop=True)
         best_recs = cg._records(best)
         for arm, who, road in (("A*", full, "own"), ("B*", unseen, "own"), ("D*", unseen, "other")):
@@ -441,14 +365,6 @@ def transfer_laps(
 
 
 def pace_carried(arm_laps: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
-    """The lap time not given (the arms of :data:`CARRIED`): per car,
-    layout and arm, over the days' best laps, ``lap_time`` (the median of
-    the log of the simulated lap time at the car's typical use over the
-    day's best lap), ``lap_time_size`` (the median of its size),
-    ``lap_time_other_day`` (the same size between a day's best lap and
-    another day's best lap at the layout: reality against itself) and, per
-    tyre, ``g_<tyre>``: the median of the log of that lap's simulated heat
-    over the best lap's own heat in the tyres' frame."""
     if arm_laps.empty or "lap_time_sim_s" not in arm_laps.columns:
         return pd.DataFrame()
     own = arm_laps[arm_laps["arm"].isin(list(CARRIED))]
@@ -460,7 +376,6 @@ def pace_carried(arm_laps: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
         for c in CORNERS:
             both[f"g_{c}"] = np.log(both[f"sim_q_{c}"] / both[f"t_{c}"])
     both["lap_time_size"] = both["lap_time"].abs()
-    # reality against itself for a lap time: another day's best lap at the layout
     both["lap_time_other_day"] = np.nan
     for _, grp in both.groupby(["car", "layout_id", "arm"], sort=False):
         best = np.log(grp["lap_time_s"].to_numpy(float))
@@ -476,12 +391,6 @@ def pace_carried(arm_laps: pd.DataFrame, obs: pd.DataFrame) -> pd.DataFrame:
 
 
 def transfers(arm_laps: pd.DataFrame, obs: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """``(per_lap, by_cell)`` of :func:`transfer_laps`: per lap and arm the
-    log of simulated heat over the lap's own heat in the tyres' frame
-    (``g_<tyre>``); and per car and layout, the median over days of the
-    day's median lap of each arm's ``g`` and, lap by lap, of the
-    transfers ``B-A``, ``C-A``, ``D-A`` and of ``D-B-C+A`` (whether they
-    add), one row per quantity (``what``)."""
     t_cols = [f"t_{c}" for c in CORNERS]
     if arm_laps.empty or "sim_q_fl" not in arm_laps.columns:
         return pd.DataFrame(), pd.DataFrame()
@@ -533,12 +442,6 @@ CARRIED_NAMES = {
 def arm_scores(
     arm_laps: pd.DataFrame, obs: pd.DataFrame, yard: pd.DataFrame, laps: pd.DataFrame
 ) -> dict[str, pd.DataFrame]:
-    """Each arm of :func:`transfer_laps` as paired runs against real laps:
-    its cells in gate C3's form in the tyres' frame
-    (:func:`score` on ``g``), by arm, with :data:`OTHER_LAYOUTS` (the
-    car's logged heat at its other layouts, unscaled, on arm D's laps)
-    last. ``laps`` is gate C3's per-lap frame, which says where the car's
-    other layouts are."""
     out: dict[str, pd.DataFrame] = {}
     others = pd.DataFrame()
     for arm in (*ARMS, *CARRIED):
@@ -554,21 +457,16 @@ def arm_scores(
     return out
 
 
-# ------------------------------------- the pace response: bands of pace
-
-#: Bands of a clean dry lap's time over its session's best: the build
-#: laps (within 2 %), the other clean laps up to here, and the slow laps.
 BANDS = ("fast", "mid", "slow")
 MID_MAX = 1.04
 SLOW_MAX = 1.12
 
 
 def band_rows(index: pd.DataFrame, cars: tuple[str, ...]) -> pd.DataFrame:
-    """The clean dry laps of ``cars`` within :data:`SLOW_MAX` of their
-    session's best, from the clean-lap index (by family), with ``band``:
-    ``fast`` (a build lap), ``mid`` (another clean lap up to
-    :data:`MID_MAX`) or ``slow``. A session with no dry build lap (a wet
-    one) is left out."""
+    """The clean dry laps of ``cars`` within :data:`SLOW_MAX` of their session's best, from the
+    clean-lap index (by family), with ``band``: ``fast`` (a build lap), ``mid`` (another clean lap
+    up to :data:`MID_MAX`) or ``slow``. A session with no dry build lap (a wet one) is left out.
+    """
     own = index[index["clean"] & index["car"].isin(cars)]
     dry = set(own.loc[own["in_build"], "session_id"])
     own = own[own["session_id"].isin(dry)].copy()
@@ -591,11 +489,10 @@ def band_heat(
     full: dict[str, cg.Drive | None],
     shares: dict[str, ShareParams],
 ) -> pd.DataFrame:
-    """Each lap of :func:`band_rows` solved to its own lap time by its
-    car's own fit on its own track (its day's powertrain, shift point,
-    gears and air): ``sim_q_<tyre>`` beside the lap's keys and ``band``.
-    A lap the car cannot do, or of a car without shares or a track, is
-    left out."""
+    """Each lap of :func:`band_rows` solved to its own lap time by its car's own fit on its own track
+    (its day's powertrain, shift point, gears and air): ``sim_q_<tyre>`` beside the lap's keys and
+    ``band``. A lap the car cannot do, or of a car without shares or a track, is left out.
+    """
     out: list[dict] = []
     for (car, layout_id), cell in rows.groupby(["car", "layout_id"], sort=False):
         drive = full.get(str(car))
@@ -634,18 +531,9 @@ def band_heat(
 
 
 def band_scores(heat: pd.DataFrame, obs: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """``(by_band, by_cell)`` of :func:`band_heat` against the logged
-    laps' own heat in the tyres' frame.
-
-    ``by_band``: per band, the cells (car, layout, tyre) in which the
-    simulated lap is no further from the logged lap than a logged lap *of
-    the same band*, another day and like lap time is (``passed`` of
-    ``scored``), the two distances in the median scored cell
-    (``simulated``, ``other_day``), ``same_day`` likewise, and ``laps``.
-    ``by_cell``: per band, car and layout, the signed log of simulated
-    over logged heat (the median over days of the day's median lap) per
-    tyre, its four-tyre ``mean`` and ``right_less_left``, with ``laps``
-    and ``days``."""
+    """``(by_band, by_cell)`` of :func:`band_heat` against the logged laps' own heat in the tyres'
+    frame.
+    """
     if heat.empty:
         return pd.DataFrame(), pd.DataFrame()
     both = heat.merge(usable(obs), on=["session_id", "lap_num"], how="inner")
@@ -765,17 +653,12 @@ def transfer_item(
     laps: pd.DataFrame,
     donors: pd.DataFrame,
 ) -> list:
-    """The item gate C3's report carries for arms C and D of gate E2
-    (:func:`transfer_laps`); ``donors`` says what each track from other
-    cars was built from (``car, layout_id, donor_laps, donor_days,
-    donor_cars``)."""
     from .gates import GateItem, md_table
 
     per_lap, by_cell = transfers(arm_laps, obs)
     if by_cell.empty:
         return []
     g = list(G_MEASURES)
-    # laps arm D could not drive: under the cap the car cannot make the lap time
     lost = arm_laps[(arm_laps["arm"] == "D") & arm_laps["sim_q_fl"].isna()]
     unsolved = lost.groupby(["car", "layout_id"]).size().to_dict()
     cells = []
@@ -806,7 +689,6 @@ def transfer_item(
             }
         )
     table = pd.DataFrame(cells)
-    # every arm as paired runs: against a logged lap of another day (gate C3's form)
     scores = arm_scores(arm_laps, obs, yard, laps)
     base = scores.get("A", pd.DataFrame())
     tallies = []
@@ -912,12 +794,6 @@ def report_items(
     transfer: dict | None = None,
     folds_dir: Path | None = None,
 ) -> list:
-    """The items gate C3's report carries for gate E1 (the day folds) and
-    arm B of gate E2 (the layout folds), from gate C3's per-lap frame.
-    With ``transfer`` (``tables, rows, tracks, full, shifts, gears, air``
-    of gate C3) arms C and D follow, at each layout with a saved track
-    from other cars under ``folds_dir`` (``tracks_dir / "folds"`` when it
-    is not given)."""
     from .gates import GateItem, md_table
 
     bands = pd.DataFrame()

@@ -1,77 +1,5 @@
-"""The car model (lap simulation segment C2, issue #205).
-
-A car is a chassis with one or more **powertrains**. The chassis is what
-its raw cars share: grip, braking, drag, the cost of cornering at full
-throttle. A powertrain is an engine with its gearing; a car gets a second
-one when its engine changes (the KK-F-V2 is the KK-F with a new intake;
-the Inferno 86 had its engine replaced, and its final drive with it, in
-mid-2026). :data:`FAMILY` and :data:`POWERTRAINS` say which raw car and
-date is which.
-
-How hard the gears are held is the **driver's**, not the car's: the
-``shift_rpm`` of a day is read from that day's logs
-(:func:`shift_rpm_by_day`) and handed to the solver beside the pace knob.
-A new shift light is then a different way of driving one car.
-
-Every number is read from the car's sample tables (:mod:`.samples`), not
-fitted through a solver; the solver is the gate.
-
-- ``power.c_drag`` (1/m, ``a_drag = c·V²``, at :data:`RHO_REF`): where the
-  logs have engine rpm, from the same rpm in different gears
-  (:func:`fit_drag_rpm`): one rpm is one power, so ``a·V`` falls with
-  ``V³`` at ``−c``. Without rpm, from the cells whose straight table
-  reaches :data:`DRAG_REACH_MS`, the slope of ``a·V`` on ``V³`` over the
-  bins from :data:`DRAG_FIT_MIN_MS` up (:func:`fit_drag`), which takes
-  the power for one number there. Held within :data:`DRAG_PRIOR_BAND` of
-  a published value where the car has one.
-- **Gears.** Where the logs have no gear channel but an engine rpm, the
-  gear is made from speed over rpm (:func:`with_gears`): in one gear that
-  ratio is one number. The gears a car ran are read per day
-  (:func:`gear_sets_by_day`), because a formula car's gear set is changed
-  between circuits, and completed from the other days that ran the same
-  set (:func:`complete_sets`: a day shows only the gears it used at full
-  throttle). Like the shift point, the day's set goes to the solver; a
-  powertrain's own ``gears``, the set most of its days ran, are what it
-  is driven on when a day has none.
-- ``power.engines[name]``, per powertrain, in **standard air** (SAE J1349:
-  99 kPa of dry air at 25 °C): ``curve``, the power at the wheels per mass
-  against engine rpm, the median of ``(a + c·V²)·V`` over full-throttle
-  straight-line samples in bins of :data:`RPM_BIN`; ``gears``, the speed
-  per 1,000 rpm of each gear; ``p_specific``, one number for the solver
-  of a car without an rpm or a gear channel (the median over layouts and
-  speed bins); ``shift_rpm``, the median over its days; and ``scale``,
-  its power over the car's first powertrain's at equal rpm. A powertrain
-  with too few samples for a curve of its own is that curve at its scale:
-  the chassis and the shape of the engine are shared, the level is not.
-- ``power.k_corner_drag`` (1/g): the median of ``(a_straight − a) / lat²``
-  over full-throttle samples above :data:`CORNER_DRAG_MIN_LAT_G`.
-- ``grip.mu_b``: the 90th percentile over the zones braked in a straight
-  line of the zone's peak, drag and grade removed. ``grip.n_brake`` is 1
-  (#206's field).
-- ``grip.brake_ellipse``: how far the braking limit under cornering is
-  from the diamond towards the ellipse (:func:`braking_shape`).
-- ``grip.onset_s``: the time between drive and full braking where a stop
-  begins (:func:`brake_onset`); the driver's on this car, not the tyre's.
-- ``grip.mu_y``: what the solver corners on. :func:`fit_car` alone
-  leaves the apex table's level there (the braking level and shape are
-  read against it); :func:`.car_gate.set_limit` puts the car's limit
-  there and fills ``ref_u`` with each layout's use of it, or, for a
-  model without a limit, :func:`.car_gate.set_convention` its
-  convention.
-- ``grip.drive_share``: the share of the grip the driven axle has
-  (:func:`drive_share`), which holds the drive out of a corner.
-- ``grip.mu_y_limit``: the car's cornering limit as the best it has been
-  shown to do, the expected best of m passes through a corner
-  (:func:`.limits.car_limit`; ``meta.limit`` has its workings); None
-  where no corner supports it.
-- ``wet.grip_scale``: the wet population's lateral level over the dry one.
-
-**Air.** An engine makes less power in thin, hot or humid air and the car
-meets less drag in thin air. :func:`air_state` gives each session the
-density of its moist air and the SAE correction factor from its circuit's
-hourly weather record (AMeDAS temperature and humidity where the station has
-the hour, the archive's pressure); a sample's power is corrected to standard
-air before anything is pooled, and the solver is handed the day's air back.
+"""Fit car grip and power from the extracted sample tables. Familiarity with one layout is checked by
+fitting again without it. See docs/tire_model.md §2.12 C2–C9.
 """
 
 from __future__ import annotations
@@ -96,23 +24,11 @@ from .gates import GateItem, GateReport, md_table
 
 logger = logging.getLogger(__name__)
 
-#: What is published about each car. ``mass_kg`` is with the driver: the
-#: class minimum for the formula cars (JAF regulations, sources on #205);
-#: for the Inferno 86 the mass behind the design review's drag prior
-#: (Cd 0.27, about 2.0 m² and 2.4e-4 /m), to be replaced by the car's
-#: weighed mass. ``crank_kw`` is the engine's published power.
 PUBLISHED: dict[str, dict] = {
     "Inferno 86": {"mass_kg": 1350.0, "crank_kw": 147.0, "c_drag_prior": 2.4e-4},
     "KK-SII": {"mass_kg": 495.0, "crank_kw": 88.0, "c_drag_prior": None},
     "KK-F": {"mass_kg": 525.0, "crank_kw": None, "c_drag_prior": None},
 }
-#: Another driver's lap in a car's class, as an outside figure beside the
-#: car's own levels (issue #205's sanity band; reported, never fitted to):
-#: a dry Super FJ reference lap at Tsukuba from 2009 published by a logger
-#: maker (DigSpice, ``dig-spice.com/jp/rundata/``): its lap time, the 95th
-#: percentile of its lateral over 0.5 s (flat from 60 to 160 km/h) and its
-#: braking. The KK-SII is a Super FJ; the KK-F is an FJ1500 with one more
-#: wing element and has no such lap.
 CLASS_LAPS: dict[str, dict] = {
     "KK-SII": {
         "layout_id": "tsukuba_2000",
@@ -122,14 +38,7 @@ CLASS_LAPS: dict[str, dict] = {
         "brake_g": 1.23,
     },
 }
-#: Raw cars that are another car's chassis with a different powertrain.
 FAMILY: dict[str, str] = {"KK-F-V2": "KK-F"}
-#: A car's powertrains in the order they came: each is the one of a raw
-#: car (``raw_car``) or of a span of dates (``from`` / ``until``,
-#: inclusive). A car not listed has one, :data:`DEFAULT_ENGINE`.
-#: The Inferno 86's engine was replaced between its sessions of 2026-04-06
-#: and 2026-07-15 (the owner, 2026-11-15); the logs show the final drive
-#: going from 4.3 to 4.1 at the same change.
 POWERTRAINS: dict[str, list[dict]] = {
     "Inferno 86": [
         {"name": "first engine", "until": "2026-05-31"},
@@ -146,17 +55,12 @@ DRAG_REACH_MS = 50.0
 DRAG_FIT_MIN_MS = 40.0
 DRAG_FIT_MIN_BINS = 3
 DRAG_PRIOR_BAND = (0.7, 1.3)
-#: An rpm bin of a day says something about drag when its samples span
-#: this much speed: the same rpm in two gears.
 DRAG_RPM_SPREAD_MS = 6.0
 CORNER_DRAG_MIN_LAT_G = 0.5
-#: A day's level is read from at least this many samples in a bin.
 DAY_BIN_MIN_SAMPLES = 30
 DAY_MIN_BINS = 2
 R_DRY_AIR = 287.05
 R_VAPOUR = 461.5
-#: Standard air (SAE J1349): dry-air pressure (hPa), temperature (°C) and
-#: the density that goes with them.
 STD_DRY_HPA = 990.0
 STD_T_C = 25.0
 RHO_REF = STD_DRY_HPA * 100.0 / (R_DRY_AIR * (STD_T_C + 273.15))
@@ -169,29 +73,18 @@ CLUSTER_MIN_SAMPLES = 30
 CURVE_MIN_SAMPLES = 150
 CURVE_MIN_BINS = 5
 GEAR_MIN_SAMPLES = 200
-#: A day's shift point is this quantile of its full-throttle rpm.
 SHIFT_QUANTILE = 0.99
 SHIFT_MIN_SAMPLES = 300
 POWER_BETWEEN_LAYOUTS_MAX = 0.07
 POWER_OVER_CRANK_BAND = (0.55, 0.80)
 MIN_VOTE_DAYS = smp.MIN_VOTE_DAYS
-#: An upshift is two full-throttle samples of one lap, a gear apart, this
-#: far apart in time (the table leaves out what is near a gear change).
 SHIFT_GAP_S = (0.06, 2.5)
 SHIFT_MIN_EVENTS = 20
-#: The engine's power either side of an upshift: the median over this
-#: many samples of the gear.
 SHIFT_EDGE_SAMPLES = 6
 #: The same test inside a gear, over this long, reads the method's bias.
 SHIFT_CONTROL_S = 1.0
 SHIFT_CONTROL_EVERY = 10
 SHIFT_STEPS = 64
-#: The braking limit's shape is read from the zones whose peak comes with
-#: this much of the car's lateral level, in bands this wide.
-#: A zone is braked in a straight line when its peak comes with less than
-#: this share of the car's lateral level.
-#: Where a stop begins is read from the stops from full throttle at this
-#: speed or more.
 ONSET_MIN_SPEED_MS = 30.0
 ONSET_MIN_ZONES = 20
 BRAKE_STRAIGHT_SHARE = 0.2
@@ -199,21 +92,10 @@ BRAKE_STRAIGHT_MIN_ZONES = 30
 BRAKE_BANDS = (0.3, 0.9)
 BRAKE_BAND_WIDTH = 0.1
 BRAKE_BAND_MIN_ZONES = 15
-#: Whether the fit reads its laterals in the tyres' frame (the tables'
-#: ``*_tyre_g`` columns, version 5 on) where a table has them: the cost of
-#: cornering at full throttle, the stops braked in a straight line and the
-#: braking limit's shape. The solver applies all three to what the tyres
-#: hold, so that is the frame they belong in (issue #312, stage 9).
 TYRES_FRAME_READS = True
 
 
 def drive_share(car: str) -> float | None:
-    """The share of the grip a car's driven axle has: the rear's share of
-    the static weight from production's facts (``heat_input.CAR_FACTS``,
-    through the car names production pools: 0.47 on the Inferno 86, 0.58
-    on the formula cars; a stated input, not weighed and not fitted).
-    None for a car production has no facts for. It leaves out the load
-    that moves rearwards under drive, so it understates the rear's grip."""
     facts = CAR_FACTS.get(CAR_FIT_ALIASES.get(car, car))
     return None if facts is None else round(1.0 - float(facts.p_f), 3)
 
@@ -237,7 +119,6 @@ def powertrain_of(raw_car: str, date: str) -> str:
 #: The mark :func:`as_family` leaves on a table (pandas carries ``attrs``
 #: over to a selection of its rows), so that it is not labelled twice.
 _FAMILIES = "lapsim_families"
-#: What the fit reads of a full-throttle sample.
 _FIT_COLS = (
     "car", "raw_car", "engine", "date", "layout_id", "session_id", "lap_num", "t_s",
     "v_ms", "a_g", "lat_g", "grade", "rpm", "gear", "straight",
@@ -252,8 +133,6 @@ def as_family(frame: pd.DataFrame) -> pd.DataFrame:
     out = frame.copy()
     if "raw_car" not in out.columns:
         out["raw_car"] = out["car"]
-    # one call per raw car and per (raw car, day), not per sample: the
-    # throttle table has millions of rows and a dozen cars
     car_code, cars = pd.factorize(out["raw_car"], use_na_sentinel=False)
     out["car"] = pd.array([family_of(c) for c in cars], dtype="str").take(car_code)
     if "date" in out.columns:
@@ -286,15 +165,8 @@ class CarModel:
     raw_car: str
     mass_kg: float | None  # with the driver; None when nothing is published
     grip: dict = field(default_factory=dict)  # mu_y, mu_b, n_brake
-    #: c_drag, rho_ref, k_corner_drag, engines{name: p_specific, curve,
-    #: gears, shift_rpm}, default_engine, and p_specific / a_ft_by_v of the
-    #: default engine.
     power: dict = field(default_factory=dict)
     wet: dict = field(default_factory=dict)  # grip_scale
-    #: How the car is driven, apart from its limits (#312): ``brake_use``
-    #: (the level the driver brakes at, as a share of ``mu_b``) and
-    #: ``brake_use_ellipse`` (the shape the driver holds under cornering), read from
-    #: the logs by :func:`.car_gate.set_use`. Empty: braked at the limit.
     driver: dict = field(default_factory=dict)
     support: dict = field(default_factory=dict)  # table -> {v_min, v_max}
     ref_u: dict = field(default_factory=dict)  # layout -> [median, day_sd]
@@ -333,24 +205,7 @@ def _round(v: float | None, nd: int) -> float | None:
     return None if v is None or not np.isfinite(v) else round(float(v), nd)
 
 
-# ---------------------------------------------------------------------- air
-
-
 def air_state(root: Path, sessions: pd.DataFrame) -> pd.DataFrame:
-    """Per ``session_id``: the air of the hour nearest the session's start
-    (within an hour), from its track's hourly weather record
-    (:func:`..weather_record.load_weather_record`: the AMeDAS station's
-    temperature, at the circuit's altitude, and humidity where its cache
-    has the hour, the archive's elsewhere; the pressure is always the
-    archive's ``surface_pressure``).
-
-    ``rho`` is the density of the moist air (kg/m³), ``cf`` the SAE J1349
-    factor by which a naturally aspirated engine's observed power is
-    multiplied to give its power in standard air
-    (``1.18 · (99 / p_dry) · √((T + 273) / 298) − 0.18``, ``p_dry`` the
-    pressure less the water vapour's), with ``t_c`` and ``rh`` beside
-    them. A session without weather within the hour is left out.
-    """
     record = load_weather_record(Path(root))
     by_track: dict[str, pd.DataFrame] = {}
     need = {"ts_utc", "temperature_2m", "surface_pressure"}
@@ -404,9 +259,6 @@ def with_air(samples: pd.DataFrame, air: pd.DataFrame | None) -> pd.DataFrame:
     return out
 
 
-# -------------------------------------------------------------------- power
-
-
 def solid_bins(throttle: pd.DataFrame, by: tuple[str, ...] = ("layout_id",)) -> pd.DataFrame:
     """The straight table of a set of dry samples: per ``by`` and
     :data:`~.samples.SPEED_BIN_MS` bin the median ``a_g`` and ``v_ms``, the
@@ -439,18 +291,7 @@ def solid_bins(throttle: pd.DataFrame, by: tuple[str, ...] = ("layout_id",)) -> 
 
 
 def fit_drag(bins: pd.DataFrame, prior: float | None = None) -> dict:
-    """Drag from the top of the straight tables, at :data:`RHO_REF`.
-
-    With the engine at a power ``P``, ``a·V = P − c·V³``: over the bins
-    from :data:`DRAG_FIT_MIN_MS` up of a layout that reaches
-    :data:`DRAG_REACH_MS`, the slope of ``a·V`` on ``V³`` is ``−c`` in the
-    air of those bins, and ``c`` goes with the density. ``by_layout``
-    holds each such layout's ``c_drag``, the top-end power ``p_top``
-    (W/kg, as observed) and the terminal speed the two imply; ``fitted``
-    is their median, ``c_drag`` that value held within
-    :data:`DRAG_PRIOR_BAND` of ``prior`` (the prior itself when no layout
-    reaches; NaN with neither) and ``source`` says which.
-    """
+    """Drag from the top of the straight tables, at :data:`RHO_REF`."""
     by_layout: dict[str, dict] = {}
     for layout, grp in bins.groupby("layout_id"):
         top = grp[grp["v_bin_ms"] >= DRAG_FIT_MIN_MS]
@@ -489,22 +330,7 @@ def fit_drag(bins: pd.DataFrame, prior: float | None = None) -> dict:
 
 
 def fit_drag_rpm(throttle: pd.DataFrame) -> dict:
-    """Drag from the same rpm in different gears, at :data:`RHO_REF`.
-
-    At one rpm the engine makes one power, whatever gear it is in, so
-    ``(a + c·V²)·V`` must agree between the gears: within a day, a
-    powertrain and an rpm bin, ``a·V`` falls with ``V³`` at the slope
-    ``−c``. That needs no assumption about the shape of the power curve,
-    which the fit at the top of the straight table does (:func:`fit_drag`
-    takes the power for one number over its bins; on simulated laps of an
-    engine whose power falls off at high rpm it read 42 % high).
-
-    Only cells (``engine``, ``date``, rpm bin) holding at least
-    :data:`DAY_BIN_MIN_SAMPLES` samples that span :data:`DRAG_RPM_SPREAD_MS`
-    of speed take part: two gears at the least. One refit after dropping
-    residuals beyond four robust sd. ``c_drag`` is NaN without rpm or
-    without such cells; ``cells`` and ``n`` say how much is behind it.
-    """
+    """Drag from the same rpm in different gears, at :data:`RHO_REF`."""
     out = {"c_drag": float("nan"), "cells": 0, "n": 0}
     st = _with_rpm(throttle, "engine", "date", *_POWER_COLS).copy()
     if st.empty:
@@ -543,9 +369,6 @@ def fit_drag_rpm(throttle: pd.DataFrame) -> dict:
 
 
 def standard_power(frame: pd.DataFrame, c_drag: float) -> np.ndarray:
-    """Power at the wheels per mass in standard air (W/kg) of each row of
-    ``frame`` (``a_g``, ``v_ms`` and, where it has them, ``rho`` and
-    ``cf``): ``(a + c·(rho/rho_ref)·V²)·V·cf``."""
     v = frame["v_ms"].to_numpy(float)
     rho = frame["rho"].to_numpy(float) if "rho" in frame.columns else np.full(len(v), RHO_REF)
     cf = frame["cf"].to_numpy(float) if "cf" in frame.columns else np.ones(len(v))
@@ -562,10 +385,6 @@ def bin_power(bins: pd.DataFrame, c_drag: float) -> pd.DataFrame:
 
 
 def specific_power(bins: pd.DataFrame, c_drag: float) -> dict:
-    """``p_specific``: the median over layouts and bins of the bins' power;
-    ``by_layout`` each layout's own median with its bins and days, and
-    ``matched`` the median over a layout's bins of its power over the
-    pooled power of the same speed bin."""
     p = bin_power(bins, c_drag)
     if p.empty:
         return {"p_specific": float("nan"), "by_layout": {}}
@@ -584,18 +403,13 @@ def specific_power(bins: pd.DataFrame, c_drag: float) -> dict:
 
 
 def _only(frame: pd.DataFrame, rows: pd.Series | np.ndarray | slice, *cols: str) -> pd.DataFrame:
-    """The ``rows`` of ``frame`` with the columns of ``cols`` it has: a
-    statistic copies what it reads and not the whole table."""
     return frame.loc[rows, [c for c in dict.fromkeys(cols) if c in frame.columns]]
 
 
-#: What the power statistics read of a sample.
 _POWER_COLS = ("rpm", "v_ms", "a_g", "rho", "cf")
 
 
 def _with_rpm(throttle: pd.DataFrame, *cols: str, gear: bool = False) -> pd.DataFrame:
-    """The straight-line samples with an rpm (and a gear): every column,
-    or those of ``cols``."""
     if throttle.empty or "rpm" not in throttle.columns:
         return throttle.iloc[:0]
     ok = throttle["straight"] & throttle["rpm"].notna() & (throttle["rpm"] > 0)
@@ -605,11 +419,6 @@ def _with_rpm(throttle: pd.DataFrame, *cols: str, gear: bool = False) -> pd.Data
 
 
 def engine_curve(throttle: pd.DataFrame, c_drag: float) -> pd.DataFrame:
-    """Power in standard air against engine rpm: per :data:`RPM_BIN` bin
-    (``rpm``, its lower edge) the median :func:`standard_power` of the
-    full-throttle straight-line samples (``p_wkg``) and their number
-    (``n``); bins with :data:`CURVE_MIN_SAMPLES`. Empty when the samples
-    have no rpm or fill fewer than :data:`CURVE_MIN_BINS` bins."""
     st = _with_rpm(throttle, *_POWER_COLS).copy()
     empty = pd.DataFrame(columns=["rpm", "p_wkg", "n"])
     if st.empty:
@@ -672,12 +481,9 @@ def gearing(throttle: pd.DataFrame) -> dict[int, float]:
 
 
 def ratio_clusters(ratio: np.ndarray) -> list[float]:
-    """The gears in a set of speed-per-1,000-rpm values: in one gear the
-    ratio is one number, so the values fall into one tight cluster per
-    gear. A cluster is a peak of the histogram (bins of
-    :data:`RATIO_BIN`) holding :data:`CLUSTER_MIN_SHARE` of the values and
-    :data:`CLUSTER_MIN_SAMPLES`; peaks within :data:`GEAR_TOL` of a lower
-    one are that gear's. Returns the clusters' medians, lowest first."""
+    """The gears in a set of speed-per-1,000-rpm values: in one gear the ratio is one number, so the
+    values fall into one tight cluster per gear.
+    """
     r = np.asarray(ratio, float)
     r = r[np.isfinite(r) & (r > 0)]
     if r.size < CLUSTER_MIN_SAMPLES:
@@ -701,11 +507,6 @@ def ratio_clusters(ratio: np.ndarray) -> list[float]:
 
 
 def _number_sets(sets: dict[str, list[float]]) -> dict[str, list[int]]:
-    """Gear numbers for each day's ratios such that a ratio keeps its
-    number from day to day: a day that shows only some of a set's gears
-    (the lowest is not always used at full throttle) is numbered within
-    the fullest set that holds all of its ratios. Numbers are ranks among
-    the gears seen at full throttle, from 1; they are not the gearbox's."""
     catalogue: list[list[float]] = []
     out: dict[str, list[int]] = {}
     for date in sorted(sets, key=lambda d: (-len(sets[d]), d)):
@@ -727,12 +528,6 @@ def _number_sets(sets: dict[str, list[float]]) -> dict[str, list[int]]:
 
 
 def with_gears(throttle: pd.DataFrame) -> pd.DataFrame:
-    """``throttle`` with a ``gear`` on the samples that have an rpm and no
-    logged gear: the day's speed per 1,000 rpm is clustered
-    (:func:`ratio_clusters`) and each sample takes the number of the
-    cluster within :data:`GEAR_TOL` of it (NaN outside every one: a
-    slipping clutch, a missed sample). ``gear_inferred`` marks them. A
-    logged gear is never replaced."""
     out = throttle.copy()
     if "gear" not in out.columns:
         out["gear"] = np.nan
@@ -745,7 +540,6 @@ def with_gears(throttle: pd.DataFrame) -> pd.DataFrame:
     at = np.flatnonzero(need)
     ratio = (out["v_ms"] / out["rpm"] * 1000.0).to_numpy(float)[at]
     day, dates = pd.factorize(out["date"].to_numpy()[at], sort=True)
-    # the rows of each day, side by side
     order = np.argsort(day, kind="stable")
     ends = np.cumsum(np.bincount(day, minlength=len(dates)))
     rows = {str(d): order[e - n : e] for d, e, n in zip(dates, ends, np.diff(ends, prepend=0))}
@@ -771,10 +565,9 @@ def with_gears(throttle: pd.DataFrame) -> pd.DataFrame:
 
 
 def gear_sets_by_day(throttle: pd.DataFrame) -> dict[str, dict[int, float]]:
-    """``date -> {gear: m/s per 1,000 rpm}``: the gears the car ran each
-    day, from that day's full-throttle straight-line samples
-    (:func:`gearing`). A formula car's gear set is changed between
-    circuits, so the gearing is the day's, like the shift point."""
+    """``date -> {gear: m/s per 1,000 rpm}``: the gears the car ran each day, from that day's
+    full-throttle straight-line samples (:func:`gearing`).
+    """
     st = _with_rpm(throttle, "date", "v_ms", "rpm", "gear", gear=True)
     if st.empty:
         return {}
@@ -790,15 +583,7 @@ def gear_sets_by_day(throttle: pd.DataFrame) -> dict[str, dict[int, float]]:
 def complete_sets(
     day_sets: dict[str, dict[int, float]],
 ) -> tuple[dict[str, dict[int, float]], list[dict]]:
-    """Each day's gears completed from the days that ran the same set.
-
-    A day shows only the gears it used at full throttle in a straight
-    line (the lowest often not), but the gearbox had them all. Days whose
-    common gears agree within :data:`GEAR_TOL` ran one set; the set is
-    the median over those days of each gear's ratio, and every one of the
-    days gets all of it. Returns ``date -> set`` and the sets found
-    (``gears``, ``days``, ``first`` and ``last``), most days first.
-    """
+    """Each day's gears completed from the days that ran the same set."""
     groups: list[dict] = []
     for date in sorted(day_sets, key=lambda d: (-len(day_sets[d]), d)):
         gears = day_sets[date]
@@ -835,21 +620,11 @@ def complete_sets(
 
 
 def shift_rpm_by_day(throttle: pd.DataFrame) -> pd.Series:
-    """``date -> shift_rpm``: how hard the driver holds the gears that day.
-
-    Where the gear is logged, the median over the gears the car shifts up
-    out of (every gear but the day's highest) of the
-    :data:`SHIFT_QUANTILE` of the full-throttle rpm in that gear; the top
-    gear is run to wherever the straight ends, which is not a shift point.
-    Without a gear channel, the same quantile over all of the day's
-    full-throttle rpm. Days with :data:`SHIFT_MIN_SAMPLES`. The samples
-    within 0.3 s of a gear change are not in the table, so it reads a
-    little under the rpm the change is made at."""
+    """``date -> shift_rpm``: how hard the driver holds the gears that day."""
     if throttle.empty or "rpm" not in throttle.columns:
         return pd.Series(dtype=float, name="shift_rpm")
     th = _only(throttle, throttle["rpm"].notna() & (throttle["rpm"] > 0), "date", "gear", "rpm")
     by_day = th.groupby("date")["rpm"]
-    # every day at once: the quantile over the day, and over each of its gears
     out = by_day.quantile(SHIFT_QUANTILE)[by_day.size() >= SHIFT_MIN_SAMPLES].astype(float)
     geared = th[th["gear"].notna()] if "gear" in th.columns else th.iloc[:0]
     if len(geared) and len(out):
@@ -868,21 +643,7 @@ def shift_rpm_by_day(throttle: pd.DataFrame) -> pd.Series:
 
 
 def shift_times(throttle: pd.DataFrame, c_drag: float, k_corner: float = 0.0) -> dict[int, dict]:
-    """Seconds of drive lost in each upshift, by the gear shifted out of.
-
-    The full-throttle table has a gap around every gear change. Over an
-    upshift's gap the car gains less speed than the engine's power either
-    side of it would have given (integrated over the gap with the drag and
-    the grade); that shortfall over the acceleration the engine alone
-    gives there is the time it gave nothing. The same test over
-    :data:`SHIFT_CONTROL_S` inside a gear, where nothing is lost, reads
-    what the method itself adds, and that is taken off.
-
-    Per gear with :data:`SHIFT_MIN_EVENTS` upshifts: ``shift_s`` (not
-    under zero), ``n``, the median ``gap_s`` and ``short_ms`` and the
-    ``bias_s`` taken off. Every upshift and every control pair of the
-    table is worked at once.
-    """
+    """Seconds of drive lost in each upshift, by the gear shifted out of."""
     need = ("session_id", "lap_num", "t_s", "v_ms", "a_g", "gear")
     if throttle.empty or any(col not in throttle.columns for col in need):
         return {}
@@ -901,12 +662,9 @@ def shift_times(throttle: pd.DataFrame, c_drag: float, k_corner: float = 0.0) ->
     c = (c_drag if np.isfinite(c_drag) else 0.0) * _col("rho", RHO_REF) / RHO_REF
     grade = np.nan_to_num(_col("grade", 0.0))
     lat = np.nan_to_num(_col("lat_g", 0.0))
-    # the power the engine is seen to give at each sample (W/kg)
     power = (th["a_g"].to_numpy(float) * G_MS2 + c * v * v + k_corner * lat * lat * G_MS2) * v
 
     def _edge(step: int) -> np.ndarray:
-        """Per sample, the median power of it and the samples of its own
-        lap and gear up to five before (``step`` −1) or after (+1) it."""
         near = np.full((n, SHIFT_EDGE_SAMPLES), np.nan)
         for k in range(SHIFT_EDGE_SAMPLES):
             other = np.clip(np.arange(n) + step * k, 0, n - 1)
@@ -968,10 +726,6 @@ def shift_times(throttle: pd.DataFrame, c_drag: float, k_corner: float = 0.0) ->
 
 
 def corner_drag(throttle: pd.DataFrame, bins: pd.DataFrame) -> dict:
-    """``k`` (1/g) with ``a = a_straight − k·lat²`` at full throttle: per
-    layout and pooled, the median over the samples above
-    :data:`CORNER_DRAG_MIN_LAT_G` of the deficit against the layout's own
-    straight bin, over ``lat²``."""
     if throttle.empty or bins.empty:
         return {"k_corner_drag": float("nan"), "by_layout": {}, "n": 0}
     fast = np.abs(throttle["lat_g"]) >= CORNER_DRAG_MIN_LAT_G
@@ -994,17 +748,7 @@ def corner_drag(throttle: pd.DataFrame, bins: pd.DataFrame) -> dict:
 def day_levels(
     throttle: pd.DataFrame, bins: pd.DataFrame, c_drag: float, curve: pd.DataFrame | None = None
 ) -> pd.DataFrame:
-    """Each day's full-throttle level in standard air, per ``date`` and
-    ``layout_id``.
-
-    With an engine ``curve`` (:func:`engine_curve`) the level is the
-    median over rpm bins of the day's power over the curve's at the same
-    rpm: what the engine did, whatever gear and shift point it was driven
-    in. Without one it is the median over speed bins of the day's power
-    over the pooled power of the same layout and speed bin, which also
-    moves when the driver shifts elsewhere. ``bins`` and ``samples`` say
-    what is behind it; ``rho`` and ``cf`` are the day's air.
-    """
+    """Each day's full-throttle level in standard air, per ``date`` and ``layout_id``."""
     cols = ["date", "layout_id", "level", "bins", "samples", "rho", "cf"]
     if throttle.empty:
         return pd.DataFrame(columns=cols)
@@ -1086,20 +830,10 @@ def density_slope(days: pd.DataFrame) -> dict:
     return out
 
 
-# ------------------------------------------------------------------ the fit
-
-
 def braking_level(brake: pd.DataFrame, c_drag: float, lat_level: float | None = None) -> dict:
-    """``mu_b``: the 90th percentile over dry braking zones of the zone's
-    peak less the drag at the speed of the peak; and the same per layout.
-
-    With the car's lateral level the zones are those braked in a straight
-    line: a peak that comes with under :data:`BRAKE_STRAIGHT_SHARE` of it
-    in lateral. A stop made while cornering has less than ``mu_b`` to
-    brake with, which is :func:`braking_shape`'s to say and not a lower
-    ``mu_b``. Every zone where there are fewer than
-    :data:`BRAKE_STRAIGHT_MIN_ZONES` of those, or no lateral to go by
-    (``straight`` says which; ``zones`` are the ones used)."""
+    """``mu_b``: the 90th percentile over dry braking zones of the zone's peak less the drag at the
+    speed of the peak; and the same per layout.
+    """
     if brake.empty:
         return {"mu_b": float("nan"), "by_layout": {}, "zones": 0, "straight": False}
     straight = False
@@ -1120,14 +854,6 @@ def braking_level(brake: pd.DataFrame, c_drag: float, lat_level: float | None = 
 
 
 def brake_onset(brake: pd.DataFrame) -> dict:
-    """How long the car goes without drive or full braking where a stop
-    begins: ``onset_s``, the time from full throttle to the brake
-    application (``lift_s``) plus half the time the brake takes to build
-    (``build_s`` is to :data:`~.samples.BRAKE_BUILD_SHARE` of the zone's
-    highest pressure, so the whole build is that over the share). Medians
-    over the dry stops from full throttle at :data:`ONSET_MIN_SPEED_MS` or
-    more; NaN with fewer than :data:`ONSET_MIN_ZONES`. Without a pressure
-    channel the build counts as none."""
     out = {"onset_s": float("nan"), "lift_s": float("nan"), "build_s": float("nan"), "zones": 0}
     if brake.empty or "lift_s" not in brake.columns:
         return out
@@ -1165,27 +891,7 @@ def braking_shape(
     *,
     min_zones: int | None = None,
 ) -> dict:
-    """How far the braking limit under cornering is from the diamond
-    towards the ellipse.
-
-    With ``x`` the lateral at a zone's peak deceleration over the car's
-    lateral level and ``y`` that peak (less drag) over ``mu_b`` (the level
-    of the zones braked in a straight line, :func:`braking_level`), the
-    diamond allows ``y = 1 − x`` and the ellipse ``y = √(1 − x²)``. Over
-    the dry zones in each band of ``x`` (:data:`BRAKE_BAND_WIDTH` wide,
-    within :data:`BRAKE_BANDS`, with :data:`BRAKE_BAND_MIN_ZONES`) the
-    90th percentile of ``y`` (as ``mu_b`` is the 90th percentile of the
-    peaks in a straight line) lies some share of the way from the one to
-    the other; ``brake_ellipse`` is the median of the bands' shares, held
-    to 0–1. NaN without the columns or a band. ``bands`` are the workings.
-    ``min_zones`` replaces :data:`BRAKE_BAND_MIN_ZONES` (a handful of
-    simulated laps has few zones).
-
-    Read against the straight-line level it gives a simulated car's share
-    back (median +0.03 over fifteen cars from 0.2 to 0.8); read against a
-    ``mu_b`` taken over every zone it reads 0.09 high, because that
-    ``mu_b`` is itself lowered by the zones braked while cornering.
-    """
+    """How far the braking limit under cornering is from the diamond towards the ellipse."""
     out: dict = {"brake_ellipse": float("nan"), "bands": pd.DataFrame()}
     need = ("lat_peak_g", "decel_p95_g", "v_peak_ms")
     ok = np.isfinite(mu_b) and np.isfinite(lat_level) and mu_b > 0 and lat_level > 0
@@ -1218,7 +924,6 @@ def braking_shape(
 
 
 def _engine_names(car: str, throttle: pd.DataFrame) -> list[str]:
-    """The car's powertrains that have samples, in the order they came."""
     seen = set(throttle["engine"].unique()) if "engine" in throttle.columns else set()
     listed = [str(s["name"]) for s in POWERTRAINS.get(car, [])]
     names = [n for n in listed if n in seen] + sorted(seen - set(listed))
@@ -1228,13 +933,8 @@ def _engine_names(car: str, throttle: pd.DataFrame) -> list[str]:
 def fit_car(
     tables: smp.CarTables, car: str, *, air: pd.DataFrame | None = None
 ) -> tuple[CarModel, dict]:
-    """The model of ``car`` (a family: its raw cars' laps together) from
-    the sample tables, and the workings the gate reports.
-
-    The chassis numbers (drag, cornering drag, braking, lateral level) are
-    read from every powertrain's laps together; power, gearing and the
-    shift point per powertrain. ``air`` is :func:`air_state`; without it
-    every sample counts as driven in standard air.
+    """The model of ``car`` (a family: its raw cars' laps together) from the sample tables, and the
+    workings the gate reports.
     """
     fam = as_families(tables)
 
@@ -1250,7 +950,6 @@ def fit_car(
     tyres = TYRES_FRAME_READS
     throttle = _only(own_throttle, slice(None), *_FIT_COLS)
     if tyres and "lat_tyre_g" in own_throttle.columns and "lat_g" in throttle.columns:
-        # what the tyres hold on the road's bank, not the ground-frame lateral
         throttle = throttle.assign(lat_g=own_throttle["lat_tyre_g"].to_numpy())
     throttle = with_gears(with_air(throttle, air))
     if "engine" not in throttle.columns:
@@ -1258,7 +957,6 @@ def fit_car(
     names = _engine_names(car, throttle)
     facts = PUBLISHED.get(car, {})
 
-    # Drag: every powertrain's long layouts vote.
     cells: dict[str, dict] = {}
     of_engine = {
         name: throttle if len(names) == 1 else throttle[throttle["engine"] == name]
@@ -1271,7 +969,6 @@ def fit_car(
     prior = facts.get("c_drag_prior")
     top = float(np.median([d["c_drag"] for d in cells.values()])) if cells else float("nan")
     across = fit_drag_rpm(throttle)
-    # the same rpm in different gears where the logs allow; else the top of the table
     by_rpm = bool(np.isfinite(across["c_drag"]) and across["c_drag"] > 0)
     fitted = float(across["c_drag"]) if by_rpm else top
     how = "at equal rpm across gears" if by_rpm else "at the top of the straight table"
@@ -1299,17 +996,12 @@ def fit_car(
     }
     c = c_drag if np.isfinite(c_drag) else 0.0
 
-    # Power, gearing and shift point per powertrain.
     engines: dict[str, dict] = {}
     work_engines: dict[str, dict] = {}
     day_frames: list[pd.DataFrame] = []
     k_vals: list[tuple[float, int]] = []
     k_layouts: dict[str, float] = {}
     base_name, base_curve = "", pd.DataFrame(columns=["rpm", "p_wkg", "n"])
-    # The gearbox is the car's: a powertrain that kept it (the KK-F-V2) has
-    # its gears completed from every day that ran the same set, and one
-    # that changed it (the Inferno 86's final drive) falls into a set of
-    # its own.
     all_sets, car_sets = complete_sets(gear_sets_by_day(throttle))
     for name in names:
         own, bins = of_engine[name], bins_of[name]
@@ -1318,7 +1010,6 @@ def fit_car(
         own_days = set(own["date"].astype(str).unique())
         day_sets = {d: g for d, g in all_sets.items() if d in own_days}
         inferred = bool(own["gear_inferred"].any()) if len(own) else False
-        # the gear sets this powertrain ran, by how many of its days ran each
         sets_found = sorted(
             (
                 {**f, "days": sum(1 for d in day_sets if day_sets[d] is f["gears"])}
@@ -1327,11 +1018,7 @@ def fit_car(
             ),
             key=lambda f: -f["days"],
         )
-        # its own gears: the set most of its days ran
         gears = sets_found[0]["gears"] if sets_found else gearing(own)
-        # Against the car's first powertrain with a curve: how much more
-        # (or less) power this one makes at equal rpm. One with too few
-        # samples for a curve of its own takes that curve at this scale.
         scale, borrowed = 1.0, ""
         if base_curve.empty and len(curve):
             base_name, base_curve = name, curve
@@ -1354,7 +1041,6 @@ def fit_car(
             k_layouts[layout if len(names) == 1 else f"{layout} ({name})"] = v
         p_spec = power["p_specific"]
         if not np.isfinite(p_spec) and borrowed:
-            # too few samples for a straight table: the base's level at this scale
             p_spec = float(work_engines[base_name]["power"]["p_specific"]) * scale
         lost = shift_times(own, c, kd["k_corner_drag"] if np.isfinite(kd["k_corner_drag"]) else 0.0)
         if not lost and borrowed:  # too few upshifts of its own: the same gearbox and driver
@@ -1377,7 +1063,6 @@ def fit_car(
             "days": int(own["date"].nunique()),
             "samples": int(own["straight"].sum()) if len(own) else 0,
         }
-        # each layout's power over the powertrain's own curve, at equal rpm
         at_rpm = power_scale_by(own, c, curve) if len(curve) and not borrowed else {}
         work_engines[name] = {
             "power": power,
@@ -1390,7 +1075,6 @@ def fit_car(
         }
     with_data = [n for n in names if engines[n]["p_specific"] is not None]
     default = with_data[-1] if with_data else names[-1]
-    # cornering drag: the powertrains' medians weighted by their samples
     k_corner = (
         float(np.average([k for k, _ in k_vals], weights=[n for _, n in k_vals]))
         if k_vals
@@ -1412,14 +1096,9 @@ def fit_car(
         if {"dry", "wet"} <= set(both.columns)
         else float("nan")
     )
-    # the lateral level the braking is read against is the apex table's:
-    # mu_b from the zones braked in a straight line by it, and the limit's
-    # shape from the others against the two, each at its 90th percentile
     own_brake, lat_level = _own(fam.brake), mu_y
     own_apex = _own(fam.apex, None)
     if tyres and "lat_peak_tyre_g" in own_brake.columns and "lat_tyre_g" in own_apex.columns:
-        # the same reading in the tyres' frame: the zones' laterals and the
-        # level they are set against, both as the tyres hold them
         own_brake = own_brake.assign(lat_peak_g=own_brake["lat_peak_tyre_g"])
         in_frame = smp.lateral_level(
             smp.apex_summary(own_apex.assign(lat_doppler_g=own_apex["lat_tyre_g"]))
@@ -1430,10 +1109,7 @@ def fit_car(
             lat_level = float((voted if len(voted) else in_frame)["level_g"].median())
     braking = braking_level(own_brake, c, lat_level)
     shape = braking_shape(own_brake, c, braking["mu_b"], lat_level)
-    # the car's cornering limit: the best it has been shown to do (#312)
     limit = lim.car_limit(_own(fam.apex, None))
-    # and the best braking it has been shown to hold: a reading beside
-    # ``mu_b``, which stays the stops' peak level
     braking["best"] = lim.braking_best(_own(fam.brake), c, lat_level)
     braking["shape"] = shape
     onset = brake_onset(_own(fam.brake))
@@ -1537,17 +1213,13 @@ def trap_speed(throttle: pd.DataFrame) -> pd.Series:
     return top.groupby("layout_id").median()
 
 
-# ------------------------------------------------------------------ the gate
-
-
 def table_clauses(
     root: Path, tables: smp.CarTables
 ) -> tuple[GateReport, dict[str, tuple[CarModel, dict]]]:
-    """The clauses of gate C2 that need no solver: every car's numbers
-    from its tables, and whether a powertrain's power agrees between
-    layouts. Returns the report so far and :func:`fit_car` of every car
-    (family); :func:`.car_gate.check_car_fit` adds the clauses through the
-    solver."""
+    """The clauses of gate C2 that need no solver: every car's numbers from its tables, and whether a
+    powertrain's power agrees between layouts. Returns the report so far and :func:`fit_car` of
+    every car (family); :func:`.car_gate.check_car_fit` adds the clauses through the solver.
+    """
     air = air_state(root, geo.load_sessions(root))
     rep = GateReport("C2", "the car model from the tables (`lapsim check-car-fit`)")
     present = sorted({family_of(str(c)) for c in tables.sessions["car"].unique()})
@@ -1555,7 +1227,6 @@ def table_clauses(
     listed = [c for c in present if c not in cars]
     fits = {c: fit_car(tables, c, air=air) for c in cars + listed}
 
-    # 1. Power agrees between layouts, powertrain by powertrain.
     lay_rows = []
     for c, (model, work) in fits.items():
         for name, eng in work["engines"].items():
@@ -1596,7 +1267,6 @@ def table_clauses(
         )
     )
 
-    # 2. The chassis.
     rows = []
     for c, (model, work) in fits.items():
         rows.append(
@@ -1635,7 +1305,6 @@ def table_clauses(
         )
     )
 
-    # 3. The powertrains.
     eng_rows, curve_rows = [], []
     for c, (model, work) in fits.items():
         for name, e in model.power["engines"].items():
@@ -1723,7 +1392,6 @@ def table_clauses(
         )
     )
 
-    # 4. Drag.
     drag_rows = []
     for c, (model, work) in fits.items():
         for cell, d in work["drag"]["by_layout"].items():
@@ -1752,7 +1420,6 @@ def table_clauses(
         )
     )
 
-    # 5. Sanity band: power over the published crank power per mass.
     band_rows = []
     for c in cars:
         facts = PUBLISHED.get(c, {})
@@ -1782,7 +1449,6 @@ def table_clauses(
         )
     )
 
-    # 6. Power and shift point by day.
     dens_rows = []
     for c, (model, work) in fits.items():
         days = work["days"]
@@ -1843,7 +1509,6 @@ def table_clauses(
         )
     )
 
-    # 7. By layout: braking, cornering drag.
     lvl_rows = []
     for c, (model, work) in fits.items():
         for layout, v in work["braking"]["by_layout"].items():

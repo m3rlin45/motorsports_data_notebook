@@ -15,9 +15,6 @@ from . import survey_okayama_pit as sop
 from . import survey_pit as sp
 
 # Photo readings in metres forward and RIGHT of main station zero.
-# Follow the narrow dogleg alongside the gravel bed to the pit wall,
-# crossing the wide link road. The exit follows the hatched island and
-# tapers to the track edge before the first corner.
 ENTRY_LEFT: list[tuple[float, float]] = [
     (-368, 76.7),
     (-359, 71.5),
@@ -93,7 +90,6 @@ EXIT_RIGHT: list[tuple[float, float]] = [
 def _garage_edges(
     photo: sv.Ortho, origin: complex, direction: complex
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Locate the wall's inside face and the far side of the light working apron."""
     along = np.arange(-246, -13)
     across = np.arange(10.5, 31, 0.1)
     points = origin + direction * (along[:, None] - 1j * across)
@@ -101,7 +97,6 @@ def _garage_edges(
     gradient = np.gradient(lum, axis=1)
 
     def edge(start: float, end: float) -> np.ndarray:
-        # The two light bands end at the dark asphalt and the roof respectively.
         scores = np.where((across >= start) & (across <= end), -gradient, -np.inf)
         positions = across[np.argmax(scores, axis=1)]
         use = (np.abs(positions - np.median(positions)) < 0.65) & (scores.max(axis=1) > 1)
@@ -201,8 +196,6 @@ def _lane(
         return sign * sp._fill(t)
 
     lo, ro = offsets(left, 1), offsets(right, -1)
-    # Soften the right edge as the narrow entry opens onto the much
-    # wider working lane. Keep the tips on their original tapers.
     flare = (local.real > -298) & (local.real < -248)
     ro[flare] = gaussian_filter1d(ro, 2)[flare]
     walk = sv.Walk(e, n, te, tn, lo, ro, lo, ro, [], 0, (0.0, 0.0))

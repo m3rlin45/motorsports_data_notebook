@@ -1,18 +1,4 @@
-"""Gate D1, the pace table (#206; ``lapsim check-pace-table``).
-
-A table of every model car at every layout that has a track, built from
-the car models gate C2 saved, and held to a direct solve: twenty lap
-times evenly between the table's ends, each solved with the table's own
-car and put through the heat chain, against the table read at the same
-lap time. The limit is the issue's and was written before the run: per
-tyre within 1 %. It is asked under two sets of force shares (the car's
-own and another car's), because the table hands over laps and not heat.
-
-Reported beside it: each table's ends, support and what it assumes of the
-car; what the assumed powertrain is worth (the same lap time under the
-car's other powertrain); and where the car's own logged laps fall in the
-table (how many are faster than the lap at a use of 1).
-"""
+"""Gate D1, the pace table (#206; ``lapsim check-pace-table``)."""
 
 from __future__ import annotations
 
@@ -38,9 +24,7 @@ logger = logging.getLogger(__name__)
 
 #: Interpolated per-tyre heat against a direct solve (size of the log ratio).
 HEAT_MAX = 0.01
-#: The same for the use read off the table.
 USE_MAX = 0.01
-#: Lap times between a table's ends at which it is held to a direct solve.
 CHECK_TIMES = 20
 PIT_FIELDS = ("s_join_m", "v_join_ms", "v_join_p10_ms", "v_join_p90_ms", "rolling_s", "n")
 
@@ -48,14 +32,6 @@ PIT_FIELDS = ("s_join_m", "v_join_ms", "v_join_p10_ms", "v_join_p90_ms", "rollin
 def interpolation_error(
     table: pace.PaceTable, shares: dict[str, ShareParams], *, times: int = CHECK_TIMES
 ) -> dict:
-    """The table against a direct solve at ``times`` lap times evenly
-    between its ends: ``heat`` (the largest size of the log ratio of
-    interpolated over direct heat, over the tyres, the lap times and the
-    share sets), ``heat_by`` (the same per share set), ``use`` (likewise
-    for the use read off the table) and ``unsolved`` (lap times the direct
-    solve did not reach) and ``out`` (the out-lap's time and per-tyre heat,
-    table against the out-lap driven at the directly solved use, under the
-    first share set; NaN without a pit exit)."""
     at = np.linspace(table.lap_time_s[-1], table.lap_time_s[0], times + 2)[1:-1]
     use, laps = pace.direct(table, at)
     solved = [i for i, lap in enumerate(laps) if lap is not None]
@@ -67,7 +43,6 @@ def interpolation_error(
     read = np.array([table.use_at(float(t)) for t in at[solved]])
     out = float("nan")
     if table.v_out_ms is not None and solved:
-        # the out-lap at the use the direct solve found, against the table's
         share = next(iter(shares.values()))
         driven = pace.out_laps(table.profile, table.driven, use[solved], table.pit)
         part = pace._out_profile(
@@ -184,7 +159,6 @@ def check_pace_table(
                     "wet_outside": len(wet_logged) - wet_status.count(pace.OK),
                 }
             )
-            # what the assumed powertrain is worth at the layout's median logged lap
             engines = list((model.power.get("engines") or {}))
             if len(engines) > 1 and logged.size:
                 t_mid = float(np.median(logged))

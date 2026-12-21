@@ -1,46 +1,4 @@
-"""The car's sample tables (lap simulation segment C1, issue #205).
-
-What each car did on its build laps, as tables a person can read; the car
-model (C2) takes its numbers from them. Everything is in the ground frame
-on the position clock (:mod:`.frame`), and every sample knows where on the
-layout's track it is, so the track's grade can be taken out. Since
-version 5 (6 with an apex's cross readings, 7 with the track's line) the laterals are also kept in the tyres' frame, beside the
-ground-frame ones (``*_tyre_g``: what the tyres hold on the road's bank,
-:func:`~.bank.to_tyres_frame`; the same number on a track without a
-bank), and an apex has the ``load`` on the tyres there (#312).
-
-- **Full throttle** (``throttle``): the fixes where the throttle has been
-  wide open for :data:`FULL_HELD_S` and stays so for the rest of the
-  derivative's window, with no gear change within :data:`SHIFT_CLEAR_S`.
-  The value is ``dV/dt + g·grade``, what the engine gives less drag. A
-  throttle lift for a shift ends a run by itself; a flat shift (the KK-F's
-  paddle) shows only in the stored ``gear``. Samples under
-  :data:`STRAIGHT_LAT_G` of lateral are the *straight table*; the rest
-  are kept for the cost of cornering at full throttle.
-- **Coast** (``coast``): throttle closed and brakes off, in a straight
-  line. The lift-off deceleration: drag, rolling and engine braking.
-- **Braking zones** (``brake``): one row per brake application, from the
-  brake pressure where it is logged and from ``dV/dt`` under
-  :data:`DECEL_ON_G` where it is not: where it began, its peak and
-  sustained deceleration with the grade taken out, and the lateral g
-  alongside.
-- **Apexes** (``apex``): per lap and per corner of the track's corner
-  table: the speed at the apex, ``V²κ`` of the track there, the lap's own
-  peak ground-frame lateral and the accelerometer's.
-- **Speed traces** (``speed``): every lap's speed at the track's nodes,
-  what a simulated lap is compared with.
-
-The throttle is read relative to the session's own closed and wide-open
-readings (its 1st and 99th percentiles while moving), so one rule serves a
-pedal in per cent, the KK-F's throttle angle (5° closed, 84° open) and the
-SFJ's channel that tops out at 53 %. A brake is on above
-:data:`BRAKE_ON_SHARE` of the session's hardest application, so the rule
-does not care that one logger stores bar and another ECU counts. Channels
-logged on change (the KK-F's brake pressure) hold their last value.
-
-Populations: the dry build laps and the wet build laps of
-:func:`~.geometry.clean_lap_index`, told apart by ``basis``.
-"""
+"""The car's sample tables (lap simulation segment C1, issue #205)."""
 
 from __future__ import annotations
 
@@ -66,11 +24,8 @@ logger = logging.getLogger(__name__)
 
 TABLES_VERSION = 8
 TABLE_NAMES = ("sessions", "throttle", "coast", "brake", "apex")
-#: Cars the programme fits a model for; the others get tables where their
-#: channels allow and are listed.
 MODEL_CARS = ("Inferno 86", "KK-SII", "KK-F")
 
-#: Throttle position, 0 closed to 1 wide open, at or above which it is full.
 FULL_THROTTLE = 0.95
 CLOSED_THROTTLE = 0.05
 #: The closed-to-open span of a throttle channel must be this share of its
@@ -84,7 +39,6 @@ COAST_HELD_S = 0.3
 SHIFT_CLEAR_S = 0.3
 STRAIGHT_LAT_G = 0.15
 MIN_SPEED_MS = 8.0
-#: A channel logged on change is held this long at most (its heartbeat is 2 s).
 HOLD_MAX_S = 2.5
 BRAKE_ON_SHARE = 0.05
 #: Under this (in the channel's own unit) at its hardest, a brake channel is dead.
@@ -92,25 +46,15 @@ BRAKE_MIN_RANGE = 3.0
 DECEL_ON_G = 0.3
 ZONE_MERGE_S = 0.2
 ZONE_MIN_S = 0.3
-#: A stop is from full throttle when the throttle was full this shortly
-#: before the brake application.
 LIFT_MAX_S = 1.0
-#: The brake has built when its pressure is this share of the zone's highest.
 BRAKE_BUILD_SHARE = 0.8
 SPEED_BIN_MS = 5.0
-#: A speed bin of a straight table counts with this many samples.
 BIN_MIN_SAMPLES = 50
 GRIP_LIMITED_SHARE = 0.85
 MIN_VOTE_DAYS = 3
 APEX_COVER_MIN = 0.99
-#: The road at an apex (its bank, the load on the tyres) is the median
-#: over this far either side of it.
 APEX_ROAD_M = 10.0
-#: A stop's held part needs this many fixes.
 HELD_MIN_FIXES = 3
-
-
-# ------------------------------------------------------------------ helpers
 
 
 def hold_last(
@@ -131,9 +75,9 @@ def hold_last(
 
 
 def held_for(t: np.ndarray, cond: np.ndarray) -> np.ndarray:
-    """Seconds for which ``cond`` has held without a break up to each
-    sample (0 where it does not hold). The series' first sample counts as a
-    break: what came before is not known."""
+    """Seconds for which ``cond`` has held without a break up to each sample (0 where it does not
+    hold).
+    """
     cond = np.asarray(cond, bool)
     if len(t) == 0:
         return np.zeros(0)
@@ -181,9 +125,6 @@ def _channel(
     return out
 
 
-# ------------------------------------------------------------- one session
-
-
 @dataclass
 class Signals:
     """One session on the position clock, with what the tables select on."""
@@ -200,8 +141,6 @@ class Signals:
     info: dict  # the session's row of the ``sessions`` table
     #: The accelerometer's longitudinal, as ``lat_acc``; None: not read.
     long_acc: np.ndarray | None = None
-    #: ``lat_g`` in the tyres' frame, once the session is laid on a track
-    #: (:func:`in_tyres_frame`); None: as ``lat_g`` (a flat road).
     lat_tyre: np.ndarray | None = None
 
     @property
@@ -212,12 +151,7 @@ class Signals:
 def session_signals(
     root: Path, session_id: str, layout_id: str, clean_laps: pd.DataFrame | None = None
 ) -> Signals | None:
-    """Load one session's geometry, ground-frame series and controls.
-
-    ``clean_laps`` (``t_start_s, t_end_s``) are the laps the session's
-    frame record is measured on; without them only the accelerometer's
-    delay is measured.
-    """
+    """Load one session's geometry, ground-frame series and controls."""
     geom = geo.load_session_geometry(root, session_id, layout_id)
     if geom is None:
         return None
@@ -303,10 +237,6 @@ def session_signals(
 
 
 def in_tyres_frame(sig: Signals, track: trk.TrackModel, s: np.ndarray) -> np.ndarray:
-    """The session's ground-frame lateral as what the tyres hold on the
-    road's bank at each fix's place on ``track`` (``s`` from
-    :func:`track_position`); ``lat_g`` itself where the track has no bank
-    or the fix is on no lap."""
     left = bankmod.road_arrays(track)[0]
     at = np.zeros(len(s))
     ok = np.isfinite(s)
@@ -350,9 +280,7 @@ def _f32(a: np.ndarray) -> np.ndarray:
 def throttle_samples(
     sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
-    """The full-throttle fixes of the session's laps (module docstring).
-    ``a_g`` is ``dV/dt`` plus the grade, in g; ``straight`` marks the ones
-    under :data:`STRAIGHT_LAT_G` of lateral."""
+    """The full-throttle fixes of the session's laps (module docstring)."""
     t = sig.geom.t
     full = np.nan_to_num(sig.throttle, nan=0.0) >= FULL_THROTTLE
     pick = (held_for(t, full) >= FULL_HELD_S) & (held_after(t, full) >= WINDOW_AFTER_S)
@@ -366,9 +294,7 @@ def throttle_samples(
 def coast_samples(
     sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
-    """The fixes with the throttle closed and the brakes off, in a straight
-    line. Empty for a session without both channels: a deceleration cannot
-    say by itself that the brakes are off."""
+    """The fixes with the throttle closed and the brakes off, in a straight line."""
     t = sig.geom.t
     if not sig.info["throttle_channel"] or not sig.info["brake_channel"]:
         return _sample_frame(sig, s, grade, lap_of, np.zeros(len(t), bool), straight=False)
@@ -446,39 +372,12 @@ BRAKE_COLUMNS = [
 
 
 def brake_zones(sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarray) -> pd.DataFrame:
-    """One row per brake application that begins inside one of the laps
-    (:data:`BRAKE_COLUMNS`).
-
-    Applications closer than :data:`ZONE_MERGE_S` are one, and one shorter
-    than :data:`ZONE_MIN_S` is dropped. ``decel_*`` are of ``−(dV/dt +
-    g·grade)`` over the zone, in g: what the tyres and the air take out,
-    the slope removed. ``lat_peak_g`` is ``|lateral|`` where the
-    deceleration peaks and ``lat_mean_g`` its mean over the zone.
-    ``source`` is ``pressure`` or ``decel``. A zone's peak comes from a
-    0.5 s difference of speed, so a stab shorter than that reads low.
-    ``lift_s`` is the time from the last sample at full throttle to the
-    application (NaN when that is over :data:`LIFT_MAX_S` before: not a
-    stop from full throttle) and ``build_s`` the time from the application
-    to :data:`BRAKE_BUILD_SHARE` of the zone's highest pressure.
-
-    ``lat_peak_tyre_g`` and ``lat_mean_tyre_g`` are the two laterals in
-    the tyres' frame. The ``*held*`` columns are over the *held part* of
-    the stop, the fixes where the pressure is at
-    :data:`BRAKE_BUILD_SHARE` or more of the zone's highest (NaN without a
-    pressure channel or with fewer than :data:`HELD_MIN_FIXES` of them):
-    ``held_s`` its time, ``decel_held_g`` the mean deceleration there (a
-    level the car held, not a peak), ``decel_held_accel_g`` the same from
-    the accelerometer's longitudinal as the sensor reads it (it reads the
-    slope with the deceleration, as ``decel_held_g`` has it taken out;
-    NaN unless every fix is IMU-sourced), ``v_held_ms`` the mean speed
-    and ``lat_held_tyre_g`` the mean lateral in the tyres' frame.
-    """
+    """One row per brake application that begins inside one of the laps (:data:`BRAKE_COLUMNS`)."""
     t = sig.geom.t
     v = sig.geom.speed
     on = sig.brake_on & np.isfinite(v)
     with np.errstate(invalid="ignore"):
         on &= v >= MIN_SPEED_MS
-    # merge short releases
     merged = on.copy()
     spans = runs(on)
     for (_, last), (first, _) in zip(spans[:-1], spans[1:]):
@@ -501,15 +400,10 @@ def brake_zones(sig: Signals, s: np.ndarray, grade: np.ndarray, lap_of: np.ndarr
         if np.isfinite(d).sum() < 3:
             continue
         peak = first + int(np.nanargmax(d))
-        # how the stop began: from the last sample at full throttle to the
-        # application, and from the application to most of its pressure
         lift, build = np.nan, np.nan
         back = int(np.searchsorted(t, t[first] - LIFT_MAX_S))
         was_full = np.flatnonzero(full[back:first])
         if was_full.size:
-            # the throttle left full somewhere in the sample after its last
-            # full one and the brake came on somewhere in the sample before
-            # its first: between the middles of the two
             last_full = back + int(was_full[-1])
             lift = float(0.5 * (t[first] + t[first - 1]) - 0.5 * (t[last_full] + t[last_full + 1]))
         if source == "pressure":
@@ -585,9 +479,6 @@ APEX_COLUMNS = [
 
 
 def _lap_spans(lap_of: np.ndarray) -> list[tuple[int, int, int]]:
-    """``(lap_num, first, last)`` per lap of ``lap_of`` (a fix's lap, −1
-    off any), in the order of the laps: the indices of its first and its
-    last fix."""
     at = np.flatnonzero(lap_of >= 0)
     laps = lap_of[at]
     nums, first = np.unique(laps, return_index=True)
@@ -599,34 +490,8 @@ def _lap_spans(lap_of: np.ndarray) -> list[tuple[int, int, int]]:
 def apex_rows(
     sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray
 ) -> pd.DataFrame:
-    """One row per lap and corner of the track's corner table
-    (:data:`APEX_COLUMNS`), all lateral g positive into the corner.
-
-    ``v_apex_ms`` is the speed at the fix nearest the track's apex,
-    ``lat_track_g`` is ``V²|κ|`` of the track there, ``lat_doppler_g`` the
-    lap's own largest ground-frame lateral inside the corner and
-    ``lat_accel_g`` the accelerometer's (as the sensor reads it, over
-    0.5 s on the position clock; NaN on a lap that is not IMU-sourced
-    throughout the corner). A corner that spans the start/finish line is
-    read from both ends of the lap.
-
-    ``lat_tyre_g`` is ``lat_doppler_g`` in the tyres' frame: what the
-    tyres hold of it on the road's bank at the apex (the bank's median
-    over ± :data:`APEX_ROAD_M`). ``load`` is the load on the tyres there
-    over the car's weight at the apex speed, ``cos θ·cos b + V²(κ_v +
-    |κ|·sin b) / g`` (the same median): the lateral over it is the share
-    of the grip the pass used.
-
-    The largest value of a noisy series is raised by its own noise, so
-    each sensor is also read where the *other* one peaks, a choice its
-    own noise has no part in: ``lat_tyre_cross_g`` is the Doppler's
-    lateral (tyres' frame) at the fix of the accelerometer's largest
-    value, and ``lat_accel_cross_g`` the accelerometer's at the fix of
-    the Doppler's (both NaN without the accelerometer). They read low
-    where the two peaks are apart on a corner that is not flat.
-    ``lat_track_tyre_g`` is ``lat_track_g`` in the tyres' frame: the pass
-    as the solver would have it, on the track's line and not the lap's
-    own path.
+    """One row per lap and corner of the track's corner table (:data:`APEX_COLUMNS`), all lateral g
+    positive into the corner.
     """
     length = track.length_m
     v = sig.geom.speed
@@ -639,8 +504,6 @@ def apex_rows(
     rows: list[dict] = []
     usable = np.isfinite(v) & np.isfinite(sig.lat_g)
     for lap_num, first, last in _lap_spans(lap_of):
-        # a lap's fixes lie between its first and its last: its corners are
-        # looked for there and not over the whole session (the same fixes)
         span = slice(first, last + 1)
         s_lap = s[span]
         in_lap = (lap_of[span] == lap_num) & usable[span]
@@ -684,7 +547,6 @@ def apex_rows(
                     "load": float(np.median(cos_near + v[at] ** 2 * kv_near / G_MS2)),
                     "lat_tyre_cross_g": tyre_cross,
                     "lat_accel_cross_g": float(acc[int(np.argmax(own))]) if both else np.nan,
-                    # the pass on the track's line: V²|κ| of the track at its apex
                     "lat_track_tyre_g": float(
                         bankmod.to_tyres_frame(
                             v[at] ** 2 * abs(corner["kappa_apex"]) / G_MS2, sign * bank_left
@@ -717,12 +579,6 @@ def speed_on_track(
 def lateral_on_track(
     sig: Signals, track: trk.TrackModel, s: np.ndarray, lap_of: np.ndarray, lap_nums: list[int]
 ) -> np.ndarray:
-    """The own lateral of the laps ``lap_nums`` (those of
-    :func:`speed_on_track`, row for row) at the track's nodes (laps ×
-    nodes, g, positive in a right turn): what the tyres held
-    (``lat_tyre_g``, the lap's Doppler lateral on the road's bank), linear
-    in distance between its fixes; NaN for a lap with fewer than 50 fixes
-    that have one."""
     out = np.full((len(lap_nums), track.n), np.nan, dtype=np.float32)
     lat = sig.lat_tyre_g
     usable = np.isfinite(s) & np.isfinite(sig.geom.speed) & np.isfinite(lat)
@@ -740,11 +596,10 @@ def session_tables(
     laps: pd.DataFrame,
     clean_laps: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame] | None:
-    """The four sample tables of one session's ``laps`` (lap-index rows:
-    ``lap_num, t_start_s, t_end_s`` and a ``basis`` column), its one-row
-    ``sessions`` table, and ``speed`` (laps × nodes) with the laps it holds
-    in ``speed_laps``; None without geometry. Every table carries
-    ``session_id`` and, per lap, ``basis``."""
+    """The four sample tables of one session's ``laps`` (lap-index rows: ``lap_num, t_start_s,
+    t_end_s`` and a ``basis`` column), its one-row ``sessions`` table, and ``speed`` (laps × nodes)
+    with the laps it holds in ``speed_laps``; None without geometry.
+    """
     sig = session_signals(root, session_id, track.layout_key, clean_laps)
     if sig is None:
         return None
@@ -783,9 +638,6 @@ def tables_on(
     return out
 
 
-# ------------------------------------------------------------ every session
-
-
 @dataclass
 class CarTables:
     """The sample tables of every car (:data:`TABLE_NAMES`); every row has
@@ -797,10 +649,7 @@ class CarTables:
     coast: pd.DataFrame
     brake: pd.DataFrame
     apex: pd.DataFrame
-    #: One row per lap with a speed trace: its keys, and ``row``, its row in
-    #: ``speed[layout_id]``.
     speed_laps: pd.DataFrame = field(default_factory=pd.DataFrame)
-    #: ``layout_id -> (laps × nodes)`` speed at the layout's track nodes.
     speed: dict[str, np.ndarray] = field(default_factory=dict)
     #: The same laps' own lateral there, as the tyres held it (g, positive
     #: in a right turn; version 8 on).
@@ -889,12 +738,7 @@ def _tables_signature(root: Path, tracks_dir: Path | None, layouts: list[str]) -
 def car_tables(
     root: Path, *, cache_dir: Path | None = None, tracks_dir: Path | None = None
 ) -> CarTables:
-    """The sample tables over every session with build laps, dry or wet.
-
-    Reading every session takes a minute or two, so the tables are kept in
-    ``<cache_dir>/car_tables/`` and reused while the dataset's files and
-    the tracks are the ones they were built from.
-    """
+    """The sample tables over every session with build laps, dry or wet."""
     root = Path(root)
     index = geo.clean_lap_index(root, cache_dir=cache_dir)
     rows = build_laps(index)
@@ -927,7 +771,6 @@ def assemble_tables(
     or the like), session by session in order."""
     keys = ("car", "date", "layout_id", "logger_id")
     parts: dict[str, list[pd.DataFrame]] = {name: [] for name in TABLE_NAMES + ("speed_laps",)}
-    # each row's session keys, put in once the sessions' rows are together
     own: dict[str, list[tuple[int, tuple[str, ...]]]] = {name: [] for name in parts}
     speed: dict[str, list[np.ndarray]] = {}
     lateral: dict[str, list[np.ndarray]] = {}
@@ -977,16 +820,9 @@ def assemble_tables(
     )
 
 
-# ---------------------------------------------------------------- summaries
-
-
 def straight_table(
     throttle: pd.DataFrame, *, by: tuple[str, ...] = ("car", "layout_id")
 ) -> pd.DataFrame:
-    """Median full-throttle acceleration per :data:`SPEED_BIN_MS` bin of the
-    straight-line samples: ``v_bin_ms`` (the bin's lower edge), ``a_g``,
-    ``n``, ``sessions`` and ``days``, grouped by ``by``. The median is over
-    samples."""
     cols = list(by) + ["v_bin_ms", "a_g", "v_ms", "n", "sessions", "days"]
     if throttle.empty:
         return pd.DataFrame(columns=cols)
@@ -1007,11 +843,6 @@ def straight_table(
 
 
 def apex_summary(apex: pd.DataFrame) -> pd.DataFrame:
-    """Per car, layout, basis and corner: laps, the median apex speed, the
-    median and 90th percentile of the laps' ground-frame peak, the 90th
-    percentile of the track's ``V²κ`` and of the accelerometer's peak, and
-    ``grip_limited``: the corner's p90 is within 15 % of the highest of
-    the car's corners at the layout (on that basis)."""
     keys = ["car", "layout_id", "basis", "corner"]
     cols = keys + ["sign", "s_apex_m", "laps", "days", "v_apex_ms", "lat_p50_g", "lat_p90_g"]
     cols += ["track_p90_g", "accel_p90_g", "grip_limited"]
@@ -1026,7 +857,6 @@ def apex_summary(apex: pd.DataFrame) -> pd.DataFrame:
         v_apex_ms=("v_apex_ms", "median"),
         lat_p50_g=("lat_doppler_g", "median"),
     )
-    # the three 90th percentiles of every corner in one grouped call
     p90 = cells[["lat_doppler_g", "lat_track_g", "lat_accel_g"]].quantile(0.9)
     out["lat_p90_g"] = p90["lat_doppler_g"]
     out["track_p90_g"] = p90["lat_track_g"]
@@ -1053,9 +883,6 @@ def lateral_level(summary: pd.DataFrame) -> pd.DataFrame:
         )
         .reset_index()
     )
-
-
-# ------------------------------------------------------------------ the gate
 
 
 def cell_counts(tables: CarTables, rows: pd.DataFrame) -> pd.DataFrame:
@@ -1105,7 +932,6 @@ def check_envelope_samples(
         f"{len(tables.apex)} apex rows from {len(sess)} sessions."
     )
 
-    # 1. Completeness, on the cells the car model is fitted on.
     dry = counts[(counts["basis"] == "dry") & counts["car"].isin(MODEL_CARS)]
     cover = dry["apex_laps"] / dry["laps"].clip(lower=1)
     bad = dry[(dry["straight"] == 0) | (dry["brake_zones"] == 0) | (cover < APEX_COVER_MIN)]
@@ -1124,7 +950,6 @@ def check_envelope_samples(
         )
     )
 
-    # 2. Thin cells.
     thin = counts[(counts["basis"] == "dry") & (counts["days"] < MIN_VOTE_DAYS)]
     rep.items.append(
         GateItem(
@@ -1135,7 +960,6 @@ def check_envelope_samples(
         )
     )
 
-    # 3. Channel coverage.
     if len(sess):
         s2 = sess.assign(
             throttle=sess["throttle_channel"].replace("", "none"),
@@ -1177,7 +1001,6 @@ def check_envelope_samples(
             )
         )
 
-    # 4. Straight tables.
     th = tables.throttle
     st = straight_table(th[th["basis"] == "dry"] if len(th) else th)
     solid = st[st["n"] >= BIN_MIN_SAMPLES]
@@ -1210,7 +1033,6 @@ def check_envelope_samples(
         )
     )
 
-    # 5. Lateral level at grip-limited corners.
     summary = apex_summary(tables.apex)
     level = lateral_level(summary)
     dry_level = level[level["basis"] == "dry"]
@@ -1238,7 +1060,6 @@ def check_envelope_samples(
         )
     )
 
-    # 6. Wet over dry.
     both = level.pivot_table(index=["car", "layout_id"], columns="basis", values="level_g")
     if {"dry", "wet"} <= set(both.columns):
         both = both.dropna().reset_index()
@@ -1264,7 +1085,6 @@ def check_envelope_samples(
             )
         )
 
-    # 7. Braking and coasting.
     if len(tables.brake):
         br = tables.brake[tables.brake["basis"] == "dry"]
         zone = (

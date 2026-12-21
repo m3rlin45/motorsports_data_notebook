@@ -51,7 +51,6 @@ BEND_RIGHT = [
 
 
 def _garage_edges(photo: sv.Ortho) -> tuple[np.ndarray, np.ndarray]:
-    """Find the rise from wall to lane and the rise into bright garage frontage."""
     x = np.arange(-49, 119)
     d = np.arange(8.0, 14.0, 0.1)
     z = ss.ORIGIN + ss.AXIS * (x[:, None] - 1j * d)
@@ -205,8 +204,6 @@ def build_pit(
     c["left_bridged"] |= ((x >= -5) & (x <= 33)).astype(int)
     c["left_edge_weak"] = ((x < -50) | (x > 120) | (c["left_bridged"] > 0)).astype(int)
     c["right_edge_weak"] = ((x <= 33) | (x > 119)).astype(int)
-    # The narrow sections are smaller than one terrain cell. Smooth
-    # correlated transverse slopes before tying the surfaces together.
     prof, err = sp.pit_profiles(
         c["z_section_m"],
         c["cross_slope"],
