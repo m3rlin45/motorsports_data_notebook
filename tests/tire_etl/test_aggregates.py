@@ -1,5 +1,3 @@
-"""Tests for per-lap tire aggregate stats."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -54,12 +52,10 @@ def test_corner_aggregates_too_short_for_rise_rate() -> None:
     a = compute_corner_aggregates(ts, "fl")
     # Span < 1s -> rise_rate is NaN
     assert np.isnan(a.press_rise_bar_per_min)
-    # But other stats still present
     assert a.press_mean == pytest.approx(2.005)
 
 
 def test_lap_dynamics_heat_proxy_increases_with_lat_g() -> None:
-    # Flat 0.5g lateral for 60s
     ts_low = _ts(
         {
             "t_lap_s": [float(i) for i in range(61)],
@@ -71,7 +67,6 @@ def test_lap_dynamics_heat_proxy_increases_with_lat_g() -> None:
         }
     )
     d_low = compute_lap_dynamics(ts_low)
-    # Double the lat_g -> heat proxy 4x (squared)
     ts_hi = _ts(
         {
             "t_lap_s": [float(i) for i in range(61)],
@@ -89,7 +84,6 @@ def test_lap_dynamics_heat_proxy_increases_with_lat_g() -> None:
 
 
 def test_lap_dynamics_brake_and_throttle_ignore_non_finite_samples() -> None:
-    """The KK-F's brake channel on its 2026-05/07 loggers carries -inf samples."""
     ts = _ts(
         {
             "t_lap_s": [0.0, 1.0, 2.0, 3.0],
@@ -105,8 +99,6 @@ def test_lap_dynamics_brake_and_throttle_ignore_non_finite_samples() -> None:
 
 
 def test_lap_dynamics_moving_time_excludes_standstill() -> None:
-    """An out-lap that waits on the grid before rolling: on_track_s spans the
-    whole lap, moving_s only the rolling part, speed_kmh_first is the pit speed."""
     import numpy as np
     import pyarrow as pa
     from motorsports_data_notebook.tire_etl.aggregates import compute_lap_dynamics

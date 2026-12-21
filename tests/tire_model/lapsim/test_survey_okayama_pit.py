@@ -1,9 +1,3 @@
-"""Okayama's pit lane (survey_okayama_pit and what it added to survey_pit
-and survey_okayama): the seed kept off the track, the joins along the lane,
-the cells with no ground return, the photo's sections averaged along an
-open line, the lines across, and the committed table, without the network
-or the raw tiles."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -27,8 +21,6 @@ HALF = 7.0
 
 
 def _ring_track(radius: float = R, half: float = HALF) -> dict[str, np.ndarray]:
-    """A ring track about the origin, driven clockwise (its right side
-    inside), a station every metre, 7 m each side."""
     lap = 2 * np.pi * radius
     s = np.arange(0.0, np.floor(lap))
     a = -s / radius
@@ -64,7 +56,6 @@ class TestSeedAndJoins:
         ]
         entry, exit_ = sop.joins(mouths)
         assert (entry.track_s_from_m, entry.track_s_to_m) == sop.ENTRY_TRACK_S_M
-        # the exit is the track survey's lane mouth, as at Fuji
         assert (exit_.track_s_from_m, exit_.track_s_to_m) == (79.3, 91.3)
         with pytest.raises(ValueError):
             sop.joins(mouths[1:])
@@ -72,18 +63,15 @@ class TestSeedAndJoins:
     def test_the_seed_is_moved_off_the_track(self):
         cols = _ring_track()
         s = np.arange(10.0, 200.0)
-        # on the track's centre line for s < 100, 12 m inside it after
         r = np.where(s < 100.0, R, R - 12.0)
         e, n = sop.off_the_track(*_at_r(r, s), cols)
         rr = np.hypot(e, n)
         far = R - HALF - sop.SEED_OFF_M
         k, _ = sv.project_closed(cols["x_m"], cols["y_m"], e, n)
-        # (the seed's smoothing pulls an arc of radius 100 m in by about 9 cm)
         early = k < 90.0
         assert np.all(np.abs(rr[early][5:] - far) < 0.15)
         late = k > 110.0
         assert np.all(np.abs(rr[late][:-5] - (R - 12.0)) < 0.15)
-        # a seed already off the track comes back as it was
         e2, n2 = _at(R - 12.0, s)
         b = sop.off_the_track(e2, n2, cols)
         assert b[0] is e2 and b[1] is n2
@@ -117,7 +105,6 @@ class TestNoReturn:
 
     def test_sample(self):
         nr = self._grid()
-        # cell (row 6, col 12): east 6.0-6.5, north 6.5-7.0
         got = nr.sample(np.array([6.2, 1.7, 0.1, -5.0, 6.2]), np.array([6.7, 2.3, 9.9, 6.7, 6.7]))
         assert got.tolist() == [True, True, False, False, True]
 
@@ -130,7 +117,6 @@ class TestNoReturn:
     def test_covered(self):
         nr = self._grid()
         cov = sop.covered_by(nr)
-        # sections every 0.5 m along north 7 (under the roof from east 5 to 15)
         e = np.arange(0.25, 20.0, 0.5)
         off = np.linspace(-0.5, 0.5, 5)
         pe, pn = e[:, None] + 0 * off[None, :], 7.0 + off[None, :] + 0 * e[:, None]
@@ -158,9 +144,6 @@ class TestNoReturn:
 
 
 def _photo(dash: bool = True, cell: float = 0.25) -> sv.Ortho:
-    """Grey asphalt eastward along north 0 from east 0 to 100, grass beyond
-    north ±6, and a dashed white line along north 3 (0.25 m wide; 1 m painted,
-    1 m not)."""
     e = (np.arange(0, int(110 / cell)) + 0.5) * cell - 5.0
     n = 10.0 - (np.arange(0, int(20 / cell)) + 0.5) * cell
     ee, nn = np.meshgrid(e, n)
@@ -200,7 +183,6 @@ class TestProfiler:
         rgb[m - ra :] = (220.0, 220.0, 220.0)
         closed = so.asphalt_reference(rgb, offsets, closed=True)
         open_ = so.asphalt_reference(rgb, offsets, closed=False)
-        # the first station: on a lap it sees the last rows, on an open line not
         assert closed.y[0] > open_.y[0] + 20.0
         assert open_.y[0] == pytest.approx(100.0, abs=1.0)
 
@@ -296,8 +278,6 @@ def test_garage_eave_bridges_shadow_on_the_original_normals():
     assert "garage_shadow" in pit.meta
     assert np.array_equal(c["right_m"][~shadow], old["right_m"][~shadow])
     assert np.all(np.abs(c["right_m"][shadow] - 7.5) < 0.40)
-    # A clearly visible eave in the transition agrees with its neighbor
-    # inside the window even when the old edge is displaced.
     full, transition = np.searchsorted(c["s_m"], [600.0, 601.0])
     assert c["right_m"][transition] == pytest.approx(c["right_m"][full])
     inferred = c["right_bridged"] > 0
@@ -318,9 +298,6 @@ def test_garage_shadow_keeps_original_edge_without_coherent_roof_evidence():
     assert "garage_shadow" not in pit.meta
     assert np.array_equal(pit.columns["right_m"], old)
     assert not pit.columns["right_bridged"].any()
-
-
-# ------------------------------------------------------------- the committed table
 
 
 @pytest.mark.skipif(
@@ -349,18 +326,14 @@ class TestCommittedPitTable:
         js = pit["join_track_s_m"]
         (a0, b0), (a1, b1) = runs
         assert js[a0] == pytest.approx(sop.ENTRY_TRACK_S_M[0], abs=1.0)
-        # the exit's join is the track's lane mouth (track s 79.3-91.3)
         assert js[a1] == pytest.approx(79.3, abs=1.0)
         assert js[b1 - 1] == pytest.approx(91.3, abs=1.0)
         assert pit["width_m"][0] == pytest.approx(0.0, abs=1e-3)
         assert pit["width_m"][-1] == pytest.approx(0.0, abs=1e-3)
-        # the lane runs across the lap's start
         ts = pit["track_s_m"]
         assert ts[0] > 3000.0 and ts[-1] < 200.0
 
     def test_the_entry_join_runs_to_its_end(self, pit):
-        # every station whose foot lies inside the entry's join takes its line
-        # (the walk's bridge across the faint dashed paint stopped 4 m short)
         track = sv.read_table(TABLE)
         ts, _ = sv.project_closed(track["x_m"], track["y_m"], pit["left_x_m"], pit["left_y_m"])
         inside = (ts > sop.ENTRY_TRACK_S_M[0] + 0.5) & (ts < sop.ENTRY_TRACK_S_M[1] - 0.5)
@@ -384,10 +357,6 @@ class TestCommittedPitTable:
         assert np.abs(pit["heading_rad"][:20] - th).max() < 0.03
 
     def test_the_exit_lies_between_its_two_lines(self, pit):
-        # from the pit wall's end the lane runs between the line from the
-        # wall's end to the track (left) and the line right of the fast lane
-        # carried on (right), not on the paved strip outside that line, and
-        # ends at D, where the track's mouth closes onto that line
         track = sv.read_table(TABLE)
         ts, d = sv.project_closed(track["x_m"], track["y_m"], pit["right_x_m"], pit["right_y_m"])
         rm = np.interp(ts[-1], track["s_m"], track["right_m"])
@@ -402,13 +371,11 @@ class TestCommittedPitTable:
 
     def test_lines_and_working_lane(self, pit):
         k = np.flatnonzero(pit["line_kind"] > 0)
-        # no line across is named a speed-limit line
         assert not np.isin(pit["line_kind"][k], [sp.LINE_ENTRY, sp.LINE_EXIT]).any()
         runs = sp.open_runs(pit["working_lane"] > 0)
         assert len(runs) == 1
         s = pit["s_m"]
         a, b = s[runs[0][0]], s[runs[0][1] - 1]
-        # beside the garage building (track s about 3428-3680)
         assert 340.0 < a < 380.0 and 620.0 < b < 660.0
         assert np.abs(np.diff(pit["z_m"])).max() < 0.1
 
@@ -477,8 +444,6 @@ class TestLeftMax:
 
 class TestBridgedStations:
     def test_a_walk_that_starts_before_the_lane(self):
-        # the walk starts 13 m before the lane: its bridge over its own
-        # stations 20-30 lies on the lane's 7-17
         ds = 1.0
         ws = np.arange(-13.0, 87.0)
         s = np.arange(0.0, 70.0)
@@ -486,7 +451,6 @@ class TestBridgedStations:
         got = sp.bridged_stations(br, ws, s, ds, True)
         assert np.flatnonzero(got["left"]).tolist() == list(range(7, 17))
         assert not got["right"].any()
-        # read as the lane's arc length the flags land 13 m on (Fuji's table)
         old = sp.bridged_stations(br, ws, s, ds, False)
         assert np.flatnonzero(old["left"]).tolist() == list(range(20, 30))
 
@@ -524,7 +488,6 @@ class TestExitSeed:
         assert np.array_equal(e[:j0], seed_e[:j0]) and np.array_equal(n[:j0], seed_n[:j0])
         s, d = sv.project_closed(cols["x_m"], cols["y_m"], e, n)
         on_walk = (s > 30.0) & (s < 50.0)
-        # (the seed's smoothing pulls an arc of radius 90 m in by about 10 cm)
         assert np.abs(np.hypot(e, n)[on_walk] - (R - 10.0)).max() < 0.15
         # through the mouth's middle (the track's right edge at s 125), on beside it
         near = np.hypot(e - (R - HALF) * np.cos(-125.0 / R), n - (R - HALF) * np.sin(-125.0 / R))
@@ -536,8 +499,6 @@ class TestExitSeed:
 
 class TestOneLineAcross:
     def test_a_dip_in_a_line_is_one_line(self):
-        # a faint line (1.18 times the asphalt) with a dip below the ratio but
-        # above its half level: the two runs either side widen to one line
         s = np.arange(0.0, 100.0)
         cols = {
             "s_m": s,

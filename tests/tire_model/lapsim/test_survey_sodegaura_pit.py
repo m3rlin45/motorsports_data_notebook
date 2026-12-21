@@ -1,5 +1,3 @@
-"""Offline checks of the Sodegaura pit survey and its joins to the main track."""
-
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +52,6 @@ def test_trackside_branch_and_garage_edges():
     origin = complex(t["x_m"][0], t["y_m"][0])
     direction = np.exp(1j * t["heading_rad"][0])
     local = (c["x_m"] + 1j * c["y_m"] - origin) / direction
-    # The paddock road is about 12 m further from the course here.
     assert abs(local[70] - complex(-288, -24)) < 3
     straight = (local.real > -220) & (local.real < -50)
     assert np.count_nonzero(straight) > 165

@@ -1,13 +1,4 @@
-"""Synthetic-data round-trip tests for the warmup-table fit.
-
-Generate per-lap (t_cum_s, δT) samples from a known set of
-(K[car, corner], τ_sec[car, corner]) parameters and verify
-that ``build_warmup_table`` recovers them within physically reasonable
-tolerance. This guards against regressions in either pass of the fit.
-
-These tests don't read the dataset — they exercise the fit logic in
-isolation against the in-memory laps DataFrame.
-"""
+"""Synthetic-data round-trip tests for the warmup-table fit."""
 
 from __future__ import annotations
 
@@ -35,7 +26,6 @@ def _synth_laps(
     t_air_c: float = 20.0,
     seed: int = 0,
 ) -> pd.DataFrame:
-    """Generate a fake laps DataFrame with known ground-truth parameters."""
     rng = np.random.default_rng(seed)
     rows: list[dict] = []
     session_counter = 0
@@ -131,18 +121,15 @@ def test_compute_stint_anchor_prefers_first_lap_start_then_falls_back() -> None:
 
 
 def test_the_conditions_are_the_two_track_states() -> None:
-    """Dry and wet, the label of :mod:`.wetness`; no third state."""
     assert wt.CONDITIONS == ("dry", "wet")
     assert not hasattr(wt, "classify_condition")
 
 
 def test_w_road_default_is_zero_point_two() -> None:
-    """v0 fixes w_road = 0.2; if this changes, lots of other things break."""
     assert wt.W_ROAD == pytest.approx(0.2)
 
 
 def test_build_corner_defaults_medians_and_steady_state_filter() -> None:
-    """Prefills use only steady-state laps and take per-corner medians."""
     rows = []
     for lap_within_stint, temp, press in [
         (1, 40.0, 1.5),  # warmup lap — must be excluded
@@ -175,7 +162,6 @@ def test_build_corner_defaults_medians_and_steady_state_filter() -> None:
 
 
 def test_build_corner_defaults_drops_thin_buckets() -> None:
-    """Fewer than min_laps steady laps -> no prefill row for that bucket."""
     row: dict = {"car": "Inferno 86", "condition": "wet", "lap_within_stint": 5}
     for c in ("fl", "fr", "rl", "rr"):
         row[f"tpms_temp_{c}_end"] = 23.0
@@ -186,7 +172,6 @@ def test_build_corner_defaults_drops_thin_buckets() -> None:
 
 
 def test_build_corner_defaults_skips_nan_masked_corners() -> None:
-    """A blacklist-masked (NaN) corner drops out; the others still fit."""
     row: dict = {"car": "Inferno 86", "condition": "dry", "lap_within_stint": 5}
     for c in ("fl", "fr", "rl", "rr"):
         row[f"tpms_temp_{c}_end"] = 80.0
@@ -225,10 +210,6 @@ def test_data_through_is_newest_fitted_session_in_track_local_time() -> None:
 
 
 def test_compute_stint_anchor_uses_pit_exit_reading_on_the_rolling_clock() -> None:
-    """Schema v3: the stint starts with an out-lap from the pits. Its first
-    valid reading is the anchor, placed on the rolling clock (lap-relative
-    time minus the standstill before the car moved). Stints without a
-    from-pit out-lap keep the first-lap anchor."""
     base = {"session_id": "s", "car": "FJ"}
     laps = pd.DataFrame(
         [
@@ -351,9 +332,6 @@ def test_rolling_clock_and_flying_lookups_exclude_outlap_wait() -> None:
 
 
 def test_delta_t_targets_the_pressure_implied_gas_temperature() -> None:
-    """The model's observable is the gas temperature implied by pressure
-    from the pit-exit (T, P); the TPMS end temperature is only a fallback
-    when no anchor pressure exists."""
     laps = pd.DataFrame(
         {
             "t_air_c": [20.0, 20.0],
@@ -379,8 +357,6 @@ def test_delta_t_targets_the_pressure_implied_gas_temperature() -> None:
 
 
 def test_per_corner_q_lookup_and_outlap_corners() -> None:
-    """Schema v5 lookups: per-corner percentile of ``q_lap_{corner}`` for the
-    flying laps and per-corner median for the pit out-laps."""
     rows = []
     for i in range(10):
         rows.append(
@@ -440,10 +416,6 @@ def test_committed_hot_pressure_targets_match_the_team_numbers() -> None:
 
 
 def test_first_lap_anchor_is_stamped_at_the_readings_own_time() -> None:
-    """#371: when the masked TPMS streams leave a stint's out-lap without a
-    reading, the anchor is the next lap's first live reading, which comes
-    mid-lap. It is placed at its own first-valid time on the rolling clock
-    (from the lap's start, less any standstill), not at the lap's start."""
     base = {"session_id": "s", "car": "FJ", "stint_id": 1}
     laps = pd.DataFrame(
         [
@@ -487,9 +459,6 @@ def test_first_lap_anchor_is_stamped_at_the_readings_own_time() -> None:
 
 
 def _two_raw_car_laps() -> pd.DataFrame:
-    """Flying laps and a pit out-lap of two raw cars pooled as one ("P") at
-    track "t", plus a car that is not pooled ("solo"); the raw cars drive
-    with different heats and lap times."""
     rows = []
     for raw, q, lap_s, sessions in (
         ("A", 1.0, 60.0, 1),
@@ -562,8 +531,6 @@ def test_raw_car_entries_are_each_raw_cars_own_and_leave_the_pooled_tables(monke
 
 
 def test_raw_car_pace_curves_go_through_the_pooled_cars_shares(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
-    """A raw car's curve is its own laps simulated through the shares of
-    the car it is pooled under (the constants stay pooled)."""
     from motorsports_data_notebook.tire_model import pace_sim
 
     seen = {}
@@ -588,9 +555,6 @@ def test_apply_car_aliases_keeps_the_raw_car() -> None:
 
 
 def test_raw_car_entries_need_two_sessions_and_a_pace_curve(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
-    """The guard (rule (b)): a raw car has its own entry only with at least
-    two training sessions behind it and a pace curve; without them it has
-    none (heat, lap time, out-lap or curve), so it reads the pooled one."""
     from motorsports_data_notebook.tire_model import pace_sim
 
     assert wt.RAW_CAR_MIN_SESSIONS == 2 and wt.RAW_CAR_NEEDS_CURVE

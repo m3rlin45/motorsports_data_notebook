@@ -30,9 +30,6 @@ HZ = 5
 
 @pytest.fixture(autouse=True)
 def _sensor_frame() -> Iterator[None]:
-    """These synthetic sessions carry an accelerometer-like series and no GPS
-    family or sessions table, so they are fitted in the sensor's frame: what
-    is tested is the fit, which reads either frame alike (#376)."""
     with heat_frame.using(heat_frame.SENSOR):
         yield
 
@@ -50,14 +47,6 @@ def _make_stint(
     kappa: float = 0.0,
     discard_windows: tuple[int, ...] = (),
 ) -> pd.DataFrame:
-    """Write one session's timeseries parquet and return its lap rows.
-
-    ``discard_windows`` are 20 s windows of the session the sensor verdict
-    discards; the logged accelerations there are garbage (4 g), so a fit
-    that read them would be thrown far off.
-
-    ``p_exp`` > 0 generates the data with the pressure-dependent heat input
-    ``q · (P_ref / P(t))^n`` where ``P(t)`` is the gas-law pressure."""
     n_s = n_laps * LAP_S
     t_1hz = np.arange(n_s)
     g2 = 0.4 + 0.8 * np.sin(2 * np.pi * t_1hz / LAP_S) ** 2  # constant within each second
@@ -102,10 +91,6 @@ def _make_stint(
         w = np.floor(ts["t_session_s"].to_numpy() / 20.0).astype(int)
         ts.loc[np.isin(w, discard_windows), "lat_g"] = 4.0
     write_session_timeseries(root, sid, ts, windows=windows)
-    # The dataset is raw and the fit masks the TPMS streams on load; the
-    # production anchor is the first *live* reading of the cleaned laps.
-    # Mirror that: anchor where the masked series becomes finite (quantised
-    # pressure sits flat for the first seconds and reads as a stale prefix).
     masked = mask_stale_session_prefix(pa.Table.from_pandas(ts[["tpms_press_fl_bar"]]))
     pm = masked.column("tpms_press_fl_bar").to_numpy(zero_copy_only=False)
     k0 = int(np.argmax(np.isfinite(pm)))
@@ -122,11 +107,6 @@ def _make_stint(
             "t_eff_c": T_EFF,
         }
     )
-    # The anchor is the exact (T, P) pair at that instant. A noise-free
-    # quantised series first changes exactly at a step edge, where the TPMS
-    # reading is half a quantum (0.015 bar ≈ 1.8 K) off the true pressure —
-    # a worst case the stale rule lands on by construction here, not a
-    # property of the fit under test.
     for c in CORNERS:
         laps[f"t_anchor_{c}"] = t_anchor_s
         laps[f"t_start_{c}"] = float(T[i0])
@@ -154,8 +134,6 @@ def test_recovers_tau_and_k(tmp_path: Path, quantise: bool) -> None:
 
 
 def test_dropped_mid_stint_lap_keeps_the_clock(tmp_path: Path) -> None:
-    """A lap the usability filters removed still advances the stint clock and
-    heats the tire; only its observations are left out."""
     laps = pd.concat(
         [
             _make_stint(
@@ -176,7 +154,6 @@ def test_dropped_mid_stint_lap_keeps_the_clock(tmp_path: Path) -> None:
 
 
 def test_recovers_pressure_exponent(tmp_path: Path) -> None:
-    """Stints at different set pressures identify ``q ∝ (P_ref/P)^n``."""
     true_n = 1.2
     laps = pd.concat(
         [
@@ -202,7 +179,6 @@ def test_recovers_pressure_exponent(tmp_path: Path) -> None:
 
 
 def test_recovers_speed_pressure_constant(tmp_path: Path) -> None:
-    """A reading that drops with speed² is absorbed by κ, not by τ or K."""
     true_kappa = 8e-6
     laps = pd.concat(
         [
@@ -242,9 +218,6 @@ def test_segment_scored_reanchors_after_each_hole() -> None:
 
 
 def test_fit_trains_around_a_discarded_window(tmp_path: Path) -> None:
-    """A window the sensor verdict discarded leaves a hole in the heat input:
-    its seconds are not scored, the simulation restarts from the measured
-    state after it, and the fit still recovers the constants."""
     laps = pd.concat(
         [
             _make_stint(
@@ -271,8 +244,6 @@ def test_fit_trains_around_a_discarded_window(tmp_path: Path) -> None:
     holed = comp[comp["session_id"] == "s_tsukuba"]["lap_num"].unique()
     assert 180 // LAP_S not in holed and 0 in holed
 
-
-# ------------------------------------------------- running sums of _integrate
 
 RAIN_TAU_S = 200.0  # short wet τ: the heat terms grow like exp(t / τ) through a stint
 RAIN_STINT_S = 3500  # an hour's stint: exponents up to ~17.5, as in the rain design
@@ -304,9 +275,6 @@ def _bare_stint(
 
 
 def _lap_inputs(n: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(b, q, teff)`` per (second, corner) of one stint: ``b`` constant per
-    corner near the wet τ, ``q`` constant within each lap and varying lap to
-    lap (so a closed form holds lap by lap)."""
     rng = np.random.default_rng(seed)
     b = np.broadcast_to(1.0 / (RAIN_TAU_S * rng.uniform(0.9, 1.1, 4)), (n, 4)).copy()
     q_lap = rng.uniform(0.5, 1.5, (int(np.ceil(n / LAP_S)), 4))
@@ -315,8 +283,6 @@ def _lap_inputs(n: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def _rain_design(n_before: int) -> tuple[ss._Design, list[np.ndarray]]:
-    """``n_before`` long wet stints and then the stint under test (seed 0),
-    with their ``(b, q, teff)`` stacked in design order."""
     stints = [_bare_stint(f"s{i}", RAIN_STINT_S, 20.0 + i % 7) for i in range(n_before)]
     stints.append(_bare_stint("x", RAIN_STINT_S, T_START))
     d = ss._Design(stints, [("FJ", "wet")], {})
@@ -325,8 +291,6 @@ def _rain_design(n_before: int) -> tuple[ss._Design, list[np.ndarray]]:
 
 
 def test_integrate_is_local_to_the_stint() -> None:
-    """A stint's temperatures are bit for bit the same alone and after many
-    long stints: no running sum carries another stint's terms."""
     a = TRUE_K / TRUE_TAU
     alone, (b1, q1, te1) = _rain_design(0)
     T_alone = alone._integrate(np.full_like(b1, a), b1, q1, te1)
@@ -336,8 +300,6 @@ def test_integrate_is_local_to_the_stint() -> None:
 
 
 def test_integrate_matches_the_closed_form_in_a_large_design() -> None:
-    """Thirty hour-long wet stints (a running sum over all of them would
-    reach ~1e11) integrate to the closed form, lap by lap, to rounding."""
     a = TRUE_K / TRUE_TAU
     n_before = 30
     d, (b, q, te) = _rain_design(n_before)
@@ -358,9 +320,6 @@ def test_integrate_matches_the_closed_form_in_a_large_design() -> None:
 
 
 def test_sum_blocks_restart_at_stints_and_never_split_a_segment() -> None:
-    """The sums restart at every stint and at a re-anchored stretch no
-    segment reaches back over, and never between a row and its segment's
-    start."""
     n = 400
     seg = np.full((n, 4), -1, dtype=int)
     seg[320:] = 330  # the last stretch, re-anchored on its first scored second
@@ -373,11 +332,7 @@ def test_sum_blocks_restart_at_stints_and_never_split_a_segment() -> None:
         np.testing.assert_array_equal(block, block[d.seg_start[:, j]])
 
 
-# ------------------------------------------------- reuse across the folds
-
-
 def _three_sessions(root: Path) -> pd.DataFrame:
-    """Three sessions on two tracks, one with a discarded window."""
     return pd.concat(
         [
             _make_stint(root, "s_x", "tsukuba_2000", 6, quantise=False, kappa=8e-6),
@@ -389,8 +344,6 @@ def _three_sessions(root: Path) -> pd.DataFrame:
 
 
 def _fold(root: Path, laps: pd.DataFrame, held: str) -> dict:
-    """What a fold's fit reads of the sessions it trains on: the binned
-    stints (both binnings), the per-second fit on them and the speed terms."""
     own = laps[laps["session_id"] != held].reset_index(drop=True)
     stints = ss.build_stint_series(root, own)
     return {
@@ -401,7 +354,6 @@ def _fold(root: Path, laps: pd.DataFrame, held: str) -> dict:
 
 
 def _same(a: object, b: object) -> None:
-    """Bit for bit: arrays by their bytes (NaN included), the rest by ==."""
     if isinstance(a, np.ndarray):
         assert isinstance(b, np.ndarray) and a.dtype == b.dtype and a.shape == b.shape
         assert a.tobytes() == b.tobytes()
@@ -426,8 +378,6 @@ def _same(a: object, b: object) -> None:
 
 
 class TestReusingSessions:
-    """``reusing_sessions``: a session's stints are binned once for every
-    fold, and nothing of a fold reaches another."""
 
     def test_reused_bins_are_the_uncached_ones(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -481,8 +431,6 @@ class TestReusingSessions:
         assert len({k[6] for k in bins}) == 2  # the fit's heat input and the speed terms'
 
     def test_a_warm_memo_carries_nothing_of_a_held_out_session(self, tmp_path: Path) -> None:
-        """Fold A trains on s_x; fold B holds s_x out. Fold B with the memo
-        warm from fold A is bit for bit fold B in a fresh process."""
         import pickle
         import subprocess
         import sys
@@ -512,9 +460,6 @@ class TestReusingSessions:
     def test_a_session_laid_on_another_track_is_another_entry(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The laid and binned step is keyed by the track's identity: a fold
-        on a track built without some sessions would not read the committed
-        track's bins."""
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame
 
         from tests.tire_model.lapsim.test_car_gate import _oval_track
@@ -565,8 +510,6 @@ class TestReusingSessions:
     def test_a_series_is_laid_on_the_track_its_key_names(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The series kept for a track is the one laid on it, never one laid
-        on another track before (the series and the bins alike)."""
         import pyarrow as pa
 
         kin = pa.table(
@@ -613,8 +556,6 @@ class TestReusingSessions:
     def test_no_kinematics_without_a_sessions_table_is_none_in_a_block(
         self, tmp_path: Path
     ) -> None:
-        """As outside a block: a session with nothing to read is skipped, and
-        the missing sessions table is not asked for."""
         laps = _three_sessions(tmp_path)
         gone = laps.assign(session_id="nothing_here")
         with heat_frame.using(heat_frame.TYRES):
@@ -625,8 +566,6 @@ class TestReusingSessions:
 
 
 def test_stored_inputs_are_the_ones_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A session's own inputs kept as files for a run (storing_inputs) are
-    the ones read without the store, and read from the file the next time."""
     laps = _three_sessions(tmp_path)
     plain = _fold(tmp_path, laps, held="s_z")
     store = tmp_path / "store"
@@ -667,8 +606,6 @@ def test_a_folds_own_tracks_are_forgotten_after_it(
 
 
 def _solver_stints(seed: int = 0) -> list[ss.StintSeries]:
-    """Stints of two cars, dry and wet, with holes that re-anchor the
-    simulation: enough of every part of the per-second design to solve."""
     rng = np.random.default_rng(seed)
     out = []
     plan = [("A", "dry")] * 3 + [("B", "dry")] * 2 + [("A", "wet")] * 3
@@ -743,7 +680,6 @@ def _dry_design(stints: list[ss.StintSeries]) -> ss._Design:
 
 
 def _cell_by_cell_pattern(d: ss._Design):  # type: ignore[no-untyped-def]
-    """The sparsity as it was first built, entry by entry (the reference)."""
     from scipy.sparse import lil_matrix
 
     mask = d.fin & (d.cell >= 0)[:, None]
@@ -806,8 +742,6 @@ class TestTheSolveToTheLastBit:
                 assert _bits(getattr(got, name), getattr(ref, name))
 
     def test_a_car_labelled_empty_is_a_car_of_its_own(self) -> None:
-        """A parameter of the car labelled ``""`` reads that car's rows only
-        (the pattern built entry by entry took an empty label for no car)."""
         import dataclasses
 
         dry = [s for s in _solver_stints() if s.condition == "dry"]
@@ -880,10 +814,6 @@ class TestTheSolveToTheLastBit:
     def test_a_design_no_stage_reads_whole_is_scipys(
         self, monkeypatch: pytest.MonkeyPatch, extra: dict
     ) -> None:
-        """A design whose residuals read what no stage reads (the pressure
-        exponent, the cooling's speed slope, a held weight of the road in
-        the sink) is not staged, and its fit is the one scipy's own
-        differences give, to the last bit."""
         import dataclasses
         import pickle
 

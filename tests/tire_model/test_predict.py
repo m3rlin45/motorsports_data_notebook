@@ -20,15 +20,7 @@ from motorsports_data_notebook.tire_model.predict import (
 
 
 def _minimal_model() -> dict:
-    """Synthetic model exercising the fallback chain.
-
-    - Cars: "ToyCar" and "OtherCar"
-    - Tracks: "track_a" (anchor), "track_b"
-    - Conditions: dry (covered for ToyCar + OtherCar) + wet (covered for ToyCar only)
-    - K_buckets cover every (ToyCar, corner, dry) and (ToyCar, corner, wet);
-      only (OtherCar, rr, dry) is present so the OtherCar (car) fallback is
-      exercised on other corners.
-    """
+    """Synthetic model exercising the fallback chain."""
     return {
         "schema_version": SCHEMA_VERSION,
         "model_form": "T_hot - T_eff = K * g2_typ * (1 - exp(-t/tau_sec))",
@@ -217,8 +209,6 @@ def test_predict_exact_bucket_match() -> None:
 
 
 def test_predict_wet_uses_wet_K() -> None:
-    """The wet K (20-26 K/G²) is much lower than dry (50-65), so the predicted
-    hot temp must drop and the resulting cold pressure must rise."""
     model = _minimal_model()
     dry = predict_cold_pressure(
         track="track_a",
@@ -262,7 +252,6 @@ def _without_wet(model: dict) -> dict:
 
 
 def test_predict_wet_with_no_wet_data_falls_back_to_dry_K() -> None:
-    """With no wet entries the chain walks wet → dry."""
     result = predict_cold_pressure(
         track="track_a",
         car="ToyCar",
@@ -277,8 +266,6 @@ def test_predict_wet_with_no_wet_data_falls_back_to_dry_K() -> None:
 
 
 def test_an_old_artifacts_damp_rows_are_never_read() -> None:
-    """An artifact made before 2026-12-12 carries a third condition, damp:
-    the wet falls back to the dry past it, as if it were not there."""
     model = _without_wet(_minimal_model())
     for name in ("K_buckets", "tau_sec_by_car_corner_cond"):
         model[name] = model[name] + [
@@ -317,7 +304,6 @@ def test_a_condition_other_than_dry_or_wet_is_rejected(condition: str) -> None:
 
 
 def test_predict_falls_back_to_car_level_when_corner_missing() -> None:
-    """OtherCar only has K[rr, dry]; FL/FR/RL fall back to (car, corner) or (car)."""
     model = _minimal_model()
     result = predict_cold_pressure(
         track="track_a",
@@ -411,10 +397,6 @@ def test_predict_cold_uses_t_air_not_t_eff_for_gay_lussac() -> None:
 
 
 def test_predict_cold_tire_temp_is_the_warmup_initial_condition() -> None:
-    """The entered current tire temperature is used twice, consistently: as
-    the Gay-Lussac cold side and as the warmup curve's starting point. A
-    tire still warm from the previous run ends the lap hotter than one that
-    started at air temperature, by the decayed start excess."""
     model = _minimal_model()
     base = predict_cold_pressure(
         track="track_a",
@@ -457,8 +439,6 @@ def test_predict_cold_tire_temp_is_the_warmup_initial_condition() -> None:
         _model=model,
     )
     assert lap0["fl"].predicted_hot_temp_c == pytest.approx(25.0)
-    # Cold pressure HIGHER for a warmer cold-side (P/T constant ⇒ larger
-    # T_cold ⇒ larger P_cold for the same P_hot/T_hot)
     assert p_warm.cold_pressure_bar > p_base.cold_pressure_bar
 
 
@@ -514,11 +494,7 @@ def test_load_model_rejects_unsupported_schema_versions(tmp_path: Path, artifact
         _load_model(tmp_path)
 
 
-# ---------- Target-lap-time feature ----------
-
-
 def _model_with_pace_curve() -> dict:
-    """Minimal model + pace block: track_a/ToyCar/dry carries a curve."""
     model = _minimal_model()
     model["g2_lap_time_model"] = {
         "method": "uniform_scaled_lap_shares",
@@ -609,8 +585,6 @@ def test_target_beyond_curve_range_clamps_to_endpoint() -> None:
 
 
 def test_per_corner_curve_scales_each_corner_by_its_own_series() -> None:
-    """A simulated-lap curve carries g2_by_corner: a corner with its own
-    series uses it, a corner without falls back to the corner-mean g2."""
     model = _model_with_pace_curve()
     for r in model["g2_typ_by_track_car_cond"]:
         if "g2_vs_lap_time" in r:
@@ -674,9 +648,6 @@ def test_nonpositive_target_lap_time_raises() -> None:
             target_lap_time_s=0.0,
             _model=model,
         )
-
-
-# ---------- Compound-aware K ----------
 
 
 def _model_with_compound_k() -> dict:
@@ -773,9 +744,6 @@ def test_compound_k_condition_chain_falls_back_to_dry() -> None:
 
 
 def test_compound_without_a_wet_k_takes_the_cars_wet_k_times_its_multiplier() -> None:
-    """Off the dry, a compound with no K of the condition takes the car's
-    fitted K of the condition times the compound's multiplier, before the
-    compound's dry K."""
     model = _model_with_compound_k()
     model["K_compound_multipliers"] = [{"car": "ToyCar", "compound": "A052", "multiplier": 1.1}]
     p = _predict_compound(model, "wet")
@@ -830,8 +798,6 @@ def test_compound_k_in_the_dry_is_unchanged_by_the_multiplier_step() -> None:
 
 
 def test_compound_skips_a_car_wet_k_from_a_prior() -> None:
-    """A car K bucket from the prior is not a fitted K: the compound's dry
-    K answers."""
     model = _model_with_compound_k()
     model["K_compound_multipliers"] = [{"car": "ToyCar", "compound": "A052", "multiplier": 1.1}]
     for b in model["K_buckets"]:
@@ -843,8 +809,6 @@ def test_compound_skips_a_car_wet_k_from_a_prior() -> None:
 
 
 def test_unknown_compound_in_the_wet_takes_the_cars_wet_k() -> None:
-    """A compound the model has no K for at all reads the car's wet K
-    (multiplier 1.0), the same number as without a compound."""
     model = _model_with_compound_k()
     p = _predict_compound(model, "wet", compound="RE-71RS")
     car_wet = _predict_compound(model, "wet", compound=None)
@@ -853,9 +817,6 @@ def test_unknown_compound_in_the_wet_takes_the_cars_wet_k() -> None:
 
 
 def test_predict_integrates_the_outlap_first_when_the_artifact_has_one() -> None:
-    """With an out-lap table, lap N is preceded by the bucket's typical
-    out-lap from the typed start temperature; --no-outlap and a missing
-    table reproduce the single-segment behaviour."""
     model = _minimal_model()
     base = predict_cold_pressure(
         track="track_a",
@@ -913,9 +874,6 @@ def test_predict_integrates_the_outlap_first_when_the_artifact_has_one() -> None
 
 
 def test_schema_v5_per_corner_intensity_is_used_with_fallback() -> None:
-    """A ``q_typ_by_corner`` entry drives each corner with its own driving
-    intensity (and ``outlap_q_by_corner`` its own out-lap); entries without
-    the fields keep the corner-blind ``g2_typ`` / ``outlap_g2``."""
     model = _minimal_model()
     model = dict(model)
     entries = []
@@ -972,13 +930,7 @@ def test_schema_v5_per_corner_intensity_is_used_with_fallback() -> None:
     assert len({round(p.g2_typ, 9) for p in plain.values()}) == 1
 
 
-# ---------- logged entries per raw car (#383) ----------
-
-
 def _raw_car_model() -> dict:
-    """``_minimal_model`` with ToyCar the pooled name of two raw cars, RawA
-    and RawB; RawA has its own dry entry at track_a (heat, lap time, a
-    pace curve, an out-lap) and nothing in the wet, RawB none."""
     model = dict(_minimal_model())
     model["car_aliases"] = {"RawA": "ToyCar", "RawB": "ToyCar"}
     model["outlap_typ_by_track_car_cond"] = [
@@ -1054,14 +1006,10 @@ def test_a_raw_car_without_its_own_entry_reads_the_pooled_one() -> None:
     model = _raw_car_model()
     for kw in ({}, {"track": "track_b"}, {"track_condition": "wet"}):
         assert _predict(model, "RawB", **kw) == _predict(model, "ToyCar", **kw)
-    # the condition chain comes first: RawA's wet reads the pooled wet
-    # entry, not its own dry one ...
     wet = _predict(model, "RawA", track_condition="wet")
     pooled = _predict(model, "ToyCar", track_condition="wet")
     assert wet.g2_typ == pooled.g2_typ == pytest.approx(0.6)
     assert wet.lap_time_typ_s == pooled.lap_time_typ_s == 65.0
-    # ... and each table walks the chain alone: with no wet out-lap at all,
-    # the dry step reads RawA's own out-lap before the pooled one
     assert wet.outlap_source == pooled.outlap_source == "fallback(dry)"
     assert (wet.outlap_time_s, pooled.outlap_time_s) == (80.0, 90.0)
 
@@ -1079,8 +1027,6 @@ def test_an_artifact_without_raw_car_tables_answers_a_raw_car_as_before() -> Non
 
 
 def test_the_track_fallbacks_average_the_pooled_entries_only() -> None:
-    """A car with no entry at a track reads the mean of the pooled entries
-    there; the raw cars' rows are not counted twice."""
     from motorsports_data_notebook.tire_model.predict import _lookup_g2, _lookup_lap_time
 
     model = _raw_car_model()
@@ -1101,8 +1047,6 @@ def test_the_track_fallbacks_average_the_pooled_entries_only() -> None:
 
 
 def test_the_committed_artifact_answers_each_raw_car_as_its_pooled_car() -> None:
-    """Until a retrain writes the raw-car tables, a raw car name gives the
-    pooled car's prediction everywhere, as the calculators have always had it."""
     from motorsports_data_notebook.tire_etl.paths import default_dataset_root
 
     path = default_dataset_root() / "tire_model.json"
@@ -1119,12 +1063,6 @@ def test_the_committed_artifact_answers_each_raw_car_as_its_pooled_car() -> None
                 assert _predict(model, raw, **kw) == _predict(model, pooled, **kw)
 
 
-# ------------------------------------------------- simulated entries (cutover)
-
-#: RawA's dry entry simulated (the cutover's rows, schema §9: beside the
-#: logged ones, which stay): 14 knots from 50 s to 76 s, supported from 54 s
-#: to 70 s, at a fed-use lap time of 57 s; its out-lap stays logged. The
-#: same numbers as the ports' tests.
 SIM_KNOTS = [50.0 + 2 * i for i in range(14)]
 SIM_TYP = 57.0
 
@@ -1209,10 +1147,6 @@ def test_a_lap_time_faster_than_the_table_is_answered_at_its_fastest_knot() -> N
 
 
 def test_a_sim_row_answers_its_exact_condition_only_whatever_its_place() -> None:
-    """Schema §9: a simulated row sits beside the logged one and answers
-    only its exact condition; every other step reads logged rows, so a wet
-    cell without a simulated row of its own reads what it reads today, and
-    so does a saved pooled car."""
     from motorsports_data_notebook.tire_model.predict import _lookup_g2, _lookup_lap_time
 
     for sim_first in (False, True):
@@ -1225,16 +1159,12 @@ def test_a_sim_row_answers_its_exact_condition_only_whatever_its_place() -> None
             model[name] = [r for r in model[name] if r["condition"] != "wet"]
         return model
 
-    # with the pooled wet rows gone, RawA's wet falls back to its own dry
-    # rows: the logged ones, as today, not the simulated one beside
     today, sim = strip(_raw_car_model()), strip(_sim_model())
     for cond in ("wet",):
         p = _predict(sim, "RawA", track_condition=cond, target_lap_time_s=61.0)
         assert p == _predict(today, "RawA", track_condition=cond, target_lap_time_s=61.0)
         assert p.g2_pace_source == "curve" and not p.uses_simulation
         assert _lookup_g2(sim, "track_a", "RawA", cond)[2] == "fallback(dry)"
-    # with them, the pooled wet entry, as today; and a saved pooled car reads
-    # the pooled logged rows
     for car, conds in (("RawA", ("wet",)), ("ToyCar", ("dry", "wet"))):
         for cond in conds:
             kw = dict(track_condition=cond, target_lap_time_s=61.0)
@@ -1266,9 +1196,6 @@ def test_logged_rows_carry_no_attribution() -> None:
 
 
 def test_the_averaged_fallbacks_read_logged_rows_only() -> None:
-    """The lead's ruling of 2026-11-27: a car without an entry of its own
-    reads the mean of the logged rows only, a step with none is skipped,
-    and an averaged answer is never simulated."""
     from motorsports_data_notebook.tire_model.predict import _lookup_g2, _lookup_lap_time
 
     def heat(model: dict, track: str, cond: str) -> dict:
@@ -1296,14 +1223,12 @@ def test_the_averaged_fallbacks_read_logged_rows_only() -> None:
             r["source"] = "sim"
     value, n, step = _lookup_g2(model, "track_a", "Nobody", "dry")
     assert step == "global" and value == pytest.approx(0.7) and n == 0
-    # and the lap time the same: a simulated row is no term of an average
     for r in model["lap_time_typ_by_track_car_cond"]:
         r["source"] = "sim"
     assert _lookup_lap_time(model, "track_a", "Nobody", "dry") == (90.0, 0, "global")
 
 
 def test_committed_model_matches_web_parity_fixture() -> None:
-    """The checked-in fixture matches the reference predictor on the deployed model."""
     from motorsports_data_notebook.tire_etl.paths import default_dataset_root
 
     path = default_dataset_root() / "tire_model.json"

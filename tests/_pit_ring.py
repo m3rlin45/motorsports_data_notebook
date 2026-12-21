@@ -1,18 +1,3 @@
-"""A synthetic pit lane beside the test rings of test_track_outline and
-test_track3d (radius 100 m about a point near Fuji's gate, or with ``centre``
-and ``plane`` about another, e.g. :data:`OKAYAMA` near Okayama's, driven clockwise,
-7 m each side of the centre line, the left side outside; cross-slope 0.04,
-left higher; the centre's height 500 + 3·sin(2πs/lap)).
-
-The lane runs inside the ring (on the track's right) from track s 100 m to
-300 m. Across each mouth (track s 100-115 and 285-300) its left edge is the
-track's right edge (radius 93 m) and the lane widens from nothing to 5 m;
-between, a 2 m wall stands between the two (the lane's left edge at radius
-91 m). The lane continues the track's plane, so the two meet without a step.
-A line between a fast and a working lane 1 m right of the lane's centre
-line over track s 140-260, a line across the lane at its s 30 m (the
-pit-entry speed-limit line) and at 30 m before its end (the exit's)."""
-
 from __future__ import annotations
 
 import math
@@ -25,7 +10,6 @@ RADIUS = 100.0
 HALF = 7.0
 CS = 0.04
 CENTRE = (35.3722, 138.9271)
-#: A centre near Okayama's gate, in plane rectangular V.
 OKAYAMA = (34.9150, 134.2210)
 T0, T1, MOUTH = 100.0, 300.0, 15.0
 WALL = 2.0
@@ -40,8 +24,6 @@ def ring_z(track_s: np.ndarray, radius: float = RADIUS) -> np.ndarray:
 def ring_pit(
     radius: float = RADIUS, centre: tuple[float, float] = CENTRE, plane=sv.PLANE_VIII
 ) -> dict[str, np.ndarray]:
-    """The pit lane's table (the columns of :data:`.survey_pit.PIT_TABLE_COLUMNS`
-    that the builders read)."""
     e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), plane)
     edge = radius - HALF  # the track's right edge
     ts = np.arange(T0, T1 + 1e-9, 0.05)
@@ -105,8 +87,6 @@ def ring_xy_to_latlon(
     centre: tuple[float, float] = CENTRE,
     plane=sv.PLANE_VIII,
 ):
-    """Latitude and longitude of points ``r`` metres from the ring's centre
-    at the angle of track arc length ``track_s``."""
     e0, n0 = sv.latlon_to_jpc(np.array([centre[0]]), np.array([centre[1]]), plane)
     a = -np.asarray(track_s, float) / radius
     return sv.jpc_to_latlon(e0[0] + r * np.cos(a), n0[0] + r * np.sin(a), plane)

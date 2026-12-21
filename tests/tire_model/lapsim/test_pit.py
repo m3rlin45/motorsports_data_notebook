@@ -1,5 +1,3 @@
-"""Pit-exit join and vertical curvature (asked of the track by #206)."""
-
 from __future__ import annotations
 
 import warnings
@@ -33,9 +31,6 @@ def build(tmp_path):
 
 
 def _outlap(join_s: float, side_m: float = 9.0):
-    """An out-lap that runs ``side_m`` to the right of the track from 250 m
-    before the line, crosses the line's position and merges at ``join_s``
-    over 40 m, then follows the track to the line."""
     s = np.concatenate([np.arange(-250.0, 0.0, 1.0), np.arange(0.0, LENGTH_M, 1.0)])
     x, y, h = stadium(s)
     blend = np.clip((join_s - s) / 40.0, 0.0, 1.0)  # 1 before the merge, 0 after it
@@ -54,7 +49,6 @@ class TestPitJoin:
         assert hit is not None
         s_join, rolling, v_join = hit
         assert v_join in (12.0, 25.0)  # the out-lap's own speed where it joins
-        # inside the build laps' band (about 1 m) near the end of the 40 m merge
         assert 140.0 < s_join < 185.0
         assert rolling == pytest.approx((250.0 + s_join) / 12.0, rel=0.05)
 
@@ -114,7 +108,6 @@ def _percentiles(a, q):
 
 
 class TestColumnPercentiles:
-    """The build band's percentiles, every column at once."""
 
     QS = (1, 99, 0, 100, 50, 37.5, 2.0)
 

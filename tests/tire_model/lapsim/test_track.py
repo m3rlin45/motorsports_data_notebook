@@ -1,5 +1,3 @@
-"""The track profile (lap simulation B2)."""
-
 from __future__ import annotations
 
 import math
@@ -78,7 +76,6 @@ class TestLineTools:
         s_true = np.linspace(0.0, LENGTH_M, 358)
         x, y, _ = stadium(s_true)
         x[-1], y[-1] = x[0], y[0]
-        # a lap beside the line, with points off both ends, a bad guess and one without a fix
         s_lap = np.sort(rng.uniform(-30.0, LENGTH_M + 30.0, 900))
         px, py, _ = stadium(s_lap)
         px, py = px + rng.normal(0.0, 3.0, px.size), py + rng.normal(0.0, 3.0, py.size)
@@ -97,7 +94,6 @@ class TestLineTools:
         s = np.linspace(3.0, 101.0, 200)  # starts 3 m late, ends 1 m past the line
         out = trk._bin_series(s, s + 10.0, grid, lap_m=100.0, wrap_value=7.0)
         assert out[2:] == pytest.approx(grid[2:] + 10.0)
-        # s = 0 is s = 100 one lap on, less what the value gains over a lap
         assert out[0] == pytest.approx(110.0 - 7.0)
         assert np.isnan(out[1])  # 2 m: neither end of the lap covers it
         assert np.isnan(trk._bin_series(s, s, grid)[0])
@@ -177,7 +173,6 @@ class TestFill:
 
     @staticmethod
     def _excursion(s: np.ndarray, size: float) -> np.ndarray:
-        # the course leaves the truth and comes back: no net turning
         u = (s - 800.0) / 15.0
         return size * u * np.exp(-u * u)
 
@@ -188,7 +183,6 @@ class TestFill:
         assert len(fills) == 1  # both lobes in one zone
         assert fills[0]["s_from"] < 780.0 and fills[0]["s_to"] > 820.0
         zone = (s >= fills[0]["s_from"]) & (s <= fills[0]["s_to"])
-        # the course change across the zone is still the Doppler one
         assert np.sum(filled[zone]) == pytest.approx(np.sum(bad[zone]))
         assert np.array_equal(filled[~zone], bad[~zone])
         assert np.abs(filled - truth).max() < 0.05 * np.abs(bad - truth).max()
@@ -233,12 +227,10 @@ class TestBuild:
         assert np.sum(model.kappa_heat) * model.ds_m == pytest.approx(2 * math.pi, abs=1e-6)
         assert [c["sign"] for c in model.corners] == [1, 1]
         assert model.corners[0]["turn_angle"] == pytest.approx(180.0, abs=4.0)
-        # a lap can miss the bin at the line itself by a fraction of a metre
         assert np.median(model.n_laps) == 12 and model.n_laps.min() >= 6
         assert model.alt_m == pytest.approx(20.0, abs=1e-3)
         assert np.abs(model.grade).max() < 1e-6
         assert np.isfinite(model.kappa_se).all() and np.median(model.kappa_se) < 5e-4
-        # the stored line is the circuit
         sx, sy, _ = stadium(s)
         assert np.hypot(model.x_m - sx, model.y_m - sy).max() < 1.5
         assert model.meta["built_from"] == {
@@ -277,7 +269,6 @@ class TestBuild:
         load = trk.load_kinematics
 
         def load_rotated(root, sid):
-            # The loader has already rotated the samples into vehicle axes.
             kin = load(root, sid)
             assert kin is not None
             src = kin.schema.get_field_index("lat_source")
@@ -293,8 +284,6 @@ class TestBuild:
             assert after.lat_g == pytest.approx(before.lat_g / 0.95)
 
     def test_kept_traces_build_the_same_tracks(self, tmp_path, monkeypatch):
-        """With the traces kept (``keeping_traces``) a build is the one made
-        without, whatever left out before; each session's GPS is read once."""
         root = _dataset(tmp_path)
         gone = ["2026-01-10_s0"]
         plain = [
@@ -329,9 +318,6 @@ class TestBuild:
     def test_a_line_projected_on_before_is_read_and_not_projected_again(
         self, tmp_path, monkeypatch
     ):
-        """The open first projection's rows are kept by the line and the lap:
-        a build that shares its fastest lap with one before reads them, and
-        every build is the one made without anything kept."""
         root = _dataset(tmp_path)
         whole = trk.build_track_model(root, LAYOUT_ID, inertial=False, n_boot=0)
         fastest = min(whole.laps, key=lambda lap: lap.lap_time_s).session_id
@@ -353,8 +339,6 @@ class TestBuild:
             kept = trk.build_track_model(
                 root, LAYOUT_ID, inertial=False, n_boot=0, exclude_session_ids=gone
             ).model
-        # the open line's rows were all there; the two closed ones move the
-        # line (offsets alone) and the last is the build's
         assert [c for c, _, _ in projected] == [True, True]
         assert [o for _, _, o in projected] == [True, False]
         for a, b in ((whole.model, again), (plain, kept)):
@@ -427,7 +411,6 @@ class TestWetBasis:
         assert {lap.session_id[-3:] for lap in dry.laps} == {"dry"}
         assert {lap.session_id[-3:] for lap in wet.laps} == {"wet"}
         assert len(wet.laps) == 36
-        # the same road at a slower pace
         assert wet.model.length_m == pytest.approx(dry.model.length_m, rel=2e-3)
         assert np.median(wet.speed_median / dry.speed_median) == pytest.approx(1 / 1.1, rel=0.01)
         assert trk.model_summary(wet.model)["basis"] == "wet"

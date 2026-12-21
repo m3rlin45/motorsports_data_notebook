@@ -1,5 +1,3 @@
-"""Checks for Motegi's full road course. No live GSI tiles needed."""
-
 from pathlib import Path
 
 import numpy as np
@@ -81,7 +79,6 @@ def test_both_underpasses_continue_beneath_oval():
         for side in ("left", "right"):
             assert c[f"{side}_bridged"][a:b].all()
     assert np.all(c["grade"][4120:4175] < -0.015)
-    # The raw DEM grid contains the spurious step under the second bridge.
     assert np.max(c["z_section_m"][4120:4175] - track.z[4120:4175]) > 0.5
 
 

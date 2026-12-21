@@ -1,5 +1,3 @@
-"""Production's heat chain on one lap (lap simulation, #205 / #206)."""
-
 from __future__ import annotations
 
 import math
@@ -41,7 +39,6 @@ class TestBins:
         assert bins.v_ms == pytest.approx(30.0)
 
     def test_positive_parts_are_taken_before_the_mean(self):
-        # a second that holds as much drive as braking has both, not neither
         t, v, lat, lng = _series()
         lng = np.where(np.arange(t.size) % 2 == 0, 0.5, -0.5)
         bins = heat.bin_1s(t, v, lat, lng, 100.0, 110.0)
@@ -137,7 +134,6 @@ CAR = sv.SolverCar(mu_y=1.2, mu_b=1.0, p_specific=100.0, c_drag=3.36e-4)
 
 
 class TestSimulatedLap:
-    """Production's chain on a simulated lap (gate D1 of #206)."""
 
     def test_a_steady_circle_is_the_share_model(self):
         prof = sv.Profile.flat(np.full(300, 1 / 60.0), 2.0)
@@ -182,7 +178,6 @@ class TestSimulatedLap:
         assert lng == pytest.approx(0.04, abs=1e-3)  # a steady climb: no dV/dt, the grade
         assert lat == pytest.approx(sim.lat_tyre_g[0], rel=1e-6)  # what the tyres hold
         assert sim.lat_tyre_g[0] < sim.lat_g[0]  # the bank carries the rest
-        # a lap that is slow in one half: the mean over time, not over distance
         both = sv.simulate_lap(_oval(), CAR, 1.0)
         _, v, _, _ = heat.sim_series(both)
         by_time = float(np.sum(both.v_ms * both.dt_s) / both.dt_s.sum())

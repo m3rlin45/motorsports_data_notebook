@@ -1,5 +1,3 @@
-"""The operators' published geometry and the check against it (gate B2)."""
-
 from __future__ import annotations
 
 import math
@@ -35,7 +33,6 @@ class TestTranscription:
         els = dr.DRAWINGS["sodegaura"]["elements"]
         turn = sum(e["sign"] * math.degrees(e["arc_m"] / e["radius_m"]) for e in els)
         assert turn == pytest.approx(360.0, abs=0.1)
-        # stations are consistent with the element lengths
         assert els[1]["station_m"] - (els[0]["station_m"] + els[0]["arc_m"]) == pytest.approx(156.4)
         assert els[9]["radius_m"] == 55  # printed R=55; 65 would break the closure by 25°
 
@@ -72,7 +69,6 @@ class TestTools:
         assert len(pieces) == 4
         assert sum(p["turn_deg"] for p in pieces) == pytest.approx(360.0, abs=0.1)
         assert pieces[0]["turn_deg"] == pytest.approx(57.1, abs=0.1)  # the 95R alone
-        # the last piece runs through the start line and holds the first corner
         assert pieces[-1]["station_to_m"] > dr.DRAWINGS["sodegaura"]["length_m"]
         assert pieces[-1]["turn_deg"] == pytest.approx(93.1, abs=0.1)
 
@@ -109,7 +105,6 @@ class TestAgainstDrawing:
         assert row["sequence_matches"] and row["groups_drawing"] == 1
         assert row["turn_pieces"] == 2
         assert abs(row["turn_worst_deg"]) < 2.0
-        # driven on the 50 m centre line of a 10 m wide track: 50 / 45
         assert row["apex_vs_inside_edge_min"] == pytest.approx(RADIUS_M / 45.0, rel=0.05)
         assert "Net turning between long straights" in text
 
@@ -119,8 +114,6 @@ class TestAgainstDrawing:
         )
         item = {i.name: i for i in good.items}["Against the operators' drawings"]
         assert item.passed is True
-        # the same circuit drawn turning left, and one drawn with 80 m
-        # corners: the driven 50 m apex would be inside its inside edge
         wide = _stadium_drawing()
         for el in wide["elements"]:
             el["radius_m"], el["arc_m"] = 80.0, math.pi * 80.0

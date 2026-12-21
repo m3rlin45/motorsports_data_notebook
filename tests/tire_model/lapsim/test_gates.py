@@ -1,5 +1,3 @@
-"""Gate B1 of the lap simulation (`lapsim check-geometry`)."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -79,7 +77,6 @@ class TestCheckGeometry:
         assert items["Gyro scale spread"].passed is True
         assert items["Lag removed"].passed is None
         assert items["Build population"].passed is None
-        # one flagged lap of nine is over the 2 % bound
         assert items["Flagged laps"].passed is False
         assert "1 of 9 clean laps" in items["Flagged laps"].measured
         assert not report.passed
@@ -100,7 +97,6 @@ class TestCheckGeometry:
         build = build[build["in_build"]]
         prof = gates.path_excess_profile(root, build, LAYOUT_ID, bin_m=100.0)
         assert prof.attrs["n_laps"] == len(build)
-        # exact positions and speeds: no bin gains more than a few centimetres
         assert prof["excess_m"].abs().max() < 0.2
 
     def test_report_passes_when_every_gated_item_does(self):

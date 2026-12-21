@@ -1,5 +1,3 @@
-"""Tests for compound label loading + normalization (tire_model.compounds)."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -93,8 +91,6 @@ class TestLoadCompoundLabels:
             ],
         )
         out = load_compound_labels(tmp_path).set_index("session_id")
-        # One tire per run: fl column resolves first (fronts and rears
-        # always agree in real data).
         assert out.loc["s1", "compound"] == "A052"
         # Unmapped set -> no label at all for that session
         assert "s2" not in out.index

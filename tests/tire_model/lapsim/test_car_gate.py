@@ -1,5 +1,3 @@
-"""Gate C2 through the solver (lap simulation C2)."""
-
 from __future__ import annotations
 
 import json
@@ -24,7 +22,6 @@ CAR = sv.SolverCar(mu_y=1.2, mu_b=1.0, p_specific=100.0, c_drag=3.36e-4)
 
 
 def _oval_track(key="oval", straight=900.0, radius=60.0, ramp=40.0, ds=2.0):
-    """A stadium as a track: long enough straights to pass 50 m/s."""
     arc = math.pi * radius - ramp
     piece = np.concatenate(
         [
@@ -101,7 +98,6 @@ class TestDrive:
     def test_a_lap_gets_its_days_powertrain_shift_point_and_air(self):
         air = pd.DataFrame({"rho": [1.25], "cf": [0.95]}, index=["cold"])
         drive = cg.Drive(_two_engine_model(), air=air, shifts={"2025-08-01": 7050.0})
-        # the Inferno 86's engines are told apart by the date
         old = drive.car("Inferno 86", "2025-08-01", "cold")
         assert old.gears == (5.0, 6.5) and old.shift_rpm == 7050.0
         assert old.power_scale == pytest.approx(1 / 0.95)
@@ -132,7 +128,6 @@ class TestDrive:
         level = drive.but(bank=False)
         assert level.bank is False and level.but(power_scale=0.9).bank is False
         assert cg.profile_of(level, track).bank is None
-        # the reference laps are driven on it: the same lap times want less of the grip
         best = pd.DataFrame({"layout_id": ["oval"], "date": ["d"], "lap_time_s": [60.0]})
         flat = cg.reference_u(level, {"oval": track}, best)["oval"]["u_ref"]
         assert cg.reference_u(drive, {"oval": track}, best)["oval"]["u_ref"] < flat - 0.01
@@ -181,8 +176,6 @@ class TestConvention:
             assert set(refs[layout]["by_day"]) == {"2026-01-10", "2026-01-11", "2026-01-12"}
 
     def test_each_day_is_driven_as_it_was(self):
-        # a day driven with later shifts is a faster lap at the same grip:
-        # read with its own shift point its u is the same as the other day's
         track = _oval_track()
         early, late = replace(GEARED, shift_rpm=6400.0), GEARED
         best = pd.DataFrame(
@@ -229,7 +222,6 @@ class TestConvention:
 
 
 class TestSetLimit:
-    """``mu_y`` at the car's limit, the knob the driver's use of it (#312)."""
 
     USE = {"brake_use": 0.8, "brake_use_ellipse": 0.5}
 
@@ -251,8 +243,6 @@ class TestSetLimit:
         assert got.grip["mu_y"] == 1.5 and got.grip["mu_b"] == 1.0
         assert got.meta["mu_y_apex_table"] == 1.35 and "limit" in got.meta["mu_y_source"]
         for layout in tracks:
-            # about 1.2 of 1.5; not exactly, for mu_b did not rise with mu_y and the
-            # knob lowers both
             assert 0.79 < refs[layout]["u_ref"] < 0.83
             assert got.ref_u[layout][0] == pytest.approx(refs[layout]["u_ref"], abs=1e-4)
         assert got.meta["use_ref"] == pytest.approx(
@@ -275,7 +265,6 @@ class TestSetLimit:
             raised.driver = dict(self.USE)
             raised.grip["mu_y_limit"] = limit
             got, _ = cg.set_limit(raised, {"a": track}, best)
-            # the share of mu_b rises as mu_y does: the same braking in g at the same lap
             assert got.driver["brake_use"] == pytest.approx(0.8 * limit / 1.2)
             assert got.driver["brake_use_ellipse"] == 0.5
             solved = sv.solve_laps(track, sv.SolverCar.from_model(got), times)
@@ -347,7 +336,6 @@ class TestAtLimitAndMaxDriver:
         row = rows[0]
         assert row["best_lap_s"] == pytest.approx(laps["lap_time_s"][1]) and row["date"] == "d2"
         assert row["borrowed"] and "none" not in row
-        # every use at 1 and the brakes at the car's limit: faster than a lap at 0.95 of it
         at_limit = sv.lap_time(track, sv.SolverCar.from_model(model, brake_use=False), 1.0)
         assert row["m20"] == pytest.approx(at_limit / row["best_lap_s"] - 1.0, abs=1e-9)
         assert row["m20"] < 0.0 < row["low"]  # a limit under what the lap used is slower
@@ -395,13 +383,10 @@ class TestBestSegments:
 
 
 class TestBrakingUse:
-    """How the driver brakes, read from speed traces at each lap's own u."""
 
     USE = {"brake_use": 0.8, "brake_use_ellipse": 0.4}
 
     def _driven(self):
-        """Two ovals whose corners come on slowly (braking under every share
-        of lateral), a model with a braking use, and laps it drove."""
         tracks = {
             "a": _oval_track("a", straight=600.0, radius=100.0, ramp=200.0),
             "b": _oval_track("b", straight=500.0, radius=70.0, ramp=160.0),
@@ -447,7 +432,6 @@ class TestBrakingUse:
         tracks, model, laps = self._driven()
         own = laps["a"]
         assert len(own.frame) == 13 and set(own.lap) == set(range(13))
-        # braking force over the load: what slows the car less the drag, never over the level
         car = cg.Drive(model).car()
         force = own.slowing - car.c_drag * own.v2
         u = np.linspace(0.94, 1.06, 13)[own.lap]
@@ -465,7 +449,6 @@ class TestBrakingUse:
         assert back.driver["brake_use_ellipse"] == pytest.approx(0.4, abs=0.08)
         assert back.grip == model.grip  # the car's limits are not touched
         assert len(work["rounds"]) >= 2 and work["laps"] == 26 and work["nodes"] > 500
-        # the first reading, from laps braked at the limit, is not yet the one that holds
         assert abs(work["rounds"][0][0] - 0.8) > abs(work["rounds"][-1][0] - 0.8)
         again = cg.recover_use(cg.Drive(model), tracks, laps)
         assert again["level_back"] == pytest.approx(again["level"], rel=0.03)
@@ -645,7 +628,6 @@ class TestInSample:
             {"lap_time_s": [60.0, 60.1, 60.05, 70.0], "date": ["d1", "d2", "d1", "d2"]}
         )
         got = cg.day_floor(laps, v)
-        # pairs across days within 0.5 %: (0, 1) and (1, 2); the 70 s lap has no partner
         assert got["pairs"] == 2 and got["floor"] == pytest.approx(1.5)
         one_day = cg.day_floor(laps.assign(date="d1"), v)
         assert one_day["pairs"] == 0 and np.isnan(one_day["floor"])
@@ -677,8 +659,6 @@ class TestRecovery:
         assert 0.9 < got["mu_y_ratio"] < 1.05
 
     def test_a_car_with_cornering_drag_comes_back_with_it(self):
-        # a slow corner and a fast one with a long exit: full throttle at
-        # lateral g at the speeds the straights are also driven at
         ds = 2.0
         pieces = []
         for radius, arc, ramp in ((60.0, 150.0, 40.0), (150.0, 200.0, 240.0)):
@@ -730,7 +710,6 @@ class TestRecovery:
 
 
 class TestPlantedLimit:
-    """The cornering limit's statistic on a car whose limit is known."""
 
     def _plant(self, **kw):
         track = _oval_track(straight=300.0)
@@ -742,7 +721,6 @@ class TestPlantedLimit:
         got = self._plant()
         assert got["limit"] == CAR.mu_y and got["corners"] == 2 and got["passes"] == 120
         assert got["truth"] < got["limit"]  # a typical use of 0.9 and a spread of 4 %
-        # the table builder alone: a corner's largest lateral over the load at its apex
         assert got["clean"] == pytest.approx(got["truth"], rel=0.01)
         assert got["level"] == pytest.approx(got["clean"], rel=1e-6)
         assert got["cross"] == pytest.approx(got["clean"], rel=0.005)
@@ -753,7 +731,6 @@ class TestPlantedLimit:
         assert got["raw"] > got["clean"] * 1.01  # the largest of noisy fixes
         assert got["level"] < got["raw"]  # the correction takes the spread's part out
         assert got["level"] > got["truth"] * 1.01  # and leaves what the maximum adds
-        # read where the other sensor peaks, the noise chooses nothing for itself
         assert abs(got["cross"] / got["truth"] - 1.0) < abs(got["level"] / got["truth"] - 1.0)
         assert got["sd_noise"] > 0.005
 
@@ -833,7 +810,6 @@ class TestGate:
         assert saved.ref_u and "median over layouts" in saved.meta["mu_y_source"]
         assert saved.driver == {}  # a dozen laps: too few braking nodes to read the driver
         assert list(saved.ref_u.values())[0][0] == pytest.approx(1.0, abs=0.01)
-        # the car's logged range of use at the layout, which a pace table's support is
         (layout,) = saved.meta["use_range"]
         ranged = saved.meta["use_range"][layout]
         assert ranged["laps"] == 12 and ranged["days"] == 3
@@ -865,7 +841,6 @@ class TestGate:
 
 
 class TestFedUse:
-    """The use of the lap an entry stands for, per raw car (#208)."""
 
     def _fed(self, tracks, uses):
         rows = []
@@ -900,11 +875,9 @@ class TestFedUse:
         assert a["layouts"]["oval"]["sessions"] == 3 and a["layouts"]["oval"]["days"] == 3
         assert a["layouts"]["oval"]["low"] == pytest.approx(0.80, abs=1e-4)
         assert a["layouts"]["long"]["use"] == pytest.approx(0.90, abs=1e-4)
-        # the car's is the median over its layouts, not over its sessions
         assert a["use"] == pytest.approx(0.87, abs=1e-4) and a["spread"] == pytest.approx(
             0.06, abs=2e-4
         )
-        # one raw car is not read off another's laps
         assert got["b"]["use"] == pytest.approx(0.70, abs=1e-4) and math.isnan(got["b"]["spread"])
 
     def test_a_layout_without_a_track_is_left_out(self):

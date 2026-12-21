@@ -1,5 +1,3 @@
-"""Tests for gate D2, the wet (#206)."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -18,7 +16,6 @@ from .test_car_gate import CAR, _model, _oval_track
 
 
 def _drawn(track):
-    """``track`` with a reference line drawn from its curvature."""
     heading = np.concatenate([[0.0], np.cumsum(track.kappa_heat[:-1] * track.ds_m)])
     x = np.concatenate([[0.0], np.cumsum(np.cos(heading[:-1]) * track.ds_m)])
     y = np.concatenate([[0.0], np.cumsum(-np.sin(heading[:-1]) * track.ds_m)])
@@ -81,8 +78,6 @@ class TestCounts:
 
 
 def _wet_cell(track, logged_car, uses=(0.80, 0.81, 0.79, 0.80)):
-    """Tables and rows of four wet laps on two days, driven by ``logged_car``
-    in the wet."""
     keys, traces, rows = [], [], []
     for k, u in enumerate(uses):
         sim = sv.simulate_lap(track, logged_car, u, wet=True)
@@ -138,7 +133,6 @@ class TestArms:
         assert (nearer, of) == (2, 2)
         by_arm = laps.groupby("arm")[["S1", "brake_g"]].median()
         assert by_arm.loc["B", "brake_g"] < 2e-3 < by_arm.loc["A", "brake_g"]
-        # the laps were driven on the dry line with the term: a tighter line on top is further
         assert by_arm.loc["D", "S1"] > by_arm.loc["B", "S1"] + 0.05
         assert by_arm.loc["B", "S1"] < 2e-3
         got = wg._same_day(wg.ch.by_pace(laps[laps["arm"] == "B"], _keyed(laps)))
@@ -146,7 +140,6 @@ class TestArms:
 
 
 def _keyed(laps):
-    """Yardsticks that every lap meets on every measure."""
     own = laps[laps["arm"] == "A"][["car", "layout_id", "session_id", "lap_num", "date"]]
     out = own.assign(level=75.0)
     for k in wg.ch.YARDSTICK_MEASURES:

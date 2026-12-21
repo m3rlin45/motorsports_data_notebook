@@ -1,5 +1,3 @@
-"""The committed export of the simulated laps (lapsim/sim_export.py)."""
-
 from __future__ import annotations
 
 import json
@@ -124,8 +122,6 @@ class TestCars:
     def test_export_entries_writes_the_car_each_export_is_made_from(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """One car (family) for its two raw cars, in the same run as the
-        export and with its ``made``."""
         model = _car()
         track = _oval_track()
         tracks_dir = tmp_path / "tracks"
@@ -163,9 +159,6 @@ class TestCars:
 
 
 def _committed() -> tuple[dict, dict, dict[str, dict]]:
-    """The committed export's index, the committed cars and their index,
-    and each committed export file's ``car``, ``made``, ``assumes`` and
-    ``support`` (no solve); skipped where nothing is committed."""
     cars, index = sx.load_cars(sx.default_cars())
     ex_index = json.loads((sx.default_exports() / sx.INDEX).read_text())
     if not cars:
@@ -191,9 +184,6 @@ class TestCommitted:
             assert data["made"] == exp["made"] and data["exports"] == car["exports"]
 
     def test_a_committed_car_is_what_its_exports_assume(self) -> None:
-        """Each committed car loads and gives its exports' assumptions and
-        support as they were made (the laps themselves are the solver's:
-        ``lapsim export-entries`` remakes them)."""
         _, got, files = _committed()
         for exp in files.values():
             model = got["cars"][exp["car"]]

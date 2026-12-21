@@ -1,6 +1,3 @@
-"""Tests for the mechanics of gate F (#208): entries, the recommended
-cold pressure, logged and simulated entries."""
-
 from __future__ import annotations
 
 import math
@@ -22,7 +19,6 @@ TYRES = ("fl", "fr", "rl", "rr")
 
 
 def _fold_model() -> dict:
-    """A fold's model: one car's constants, and entries at two tracks."""
 
     def heat_row(track, q, curve=True):
         row = {
@@ -133,7 +129,6 @@ class TestEntries:
         assert pr.entry_of(placed, "b", "c", "dry").lap_time_s == 90.0
         assert placed["K_buckets"] is model["K_buckets"]  # the constants are the model's own
         assert pr.entry_of(model, "a", "c", "dry").lap_time_s == 60.0  # and it is not changed
-        # a new cell goes in beside the others, in the tables' order
         third = pr.place(model, "aa", "c", "dry", new)
         assert [r["track_canonical"] for r in third["g2_typ_by_track_car_cond"]] == ["a", "aa", "b"]
 
@@ -145,9 +140,6 @@ class TestEntries:
         assert _lookup_lap_time(bare, "a", "c", "dry")[2] == "global"
 
     def test_a_placed_entry_answers_the_cell_for_the_raw_cars_too(self):
-        """The raw cars' own rows at the cell (#383) are taken out with the
-        cell's, so a session scored by its raw car reads the placed entry;
-        ``raw=False`` leaves them, and every other cell's are kept."""
         from motorsports_data_notebook.tire_model.validate import _calculator_lap_inputs
 
         model = _fold_model()
@@ -189,7 +181,6 @@ class TestRecommend:
     def test_a_cold_pressure_per_pit_exit_tyre(self):
         got = pr.recommend(_fold_model(), _stints(t_start_rr=float("nan")))
         assert list(got["corner"]) == ["fl", "fr", "rl"]  # no pit-exit reading on the rear right
-        # the tyre warms, so the cold pressure is under the hot target; more heat, lower still
         assert (got["cold_bar"] < 1.8).all() and got["cold_bar"].is_monotonic_decreasing
         assert (got["lap_time_s"] == 60.0).all()  # no lap time typed: the entry's own
         assert list(got["q"]) == [4.0, 4.5, 5.0]
@@ -252,7 +243,6 @@ class TestRecommend:
 
 
 def _laps(times, *, out=True, q=4.0, stint=0, session="s1", first_lap=0) -> pd.DataFrame:
-    """A stint as the holdout prepares it: an out-lap, then flying laps."""
     rows = []
     if out:
         rows.append(
@@ -309,14 +299,12 @@ class TestLoggedLaps:
         assert got["stint_best_s"].eq(60.0).all()
         assert list(got.index[got["cool_down"]]) == [6]  # 75 s is over 1.12 × 60 s
         assert list(got.index[got["after_cool_down"]]) == [6, 7]
-        # from flying lap 4 on, the cool-down lap apart
         assert list(got.index[got["ordinary"]]) == [4, 5, 7]
         assert not got["after_dropped"].any()
 
     def test_the_stints_best_is_on_the_full_lap_list(self):
         full = _laps([70.0, 70.0, 70.0, 70.0, 70.0])
         raw = full[["session_id", "stint_id", "lap_num", "lap_time_s", "is_outlap"]]
-        # a lap cleaning dropped (not in the prepared laps) was the stint's best
         dropped = pd.DataFrame(
             [
                 {
@@ -365,7 +353,6 @@ class TestLoggedLaps:
         raw = full[["session_id", "stint_id", "lap_num", "lap_time_s", "is_outlap"]]
         marked = pr.mark_laps(_prep(full), raw)
         day = pr.day_entry(tmp_path, marked, SHARE)
-        # flying laps 4, 5 and 6 (the seventh is a cool-down lap)
         assert day.lap_time_s == 60.5 and day.q == pytest.approx([4.4] * 4)
         assert day.out_s == 100.0 and day.n_laps == 3 and day.source == "day"
         short = pr.mark_laps(_prep(full.iloc[:6]), raw)
@@ -376,7 +363,6 @@ class TestLoggedLaps:
         raw = full[["session_id", "stint_id", "lap_num", "lap_time_s", "is_outlap"]]
         marked = pr.mark_laps(_prep(full), raw)
         q, lap_time = pr.near_heat(marked, 60.0)
-        # its five ordinary laps nearest 60 s: flying laps 4 to 8
         assert lap_time == 62.0 and q == pytest.approx([4.5] * 4)
         assert pr.near_heat(marked.iloc[:6], 60.0) is None
 
@@ -394,7 +380,6 @@ class TestStints:
         first = got.iloc[0]
         assert first["t_start_fl"] == 21.0 and math.isnan(first["t_start_rr"])
         assert first["compound"] == "hard" and first["target_hot_bar"] == 1.7
-        # the second stint has no out-lap: it is not anchored at a pit exit
         assert all(math.isnan(got.iloc[1][f"t_start_{c}"]) for c in TYRES)
         assert pr.stints_of(_prep(full), targets).iloc[0]["target_hot_bar"] == 2.0
 
@@ -473,7 +458,6 @@ class TestSimSource:
         want = table.heat(entry.lap_time_s, SHARE) * self.FACTOR
         assert entry.q == pytest.approx(want, rel=1e-12)
         assert entry.source == "sim" and entry.status == pr.OK
-        # the curve is the table's knots, slowest lap last
         assert (np.diff(entry.curve_t) > 0).all() and len(entry.curve_t) == len(table.use)
         np.testing.assert_array_equal(entry.curve_q[0], table.heat_knots(SHARE)[-1] * self.FACTOR)
 
@@ -482,12 +466,9 @@ class TestSimSource:
         entry = src.entry(self.FACTOR, use=0.9)
         part, hot = table.read_out(entry.lap_time_s, SHARE)
         assert entry.out_s == pytest.approx(20.0 + part)
-        # no heat is counted before the join: the part's heat over the whole rolling time
         assert entry.out_q == pytest.approx(hot * self.FACTOR * part / (20.0 + part))
 
     def test_placed_and_read_as_the_calculators_read_it(self, source):
-        """Fed at its own lap time the entry gives its own heat; at
-        another, the linear read of its knots is near the table's own."""
         from motorsports_data_notebook.tire_model.validate import _calculator_lap_inputs
 
         table, src = source
@@ -514,7 +495,6 @@ class TestSimSource:
         entry = src.entry(self.FACTOR, use=0.9, nodes=9)
         assert entry.curve_t == pytest.approx(entry.lap_time_s * np.linspace(0.75, 1.5, 9))
         assert entry.curve_q.shape == (9, 4)
-        # the curve is read as a ratio to its own value at the typical lap time
         table, _ = source
         slower = entry.lap_time_s * 1.03
         ratio = np.array(
@@ -525,7 +505,6 @@ class TestSimSource:
             ]
         )
         want = table.heat(slower, SHARE) / table.heat(entry.lap_time_s, SHARE)
-        # a coarse grid: the heat bends between two nodes 9 % of a lap time apart
         assert ratio == pytest.approx(want, rel=0.05)
         assert np.abs(np.log(ratio / want)).max() > 0.005
 
@@ -536,7 +515,6 @@ class TestSimSource:
         assert src.status(src.entry(self.FACTOR, use=0.5).lap_time_s) == pr.OUTSIDE_SUPPORT
         assert src.status(table.fastest_lap_s * 0.99) == pr.NO_SOLUTION
         assert src.status(float("nan")) == pr.NO_SOLUTION
-        # faster than the table: the fastest knot's heat stands in, flagged
         fast = src.entry(self.FACTOR, lap_time_s=table.fastest_lap_s * 0.99)
         assert fast.status == pr.NO_SOLUTION
         assert fast.q == pytest.approx(table.heat_knots(SHARE)[-1] * self.FACTOR)
@@ -556,7 +534,6 @@ class TestSimSource:
 class TestOtherLayouts:
     def _model(self):
         model = _fold_model()
-        # another car has run "new", and shares track "a" with the car
         for track, lap_time in (("new", 100.0), ("a", 66.0)):
             model["lap_time_typ_by_track_car_cond"].append(
                 {
@@ -573,9 +550,7 @@ class TestOtherLayouts:
         entry = pr.other_layouts_entry(self._model(), "new", "c")
         assert entry.q == pytest.approx([5.0, 5.25, 6.0, 6.25])  # the mean of its two entries
         assert entry.source == "other_layouts" and entry.curve_t is None
-        # the other car's lap time there, times the two cars' ratio at the track they share
         assert entry.lap_time_s == pytest.approx(100.0 * 60.0 / 66.0)
-        # the car's own out-lap as a ratio of a flying lap, where it has one
         assert entry.out_s == pytest.approx(entry.lap_time_s * 80.0 / 60.0)
         assert entry.out_q == pytest.approx(
             entry.q * np.array([2 / 4.0, 2 / 4.5, 2 / 5.0, 2 / 5.5])
@@ -592,8 +567,6 @@ class TestOtherLayouts:
 
 
 def test_an_entry_placed_scores_the_holdout_as_its_model_does():
-    """The identity source: the holdout on a model with its own entries
-    read and placed again is the holdout, bit for bit."""
     full = _laps([60.0, 60.5, 61.0])
     for c in TYRES:
         full[f"t_gas_{c}_end"] = 40.0
@@ -612,7 +585,6 @@ def test_an_entry_placed_scores_the_holdout_as_its_model_does():
 
 
 class TestPooledEntry:
-    """The one entry the calculators read for cars pooled under one name."""
 
     def _entry(self, lap_time, q, out_s=None):
         nodes = lap_time * np.array([0.9, 1.0, 1.2])
@@ -633,7 +605,6 @@ class TestPooledEntry:
         assert even.curve_q[1] == pytest.approx([6.0] * 4)
         assert even.out_s == pytest.approx(math.sqrt(80.0 * 90.0))
         assert even.out_q == pytest.approx([3.0] * 4) and even.source == "sim_pooled"
-        # three laps of one car to one of the other
         heavy = pr.pooled_entry([a, b], [3.0, 1.0])
         assert heavy.q == pytest.approx([4.0**0.75 * 9.0**0.25] * 4)
 

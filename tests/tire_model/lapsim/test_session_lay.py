@@ -1,7 +1,3 @@
-"""A session laid on a track from what of it is kept for a run is the
-session laid the long way, to the last bit; the nearest-node grid is the
-k-d tree's search and the compiled drop is :func:`project_onto`'s."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -27,7 +23,6 @@ def _bits(a: tuple | None, b: tuple | None) -> bool:
 
 
 def _ring(n: int, seed: int) -> trk.TrackModel:
-    """A closed line of ``n`` nodes about a 300 m circle, slightly irregular."""
     rng = np.random.default_rng(seed)
     a = np.linspace(0.0, 2 * np.pi, n, endpoint=False)
     r = 300.0 + rng.normal(0.0, 2.0, n)
@@ -62,10 +57,6 @@ def pair(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_a_lay_from_the_kept_part_is_the_long_way(pair: tuple[Path, Path]) -> None:
-    """Every session of either dataset laid on the fold's track and on its
-    layout's committed one from its :class:`LayBase` is what
-    ``laid_columns`` makes, compiled or not; a session's base is the same
-    whatever the held-out session is."""
     bases = {}
     for root in pair:
         own = ft.FoldTracks(root, None, None).of_fold({HELD})
@@ -108,9 +99,6 @@ def test_a_track_that_moves_a_usable_fix_is_laid_the_long_way(pair: tuple[Path, 
 
 
 def test_the_grid_finds_the_k_d_trees_nearest_node() -> None:
-    """Points anywhere about the line, far from it, on a node, and exactly
-    between two nodes: the grid's node is the k-d tree's (the near ties
-    are the tree's own answer)."""
     from scipy.spatial import cKDTree
 
     track = _ring(900, 0)
@@ -156,9 +144,6 @@ def test_the_compiled_drop_is_project_onto(n: int) -> None:
 
 
 def test_real_sessions_lay_the_same_both_ways() -> None:
-    """On the dataset itself (where there is one), sessions laid on their
-    layout's committed track: the kept part, compiled and not, is the long
-    way."""
     from motorsports_data_notebook.tire_etl.paths import default_dataset_root
 
     root = default_dataset_root()

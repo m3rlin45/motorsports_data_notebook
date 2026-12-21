@@ -1,7 +1,3 @@
-"""The surveyed Fuji GP pit lane (survey_pit): the open walk, the working
-lane, the lines across and the committed table, without the network or the
-raw tiles."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -47,16 +43,7 @@ class TestOpenLines:
             sp.joins_from_mouths(mouths[:1])
 
 
-# ------------------------------------------------------------- a straight lane
-
-
 def _lane_raster() -> sv.Raster:
-    """A straight lane eastward along north = 0 from east 0 to 200: the left
-    edge line at north 2.5 (0.25 m), a strip of asphalt, then a pit wall (no
-    ground return, north 3.5-6) and grass; the line between the fast lane
-    and the working lane at north -2.5, the working lane to north -12, a
-    building beyond it (no return, -12 to -18) and grass. A line across the
-    lane, 0.4 m wide, at east 100."""
     cell = 0.5
     east = np.arange(-20.0, 220.0, cell) + cell / 2
     north = np.arange(30.0, -30.0, -cell) - cell / 2
@@ -121,9 +108,6 @@ class TestStraightLane:
         assert found[0]["width_m"] <= sp.CROSS_WIDTH_M
 
 
-# ------------------------------------------------------------- the committed table
-
-
 @pytest.mark.skipif(
     not (PIT_TABLE.exists() and TABLE.exists()), reason="the committed tables are not here"
 )
@@ -151,9 +135,7 @@ class TestCommittedPitTable:
         w = pit["width_m"][~joined]
         assert 3.8 < w.min() < 4.3 and 16.5 < w.max() < 18.0
         assert np.allclose(pit["left_m"] + pit["right_m"], pit["width_m"], atol=2e-3)
-        # the centre line is inside the lane outside the mouths
         assert (pit["left_m"][~joined] > 0.3).all() and (pit["right_m"][~joined] > 0.3).all()
-        # the lane starts and ends with no width, at the mouths' outer ends
         assert pit["width_m"][0] == pytest.approx(0.0, abs=1e-3)
         assert pit["width_m"][-1] == pytest.approx(0.0, abs=1e-3)
 
@@ -174,7 +156,6 @@ class TestCommittedPitTable:
         ):
             _, d = sv.project_closed(rx, ry, xs, ys)
             assert np.abs(d).max() < 0.05
-        # at the track's height there (each surface a plane across its station)
         zl = pit["z_m"] + pit["cross_slope"] * pit["left_m"]
         zr = track["z_m"] - track["cross_slope"] * track["right_m"]
         for a, b in runs:
@@ -185,7 +166,6 @@ class TestCommittedPitTable:
         k = np.flatnonzero(pit["line_kind"] > 0)
         assert pit["line_kind"][k].tolist() == [sp.LINE_ENTRY, sp.LINE_CONTROL, sp.LINE_EXIT]
         assert pit["line_s_m"][k] == pytest.approx([170.6, 207.2, 657.4], abs=1.0)
-        # the control line is the line across the track carried across the lane
         lap = track["s_m"][-1] + 1.0
         sf = (sp.SF_TRACK_S_M) % lap
         assert pit["track_s_m"][k[1]] == pytest.approx(sf, abs=sp.CONTROL_TOL_M)
@@ -198,11 +178,9 @@ class TestCommittedPitTable:
         assert (s[runs[0][0]], s[runs[0][1] - 1]) == pytest.approx((188.0, 648.0), abs=3.0)
         line = pit["lane_line_m"]
         assert np.isfinite(line[work]).all() and np.isnan(line[~work]).all()
-        # the line between the lanes is between the edges, the fast lane 3-5 m wide
         fast = pit["left_m"][work] + line[work]
         assert (line[work] < pit["right_m"][work]).all()
         assert 3.0 < np.median(fast) < 5.0
-        # a pit wall beside the fast lane along the garages
         assert (pit["left_wall"][work] > 0).mean() > 0.95
         assert not (pit["covered"] > 0).any()
 

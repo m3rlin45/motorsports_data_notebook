@@ -1,5 +1,3 @@
-"""Tests for visualization module."""
-
 from functools import partial
 
 import numpy as np
@@ -27,14 +25,9 @@ from motorsports_data_notebook.visualization import (
 from motorsports_data_notebook.corners import Corner
 from motorsports_data_notebook.zones import TrackSegment
 
-# ============================================================================
-# Fixtures for synthetic data
-# ============================================================================
-
 
 @pytest.fixture
 def sample_laps():
-    """Create sample laps DataFrame."""
     return pd.DataFrame(
         {
             "num": [1, 2, 3, 4, 5],
@@ -47,11 +40,9 @@ def sample_laps():
 
 @pytest.fixture
 def sample_channels(sample_laps):
-    """Create sample channels DataFrame with data for multiple laps."""
     n_samples = 1500  # 300 samples per lap, 5 laps
     timecodes = np.linspace(0, 300000, n_samples)
 
-    # Create per-lap distance (resets at each lap boundary)
     distance_m = np.zeros(n_samples)
     for i, lap in sample_laps.iterrows():
         mask = (timecodes >= lap["start_time"]) & (timecodes < lap["end_time"])
@@ -73,14 +64,11 @@ def sample_channels(sample_laps):
 
 @pytest.fixture
 def sample_lap_channels():
-    """Create sample channel tables for a single lap with tire temps."""
     n_samples = 300
     timecodes = np.linspace(60000, 120000, n_samples, dtype=np.int64)
 
-    # Build dict of channel tables
     channels: dict[str, pa.Table] = {}
 
-    # Helper to create a channel table
     def make_table(name: str, values: np.ndarray) -> pa.Table:
         return pa.table(
             {
@@ -105,7 +93,6 @@ def sample_lap_channels():
     channels["PPS"] = make_table("PPS", np.random.uniform(0, 100, n_samples))
     channels["SteerAngle"] = make_table("SteerAngle", np.random.uniform(-180, 180, n_samples))
 
-    # Add tire temperature channels
     for pos in ["FL", "FR", "RL", "RR"]:
         for ch in range(1, 9):
             channels[f"{pos}_Ch{ch}"] = make_table(
@@ -117,7 +104,6 @@ def sample_lap_channels():
 
 @pytest.fixture
 def aim_channel_names():
-    """Channel names dict for AIM 8-sensor tire setup."""
     names = {
         "lateral_g": "LateralAcc",
         "inline_g": "InlineAcc",
@@ -133,7 +119,6 @@ def aim_channel_names():
 
 @pytest.fixture
 def iracing_lap_channels():
-    """Create sample channel tables for iRacing 3-zone tire temps."""
     n_samples = 300
     timecodes = np.linspace(60000, 120000, n_samples, dtype=np.int64)
 
@@ -159,7 +144,6 @@ def iracing_lap_channels():
         "SteeringWheelAngle", np.random.uniform(-3, 3, n_samples)
     )
 
-    # iRacing: 3 zones per tire
     for pos in ["LF", "RF", "LR", "RR"]:
         for zone in ["L", "M", "R"]:
             channels[f"{pos}temp{zone}"] = make_table(
@@ -171,7 +155,6 @@ def iracing_lap_channels():
 
 @pytest.fixture
 def iracing_channel_names():
-    """Channel names dict for iRacing 3-zone tire setup."""
     names = {
         "lateral_g": "LatAccel",
         "inline_g": "LongAccel",
@@ -189,7 +172,6 @@ def iracing_channel_names():
 
 @pytest.fixture
 def sample_lap_channels_df():
-    """Create sample channel data as DataFrame for functions that still need it."""
     n_samples = 300
     distance_m = np.linspace(0, 4500, n_samples)
 
@@ -206,7 +188,6 @@ def sample_lap_channels_df():
         "SteerAngle": np.random.uniform(-180, 180, n_samples),
     }
 
-    # Add tire temperature channels
     for pos in ["FL", "FR", "RL", "RR"]:
         for ch in range(1, 9):
             data[f"{pos}_Ch{ch}"] = np.random.uniform(60, 100, n_samples)
@@ -216,7 +197,6 @@ def sample_lap_channels_df():
 
 @pytest.fixture
 def sample_segments():
-    """Create sample track segments."""
     return [
         TrackSegment(
             id=1,
@@ -246,42 +226,25 @@ def sample_segments():
     ]
 
 
-# ============================================================================
-# Tests for format_lap_time
-# ============================================================================
-
-
 def test_format_lap_time_basic():
-    """Test basic lap time formatting."""
     lap_time = pd.Timedelta(minutes=1, seconds=23, milliseconds=456)
     result = format_lap_time(lap_time)
     assert result == "1:23.456"
 
 
 def test_format_lap_time_no_minutes():
-    """Test lap time under one minute."""
     lap_time = pd.Timedelta(seconds=45, milliseconds=123)
     result = format_lap_time(lap_time)
     assert result == "0:45.123"
 
 
 def test_format_lap_time_long():
-    """Test lap time over two minutes."""
     lap_time = pd.Timedelta(minutes=2, seconds=5, milliseconds=789)
     result = format_lap_time(lap_time)
     assert result == "2:05.789"
 
 
-# ============================================================================
-# Tests for get_top_laps
-# ============================================================================
-
-
 def test_get_top_laps_threshold(sample_laps):
-    """Test that threshold filtering works correctly."""
-    # Best lap is 57s, 103% = 58.71s
-    # Lap 2 (58s) and Lap 3 (57s) should be included
-    # Lap 4 (59s) should be excluded
     top_laps = get_top_laps(sample_laps, threshold_pct=1.03)
 
     assert 3 in top_laps["num"].values  # 57s - best
@@ -290,35 +253,25 @@ def test_get_top_laps_threshold(sample_laps):
 
 
 def test_get_top_laps_missing_lap_time():
-    """Test that missing lap_time column raises error."""
     laps = pd.DataFrame({"num": [1, 2], "start_time": [0, 60000], "end_time": [60000, 120000]})
 
     with pytest.raises(ValueError, match="Expected lap_time column"):
         get_top_laps(laps)
 
 
-# ============================================================================
-# Tests for plot_tire_thermography
-# ============================================================================
-
-
 def test_plot_tire_thermography_returns_figure(sample_lap_channels, aim_channel_names):
-    """Test that plot_tire_thermography returns a Plotly figure."""
     fig = plot_tire_thermography(sample_lap_channels, aim_channel_names)
 
     assert isinstance(fig, go.Figure)
 
 
 def test_plot_tire_thermography_has_traces(sample_lap_channels, aim_channel_names):
-    """Test that figure has expected number of traces."""
     fig = plot_tire_thermography(sample_lap_channels, aim_channel_names)
 
-    # 4 heatmaps + 2 speed/G traces + 3 driver input traces = 9 traces
     assert len(fig.data) == 9
 
 
 def test_plot_tire_thermography_legacy_no_channel_names(sample_lap_channels):
-    """Test backwards compatibility without channel_names (legacy hardcoded names)."""
     fig = plot_tire_thermography(sample_lap_channels)
 
     assert isinstance(fig, go.Figure)
@@ -326,35 +279,28 @@ def test_plot_tire_thermography_legacy_no_channel_names(sample_lap_channels):
 
 
 def test_plot_tire_thermography_missing_channels(aim_channel_names):
-    """Test that missing tire channels raises error."""
     timecodes = pa.array([60000, 70000, 80000], type=pa.int64())
     channels = {
         "distance_m": pa.table({"timecodes": timecodes, "distance_m": pa.array([0, 100, 200])}),
         "speed_kmh": pa.table({"timecodes": timecodes, "speed_kmh": pa.array([100, 110, 105])}),
     }
 
-    # Tire temp channel names exist in channel_names but not in channels data,
-    # so _discover_tire_temp_channels filters them out → "No tire temperature channels"
     with pytest.raises(ValueError, match="No tire temperature channels found"):
         plot_tire_thermography(channels, aim_channel_names)
 
 
 def test_plot_tire_thermography_custom_title(sample_lap_channels, aim_channel_names):
-    """Test custom title is applied."""
     fig = plot_tire_thermography(sample_lap_channels, aim_channel_names, title="Custom Title")
 
     assert fig.layout.title.text == "Custom Title"
 
 
 def test_plot_tire_thermography_iracing_3_zones(iracing_lap_channels, iracing_channel_names):
-    """Test that iRacing 3-zone tire temps render correctly."""
     fig = plot_tire_thermography(iracing_lap_channels, iracing_channel_names)
 
     assert isinstance(fig, go.Figure)
-    # 4 heatmaps + 2 speed/G traces + 3 driver input traces = 9 traces
     assert len(fig.data) == 9
 
-    # First 4 traces should be heatmaps with 3 sensors each
     for i in range(4):
         heatmap = fig.data[i]
         assert isinstance(heatmap, go.Heatmap)
@@ -362,7 +308,6 @@ def test_plot_tire_thermography_iracing_3_zones(iracing_lap_channels, iracing_ch
 
 
 def test_plot_tire_thermography_no_tire_channels():
-    """Test that missing tire_temp keys in channel_names raises error."""
     channel_names = {
         "lateral_g": "LateralAcc",
         "inline_g": "InlineAcc",
@@ -375,28 +320,19 @@ def test_plot_tire_thermography_no_tire_channels():
         plot_tire_thermography({}, channel_names)
 
 
-# ============================================================================
-# Tests for plot_track_segments
-# ============================================================================
-
-
 def test_plot_track_segments_returns_figure(sample_lap_channels_df, sample_segments):
-    """Test that plot_track_segments returns a Plotly figure."""
     fig = plot_track_segments(sample_lap_channels_df, sample_segments)
 
     assert isinstance(fig, go.Figure)
 
 
 def test_plot_track_segments_has_base_track(sample_lap_channels_df, sample_segments):
-    """Test that figure includes base track trace."""
     fig = plot_track_segments(sample_lap_channels_df, sample_segments)
 
-    # First trace should be the base track
     assert fig.data[0].name == "Track"
 
 
 def test_plot_track_segments_has_segment_traces(sample_lap_channels_df, sample_segments):
-    """Test that figure includes traces for each segment type."""
     fig = plot_track_segments(sample_lap_channels_df, sample_segments)
 
     trace_names = [t.name for t in fig.data if t.name]
@@ -407,30 +343,21 @@ def test_plot_track_segments_has_segment_traces(sample_lap_channels_df, sample_s
 
 
 def test_plot_track_segments_has_apex_markers(sample_lap_channels_df, sample_segments):
-    """Test that corner apex markers are included."""
     fig = plot_track_segments(sample_lap_channels_df, sample_segments)
 
-    # Find traces with text (apex labels)
     text_traces = [t for t in fig.data if hasattr(t, "text") and t.text]
     assert len(text_traces) > 0
 
 
 def test_plot_track_segments_custom_dimensions(sample_lap_channels_df, sample_segments):
-    """Test custom width and height are applied."""
     fig = plot_track_segments(sample_lap_channels_df, sample_segments, width=1200, height=800)
 
     assert fig.layout.width == 1200
     assert fig.layout.height == 800
 
 
-# ============================================================================
-# Tests for plot_corner_inputs
-# ============================================================================
-
-
 @pytest.fixture
 def sample_corner():
-    """Create a sample corner for plotting tests."""
     return Corner(
         id=1,
         name="Turn 1",
@@ -447,7 +374,6 @@ def sample_corner():
 
 @pytest.fixture
 def sample_corner_data():
-    """Create sample corner data arrays."""
     n_samples = 100
     distance = np.linspace(450, 750, n_samples)
     throttle = np.concatenate(
@@ -482,7 +408,6 @@ def sample_corner_data():
 
 
 def test_plot_corner_inputs_returns_figure(sample_corner_data, sample_corner):
-    """Test that plot_corner_inputs returns a Plotly figure."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
@@ -495,7 +420,6 @@ def test_plot_corner_inputs_returns_figure(sample_corner_data, sample_corner):
 
 
 def test_plot_corner_inputs_has_three_subplots(sample_corner_data, sample_corner):
-    """Test that figure has traces for all three channels."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
@@ -504,12 +428,10 @@ def test_plot_corner_inputs_has_three_subplots(sample_corner_data, sample_corner
         steering=sample_corner_data["steering"],
     )
 
-    # Should have at least 3 traces (one per channel)
     assert len(fig.data) >= 3
 
 
 def test_plot_corner_inputs_custom_title(sample_corner_data, sample_corner):
-    """Test that custom title is applied."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
@@ -521,7 +443,6 @@ def test_plot_corner_inputs_custom_title(sample_corner_data, sample_corner):
 
 
 def test_plot_corner_inputs_default_title(sample_corner_data, sample_corner):
-    """Test that default title includes corner name."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
@@ -532,7 +453,6 @@ def test_plot_corner_inputs_default_title(sample_corner_data, sample_corner):
 
 
 def test_plot_corner_inputs_custom_dimensions(sample_corner_data, sample_corner):
-    """Test that custom dimensions are applied."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
@@ -546,19 +466,16 @@ def test_plot_corner_inputs_custom_dimensions(sample_corner_data, sample_corner)
 
 
 def test_plot_corner_inputs_single_channel(sample_corner_data, sample_corner):
-    """Test that plot works with only one channel."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
         throttle=sample_corner_data["throttle"],
     )
 
-    # Should have 1 trace
     assert len(fig.data) == 1
 
 
 def test_plot_corner_inputs_two_channels(sample_corner_data, sample_corner):
-    """Test that plot works with two channels."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
@@ -566,18 +483,15 @@ def test_plot_corner_inputs_two_channels(sample_corner_data, sample_corner):
         brake=sample_corner_data["brake"],
     )
 
-    # Should have 2 traces
     assert len(fig.data) == 2
 
 
 def test_plot_corner_inputs_no_channels_raises(sample_corner_data, sample_corner):
-    """Test that having no input channels raises an error."""
     with pytest.raises(ValueError, match="At least one input channel"):
         plot_corner_inputs(sample_corner_data["distance"], sample_corner)
 
 
 def test_plot_corner_inputs_has_corner_annotations(sample_corner_data, sample_corner):
-    """Test that figure includes corner boundary and apex annotations."""
     fig = plot_corner_inputs(
         sample_corner_data["distance"],
         sample_corner,
@@ -586,19 +500,12 @@ def test_plot_corner_inputs_has_corner_annotations(sample_corner_data, sample_co
         steering=sample_corner_data["steering"],
     )
 
-    # Check for vrect (corner boundary) and vline (apex) shapes
     shapes = fig.layout.shapes if fig.layout.shapes else []
     assert len(shapes) > 0
 
 
-# ============================================================================
-# Fixtures for channel-based functions (PyArrow tables)
-# ============================================================================
-
-
 @pytest.fixture
 def sample_channel_tables():
-    """Create sample PyArrow channel tables with different sample rates."""
     # GPS channels at 10Hz (100ms intervals) - 100 samples for 10 seconds
     gps_timecodes = np.arange(60000, 70000, 100, dtype=np.int64)  # 60s to 70s
     n_gps = len(gps_timecodes)
@@ -653,13 +560,11 @@ def sample_channel_tables():
 
 @pytest.fixture
 def mock_log(sample_channel_tables):
-    """Create a mock LogFile with sample channel tables."""
     return MockLogFile(sample_channel_tables)
 
 
 @pytest.fixture
 def sample_laps_for_channels():
-    """Create sample laps DataFrame for channel-based tests."""
     return pd.DataFrame(
         {
             "num": [1, 2, 3, 4, 5],
@@ -670,13 +575,7 @@ def sample_laps_for_channels():
     )
 
 
-# ============================================================================
-# Tests for plot_gps_channels
-# ============================================================================
-
-
 def test_plot_gps_channels_returns_figure(sample_channel_tables):
-    """Test that plot_gps_channels returns a Plotly figure."""
     fig = plot_gps_channels(
         sample_channel_tables,
         lat_channel="GPS Latitude",
@@ -688,7 +587,6 @@ def test_plot_gps_channels_returns_figure(sample_channel_tables):
 
 
 def test_plot_gps_channels_multiple_colors(sample_channel_tables):
-    """Test plot with multiple color channels."""
     fig = plot_gps_channels(
         sample_channel_tables,
         lat_channel="GPS Latitude",
@@ -699,12 +597,10 @@ def test_plot_gps_channels_multiple_colors(sample_channel_tables):
         ],
     )
 
-    # Should have multiple traces (color layers + track outline + start line)
     assert len(fig.data) >= 2
 
 
 def test_plot_gps_channels_with_title(sample_channel_tables):
-    """Test that title is applied to figure."""
     fig = plot_gps_channels(
         sample_channel_tables,
         lat_channel="GPS Latitude",

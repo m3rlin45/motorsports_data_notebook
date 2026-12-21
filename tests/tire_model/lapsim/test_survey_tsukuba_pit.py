@@ -1,5 +1,3 @@
-"""Offline checks of the Tsukuba pit survey and its joins to the main track."""
-
 from pathlib import Path
 
 import numpy as np
@@ -56,8 +54,6 @@ def test_final_bend_and_garage_frontage():
         return (c[side + "x_m"] + 1j * c[side + "y_m"] - builder.ss.ORIGIN) / builder.ss.AXIS
 
     z = local("")
-    # The narrow lane runs around the lake between the main circuit
-    # and the access road. Check the straight on both sides of the gate.
     assert abs(z[170] - complex(-154.5, -118)) < 2
     assert np.max(c["width_m"][100:222]) < 3.3
     straight = (z.real > -45) & (z.real < 115) & (-z.imag < 20)

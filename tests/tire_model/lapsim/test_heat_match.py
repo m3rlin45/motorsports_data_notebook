@@ -1,5 +1,3 @@
-"""Tests for gate E1 and arm B of gate E2 (#207): heat per tyre."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -13,7 +11,6 @@ BASE = np.array([100.0, 110.0, 120.0, 130.0])  # a lap's heat per tyre in the ty
 
 
 def _obs(rng, layout, date, n, source="imu", lift=1.03, level=1.0, start=0):
-    """Logged laps: the tyres'-frame heat and production's ``lift`` above it."""
     rows = []
     for k in range(n):
         t = BASE * level * np.exp(rng.normal(0.0, 0.004, 4))
@@ -34,8 +31,6 @@ def _obs(rng, layout, date, n, source="imu", lift=1.03, level=1.0, start=0):
 
 
 def _laps(obs, kind, miss=1.0, low=1.2):
-    """Gate C3's per-lap frame: the fitted car simulates the tyres'-frame
-    heat times ``miss``, a planted car ``low`` times it."""
     out = obs[["car", "layout_id", "session_id", "lap_num", "date"]].copy()
     out.insert(1, "kind", kind)
     for c in CORNERS:
@@ -54,9 +49,7 @@ class TestErrors:
         errs = hm.errors(_laps(obs, "day"), obs)
         fit = errs[errs["model"] == "fit"]
         assert len(fit) == 24 and set(errs["model"]) == {"fit", "low_power"}
-        # in the tyres' frame the simulated lap is the logged one
         assert fit[list(hm.G_MEASURES)].abs().to_numpy().max() < 1e-12
-        # through the other day's factor, a day reads its own sensor's lift against it
         d1 = fit[fit["date"] == "d1"]["e_fl"].median()
         assert d1 == pytest.approx(np.log(1.05 / 1.03), abs=1e-9)
         low = errs[errs["model"] == "low_power"]
@@ -73,11 +66,9 @@ class TestErrors:
         )
         errs = hm.errors(_laps(obs, "layout"), obs)
         fit = errs[(errs["model"] == "fit") & (errs["layout_id"] == "b")]
-        # layout b's own factor is 0.94 and the carried one is a's 1.03
         assert fit["e_fl"].median() == pytest.approx(np.log(1.03 / 0.94), abs=1e-9)
         assert fit["g_fl"].abs().max() < 1e-12
         other = errs[(errs["model"] == hm.OTHER_LAYOUTS) & (errs["layout_id"] == "b")]
-        # the car's other layouts, unscaled: a's heat, 1.3 times too little
         assert other["g_rl"].median() == pytest.approx(np.log(1 / 1.3), abs=0.01)
         assert other["e_rl"].median() == pytest.approx(np.log(1.03 / (1.3 * 0.94)), abs=0.01)
 
@@ -117,10 +108,8 @@ class TestYardsticks:
         cell["lap_time_s"] = 60.0 + 0.01 * np.arange(len(cell))
         yard = hm.yardsticks(cell, levels=(0.0,))
         d1 = yard[yard["date"] == "d1"]
-        # an accelerometer lap is set against the other accelerometer day, not the GPS one
         assert d1["e_fl_other_day"].median() == pytest.approx(np.log(1.02), abs=0.01)
         assert d1["g_fl_other_day"].median() < 0.02 and d1["e_fl_same_day"].median() < 0.02
-        # the GPS day has no other day of its source
         assert yard[yard["date"] == "d3"]["e_fl_other_day"].isna().all()
         assert yard[yard["date"] == "d3"]["e_fl_same_day"].notna().all()
 
@@ -154,8 +143,6 @@ class TestScore:
 
 
 def _arm_laps(obs, lifts):
-    """Laps of the four arms: arm ``a`` simulates the tyres'-frame heat
-    times ``lifts[a]`` (a number or one per tyre)."""
     parts = []
     for arm, lift in lifts.items():
         part = obs[["car", "layout_id", "session_id", "lap_num", "date"]].copy()
@@ -208,7 +195,6 @@ class TestTransfers:
         )
         (item,) = hm.transfer_item(arms, obs, yard, laps, donors)
         assert "arms C and D" in item.name and item.passed is None
-        # every arm is scored against a logged lap of another day; no fixed limit is read
         assert "no further from the logged lap than a logged lap of another day" in item.measured
         assert "A 12 of 12" in item.measured and "other_layouts 0 of 12" in item.measured
         assert (
@@ -238,10 +224,8 @@ class TestTransfers:
         assert got.loc["B*", "days"] == 3
         assert got.loc["B*", "lap_time"] == pytest.approx(np.log(60.6 / 60.0))
         assert got.loc["B*", "g_fl"] == pytest.approx(np.log(1.04), abs=1e-12)
-        # a lap time now fast and now slow: the size is not the signed median
         assert got.loc["D*", "lap_time"] == pytest.approx(np.log(60.9 / 60.0))
         assert got.loc["D*", "lap_time_size"] == pytest.approx(np.log(60.9 / 60.0))
-        # reality against itself: every day's best lap here is the same 60 s
         assert got.loc["D*", "lap_time_other_day"] == 0.0
         apart = arms.assign(lap_time_s=np.where(arms["date"] == "d0", 60.0, 60.6))
         wide = hm.pace_carried(apart, obs).set_index("arm")
@@ -330,7 +314,6 @@ class TestTransferLaps:
         from .test_holdout import SHARE
 
         tables, rows, tracks = _sim_dataset(monkeypatch)
-        # the other cars' line at layout a: every corner 4 % tighter (no geometry to lay it by)
         monkeypatch.setattr(hm, "laid_track", lambda own, other: other)
         others = {"a": replace(tracks["a"], kappa_heat=tracks["a"].kappa_heat * 1.04)}
         own = ch.car_only(tables, "sim")
@@ -346,17 +329,13 @@ class TestTransferLaps:
         assert set(got["arm"]) == set(hm.ARMS) | set(hm.CARRIED)
         assert set(got["layout_id"]) == {"a"} and got.groupby("arm").size().eq(3).all()
         by = got.set_index(["arm", "session_id"])
-        # the laps are the car's own simulated laps: on its own fit and track their heat comes back
         truth = heat.sim_heat(sv.simulate_lap(tracks["a"], CAR, 1.0), SHARE)
         assert by.loc["A", "sim_q_fl"].median() == pytest.approx(truth[0], rel=0.01)
         assert by.loc["B", "sim_q_fl"].median() == pytest.approx(truth[0], rel=0.03)
-        # a tighter line at the same lap time is another lap
         assert abs(by.loc["C", "sim_q_fl"].median() / by.loc["A", "sim_q_fl"].median() - 1) > 0.003
-        # nothing given: a lap time comes with the heat, near the lap's own on the car's own fit
         own_fit = got[got["arm"] == "A*"]
         assert (own_fit["lap_time_sim_s"] / own_fit["lap_time_s"] - 1).abs().max() < 0.01
         assert got[got["arm"] == "D*"]["lap_time_sim_s"].notna().all()
-        # a layout with no track from other cars is not driven
         assert hm.transfer_laps(tables, rows, tracks, {}, "sim", full, SHARE).empty
 
 
@@ -373,7 +352,6 @@ class TestPaceBands:
             }
         )
         got = hm.band_rows(index, ("car",)).set_index("lap_num")["band"].to_dict()
-        # 61.9 is 3.2 % off the best, 64.0 6.7 %; 70.0 is beyond 12 %; a wet session has no build lap
         assert got == {0: "fast", 1: "fast", 2: "mid", 3: "slow"}
         dirty = index.assign(clean=[True, True, False, True, True, True, True])
         assert 2 not in set(hm.band_rows(dirty, ("car",))["lap_num"])
@@ -384,7 +362,6 @@ class TestPaceBands:
         for band, sd, bias, t0 in (("fast", 0.004, 0.0, 60.0), ("slow", 0.02, 0.03, 64.0)):
             for d in range(3):
                 obs = _obs(rng, "a", f"d{d}", 8, start=1000 * (band == "slow") + 10 * d)
-                # two slow laps are further apart than two fast ones
                 noise = np.exp(rng.normal(0.0, sd, (len(obs), 4)))
                 for k, c in enumerate(CORNERS):
                     obs[f"t_{c}"] *= noise[:, k]

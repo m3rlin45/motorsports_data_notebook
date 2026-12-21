@@ -1,5 +1,3 @@
-"""Offline checks of Suzuka's pit lane, including both ties to the main circuit."""
-
 from pathlib import Path
 
 import numpy as np
@@ -63,7 +61,6 @@ def test_pit_joins_match_main_right_edge_in_plan_and_height():
 def test_trackside_fork_apron_and_exit_taper():
     c = SurveyTrack.load(PIT).columns
     local = (c["x_m"] + 1j * c["y_m"] - builder.ORIGIN) / builder.DIRECTION
-    # The other fork leads away from the circuit and around the paddock.
     assert abs(local[50] - complex(-179, -40)) < 2
     garage = (local.real > 0) & (local.real < 290)
     assert garage.sum() >= 285

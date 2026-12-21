@@ -1,10 +1,3 @@
-"""The strict holdout: nothing of a held-out session reaches its fold.
-
-Each test builds two synthetic datasets that differ only in one session,
-the one the fold holds out (its GPS another draw of the noise, its laps
-faster), and checks that what the fold is made of is the same on both,
-while the same thing made with the session in it is not."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -28,9 +21,6 @@ KEPT = "2026-01-10_s0"
 
 
 def _dataset(root: Path, moved: bool) -> Path:
-    """Four sessions at one layout, each a little slower than the one
-    before; with ``moved`` the held-out one is another recording: the
-    fastest, its GPS another draw of the noise."""
     sessions = {
         f"2026-01-1{i}_s{i}": {
             "car": "car",
@@ -69,7 +59,6 @@ def test_the_fold_track_is_of_the_sessions_left(pair: tuple[Path, Path]) -> None
     own_a, own_b = _tracks(a)[LAYOUT_ID], _tracks(b)[LAYOUT_ID]
     assert own_a is not None and own_b is not None
     assert track_identity(own_a) == track_identity(own_b)
-    # the leak it closes: the track built from every session moves with the held-out one
     whole_a = ft.fold_track(a, LAYOUT_ID, geo.clean_lap_index(a), (), None)
     whole_b = ft.fold_track(b, LAYOUT_ID, geo.clean_lap_index(b), (), None)
     assert whole_a is not None and whole_b is not None
@@ -160,7 +149,6 @@ def test_the_car_is_made_of_the_sessions_left(pair: tuple[Path, Path]) -> None:
     pd.testing.assert_frame_equal(fa.rows, fb.rows)
     pd.testing.assert_frame_equal(fa.fed, fb.fed)
     assert track_identity(fa.tracks[LAYOUT_ID]) == track_identity(fb.tracks[LAYOUT_ID])
-    # the leak it closes: the run's tables, laid on the track of every session, move
     sim_a = _sim(a, {LAYOUT_ID: smp.load_track(a, LAYOUT_ID, tracks_dir=a / "tracks")})
     sim_b = _sim(b, {LAYOUT_ID: smp.load_track(b, LAYOUT_ID, tracks_dir=b / "tracks")})
     left_a = pg.without_sessions(sim_a.tables, {HELD}).throttle
@@ -171,8 +159,6 @@ def test_the_car_is_made_of_the_sessions_left(pair: tuple[Path, Path]) -> None:
 def test_a_strict_fold_reads_no_inferred_compound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The compound the EM inferred for a held-out session (from its own
-    temperatures) is not read; with ``compounds`` leaked it is."""
     import motorsports_data_notebook.tire_model.validate as va
 
     seen: list[object] = []
@@ -238,21 +224,16 @@ def test_the_mae_with_and_without_an_unknown_compound() -> None:
         "started from their first finite one: 1 of 4 calculator rows per draw, in 1 "
         "sessions; MAE 20.00 mbar against 18.67 from the pit exit"
     ) in item.measured
-    # two draws of the same rows: counted per draw
     rep2 = GateReport("FH", "test")
     two = pd.concat([rows.assign(draw=0), rows.assign(draw=1)], ignore_index=True)
     pg.report_strictness(rep2, two, notes, ())
     assert "1 of 4 calculator rows per draw" in rep2.items[0].measured
-    # with: (10 + 20 + 40 + 6) / 4 = 19 mbar; without b: (10 + 20 + 6) / 3 = 12 mbar
     assert "calculator MAE 19.00 mbar with them, 12.00 without" in item.measured
     assert "1 held-out sessions with no compound" in item.measured
     assert "1 held-out sessions on a track of the fold's own (1 with each draw), 1 on none" in (
         item.measured
     )
     assert "Rows of an unknown compound: calculator 1." in item.detail
-
-
-# ------------------------------------------- what a run keeps between folds
 
 
 def _laps_of(root: Path, sid: str) -> list[int]:
@@ -262,9 +243,6 @@ def _laps_of(root: Path, sid: str) -> list[int]:
 
 
 def test_a_stints_clock_is_its_own_sessions(pair: tuple[Path, Path], tmp_path: Path) -> None:
-    """What a worker keeps of a stint for every fold (its clock, the TPMS
-    and IR on it) is the same whatever the held-out session is; binned
-    with the fold's laying it is what the stint's series binned gives."""
     from motorsports_data_notebook.tire_model import statespace as ss
 
     clocks, bins = [], []
@@ -305,10 +283,6 @@ def test_a_stints_clock_is_its_own_sessions(pair: tuple[Path, Path], tmp_path: P
 def test_a_stints_speeds_are_read_off_its_clock_on_any_track(
     pair: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """The speed terms read a stint's speed per rolling second and its
-    lap ends: kept for the run from its clock, they are what binning the
-    stint's series laid on the fold's track gives, on a track made with the
-    held-out session or without it."""
     from motorsports_data_notebook.tire_model import statespace as ss
 
     root = pair[1]
@@ -344,9 +318,6 @@ def test_a_stints_speeds_are_read_off_its_clock_on_any_track(
 def test_pace_samples_of_the_laps_asked_are_those_of_every_lap(
     pair: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """The pace model reads the samples of the laps it simulates alone;
-    they are the samples of the same laps read with every other lap, and
-    the same whatever the held-out session is."""
     from motorsports_data_notebook.tire_model import pace_sim as ps
     from motorsports_data_notebook.tire_model import statespace as ss
 
@@ -380,8 +351,6 @@ def test_pace_samples_of_the_laps_asked_are_those_of_every_lap(
 
 
 def _assembled_one_by_one(rows: pd.DataFrame, one: object) -> smp.CarTables:
-    """The car tables with each session's keys put into its own tables
-    first, as they were before they were put in once."""
     parts: dict[str, list[pd.DataFrame]] = {n: [] for n in smp.TABLE_NAMES + ("speed_laps",)}
     speed: dict[str, list[np.ndarray]] = {}
     for sid, grp in rows.groupby("session_id", sort=True):
@@ -436,9 +405,6 @@ def test_the_dataset_tables_kept_in_a_block_are_handed_out_as_copies(
     pd.testing.assert_frame_equal(sessions, geo.load_sessions(a))
 
 
-# ---------------------------------------------- what part 5 takes out of a fold
-
-
 def _screen(held_change: float) -> pd.DataFrame:
     """A drift screen of 30 sessions' tyres, sound but for one, and the
     held-out session's front-left at ``held_change``."""
@@ -470,9 +436,6 @@ def _screen(held_change: float) -> pd.DataFrame:
 
 
 def test_the_drift_threshold_is_read_without_the_held_out_session() -> None:
-    """The threshold that masks a tyre losing gas moves with every screened
-    tyre; read without the held-out session it is the same whatever that
-    session's tyres did, and its own tyre is judged against it."""
     from motorsports_data_notebook.tire_model import cleaning as cl
 
     calm, leaking = _screen(-0.1), _screen(-25.0)
@@ -484,7 +447,6 @@ def test_the_drift_threshold_is_read_without_the_held_out_session() -> None:
     pd.testing.assert_series_equal(
         a.loc[a["session_id"] != "held", "flagged"], b.loc[b["session_id"] != "held", "flagged"]
     )
-    # the leak it closes: read over every tyre, the threshold moves with the held-out one
     every_a, every_b = cl.drifting_tpms(calm), cl.drifting_tpms(leaking)
     assert every_a["threshold_pct"].iloc[0] != every_b["threshold_pct"].iloc[0]
     # nothing left out: the threshold of every tyre, as before
@@ -557,9 +519,6 @@ def test_a_fold_that_scores_nothing_adds_no_rows(
 def test_a_held_layout_without_a_fold_track_has_no_simulated_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A layout whose committed track is the run's but where the fold has
-    no track of its own: no simulated row, never the run's track (built
-    with the held-out sessions)."""
     import types
 
     import motorsports_data_notebook.tire_model.validate as va
@@ -592,8 +551,6 @@ def test_a_held_layout_without_a_fold_track_has_no_simulated_row(
 
 
 def _same_track(a: object, b: object) -> bool:
-    """Field by field, every array's dtype and bytes, every other field's
-    pickle."""
     import pickle
 
     for name, value in vars(a).items():
@@ -609,10 +566,6 @@ def _same_track(a: object, b: object) -> bool:
 def test_a_fold_track_another_worker_built_is_read_from_the_runs_store(
     pair: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Workers of one run share their fold tracks through its store: a
-    track read back is the one its builder holds, to the last bit; a fold
-    of other sessions left builds its own; two workers writing the same
-    key leave one complete file of the same track."""
     root = pair[1]
     store = tmp_path / "fold_tracks"
     built = []
@@ -633,7 +586,6 @@ def test_a_fold_track_another_worker_built_is_read_from_the_runs_store(
     other = ft.FoldTracks(root, None, None, store=store).of_fold({KEPT})
     assert built == [LAYOUT_ID] * 3  # the one without a store, and the other fold's
     assert track_identity(other[LAYOUT_ID]) != track_identity(first[LAYOUT_ID])
-    # a worker that built the same key at the same time writes over the file
     key = (LAYOUT_ID, ft.sessions_left(geo.clean_lap_index(root, without={HELD}), LAYOUT_ID))
     racer = ft.FoldTracks(root, None, None, store=store)
     racer.store = tmp_path / "elsewhere"  # it did not see the file
@@ -650,11 +602,6 @@ def test_a_fold_track_another_worker_built_is_read_from_the_runs_store(
 def test_the_traces_read_at_a_runs_start_are_those_a_fold_reads(
     pair: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The run's processes read every session's lap traces and pit out-laps
-    into its store at its start, a share each (``fill_traces``), each
-    session's GPS once; a fold's tracks then read no session's GPS and are
-    the tracks built reading every session from its file. A file of the
-    store is checked against what it is asked for."""
     from motorsports_data_notebook.tire_model.lapsim import track as trk
 
     root = pair[1]
@@ -680,8 +627,6 @@ def test_the_traces_read_at_a_runs_start_are_those_a_fold_reads(
     assert not reads
     assert _same_track(plain[LAYOUT_ID], kept[LAYOUT_ID])
     assert _same_track(ft.FoldTracks(root, None, None).of_fold({KEPT})[LAYOUT_ID], whole[LAYOUT_ID])
-    # a file under another name is refused: every file holds the next one's
-    # (the names hash the root, so which ones a fold reads changes per run)
     files = sorted(store.glob("*.pickle"))
     held = [f.read_bytes() for f in files]
     for f, other in zip(files, held[1:] + held[:1]):

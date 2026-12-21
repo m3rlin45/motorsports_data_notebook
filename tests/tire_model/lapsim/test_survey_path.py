@@ -1,5 +1,3 @@
-"""The path function on the surveyed table (lapsim/survey_path.py, #251)."""
-
 from __future__ import annotations
 
 import json
@@ -37,8 +35,6 @@ def _columns(x, y, heading, kappa, *, z=None, grade=None, bank=None, half=7.0):
 
 
 def ring(radius=100.0, n=628):
-    """A clockwise circle (the lapsim's curvature +1/R), its stations evenly
-    spaced by arc length (the chord is shorter: station h is the arc)."""
     a = -np.arange(n) * (2 * np.pi / n)  # clockwise from the east
     x, y = radius * np.cos(a), radius * np.sin(a)
     heading = a - np.pi / 2
@@ -72,12 +68,10 @@ class TestRing:
         p = tr.path(s, d)
         # clockwise: the left is outside; an offset curve of a circle is a circle
         assert np.max(np.abs(np.hypot(p.x, p.y) - (r0 + d))) < 1e-6
-        # the identity kappa = kappa_c / (1 - kappa_m d), kappa_m = -kappa_c
         k_c = 1 / r0
         assert np.max(np.abs(p.kappa - k_c / (1 + k_c * d))) < 1e-10
         assert p.sigma[-1] == pytest.approx(2 * np.pi * (r0 + d) * s[-1] / tr.length_m, rel=1e-9)
         assert np.allclose(p.to_left_edge, 7.0 - d) and np.allclose(p.to_right_edge, 7.0 + d)
-        # kappa as kappa_heat reads it (over 10 m) is the same on a circle
         k10 = p.curvature_over(10.0)
         assert np.max(np.abs(k10[200:-200] - 1 / (r0 + d))) < 1e-8
 
@@ -108,11 +102,9 @@ class TestStraight:
         d1 = amp * w * np.cos(w * s)
         d2 = -amp * w * w * np.sin(w * s)
         p = tr.path(s, d, d1=d1, d2=d2)
-        # y = d(x): the mathematical curvature is d''/(1+d'^2)^1.5, lapsim's the opposite
         k = -d2 / (1 + d1**2) ** 1.5
         assert np.max(np.abs(p.kappa - k)) < 1e-12
         assert np.allclose(p.y, d) and np.allclose(p.x, s)
-        # with d's differences in place of the derivatives
         q = tr.path(s, d)
         assert np.max(np.abs(q.kappa - k)[2:-2]) < 1e-5
 
@@ -123,7 +115,6 @@ class TestStraight:
         assert np.allclose(p.z, 0.02 * s + np.tan(0.04) * 3.0)
         assert np.allclose(p.grade, 0.02) and np.allclose(p.kappa_v, 0.0, atol=1e-12)
         assert np.allclose(p.bank, 0.04)
-        # a line crossing the road climbs the bank: d' = 0.1
         q = tr.path(s, 3.0 + 0.1 * (s - s[0]), d1=0.1, d2=0.0)
         w = np.hypot(1.0, 0.1)
         assert np.allclose(q.grade, (0.02 + np.tan(0.04) * 0.1) / w)
@@ -143,10 +134,8 @@ class TestCommittedTable:
 
     def test_stations_are_reproduced(self, track):
         r = track.reference(track.s)
-        # s_m is written to the micrometre, so a station is found to about that
         assert np.max(np.hypot(r["x"] - track.x, r["y"] - track.y)) < 1e-5
         assert np.max(np.abs(r["heading"] - track.heading)) < 1e-7
-        # continuous between stations: either side of each station
         e = 1e-7
         a, b = track.reference(track.s[1:-1] - e), track.reference(track.s[1:-1] + e)
         assert np.max(np.hypot(a["x"] - b["x"], a["y"] - b["y"])) < 1e-6
@@ -161,8 +150,6 @@ class TestCommittedTable:
 
     @pytest.mark.skipif(not TRACK.exists(), reason="the committed track is not in this checkout")
     def test_the_tracks_line_through_it(self, track):
-        """The committed track's reference line (data/lapsim/tracks/fuji_gp.json)
-        as a line on the survey: its curvature read as kappa_heat is read."""
         from motorsports_data_notebook.tire_model.lapsim import survey as sv
         from motorsports_data_notebook.tire_model.lapsim import survey_line as sl
 
@@ -183,8 +170,6 @@ class TestCommittedTable:
         turns = round((p.heading[-1] - p.heading[0]) / (2 * np.pi)) * 2 * np.pi
         se = np.r_[sig - lap, sig, sig + lap]
         he = np.r_[p.heading - turns, p.heading, p.heading + turns]
-        # each node at its own distance along the path: they are not evenly
-        # spaced along it, and even steps shift them by tenths of a metre
         nodes = np.interp(np.arange(m) * hb, np.arange(len(sig)) * step, sig)
         k10 = -(np.interp(nodes + 5, se, he) - np.interp(nodes - 5, se, he)) / 10.0
         assert np.sqrt(np.mean((k10 - kh) ** 2)) < 1e-4

@@ -1,5 +1,3 @@
-"""A simulated entry as the calculators are served it (lapsim/served.py)."""
-
 from __future__ import annotations
 
 import copy
@@ -36,8 +34,6 @@ def _entry() -> pr.Entry:
 
 
 def _pooled_model() -> dict:
-    """The fold model with raw cars "r" and "s" pooled as "c"; "s" has its
-    own logged rows at track "a"."""
     model = _fold_model()
     model["car_aliases"] = {"r": "c", "s": "c"}
     for t in (HEAT, LAP, OUT):
@@ -68,7 +64,6 @@ class TestServe:
             assert lap["lap_time_typ_s"] == 58.0
             assert _lookup_g2(got, "a", "c", "dry", "fl")[0] == 3.0
             assert _lookup_lap_time(got, "a", "c", "dry")[0] == 58.0
-        # what ships adds beside the logged rows; the committee's replaces them
         shipping = srv.serve(model, "a", "c", "dry", _entry(), srv.SHIPPING)
         logged = [r for r in _cell(shipping, HEAT, "a", "c") if "source" not in r]
         assert logged == _cell(model, HEAT, "a", "c")
@@ -119,7 +114,6 @@ class TestRawRows:
         assert [r["source"] for r in _cell(got, RAW[HEAT], "a", "r")] == ["sim"]
         assert [r["source"] for r in _cell(got, RAW[LAP], "a", "r")] == ["sim"]
         assert _cell(got, RAW[OUT], "a", "r") == []  # the pooled car's logged out-lap answers
-        # read by the calculators' chain: the raw car's own simulated heat, the logged out-lap
         assert _lookup_g2(got, "a", "r", "dry", "fl")[0] == 3.0
         assert _lookup_lap_time(got, "a", "r", "dry")[0] == 58.0
         hit = _lookup_outlap(got, "a", "r", "dry", "fl")
@@ -131,7 +125,6 @@ class TestRawRows:
         got = srv.serve(model, "a", "s", "dry", _entry(), srv.COMMITTEE)
         assert _cell(got, RAW[HEAT], "a", "s") == []
         assert _lookup_g2(got, "a", "s", "dry", "fl")[0] == 3.0
-        # the model's own out-lap chain: the raw car's logged row
         assert _cell(got, RAW[OUT], "a", "s") == _cell(model, RAW[OUT], "a", "s")
 
     def test_a_raw_cars_logged_out_lap_counts_as_the_cells(self) -> None:
@@ -179,7 +172,6 @@ class TestWetLapTime:
 
 
 class TestScored:
-    """The holdout's scorer reads what is served: a raw car's own row."""
 
     def test_a_raw_cars_session_is_scored_on_its_served_row(self) -> None:
         from motorsports_data_notebook.tire_model.validate import _score_fold_laps
@@ -199,7 +191,6 @@ class TestScored:
 
 
 class TestBesideTheLoggedRows:
-    """Schema §9: a simulated row answers only its own exact condition."""
 
     def test_a_wet_cell_falls_back_to_the_logged_dry_row_not_the_simulated_one(self) -> None:
         model = _pooled_model()
@@ -225,9 +216,7 @@ class TestBesideTheLoggedRows:
         model[HEAT] = model[HEAT] + [
             {**model[HEAT][0], "q_typ_by_corner": dict(zip(TYRES, [9.0] * 4)), "source": "sim"}
         ]
-        # a pooled sim row does not beat the raw car's own logged row
         assert _lookup_g2(model, "a", "s", "dry", "fl")[0] == 4.0
-        # a raw car with no row of its own reads the pooled sim row before the pooled logged one
         assert _lookup_g2(model, "a", "r", "dry", "fl")[0] == 9.0
 
 

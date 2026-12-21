@@ -1,5 +1,3 @@
-"""The heat input rebuilt in the tyres' frame from GPS and the track (#376)."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -43,8 +41,6 @@ def _track(n: int = 628) -> trk.TrackModel:
 
 
 def _geometry(t: np.ndarray, radius: np.ndarray | float = R, speed: np.ndarray | float = V):
-    """A car going clockwise round the circle (or one of ``radius``) at
-    ``speed``: compass course = bearing from the centre + 90 degrees."""
     n = len(t)
     theta = V * t / R
     rad = np.broadcast_to(np.asarray(radius, float), (n,))
@@ -99,7 +95,6 @@ class TestSessionSeries:
         series = tf.session_series(geom, _track())
         inner = slice(25, -25)
         assert not series.on_line[inner].any()
-        # the same yaw rate and speed as the line: V * omega / g, no bank, no grade
         assert np.allclose(series.lat_g[inner], V * (V / R) / G, rtol=1e-3)
         assert np.allclose(series.long_g[inner], 0.0, atol=1e-9)
 
@@ -116,8 +111,6 @@ class TestSessionSeries:
         geom.course[:100] = np.nan  # the course is undefined at a standstill
         geom.discard[300] = True
         series = tf.session_series(geom, _track())
-        # standing, the car's own acceleration is 0; on the road's bank and grade the
-        # tyres still hold the slope (and the heat, V times the force, is 0 there)
         assert np.allclose(series.lat_g[:90], bankmod.to_tyres_frame(0.0, BANK))
         assert np.allclose(series.long_g[:90], GRADE)
         assert np.isnan(series.lat_g[300]) and np.isnan(series.long_g[300])
@@ -152,7 +145,6 @@ class TestOnClock:
         assert on.tolist() == [True, True, True, False]  # the nearer fix's
 
     def test_a_short_stretch_without_a_value_is_bridged(self) -> None:
-        # 5.04 to 5.48: two fixes without a course in between, and a segment change at 5.04
         lat, lng, _ = tf.on_clock(self._series(), np.array([5.02, 5.26, 5.48]))
         assert np.allclose(lat, [1.0, 1.5, 2.0]) and np.allclose(lng, [0.0, 0.2, 0.4])
 
@@ -167,7 +159,6 @@ class TestOnClock:
         assert np.isnan(lat).all() and np.isnan(lng).all() and not on.any()
 
     def test_the_edges_hold_by_a_little_and_no_further(self) -> None:
-        # a file that starts or ends at speed: the first and last usable values hold
         lat, lng, on = tf.on_clock(self._series(), np.array([-0.5, 6.2, -1.5, 7.0]))
         assert np.allclose(lat[:2], [0.0, 2.0]) and np.allclose(lng[:2], [0.0, 0.4])
         assert on[:2].tolist() == [True, False]
@@ -207,11 +198,9 @@ class TestTyresKinematics:
         # the sensor verdict stays beside, as a label only
         kind = np.asarray(out.column("sensor_source").to_numpy(zero_copy_only=False)).astype(str)
         assert (kind == "imu").all()
-        # just past the GPS's last usable value the file runs on at speed: it holds
         held = (t > 19.98) & (t < 20.6)  # the last usable value is about 0.25 s before the last fix
         assert np.isfinite(lat[held]).all() and (src[held] == tf.TYRES).all()
         assert np.allclose(lat[held], lat[inside][-1], rtol=1e-3)
-        # further on, still moving, there is no GPS: a hole
         moving_no_gps = (t > 20.8) & (t < 22.0)
         assert (src[moving_no_gps] == tf.DISCARD).all() and np.isnan(lat[moving_no_gps]).all()
         standing = t > 22.5

@@ -1,5 +1,3 @@
-"""Lap geometry on one clock (lap simulation B1)."""
-
 from __future__ import annotations
 
 import math
@@ -26,7 +24,6 @@ def _geometry(**kwargs) -> tuple[geo.SessionGeometry, dict, pd.DataFrame]:
 
 class TestLocalXY:
     def test_degree_lengths_on_the_ellipsoid(self):
-        # Lengths of one degree at 36° N on WGS84 (series expansion).
         xy = geo.local_xy(np.array([37.0, 36.0]), np.array([140.0, 141.0]), 36.0, 140.0)
         assert xy[0, 1] == pytest.approx(110_959.0, rel=2e-4)  # evaluated at 36°, not 36.5°
         assert xy[1, 0] == pytest.approx(90_163.7, rel=1e-5)
@@ -52,7 +49,6 @@ class TestDopplerCourse:
         assert course - course[0] == pytest.approx(heading - heading[0], abs=1e-9)
 
     def test_irregular_steps_are_summed_as_logged(self):
-        # a step of 120 ms carries the heading difference over its own duration
         t = np.array([0.0, 0.04, 0.16, 0.2])
         heading = np.array([0.0, 0.01, 0.05, 0.06])
         yaw = np.concatenate([[0.0], np.degrees(np.diff(heading)) / np.diff(t)])
@@ -65,7 +61,6 @@ class TestDopplerCourse:
         yaw = np.array([0.0, 10.0, 10.0, 10.0, 10.0, np.nan, 10.0])
         course, seg = geo.doppler_course(t, yaw)
         assert seg.tolist() == [0, 0, 0, 1, 1, 2, 2]
-        # nothing is added across a cut
         assert course[3] == course[2]
         assert course[5] == course[4]
 
@@ -104,7 +99,6 @@ class TestSessionGeometry:
         geom, truth, _ = _geometry(lag_s=0.15)
         ok = np.isfinite(geom.course) & np.isfinite(geom.speed)
         assert ok.mean() > 0.99
-        # the frame's speed column is 0.15 s late; the geometry's is not
         assert geom.speed[ok] == pytest.approx(truth["speed"][ok], abs=0.05)
         err = geo.wrap_angle(geom.course[ok] - truth["heading"][ok])
         assert np.abs(err).max() < math.radians(0.3)
@@ -179,7 +173,6 @@ class TestLapTable:
         rows = geo.lap_table(geom).set_index("lap_num")
         assert rows.loc[2, "spike_g"] > geo.SPIKE_FLAG_G
         assert rows.loc[[1, 3, 4], "spike_g"].max() < 0.5
-        # in the middle of the second straight
         assert rows.loc[2, "spike_s_m"] == pytest.approx(STRAIGHT_M + math.pi * RADIUS_M, abs=40.0)
 
     def test_recording_that_stops_before_the_line_gets_an_edge_crossing(self):
@@ -241,7 +234,6 @@ class TestGyroScale:
         assert got == pytest.approx(0.88, abs=0.005)
 
     def test_closure_alone_would_read_the_offset_as_scale(self):
-        # the lap's own closure: 0.8 °/s over a 26 s lap is 21° of 360°
         frame, truth = synthetic_session(n_laps=2, gyro_scale=1.0, gyro_offset_dps=0.8)
         a, b = truth["crossings"][0], truth["crossings"][1]
         t = frame["t_session_s"].to_numpy()
@@ -277,8 +269,6 @@ class TestGyroScale:
 
 
 class TestAllAtOnce:
-    """The helpers that take every row, column or sample in one go, against
-    numpy doing them one at a time."""
 
     @pytest.mark.parametrize("shape", [(7, 80), (40, 300), (301, 50), (1, 9), (5, 1)])
     def test_the_median_of_every_row_and_column(self, shape):
@@ -401,7 +391,6 @@ class TestClassifyLaps:
         out = geo.classify_laps(pd.concat(parts, ignore_index=True))
         assert (out["reference_pace_s"] == 62.0).all()
         by = out.groupby("session_id")["build_reason"].apply(list)
-        # 1.05 × 62 = 65.1: the 66 s session is out; in the others the lap at 1.05 × is
         assert by["s0"] == ["", "", "slow_lap"]
         assert by["s3"] == ["", "", "slow_lap"]
         assert by["s4"] == ["slow_session"] * 3
@@ -423,8 +412,6 @@ class TestClassifyLaps:
         assert out["in_build"].all()
 
     def test_condition_label_plays_no_part(self):
-        # a session labelled wet but driven at pace builds and sets the
-        # reference like any other; one that was really wet is slow
         parts = [
             _index_rows("s0", "car", [60.0]),
             _index_rows("s1", "car", [61.0], condition="wet"),
@@ -450,14 +437,12 @@ class TestClassifyLaps:
         ]
         out = geo.classify_laps(pd.concat(parts, ignore_index=True))
         by = out.groupby("session_id")["wet_build_reason"].apply(list)
-        # wet reference: the third-fastest wet session, 68 s; 1.05 × is 71.4
         assert out.loc[out["session_id"] == "w0", "wet_reference_pace_s"].iloc[0] == 68.0
         assert by["w0"] == ["", "", "slow_lap"]
         assert by["w1"] == [""] and by["w2"] == [""]
         assert by["w3"] == ["slow_session"]
         assert by["d0"] == ["not_wet", "not_wet"] and by["d1"] == ["not_wet"]
         assert by["s0"] == ["not_wet"] and by["w4"] == ["not_wet"]
-        # the two bases never share a lap
         assert not (out["in_build"] & out["in_build_wet"]).any()
         assert out["in_build"].sum() == 4 and out["in_build_wet"].sum() == 4
 
@@ -529,9 +514,6 @@ class TestCleanLapIndex:
         pd.testing.assert_frame_equal(first, second)
 
     def test_a_cache_cut_short_is_built_again(self, root, tmp_path, monkeypatch):
-        """A run killed while it wrote the cache leaves no file a later run
-        trips on: the cache is written whole under another name and moved
-        into place, and a file that cannot be read is a miss."""
         geo._INDEX_CACHE.clear()
         cache = tmp_path / "cache"
         first = geo.clean_lap_index(root, cache_dir=cache)

@@ -1,5 +1,3 @@
-"""Tests for channels module."""
-
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -77,11 +75,8 @@ def test_merged_sessions_keep_untyped_laps_eligible():
 
 
 class TestGetBestLapChannels:
-    """Tests for get_best_lap_channels function."""
 
     def test_returns_best_lap_and_channels(self):
-        """Should return best lap info and filtered channels."""
-        # Create mock channels
         channels = {
             "speed": pa.table(
                 {
@@ -91,10 +86,8 @@ class TestGetBestLapChannels:
             )
         }
 
-        # Create laps with lap 3 being fastest (58s vs 60s)
         laps = _laps([60, 60, 58, 60, 60], ["out", "full", "full", "full", "in"])
 
-        # Create mock log with filter_by_lap and select_channels methods
         mock_log = MagicMock()
         mock_log.filter_by_lap.return_value = mock_log
         mock_log.select_channels.return_value = mock_log
@@ -106,19 +99,15 @@ class TestGetBestLapChannels:
         assert best_lap["start_time"] == 120000
         assert best_lap["num"] == 3
 
-        # Should have called filter_by_lap with lap number
         mock_log.filter_by_lap.assert_called_once_with(3)
         mock_log.select_channels.assert_called_once_with(["speed"])
 
-        # Should return channels dict
         assert "speed" in result_channels
 
 
 class TestGetTopLaps:
-    """Tests for get_top_laps function."""
 
     def test_filters_by_threshold_with_lap_type(self):
-        """Should return full laps within threshold of best."""
         laps = pd.DataFrame(
             {
                 "lap_time": pd.to_timedelta([60, 61, 62, 63, 70, 65], unit="s"),
@@ -126,13 +115,10 @@ class TestGetTopLaps:
             }
         )
 
-        # Full laps: 61, 62, 63, 70. Best is 61s.
-        # 103% of 61 = 62.83, so 61, 62 pass
         result = get_top_laps(laps, threshold_pct=1.03)
         assert len(result) == 2
 
     def test_excludes_non_full_laps(self):
-        """Non-full laps should be excluded when lap_type is present."""
         laps = pd.DataFrame(
             {
                 "lap_time": pd.to_timedelta([50, 60, 60, 60, 50], unit="s"),

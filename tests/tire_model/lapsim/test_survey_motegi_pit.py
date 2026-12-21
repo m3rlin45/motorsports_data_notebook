@@ -1,5 +1,3 @@
-"""The main Motegi pit, its two shared edges and the observed frontage."""
-
 from pathlib import Path
 
 import numpy as np
@@ -59,8 +57,6 @@ def test_narrow_dogleg_avoids_paddock_links_and_then_widens_at_garages():
     origin = complex(t["x_m"][0], t["y_m"][0])
     direction = np.exp(1j * t["heading_rad"][0])
     p = (c["x_m"] + 1j * c["y_m"] - origin) / direction
-    # Controls describe the asphalt midpoint. The smooth reference cuts
-    # inside it in the short succession of tight bends at pit entry.
     p += 0.5j * np.exp(1j * c["heading_rad"]) / direction * (c["left_m"] - c["right_m"])
     for point in [-352 - 69j, -332 - 53j, -315 - 58j, -296 - 42j]:
         assert min(abs(p - point)) < 1.5

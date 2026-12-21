@@ -1,13 +1,3 @@
-"""Write a schema-7 session timeseries file from a flat per-sample frame.
-
-Model-side tests build synthetic sessions as one wide frame (``lap_num``,
-``t_session_s`` or ``t_lap_s``, ``speed_ms``, ``lat_g``, ``long_g``, TPMS
-columns, ...). This splits it into one timebase per sensor family, all on the
-frame's clock, and writes it the way the extractor does, with a verdict that
-trusts the IMU, so the production loaders (``load_group``,
-``load_kinematics``) read it back.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,9 +26,6 @@ def write_session_timeseries(
     gyro_source: str = "none",
     windows: str = "",
 ) -> Path:
-    """``windows`` is the verdict's per-window source string (one code per
-    20 s of session time from 0: ``I`` imu, ``G`` gps, ``D`` discard); empty
-    leaves the whole session on ``accel_source``."""
     df = frame.to_pandas() if isinstance(frame, pa.Table) else frame.copy()
     df = df.reset_index(drop=True)
     n = len(df)

@@ -1,10 +1,3 @@
-"""Unit tests for helpers inside :mod:`tire_etl.extract`.
-
-Full end-to-end extraction requires libxrk + a real AIM file; those are
-exercised by an opt-in integration test. This file covers the pure
-PyArrow transforms that are straightforward to unit-test.
-"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -40,7 +33,6 @@ class _FakeLog:
 
 
 class _FakeLogFile:
-    """Duck-typed LogFile: ``channels`` of ``{"timecodes", name}`` tables and a laps table."""
 
     def __init__(self, channels: dict[str, tuple[list[int], list[float]]], laps: list[tuple]):
         self.channels = {
@@ -123,11 +115,9 @@ def test_build_session_timeseries_keeps_every_timebase_verbatim() -> None:
     assert names["gps"]["n"] == len([t for t in range(0, 20000, 40) if 1000 <= t < 19000])
     lap_of = ts.filter(pc.is_valid(ts.column("speed_ms"))).column("lap_num").to_numpy()
     assert set(lap_of[t_v < 11.0]) == {1} and set(lap_of[t_v >= 11.0]) == {2}
-    # t_lap_s counts from the lap start, sample_idx from 0 per (timebase, lap)
     gps_rows = ts.filter(pc.equal(ts.column("timebase"), "gps"))
     t_lap = gps_rows.column("t_lap_s").to_numpy()
     assert t_lap.min() == pytest.approx(0.0) and gps_rows.column("sample_idx")[0].as_py() == 0
-    # a channel is null outside its timebase
     assert ts.filter(pc.equal(ts.column("timebase"), "gps")).column("lat_g").null_count == len(
         gps_rows
     )
@@ -143,8 +133,6 @@ def test_build_session_timeseries_keeps_every_timebase_verbatim() -> None:
 
 
 def test_merged_parts_land_on_the_merged_clock() -> None:
-    """A restart pair: the second file's raw clock starts at 0 again; its
-    samples must carry t_session_s = raw + offset and a non-negative t_lap_s."""
     a = _FakeLogFile({"GPS Speed": (list(range(0, 10000, 40)), [10.0] * 250)}, [(1, 0, 10000)])
     b = _FakeLogFile({"GPS Speed": (list(range(0, 10000, 40)), [20.0] * 250)}, [(1, 0, 10000)])
     merged = _FakeMergedLog([(a, 0), (b, 600_000)])
@@ -193,10 +181,6 @@ def test_pressure_to_bar() -> None:
 
 
 def test_session_time_from_aim_log_date_and_log_time() -> None:
-    """AIM's `Log Date` (MM/DD/YYYY) + `Log Time` must be parsed and converted
-    from track-local tz to UTC. Real AIM fleet data uses these keys; the old
-    fallback (midnight local) was dropping within-day resolution and causing
-    weather joins to land on the wrong hour (e.g. missing rain)."""
     log = _FakeLog({"Log Date": "04/04/2026", "Log Time": "12:57:49"})
     dt = _extract_session_datetime_utc(log, "2026-04-04", "tsukuba_2000")
     # 12:57:49 JST = 03:57:49 UTC
@@ -204,8 +188,6 @@ def test_session_time_from_aim_log_date_and_log_time() -> None:
 
 
 def test_session_time_from_aim_log_date_unambiguous_month_day() -> None:
-    """MM/DD vs DD/MM was resolved empirically against a 04/17 file — 04/17 is
-    only valid as MM/DD, so we must parse that format."""
     log = _FakeLog({"Log Date": "04/17/2026", "Log Time": "12:23:55"})
     dt = _extract_session_datetime_utc(log, "2026-04-17", "tsukuba_2000")
     assert dt == datetime(2026, 4, 17, 3, 23, 55, tzinfo=timezone.utc)
@@ -219,11 +201,6 @@ def test_session_time_falls_back_to_midnight_local_when_metadata_missing() -> No
 
 
 def test_session_row_error_msg_is_always_string_typed() -> None:
-    """Regression: error_msg must be pa.string() even when value is None.
-
-    Otherwise PyArrow infers pa.null() for all-None monthly partitions, and
-    cross-month concat/DuckDB reads fail with a schema-mismatch error.
-    """
     cand = SessionCandidate(
         path=Path("/tmp/foo.xrk"),
         date=_date(2026, 4, 1),
@@ -265,7 +242,6 @@ def test_restint_at_pit_exits_splits_short_pit_visits() -> None:
     laps2, ts2 = _restint_at_pit_exits(laps, ts)
     assert laps2.column("stint_id").to_pylist() == [1, 1, 1, 2, 2, 2]
     assert ts2.column("stint_id").to_pylist() == [1, 1, 1, 1, 2, 2, 2]
-    # Existing gap-based stints are preserved and renumbered monotonically.
     laps3 = laps.set_column(1, "stint_id", pa.array([1, 1, 1, 2, 2, 3], type=pa.int16()))
     out3, _ = _restint_at_pit_exits(laps3, ts)
     assert out3.column("stint_id").to_pylist() == [1, 1, 1, 2, 2, 3]
@@ -297,7 +273,6 @@ class TestFileComment:
         assert file_comment(_Log({"Long Comment": "   "})) is None
         assert file_comment(_Log({})) is None
         assert file_comment(_Log(None)) is None
-        # Merged restart pair: identical comments collapse, distinct ones join in order.
         logs = [_Log({"Long Comment": "re-71rs"}), _Log({"Long Comment": "re-71rs"})]
         assert session_comment(logs) == "re-71rs"
         logs.append(_Log({"Long Comment": "wet tires"}))
@@ -336,14 +311,12 @@ def test_session_id_is_readable_and_sortable() -> None:
         session_id_for("2026-10-24", start, "KK-F", "tsukuba", [370, 371, 372])
         == "2026-10-24_122053_KK-F_tsukuba_a0370-0372"
     )
-    # one run, non-consecutive runs, spaces in the car, underscore in the track (the id separator)
     assert session_id_for("2025-03-08", start, "Inferno 86", "sodegaura", [5079]).endswith(
         "_Inferno-86_sodegaura_a5079"
     )
     assert session_id_for("2025-03-08", start, "718 Cayman", "fuji_gp", [10, 12]).endswith(
         "_718-Cayman_fuji-gp_a0010+0012"
     )
-    # unknown start / car / track still give a unique, sortable id
     assert session_id_for("2025-03-08", None, None, None, [None]) == (
         "2025-03-08_000000_unknown-car_unknown-track"
     )
@@ -366,7 +339,6 @@ class _FakeAimLog:
 
 
 class TestSessionChannelNames:
-    """The extractor resolves the profile by logger ID plus vehicle (#254)."""
 
     def test_shared_sw4_logger_is_split_by_vehicle(self) -> None:
         names_f, profile_f, logger_f = session_channel_names(_FakeAimLog(8401203, "KK-F"))
@@ -461,7 +433,6 @@ def test_drivetrain_channels_are_stored_on_their_own_timebases() -> None:
     assert table.schema.field("engine_rpm").type == pa.float32()
     assert table.schema.field("gear").type == pa.float16()
     assert table.schema.field("wheel_speed_fl_kmh").type == pa.float16()
-    # Columns: keys, then the families in their fixed order, drivetrain last.
     assert table.schema.names[-4:] == ["throttle_deg", "engine_rpm", "gear", "wheel_speed_fl_kmh"]
     _, rpm = channel_series(table.filter(pc.equal(table.column("lap_num"), 1)), "engine_rpm")
     assert rpm[0] == pytest.approx(5010.5)

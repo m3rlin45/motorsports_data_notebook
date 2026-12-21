@@ -1,5 +1,3 @@
-"""Unit tests for the pure energy-balance physics functions."""
-
 from __future__ import annotations
 
 import math
@@ -17,8 +15,6 @@ from motorsports_data_notebook.tire_model.energy_balance import (
     warmup_two_stage_c,
 )
 
-# ---------- t_effective_c ----------
-
 
 def test_t_effective_blends_air_and_road_by_w_road() -> None:
     # w_road=0 → all air
@@ -34,9 +30,6 @@ def test_t_effective_rejects_out_of_range_w_road() -> None:
         t_effective_c(t_air_c=20.0, t_road_c=40.0, w_road=-0.1)
     with pytest.raises(ValueError):
         t_effective_c(t_air_c=20.0, t_road_c=40.0, w_road=1.1)
-
-
-# ---------- t_road_proxy_c ----------
 
 
 def test_t_road_proxy_returns_air_when_cloud_cover_unknown() -> None:
@@ -72,9 +65,6 @@ def test_t_road_proxy_clamps_cloud_cover_to_unit_range() -> None:
     ) == pytest.approx(20.0)
 
 
-# ---------- warmup_curve_c ----------
-
-
 def test_warmup_curve_at_t_zero_returns_t_eff() -> None:
     t = warmup_curve_c(t_seconds=0.0, t_eff_c=20.0, k_kelvin_per_g2=60.0, g2_typ=0.8, tau_sec=240.0)
     assert t == pytest.approx(20.0)
@@ -104,9 +94,6 @@ def test_warmup_curve_at_one_tau_reaches_63_percent() -> None:
 
 
 def test_warmup_curve_starts_at_t_start_and_forgets_it_with_tau() -> None:
-    """With a start temperature the curve begins there and the start excess
-    decays with the same τ as the warmup: at t = τ, 63 % of the gap to the
-    asymptote has closed regardless of where the tire started."""
     kw = dict(t_eff_c=20.0, k_kelvin_per_g2=50.0, g2_typ=0.8, tau_sec=240.0)
     assert warmup_curve_c(t_seconds=0.0, t_start_c=45.0, **kw) == pytest.approx(45.0)
     at_tau = warmup_curve_c(t_seconds=240.0, t_start_c=45.0, **kw)
@@ -135,15 +122,7 @@ def test_warmup_curve_rejects_invalid_tau_or_time() -> None:
         )
 
 
-# ---------- gay_lussac_cold_pressure_bar ----------
-
-
 def test_gay_lussac_matches_csharp_calculator_convention() -> None:
-    # Worked example: target hot 1.95 bar at 65 °C, ambient 18 °C
-    # T_cold_K = 291.15, T_hot_K = 338.15
-    # P_hot_abs = 2.95
-    # P_cold_abs = 2.95 · 291.15 / 338.15 ≈ 2.5403
-    # P_cold_gauge ≈ 1.5403
     p = gay_lussac_cold_pressure_bar(target_hot_pressure_bar=1.95, t_hot_c=65.0, t_cold_c=18.0)
     p_hot_abs = 1.95 + 1.0
     t_cold_k = 18.0 + T_ZERO_C_TO_K
@@ -159,7 +138,6 @@ def test_gay_lussac_round_trip_no_temperature_change() -> None:
 
 
 def test_gay_lussac_hotter_tire_means_lower_cold_pressure() -> None:
-    # Common-sense direction check
     p_cold_cool = gay_lussac_cold_pressure_bar(
         target_hot_pressure_bar=1.95, t_hot_c=60.0, t_cold_c=20.0
     )
@@ -176,13 +154,7 @@ def test_gay_lussac_rejects_zero_absolute_temperature() -> None:
         )
 
 
-# ---------- discretized recurrence matches closed-form ----------
-
-
 def test_discretized_recurrence_matches_closed_form() -> None:
-    """Iterating the per-Δt recurrence with constant g² recovers the
-    closed-form warmup curve to within float precision (this is the
-    correctness invariant for any future within-lap fitting)."""
     t_eff = 20.0
     k = 60.0
     g2 = 0.8
@@ -232,7 +204,5 @@ def test_two_stage_warmup_matches_piecewise_recurrence_and_reduces_without_outla
     assert single == pytest.approx(
         warmup_curve_c(t_seconds=240.0, g2_typ=0.9, t_start_c=24.0, **kw)
     )
-    # A gentle out-lap (equilibrium 18 + 40·0.3 = 30 °C) from a 24 °C tire
-    # heats it, so lap N ends hotter than if the flying laps started at 24.
     assert 24.0 < t_after < 30.0
     assert t_hot > single

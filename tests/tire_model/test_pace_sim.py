@@ -1,5 +1,3 @@
-"""Tests for the simulated-lap pace model (tire_model.pace_sim)."""
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -31,9 +29,6 @@ from motorsports_data_notebook.tire_model.pace_sim import (
 
 @pytest.fixture(autouse=True)
 def _sensor_frame() -> Iterator[None]:
-    """These synthetic sessions carry an accelerometer-like series and no GPS
-    family or sessions table, so they are fitted in the sensor's frame: what
-    is tested is the fit, which reads either frame alike (#376)."""
     with heat_frame.using(heat_frame.SENSOR):
         yield
 
@@ -55,8 +50,6 @@ def _share(g_transfer: float = 2.0) -> ShareParams:
 def _synthetic_lap(
     lap_time_s: float = 60.0, g_level: float = 1.0, hz: float = 10.0, right_turns_only: bool = False
 ) -> LapSamples:
-    """Half the lap cornering at |lat| = g_level (alternating direction unless
-    ``right_turns_only``), braking into each corner, accelerating out."""
     n = int(lap_time_s * hz)
     t = np.arange(n) / hz
     phase = (t / lap_time_s * 4) % 1.0  # four corner/straight cycles
@@ -103,8 +96,6 @@ class TestScaling:
         np.testing.assert_array_equal(faster.long_g, lap.long_g)
 
     def test_pure_cornering_heat_scales_as_speed_cubed_without_load_transfer(self) -> None:
-        # |F| ∝ lat ∝ m², V ∝ m → q ∝ m³ when the axle split does not move
-        # (g_transfer → ∞ keeps the inner/outer shares at ½).
         lap = _synthetic_lap()
         lap = LapSamples(lap.dt_s, lap.speed_ms, lap.lat_g, np.zeros_like(lap.long_g))
         ratios = lap_heat_ratios(_share(g_transfer=1e9), lap, [lap.lap_time_s / 1.1])
@@ -124,8 +115,6 @@ class TestScaling:
         assert rl > 1.1**3 > rr
 
     def test_held_longitudinal_force_damps_every_corner_below_m_cubed(self) -> None:
-        # Braking and traction g are held at their limits, so the part of
-        # each corner's force they supply does not grow with pace.
         lap = _synthetic_lap()
         ratios = lap_heat_ratios(_share(g_transfer=1e9), lap, [lap.lap_time_s / 1.1])
         assert ratios is not None
@@ -187,8 +176,6 @@ class TestBuildPaceModel:
 
 class TestFastLapCheck:
     def test_simulation_consistent_data_scores_unbiased(self, tmp_path: Path) -> None:
-        # A session whose fast laps ARE uniformly scaled median laps: the
-        # observed per-lap heat ratios equal the simulated ones.
         share = _share()
         base = _synthetic_lap(60.0)
         laps_ts = {i: base for i in range(1, 9)}
@@ -212,10 +199,6 @@ class TestFastLapCheck:
         assert (summary["mean_log_obs"] > 0).all()
 
     def test_only_laps_of_one_sensor_source_are_compared(self, tmp_path: Path) -> None:
-        # The session's IMU stops after lap 10: laps 11-14 come from the GPS
-        # channels, whose heat reads 15 % high, and two of them are fast.
-        # Compared with the IMU reference laps they would look like a 15 %
-        # hotter fast lap; like is compared with like instead.
         from dataclasses import replace
 
         share = _share()
@@ -238,8 +221,6 @@ class TestFastLapCheck:
         assert len(frame) == 1 and frame["n_fast"].iloc[0] == 2  # the IMU's two fast laps
         summary = summarize_fast_lap_check(frame)
         np.testing.assert_allclose(summary["bias_log"], 0.0, atol=1e-9)
-        # without the restriction half the fast laps but a fifth of the reference
-        # laps are GPS ones: the log ratio comes out 0.04 high
         mixed = {k: replace(v, source="") for k, v in samples.items()}
         biased = summarize_fast_lap_check(fast_lap_check(meta, mixed, {"ToyCar": share}))
         assert (biased["bias_log"] > 0.03).all()
@@ -268,8 +249,6 @@ def pytest_approx(v: float, rel: float = 1e-9):
     ],
 )
 def test_the_pace_ratios_are_those_of_the_scaled_laps_to_the_last_bit(share: ShareParams) -> None:
-    """The heat ratios made once per lap for every target are each target's
-    scaled lap's means over the lap's own, as they were made one by one."""
     from motorsports_data_notebook.tire_model import pace_sim as ps
 
     rng = np.random.default_rng(3)

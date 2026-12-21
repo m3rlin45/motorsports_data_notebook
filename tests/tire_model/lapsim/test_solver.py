@@ -1,5 +1,3 @@
-"""The lap solver (lap simulation D1, the part segment C needs)."""
-
 from __future__ import annotations
 
 import math
@@ -24,7 +22,6 @@ def _straight(length_m, ds=2.0, grade=0.0):
 
 
 def _oval(ds=2.0, straight=400.0, radius=60.0, ramp=40.0):
-    """A stadium with the curvature ramped in and out of each corner."""
     arc = math.pi * radius - ramp  # the ramps turn as much as ramp/2 of full curvature each
     piece = np.concatenate(
         [
@@ -68,11 +65,9 @@ class TestClosedForms:
         back = np.sqrt((20.0**2 + k) * np.exp(2.0 * CAR.c_drag * (600.0 - s)) - k)
         on = np.cbrt(P_OVER_C + (55.0**3 - P_OVER_C) * np.exp(-3.0 * CAR.c_drag * s))
         want = np.minimum(on, back)
-        # away from the node where the two branches meet
         cross = int(np.argmin(np.abs(on - back)))
         away = np.abs(np.arange(prof.n) - cross) > 1
         assert np.abs(sim.v_node_ms - want)[away].max() < 0.01
-        # the braking point: where the solved speed leaves the drive branch
         s_cross = np.interp(
             0.0, (back - on)[cross + 1 : cross - 2 : -1], s[cross + 1 : cross - 2 : -1]
         )
@@ -100,8 +95,6 @@ class TestClosedForms:
         assert (lim < flat).all()
 
     def test_a_downhill_helix_is_held_at_the_root_of_the_combined_rule(self):
-        # a constant radius going down: the car brakes all the way round to hold its
-        # speed, with what the cornering leaves of the grip, the drag helping
         n, kappa, grade = 400, 1 / 50.0, -0.08
         prof = sv.Profile(2.0, np.full(n, kappa), np.full(n, grade), np.zeros(n))
         load = G / math.sqrt(1.0 + grade**2)
@@ -125,7 +118,6 @@ class TestClosedForms:
         tyres = float(np.sum(sim.long_tyre_g * G * sim.v_ms * sim.dt_s))
         engine = CAR.p_specific * float(sim.dt_s.sum())
         assert tyres == pytest.approx(engine, rel=1e-4)
-        # and it went into speed and drag
         gained = 0.5 * (sim.v_node_ms[-1] ** 2 - sim.v_node_ms[0] ** 2)
         drag = float(np.sum(CAR.c_drag * sim.v_ms**3 * sim.dt_s))
         assert gained + drag == pytest.approx(engine, rel=1e-4)
@@ -136,11 +128,6 @@ class TestClosedForms:
         )
 
 
-#: The outside reference of #206's review: two stadium ovals with arcs of
-#: radius 160/π m and 400 m straights, one with a curvature step (1,120 m)
-#: and one with 40 m clothoid ramps (1,200 m), lapped by a point mass with
-#: μ_y 1.2, μ_x 1.0, 100 W/kg and c = 3.36e-4 /m at g = 9.81. The lap
-#: times are an ODE reference's and a closed form's, not this solver's.
 REF_RADIUS = 160.0 / math.pi
 #: On a flat road g enters only with the grip: the reference's g against
 #: the solver's is a factor on μ.
@@ -159,7 +146,6 @@ def _reference_oval(ds, ramp):
 
 
 class TestReferenceOvals:
-    """Gate D1's outside reference (issue #206)."""
 
     def test_the_ovals_are_the_reviews(self):
         assert _reference_oval(2.0, 0.0).length_m == pytest.approx(1120.0)
@@ -168,7 +154,6 @@ class TestReferenceOvals:
         assert np.sum(clothoid.kappa) * 2.0 == pytest.approx(2.0 * math.pi)  # it closes
 
     def test_ellipse_both_sides_on_the_clothoid_oval(self):
-        # 35.7254 s; +0.032 % at 2 m and +0.0009 % at 0.25 m
         assert sv.lap_time(_reference_oval(2.0, 40.0), REF_ELLIPSE, 1.0) == pytest.approx(
             35.7254, rel=4e-4
         )
@@ -177,7 +162,6 @@ class TestReferenceOvals:
         )
 
     def test_ellipse_on_the_stepped_oval(self):
-        # 35.1056 s; −0.004 % at 2 m
         assert sv.lap_time(_reference_oval(2.0, 0.0), REF_ELLIPSE, 1.0) == pytest.approx(
             35.1056, rel=1e-4
         )
@@ -193,8 +177,6 @@ class TestReferenceOvals:
         assert off[1] < 0.5 * off[0] and off[2] < 0.5 * off[1]
 
     def test_braking_on_the_diamond_with_the_drive_by_power_alone(self):
-        # what the review's "the rule above" figures were computed with: 36.0337 s on
-        # the clothoid oval and 35.1036 s on the stepped one
         assert sv.lap_time(_reference_oval(0.25, 40.0), REF_POWER_ONLY, 1.0) == pytest.approx(
             36.0337, rel=2e-4
         )
@@ -210,10 +192,6 @@ class TestReferenceOvals:
         assert 0.25 * int(np.argmax(v)) == pytest.approx(328.184, abs=0.5)
 
     def test_the_rule_as_written_holds_the_drive_within_the_grip(self):
-        # the issue's rule (braking on the diamond, drive within the circle of the
-        # grip) has no reference of its own: the review's 36.0337 s is with the drive
-        # by power alone. On the stepped oval the two are the same lap; on the
-        # clothoid one the grip holds the drive on the way out of each corner
         assert sv.lap_time(_reference_oval(2.0, 0.0), REF_CAR, 1.0) == pytest.approx(
             35.1036, rel=1e-4
         )
@@ -222,7 +200,6 @@ class TestReferenceOvals:
         assert written == pytest.approx(36.0787, abs=0.002)  # the solver's own figure
 
     def test_an_outside_solver_on_the_same_ovals(self):
-        # TUM's trajectory_planning_helpers; skipped where it is absent or does not import
         tph = pytest.importorskip("trajectory_planning_helpers")
         g = 9.81
         mass = 1000.0
@@ -310,7 +287,6 @@ class TestKnob:
         slow = sv.simulate_lap(prof, CAR, 0.8)
         assert slow.lat_g.max() == pytest.approx(0.96, abs=0.01)
         assert slow.long_kin_g.min() > -0.9  # braking falls with it
-        # the same top-end acceleration where the engine, not the tyre, limits
         full = sv.simulate_lap(prof, CAR, 1.0)
         i = int(np.argmax(full.v_ms))
         assert slow.long_kin_g[i - 20] * slow.v_ms[i - 20] == pytest.approx(
@@ -379,7 +355,6 @@ SHIFTING = replace(GEARED, shift_s=(0.4, 0.3, 0.0))
 
 
 class TestBrakeOnset:
-    """The time between drive and braking: a flat top on every speed peak."""
 
     def _open(self, v, tau, closed=True, ds=2.0):
         out = np.empty(len(v))
@@ -393,7 +368,6 @@ class TestBrakeOnset:
         top = got.max()
         flat = np.flatnonzero(got == top)
         assert 36.0 < top < 40.0 and len(flat) > 3
-        # the flat top is as long as the car takes to cover it at that speed
         assert (flat[-1] - flat[0]) * 2.0 / top == pytest.approx(0.5, abs=2.0 / top)
         assert flat[0] < 195 and 199 <= flat[-1] <= 203  # it leaves the drive curve early
         away = np.r_[np.arange(0, flat[0] - 1), np.arange(flat[-1] + 2, len(v))]
@@ -413,7 +387,6 @@ class TestBrakeOnset:
         v = 30.0 + 8.0 * np.abs(np.sin(np.linspace(0.0, 4.0 * np.pi, 400, endpoint=False)))
         tops = [self._open(v, tau).max() for tau in np.linspace(0.0, 1.0, 101)]
         assert np.all(np.diff(tops) <= 1e-12) and np.max(np.abs(np.diff(tops))) < 0.05
-        # a closed lap has no end: turned round, the answer turns with it
         assert np.array_equal(np.roll(self._open(np.roll(v, 137), 0.4), -137), self._open(v, 0.4))
 
     def test_the_lap_stops_gaining_speed_earlier_and_takes_longer(self):
@@ -452,7 +425,6 @@ class TestBrakeOnset:
 
 
 class TestBrakingShape:
-    """The braking limit between the diamond and the ellipse."""
 
     def test_in_a_straight_line_the_shape_changes_nothing(self):
         prof = _straight(600.0)
@@ -471,7 +443,6 @@ class TestBrakingShape:
         for share, sim in laps.items():
             use = sv.combined_use(sim, prof, replace(CAR, brake_ellipse=share))
             assert use.max() <= 1.005
-        # and the lap under the diamond is inside the ellipse with room to spare
         assert sv.combined_use(laps[0.0], prof, replace(CAR, brake_ellipse=1.0)).max() <= 1.005
         assert sv.combined_use(laps[1.0], prof, CAR).max() > 1.2
 
@@ -496,8 +467,6 @@ class TestBrakingShape:
 
 
 class TestBrakingUse:
-    """The level a lap is braked at, as a share of the car's limit: the
-    driver's, where the limit is the car's."""
 
     USED = replace(CAR, brake_use=0.8, brake_ellipse=0.5)
 
@@ -508,9 +477,7 @@ class TestBrakingUse:
         assert np.array_equal(used.v_node_ms, lower.v_node_ms)
         at_limit = sv.simulate_lap(prof, replace(CAR, brake_ellipse=0.5))
         assert used.lap_time_s > at_limit.lap_time_s + 0.05
-        # the car that brakes less begins sooner
         assert np.argmax(used.v_node_ms[:260]) < np.argmax(at_limit.v_node_ms[:260])
-        # 1 is the level the lap is braked at, and the car's limit is not reached
         assert sv.combined_use(used, prof, self.USED).max() <= 1.005
         braking = used.long_tyre_g < -0.3
         assert sv.combined_use(used, prof, replace(self.USED, brake_use=1.0))[braking].max() < 0.85
@@ -559,8 +526,6 @@ class TestBrakingUse:
 
 
 class TestShiftTime:
-    """The time an upshift takes, taken as a share of the power over a
-    band of speed above the shift."""
 
     def test_a_band_above_each_upshift_and_none_above_the_top_gear(self):
         bands = SHIFTING.shift_bands()
@@ -585,7 +550,6 @@ class TestShiftTime:
         grid = np.arange(0.0, sv.V_MAX_MS + 10.0, sv.POWER_TABLE_DV)
         for shift_rpm in (7000.0, 7013.0, 6951.0):  # the edges fall anywhere between points
             car = replace(SHIFTING, shift_rpm=shift_rpm)
-            # the table's last entry is the driven axle's share, not power
             plain = sv._power_table(replace(car, shift_s=()))[:-1]
             share = 1.0 - sv._power_table(car)[1:-1] / plain[1:]
             width = np.sum(share) * sv.POWER_TABLE_DV / sv.SHIFT_BAND_SHARE
@@ -593,7 +557,6 @@ class TestShiftTime:
             assert share.max() <= sv.SHIFT_BAND_SHARE + 1e-12 and grid.size == plain.size
 
     def test_on_the_flat_the_car_is_later_by_the_shift_time(self):
-        # no drag and a flat curve: the engine's work is all there is
         car = replace(
             SHIFTING, c_drag=0.0, mu_y=5.0, curve_p=(100.0, 100.0, 100.0), shift_s=(0.4, 0.0, 0.0)
         )
@@ -608,8 +571,6 @@ class TestShiftTime:
         assert time_at(late, 34.0) == pytest.approx(time_at(soon, 34.0), abs=1e-6)
         lost = time_at(late, 42.0) - time_at(soon, 42.0)
         assert lost == pytest.approx(0.4 * (1 + dv / (2 * v_s)), rel=0.03)
-        # and it is the engine's work that is short: P · shift_s, and a little
-        # more because the car is longer in the band at its upper end
         t = 0.9 * late.t_s[-1]
         e_late = np.interp(t, late.t_s, late.v_node_ms[:-1]) ** 2 / 2
         e_soon = np.interp(t, soon.t_s, soon.v_node_ms[:-1]) ** 2 / 2
@@ -648,10 +609,8 @@ class TestShiftTime:
         assert sv.SHIFT_LOSS_DEFAULT
         on = sv.SolverCar.from_model(model)
         assert on.shift_s == (0.3, 0.4, 0.0)  # nothing out of the top gear
-        # the day's own set: as long as the powertrain's, in order
         day = sv.SolverCar.from_model(model, shift_loss=True, gears=[3.6, 5.2, 6.8])
         assert day.shift_s == (0.3, 0.4, 0.0) and day.gears == (3.6, 5.2, 6.8)
-        # a shorter one by the nearest ratio; a gear without a time takes the median
         two = sv.SolverCar.from_model(model, shift_loss=True, gears=[5.05, 6.5])
         assert two.shift_s == (0.4, 0.0)
         odd = sv.SolverCar.from_model(model, shift_loss=True, gears=[4.2, 6.5])
@@ -661,7 +620,6 @@ class TestShiftTime:
 
 
 class TestDrivenAxle:
-    """Drive out of a corner goes through the driven axle (#312)."""
 
     @pytest.fixture(params=[True, False], ids=["compiled", "numpy"])
     def form(self, request, monkeypatch):
@@ -678,8 +636,6 @@ class TestDrivenAxle:
         assert sv._power_table(CAR)[-1] == 1.0
 
     def test_the_rear_axle_alone_cannot_take_all_the_engine_gives(self):
-        # more power than half the grip can put down: on the straights the car pulls
-        # at the driven axle's share of the grip, not at what the engine gives
         car = replace(CAR, p_specific=400.0, c_drag=0.0, drive_share=0.5)
         prof = _oval()
         sim = sv.simulate_lap(prof, car, 1.0)
@@ -697,7 +653,6 @@ class TestDrivenAxle:
         whole = sv.simulate_lap(prof, car, 1.0)
         rear = sv.simulate_lap(prof, replace(car, drive_share=0.5), 1.0)
         assert rear.lap_time_s > whole.lap_time_s
-        # the corner is the same but for the drag, which the rear alone now carries
         assert rear.v_node_ms.min() == pytest.approx(whole.v_node_ms.min(), rel=1e-3)
         assert (rear.v_node_ms <= whole.v_node_ms + 1e-9).all()
         assert (sv.combined_use(rear, prof, replace(car, drive_share=0.5)) <= 1.005).all()
@@ -796,10 +751,8 @@ class TestGears:
         assert old.power_scale == pytest.approx(1 / 1.05)
         assert old.c_drag == pytest.approx(2.0e-4 * 1.25 / 1.157)
         assert sv.SolverCar.from_model(model, engine="old").shift_rpm == 7000.0
-        # the gear set fitted that day replaces the powertrain's own
         day = sv.SolverCar.from_model(model, engine="old", gears=[6.0, 4.6, 7.4])
         assert day.gears == (4.6, 6.0, 7.4) and day.gear_numbers == (1, 2, 3)
-        # a gear made from speed over rpm gives the gear set, not the drive
         model.power["engines"]["old"]["gears_inferred"] = True
         level = sv.SolverCar.from_model(model, engine="old", gears=[6.0, 4.6, 7.4])
         assert not level.geared and level.p_specific == 70.0
@@ -815,7 +768,6 @@ def _hilly(prof):
 
 
 def _rough(prof):
-    """A profile with the texture of a measured one."""
     rng = np.random.default_rng(3)
     return replace(_hilly(prof), kappa=prof.kappa + rng.normal(0.0, 4e-4, prof.n))
 
@@ -900,7 +852,6 @@ PARITY_CASES = {
 
 
 class TestCompiled:
-    """The compiled lanes against the numpy laps they were written from."""
 
     @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
     @pytest.mark.parametrize("name", list(PARITY_CASES))
@@ -942,7 +893,6 @@ class TestCompiled:
 
 
 def _mixed(n):
-    """``n`` laps of one track by different cars at different paces."""
     rng = np.random.default_rng(11)
     cars = [
         replace(
@@ -959,14 +909,11 @@ def _mixed(n):
 
 
 def _short():
-    """A small oval: the numpy laps cost about 200 µs a node whatever the
-    batch, so the tests that run them keep the track short."""
     return _oval(straight=160.0, radius=35.0, ramp=30.0)
 
 
 @pytest.fixture(params=[True, False], ids=["compiled", "numpy"])
 def either(request, monkeypatch):
-    """The solver with its passes compiled, and without."""
     if request.param and not _kernel.HAVE_NUMBA:
         pytest.skip("numba is not installed")
     monkeypatch.setattr(sv, "USE_COMPILED", request.param)
@@ -974,7 +921,6 @@ def either(request, monkeypatch):
 
 
 class TestBatch:
-    """Many laps at once against the same laps one at a time."""
 
     def test_a_lap_of_a_batch_is_the_lap_alone(self, either):
         prof = _rough(_short())
@@ -1067,8 +1013,6 @@ class TestBatch:
         prof = _rough(_short())
         cars, us = _mixed(13)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
-        # a lap too fast for the car, one too slow, one without a time; a
-        # guess at each end of the range and one that is not a number
         times[10:] = [times[0] * 0.2, times[1] * 40.0, float("nan")]
         guesses = [1.0, 0.5, 2.2, 0.97, 1.3, 0.31, 2.5, float("nan"), 0.8, 1.2, 1.0, 1.0, 1.0]
         got = {}
@@ -1105,11 +1049,6 @@ class TestBatch:
 
 @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
 class TestTheCompiledShortcuts:
-    """What the compiled lap leaves out changes no bit: a step back that
-    cannot lower its node is not taken, the second pass back stops at the
-    first node it leaves, the first bracket's two laps are driven once per
-    car and guess, and a caller that reads the u alone has no lap driven at
-    it."""
 
     ROUNDS, DS, FLOOR = sv.FIXED_POINT_ROUNDS, 2.0, sv.V_FLOOR_MS
 
@@ -1125,13 +1064,11 @@ class TestTheCompiledShortcuts:
             kap, gsb = rng.uniform(0.0, 0.05, 2), rng.uniform(-1.0, 1.0, 2)
             grd, kv = rng.uniform(-0.12, 0.12, 2), rng.uniform(-0.02, 0.01, 2)
             cos, lim = rng.uniform(0.9, 1.0, 2), rng.uniform(3.0, 80.0, 2)
-            # a car with neither brakes nor drag steps back to the bound itself
             bare = (k // 4) % 3 == 0
             mu, mub = rng.uniform(0.0, 1.6), 0.0 if bare else rng.uniform(0.0, 1.6)
             c, be = 0.0 if bare else rng.uniform(0.0, 1e-3), (0.0, 0.4, 1.0)[k % 3]
             v_j = rng.uniform(0.0, 90.0)
             bound = self._bound(v_j, grd)
-            # at the bound, a bit either side of it, and anywhere
             v_i = (bound, np.nextafter(bound, 0.0), np.nextafter(bound, 99.0), 40.0)[k % 4 - 1]
             if not _kernel._cannot_lower(v_j, v_i, 0, 1, kv, cos, grd, lim, G, self.DS, self.FLOOR):
                 continue
@@ -1158,7 +1095,6 @@ class TestTheCompiledShortcuts:
         grd, kv, cos, lim = np.zeros(2), np.zeros(2), np.ones(2), np.full(2, 30.0)
         for v_j in (np.inf, np.nan, -1.0):
             assert not _kernel._cannot_lower(v_j, 0.0, 0, 1, kv, cos, grd, lim, G, 2.0, 1.0)
-        # a crest that lifts the tyres off the road at j, or at i at its limit
         lifted = np.array([0.0, -0.02])
         assert not _kernel._cannot_lower(30.0, 0.0, 0, 1, lifted, cos, grd, lim, G, 2.0, 1.0)
         assert not _kernel._cannot_lower(1.0, 0.0, 1, 0, lifted, cos, grd, lim, G, 2.0, 1.0)
@@ -1190,7 +1126,6 @@ class TestTheCompiledShortcuts:
                     m.setattr(sv, "USE_COMPILED", False)
                     plain = sv._passes(prof, car, u, False, None, None)
                 assert np.array_equal(fast, slow) and np.array_equal(fast, plain)
-        # nine laps, each two passes back over every node: far fewer steps taken
         assert count["skipped"] > 0
         assert count["steps"] + count["skipped"] < 9 * 2 * prof.n
 
@@ -1213,7 +1148,6 @@ class TestTheCompiledShortcuts:
         prof = _banked(_rough(_short()), 0.09, -0.03)
         cars, us = _mixed(6)
         times = sv.drive_laps(prof, cars, us).lap_time_s.tolist()
-        # every car three times over: twice at one guess, once at another
         cars, times = cars * 3, times * 3
         guess = [0.97] * 12 + [1.05] * 5 + [float("nan")]
         got = sv.solve_laps(prof, cars, times, guess=guess)
@@ -1232,8 +1166,6 @@ class TestTheCompiledShortcuts:
 
 
 def _banked(prof, into=0.06, across=0.02):
-    """``prof`` on a road that leans into its corners by ``into`` (rad) at
-    full curvature and has a cross-slope of ``across`` on its straights."""
     top = np.abs(prof.kappa).max()
     lean = across + (into - across) * np.abs(prof.kappa) / top
     # the bank is stored left side higher: the outside of a right turn
@@ -1241,7 +1173,6 @@ def _banked(prof, into=0.06, across=0.02):
 
 
 class _Track:
-    """What :meth:`Profile.from_track` reads of a track."""
 
     def __init__(self, n, bank):
         self.n, self.ds_m = n, 2.0
@@ -1250,15 +1181,12 @@ class _Track:
 
 
 class TestBank:
-    """The road's bank: the tyres hold less of the cornering and carry more
-    load where the road leans into the turn."""
 
     FREE = replace(CAR, c_drag=0.0)
 
     @pytest.mark.parametrize("side", [1.0, -1.0])
     @pytest.mark.parametrize("lean", [0.08, -0.05])
     def test_constant_radius(self, side, lean):
-        # V² (cos b − mu·sin b) / R = g (mu·cos b + sin b), turning either way
         n, mu, radius = 200, 1.2, 50.0
         prof = replace(
             sv.Profile.flat(np.full(n, side / radius), 2.0), bank=np.full(n, side * lean)
@@ -1271,7 +1199,6 @@ class TestBank:
         assert sim.v_node_ms == pytest.approx(want, abs=1e-9)
         flat = math.sqrt(mu * G * radius)
         assert (want > flat) == (lean > 0.0)
-        # the ground-frame lateral is the cornering; the tyres hold the grip times the load
         assert np.abs(sim.lat_g) == pytest.approx(want**2 / radius / G, abs=1e-9)
         load = math.cos(lean) + want**2 / radius * math.sin(lean) / G
         assert sim.lat_tyre_g * side == pytest.approx(mu * load, abs=1e-9)
@@ -1294,7 +1221,6 @@ class TestBank:
         assert sv.lap_time(_banked(prof, -0.06, 0.0), CAR, 1.0) > flat + 0.1
 
     def test_a_cross_slope_on_a_straight_takes_from_the_braking(self):
-        # the tyres hold the car against the slope: g·sin b of the grip, taken linearly
         lean = 0.1
         prof = replace(_straight(600.0), bank=np.full(_straight(600.0).n, lean))
         sim = sv.simulate_lap(prof, self.FREE, v_start=55.0, v_end=20.0)
@@ -1302,7 +1228,6 @@ class TestBank:
         assert sim.long_tyre_g.min() == pytest.approx(
             -CAR.mu_b * math.cos(lean) * (1.0 - used), abs=1e-6
         )
-        # either way the road leans
         other = sv.simulate_lap(replace(prof, bank=-prof.bank), self.FREE, v_start=55.0, v_end=20.0)
         assert np.array_equal(other.v_node_ms, sim.v_node_ms)
 
@@ -1312,7 +1237,6 @@ class TestBank:
         mirror = sv.simulate_lap(prof.mirrored(), CAR, 0.97)
         assert np.array_equal(mirror.v_node_ms, lap.v_node_ms)
         assert np.array_equal(mirror.lat_tyre_g, -lap.lat_tyre_g)
-        # a step's is the mean of its two nodes', by the one formula the heat chain uses
         nodes = bankmod.tyre_lateral_g(prof.kappa, lap.v_node_ms, prof.bank)
         assert lap.lat_tyre_g == pytest.approx(0.5 * (nodes + np.roll(nodes, -1)), abs=1e-12)
         rolled = sv.simulate_lap(prof.rolled(37), CAR, 0.97)
@@ -1324,7 +1248,6 @@ class TestBank:
         car = replace(CAR, brake_ellipse=0.6, k_corner_drag=0.02)
         sim = sv.simulate_lap(prof, car, 0.95)
         assert sv.combined_use(sim, prof, car).max() <= 1.005
-        # in the banked corners the tyres hold less than the cornering
         apex = int(np.argmax(np.abs(prof.kappa)))
         assert abs(sim.lat_tyre_g[apex]) < abs(sim.lat_g[apex])
         times = [sv.lap_time(prof, car, u) for u in np.linspace(0.6, 1.4, 17)]
@@ -1361,18 +1284,13 @@ class TestBank:
         got = sv.Profile.from_track(banked)
         assert got.bank == pytest.approx(0.05) and got.lean == pytest.approx(0.05)
         assert sv.Profile.from_track(banked, bank=False).bank is None
-        # a track without one is a flat road
         assert sv.Profile.from_track(bare).bank is None
         assert sv.Profile.from_track(bare).lean == pytest.approx(0.0)
-        # and a lap of the track itself is driven on its bank
         flat = sv.lap_time(sv.Profile.from_track(banked, bank=False), self.FREE, 1.0)
         assert sv.lap_time(banked, self.FREE, 1.0) < flat - 0.05
 
 
 class TestUseCap:
-    """A use is capped at 1 on a car at its limit (#206; the driver
-    committee's clause 3.1): above it the cornering stays and the braking
-    level rises to the car's own."""
 
     CAPPED = replace(REF_CAR, brake_use=0.85, use_cap=1.0)
 
@@ -1394,13 +1312,10 @@ class TestUseCap:
         at_cap = sv.simulate_lap(track, self.CAPPED, 1.0)
         above = sv.simulate_lap(track, self.CAPPED, 1.1)
         free = sv.simulate_lap(track, replace(self.CAPPED, use_cap=math.inf), 1.1)
-        # the slowest point of the lap is the corner's, at the cornering limit: unchanged
         assert above.v_node_ms.min() == pytest.approx(at_cap.v_node_ms.min(), rel=1e-12)
         assert free.v_node_ms.min() > above.v_node_ms.min() * 1.02
-        # braking is harder than at the cap, by the knob
         assert -above.long_tyre_g.min() == pytest.approx(-at_cap.long_tyre_g.min() * 1.1, rel=0.01)
         assert at_cap.lap_time_s > above.lap_time_s > free.lap_time_s
-        # it is the car at its cap with the driver braking that much harder
         same = replace(self.CAPPED, brake_use=0.85 * 1.1, use_cap=math.inf)
         np.testing.assert_array_equal(above.v_node_ms, sv.simulate_lap(track, same, 1.0).v_node_ms)
 
@@ -1446,7 +1361,6 @@ class TestUseCap:
         batch = sv.solve_laps(track, self.CAPPED, [target])
         assert not batch.ok[0] and np.isnan(batch.u[0]) and np.isnan(batch.v_node_ms[0]).all()
         assert sv.PaceCurve.build(track, self.CAPPED).solve(target)[1] == "no_root"
-        # the same lap time has a root without the cap
         assert sv.solve_laps(track, replace(self.CAPPED, use_cap=math.inf), [target]).ok[0]
 
     def test_the_compiled_and_the_numpy_form_agree_to_the_last_bit(self, monkeypatch):
@@ -1506,10 +1420,6 @@ print("survived")
 
 @pytest.mark.skipif(not _kernel.HAVE_NUMBA, reason="numba is not installed")
 def test_a_limit_the_power_table_does_not_cover_fails_the_lap_and_nothing_else():
-    """A lane whose cornering limit is NaN, infinite, negative or past the
-    power table comes back as a failed lap (NaN speeds; no root), and the
-    process lives: run apart, so that a read outside the table fails this
-    test and not the run."""
     import subprocess
     import sys
     from pathlib import Path

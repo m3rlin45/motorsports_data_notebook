@@ -1,5 +1,3 @@
-"""Tests for the session_runner module."""
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -16,8 +14,6 @@ from motorsports_data_notebook.session_runner import (
     load_and_merge_sessions,
     resolve_profile,
 )
-
-# ── _parse_aim_datetime ──────────────────────────────────────────────────────
 
 
 class TestParseAimDatetime:
@@ -41,12 +37,8 @@ class TestParseAimDatetime:
         assert _parse_aim_datetime("not-a-date", "not-a-time") is None
 
 
-# ── resolve_profile ──────────────────────────────────────────────────────────
-
-
 class TestResolveProfile:
     def test_auto_detect_no_profile(self):
-        """When no profile matches, returns DEFAULT_CHANNEL_NAMES."""
         log = MagicMock()
         log.metadata = {}
         with patch(
@@ -57,13 +49,11 @@ class TestResolveProfile:
         assert motion_ratios is None
 
     def test_explicit_profile_not_found(self):
-        """Raises ValueError for unknown profile name."""
         log = MagicMock()
         with pytest.raises(ValueError, match="not found"):
             resolve_profile(log, profile_name="nonexistent_profile_xyz")
 
     def test_explicit_profile_found(self):
-        """Returns profile channel names when found."""
         log = MagicMock()
         mock_profile = MagicMock()
         mock_profile.channel_names = {"throttle": "TPS", "gps_speed": "GPS_Speed"}
@@ -77,7 +67,6 @@ class TestResolveProfile:
         assert motion_ratios is mock_profile.motion_ratios
 
     def test_auto_detect_with_profile(self):
-        """Auto-detects profile from logger ID + vehicle name."""
         log = MagicMock()
         mock_profile = MagicMock()
         mock_profile.channel_names = {"throttle": "PPS"}
@@ -90,16 +79,12 @@ class TestResolveProfile:
         assert channel_names == {"throttle": "PPS"}
 
 
-# ── load_and_merge_sessions ──────────────────────────────────────────────────
-
-
 class TestLoadAndMergeSessions:
     def test_file_not_found(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             load_and_merge_sessions([str(tmp_path / "nonexistent.xrk")])
 
     def test_single_file(self, tmp_path):
-        """Single file returns the log directly."""
         fake_file = tmp_path / "test.xrk"
         fake_file.touch()
         mock_log = MagicMock()
@@ -109,7 +94,6 @@ class TestLoadAndMergeSessions:
         assert path == fake_file
 
     def test_multiple_files_merges(self, tmp_path):
-        """Multiple files creates a MergedLogFile."""
         f1 = tmp_path / "a.xrk"
         f2 = tmp_path / "b.xrk"
         f1.touch()
@@ -134,11 +118,7 @@ class TestLoadAndMergeSessions:
         assert path == f1
 
 
-# ── group_session_files ──────────────────────────────────────────────────────
-
-
 def _make_mock_log(driver="CMD", venue="Fuji", date="01/15/2026", time="08:00:00", laps=5):
-    """Create a mock log with metadata for group_session_files tests."""
     log = MagicMock()
     log.metadata = {"Driver": driver, "Venue": venue, "Log Date": date, "Log Time": time}
     log.laps = pa.table({"num": list(range(1, laps + 1))})
@@ -159,7 +139,6 @@ class TestGroupSessionFiles:
         assert groups[0]["venue"] == "Fuji"
 
     def test_merge_close_files(self):
-        """Files within gap threshold are merged."""
         log1 = _make_mock_log(time="08:00:00", laps=5)
         log2 = _make_mock_log(time="08:20:00", laps=3)
         with patch(
@@ -171,7 +150,6 @@ class TestGroupSessionFiles:
         assert groups[0]["gap_minutes"] == [20.0]
 
     def test_split_on_large_gap(self):
-        """Files beyond gap threshold are separate sessions."""
         log1 = _make_mock_log(time="08:00:00")
         log2 = _make_mock_log(time="10:00:00")
         with patch(
@@ -181,7 +159,6 @@ class TestGroupSessionFiles:
         assert len(groups) == 2
 
     def test_split_on_different_driver(self):
-        """Different drivers are separate sessions even if close in time."""
         log1 = _make_mock_log(driver="CMD", time="08:00:00")
         log2 = _make_mock_log(driver="SBU", time="08:10:00")
         with patch(
@@ -193,7 +170,6 @@ class TestGroupSessionFiles:
         assert groups[1]["driver"] == "SBU"
 
     def test_split_on_different_venue(self):
-        """Different venues are separate sessions."""
         log1 = _make_mock_log(venue="Fuji", time="08:00:00")
         log2 = _make_mock_log(venue="Suzuka", time="08:10:00")
         with patch(
@@ -203,7 +179,6 @@ class TestGroupSessionFiles:
         assert len(groups) == 2
 
     def test_three_files_two_groups(self):
-        """Three files: first two merge, third is separate."""
         log1 = _make_mock_log(time="08:00:00", laps=5)
         log2 = _make_mock_log(time="08:15:00", laps=3)
         log3 = _make_mock_log(time="10:00:00", laps=7)
@@ -217,7 +192,6 @@ class TestGroupSessionFiles:
         assert len(groups[1]["files"]) == 1
 
     def test_missing_datetime(self):
-        """Files without timestamps become separate groups."""
         log1 = _make_mock_log(date="", time="")
         log2 = _make_mock_log(date="", time="")
         with patch(
@@ -227,12 +201,8 @@ class TestGroupSessionFiles:
         assert len(groups) == 2
 
 
-# ── run_session_analysis ─────────────────────────────────────────────────────
-
-
 class TestRunSessionAnalysis:
     def test_basic_report_generation(self, tmp_path):
-        """run_session_analysis returns a report without images when no image args."""
         from motorsports_data_notebook.session_runner import run_session_analysis
 
         fake_file = tmp_path / "test.xrk"

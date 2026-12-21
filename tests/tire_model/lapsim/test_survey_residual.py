@@ -1,6 +1,3 @@
-"""The surface residual grid beside the survey's tables: built from points
-(lapsim/survey_residual.py) and read back (lapsim/survey_path.py), #251."""
-
 from __future__ import annotations
 
 import shutil
@@ -17,13 +14,10 @@ HALF = 7.0
 
 
 def crown(d):
-    """8 mm higher in the middle than at the edges."""
     return 0.008 * (1.0 - (d / HALF) ** 2)
 
 
 def dip(s, d, s0, length):
-    """A 25 mm dip 1.5 m across, centred at (s0, +2 m); ``s`` wraps on a
-    closed line of ``length``."""
     ds = (s - s0 + length / 2) % length - length / 2 if length else s - s0
     return -0.025 * np.exp(-0.5 * ((ds / 1.5) ** 2 + ((d - 2.0) / 1.5) ** 2))
 
@@ -85,7 +79,6 @@ class TestBuilt:
         tr, grid, _ = straight_grid
         assert grid.residual_m.shape == (len(tr.s), int(round(2 * HALF / sr.RES_DD_M)) + 1)
         assert grid.d0 == -HALF and grid.dd == sr.RES_DD_M
-        # the cells' centres at ±7 m are on the edge: asphalt; no cell is off
         assert np.all(grid.kind == spth.RESIDUAL_KIND_CODES["asphalt"])
 
     def test_crown_and_dip_recovered(self, straight_grid):
@@ -96,14 +89,12 @@ class TestBuilt:
         err = grid.residual_m[inner] - want[inner]
         assert np.nanmax(np.abs(err)) < 0.009
         assert np.sqrt(np.nanmean(err**2)) < 0.0025
-        # the dip's bottom
         i = int(np.argmin(np.abs(tr.s - 60.0)))
         j = int(np.argmin(np.abs(dd - 2.0)))
         assert grid.residual_m[i, j] == pytest.approx(want[i, j], abs=0.004)
 
     def test_flight_strips_levelled(self, straight_grid):
         tr, grid, work = straight_grid
-        # before levelling the strips step 30 mm across the overlap; after it, no step
         adj = work["adjust"]
         assert np.sqrt(np.mean(adj.correction**2)) == pytest.approx(0.015, abs=0.003)
         dd = grid.d0 + grid.dd * np.arange(grid.residual_m.shape[1])
@@ -117,8 +108,6 @@ class TestBuilt:
         tr, grid, work = straight_grid
         an = sr.analyse(grid, tr, work)
         far = np.abs(tr.s - 60.0) > 8
-        # the crown is read inside CROWN_MARGIN_M of the edges, on a parabola: the
-        # middle's height above the edges' chord is the planted 8 mm
         assert np.nanmedian(an.crown_m[far]) == pytest.approx(
             0.008 * (6.25 / HALF) ** 2, abs=0.0015
         )
@@ -128,7 +117,6 @@ class TestBuilt:
 
     def test_closed_line_wraps(self, ring_grid):
         tr, grid, _ = ring_grid
-        # the dip sits on the station at s = 0: the first and the last rows see it
         dd = grid.d0 + grid.dd * np.arange(grid.residual_m.shape[1])
         j = int(np.argmin(np.abs(dd - 2.0)))
         assert grid.residual_m[0, j] == pytest.approx(
@@ -173,13 +161,11 @@ class TestReader:
             np.array([3.0, 3.0, -0.6, 9.6, 7.0]), np.array([-1.3, 1.3, 0.0, 0.0, 1.0]), 9.0, 1.0
         )
         assert np.isnan(out).all()
-        # beside the empty cell the value comes from its neighbours alone
         v = g.at(np.array([6.4]), np.array([0.9]), 9.0, 1.0)
         assert np.isfinite(v).all()
 
     def test_closed_rows_wrap(self):
         g = self.grid()
-        # between the last row (9) and the first (0)
         v = g.at(np.array([9.5, -0.5, 19.5]), np.array([0.0, 0.0, 0.0]), 10.0, 1.0)
         assert np.allclose(v, 0.5 * (0.001 * (9 + 20) + 0.001 * (0 + 20)))
 
@@ -231,7 +217,6 @@ class TestCommitted:
         assert meta["stations"] == len(tr.s)
         asphalt = g.kind_mask("asphalt") & np.isfinite(g.residual_m)
         assert asphalt.sum() > 0.9 * g.kind_mask("asphalt").sum()
-        # the file is the same bytes when written again from what it holds
         meta = dict(g.meta)
         grid = sr.Grid(
             residual_m=g.residual_m,
@@ -258,9 +243,6 @@ class TestCommitted:
         assert g.meta["noise_mm"] < 3.0
 
     def test_plane_and_grid_share_one_datum(self):
-        """The tables' heights are fitted on the same levelled strips as the
-        grid, so no full-width band is left: the asphalt's mean per row over
-        20 m stays within 3 mm (95 %) and 8 mm (all) of the plane."""
         tr = spth.SurveyTrack.load()
         g = tr.residuals
         assert g is not None

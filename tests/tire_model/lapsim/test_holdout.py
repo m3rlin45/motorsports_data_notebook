@@ -1,5 +1,3 @@
-"""One track for every car? (lap simulation B3)"""
-
 from __future__ import annotations
 
 import json
@@ -29,7 +27,6 @@ SHARE = ShareParams(
 
 
 def _oval(n=400, ds=2.0):
-    """A stadium's κ (right turns) and a speed trace slow in the corners."""
     s = np.arange(n) * ds
     kappa = np.where(((s > 100) & (s < 250)) | ((s > 500) & (s < 650)), 1 / 48.0, 0.0)
     speed = 30.0 - 10.0 * np.exp(-(((s - 175) / 80) ** 2)) - 10.0 * np.exp(-(((s - 575) / 80) ** 2))
@@ -52,13 +49,10 @@ class TestHeatChain:
         into = np.where(kappa > 0, 0.06, 0.0)
         banked = ho.tyre_heat(SHARE, kappa, speed, ds, into)
         assert (banked < flat).all()
-        # by what the road carries: 0.06 of about 1 g of cornering, less on the lightly loaded side
         assert 0.02 < 1.0 - banked[0] / flat[0] < 0.08
         assert (ho.tyre_heat(SHARE, kappa, speed, ds, -into) > flat).all()  # leaning out
-        # the mirrored road
         fl, fr, rl, rr = banked
         assert ho.tyre_heat(SHARE, -kappa, speed, ds, -into) == pytest.approx([fr, fl, rr, rl])
-        # a cross-slope on the straights has the tyres holding the car against it
         across = np.where(kappa > 0, 0.0, 0.03)
         assert (ho.tyre_heat(SHARE, kappa, speed, ds, across) > flat).all()
 
@@ -79,7 +73,6 @@ class TestHeatChain:
         kappa, speed, ds = _oval()
         res = ho.compare_profiles(1.05 * kappa, kappa, speed, ds, SHARE)
         assert res["right"] == pytest.approx(math.log(1.05))
-        # per tyre: lateral force and its load transfer both grow, braking does not
         assert 0.02 < res["dq_fl"] < 0.07
         assert res["dq_max"] == max(abs(res[f"dq_{c}"]) for c in ho.CORNERS)
 
@@ -166,7 +159,6 @@ class TestLadder:
         assert r4.loc["KK-F", "donor"] == "KK-SII"
         assert r4["vote"].all() and not lad[lad["rung"] < 4]["vote"].any()
         assert (r4["days_held"] == 4).all() and (r4["laps_donor"] == 36).all()
-        # the two cars drove the same circuit: every rung is noise
         assert lad["dq_max"].max() < 0.01
         verdict = ho.layout_verdict(lad)
         assert verdict["voting"] == 2 and verdict["verdict"].startswith("one track")
@@ -192,8 +184,6 @@ class TestLadder:
         lm = ho.per_lap_metric(build).set_index("car")
         assert set(lm.index) == {"KK-F", "KK-SII"}
         assert (lm["days"] == 4).all() and (lm["laps"] == 36).all()
-        # a lap is noisier than a profile, so the ratio sits a little above
-        # zero; it is the same against either profile
         assert lm["own_other_days"].abs().max() < 0.03
         assert lm["difference"].abs().max() < 0.005
 

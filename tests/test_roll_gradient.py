@@ -1,5 +1,3 @@
-"""Tests for the roll gradient module."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -31,11 +29,6 @@ def _synthetic_log(
     lat_unit: str = "g",
     n: int = 2000,
 ) -> MockLogFile:
-    """Log whose pots encode a known roll gradient (deg/g) per axle.
-
-    roll = atan((wl - wr) / track) -> for a target gradient k at lateral g a:
-    wl - wr = track * tan(k * a); split symmetrically; pot = wheel * ratio.
-    """
     ratios = ratios or MotionRatios(1.0, 1.0, 1.0, 1.0)
     t = np.arange(n, dtype=np.int64) * 10  # 100 Hz
     lat = 1.5 * np.sin(np.linspace(0, 4 * np.pi, n))
@@ -163,7 +156,6 @@ class TestAnalyzeRollGradient:
         assert result.front_minus_rear_deg_per_g == pytest.approx(-0.5, abs=1e-3)
 
     def test_motion_ratios_convert_pot_to_wheel(self):
-        """Pots scaled by 0.5 must be divided back out to recover the wheel-space gradient."""
         ratios = MotionRatios(0.5, 0.5, 0.8, 0.8)
         log = _synthetic_log(gradient_front=1.0, gradient_rear=1.5, ratios=ratios)
         result = analyze_roll_gradient(log, CHANNELS, ratios, TRACK, smoothing_window=1)
@@ -196,7 +188,6 @@ class TestAnalyzeRollGradient:
         channels = {k: v for k, v in CHANNELS.items() if not k.startswith("gps")}
         result = analyze_roll_gradient(log, channels, MotionRatios(1, 1, 1, 1), TRACK)
         assert not result.has_track_map
-        # Configured but absent GPS channels are also tolerated
         result2 = analyze_roll_gradient(log, CHANNELS, MotionRatios(1, 1, 1, 1), TRACK)
         assert not result2.has_track_map
 

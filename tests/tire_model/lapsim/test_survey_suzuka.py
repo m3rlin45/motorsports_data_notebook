@@ -1,5 +1,3 @@
-"""Offline checks for the full Suzuka figure eight and its inferred decks."""
-
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +12,6 @@ TABLE = Path(__file__).resolve().parents[3] / "data/lapsim/survey/suzuka_full.cs
 
 
 def test_ordered_projection_stays_on_the_same_branch():
-    # A figure eight whose first and second visits to the intersection
-    # have exactly the same position. Move the gate away from the join.
     t = np.linspace(-np.pi / 2, 1.5 * np.pi, 800, endpoint=False)
     z = 100 * np.sin(t) + 50j * np.sin(2 * t)
     tangent = np.roll(z, -1) - np.roll(z, 1)
@@ -38,8 +34,6 @@ def test_upper_and_lower_roads_are_distinct_at_the_same_plan_position():
     assert track.closed and abs(track.length_m - 5807) < 10
     assert abs(track.heading[-1] - track.heading[0]) < 0.001
     p = track.x + 1j * track.y
-    # Intersect the two branches by their local chords. The road
-    # separation at this point is distinct from structural clearance.
     segments = np.diff(p)
     ii, jj = np.unravel_index(np.argmin(abs(p[2500:2600, None] - p[4850:5000])), (100, 150))
     i, j = int(ii) + 2500, int(jj) + 4850
@@ -110,8 +104,6 @@ def test_front_straight_left_follows_paint_and_keeps_smooth_joins():
     c = track.columns
     s = c["s_m"]
     edge = c["left_x_m"] + 1j * c["left_y_m"]
-    # Inboard paint crossings from photo transects in plane VI. Include
-    # both sides of the timing gate, the connector, and the Turn 1 approach.
     controls = {
         -25: 49248.63 - 127977.35j,
         0: 49264.58 - 127996.26j,
@@ -146,7 +138,6 @@ def test_front_straight_fit_rejects_absent_stripe():
 
 
 def test_local_contrast_prefers_marking_over_bright_barrier():
-    # A pale narrow edge, more asphalt on the far side, then a wall.
     rgb = np.full((100, 100, 3), 115.0)
     rgb[30:32] = rgb[68:70] = 158
     rgb[:21] = rgb[79:] = 245

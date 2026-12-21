@@ -1,5 +1,3 @@
-"""The road's bank from an elevation model (stand-in grounds, no tiles)."""
-
 from __future__ import annotations
 
 import numpy as np
@@ -14,11 +12,8 @@ DS = 2.0
 
 
 def _circle(radius: float = 100.0, *, right: bool = True, alt: float = 55.0) -> trk.TrackModel:
-    """A circular track of ``radius`` round the gate's origin, driven
-    clockwise (a right turn all the way) or the other way."""
     n = int(round(2 * np.pi * radius / DS))
     a = np.arange(n) * (2 * np.pi / n) * (1.0 if right else -1.0)
-    # at angle a from north, going clockwise: east = R sin a, north = R cos a
     x, y = radius * np.sin(a), radius * np.cos(a)
     return trk.TrackModel(
         layout_key="circle",
@@ -38,8 +33,6 @@ def _circle(radius: float = 100.0, *, right: bool = True, alt: float = 55.0) -> 
 
 
 class _Ground:
-    """Ground whose height is a function of the metres east and north of
-    the gate."""
 
     def __init__(self, height, layer="dem5a"):
         self.height, self.layer = height, layer
@@ -51,7 +44,6 @@ class _Ground:
 
 class TestRoadBank:
     def test_a_bowl_banks_every_node_into_the_turn(self):
-        # ground rising 5 % with the distance from the centre: the outside is higher
         ground = _Ground(lambda x, y: 55.0 + 0.05 * np.hypot(x, y))
         for right in (True, False):
             track = _circle(right=right)
@@ -73,7 +65,6 @@ class TestRoadBank:
         south = int(np.argmax(track.x_m))  # the eastmost, going south
         assert got.left_rad[north] == pytest.approx(-np.arctan(0.03), abs=3e-4)
         assert got.left_rad[south] == pytest.approx(np.arctan(0.03), abs=3e-4)
-        # going east or west the slope is along the road, not across it
         assert abs(got.left_rad[0]) < 3e-4
 
     def test_no_data_is_no_bank(self):
@@ -94,11 +85,9 @@ class TestRoadBank:
         quarter = (track.x_m > 5.0) & (track.y_m > 5.0)
         assert (got.flag[quarter] == 3).all() and (got.flag[~quarter] == 0).mean() > 0.95
         assert got.info["not_plane"] == int((got.flag == 3).sum()) > 0
-        # filled from the nodes either side, which read the bowl
         assert got.left_rad == pytest.approx(np.arctan(0.02), abs=5e-4)
 
     def test_a_bridge_is_flagged(self):
-        # the bare earth is 6 m under the road for 80 m: the road crosses a cutting
         def height(x, y):
             r = np.hypot(x, y)
             return 55.0 + 0.02 * (r - 100.0) - np.where(np.hypot(x - 100.0, y) < 40.0, 6.0, 0.0)

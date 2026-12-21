@@ -1,7 +1,3 @@
-"""Okayama International Circuit (#558): plane V, the iBox sheets and
-files, GSI's PNG tiles, the walk on a photo and the committed table,
-without the network or the raw tiles."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,7 +13,6 @@ TABLE = Path(__file__).resolve().parents[3] / "data" / "lapsim" / "survey" / "ok
 
 
 class TestPlaneV:
-    # EPSG:4326 -> EPSG:6673 by PROJ 9 (pyproj), read once and kept here
     POINTS = [
         (34.9143, 134.21895, -10451.677433, -120439.291836),
         (34.5, 133.5, -76526.639739, -166085.902143),
@@ -47,9 +42,7 @@ class TestPlaneV:
 
 class TestSheets:
     def test_extent_of_a_sheet(self):
-        # 05OD0712's world file: north-west pixel's centre at (-10999.875, -120000.125)
         assert so.tile_extent("05OD0712") == (-11000.0, -10000.0, -120750.0, -120000.0)
-        # 05ND9744's and 05ND9733's: (-8999.875, -119250.125), (-11999.875, -119250.125)
         assert so.tile_extent("05ND9744") == (-9000.0, -8000.0, -120000.0, -119250.0)
         assert so.tile_extent("05ND9733") == (-12000.0, -11000.0, -120000.0, -119250.0)
         with pytest.raises(ValueError):
@@ -100,7 +93,6 @@ class TestGsiTiles:
         gy = (1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n * 256
         x, y = int(gx // 256), int(gy // 256)
         tiles = GsiPngTiles(tmp_path, fetch=False)
-        # a plane rising 0.01 m per pixel eastward: 26300 + column
         col = np.arange(256)
         val = 26300 + np.tile(col, (256, 1))
         rgb = np.stack([val >> 16, (val >> 8) & 255, val & 255], axis=-1).astype(np.uint8)
@@ -116,8 +108,6 @@ class TestGsiTiles:
 
 
 def _ring_photo(radius=100.0, half=6.0, line=0.25, cell=0.25, seed=5):
-    """A photo of a ring road: grey asphalt with noise, a white line inside
-    each edge, grass beyond; centred on the origin."""
     rng = np.random.default_rng(seed)
     size = int(2 * (radius + 40) / cell)
     c = (np.arange(size) + 0.5) * cell - (radius + 40)
@@ -198,8 +188,6 @@ class TestWalkOnAPhoto:
 
 
 def _kerbed_photo(theta=(0.3, 0.8), r_in=105.95, r_out=106.8, block=1.0):
-    """The ring photo with a kerb outside the outer edge's line over an arc:
-    red and white blocks `block` long along it."""
     ortho = _ring_photo()
     h, w = ortho.rgb.shape[:2]
     c = (np.arange(w) + 0.5) * ortho.cell + ortho.east0
@@ -235,7 +223,6 @@ class TestKerbs:
         c = survey.columns
         has = np.isfinite(left)
         assert not np.isfinite(right).any()
-        # its outer side: 106.8 against the edge at 105.75
         assert np.median(left[has] - c["left_m"][has]) == pytest.approx(1.05, abs=0.15)
 
     def test_a_plain_line_is_not_a_kerb(self, ring_walk):
@@ -288,7 +275,6 @@ class TestTheFinderOnASurvey:
         table = sv.derive_table(Flat(), walk, 0.0, -150.0, ortho=ortho).columns
         moved = dataclasses.replace(walk, east=walk.east + 0.3, north=walk.north - 0.1)
         rows = so.compare_edges(moved, table)
-        # unmoved: the table's own smoothing of the edges, a couple of cm
         base = {r["side"]: r for r in so.compare_edges(walk, table)}
         assert {r["side"] for r in rows} == {"left", "right"}
         for r in rows:
@@ -320,8 +306,6 @@ class TestRegistration:
         assert so.photo_step(off, lum, t, 1.0) == pytest.approx(0.5, abs=0.05)
 
     def test_a_shifted_photo_is_measured(self):
-        # a ground model with a 1 m bank running north (half-height at east 0),
-        # a photo whose light falls to shadow at the pixels' edge at east 0.5
         class Bank:
             def __init__(self, at):
                 self.at = at

@@ -1,5 +1,3 @@
-"""Tests for the joint (multi-task, partially supervised) compound EM."""
-
 from __future__ import annotations
 
 import hashlib
@@ -77,11 +75,7 @@ class TestFitCompoundsEM:
         assert by_unit[("mystery_soft", "all")].responsibility > 0.95
         assert by_unit[("mystery_hard", "all")].compound == "HARD"
         assert by_unit[("mystery_hard", "all")].responsibility > 0.95
-        # Selection is forced: the mid-K session gets an assignment but is
-        # flagged as fitting no known compound well.
         assert by_unit[("ambiguous", "all")].poor_fit
-        # The decomposition keeps clusters honest despite the forced
-        # assignment of a mid-K session.
         assert k[("ToyCar", "SOFT", "fl", "dry")][0] == pytest.approx(30.0, abs=3.0)
         assert k[("ToyCar", "HARD", "fl", "dry")][0] == pytest.approx(60.0, abs=3.0)
         m = multipliers["ToyCar"]
@@ -154,8 +148,6 @@ class TestApplyConditionSeeds:
         assert len(out) == 1 and out.iloc[0].compound_front == "WET"
 
     def test_seeds_match_the_raw_car_not_the_pooled_one(self):
-        """#393: a seed belongs to the tyres a raw car runs; the fit's pooling
-        (``car`` = FJ) does not move it."""
         laps = pd.DataFrame(
             {
                 "session_id": ["f1", "f2", "s1"],
@@ -171,8 +163,6 @@ class TestApplyConditionSeeds:
         assert pooled.empty
 
     def test_the_committed_seeds_cover_every_fj_car_alike(self):
-        """The KK-SII, the KK-F and the KK-F-V2 run the same DRY/WET pair, so
-        every raw car the fit pools as the FJ carries the same seed."""
         from motorsports_data_notebook.tire_etl.paths import default_dataset_root
         from motorsports_data_notebook.tire_model.compounds import load_condition_seeds
         from motorsports_data_notebook.tire_model.warmup_table import CAR_FIT_ALIASES
@@ -184,11 +174,6 @@ class TestApplyConditionSeeds:
 
 
 def test_set_pressure_prior_resolves_a_thermally_ambiguous_session() -> None:
-    """Compounds are run at characteristic cold pressures. A noisy session
-    whose heat sits between the two toy clusters is called HARD on the
-    thermal evidence alone; its 1.30 bar set pressure says SOFT, and with
-    the labeled sessions' pressures as a prior the EM follows the pressure.
-    (SOFT / HARD are the toy fixture's compound names, nothing more.)"""
 
     def with_pressure(df: pd.DataFrame, p: float) -> pd.DataFrame:
         df = df.copy()
@@ -229,9 +214,6 @@ def test_set_pressure_prior_resolves_a_thermally_ambiguous_session() -> None:
 
 
 def test_the_fit_is_the_same_whatever_the_hash_seed(tmp_path) -> None:  # type: ignore[no-untyped-def]
-    """The pressure prior sums the pinned sessions' pressures in an order of
-    their own: the EM's numbers are bit for bit the same under any
-    ``PYTHONHASHSEED`` (a set iterated in hash order moved the last bit)."""
     import os
     import subprocess
     import sys

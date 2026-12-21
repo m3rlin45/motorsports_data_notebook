@@ -1,5 +1,3 @@
-"""Tests for dataset upsert + MANIFEST management."""
-
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
@@ -100,7 +98,6 @@ def test_upsert_replaces_existing_session(tmp_path: Path) -> None:
     sessions = pq.read_table(tmp_path / "sessions" / "2026-04.parquet")
     assert sorted(sessions.column("session_id").to_pylist()) == ["s1", "s2"]
 
-    # Re-upsert s1 (e.g. after a re-extract) — count stays at 2.
     upsert_session(tmp_path, r1)
     sessions = pq.read_table(tmp_path / "sessions" / "2026-04.parquet")
     assert sorted(sessions.column("session_id").to_pylist()) == ["s1", "s2"]
@@ -125,8 +122,6 @@ def test_manifest_sorted_by_date_then_session(tmp_path: Path) -> None:
 
 
 def test_prune_orphan_sessions_drops_rows_not_in_manifest(tmp_path) -> None:
-    """A regrouped restart pair leaves the old grouping's session_id behind in
-    sessions/laps/timeseries; the manifest (keyed by file) is the truth."""
     import json
 
     import pyarrow as pa
@@ -160,12 +155,10 @@ def test_prune_orphan_sessions_drops_rows_not_in_manifest(tmp_path) -> None:
     assert len(pq.read_table(root / "laps" / "2026-01.parquet")) == 2
     assert not (root / "timeseries" / "2026-01" / "orphan.parquet").exists()
     assert (root / "timeseries" / "2026-01" / "live.parquet").exists()
-    # Idempotent.
     assert prune_orphan_sessions(root) == {"session_rows": 0, "lap_rows": 0, "timeseries_files": 0}
 
 
 def test_anti_join_keeps_incoming_column_order() -> None:
-    """Partitions must share one column order or non-promoting readers fail."""
     import pyarrow as pa
 
     from motorsports_data_notebook.tire_etl.dataset import _anti_join_and_concat
@@ -201,9 +194,6 @@ def test_compare_manifests_by_file_group() -> None:
 
 
 def test_upsert_with_no_laps_drops_the_sessions_earlier_lap_rows(tmp_path: Path) -> None:
-    """A session that re-extracts as a zero-lap error must not keep the lap
-    rows an earlier run wrote for it (the writer used to skip the laps
-    partition entirely when the new extraction had no rows)."""
     root = tmp_path
     first = _simple_extract_result("sess_a", "/aim/2026-01-01/a.xrk", "2026-01-01")
     upsert_session(root, first)
@@ -219,10 +209,8 @@ def test_upsert_with_no_laps_drops_the_sessions_earlier_lap_rows(tmp_path: Path)
     )
     upsert_session(root, errored)
     assert pq.read_table(laps_path).num_rows == 0
-    # ... nor the timeseries file the earlier run wrote for it.
     assert not (root / "timeseries" / "2026-01" / "sess_a.parquet").exists()
 
-    # Other sessions' rows in the same partition survive.
     other = _simple_extract_result("sess_b", "/aim/2026-01-02/b.xrk", "2026-01-02")
     upsert_session(root, other)
     upsert_session(root, errored)
@@ -257,7 +245,6 @@ def test_remove_manifest_entries_drops_only_named_paths(tmp_path) -> None:
 
 
 class TestTimebaseLayout:
-    """Schema 7: one row group per raw timebase, loaders merge at query time."""
 
     def _table(self):
         import numpy as np
@@ -288,7 +275,6 @@ class TestTimebaseLayout:
         from motorsports_data_notebook.tire_etl.dataset import TIMESERIES_KEY_COLUMNS
 
         tbl = self._table()
-        # every key but ``discard``, which the extractor adds with the verdict
         keys = [c for c in TIMESERIES_KEY_COLUMNS if c != "discard"]
         assert tbl.schema.names[: len(keys)] == keys and "discard" not in tbl.schema.names
         assert tbl.column("speed_ms").null_count == 5
@@ -398,9 +384,6 @@ def test_narrowest_float_picks_the_exact_width() -> None:
 
 
 def test_write_timeseries_encodings(tmp_path) -> None:
-    """Floats are byte-stream-split (float16 PLAIN, DuckDB's limit), no
-    dictionary on numbers, delta-packed sample_idx, and float16 columns
-    read back as float16."""
     import numpy as np
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -451,8 +434,6 @@ def test_write_timeseries_encodings(tmp_path) -> None:
 
 
 def test_timeseries_summary_rate_is_the_mean_rate_not_the_median_interval() -> None:
-    """The KK-SII dash logs its accelerometer as pairs 2 ms apart on 50 Hz
-    frames: 100 samples per second whose median interval is 2 ms."""
     import numpy as np
     import pyarrow as pa
 

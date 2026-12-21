@@ -1,5 +1,3 @@
-"""Tests for the per-day notes + comments parse with a mocked `claude -p`."""
-
 from __future__ import annotations
 
 import json
@@ -153,16 +151,13 @@ def test_run_enrich_notes_parses_caches_and_writes_table(tmp_path: Path, monkeyp
     assert t.loc["s2", "comment"] == "Qually, wet tires, damp track"
     assert t.loc["s2", "session_kind"] == "qualifying"
 
-    # Second run: everything cached, no model call, same table.
     counts2 = sn.run_enrich_notes(notes_root=notes_root, dataset_root=tmp_path, model="m")
     assert counts2["cached"] == 1 and counts2["parsed"] == 0 and len(calls) == 1
-    # A changed comment invalidates that day's cache.
     rows = _day_rows()
     rows[1]["comment"] = "Qually, wet tires, heavy rain"
     _sessions_parquet(tmp_path, rows)
     counts3 = sn.run_enrich_notes(notes_root=notes_root, dataset_root=tmp_path, model="m")
     assert counts3["parsed"] == 1 and len(calls) == 2
-    # --force re-parses too.
     sn.run_enrich_notes(notes_root=notes_root, dataset_root=tmp_path, model="m", force=True)
     assert len(calls) == 3
 

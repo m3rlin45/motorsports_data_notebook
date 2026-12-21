@@ -1,5 +1,3 @@
-"""Tests for :mod:`tire_etl.overrides` and its use by discovery and the extractor."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -60,7 +58,6 @@ class TestLoadOverrides:
         ):
             found = override_for(overrides, day / name)
             assert found is not None and found.car == "KK-SII"
-        # Another run of the same day, and the same name on another day, are not corrected.
         assert (
             override_for(overrides, day / "CMD_KK-F_Suzuka West_Generic testing_a_0351.xrk") is None
         )
@@ -162,7 +159,6 @@ class _FakeAimLog:
 
 class TestOverridesInExtraction:
     def test_profile_follows_the_corrected_car_not_the_file(self) -> None:
-        """The file says KK-F; the config that recorded it was the KK-SII's."""
         log = _FakeAimLog(8401203, "KK-F")
         assert session_channel_names(log)[1] == "KK-F"
         names, profile, _ = session_channel_names(log, vehicle="KK-SII")
@@ -199,7 +195,6 @@ class TestOverridesInExtraction:
 
 
 class TestCommittedOverrides:
-    """The file in the repository parses and names cars the profiles know."""
 
     def test_committed_file_loads(self) -> None:
         overrides = load_overrides(_REPO_DATASET)
@@ -209,6 +204,5 @@ class TestCommittedOverrides:
         known = set(CAR_FIT_ALIASES) | {"Inferno 86", "EK9", "RX8", "SFJ", "718 Cayman"}
         for ov in overrides.values():
             assert ov.car in known, f"{ov.file}: unknown car {ov.car!r}"
-            # A correction names a different car than the file does.
             declared = parse_filename(Path(f"/aim/{ov.date}/{ov.file}.xrk")).car
             assert declared is not None and declared.casefold() != ov.car.casefold()
