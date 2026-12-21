@@ -11,10 +11,10 @@ from motorsports_data_notebook.tire_model import sim_entries as sea
 from motorsports_data_notebook.tire_model.lapsim import pace
 from motorsports_data_notebook.tire_model.lapsim import pressure as pr
 from motorsports_data_notebook.tire_model.lapsim import served as srv
-from motorsports_data_notebook.tire_model.predict import (
-    _lookup_g2,
-    _lookup_lap_time,
-    _lookup_outlap,
+from motorsports_data_notebook.tire_model.entry_chain import (
+    lookup_g2 as _lookup_g2,
+    lookup_lap_time as _lookup_lap_time,
+    lookup_outlap as _lookup_outlap,
 )
 
 from .test_car_gate import _model, _oval_track

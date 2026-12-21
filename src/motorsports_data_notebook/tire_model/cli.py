@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..tire_etl.paths import default_dataset_root
-from .predict import CORNERS, Prediction, predict_cold_pressure
+from .predict import CORNERS, NoPrediction, Prediction, predict_cold_pressure
 from .warmup_table import build_warmup_table
 
 logger = logging.getLogger(__name__)
@@ -385,24 +385,28 @@ def _resolve_hot_pressures(args: argparse.Namespace) -> dict[str, float]:
 
 def _cmd_predict(args: argparse.Namespace) -> int:
     targets = _resolve_hot_pressures(args)
-    result = predict_cold_pressure(
-        track=args.track,
-        car=args.car,
-        lap_within_stint=args.lap,
-        target_hot_pressure_bar=targets,
-        ambient_temp_c=args.ambient,
-        cold_tire_temp_c=args.cold_tire_temp,
-        include_outlap=not args.no_outlap,
-        outlap_time_s=args.outlap_time_s,
-        track_condition=args.condition,
-        track_temp_c=args.track_temp,
-        cloud_cover_pct=args.cloud_cover,
-        g2_typ_override=args.g2_typ,
-        lap_time_typ_override_s=args.lap_time_s,
-        target_lap_time_s=args.target_lap_time,
-        compound=args.compound,
-        dataset_root=args.dataset_root,
-    )
+    try:
+        result = predict_cold_pressure(
+            track=args.track,
+            car=args.car,
+            lap_within_stint=args.lap,
+            target_hot_pressure_bar=targets,
+            ambient_temp_c=args.ambient,
+            cold_tire_temp_c=args.cold_tire_temp,
+            include_outlap=not args.no_outlap,
+            outlap_time_s=args.outlap_time_s,
+            track_condition=args.condition,
+            track_temp_c=args.track_temp,
+            cloud_cover_pct=args.cloud_cover,
+            g2_typ_override=args.g2_typ,
+            lap_time_typ_override_s=args.lap_time_s,
+            target_lap_time_s=args.target_lap_time,
+            compound=args.compound,
+            dataset_root=args.dataset_root,
+        )
+    except NoPrediction as err:
+        print(err, file=sys.stderr)
+        return 1
     _print_prediction(result, args)
     return 0
 

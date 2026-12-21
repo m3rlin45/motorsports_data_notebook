@@ -9,13 +9,8 @@
       "ambient_temp_c": 18.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -71,13 +66,8 @@
       "cloud_cover_pct": 100.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -123,7 +113,7 @@
     }
   },
   {
-    "label": "tsukuba_FJ_pooled_wet_lap10",
+    "label": "tsukuba_FJ_pooled_wet_lap10_no_prediction",
     "inputs": {
       "track": "tsukuba_2000",
       "car": "FJ",
@@ -132,56 +122,7 @@
       "ambient_temp_c": 15.0,
       "target_hot_pressure_bar": 1.7
     },
-    "g2_pace_source": null,
-    "provenance": {
-      "heat": "logged",
-      "lap_time": "logged",
-      "outlap": "logged"
-    },
-    "uses_simulation": false,
-    "pace_status": null,
-    "corners": {
-      "fl": {
-        "cold_pressure_bar": 1.5285120975516504,
-        "predicted_hot_temp_c": 34.542812999921786,
-        "K_source_bucket": [
-          "FJ",
-          "fl",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      },
-      "fr": {
-        "cold_pressure_bar": 1.5529245155650964,
-        "predicted_hot_temp_c": 31.600491154959446,
-        "K_source_bucket": [
-          "FJ",
-          "fr",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      },
-      "rl": {
-        "cold_pressure_bar": 1.5401619478381372,
-        "predicted_hot_temp_c": 33.131652893091726,
-        "K_source_bucket": [
-          "FJ",
-          "rl",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      },
-      "rr": {
-        "cold_pressure_bar": 1.5610678137817597,
-        "predicted_hot_temp_c": 30.63149138158567,
-        "K_source_bucket": [
-          "FJ",
-          "rr",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      }
-    }
+    "no_prediction": true
   },
   {
     "label": "tsukuba_KKSII_wet_sim_lap10",
@@ -193,13 +134,8 @@
       "ambient_temp_c": 15.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -254,13 +190,8 @@
       "ambient_temp_c": 22.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -316,13 +247,8 @@
       "cold_tire_temp_c": 22.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -378,13 +304,8 @@
       "target_hot_pressure_bar": 1.7,
       "target_lap_time_s": 60.0
     },
+    "no_prediction": false,
     "g2_pace_source": "curve",
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "outside_support",
     "corners": {
       "fl": {
@@ -440,13 +361,8 @@
       "target_hot_pressure_bar": 1.7,
       "target_lap_time_s": 68.0
     },
+    "no_prediction": false,
     "g2_pace_source": "curve",
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "outside_support",
     "corners": {
       "fl": {
@@ -502,13 +418,8 @@
       "target_hot_pressure_bar": 1.7,
       "target_lap_time_s": 120.0
     },
+    "no_prediction": false,
     "g2_pace_source": "curve",
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "no_solution",
     "corners": {
       "fl": {
@@ -554,66 +465,17 @@
     }
   },
   {
-    "label": "unknown_track_FJ_dry_target_exponent_fallback",
+    "label": "unknown_track_KKSII_dry_target_no_prediction",
     "inputs": {
       "track": "no_such_circuit",
-      "car": "FJ",
+      "car": "KK-SII",
       "lap_within_stint": 5,
       "track_condition": "dry",
       "ambient_temp_c": 20.0,
       "target_hot_pressure_bar": 1.7,
       "target_lap_time_s": 80.0
     },
-    "g2_pace_source": "exponent",
-    "provenance": {
-      "heat": "logged",
-      "lap_time": "logged",
-      "outlap": null
-    },
-    "uses_simulation": false,
-    "pace_status": null,
-    "corners": {
-      "fl": {
-        "cold_pressure_bar": 1.4820066362732693,
-        "predicted_hot_temp_c": 45.74721342101007,
-        "K_source_bucket": [
-          "FJ",
-          "fl",
-          "dry"
-        ],
-        "g2_scale": 1.423828125
-      },
-      "fr": {
-        "cold_pressure_bar": 1.5051392626560736,
-        "predicted_hot_temp_c": 42.802494856835615,
-        "K_source_bucket": [
-          "FJ",
-          "fr",
-          "dry"
-        ],
-        "g2_scale": 1.423828125
-      },
-      "rl": {
-        "cold_pressure_bar": 1.4742859188569133,
-        "predicted_hot_temp_c": 46.74229456782608,
-        "K_source_bucket": [
-          "FJ",
-          "rl",
-          "dry"
-        ],
-        "g2_scale": 1.423828125
-      },
-      "rr": {
-        "cold_pressure_bar": 1.4970356357321037,
-        "predicted_hot_temp_c": 43.827855130985895,
-        "K_source_bucket": [
-          "FJ",
-          "rr",
-          "dry"
-        ],
-        "g2_scale": 1.423828125
-      }
-    }
+    "no_prediction": true
   },
   {
     "label": "sodegaura_Inferno_dry_A050",
@@ -626,13 +488,8 @@
       "target_hot_pressure_bar": 1.7,
       "compound": "A050"
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -692,13 +549,8 @@
       "target_hot_pressure_bar": 1.7,
       "compound": "A052"
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -758,13 +610,8 @@
       "target_hot_pressure_bar": 1.7,
       "compound": "SLICKS9000"
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -820,13 +667,8 @@
       "target_hot_pressure_bar": 1.7,
       "compound": "WET"
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -886,13 +728,8 @@
       "target_hot_pressure_bar": 1.7,
       "compound": "A050"
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -956,13 +793,8 @@
       "target_hot_pressure_bar": 1.7,
       "compound": "DRY"
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -1025,13 +857,8 @@
       "ambient_temp_c": 18.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -1077,7 +904,7 @@
     }
   },
   {
-    "label": "tsukuba_FJ_pooled_dry_lap5",
+    "label": "tsukuba_FJ_pooled_dry_lap5_no_prediction",
     "inputs": {
       "track": "tsukuba_2000",
       "car": "FJ",
@@ -1086,56 +913,7 @@
       "ambient_temp_c": 18.0,
       "target_hot_pressure_bar": 1.7
     },
-    "g2_pace_source": null,
-    "provenance": {
-      "heat": "logged",
-      "lap_time": "logged",
-      "outlap": "logged"
-    },
-    "uses_simulation": false,
-    "pace_status": null,
-    "corners": {
-      "fl": {
-        "cold_pressure_bar": 1.5140157012559623,
-        "predicted_hot_temp_c": 39.538977880000665,
-        "K_source_bucket": [
-          "FJ",
-          "fl",
-          "dry"
-        ],
-        "g2_scale": 1.0
-      },
-      "fr": {
-        "cold_pressure_bar": 1.5549309856594191,
-        "predicted_hot_temp_c": 34.531500757684476,
-        "K_source_bucket": [
-          "FJ",
-          "fr",
-          "dry"
-        ],
-        "g2_scale": 1.0
-      },
-      "rl": {
-        "cold_pressure_bar": 1.4737849674339212,
-        "predicted_hot_temp_c": 44.62418423535565,
-        "K_source_bucket": [
-          "FJ",
-          "rl",
-          "dry"
-        ],
-        "g2_scale": 1.0
-      },
-      "rr": {
-        "cold_pressure_bar": 1.5203197796610994,
-        "predicted_hot_temp_c": 38.75684862446521,
-        "K_source_bucket": [
-          "FJ",
-          "rr",
-          "dry"
-        ],
-        "g2_scale": 1.0
-      }
-    }
+    "no_prediction": true
   },
   {
     "label": "tsukuba_KKSII_dry_sim_lap5",
@@ -1147,13 +925,8 @@
       "ambient_temp_c": 18.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -1209,13 +982,8 @@
       "target_hot_pressure_bar": 1.7,
       "target_lap_time_s": 62.0
     },
+    "no_prediction": false,
     "g2_pace_source": "curve",
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -1271,13 +1039,8 @@
       "target_hot_pressure_bar": 1.7,
       "target_lap_time_s": 48.4
     },
+    "no_prediction": false,
     "g2_pace_source": "curve",
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "no_solution",
     "corners": {
       "fl": {
@@ -1333,13 +1096,8 @@
       "target_hot_pressure_bar": 1.7,
       "target_lap_time_s": 73.6
     },
+    "no_prediction": false,
     "g2_pace_source": "curve",
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "outside_support",
     "corners": {
       "fl": {
@@ -1394,13 +1152,8 @@
       "ambient_temp_c": 20.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -1455,13 +1208,8 @@
       "ambient_temp_c": 20.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -1516,13 +1264,8 @@
       "ambient_temp_c": 15.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {
@@ -1568,7 +1311,7 @@
     }
   },
   {
-    "label": "suzuka_FJ_pooled_wet_falls_back_to_dry",
+    "label": "suzuka_FJ_pooled_wet_no_prediction",
     "inputs": {
       "track": "suzuka",
       "car": "FJ",
@@ -1577,56 +1320,7 @@
       "ambient_temp_c": 15.0,
       "target_hot_pressure_bar": 1.7
     },
-    "g2_pace_source": null,
-    "provenance": {
-      "heat": "logged",
-      "lap_time": "logged",
-      "outlap": "logged"
-    },
-    "uses_simulation": false,
-    "pace_status": null,
-    "corners": {
-      "fl": {
-        "cold_pressure_bar": 1.4260172293099491,
-        "predicted_hot_temp_c": 47.54228140696019,
-        "K_source_bucket": [
-          "FJ",
-          "fl",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      },
-      "fr": {
-        "cold_pressure_bar": 1.4269985773361875,
-        "predicted_hot_temp_c": 47.412610652173846,
-        "K_source_bucket": [
-          "FJ",
-          "fr",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      },
-      "rl": {
-        "cold_pressure_bar": 1.4911167963756702,
-        "predicted_hot_temp_c": 39.1617314820087,
-        "K_source_bucket": [
-          "FJ",
-          "rl",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      },
-      "rr": {
-        "cold_pressure_bar": 1.4917030534146494,
-        "predicted_hot_temp_c": 39.08824963163888,
-        "K_source_bucket": [
-          "FJ",
-          "rr",
-          "wet"
-        ],
-        "g2_scale": 1.0
-      }
-    }
+    "no_prediction": true
   },
   {
     "label": "fuji_KKFV2_wet_lap10",
@@ -1638,13 +1332,8 @@
       "ambient_temp_c": 15.0,
       "target_hot_pressure_bar": 1.7
     },
+    "no_prediction": false,
     "g2_pace_source": null,
-    "provenance": {
-      "heat": "sim",
-      "lap_time": "sim",
-      "outlap": "sim"
-    },
-    "uses_simulation": true,
     "pace_status": "ok",
     "corners": {
       "fl": {

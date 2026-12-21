@@ -12,6 +12,7 @@ from motorsports_data_notebook.tire_model.lapsim import sim_export as sx
 from motorsports_data_notebook.tire_model.lapsim.holdout import shares_of
 from motorsports_data_notebook.tire_model.lapsim.pressure import SimSource
 from motorsports_data_notebook.tire_model.predict import (
+    NoPrediction,
     _lookup_g2,
     _lookup_lap_time,
     _lookup_outlap,
@@ -80,17 +81,16 @@ class TestPlace:
         assert sorted(r["condition"] for r in raw) == ["dry", "wet"]
         assert all(r["source"] == "sim" and r["g2_vs_lap_time"]["method"] == "sim" for r in raw)
         assert got[HEAT] == model[HEAT]  # the pooled rows stay the logged ones
-        # the chain: the raw car reads its own simulated heat, at its fed use's lap
+        # the raw car reads its own simulated heat, at its fed use's lap
         dry = next(r for r in raw if r["condition"] == "dry")
-        lap = _lookup_lap_time(got, TRACK, "r", "dry")[0]
+        lap = _lookup_lap_time(got, TRACK, "r", "dry")
         (exp,), _ = sx.load_exports(exports_dir)
         exp = exp.rounded(sx.DIGITS)  # as the export is committed and served
         assert lap == exp.lap_time_at(0.9)
-        assert _lookup_g2(got, TRACK, "r", "dry", "fl")[0] == dry["q_typ_by_corner"]["fl"]
-        # the wet: the wet car on the same track, the table at the export's wet fed use,
-        # its own simulated lap time before the pooled car's logged one (68 s)
+        assert _lookup_g2(got, TRACK, "r", "dry", "fl") == dry["q_typ_by_corner"]["fl"]
+        # the wet: the wet car on the same track, the table at the export's wet fed use
         wet = next(r for r in raw if r["condition"] == "wet")
-        assert _lookup_lap_time(got, TRACK, "r", "wet")[0] == exp.lap_time_at(0.6)
+        assert _lookup_lap_time(got, TRACK, "r", "wet") == exp.lap_time_at(0.6)
         src = SimSource.of(exp, shares_of(model)["r"])
         want = src.entry(np.ones(4), use=0.6).q
         assert [wet["q_typ_by_corner"][c] for c in ("fl", "fr", "rl", "rr")] == list(want)
@@ -104,10 +104,8 @@ class TestPlace:
         assert (sim["heat"], sim["lap_time"], sim["outlap"]) == ("sim", "sim", "sim")
         assert sim["layout_id"] == TRACK and not sim["sim_only"]
         assert rows[(TRACK, "r", "wet")]["outlap"] == "sim"
-        logged = rows[("b", "r", "dry")]
-        assert logged["heat"] == "logged" and "reason" in logged
-        other = rows[(TRACK, "s", "dry")]  # a raw car with no export
-        assert other["heat"] == "logged"
+        # offered: the tracks and cars with a simulated row (not "b", nor "s" with no export)
+        assert sorted(rows) == [(TRACK, "r", "dry"), (TRACK, "r", "wet")]
 
     def test_the_out_lap_is_the_simulated_one_at_the_exports_out_lap_use(self, exports_dir) -> None:
         """#377: the cell has a logged out-lap (the pooled car's, 80 s); the
@@ -118,17 +116,15 @@ class TestPlace:
         (exp,), _ = sx.load_exports(exports_dir)
         src = SimSource.of(exp.rounded(sx.DIGITS), shares_of(model)["r"])
         dry = _lookup_outlap(got, TRACK, "r", "dry", "fl")
-        assert dry is not None and dry[-1] == "exact"
         assert dry[0] == exp.rolling_s + src.warm_up["dry"][0]
         assert dry[0] > src.entry(np.ones(4), use=0.9).out_s
         wet = _lookup_outlap(got, TRACK, "r", "wet", "fl")
-        assert wet is not None and wet[-1] == "exact"
         assert wet[0] == src.entry(np.ones(4), use=0.6).out_s
         (cell,) = got["simulation"]["cells"]
         assert cell["out_lap_use"] == {"dry": 0.7}
-        # the pooled car's own answer is still its logged out-lap
-        pooled = _lookup_outlap(got, TRACK, "c", "dry", "fl")
-        assert pooled is not None and pooled[0] == 80.0
+        # the pooled car has no simulated row: no answer, not its logged out-lap
+        with pytest.raises(NoPrediction):
+            _lookup_outlap(got, TRACK, "c", "dry", "fl")
 
     def test_only_the_chosen_conditions(self, exports_dir) -> None:
         got = se.place_simulated(_tyres_model(), exports_dir, conditions=("dry",))
@@ -139,8 +135,8 @@ class TestPlace:
             for r in got["entry_coverage"]
             if (r["track_canonical"], r["car"], r["condition"]) == (TRACK, "r", "wet")
         )
-        # a simulated row answers only its own condition: the wet reads the logged rows
-        assert (wet["heat"], wet["lap_time"]) == ("logged", "logged") and "reason" in wet
+        # a simulated row answers only its own condition: the wet has no answer
+        assert (wet["heat"], wet["lap_time"]) == ("none", "none") and "reason" in wet
 
     def test_a_wet_row_needs_no_logged_wet_lap_time(self, exports_dir) -> None:
         model = _tyres_model()
@@ -169,7 +165,7 @@ class TestPlace:
             for r in got["entry_coverage"]
             if (r["track_canonical"], r["car"], r["condition"]) == (TRACK, "r", "wet")
         )
-        assert wet["heat"] == "logged" and "no wet fed use" in wet["reason"]
+        assert wet["heat"] == "none" and "no wet fed use" in wet["reason"]
 
 
 class TestNotPlaced:

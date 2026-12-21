@@ -11,7 +11,7 @@ const REQUIRED_KEYS = [
   'CloudCover', 'TargetLapTime', 'Compound', 'ConditionDry', 'ConditionWet',
   'ConditionHint', 'TempAdjustZero', 'TempAdjustFormat', 'PredictedHotPrefix',
   'LastUpdatedFormat', 'PreviewButton', 'SetupButton', 'ChartLapAxis', 'ChartOutLap',
-  'GsiAttribution', 'PaceOutsideSupport', 'PaceNoSolution', 'PickRawCarHint',
+  'GsiAttribution', 'PaceOutsideSupport', 'PaceNoSolution', 'NoPrediction',
 ];
 
 test('each supported language has the same keys and all required messages', () => {

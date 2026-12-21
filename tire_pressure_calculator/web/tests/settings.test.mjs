@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { restorePredictionSettings } from '../js/settings.js';
+import { restorePredictionSettings, modelSelection, cornerPressureForMode } from '../js/settings.js';
 
 const restore = (saved) => restorePredictionSettings({
   Prediction: { Condition: 'dry', Car: null, LapWithinStint: 5 },
@@ -41,4 +41,24 @@ test('missing or invalid memory leaves the default intact', () => {
     assert.equal(s.Prediction.Condition, 'dry');
     assert.deepEqual(s.TargetMemory, {});
   }
+});
+
+
+test('a saved unsupported track or car stays selected and is disabled instead of replaced', () => {
+  for (const [available, saved] of [
+    [['KK-F', 'KK-SII'], 'FJ'], [['fuji', 'motegi'], 'motegi_east'],
+  ]) {
+    const restored = modelSelection(available, saved);
+    assert.equal(restored.value, saved);
+    assert.deepEqual(restored.options.at(-1), { value: saved, label: saved, disabled: true });
+    assert.equal(modelSelection(available, null).value, available[0]);
+    assert.equal(modelSelection(available, available[1]).value, available[1]);
+  }
+});
+
+test('an unanswered prediction displays no set-cold pressure, even with saved manual targets', () => {
+  const corner = { TargetHotPressure: 1.8, TargetHotTemp: 80, CurrentTemp: 20 };
+  assert.equal(cornerPressureForMode(true, null, corner, 0), null);
+  assert.equal(cornerPressureForMode(false, null, corner, 0), 1.324);
+  assert.equal(cornerPressureForMode(true, { coldPressureBar: 1.23456 }, corner, 0), 1.235);
 });
