@@ -384,6 +384,37 @@ cookie for an ended session with a matching mark or for duplicate cookies. Missi
 marks must not clear a newer session. The server calls the configured sign-in host's
 `/server/token` and `/server/revoke` with a ten-second limit, no cookies and no redirects.
 
+### Browser uploads (#436, milestone 1)
+
+The first transfer path ends at verified storage. The deployment pipeline does not set
+`INFERNO_RAW_BUCKET` yet. Only the staging server with a database and this setting maps the
+two routes. The home page shows the transfer controls only when `/api/session/read` returns
+`uploadsEnabled: true` for an unscoped owner, admin, engineer or driver. The session checks
+above apply to both routes. The browser never supplies a team or an object name.
+
+1. POST `/api/upload/init` with the base name (`name`), byte count (`size`), lowercase hex
+   `sha256` and modification time in Unix milliseconds (`modifiedMs`). The staging limits
+   are 256 MiB per file and 50 GiB of stored or reserved bytes per team. Reservations expire
+   after 24 hours. A matching stored file returns its id and stored status. Only the same
+   uploader can resume a pending reservation.
+2. For an uploading response, keep the id and resumable URL in memory. Treat the URL as a
+   credential. The browser probes Cloud Storage for the accepted byte range before sending
+   chunks. A retry or a new selection of the same file can use the existing reservation.
+   After a storage 404 or 410, commit still checks for a completed upload. Missing or
+   mismatched bytes retire the reservation so the next attempt gets a new ID and URL.
+3. POST `/api/upload/commit` with the id. The server streams the incoming generation to verify
+   size and SHA-256, then copies that generation into the team's raw prefix with a create-only
+   precondition. It rechecks authorization before marking the catalog row stored. Repeating
+   the commit after a lost response returns the stored result. Stored does not mean parsed.
+
+Before enabling real uploads, provision the private bucket through OpenTofu and verify the
+runtime identity can create incoming objects, read the incoming generation and create and
+verify originals without overwrite or delete rights. Check the browser's cross-origin PUT,
+Range visibility and server-requested length against Cloud Storage. Retain incoming bytes
+through the retry window, then clean them up and reconcile orphaned promotions. Wire provider
+cancellation on revocation and expiry, usage limits and recovery before rollout. Database
+expiry alone does not revoke a storage session.
+
 ### Reading Account and Team from an existing sign-in
 
 The sign-in origin keeps the read-only view secret from the code response in local storage.

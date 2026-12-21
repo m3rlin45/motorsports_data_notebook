@@ -34,7 +34,7 @@ namespace InfernoCloud.Server;
 /// A reason goes to the service's log without a token, a code, a verifier, a mark or a cookie.
 /// </para>
 /// </remarks>
-public static class WebApi
+public static partial class WebApi
 {
     private const string SignInHostRoute = "/sign-in-host";
 
@@ -76,6 +76,11 @@ public static class WebApi
         app.UseApiChecks(deployment.WebOrigin);
 
         var api = app.MapPagesGroup();
+        var uploads = app.Services.GetService<IUploadStorage>();
+        if (uploads is not null)
+        {
+            MapUploads(api, teams, uploads, logger);
+        }
 
         // Where signing in goes: a page cannot know the sign-in host from its own address.
         api.MapPost(
@@ -141,7 +146,7 @@ public static class WebApi
 
                 try
                 {
-                    var entry = await teams.InRequestAsync(SHA256.HashData(held.Bytes), ReadSessionAsync, cancel);
+                    var entry = await teams.InRequestAsync(SHA256.HashData(held.Bytes), request => ReadSessionAsync(request, uploads is not null), cancel);
                     // The cookie answered to the mark, so it is the session of the page that sent
                     // it, and the guard admits it to nothing (revoked, expired, the membership
                     // ended, the person gone): that session has ended, and its cookie is cleared.
@@ -189,9 +194,9 @@ public static class WebApi
         );
     }
 
-    private static async Task<SessionAnswer?> ReadSessionAsync(TeamRequest request) =>
+    private static async Task<SessionAnswer?> ReadSessionAsync(TeamRequest request, bool uploads) =>
         await request.ReadOptionalAsync(TeamSql.PersonName, new PersonAt(request.Person)) is { } person
-            ? new SessionAnswer(new TeamAnswer(request.Team, request.TeamName), new PersonAnswer(request.Person, person.Name), request.Role)
+            ? new SessionAnswer(new TeamAnswer(request.Team, request.TeamName), new PersonAnswer(request.Person, person.Name), request.Role, uploads && UploadCatalog.CanUpload(request))
             : null;
 
     private const string NotTheRoutes = "the body is not the route's JSON";
@@ -265,7 +270,8 @@ internal sealed record CreateRequest(string Code, string Verifier);
 
 internal sealed record CreateAnswer(string Mark);
 
-internal sealed record SessionAnswer(TeamAnswer Team, PersonAnswer Person, string Role);
+internal sealed record SessionAnswer(TeamAnswer Team, PersonAnswer Person, string Role,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UploadsEnabled);
 
 internal sealed record TeamAnswer(Guid Id, string Name);
 

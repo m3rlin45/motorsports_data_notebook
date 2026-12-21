@@ -8,9 +8,10 @@ const storageOrigin = "https://storage.googleapis.com";
 let uploadSession = null;
 
 class UploadFailure extends Error {
-  constructor(message, retry = "manual") {
+  constructor(message, retry = "manual", status = null) {
     super(message);
     this.retry = retry;
+    this.status = status;
   }
 }
 
@@ -197,10 +198,10 @@ async function uploadApi(path, body, session) {
       throw new UploadFailure("Your sign-in ended.", "never");
     }
     case 403: throw new UploadFailure("You no longer have permission to upload to this team.", "never");
-    case 409: throw new UploadFailure("The upload is pending or in conflict. Retry in a moment.");
+    case 409: throw new UploadFailure("The upload is pending or in conflict. Retry in a moment.", "manual", 409);
     case 413: throw new UploadFailure("This upload exceeds a storage limit. Free space or contact your team admin before retrying.");
     case 400:
-    case 422: throw new UploadFailure("The file was refused. Select a fresh copy or contact your team admin.", "never");
+    case 422: throw new UploadFailure("The file was refused. Select a fresh copy or contact your team admin.", "never", answer.status);
     default: throw new UploadFailure("The upload service is unavailable. Retry in a moment.", retryForStatus(answer.status));
   }
 }
@@ -257,7 +258,21 @@ async function uploadFile(row, session) {
     row.url = null;
   }
   setUploadStatus(row, "Verifying upload…");
-  const answer = await uploadApi("/api/upload/commit", { id: row.id }, session);
+  let answer;
+  try {
+    answer = await uploadApi("/api/upload/commit", { id: row.id }, session);
+  } catch (error) {
+    if (error instanceof UploadFailure && (error.status === 409 || error.status === 422)) {
+      row.id = null;
+      row.transferred = false;
+      row.progress.value = 0;
+      if (error.status === 422) {
+        throw new UploadFailure("The uploaded bytes did not match the file. Retry to start again or select a fresh copy.");
+      }
+      throw new UploadFailure("The upload could not be confirmed. Retry to start again.");
+    }
+    throw error;
+  }
   if (answer?.id !== row.id || answer.status !== "stored") {
     throw new UploadFailure("The upload could not be confirmed. Retry in a moment.");
   }
@@ -278,11 +293,13 @@ async function transferFile(row, session) {
   setUploadStatus(row, "Checking upload progress…");
   // A zero-byte PUT finds the last byte stored, including after a lost final PUT response.
   let offset = await storagePut(row, session, `bytes */${size}`, new Uint8Array(0));
+  if (offset === null) return;
   while (offset < size) {
     row.progress.value = offset;
     setUploadStatus(row, `Uploading ${Math.floor(100 * offset / size)}%`);
     const end = Math.min(offset + uploadChunkSize, size);
     const next = await storagePut(row, session, `bytes ${offset}-${end - 1}/${size}`, row.file.slice(offset, end));
+    if (next === null) return;
     if (next <= offset || next > end) {
       throw new UploadFailure("Storage could not confirm progress. Retry to resume the upload.");
     }
@@ -330,12 +347,9 @@ async function storagePut(row, session, range, body) {
       return offset;
     }
     case 404:
-    case 410: {
-      row.id = null;
-      row.url = null;
-      row.progress.value = 0;
-      throw new UploadFailure("This upload session expired. Retry to start again.");
-    }
+    case 410:
+      // A lost final reply can leave a dead session. Let commit verify the bytes.
+      return null;
     default: throw new UploadFailure("Storage could not complete the upload. Retry to resume.", retryForStatus(response.status));
   }
 }
