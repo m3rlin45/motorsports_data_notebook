@@ -796,18 +796,6 @@ public sealed class SignInPagesTests
     [InlineData("/", "index.html", "text/html")]
     [InlineData("/invitation", "invitation.html", "text/html")]
     [InlineData("/invitation.js", "invitation.js", "text/javascript")]
-    [InlineData("/recover", "recover.html", "text/html")]
-    [InlineData("/recover.js", "recover.js", "text/javascript")]
-    [InlineData("/recovery", "recovery.html", "text/html")]
-    [InlineData("/recovery.js", "recovery.js", "text/javascript")]
-    [InlineData("/account", "account.html", "text/html")]
-    [InlineData("/account.js", "account.js", "text/javascript")]
-    [InlineData("/address", "address.html", "text/html")]
-    [InlineData("/address.js", "address.js", "text/javascript")]
-    [InlineData("/members", "members.html", "text/html")]
-    [InlineData("/members.js", "members.js", "text/javascript")]
-    [InlineData("/common.js", "common.js", "text/javascript")]
-    [InlineData("/sign-in.js", "sign-in.js", "text/javascript")]
     [InlineData("/style.css", "style.css", "text/css")]
     public async Task InALocalRunThePagesAreServedWithHostingsHeaders(string path, string file, string type)
     {

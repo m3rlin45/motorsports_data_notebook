@@ -676,13 +676,17 @@ public sealed class MasterApiTests(TestCluster cluster)
     /// update right a row lock asks for (a step holds the account first), which could shut an
     /// operator out and never let one in. Every other column, and a delete, is refused.
     /// </summary>
-    [Theory]
-    [InlineData("update operator.operator_account set name = 'Someone else'")]
-    [InlineData("update operator.operator_account set id = uuidv7()")]
-    [InlineData("update operator.operator_account set created_at = now() - interval '1 day'")]
-    [InlineData("delete from operator.operator_account")]
-    public async Task OfAnAccountTheToolMayWriteItsRemovalAlone(string statement)
+    [Fact]
+    public async Task OfAnAccountTheToolMayWriteItsRemovalAlone()
     {
+        string[] statements =
+        [
+            "update operator.operator_account set name = 'Someone else'",
+            "update operator.operator_account set id = uuidv7()",
+            "update operator.operator_account set created_at = now() - interval '1 day'",
+            "delete from operator.operator_account",
+        ];
+
         await World.DeployAsync(cluster, Cancel);
         await EnrolmentAsync();
         await using var master = cluster.As(TestCluster.Logins.Master, errorDetail: true);
@@ -696,10 +700,13 @@ public sealed class MasterApiTests(TestCluster cluster)
             await held.RollbackAsync(Cancel);
         }
 
-        await using var refused = await connection.BeginTransactionAsync(Cancel);
-        await connection.RunAsync($"set local role {Roles.Master}", Cancel);
-        var failed = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => connection.RunAsync(statement, Cancel));
-        Assert.Equal(Npgsql.PostgresErrorCodes.InsufficientPrivilege, failed.SqlState);
+        await Assert.AllAsync(statements, async statement =>
+        {
+            await using var refused = await connection.BeginTransactionAsync(Cancel);
+            await connection.RunAsync($"set local role {Roles.Master}", Cancel);
+            var failed = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => connection.RunAsync(statement, Cancel));
+            Assert.Equal(Npgsql.PostgresErrorCodes.InsufficientPrivilege, failed.SqlState);
+        });
     }
 }
 
