@@ -206,7 +206,6 @@ async function open() {
   document.getElementById("role").textContent = roles[shown.role] ?? shown.role;
   document.getElementById("person").textContent = shown.personName;
   document.getElementById("address").textContent = shown.address;
-  mode(shown.hasAccount === true);
   return {
     id: shown.ceremony,
     options: shown.options,
@@ -225,7 +224,8 @@ function forget(credential, options) {
 const keeper = keepCeremony({
   button: document.getElementById("save"),
   open,
-  ready() {
+  ready(ceremony) {
+    mode(ceremony.hasAccount);
     show("opening", false);
     show("back-to-app", false);
     show("invited", true);
@@ -249,10 +249,9 @@ const keeper = keepCeremony({
     const refusal = declarationRefusal(birthDate, country, ceremony.role, ceremony.guardianConsent, today());
     return refusal === null ? null : declaring[refusal];
   },
-  ask(options, ceremony) {
-    return ceremony.hasAccount
-      ? navigator.credentials.get({ publicKey: requestOptions(options) })
-      : navigator.credentials.create({ publicKey: creationOptions(options) });
+  isAssertion: (ceremony) => ceremony.hasAccount,
+  ask(options) {
+    return navigator.credentials.create({ publicKey: creationOptions(options) });
   },
   answer: accept,
   messages,

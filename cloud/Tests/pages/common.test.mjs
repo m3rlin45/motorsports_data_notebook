@@ -179,3 +179,166 @@ test("a stand-in whose only toJSON() is the browser's, which refuses it, is writ
   });
   assert.deepEqual(sent(got), asserted);
 });
+
+const verifyOptions = {
+  challenge: "AAAA", rpId: "example.com", userVerification: "required", timeout: 60000,
+  allowCredentials: [{ id: "AQID", type: "public-key" }],
+};
+const settleVerification = () => new Promise((resolve) => setImmediate(resolve));
+
+function verification({ provider, browser, open, beforeAsk, isCurrent, retryLabel, parse, fetch, ask, isAssertion, ready } = {}) {
+  const calls = [];
+  const messages = [];
+  const answers = [];
+  const busy = [];
+  const timers = new Map();
+  let nextTimer = 0;
+  let now = 0;
+  let began = 0;
+  class CredentialsContainer {}
+  if (browser !== undefined) {
+    CredentialsContainer.prototype.get = function (options) {
+      calls.push({ kind: "browser", receiver: this, ...options });
+      return browser();
+    };
+  }
+  const credentials = Object.assign(new CredentialsContainer(), {
+    get(options) {
+      calls.push({ kind: "provider", receiver: this, ...options });
+      return provider?.();
+    },
+  });
+  const context = vm.createContext({
+    atob, btoa, navigator: { credentials }, window: { CredentialsContainer }, fetch,
+    PublicKeyCredential: { parseRequestOptionsFromJSON: parse ?? ((options) => structuredClone(options)) },
+    setTimeout: (run) => { timers.set(++nextTimer, run); return nextTimer; },
+    clearTimeout: (id) => timers.delete(id),
+    Date: class extends Date { static now() { return now; } },
+  });
+  vm.runInContext(readFileSync(new URL("../../signin_web/common.js", import.meta.url), "utf8"), context);
+  const button = { textContent: "Delete my account", disabled: false, addEventListener() {} };
+  const keeper = context.keepCeremony({
+    button, beforeAsk, isCurrent, retryLabel, ask, isAssertion, ready,
+    open: () => open?.() ?? { id: `c-${++began}`, options: verifyOptions },
+    report: (value) => messages.push(value),
+    answer: (used, credential) => answers.push({ used, credential }),
+    busy: (value) => busy.push(value),
+    messages: { cancelled: "Try again.", noPasskeys: "Try another browser.", pressAgain: "Select the button again." },
+  });
+  return { context, keeper, button, credentials, calls, messages, answers, busy, timers,
+    setNow: (time) => { now = time; }, begins: () => began };
+}
+
+test("provider cancellation and provider errors offer an explicit native verification with the same options", async () => {
+  for (const errorName of [null, "NotAllowedError", "Error", "UnknownError"]) {
+    const found = assertion();
+    const prepared = [];
+    const flow = verification({
+      retryLabel: "Try another device to delete account",
+      beforeAsk: (options, used) => prepared.push({ options, used }),
+      provider() {
+        if (errorName !== null) {
+          return Promise.reject(Object.assign(new Error(), { name: errorName }));
+        }
+        return null;
+      },
+      browser: () => found,
+    });
+    await flow.keeper.renew();
+    flow.keeper.press();
+    assert.deepEqual(flow.calls.map(({ kind }) => kind), ["provider"]);
+    await settleVerification();
+    assert.equal(flow.button.textContent, "Try another device to delete account");
+    assert.deepEqual(flow.calls[0].publicKey, verifyOptions);
+    assert.equal(flow.answers.length, 0);
+
+    flow.keeper.press();
+    assert.deepEqual(flow.calls.map(({ kind }) => kind), ["provider", "browser"]);
+    assert.equal(flow.calls[1].receiver, flow.credentials);
+    assert.equal(prepared[1].used, prepared[0].used);
+    assert.equal(prepared[1].options, flow.calls[1].publicKey);
+    assert.deepEqual(structuredClone(flow.calls[1].publicKey), { ...verifyOptions, hints: ["security-key", "hybrid"] });
+    await settleVerification();
+    assert.equal(flow.button.textContent, "Delete my account");
+    assert.deepEqual(flow.answers.map(({ credential }) => credential), [found]);
+  }
+});
+
+test("an unavailable or canceled native prompt leaves the original provider available", async () => {
+  for (const browser of [undefined, () => null]) {
+    const flow = verification({ provider: () => null, browser });
+    await flow.keeper.renew();
+    flow.keeper.press();
+    await settleVerification();
+    flow.keeper.press();
+    await settleVerification();
+    assert.equal(flow.button.textContent, "Delete my account");
+    assert.equal(flow.answers.length, 0);
+    flow.keeper.press();
+    assert.deepEqual(flow.calls.map(({ kind }) => kind), browser ? ["provider", "browser", "provider"] : ["provider", "provider"]);
+    await settleVerification();
+  }
+});
+
+test("unsupported, security and option parsing failures preserve the normal action", async () => {
+  for (const name of ["NotSupportedError", "SecurityError", "TypeError"]) {
+    const fail = () => { throw Object.assign(new Error(), { name }); };
+    const flow = verification(name === "TypeError" ? { parse: fail } : { provider: fail });
+    await flow.keeper.renew();
+    flow.keeper.press();
+    await settleVerification();
+    assert.equal(flow.button.textContent, "Delete my account");
+    assert.equal(flow.button.disabled, false);
+    assert.equal(flow.answers.length, 0);
+    assert.equal(flow.messages.at(-1), name === "NotSupportedError" ? "Try another browser." : "Couldn't start passkey verification. Try again.");
+  }
+});
+
+test("reset ignores an earlier preparation and a late credential while restoring the original action", async () => {
+  const opening = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  let requests = 0;
+  const flow = verification({
+    open: () => ++requests === 1 ? opening.promise : { id: "new", options: verifyOptions },
+    provider: () => null, browser: () => pending.promise,
+  });
+  const first = flow.keeper.renew();
+  flow.keeper.reset();
+  opening.resolve({ id: "old", options: verifyOptions });
+  await first;
+  assert.equal(flow.button.disabled, true);
+  assert.equal(flow.timers.size, 0);
+  flow.keeper.press();
+  assert.equal(flow.calls.length, 0);
+  assert.equal(requests, 1);
+
+  await flow.keeper.renew();
+  flow.keeper.press();
+  await settleVerification();
+  flow.keeper.press();
+  flow.keeper.reset();
+  assert.equal(flow.button.textContent, "Delete my account");
+  assert.deepEqual(flow.busy, [true, false, true, false]);
+  assert.equal(flow.timers.size, 0);
+  pending.resolve(assertion());
+  await settleVerification();
+  assert.deepEqual(flow.busy, [true, false, true, false]);
+  assert.equal(flow.answers.length, 0);
+  assert.equal(flow.button.disabled, true);
+});
+
+test("an expired retry prepares a new ceremony and requires a separate press", async () => {
+  const flow = verification({ provider: () => null, browser: () => assertion() });
+  await flow.keeper.renew();
+  flow.keeper.press();
+  await settleVerification();
+  flow.setNow(4 * 60 * 1000);
+  flow.keeper.press();
+  await settleVerification();
+  assert.equal(flow.begins(), 2);
+  assert.deepEqual(flow.calls.map(({ kind }) => kind), ["provider"]);
+  assert.equal(flow.button.textContent, "Try another device");
+  flow.keeper.press();
+  await settleVerification();
+  assert.equal(flow.answers[0].used.id, "c-2");
+});

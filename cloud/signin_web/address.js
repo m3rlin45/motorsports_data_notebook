@@ -50,23 +50,14 @@ const keeper = keepCeremony({
   },
   refused: failed,
   failed,
-  ask(options) {
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
-  },
   answer: finish,
   messages,
 });
 
 async function finish(used, credential) {
-  let signedIn;
-  try {
-    signedIn = await post("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
-  } catch {
-    problem(messages.unavailable);
-    return keeper.renew();
-  }
-  if (signedIn.status !== 200) {
-    problem(signedIn.status === 400 ? messages.notSignedIn : messages.unavailable);
+  const signedIn = await finishSignIn(used, credential);
+  if (signedIn?.status !== 200) {
+    problem(signedIn?.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
   show("confirming", false);

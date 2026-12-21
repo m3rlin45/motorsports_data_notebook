@@ -48,23 +48,14 @@ const keeper = keepCeremony({
   },
   refused: failed,
   failed,
-  ask(options) {
-    return navigator.credentials.get({ publicKey: requestOptions(options) });
-  },
   answer: finish,
   messages,
 });
 
 async function finish(used, credential) {
-  let answered;
-  try {
-    answered = await post("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
-  } catch {
-    problem(messages.unavailable);
-    return keeper.renew();
-  }
-  if (answered.status !== 200) {
-    problem(answered.status === 400 ? messages.notSignedIn : messages.unavailable);
+  const answered = await finishSignIn(used, credential);
+  if (answered?.status !== 200) {
+    problem(answered?.status === 400 ? messages.notSignedIn : messages.unavailable);
     return keeper.renew();
   }
   const { pass, teams, deleting } = answered.body;

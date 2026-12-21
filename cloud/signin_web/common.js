@@ -324,45 +324,74 @@ function beginFailure(error, unavailable) {
 // at the start, on a timer before it goes stale, and whenever the page renews it (after an answer
 // the server did not take). While none is ready the button is disabled.
 //
-// The page gives:
-//   button      the button whose press calls the browser
-//   open()      a fresh ceremony from the service, { id, options }; null when it is refused;
-//               throws when the service does not answer
-//   ready()     shows the page with a ceremony ready
-//   refused()   shows the page with the ceremony refused
-//   failed(error)  shows the page with the service not answering, or turning a begin away as
-//               busy (error is a BeginBusy, beginFailure)
-//   check(ceremony)  optional: why the browser is not to be called, which the page shows, or
-//               null; it is given the ceremony and awaits nothing
-//   ask(options, ceremony)  calls the browser's dialog for the ceremony and returns its promise
-//   busy(pressing)  optional: disables other controls while the dialog or answer is pending
-//   report(text)  optional: shows messages in the current form or dialog
-//   answer(used, credential)  sends the dialog's credential for the ceremony used; the
-//               ceremony is answered once, whatever comes of it, and the page renews one if it
-//               needs another
-//   messages    { cancelled, noPasskeys, pressAgain }
-// and is given renew(), which opens a fresh ceremony in place of the one held.
+// open() prepares { id, options }; ready, refused and failed report the result if supplied.
+// With no ask() hook, an explicit press requests an assertion through the usual provider.
+// A mixed flow may select assertion mode with isAssertion(ceremony) and supply ask() for creation.
+// beforeAsk(options, used) may synchronously prepare the UI before an assertion. It must not await.
+// check(used) may return a reason to stop a press. isCurrent() may invalidate a stale form.
+// answer(used, credential) consumes a credential and may renew. Reset when leaving a draft.
 function keepCeremony(page) {
   const usableMs = 4 * 60 * 1000;
   const report = page.report ?? problem;
+  const isAssertion = page.isAssertion ?? (() => page.ask === undefined);
+  let ceremony = null;
+  let opening = null;
+  let renewal = 0;
+  let pressing = false;
+  let active = false;
+  let generation = 0;
+  let originalLabel = null;
 
-  let ceremony = null; // the ceremony a press uses, never yet sent to the server
-  let opening = null; // the fresh ceremony being opened, if one is
-  let renewal = 0; // the timer that replaces the ceremony before it goes stale
-  let pressing = false; // from a press until what came of it is known
+  function current(given) {
+    // A page's stale-view check can itself reset this keeper.
+    return given === generation && (page.isCurrent?.() ?? true) && given === generation;
+  }
+
+  function tryAnotherDevice() {
+    originalLabel ??= page.button.textContent;
+    page.button.textContent = page.retryLabel ?? "Try another device";
+  }
+
+  function restoreLabel() {
+    if (originalLabel !== null) {
+      page.button.textContent = originalLabel;
+      originalLabel = null;
+    }
+  }
+
+  function reset() {
+    generation++;
+    active = false;
+    clearTimeout(renewal);
+    opening = null;
+    ceremony = null;
+    page.button.disabled = true;
+    restoreLabel();
+    if (pressing) {
+      pressing = false;
+      page.busy?.(false);
+    }
+  }
 
   function stale(held) {
     return Date.now() - held.openedAt >= usableMs;
   }
 
   function renew() {
-    opening ??= replace().finally(() => {
-      opening = null;
+    const given = generation;
+    if (!current(given)) {
+      return Promise.resolve();
+    }
+    active = true;
+    opening ??= replace(given).finally(() => {
+      if (given === generation) {
+        opening = null;
+      }
     });
     return opening;
   }
 
-  async function replace() {
+  async function replace(given) {
     clearTimeout(renewal);
     ceremony = null;
     page.button.disabled = true;
@@ -370,83 +399,142 @@ function keepCeremony(page) {
     try {
       fresh = await page.open();
     } catch (error) {
-      page.failed(error);
+      if (current(given)) {
+        page.failed?.(error);
+      }
+      return;
+    }
+    if (!current(given)) {
       return;
     }
     if (fresh === null) {
-      page.refused();
+      page.refused?.();
       return;
     }
+    const retrying = originalLabel !== null;
+    restoreLabel();
     ceremony = { ...fresh, openedAt: Date.now() };
-    page.ready();
+    page.ready?.(ceremony);
+    if (!current(given)) {
+      return;
+    }
+    if (retrying && isAssertion(ceremony)) {
+      tryAnotherDevice();
+    }
     page.button.disabled = false;
     renewal = setTimeout(() => {
-      if (!pressing) {
+      if (given === generation && !pressing) {
         renew();
       }
     }, usableMs);
   }
 
   function press() {
-    if (pressing) {
+    const given = generation;
+    if (!active || pressing || !current(given)) {
       return;
     }
     if (ceremony === null || stale(ceremony)) {
-      // None ready, which the timer and the disabled button should prevent (a page left in the
-      // background can run its timer late): a fresh one is opened, and the person presses again
-      // rather than the dialog opening after a wait.
       report(page.messages.pressAgain);
       renew();
       return;
     }
     const stop = page.check?.(ceremony) ?? null;
+    if (!current(given)) {
+      return;
+    }
     if (stop !== null) {
       report(stop);
       return;
     }
     const used = ceremony;
+    const assertion = isAssertion(used);
+    const native = assertion && originalLabel !== null;
+    const browserGet = native ? window.CredentialsContainer?.prototype?.get : null;
+    if (native && typeof browserGet !== "function") {
+      restoreLabel();
+      report("This browser can’t open a prompt for another device. Try again or use another browser.");
+      return;
+    }
     pressing = true;
     page.button.disabled = true;
     page.busy?.(true);
     report(null);
     let asking;
+    let assertionCalled = false;
     try {
-      asking = page.ask(used.options, used);
+      if (assertion) {
+        const options = requestOptions(used.options);
+        const publicKey = native ? { ...options, hints: ["security-key", "hybrid"] } : options;
+        page.beforeAsk?.(publicKey, used);
+        if (current(given)) {
+          assertionCalled = true;
+          asking = native ? browserGet.call(navigator.credentials, { publicKey })
+            : navigator.credentials.get({ publicKey });
+        }
+      } else {
+        asking = page.ask(used.options, used);
+      }
     } catch (error) {
       asking = Promise.reject(error);
     }
-    settle(used, asking).finally(() => {
-      pressing = false;
-      page.busy?.(false);
+    settle(given, used, asking, assertion, native, assertionCalled).finally(() => {
+      if (given === generation) {
+        pressing = false;
+        page.busy?.(false);
+      }
     });
   }
 
-  async function settle(used, asking) {
-    let credential = null;
-    let failure = null;
+  async function settle(given, used, asking, assertion, native, assertionCalled) {
+    let credential;
+    let failure;
     try {
       credential = await asking;
     } catch (error) {
       failure = error;
     }
-    if (credential === null) {
-      // Cancelled or failed: never sent, so the ceremony is kept for the next press, unless it
-      // went stale while the dialog was open.
-      report(failure?.name === "NotSupportedError" ? page.messages.noPasskeys : page.messages.cancelled);
+    if (!current(given)) {
+      return;
+    }
+    if (credential == null) {
+      const canceled = failure == null || failure.name === "NotAllowedError" || failure.name === "AbortError";
+      const providerFailed = [undefined, "Error", "UnknownError"].includes(failure?.name);
+      const offerDevice = assertionCalled && !native && (canceled || providerFailed);
+      if (offerDevice) {
+        tryAnotherDevice();
+      } else {
+        restoreLabel();
+      }
+      const message = offerDevice ? "Passkey verification didn’t complete."
+        : failure?.name === "NotSupportedError" ? page.messages.noPasskeys
+        : !assertion || canceled ? page.messages.cancelled
+        : "Couldn't start passkey verification. Try again.";
+      report(message);
       if (stale(used)) {
         return renew();
       }
       page.button.disabled = false;
-      return undefined;
+      return;
     }
 
+    restoreLabel();
     clearTimeout(renewal);
     ceremony = null;
     return page.answer(used, credential);
   }
 
   page.button.addEventListener("click", press);
-  return { renew, press };
+  return { renew, press, reset };
+}
+
+// Finish a sign-in assertion. A transport failure has no HTTP answer.
+async function finishSignIn(used, credential) {
+  try {
+    return await post("/api/sign-in/finish", { ceremony: used.id, credential: credentialJson(credential) });
+  } catch {
+    return null;
+  }
 }
 
 function passkeysAvailable() {

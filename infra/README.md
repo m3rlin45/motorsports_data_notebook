@@ -407,6 +407,14 @@ Select **Add key** again in the form to register the new key.
 If the attempt returns no credential, **Try another device** opens the browser chooser
 with device hints under the same server ceremony.
 
+The customer app shares one verification flow for sign-in, joining with an existing account,
+email confirmation, Account changes including deletion, and Team changes. It first uses the
+browser's selected provider. If that prompt is dismissed or the provider cannot complete it,
+**Try another device** opens the browser's chooser on a separate click, with hints for a security
+key or phone. Destructive actions keep their purpose in the retry label. If the chooser cannot
+complete verification, the original action lets the person try their selected provider again.
+Leaving a draft discards its prepared verification and ignores its pending result.
+
 A successful `/signed-in` callback returns to home and reopens Account or Team if sign-in
 started there. Mailed invitations enter at `/invited` and continue at the sign-in host's
 `/invitation`. The handoff requires the invitation, PKCE challenge and state, and holds
