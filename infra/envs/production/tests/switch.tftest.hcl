@@ -1,12 +1,12 @@
-# Production's switch (#433, ruling 57; #434 B10), checked without Google Cloud: the providers are
-# stand-ins, so a plan is made from the configuration alone. `tofu test`, in this folder.
-#
-# Production runs staging's image at every release. What it must not get before the owner's word
-# is anything #434 adds to an environment: this fails the day production's plan holds any of it,
-# but for the one exception the owner asked for, the mail key's slot (`mail_key`: Secret Manager's
-# API and the empty secret), which this holds to exactly those two.
+# Production's Phase B plan (#434), tested with mock providers. The module tests
+# also cover both off configurations, with and without the pre-provisioned mail slot.
 
 mock_provider "google" {
+  mock_resource "google_sql_database_instance" {
+    defaults = {
+      connection_name = "inferno-racing-prod:asia-northeast1:main"
+    }
+  }
   mock_resource "google_service_account" {
     defaults = {
       email  = "account@project.iam.gserviceaccount.com"
@@ -29,54 +29,67 @@ mock_provider "google-beta" {
 }
 mock_provider "time" {}
 
-run "production_is_held_back" {
+run "production_has_identity" {
   command = plan
 
   assert {
-    condition     = output.services == "server"
-    error_message = "Production's run would deploy more than the web server."
+    condition     = output.services == "server signin master"
+    error_message = "Production must deploy the web server, sign-in service and master tool."
   }
 
   assert {
-    condition     = output.sites == "server=inferno-racing-prod"
-    error_message = "Production's run would release more than the main site."
+    condition     = output.sites == "server=inferno-racing-prod signin=inferno-racing-prod-auth"
+    error_message = "Production must deploy the main and sign-in Hosting sites."
   }
 
   assert {
-    condition     = output.database == ""
-    error_message = "Production's run would find a database."
+    condition     = join(" ", module.platform.sign_in_domains) == "auth.inferno.racing"
+    error_message = "Production's sign-in site must use auth.inferno.racing."
   }
 
   assert {
-    condition     = output.settings == ""
-    error_message = "Production's services would be told of a database or of their environment."
+    condition     = output.database == "inferno-racing-prod:asia-northeast1:main"
+    error_message = "Production's pipeline must receive the database connection name."
   }
 
   assert {
-    condition     = output.commands == ""
-    error_message = "Production's run would find an operator's command."
+    condition = (
+      [for entry in split(" ", output.settings) : split("=", entry)[0]] == ["server", "signin", "master"]
+      && alltrue([
+        for entry in split(" ", output.settings) :
+        strcontains("${entry},", "INFERNO_ENVIRONMENT=production,")
+        && strcontains("${entry},", "DATABASE_INSTANCE=${output.database},")
+      ])
+    )
+    error_message = "Each production service must receive its environment and database connection name."
   }
 
   assert {
-    condition     = output.scheduled == ""
-    error_message = "Production's run would find a scheduled job."
+    condition     = output.commands == "break-glass make-team operator-action prove-mail support-person master-enrol"
+    error_message = "Production's pipeline must configure the operator's command jobs."
   }
 
   assert {
-    condition     = output.iap == ""
-    error_message = "Production's run would find a service behind IAP."
+    condition     = output.scheduled == "jobs"
+    error_message = "Production's pipeline must configure the scheduled job runner."
   }
 
-  # The one thing production keeps ahead of its switch (#433, ruling 85): main.tf's `mail_key`.
-  # Without it `infra/bootstrap/mail_key.sh production` has nowhere to put the key, and the switch
-  # would plan a sign-in service that cannot start until the key is put in after it.
   assert {
-    condition     = module.platform.mail_key_secret == "projects/inferno-racing-prod/secrets/resend-api-key"
-    error_message = "Production's plan has no mail key's slot ahead of its switch: main.tf's mail_key is not asked for."
+    condition     = output.iap == "master"
+    error_message = "Production's pipeline must check the master tool through IAP."
+  }
+
+  assert {
+    condition = (
+      module.platform.mail_key_secret == "projects/inferno-racing-prod/secrets/resend-api-key"
+      && [for entry in split(" ", output.settings) : split("=", entry)[0] if strcontains(entry, "MAIL_KEY_SECRET=")] == ["signin"]
+      && strcontains("${split(" ", output.settings)[1]},", "MAIL_KEY_SECRET=${module.platform.mail_key_secret},")
+    )
+    error_message = "Only production's sign-in service must receive the reference to its existing mail secret."
   }
 }
 
-# The module as production's switch will have it, with the slot asked for or not: the sign-in
+# The module with production's switch on, with the slot asked for or not: the sign-in
 # service is planned with the key's slot, its one grant and the reference to it, the same either
 # way, so that turning the switch on can never plan a service that cannot start, nor a second
 # slot. (The sign-in service's precondition refuses a plan with one but not the other.)
@@ -245,14 +258,12 @@ run "off_means_absent" {
   }
 }
 
-# The module with production's two values (main.tf): the switch off and the mail key's slot asked
-# for, and a sign-in name given besides. The slot is two things, Secret Manager's API and the
+# The module with the switch off, the mail key's slot asked for, and a sign-in name
+# given besides. The slot is two things, Secret Manager's API and the
 # secret's container with no version (infra/bootstrap/mail_key_test.sh holds every file to that),
 # and nothing else of #434 comes with it: no grant on the secret to any service's account, no
 # program told where it is, no job that can prove it, and every other absence of the switch's
 # holds as it does above. (The project's Owner can read any secret: no grant here gives that.)
-# (A run of production as declared, above, sees the module's outputs alone, and the slot has none:
-# that production's main.tf asks for the slot is not held here.)
 run "the_mail_keys_slot_alone" {
   command = plan
 

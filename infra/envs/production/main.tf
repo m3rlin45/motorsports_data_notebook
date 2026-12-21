@@ -50,15 +50,14 @@ module "platform" {
     { name = "www.inferno.racing", redirect_target = "inferno.racing" },
   ]
 
-  identity = false
+  identity = true
+  sign_in_domains = [
+    { name = "auth.inferno.racing" },
+  ]
 
-  # The mail key's slot ahead of the switch (the owner's word): Secret Manager's API and the empty
-  # secret resend-api-key, so that production's key can be put in by hand
-  # (infra/bootstrap/mail_key.sh production) when the owner is ready. It is the one thing of #434
-  # production has before its switch, and nothing reads the key until then: the sign-in service's
-  # grant on it, where a program is told it is, and the proof all come with the switch. Turned off
-  # again with the switch still off it would plan the secret's deletion, which its protection
-  # refuses.
+  database_tier = "db-f1-micro"
+
+  # Keep the pre-provisioned secret independently of the identity switch (#433, ruling 85).
   mail_key = true
 }
 

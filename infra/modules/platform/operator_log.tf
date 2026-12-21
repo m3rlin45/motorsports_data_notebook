@@ -33,9 +33,7 @@ resource "google_storage_bucket" "operator_log" {
   # refuses to delete or replace it, and the bucket cannot be deleted while it holds one.
   #
   # Left unlocked: while it is, the pipeline and the owner's login can take the policy away and
-  # delete entries, so the log is evidence only against everyone else until it is locked. Locking
-  # cannot be undone, so the owner is asked at production's switch (infra/README.md, "The
-  # break-glass"), as for the ledger.
+  # delete entries. Both environments leave retention unlocked (infra/README.md, "The operator's log").
   retention_policy {
     retention_period = local.operator_log_keep_days * 24 * 60 * 60 # in seconds
     is_locked        = false

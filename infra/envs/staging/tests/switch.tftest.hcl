@@ -495,6 +495,15 @@ run "the_database_is_as_declared" {
 
   assert {
     condition = (
+      google_sql_database_instance.main[0].settings[0].disk_size == 10
+      && google_sql_database_instance.main[0].settings[0].disk_autoresize
+      && google_sql_database_instance.main[0].settings[0].disk_autoresize_limit == 20
+    )
+    error_message = "The database must start with 10 GB of storage and grow automatically up to 20 GB."
+  }
+
+  assert {
+    condition = (
       google_sql_database_instance.main[0].root_password == null
       && google_sql_database_instance.main[0].root_password_wo == null
     )

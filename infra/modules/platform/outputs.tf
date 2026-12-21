@@ -33,6 +33,11 @@ output "sites" {
   value       = join(" ", [for service, site in local.sites : "${service}=${site}"])
 }
 
+output "sign_in_domains" {
+  description = "The custom domains attached to the sign-in Hosting site."
+  value       = values(google_firebase_hosting_custom_domain.sign_in)[*].custom_domain
+}
+
 output "database" {
   description = "The main database's instance, as Cloud Run names it for its socket (<project>:<region>:<instance>); empty where the environment has none."
   value       = join("", [for instance in google_sql_database_instance.main : instance.connection_name])
