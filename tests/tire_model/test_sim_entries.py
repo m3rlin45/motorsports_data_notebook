@@ -143,18 +143,6 @@ class TestPlace:
         with pytest.raises(NoPrediction):
             _lookup_outlap(got, TRACK, "c", "dry", "fl")
 
-    def test_only_the_chosen_conditions(self, exports_dir) -> None:
-        got = se.place_simulated(_tyres_model(), exports_dir, conditions=("dry",))
-        raw = [r for r in got[RAW_HEAT] if r["car"] == "r"]
-        assert [r["condition"] for r in raw] == ["dry"]
-        wet = next(
-            r
-            for r in got["entry_coverage"]
-            if (r["track_canonical"], r["car"], r["condition"]) == (TRACK, "r", "wet")
-        )
-        # a simulated row answers only its own condition: the wet has no answer
-        assert (wet["heat"], wet["lap_time"]) == ("none", "none") and "reason" in wet
-
     def test_a_wet_row_needs_no_logged_wet_lap_time(self, exports_dir) -> None:
         model = _tyres_model()
         model["lap_time_typ_by_track_car_cond"] = [

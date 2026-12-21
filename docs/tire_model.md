@@ -987,8 +987,9 @@ the session's pace and does not validate the wet prefill.
 
 - `just tire-predict-validate` checks consistency against notes. Those
   cold settings reflect the driver's judgment and may be in training.
-- `just tire-predict-holdout` refits without selected sessions. It still
-  lets the full-data compound inference supply missing held-out labels.
+- `just tire-predict-holdout` diagnoses the thermal fit using logged
+  entries or measured inputs. Full-data compound inference can supply
+  missing labels. Use the strict holdout for calculator accuracy.
 - `just tire-lapsim check-pressure-holdout` scores the shipped rules on
   strict folds. Compare saved runs on the same sessions and rows. Use [calculator evaluation](calculator_evaluation.md) for
   the full comparison, reporting and commit sequence.

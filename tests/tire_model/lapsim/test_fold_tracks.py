@@ -208,7 +208,6 @@ def test_the_holdout_scores_the_shipped_model_alone() -> None:
         conditions={},
         targets=pd.DataFrame(),
     )
-    assert pg.HOLDOUT_ARMS == ("served",) and set(pg.ARM_NAMES) == {"served"}
     with pytest.raises(ValueError, match="give the loaded `sim`"):
         pg.holdout_rows(prod, None, ["x"], {}, None, model={}, fold_tracks={})
 

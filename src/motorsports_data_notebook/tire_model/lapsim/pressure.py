@@ -480,9 +480,9 @@ class SimSource:
 
     export: TableExport
     heat: np.ndarray
+    share: ShareParams
     out_part_s: np.ndarray | None = None
     out_heat: np.ndarray | None = None
-    share: ShareParams | None = None
     warm_up: dict[str, tuple[float, np.ndarray]] = field(default_factory=dict)
 
     @classmethod

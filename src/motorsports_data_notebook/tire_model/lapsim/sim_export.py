@@ -53,7 +53,7 @@ from . import car as cm
 from . import car_gate as cg
 from . import outlap as ol
 from . import pace
-from .export import TableExport, sig
+from .export import DIGITS, TableExport, sig
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +73,6 @@ NO_OUT_USE = (
     "none: the car model has no logged out-lap from the pit in this condition; "
     "the out-lap is driven at the flying lap's use"
 )
-#: The export's numbers are committed to this many significant digits (the
-#: lead, 2026-11-27: it halves the files and moves no arm by 0.001 mbar).
-DIGITS = 7
 
 
 def default_exports() -> Path:

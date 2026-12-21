@@ -29,10 +29,9 @@ def _add_inputs_args(p: argparse.ArgumentParser) -> None:
         choices=("calculator", "oracle"),
         default="calculator",
         help=(
-            "calculator (default): predict each held-out lap from what the calculator has — "
-            "bucket g2 scaled by the pace curve at the session's median lap time, clock = "
-            "N x lap time, the typed-in start temperature. oracle: the lap's measured g2, "
-            "actual clock and measured anchor (thermal-model accuracy given the real driving)."
+            "calculator (default) uses logged entries at the session's pace. "
+            "oracle uses measured heat, clock and anchor. "
+            "For the shipped calculator run just tire-lapsim check-pressure-holdout."
         ),
     )
 

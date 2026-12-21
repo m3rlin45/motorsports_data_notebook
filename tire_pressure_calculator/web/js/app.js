@@ -1,7 +1,7 @@
 
 import {
   TireModel, predictCorner, predictCornerTrajectory, adjustedHotTempC,
-  PACE_NO_SOLUTION, PACE_OUTSIDE_SUPPORT,
+  PACE_NO_SOLUTION, PACE_OUTSIDE_SUPPORT, TRACK_CONDITIONS,
 } from './model.js';
 import { renderPressureChart } from './chart.js';
 import { restorePredictionSettings, modelSelection, cornerPressureForMode } from './settings.js';
@@ -21,10 +21,7 @@ const CORNERS = [
   { id: 'rr', label: 'RR', settingsKey: 'RearRight' },
 ];
 
-const CONDITIONS = [
-  { value: 'dry', key: 'ConditionDry' },
-  { value: 'wet', key: 'ConditionWet' },
-];
+const CONDITION_LABELS = { dry: 'ConditionDry', wet: 'ConditionWet' };
 
 
 function defaultCorner() {
@@ -335,7 +332,7 @@ function applyStrings() {
     { value: 'ja', label: t('LanguageJapanese') },
   ], settings.UiLanguage);
   fillSelect(els.conditionSelect,
-    CONDITIONS.map((c) => ({ value: c.value, label: t(c.key) })),
+    TRACK_CONDITIONS.map((value) => ({ value, label: t(CONDITION_LABELS[value]) })),
     settings.Prediction.Condition);
 }
 

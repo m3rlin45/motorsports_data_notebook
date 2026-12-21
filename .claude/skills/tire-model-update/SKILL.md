@@ -349,9 +349,14 @@ cd "$repo" && just tire-pace-check 2>&1 | tail -22
 cd "$repo" && just tire-lapsim check-pressure-holdout
 ```
 
-The standing holdout scores the shipped rules on strict folds. Compare
-with the saved baseline on matching rows. If it reports `StrictInputError` for a missing elevation tile,
-check the tile cache from preflight in this worktree.
+Lead with the strict `check-pressure-holdout` result for the shipped
+calculator. Report hot-pressure MAE overall, dry and wet, plus unanswered
+sessions. Compare with the saved baseline on matching folds and rows
+([evaluation recipe](../../../docs/calculator_evaluation.md)). If a tile
+is missing, check the elevation cache from preflight in this worktree.
+
+The two five-fold runs diagnose the fit. The default uses logged entries
+at the session's pace. The oracle uses measured heat, clock and anchor.
 
 `tire-pace-check` is the within-session test of the target-lap-time model
 (docs §2.10): observed vs simulated per-corner heat of each session's
@@ -390,10 +395,7 @@ not), `moving_s` a plausible pit-exit-to-line time for the track, and the
 start pressure the cold pressure the driver set (a value 0.2+ bar above the
 following lap's start is a stale wake-up reading the mask missed).
 
-**Fit method and the before/after baseline.** Pass 1 is the per-second fit
-on the pressure-implied gas temperature (`tire_model/statespace.py`, docs
-§2.6a); the per-lap closed form was removed with schema v5, so there is no
-`--fit-method` cross-check any more. The apples-to-apples comparison is the
+**Five-fold fit diagnostic.** For continuity with historical results, use the
 same 5-fold holdout run on the committed dataset: export it with
 `sl archive -r . -I 'data/tire_dataset/**' <scratch>` and run
 `uv run python -m motorsports_data_notebook.tire_model.cli holdout --n-folds 5 --dataset-root <scratch>/data/tire_dataset`.
@@ -408,19 +410,13 @@ lap of one stint, and the fix belongs in the extractor, not the model.
 **Rain buckets.** Wet τ/K are fitted per condition (dry, wet: no third
 state since 2026-12-12) with
 τ_rain ≤ τ_dry bounded inside the fit, and only when a (car, track) rain
-bucket has ≥ 3 sessions; thinner buckets fall back to dry at prediction.
+bucket has ≥ 3 sessions. Sparse fits can inherit dry constants. The entry
+itself must be simulated for the requested condition.
 The holdout prints a per-condition table — quote the wet row alongside dry,
 and say when a rain bucket newly crosses the 3-session threshold (its
-predictions switch from dry-inherited to fitted).
+constants switch from dry-inherited to fitted).
 
-The first holdout scores what the calculator would have told the driver
-(bucket ⟨g²⟩ at the session's pace, N × lap time, typed-in start temperature);
-the `--inputs oracle` run scores the thermal model with the lap's real g² and
-clock. Quote the calculator numbers as the headline and the oracle numbers as
-the ceiling; a growing gap between them means the inputs (pace curve,
-typical lap time) are drifting, not the physics.
-
-Record for the commit message: per-car hot-temp MAE from the 5-fold CV, the
+Record the strict result, per-car five-fold temperature MAE, the
 notes-validation MAE in bar, and any bucket that moved from prior to fitted
 (or back). Compare against the previous dataset commit message
 (`sl log -r 'last(::. & desc("tire dataset:"))' --template '{desc}\n'`). A jump of more

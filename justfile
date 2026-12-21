@@ -115,7 +115,7 @@ tire-predict-validate *ARGS:
 tire-pace-check *ARGS:
     uv run python -m motorsports_data_notebook.tire_model.cli pace-check {{ARGS}}
 
-# Held-out validation: train without N sessions, predict per-lap T_hot, report residuals
+# Diagnose the thermal fit with logged entries or measured lap inputs
 tire-predict-holdout *ARGS:
     uv run python -m motorsports_data_notebook.tire_model.cli holdout {{ARGS}}
 

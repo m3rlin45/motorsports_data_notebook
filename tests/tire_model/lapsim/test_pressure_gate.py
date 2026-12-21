@@ -647,21 +647,13 @@ class TestHoldoutOnSimulatedHeat:
         rows.append({**rows[0], "session_id": "s3", "arm": "served", "resid_bar": 0.5})
         return pd.DataFrame(rows)
 
-    def test_mae_and_bias_per_tyre_on_the_rows_both_have(self):
-        arms = ("served", "sim")
-        got = pg.mae_table(self._rows(), ["car"], arms).set_index("tyre")
-        assert got.loc["all", "rows"] == 8
-        assert got.loc["all", "served_mae"] == pytest.approx(0.02)
-        assert got.loc["all", "sim_mae"] == pytest.approx(0.03)
-        assert got.loc["fl", "served_bias"] == pytest.approx(0.01)
-        assert got.loc["fl", "sim_bias"] == pytest.approx(-0.01)
-        pooled = pg.mae_table(self._rows(), [], arms)
-        assert set(pooled["tyre"]) == {"fl", "rr", "all"}
-        # an arm with no rows: nothing to set beside the others
-        assert pg.mae_table(self._rows(), [], ("served", "direct")).empty
-        # the holdout's one arm alone: every row of it
-        alone = pg.mae_table(self._rows(), [], pg.HOLDOUT_ARMS).set_index("tyre")
-        assert alone.loc["all", "rows"] == 9
+    def test_mae_and_bias_per_tyre_for_the_served_rows(self):
+        got = pg.mae_table(self._rows(), ["car"]).set_index("tyre")
+        assert got.loc["all", "rows"] == 9
+        assert got.loc["all", "served_mae"] == pytest.approx((8 * 0.02 + 0.5) / 9)
+        assert got.loc["all", "served_bias"] == pytest.approx((8 * 0.01 + 0.5) / 9)
+        assert got.loc["rr", "served_bias"] == pytest.approx(0.01)
+        assert set(got.index) == {"fl", "rr", "all"}
 
     def test_the_difference_session_by_session(self):
         got = pg.paired_by_session(self._rows(), "sim", base="served")
@@ -945,43 +937,17 @@ def test_noise_floor_in_the_report_and_draws_kept_apart() -> None:
     pg.report_noise_floor(rep, rows)
     assert len(rep.items) == 1 and "served, 2 per bucket, 3 draws" in rep.items[0].measured
     # the same lap of two draws is two rows, not one
-    assert len(pg._common(rows, ("served",))) == len(rows)
-    assert pg.mae_table(rows, [], ("served",)).iloc[-1]["rows"] == len(rows)
+    assert pg.mae_table(rows, []).iloc[-1]["rows"] == len(rows)
 
 
-def test_noise_floor_per_arm_and_no_arm_less_another() -> None:
-    from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
-
+def test_noise_floor_ignores_other_arms_in_saved_rows() -> None:
     served = _draw_rows()
-    # another arm (an older run's, say): every |resid| 2 mbar above on dry rows, 4 below on wet
-    other = served.assign(
-        arm="other",
-        resid_bar=np.sign(served["resid_bar"])
-        * (served["resid_bar"].abs() + np.where(served["condition"] == "dry", 0.002, -0.004)),
-    )
-    rows = pd.concat([served, other], ignore_index=True)
-    floor = pg.noise_floor(rows, ("served", "other"))
-    draws = floor["draws"].set_index(["arm", "draw"])
-    assert draws.loc[("other", 0), ["total", "dry", "wet"]].tolist() == pytest.approx(
-        [26.5, 17.0, 36.0]
-    )
-    assert draws.loc[("served", 0), ["total", "dry", "wet"]].tolist() == pytest.approx(
-        [27.5, 15.0, 40.0]
-    )
-    # the holdout scores one arm: no arm is set against a calculator
-    assert set(floor) == {"draws", "schemes", "null", "sessions", "coverage"}
-    assert set(floor["schemes"]["arm"]) == {"served", "other"}
-    # the served arm's floor is the same whatever is beside it
+    older = served.assign(arm="calculator", resid_bar=0.5)
+    rows = pd.concat([served, older], ignore_index=True)
+    floor = pg.noise_floor(rows)
     alone = pg.noise_floor(served)
-    pd.testing.assert_frame_equal(
-        floor["schemes"][floor["schemes"]["arm"] == "served"].reset_index(drop=True),
-        alone["schemes"],
-    )
-    rep = GateReport("FH_draws", "test")
-    pg.report_noise_floor(rep, rows, ("served", "other"))
-    text = rep.items[0].measured
-    assert "served, 2 per bucket" in text and "other, 2 per bucket" in text
-    assert " - " not in text and "calculator" not in rep.items[0].detail
+    for key, table in floor.items():
+        pd.testing.assert_frame_equal(table, alone[key])
 
 
 def test_workers_read_the_simulation_one_process_loaded(
@@ -1016,32 +982,24 @@ def test_a_draw_asked_twice_and_what_is_the_standing_holdout() -> None:
     assert not pg.is_standing(((0, 2), (1, 2)), 2)
 
 
-def test_the_floor_is_on_the_sessions_of_every_draw_and_each_arm_on_its_own() -> None:
-    calc = _draw_rows()
-    calc = calc[calc["n_per_bucket"] == 2]
-    # a third session scored by draw 0 only: left out of the floor, and counted
-    extra = calc[(calc["draw"] == 0) & (calc["session_id"] == "d")].assign(
-        session_id="e", resid_bar=0.5
-    )
-    calc = pd.concat([calc, extra], ignore_index=True)
-    # the other arm has no rows for the wet session in draw 1: the served floor
-    # does not move, the other's leaves the wet session out
-    other = calc[~((calc["draw"] == 1) & (calc["session_id"] == "w"))].assign(arm="other")
-    rows = pd.concat([calc, other], ignore_index=True)
-    floor = pg.noise_floor(rows, ("served", "other"))
-    alone = pg.noise_floor(_draw_rows()[lambda x: x["n_per_bucket"] == 2])
-    draws = floor["draws"].set_index(["arm", "draw"])
-    mine = alone["draws"].set_index(["arm", "draw"])
-    for d in (0, 1, 2):
-        assert draws.loc[("served", d), "total"] == pytest.approx(mine.loc[("served", d), "total"])
-    assert draws.loc[("other", 0), "total"] == pytest.approx(15.0)  # the dry session only
-    cover = floor["coverage"].set_index("arm")
-    assert cover.loc["served", ["sessions_some_draw", "left_out"]].tolist() == [3, 1]
-    assert cover.loc["other", ["sessions_some_draw", "left_out"]].tolist() == [3, 2]
+def test_the_floor_is_on_the_sessions_of_every_draw() -> None:
     from motorsports_data_notebook.tire_model.lapsim.gates import GateReport
 
+    served = _draw_rows()
+    served = served[served["n_per_bucket"] == 2]
+    # a third session scored by draw 0 only: left out of the floor, and counted
+    extra = served[(served["draw"] == 0) & (served["session_id"] == "d")].assign(
+        session_id="e", resid_bar=0.5
+    )
+    rows = pd.concat([served, extra], ignore_index=True)
+    rows = rows[~((rows["draw"] == 1) & (rows["session_id"] == "w"))]
+    floor = pg.noise_floor(rows)
+    draws = floor["draws"].set_index("draw")
+    assert draws.loc[0, "total"] == pytest.approx(15.0)
+    cover = floor["coverage"].iloc[0]
+    assert cover[["sessions_some_draw", "sessions_every_draw", "left_out"]].tolist() == [3, 1, 2]
     rep = GateReport("FH_draws", "test")
-    pg.report_noise_floor(rep, rows, ("served", "other"))
+    pg.report_noise_floor(rep, rows)
     assert "do not all score the same sessions" in rep.items[0].measured
 
 

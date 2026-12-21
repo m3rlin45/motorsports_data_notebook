@@ -22,11 +22,10 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from .predict import (
-    LOGGED,
     RAW_CAR_TABLES,
-    SIM,
     _condition_chain,
     _corner_value,
+    _is_sim,
     fitted_car,
     pace_scale,
 )
@@ -54,16 +53,16 @@ def entry_row(
     before the pooled car's."""
     fit = fitted_car(model, car)
     names = [(RAW_CAR_TABLES[table], car)] if fit != car else []
-    kinds = (SIM, LOGGED) if exact else (LOGGED,)
+    source_order = (True, False) if exact else (False,)
     for name, who in names + [(table, fit)]:
         rows: list[dict[str, Any]] = [
             r
             for r in model.get(name) or []
             if r["track_canonical"] == track and r["car"] == who and r["condition"] == condition
         ]
-        for kind in kinds:
+        for simulated in source_order:
             for r in rows:
-                if (SIM if _is_sim(r) else LOGGED) == kind:
+                if _is_sim(r) == simulated:
                     return r
     return None
 
@@ -89,10 +88,6 @@ def entry_rows_at_track(
     )
 
 
-def _is_sim(row: dict[str, Any]) -> bool:
-    return str(row.get("source") or LOGGED) == SIM
-
-
 def _logged(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """The logged rows of ``rows``: what an averaged fallback step reads
     (the lead's ruling of 2026-11-27), so that a car with no simulated
@@ -112,8 +107,7 @@ def answering_rows(
     (``track_pooled``), else, with ``global_step``, every pooled row
     (``global``; none: ``global`` with no rows). The averaged steps read
     logged rows only, and a step the filter leaves empty is skipped. Every
-    lookup walks this one chain, and a prediction's provenance is read from
-    the rows it found."""
+    research lookup walks this chain."""
     for cond in _condition_chain(condition):
         r = entry_row(model, table, track, car, cond, exact=cond == condition)
         if r is not None:
@@ -130,11 +124,6 @@ def answering_rows(
 
 #: The steps of :func:`answering_rows` that answer with an average of rows.
 AVERAGED_STEPS = ("track_car_pooled", "track_pooled", "global")
-
-
-def row_provenance(rows: Iterable[dict[str, Any]]) -> str:
-    """``sim`` if any of ``rows`` is simulated (``source``), else ``logged``."""
-    return SIM if any(_is_sim(r) for r in rows) else LOGGED
 
 
 def lookup_g2(

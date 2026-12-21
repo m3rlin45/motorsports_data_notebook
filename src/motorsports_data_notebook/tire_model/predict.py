@@ -12,11 +12,9 @@ from ..tire_etl.paths import default_dataset_root
 from .energy_balance import (
     warmup_two_stage_c,
     P_ATM_BAR,
-    T_ZERO_C_TO_K,
     gay_lussac_cold_pressure_bar,
     t_effective_c,
     t_road_proxy_c,
-    warmup_curve_c,
 )
 
 CORNERS = ("fl", "fr", "rl", "rr")
@@ -29,7 +27,6 @@ RAW_CAR_TABLES = {
 }
 
 SIM = "sim"
-LOGGED = "logged"
 
 PACE_OK = "ok"
 PACE_OUTSIDE_SUPPORT = "outside_support"
@@ -87,8 +84,6 @@ def _load_model(dataset_root: Path | None) -> dict[str, Any]:
     )
 
 
-DEFAULT_CONDITION = "dry"
-
 TRACK_CONDITIONS = ("dry", "wet")
 
 # Per-condition fallback order: when the requested condition has no fit,
@@ -133,7 +128,7 @@ def entry_table(model: dict[str, Any], table: str, car: str) -> str:
 
 
 def _is_sim(row: dict[str, Any]) -> bool:
-    return str(row.get("source") or LOGGED) == SIM
+    return row.get("source") == SIM
 
 
 def cell_row(

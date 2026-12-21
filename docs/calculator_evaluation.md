@@ -74,7 +74,9 @@ sessions and only those sessions from every fitted input.
 `--held-out-leak tracks cars compounds cleaning` restores selected old
 inputs to measure leakage. Keep `__leak-<name>` runs separate and quote
 the strict run. The sensor frame requires `tracks` leakage. The legacy
-`tire-predict-holdout` scores the fold's logged entries.
+`tire-predict-holdout --inputs calculator` scores the fold's logged
+entries and `--inputs oracle` tests the thermal model with measured
+driving inputs. These are research diagnostics.
 
 ### Reading the residuals
 
@@ -185,7 +187,9 @@ Keep controls for heat off by 5%, another car, power ×0.85 and lap
 time off by 1%. Compare the fallback of the logged entries, logged and
 simulated entries leaving the date out, and the shipped artifact. This
 research gate still uses the logged entries made by the fold fit. The
-artifact has only simulated entries. Report TPMS pressure at lap 5
+artifact has only simulated entries. Gate F reads its pooled rows,
+so that in-sample reference excludes the FJ raw-car tables. Report
+TPMS pressure at lap 5
 separately, same-day wet comparisons, chronological first visits and
 the cost per raw car of pooling.
 

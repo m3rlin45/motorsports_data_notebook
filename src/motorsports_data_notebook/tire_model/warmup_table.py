@@ -125,7 +125,6 @@ def _build_warmup_table(
     lap_time_lookup = _build_lap_time_typ(flying)
     g2_lookup = _build_g2_typ(flying)
     corner_defaults = _build_corner_defaults(flying)
-    outlap_lookup = _build_outlap_typ(laps)
 
     laps_for_fit = _laps_for_fit(laps, g2_lookup)
 

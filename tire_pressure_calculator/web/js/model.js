@@ -166,12 +166,6 @@ export class TireModel {
     this.dto = dto;
   }
 
-  get fittedCars() {
-    return [...new Set(this.dto.tau_sec_by_car_corner_cond.map((r) => r.car))].sort();
-  }
-
-  isFittedCar(car) { return this.fittedCars.includes(car); }
-
   get simulatedHeatRows() {
     return [
       ...this.dto.g2_typ_by_track_car_cond,
@@ -184,13 +178,6 @@ export class TireModel {
   // KK-F-V2; the pooled FJ has none). Mirrors predict.py's offered.
   get availableCars() {
     return [...new Set(this.simulatedHeatRows.map((r) => r.car))].sort();
-  }
-
-  // The car to select for a saved one: kept where it is offered, else null
-  // (the caller takes the first offered car). A saved pooled "FJ" from
-  // before #383 is not offered: it has no simulated entry.
-  selectableCar(saved) {
-    return saved && this.availableCars.includes(saved) ? saved : null;
   }
 
   get dataThrough() {
@@ -230,11 +217,6 @@ export class TireModel {
     return [...new Set(this.simulatedHeatRows.map((r) => r.track_canonical))].sort();
   }
 
-  get availableConditions() { return this.dto.conditions.values.filter((c) => TRACK_CONDITIONS.includes(c)); }
-  get defaultCondition() {
-    const d = this.dto.conditions.default;
-    return TRACK_CONDITIONS.includes(d) ? d : 'dry';
-  }
   get wRoad() { return this.dto.energy_balance.w_road; }
   get sunFactorDefault() { return this.dto.energy_balance.t_road_proxy.sun_factor_default; }
   get deltaSunMaxC() { return this.dto.energy_balance.t_road_proxy.delta_sun_max_c; }
