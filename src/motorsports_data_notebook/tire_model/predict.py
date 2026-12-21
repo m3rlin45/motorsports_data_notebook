@@ -26,6 +26,7 @@ from .energy_balance import (
 )
 
 CORNERS = ("fl", "fr", "rl", "rr")
+SCHEMA_VERSION = 5
 
 #: The entry tables per raw car beside the pooled ones (#383,
 #: ``warmup_table.RAW_CAR_ENTRIES``): the same rows, ``car`` the car the
@@ -101,8 +102,14 @@ def _load_model(dataset_root: Path | None) -> dict[str, Any]:
             f"No tire_model.json at {artifact}. Run `just tire-build-warmup-table` first."
         )
     with artifact.open() as f:
-        model: dict[str, Any] = json.load(f)
-    return model
+        model: object = json.load(f)
+    if isinstance(model, dict) and model.get("schema_version") == SCHEMA_VERSION:
+        return model
+    version = model.get("schema_version", "missing") if isinstance(model, dict) else "missing"
+    raise ValueError(
+        f"{artifact}: unsupported schema_version {version!r}; expected {SCHEMA_VERSION}. "
+        "Rebuild the artifact with `just tire-build-warmup-table`."
+    )
 
 
 DEFAULT_CONDITION = "dry"

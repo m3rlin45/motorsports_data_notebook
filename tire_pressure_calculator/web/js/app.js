@@ -6,7 +6,7 @@ import {
   PACE_NO_SOLUTION, PACE_OUTSIDE_SUPPORT,
 } from './model.js';
 import { renderPressureChart } from './chart.js';
-import { migrateSettings } from './settings.js';
+import { restorePredictionSettings } from './settings.js';
 import { STRINGS, resolveLanguage } from './strings.js';
 
 // Key used for the browser's persisted calculator settings.
@@ -83,14 +83,10 @@ function loadSettings() {
     for (const c of CORNERS) {
       Object.assign(defaults[c.settingsKey], parsed[c.settingsKey] ?? {});
     }
-    Object.assign(defaults.Prediction, parsed.Prediction ?? {});
     if (typeof parsed.TempAdjustPercent === 'number') defaults.TempAdjustPercent = parsed.TempAdjustPercent;
     if (parsed.Mode === MODE_MANUAL || parsed.Mode === MODE_PREDICTION) defaults.Mode = parsed.Mode;
     if (typeof parsed.UiLanguage === 'string') defaults.UiLanguage = parsed.UiLanguage;
-    if (parsed.TargetMemory && typeof parsed.TargetMemory === 'object') {
-      defaults.TargetMemory = parsed.TargetMemory;
-    }
-    return migrateSettings(defaults); // a saved 'damp' loads as 'dry'
+    return restorePredictionSettings(defaults, parsed);
   } catch {
     return defaults;
   }

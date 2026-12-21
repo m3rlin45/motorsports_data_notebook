@@ -71,12 +71,12 @@ test('parity with Python predictor fixture', () => {
 });
 
 test('rejects unsupported schema versions', () => {
-  // v4 and below carried K values fitted against the per-track c_track,
-  // which v5 dropped; only v5 loads.
-  for (const v of [1, 2, 3, 4, 6]) {
-    assert.throws(() => new TireModel({ ...modelDto, schema_version: v }), /schema_version/, `schema v${v}`);
+  for (const v of [4, 6, undefined, null, '5', 'invalid', 5.5, true, {}]) {
+    assert.throws(() => new TireModel({ ...modelDto, schema_version: v }), /schema_version.*expected 5/);
   }
-  assert.doesNotThrow(() => new TireModel({ ...modelDto, schema_version: 5 }));
+  assert.throws(() => new TireModel({}), /schema_version missing/);
+  assert.throws(() => new TireModel(null), /schema_version missing/);
+  assert.doesNotThrow(() => new TireModel(modelDto));
 });
 
 test('legacy c_track keys in a v5 artifact are ignored', () => {
@@ -986,16 +986,14 @@ test('target hot pressure: team table per (car, compound), null otherwise', () =
   assert.equal(bare.lookupTargetHotPressure('FJ', 'DRY'), null);
 });
 
-test('dataThrough prefers the local time, then the date, then the fit date', () => {
+test('dataThrough uses the local session time or its date', () => {
   const model = new TireModel(modelDto);
   assert.equal(model.dataThrough, modelDto.data_through_local);
   assert.match(model.dataThrough, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /);
   const dateOnly = new TireModel({ ...modelDto, data_through_local: undefined });
   assert.equal(dateOnly.dataThrough, modelDto.data_through_date);
-  const legacy = new TireModel({ ...modelDto, data_through_local: undefined, data_through_date: undefined });
-  assert.equal(legacy.dataThrough, modelDto.fit_at_utc.slice(0, 10));
-  const bare = new TireModel({ ...legacy.dto, fit_at_utc: undefined });
-  assert.equal(bare.dataThrough, null);
+  const fitDateOnly = new TireModel({ ...modelDto, data_through_local: undefined, data_through_date: undefined });
+  assert.equal(fitDateOnly.dataThrough, null);
 });
 
 test('stint trajectory: starts at the cold set point, hits the target at lap N, keeps rising', () => {

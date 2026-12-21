@@ -1,40 +1,44 @@
-// Settings migration (js/settings.js), applied by app.js to what it loads
-// from localStorage.
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { migrateSettings } from '../js/settings.js';
+import { restorePredictionSettings } from '../js/settings.js';
 
-const saved = (condition, TargetMemory = {}) => ({
-  Prediction: { Car: 'FJ', Condition: condition, LapWithinStint: 7 },
-  TargetMemory,
-});
+const restore = (saved) => restorePredictionSettings({
+  Prediction: { Condition: 'dry', Car: null, LapWithinStint: 5 },
+  TargetMemory: {},
+}, saved);
 
 test('a saved condition other than dry or wet loads as dry', () => {
-  // the track condition is dry or wet since 2026-12-12
   for (const [condition, loaded] of [
     ['damp', 'dry'], ['Damp', 'dry'], ['monsoon', 'dry'], [null, 'dry'], [undefined, 'dry'], [3, 'dry'],
     ['wet', 'wet'], ['WET', 'wet'], ['dry', 'dry'],
   ]) {
-    const s = migrateSettings(saved(condition));
+    const s = restore({ Prediction: { Car: 'FJ', Condition: condition, LapWithinStint: 7 } });
     assert.equal(s.Prediction.Condition, loaded, String(condition));
     assert.equal(s.Prediction.Car, 'FJ');
     assert.equal(s.Prediction.LapWithinStint, 7);
   }
 });
 
-test('targets remembered under damp are dropped, the others kept', () => {
-  const s = migrateSettings(saved('damp', {
+test('restoring settings preserves saved targets', () => {
+  const memory = {
     'FJ|DRY|damp': { fl: { TargetHotTemp: 70, TargetHotPressure: 1.6 } },
     'FJ|DRY|dry': { fl: { TargetHotTemp: 75, TargetHotPressure: 1.7 } },
     'FJ|DRY|wet': { fl: { TargetHotTemp: 60, TargetHotPressure: 1.5 } },
-    'Inferno 86||damp': { rr: { TargetHotTemp: 90, TargetHotPressure: 2.0 } },
-  }));
-  assert.deepEqual(Object.keys(s.TargetMemory).sort(), ['FJ|DRY|dry', 'FJ|DRY|wet']);
-  assert.equal(s.TargetMemory['FJ|DRY|dry'].fl.TargetHotPressure, 1.7);
+  };
+  const s = restore({ Prediction: { Condition: 'damp' }, TargetMemory: memory });
+  assert.equal(s.Prediction.Condition, 'dry');
+  assert.deepEqual(s.TargetMemory, {
+    'FJ|DRY|damp': { fl: { TargetHotTemp: 70, TargetHotPressure: 1.6 } },
+    'FJ|DRY|dry': { fl: { TargetHotTemp: 75, TargetHotPressure: 1.7 } },
+    'FJ|DRY|wet': { fl: { TargetHotTemp: 60, TargetHotPressure: 1.5 } },
+  });
 });
 
-test('a missing memory is an empty one', () => {
-  assert.deepEqual(migrateSettings(saved('dry', null)).TargetMemory, {});
+test('missing or invalid memory leaves the default intact', () => {
+  for (const TargetMemory of [undefined, null, 'invalid', []]) {
+    const s = restore({ TargetMemory });
+    assert.equal(s.Prediction.Condition, 'dry');
+    assert.deepEqual(s.TargetMemory, {});
+  }
 });

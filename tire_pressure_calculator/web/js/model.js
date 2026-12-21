@@ -10,21 +10,17 @@
 export const P_ATM_BAR = 1.0;
 export const T_ZERO_C_TO_K = 273.15;
 
-// v5 drops the per-track constant c_track (the circuit enters only through
-// its per-corner heat input q_typ_by_corner / outlap_q_by_corner) and adds
-// an informational `heat_input` block (ignored here). Older artifacts
-// carried K values fitted against c_track and are no longer loadable.
+// Match SCHEMA_VERSION in predict.py.
 export const SUPPORTED_SCHEMA_VERSION = 5;
 
-// The entry tables per raw car beside the pooled ones (#383; additive in
-// schema 5): the same rows, `car` the car the session names, for each raw
+// The entry tables per raw car beside the pooled ones (#383):
+// the same rows, `car` the car the session names, for each raw
 // car `car_aliases` pools under another name. Mirrors predict.py.
 export const RAW_CAR_TABLES = {
   g2_typ_by_track_car_cond: 'g2_typ_by_track_raw_car_cond',
   lap_time_typ_by_track_car_cond: 'lap_time_typ_by_track_raw_car_cond',
   outlap_typ_by_track_car_cond: 'outlap_typ_by_track_raw_car_cond',
 };
-export const MIN_SUPPORTED_SCHEMA_VERSION = 5;
 
 // Where an entry row's numbers come from (its `source`, absent meaning
 // logged): 'sim' is a lap simulated on a committed track, whose road bank is
@@ -164,9 +160,7 @@ export function conditionChain(condition) {
 const average = (rows, pick) => rows.reduce((s, r) => s + pick(r), 0) / rows.length;
 const sum = (rows, pick) => rows.reduce((s, r) => s + pick(r), 0);
 
-// Per-corner value from a v5 {fl, fr, rl, rr} map, else the entry's corner
-// mean. A null corner (or a map without that corner) keeps the mean, so
-// pre-v5 artifacts produce identical numbers.
+// Use the requested corner's value when present, or the row's scalar value.
 const perCornerOr = (byCorner, corner, mean) => {
   if (corner === null || corner === undefined || !byCorner) return mean;
   const v = byCorner[corner];
@@ -187,16 +181,14 @@ export function interpClamped(x, xs, ys) {
   return ys[ys.length - 1];
 }
 
-// In-memory wrapper around the parsed tire_model.json (schema v3; v2
-// artifacts still load). Adds the lookup helpers + fallback chains that
-// mirror the Python predictor.
+// Lookup helpers and fallback chains for tire_model.json, mirroring Python.
 export class TireModel {
   constructor(dto) {
-    if (dto.schema_version < MIN_SUPPORTED_SCHEMA_VERSION
-        || dto.schema_version > SUPPORTED_SCHEMA_VERSION) {
+    const version = dto?.schema_version;
+    if (version !== SUPPORTED_SCHEMA_VERSION) {
       throw new Error(
-        `Unsupported tire_model.json schema_version ${dto.schema_version}; ` +
-        `expected ${MIN_SUPPORTED_SCHEMA_VERSION}-${SUPPORTED_SCHEMA_VERSION}. ` +
+        `Unsupported tire_model.json schema_version ${JSON.stringify(version) ?? 'missing'}; ` +
+        `expected ${SUPPORTED_SCHEMA_VERSION}. ` +
         'Rebuild with `just tire-build-warmup-table`.');
     }
     this.dto = dto;
@@ -236,16 +228,12 @@ export class TireModel {
     return offered.includes(pooled) || this.isFittedCar(pooled) ? pooled : null;
   }
 
-  // Newest session that fed the fit, for the footer: the display-ready
-  // track-local start time ("2026-10-02 14:23 JST") when the artifact has
-  // it, else its date, else (older artifacts) the fit timestamp's date.
+  // Display the latest session's local start time or its date in the footer.
   get dataThrough() {
     const local = this.dto.data_through_local;
     if (typeof local === 'string' && local) return local;
     const d = this.dto.data_through_date;
-    if (typeof d === 'string' && d) return d.slice(0, 10);
-    const iso = this.dto.fit_at_utc;
-    return typeof iso === 'string' && iso ? iso.slice(0, 10) : null;
+    return typeof d === 'string' && d ? d.slice(0, 10) : null;
   }
 
   // Resolve an alias-pooled car name (e.g. KK-F / KK-SII -> FJ) onto the
@@ -327,9 +315,7 @@ export class TireModel {
     return [...new Set(observed)].sort();
   }
 
-  // The artifact's conditions that are track states: an older artifact's
-  // 'damp' is left out, no prediction is asked for it. Its default, or 'dry'
-  // when that is not a track state.
+  // Restrict model selections to track states and default to dry.
   get availableConditions() { return this.dto.conditions.values.filter((c) => TRACK_CONDITIONS.includes(c)); }
   get defaultCondition() {
     const d = this.dto.conditions.default;
@@ -410,9 +396,8 @@ export class TireModel {
     };
   }
 
-  // Typical flying-lap heat input (g² in v2-v4; the per-corner q_typ in v5
-  // when `corner` is given and the entry carries q_typ_by_corner). Pooled
-  // fallbacks average the same per-corner value over the pooled rows.
+  // Typical flying-lap heat input. Pooled fallbacks average the selected
+  // corner's value over the pooled rows.
   lookupG2(track, car, condition, corner = null) {
     const value = (r) => perCornerOr(r.q_typ_by_corner, corner, r.g2_typ);
     const { rows, source } = this.answeringRows(
@@ -518,7 +503,7 @@ export class TireModel {
     return hit ? { targetHotPressureBar: hit.target_hot_pressure_bar } : null;
   }
 
-  // ---- Target-lap-time pace scaling (schema v3) ----
+  // ---- Target-lap-time pace scaling ----
 
   // The pace curve of the row lookupG2 reads (a condition-chain hit; an
   // average of rows has none).
@@ -558,10 +543,8 @@ export class TireModel {
 
   // Typical out-lap (pit exit to the first start/finish crossing): rolling
   // seconds and g², integrated first from the typed pit-exit temperature.
-  // null when the artifact predates the table or has nothing for the track
-  // (the out-lap is then zero-length, the pre-v0.26 behaviour). With a
-  // `corner`, a v5 outlap_q_by_corner entry supplies that corner's heat
-  // input instead of outlap_g2.
+  // Without an entry for the track the segment is zero-length. Use the
+  // scalar outlap_g2 when no per-corner value is available.
   lookupOutlap(track, car, condition, corner = null) {
     const g2 = (r) => perCornerOr(r.outlap_q_by_corner, corner, r.outlap_g2);
     const { rows, source } = this.answeringRows(
