@@ -49,7 +49,9 @@ survey-okayama`` after the track:
    edge the model's 0.5 m cells leave ragged (the model's cells where a
    section shows no bright roof: the control tower). The garages' front is so the
    roof's front edge, as at Fuji: the doors lie under the roof's overhang
-   or behind it (:data:`GARAGE_FRONT_NOTE`).
+   or behind it (:data:`GARAGE_FRONT_NOTE`). The shadowed frontage near pit
+   s 586–600 m is traced from the roof band and the visible eave
+   (:func:`correct_garage_shadow`).
 5. **Lines across** on the photo's luminance (:func:`.survey_pit.cross_lines`
    with :data:`CROSS_RATIO`), named as at Fuji but with no speed-limit
    line: neither their positions nor the operator's drawing say which, if
@@ -456,9 +458,138 @@ def survey_pit_lane(
     pit.meta["osm_version"] = version
     pit.meta["asphalt_y"] = float(np.median(asphalt_y))
     pit.meta["track_length_m"] = track.length
+    correct_garage_shadow(pit, ortho)
     pit.meta["lines_score"] = score_lines(pit)
     pit.meta["edge_clearance"] = edge_clearance(pit.columns, track_cols)
     return pit
+
+
+#: Roof-front shadow that fooled the pavement edge reader (#737, pit s).
+GARAGE_SHADOW_M = (586.0, 600.0)
+#: Documented roof-edge anomalies excluded from the straight-eave support.
+GARAGE_SUPPORT_GAPS_M = ((358.0, 368.0), (488.0, 492.0), (508.0, 514.0), GARAGE_SHADOW_M)
+
+
+def _garage_window(s: np.ndarray, span: tuple[float, float]) -> np.ndarray:
+    """Round the survey's metre stations at a span's ends and taper over 2 m."""
+    start, stop = span
+    distance = np.maximum(start - 0.5 - s, s - stop - 0.5)
+    return np.clip(1.0 - distance / 2.0, 0.0, 1.0)
+
+
+def correct_garage_shadow(pit: sp.PitSurvey, ortho: sv.Ortho) -> None:
+    """Locate the main eave across the #737 shadow on the fixed reference line.
+
+    A broad bright band identifies the eave. A robust line through the visible
+    main frontage supplies the offset where the shadow obscures the transition.
+    If the photo does not support a coherent eave, retain the original edges.
+    """
+    from scipy.ndimage import gaussian_filter1d, maximum_filter1d, median_filter
+    from scipy.optimize import least_squares
+
+    c = pit.columns
+    # Match the stations used to select and check the correction in #737.
+    s = np.round(c["s_m"], 6)
+    rows = np.flatnonzero((s >= 360.0) & (s <= 625.0))
+    q = s[rows]
+    targets = _garage_window(q, GARAGE_SHADOW_M)
+    if not np.any((targets > 0) & (c["working_lane"][rows] > 0)):
+        return
+    blocked = (c["right_bridged"] > 0) | (c["left_join"] > 0) | (c["covered"] > 0)
+    blocked |= c["width_m"] < 3.25
+    for line in c["line_s_m"][c["line_kind"] > 0]:
+        blocked |= np.abs(s - line) <= 2.0
+    blocked = maximum_filter1d(blocked, 3, mode="nearest")[rows]
+
+    xy: np.ndarray = np.c_[c["x_m"][rows], c["y_m"][rows]]
+    xy = xy.round(6)
+    th = np.round(c["heading_rad"][rows], 9)
+    normal = np.c_[np.sin(th), -np.cos(th)]
+    step = 0.125
+    offsets = np.arange(153) * step
+
+    def luminance(d: np.ndarray) -> np.ndarray:
+        xy_d = xy[:, None, :] + normal[:, None, :] * d[None, :, None]
+        return so.colour_parts(so.ortho_bilinear(ortho, xy_d[..., 0], xy_d[..., 1]))[0]
+
+    central = offsets[offsets <= 1.2]
+    across = luminance(offsets)
+    asphalt = np.median(np.c_[across[:, : len(central)], luminance(-central)], axis=1)
+    asphalt = median_filter(asphalt, size=5, mode="nearest")
+    dy = across - asphalt[:, None]
+    # Smooth classified pixels along the road. A thin lane marking or the
+    # inboard working-lane concrete fails the 3 m roof-band condition.
+    pad = round(3.0 / step)
+    bright = gaussian_filter1d((dy > 18.0).astype(float), 1.4, axis=0, mode="nearest")
+    integral = np.c_[np.zeros(len(rows)), np.cumsum(bright, axis=1)]
+    roof_share = (integral[:, pad:] - integral[:, :-pad]) / pad
+    bins = np.arange(roof_share.shape[1])
+    inboard = np.maximum(0, bins - round(0.55 / step))
+    rise = gaussian_filter1d(dy[:, bins] - dy[:, inboard], 1.2, axis=0, mode="nearest")
+    usable = (roof_share >= 0.76) & (rise >= 9.0) & (offsets[bins] >= 4.5)
+    evidence = np.where(usable, np.clip(rise, 0.0, 52.0) * roof_share, -np.inf)
+    k = np.arange(len(rows))
+    strongest = np.argmax(evidence, axis=1)
+    raw = offsets[strongest] - step
+    support = (q >= 369.0) & (q <= 615.0) & (evidence[k, strongest] >= 15.0)
+    for span in GARAGE_SUPPORT_GAPS_M:
+        support &= _garage_window(q, span) == 0
+    if np.count_nonzero(support) < 40 or q[-1] < 615.0:
+        return
+
+    # Fit in local map coordinates, then intersect the fitted eave with each
+    # original survey normal. A line in metre offsets would follow any drift
+    # in the old reference line along the building.
+    p = xy + normal * raw[:, None]
+    origin = xy[np.searchsorted(q, 500.0)]
+    along = xy[np.searchsorted(q, 610.0)] - xy[np.searchsorted(q, 380.0)]
+    along /= np.linalg.norm(along)
+    outward = np.array([along[1], -along[0]])
+    a = (p[support] - origin) @ along
+    b = (p[support] - origin) @ outward
+    intercept, slope = least_squares(
+        lambda v: v[0] + a * v[1] - b,
+        [6.0, 0.0],
+        loss="soft_l1",
+        f_scale=0.24,
+    ).x
+    eave_normal = outward - slope * along
+    denom = normal @ eave_normal
+    model = np.divide(
+        intercept - (xy - origin) @ eave_normal,
+        denom,
+        out=np.full_like(denom, np.nan),
+        where=np.abs(denom) > 1e-8,
+    )
+    if np.mean(np.abs(raw[support] - model[support]) <= 0.6) < 0.60:
+        return
+
+    near = np.abs(offsets[bins][None, :] - model[:, None]) <= 0.6
+    best = np.argmax(np.where(near, evidence, -np.inf), axis=1)
+    strength = np.where(near[k, best], evidence[k, best], -np.inf)
+    weight = np.clip((strength - 10.0) / 20.0, 0.0, 1.0)
+    fitted = model + weight * (offsets[best] - step - model)
+    seed = np.round(c["right_m"][rows], 3)
+    use = (targets > 0) & (c["working_lane"][rows] > 0) & ~blocked
+    use &= np.abs(seed - fitted) >= so.ORTHO_CELL_M
+    if not np.any(use):
+        return
+
+    idx = rows[use]
+    # A strong local eave measurement takes precedence over the old edge
+    # even at the ends of the tapered interval.
+    blend = np.where(weight[use] == 1.0, 1.0, targets[use])
+    right = seed[use] + blend * (fitted[use] - seed[use])
+    c["right_m"][idx] = right
+    c["right_x_m"][idx] = c["x_m"][idx] + np.sin(c["heading_rad"][idx]) * right
+    c["right_y_m"][idx] = c["y_m"][idx] - np.cos(c["heading_rad"][idx]) * right
+    c["width_m"][idx] = c["left_m"][idx] + right
+    c["right_bridged"][idx[weight[use] < 0.5]] = 1
+    pit.meta["bridges"]["right"] = [
+        (round(float(s[a]), 1), round(float(s[b - 1]), 1))
+        for a, b in sp.open_runs(c["right_bridged"] > 0)
+    ]
+    pit.meta["garage_shadow"] = (float(s[idx[0]]), float(s[idx[-1]]))
 
 
 def edge_clearance(
@@ -639,6 +770,7 @@ def pit_header(pit: sp.PitSurvey) -> list[str]:
         or "none"
     )
     cov = pit.meta["covered"]
+    roof_shadow = pit.meta.get("garage_shadow")
     return [
         "Okayama International Circuit (岡山国際サーキット): the pit lane surveyed as its own line, "
         f"every {sv.DS_M:.0f} m (length {pit.length_m:.1f} m), between its two joins on the "
@@ -676,7 +808,14 @@ def pit_header(pit: sp.PitSurvey) -> list[str]:
         "first line right of the fast lane (a second line runs about 1.5 m beyond it). Where the "
         "working lane ends, beside the control tower, the right edge goes from the tower's "
         "front onto that first line, as the table's edges are smoothed (over about 5 m). Width "
-        f"{np.nanmin(w):.1f}-{np.nanmax(w):.1f} m outside the joins.",
+        f"{np.nanmin(w):.1f}-{np.nanmax(w):.1f} m outside the joins."
+        + (
+            f" At pit s {roof_shadow[0]:.1f}-{roof_shadow[1]:.1f} m (#737), "
+            "the right edge follows a sustained bright roof band and the straight eave "
+            "through the shadow. Inferred stations are flagged right_bridged."
+            if roof_shadow
+            else ""
+        ),
         "After the entry's join the left edge is the lane-side line of what parts the lane from "
         "the track: the lane's own line beside Mike Knight's inside kerb, which starts at the "
         "kerb's tip at the pit-in line and leaves it (the wedge between the two and the hatched "

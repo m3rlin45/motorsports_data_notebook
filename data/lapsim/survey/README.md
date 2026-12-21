@@ -694,14 +694,27 @@ kept only beside a pit wall seen over 1.5 m or more along the lane
 (`wall_along_m`, the wall's own 1.5 m across): without it the single
 stations flagged past the wall's end, 10-20 m apart, were bridged into a
 working lane out to track s 66, its "front" the fence beyond the paved
-strip (set after the run that showed it). **Known errors in the right
-edge** (seen on the figures, not bridged): at s 358-368 (the start of the
-garages) it loops round a small booth, up to about 5 m out; at s 586-600
-it runs up to about 2 m inside the roof's front, on its shadow; beside the
-control tower (s 620-645), whose dark roof the photo's brightness misses
-and where the front is the model's band without a point, it wanders over
-the tower's roof by up to about 4 m; smaller jogs of about 1 m, inward at
-s 136-138 and 186-190 and onto the roof at s 488-492 and 508-514.
+strip (set after the run that showed it).
+
+**Garage shadow (#737).** The original right edge followed a shadow into
+the working lane and then swung onto the roof. At pit s 585–602 m,
+`correct_garage_shadow` looks for a sustained rise in brightness across
+a 3 m band. It fits a straight line to the visible eave in map coordinates,
+excluding the known problem areas. The line supplies the edge at 586–590 m
+where the shadow obscures it (`right_bridged`). Strong local measurements
+take precedence even at the two ends. The fit leaves the existing edge
+alone if the roof evidence is insufficient or inconsistent. This plan
+correction comes after the height and bank fits. The original GSI profiles,
+fast lane, wall, crossings and both joins stay fixed.
+
+**Remaining right-edge errors.** At s 358–368 the edge loops around a small
+booth by up to about 5 m. At the control tower (s 620–645) the dark roof
+defeats the brightness test and the band without ground returns wanders
+over the roof by up to about 4 m. Smaller jogs of about 1 m remain inward
+at s 136–138 and 186–190 and onto the roof at s 488–492 and 508–514.
+The photo did not resolve the booth and the trial fit made some of those
+smaller jogs worse.
+
 `left_wall`: the pit wall, from the
 model's cells without a point (a band at least 1.5 m wide within 2 m
 beyond the left edge), s 263-643 in the main, the tyre barriers before it
@@ -742,15 +755,50 @@ the table showed, not for this item.
 is the shared line), 72-82 and 84-88 (the wedge after the kerb), 257-269
 (the tyre barriers), 636-639 (the pit wall's end); right 0-14 (the
 entry's start, from the lane's end point), 133-138 in pieces, 265-268,
-306-316 in pieces, 360-361, 631-632 and 638-640 (the control tower, the
-pit wall's end). **Covered:** none (the footbridge at track s 101-104 is
-past the lane's end). The cover is read at over half the section without
-a laser point, over 3 m or more, not Fuji's 30 %: set after a full run had
-shown 30 % flagging stretches with nothing over them on the paved strip
+306-316 in pieces, 360-361, 586-590 (garage shadow), 631-632 and 638-640
+(the control tower, the pit wall's end). **Covered:** none (the footbridge
+at track s 101-104 is past the lane's end). Cover requires more than half
+the section to lack a laser point over at least 3 m. A full run using
+Fuji's 30 % threshold flagged stretches with nothing over them on the paved strip
 outside B, which an earlier build took for the lane. On the final lane
 the model has no point in a median 14 % of a section's samples (33 % at
 P90, single sections up to 95 %) but no run of 3 m over 30 %, so Fuji's
 30 % would flag nothing either.
+
+### Checking the Sodegaura edge finder at Okayama (#737)
+
+We kept the original #558 photo registration, survey normals and local
+widths. The trial used local asphalt colour, a sustained outward gradient,
+the half-rise of the selected edge, and separate fits for curvature and
+width. It protected the kerbs, pit openings, shared edges and crossings.
+The comparison used unmarked photo strips at 98 course and 42 pit stations,
+including 25 and 11 respectively held back until the fits were fixed.
+Five sides were unreadable. The numbers below are absolute differences
+from readings of the same 0.25 m photo. Differences smaller than a pixel
+cannot establish ground accuracy.
+
+| Area | Readable sides | #558 median / p95 (m) | Full trial median / p95 (m) | Over 1 m inward / outward, #558 → trial |
+| --- | ---: | ---: | ---: | ---: |
+| Course | 194/196 | 0.042 / 0.113 | 0.037 / 0.126 | 0 / 0 → 0 / 0 |
+| Pit | 81/84 | 0.070 / 0.541 | 0.078 / 0.777 | 0 / 3 → 3 / 1 |
+| Course, reserved | 50/50 | 0.049 / 0.131 | 0.040 / 0.121 | 0 / 0 → 0 / 0 |
+| Pit, reserved | 21/22 | 0.053 / 0.416 | 0.069 / 0.777 | 0 / 0 → 1 / 0 |
+
+The trial reduced short waves on both edges but pulled the pit edge into
+the shadow. At Fuji the shared detector also narrowed the road. Against
+LiDAR, median absolute edge error on 6,682 matched GSI photo samples rose
+from 0.266 to 0.328 m. With the finer Shizuoka photo, 7,722 samples gave
+0.328 and 0.326 m, with 44 and 50 inward misses over 1 m. We retained
+the existing course and tested the garage frontage separately.
+
+Of four suspect garage sections, the shadow at 586–600 m showed the
+clearest improvement. On nine even stations including the transition,
+median disagreement fell from 0.605 to 0.100 m. On nine interleaved
+stations read after selection it fell from 0.687 to 0.025 m. These
+neighbouring readings are correlated. At 588 m the reserved reading
+favoured #558 by 0.06 m and a repeat favoured the correction by 0.14 m.
+Review showed the taper reintroducing a kink. The final map uses a strong
+direct measurement at 585, 601 and 602 m in place of the blend.
 
 ### Attribution: Okayama iBox, GSI, OpenStreetMap
 
