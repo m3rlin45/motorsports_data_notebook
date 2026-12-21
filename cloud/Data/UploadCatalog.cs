@@ -17,8 +17,16 @@ public sealed record RawUpload(
 
 public sealed record UploadReservation(string Status, RawUpload? Upload = null);
 
+public sealed record RawFileSummary(Guid Id, string Name, long Size, string Status, string Uploader, DateTime CreatedAt, DateTime? StoredAt);
+
+public sealed record RawFilePage(IReadOnlyList<RawFileSummary> Files, Guid? Next);
+
 public static class UploadCatalog
 {
+    private const int FilePageSize = 25;
+
+    public static bool CanReadFiles(TeamRequest request) => !request.Scoped;
+
     public static bool CanUpload(TeamRequest request) =>
         !request.Scoped && request.Role is "owner" or "admin" or "engineer" or "driver";
 
@@ -68,6 +76,18 @@ public static class UploadCatalog
         CanUpload(request)
             ? request.ReadOptionalAsync(TeamSql.ReadRawUpload, new RawAccess(id, request.Person))
             : Task.FromResult<RawUpload?>(null);
+
+    public static async Task<RawFilePage?> ListAsync(TeamRequest request, Guid? before)
+    {
+        if (!CanReadFiles(request))
+        {
+            return null;
+        }
+
+        var rows = await request.ReadAsync(TeamSql.ListRawFiles, new RawPageAt(request.Person, before));
+        var files = rows.Take(FilePageSize).ToList();
+        return new RawFilePage(files, rows.Count > FilePageSize ? files[^1].Id : null);
+    }
 
     public static async Task<RawUpload?> AttachSessionAsync(TeamRequest request, Guid id, string sessionUrl)
     {

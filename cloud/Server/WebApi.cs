@@ -196,7 +196,8 @@ public static partial class WebApi
 
     private static async Task<SessionAnswer?> ReadSessionAsync(TeamRequest request, bool uploads) =>
         await request.ReadOptionalAsync(TeamSql.PersonName, new PersonAt(request.Person)) is { } person
-            ? new SessionAnswer(new TeamAnswer(request.Team, request.TeamName), new PersonAnswer(request.Person, person.Name), request.Role, uploads && UploadCatalog.CanUpload(request))
+            ? new SessionAnswer(new TeamAnswer(request.Team, request.TeamName), new PersonAnswer(request.Person, person.Name), request.Role,
+                uploads && UploadCatalog.CanUpload(request), uploads && UploadCatalog.CanReadFiles(request))
             : null;
 
     private const string NotTheRoutes = "the body is not the route's JSON";
@@ -271,7 +272,8 @@ internal sealed record CreateRequest(string Code, string Verifier);
 internal sealed record CreateAnswer(string Mark);
 
 internal sealed record SessionAnswer(TeamAnswer Team, PersonAnswer Person, string Role,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UploadsEnabled);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UploadsEnabled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FilesEnabled);
 
 internal sealed record TeamAnswer(Guid Id, string Name);
 
