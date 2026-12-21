@@ -912,3 +912,4 @@ The [vault configuration](envs/vault/README.md) defines the independent,
 owner-administered Osaka project, twice-daily managed database backups, and copies of the
 ledger and operator log (#435). Its OpenTofu root is applied manually under the dormant
 account and has no pipeline identity.
+For the security coverage checks and replay, see [offline recovery](../cloud/Recovery/README.md).
