@@ -12,10 +12,8 @@
 // invitation, its own PKCE challenge and its state in the fragment
 // ("invitation=<team>.<token>&challenge=…&state=…"). Enrolled, the person is then signed in as
 // sign-in.js does it: accept's answer holds the account's pass, and the team's pass, the code and
-// the way back to the web app's /signed-in follow (backToApp). A link mailed before, opened here
-// directly ("<team>.<token>"), and one that came without a usable challenge, accept only, as does
-// an acceptance whose later steps fail: the page then says the passkey is saved, or the team
-// joined, and links to the app, where the person signs in. Nothing undoes the acceptance.
+// the way back to the web app's /signed-in follow (backToApp). When those later steps fail, the
+// page says the passkey is saved or the team joined and links to the app to finish signing in.
 //
 // The fragment is never sent to a server by the browser; it is read here, taken out of the
 // address bar at once, kept in this page alone (no storage: a reload asks for the link again),
@@ -190,25 +188,25 @@ function mode(hasAccount) {
 
 const link = readLink();
 
-// The team and the token, and the app's request (appRequest) where the web app sent one; null
-// where the fragment holds no invitation. A fragment with parameters is the web app's; one
-// without is a link mailed before, the invitation alone.
+// The team and token together with the web app's challenge and state. A fragment without a
+// complete handoff does not open an invitation.
 function readLink() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
     window.history.replaceState(null, "", window.location.pathname);
   }
-  const given = fragment.includes("=") ? new URLSearchParams(fragment) : null;
-  const invitation = given === null ? fragment : (given.get("invitation") ?? "");
-  const dot = invitation.indexOf(".");
-  if (dot <= 0 || dot === invitation.length - 1) {
+  const given = new URLSearchParams(fragment);
+  const invitation = given.get("invitation") ?? "";
+  const request = appRequest(given);
+  const parts = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/i.exec(invitation);
+  if (given.size !== 3 || parts === null || request === null) {
     return null;
   }
-  return {
-    team: invitation.slice(0, dot),
-    token: invitation.slice(dot + 1),
-    request: given === null ? null : appRequest(given),
-  };
+  // The app generates unpadded base64url for a 32-byte challenge and a 16-byte state.
+  if (!/[AEIMQUYcgkosw048]$/.test(request.challenge) || !/^[A-Za-z0-9_-]{21}[AQgw]$/.test(request.state)) {
+    return null;
+  }
+  return { team: parts[1], token: parts[2], request };
 }
 
 // Whether the service said the invitation's team is being deleted (#433, ruling 107): it cannot be
@@ -305,13 +303,11 @@ async function accept(used, credential) {
   }
   if (answered.status === 200) {
     show("invited", false);
-    if (link.request !== null) {
-      show("going", true);
-      if ((await backToApp(answered.body.pass, answered.body.team, link.request)) === 200) {
-        return undefined;
-      }
-      show("going", false);
+    show("going", true);
+    if ((await backToApp(answered.body.pass, answered.body.team, link.request)) === 200) {
+      return undefined;
     }
+    show("going", false);
     return saved(used.hasAccount);
   }
   if (answered.status !== 400) {
