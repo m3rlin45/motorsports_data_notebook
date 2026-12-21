@@ -386,9 +386,8 @@ Fitted tables:
     times of the car's logged range of use at the layout, or of its range
     over its layouts where it has not run this one. A wet row's slow end is
     the wet laps'.
-  - **Wet:** a wet cell carries a simulated row only where
-    the model has a logged lap time for that exact condition (rule (c),
-    §2.12 "The cutover"). Elsewhere it reads the logged chain.
+  - **Wet:** the simulation provides lap time, heat and pace curve from
+    the wet car at its representative wet use (§2.12).
   - **How they are read** (schema §9 of the cutover; `predict._entry_row`,
     `_answering_rows`, mirrored in both ports):
     - A simulated row answers only its own exact condition, chosen by its
@@ -997,10 +996,12 @@ Check the shipping arm against `lapsim/served.py` and §2.7.
 
 1. In dry conditions read the table at the predicted typical use and
    write its knots, support and lap time.
-2. In wet conditions require a logged typical time for that exact
-   condition. Keep its time row and read dry-table heat there. Without
-   that time stay on the logged chain. Never prefill wet pace from a
-   dry simulation.
+2. Run the wet car at its representative wet use. Estimate use from the
+   median flying lap of each wet session, then take the median across
+   sessions at the layout. For an unseen layout take the median across
+   the raw car's layouts. A car without wet observations can borrow the
+   car model's estimate. Recompute these estimates inside each fold.
+   A typed time replaces the prefill when scoring pressure.
 3. Keep a logged out-lap whenever reachable at this track through the
    condition chain. Otherwise simulate it at the flying setting (#377).
 4. Retain logged entries alongside simulated ones. Keep the pooled FJ
