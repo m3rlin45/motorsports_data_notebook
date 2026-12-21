@@ -49,6 +49,9 @@ function only(id) {
   for (const each of views) {
     show(each, each === id);
   }
+  if (id !== "signed-in") {
+    clearUploadSession();
+  }
   problem(null);
 }
 
@@ -100,6 +103,9 @@ async function read() {
   document.getElementById("sign-out").disabled = false;
   show("members", opensMembers.includes(role));
   only("signed-in");
+  if (answer.body.uploadsEnabled === true) {
+    openUploads(mark, team.name);
+  }
   const open = destination;
   destination = null;
   if (open === "account" || (open === "team" && opensMembers.includes(role))) {
@@ -213,5 +219,5 @@ document.getElementById("members").addEventListener("click", () => {
 });
 document.getElementById("sign-out").addEventListener("click", signOut);
 document.getElementById("retry").addEventListener("click", start);
-watchMark(() => mark);
+watchMark(() => mark, clearUploadSession);
 start();

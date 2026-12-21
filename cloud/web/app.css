@@ -41,3 +41,12 @@ button, .action {
 }
 button:disabled { background: #999; cursor: default; }
 .problem { color: #8a0b12; font-weight: 600; }
+.uploads { border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; margin-top: 1.5rem; padding: 1rem 0; }
+.uploads h2 { margin: 0; font-size: 1.25rem; }
+.upload-drop { border: 2px dashed #aaa; border-radius: 0.5rem; margin-top: 1rem; padding: 1rem; }
+.upload-drop input { display: block; margin-top: 0.75rem; max-width: 100%; font: inherit; }
+.upload-files { padding: 0; margin: 0; list-style: none; }
+.upload-files li { margin-top: 1rem; overflow-wrap: anywhere; }
+.upload-files p { margin: 0.25rem 0; }
+.upload-files progress { display: block; width: 100%; accent-color: #b3121b; }
+.upload-files button { margin-top: 0.5rem; width: auto; padding: 0.4rem 1rem; }

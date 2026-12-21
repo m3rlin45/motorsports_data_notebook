@@ -1155,6 +1155,8 @@ public sealed class WebPagesTests : IDisposable
     private const string Policy =
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+    private static readonly string UploadPolicy = Policy.Replace("connect-src 'self'", "connect-src 'self' https://storage.googleapis.com", StringComparison.Ordinal);
+
     private const string NoWorker = "/no-service-worker/";
 
     private static readonly string[] Files =
@@ -1162,6 +1164,7 @@ public sealed class WebPagesTests : IDisposable
         "index.html",
         "logo.png",
         "app.js",
+        "upload.js",
         "app.css",
         "signed-in.html",
         "signed-in.js",
@@ -1181,9 +1184,9 @@ public sealed class WebPagesTests : IDisposable
             File.WriteAllText(Path.Combine(Pages, file), $"stand-in {file}");
         }
 
-        JsonArray Headers() =>
+        JsonArray Headers(string policy = Policy) =>
             [
-                new JsonObject { ["key"] = "Content-Security-Policy", ["value"] = Policy },
+                new JsonObject { ["key"] = "Content-Security-Policy", ["value"] = policy },
                 new JsonObject { ["key"] = "Referrer-Policy", ["value"] = "no-referrer" },
                 new JsonObject { ["key"] = "X-Content-Type-Options", ["value"] = "nosniff" },
                 new JsonObject { ["key"] = "Cache-Control", ["value"] = "no-store" },
@@ -1203,7 +1206,7 @@ public sealed class WebPagesTests : IDisposable
                         new JsonObject { ["key"] = "Service-Worker-Allowed", ["value"] = NoWorker }
                     ),
                 },
-                new JsonObject { ["source"] = "/", ["headers"] = Headers() },
+                new JsonObject { ["source"] = "/", ["headers"] = Headers(UploadPolicy) },
                 new JsonObject { ["source"] = "/signed-in", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "/invited", ["headers"] = Headers() },
                 new JsonObject { ["source"] = "**/*.@(js|css)", ["headers"] = Headers() }
@@ -1235,6 +1238,9 @@ public sealed class WebPagesTests : IDisposable
     [Theory]
     [InlineData("/", "index.html", "text/html")]
     [InlineData("/app.js", "app.js", "text/javascript")]
+    [InlineData("/upload.js", "upload.js", "text/javascript")]
+    [InlineData("/signed-in", "signed-in.html", "text/html")]
+    [InlineData("/invited", "invited.html", "text/html")]
     [InlineData("/app.css", "app.css", "text/css")]
     public async Task ThePagesOfTheWebAppHaveHostingsHeaders(string path, string file, string type)
     {
@@ -1247,7 +1253,7 @@ public sealed class WebPagesTests : IDisposable
         Assert.Equal(type, response.Content.Headers.ContentType?.MediaType);
         Assert.Equal($"stand-in {file}", await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal(
-            (Policy, "no-referrer", "nosniff", "no-store", NoWorker),
+            (path == "/" ? UploadPolicy : Policy, "no-referrer", "nosniff", "no-store", NoWorker),
             (
                 Header(response, "Content-Security-Policy"),
                 Header(response, "Referrer-Policy"),
