@@ -424,6 +424,31 @@ team.person
   constraint person_pkey PRIMARY KEY (team_id, id)
   constraint person_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
 
+team.raw_file
+  column team_id uuid not null
+  column id uuid not null
+  column sha256 text not null
+  column size bigint not null
+  column name text not null
+  column modified_ms bigint
+  column person_id uuid not null
+  column created_at timestamp with time zone not null
+  column expires_at timestamp with time zone not null
+  column state text not null
+  column session_url text
+  column stored_at timestamp with time zone
+  constraint raw_file_expiry CHECK ((expires_at = (created_at + '24:00:00'::interval)))
+  constraint raw_file_hash_shape CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+  constraint raw_file_name_shape CHECK (((length(name) >= 1) AND (length(name) <= 255)))
+  constraint raw_file_person_fkey FOREIGN KEY (team_id, person_id) REFERENCES team.person(team_id, id) ON DELETE RESTRICT
+  constraint raw_file_pkey PRIMARY KEY (team_id, id)
+  constraint raw_file_positive_size CHECK ((size > 0))
+  constraint raw_file_state_shape CHECK ((((state = ANY (ARRAY['uploading'::text, 'closed'::text])) AND (stored_at IS NULL)) OR ((state = 'stored'::text) AND (stored_at IS NOT NULL) AND (session_url IS NULL))))
+  constraint raw_file_team_id_fkey FOREIGN KEY (team_id) REFERENCES team.team(team_id) ON DELETE CASCADE
+  CREATE UNIQUE INDEX raw_file_hash_key ON team.raw_file USING btree (team_id, sha256) WHERE (state = 'stored'::text)
+  CREATE UNIQUE INDEX raw_file_pending_key ON team.raw_file USING btree (team_id, sha256, person_id) WHERE (state = 'uploading'::text)
+
 team.team
   column team_id uuid not null
+  column raw_upload_lock boolean not null default false
   constraint team_pkey PRIMARY KEY (team_id)

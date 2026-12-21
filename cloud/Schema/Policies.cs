@@ -61,9 +61,9 @@ public static class Policies
         (Roles.GuardSchema, Roles.Migrator),
     ];
 
-    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation"];
+    public static readonly string[] Unwritten = ["team", "membership", "audit_outbox", "invitation", "raw_file"];
 
-    public static readonly string[] Withheld = ["invitation"];
+    public static readonly string[] Withheld = ["invitation", "raw_file"];
 
     private const string OwnTeam = "team_id = (select guard.team_id())";
 
@@ -153,6 +153,15 @@ public static class Policies
         // never a row's team, and never reads a token's hash. The audit outbox it only adds to.
         new(Roles.TeamSchema, Open, Roles.Team, "select"),
         new(Roles.TeamSchema, "invitation", Roles.Team, "select", AllBut("token_hash")),
+        // The anchor's lock column gives the web server the right to lock its own team for quota
+        // reservation. Only upload state and the resumable session may change on a raw file.
+        new(Roles.TeamSchema, "team", Roles.Team, "update", "raw_upload_lock"),
+        new(Roles.TeamSchema, "raw_file", Roles.Team, "select"),
+        new(Roles.TeamSchema, "raw_file", Roles.Team, "insert"),
+        new(Roles.TeamSchema, "raw_file", Roles.Team, "delete"),
+        new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "state"),
+        new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "session_url"),
+        new(Roles.TeamSchema, "raw_file", Roles.Team, "update", "stored_at"),
         new(Roles.TeamSchema, Written, Roles.Team, "insert"),
         new(Roles.TeamSchema, Written, Roles.Team, "delete"),
         new(Roles.TeamSchema, Written, Roles.Team, "update", NotTeam),
@@ -247,6 +256,8 @@ public static class Policies
         new(Roles.TeamSchema, "audit_outbox", Roles.GuardOwner, "insert", AllBut("at")),
         new(Roles.TeamSchema, Open, Roles.Support, "select"),
         new(Roles.TeamSchema, "invitation", Roles.Support, "select", AllBut("token_hash")),
+        // The resumable session is a bearer capability for writing the object.
+        new(Roles.TeamSchema, "raw_file", Roles.Support, "select", AllBut("session_url")),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "id"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "expires_at"),
         new(Roles.AccountSchema, "webauthn_ceremony", Roles.System, "select", "used_at"),

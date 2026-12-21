@@ -1106,12 +1106,34 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
             .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
             .Select(field => (field.Name, Text: field.GetValue(null)!.ToString()!, Arguments: field.FieldType.GetGenericArguments()[0]))
             .ToList();
-        Assert.Equal([nameof(TeamSql.PersonName)], statements.Select(statement => statement.Name));
+        Assert.Equal(
+            [
+                nameof(TeamSql.PersonName),
+                nameof(TeamSql.LockUploads),
+                nameof(TeamSql.ExpireRawUpload),
+                nameof(TeamSql.RawUploadByHash),
+                nameof(TeamSql.RawQuota),
+                nameof(TeamSql.ReserveRawUpload),
+                nameof(TeamSql.ReadRawUpload),
+                nameof(TeamSql.AttachRawSession),
+                nameof(TeamSql.StoreRawUpload),
+            ],
+            statements.Select(statement => statement.Name)
+        );
         Assert.All(
             statements,
             statement =>
             {
-                Assert.Contains("team_id = @team", statement.Text, StringComparison.Ordinal);
+                if (statement.Name == nameof(TeamSql.ReserveRawUpload))
+                {
+                    Assert.StartsWith("insert into team.raw_file (team_id,", statement.Text, StringComparison.Ordinal);
+                    Assert.Contains("values (@team,", statement.Text, StringComparison.Ordinal);
+                }
+                else
+                {
+                    Assert.Contains("team_id = @team", statement.Text, StringComparison.Ordinal);
+                }
+
                 Assert.DoesNotContain("guard.", statement.Text, StringComparison.Ordinal);
                 Assert.DoesNotContain(statement.Arguments.GetProperties(), property => property.Name.Equals("team", StringComparison.OrdinalIgnoreCase));
             }
