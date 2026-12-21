@@ -232,13 +232,13 @@ public sealed class AuditActorTests(TestCluster cluster)
 
 internal static class ActorProbes
 {
-    public static readonly Statement<None, None> SetForTheSession = Statement<None, None>.Of(
+    public static readonly Statement<None, None> SetForTheSession = Statement<None, None>.Read(
         "select set_config('audit.actor_kind', 'left on the session', false)"
     );
 
-    public static readonly Statement<None, Backend> Session = Statement<None, Backend>.Of("select pg_backend_pid() as pid");
+    public static readonly Statement<None, Backend> Session = Statement<None, Backend>.Read("select pg_backend_pid() as pid");
 
-    public static readonly Statement<NewMembership, None> PlainMembership = Statement<NewMembership, None>.Of(
+    public static readonly Statement<NewMembership, None> PlainMembership = Statement<NewMembership, None>.Write(Security.Critical,
         "insert into team.membership (team_id, id, person_id, user_id, role) values (@team, @Id, @Person, @User, @Role)"
     );
 }

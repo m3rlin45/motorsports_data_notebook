@@ -111,7 +111,7 @@ public sealed class SystemDatabase(MainDatabase database)
                 async transaction =>
                 {
                     await transaction.WaitAtMostAsync(LongestWait);
-                    return (await transaction.WayInAsync<SupportForgotten>(ForgetSupportEntries, null)).Deleted;
+                    return (await transaction.WayInWriteAsync<SupportForgotten>(Security.Ordinary, ForgetSupportEntries, null)).Deleted;
                 },
                 cancel
             );
@@ -213,7 +213,7 @@ public sealed class SystemDatabase(MainDatabase database)
     // reason given; a session, a ceremony or an enrolment, a hash or a challenge. The role is given nothing on
     // them: the ages are the function's, and nothing this sends widens them. Not team by team: they are no team's.
     // A call of the guard's, which the statement check refuses in a statement, so it goes by the way in as the web
-    // server's entry does (`Transaction.WayInAsync{TRow}`; #674).
+    // server's entry does (`Transaction.WayInWriteAsync{TRow}`; #674).
     internal const string ForgetOperatorRecords = "select guard.operator_forget() as deleted";
 
     // The deletion of the operator's records past their ages (`ForgetOperatorRecords`): one call of the guard's
@@ -233,7 +233,7 @@ public sealed class SystemDatabase(MainDatabase database)
                 async transaction =>
                 {
                     await transaction.WaitAtMostAsync(LongestWait);
-                    return (await transaction.WayInAsync<OperatorForgotten>(ForgetOperatorRecords, null)).Deleted;
+                    return (await transaction.WayInWriteAsync<OperatorForgotten>(Security.Ordinary, ForgetOperatorRecords, null)).Deleted;
                 },
                 cancel
             );

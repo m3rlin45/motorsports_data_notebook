@@ -131,6 +131,32 @@ order documented in `cloud/Data/SignInDatabase.cs`.
   `statements.txt`. Read and commit the diff alongside the migration or statement change.
   Policies, grants, functions and triggers are outside the snapshot and need review.
 
+### Classifying application writes
+
+Use `Statement<TArguments, TRow>.Read(sql)` for a query. For every write, choose
+`Write(Security.Ordinary, sql)` or `Write(Security.Critical, sql)` explicitly. The
+choice follows what the statement can change, including writes in a CTE, an upsert
+or a statement with `RETURNING`. A query that just locks a row is a read.
+
+Critical writes can change standing access or identity in a way that recovery must
+preserve independently of the database backup (#435). Removing a passkey is critical.
+Updating its usage counter is ordinary. The guard calls that record sign-in use
+and clean up expired records declare ordinary writes separately. Their exact SQL
+and callers remain on the raw SQL allowlist.
+
+When adding a mutation, review the table, operation, affected columns and writer
+role against [SecurityPolicy.Writes](../cloud/Schema/SecurityPolicy.cs). CI checks
+that each granted application write has exactly one classification, including
+new columns covered by table-wide grants. Include a policy entry for each new
+critical mutation and name its recovery event. Only the sign-in transaction path
+can execute critical statements. Membership changes also require an actor.
+
+The statement check inspects the compiled declarations and PostgreSQL plans. In
+the disposable test database it plans writes again with protected privileges
+withdrawn to check which columns the statement can change. A missing or incorrect
+classification fails CI. Run `just cloud-snapshot` and review the classifications
+in `cloud/Snapshot/statements.txt` together with the SQL.
+
 ### The additive gate
 
 `cloud/deploy/github/additive.sh` compares the schema snapshot against the PR base and latest

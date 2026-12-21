@@ -1,10 +1,11 @@
-# Every statement of the build (#443 K10.4), by name: its file; its arguments as the data layer
+# Every statement of the build (#443 K10.4), by name: its file; its security classification; its arguments as the data layer
 # sends them, with the type each is sent as; its row's columns in order, with the type the
 # database describes; its text, each line after "| ". Written by `just cloud-snapshot` and held by
 # SnapshotTests; never edited by hand.
 
 MasterSql.Actions
   file Data/MasterSql.cs
+  security Read
   arguments OperatorId
     @Operator uuid
     @team uuid
@@ -40,6 +41,7 @@ MasterSql.Actions
 
 MasterSql.ApproveAction
   file Data/MasterSql.cs
+  security Ordinary
   arguments ActionToApprove
     @Action uuid
     @ConfirmationHash bytea
@@ -60,6 +62,7 @@ MasterSql.ApproveAction
 
 MasterSql.AskAction
   file Data/MasterSql.cs
+  security Ordinary
   arguments NewAction
     @ConfirmationHash bytea
     @Hours smallint
@@ -79,6 +82,7 @@ MasterSql.AskAction
 
 MasterSql.AskAddress
   file Data/MasterSql.cs
+  security Ordinary
   arguments NewActionAddress
     @Action uuid
     @Email text
@@ -90,6 +94,7 @@ MasterSql.AskAddress
 
 MasterSql.EndIapSession
   file Data/MasterSql.cs
+  security Ordinary
   arguments IapSession
     @Hash bytea
     @Subject text
@@ -102,6 +107,7 @@ MasterSql.EndIapSession
 
 MasterSql.HoldActionToApprove
   file Data/MasterSql.cs
+  security Read
   arguments ActionToApprove
     @Action uuid
     @ConfirmationHash bytea
@@ -133,6 +139,7 @@ MasterSql.HoldActionToApprove
 
 MasterSql.HoldIapAccount
   file Data/MasterSql.cs
+  security Read
   arguments IapSubject
     @Subject text
     @team uuid
@@ -143,6 +150,7 @@ MasterSql.HoldIapAccount
 
 MasterSql.IapSessionOf
   file Data/MasterSql.cs
+  security Read
   arguments IapSession
     @Hash bytea
     @Subject text
@@ -161,6 +169,7 @@ MasterSql.IapSessionOf
 
 MasterSql.MakeIapAccount
   file Data/MasterSql.cs
+  security Ordinary
   arguments NewIapOperator
     @Id uuid
     @Name text
@@ -173,6 +182,7 @@ MasterSql.MakeIapAccount
 
 MasterSql.MakeSession
   file Data/MasterSql.cs
+  security Ordinary
   arguments NewSession
     @CreatedAt timestamptz
     @ExpiresAt timestamptz
@@ -187,6 +197,7 @@ MasterSql.MakeSession
 
 MasterSql.NameOnList
   file Data/MasterSql.cs
+  security Read
   arguments SupportPersonOnList
     @Person uuid
     @team uuid
@@ -197,6 +208,7 @@ MasterSql.NameOnList
 
 MasterSql.SupportList
   file Data/MasterSql.cs
+  security Read
   arguments None
     @team uuid
   row ListedPerson
@@ -207,6 +219,7 @@ MasterSql.SupportList
 
 MasterSql.TeamOnRegistry
   file Data/MasterSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row ListedName
@@ -216,6 +229,7 @@ MasterSql.TeamOnRegistry
 
 MasterSql.Teams
   file Data/MasterSql.cs
+  security Read
   arguments None
     @team uuid
   row RegisteredTeam
@@ -227,6 +241,7 @@ MasterSql.Teams
 
 SignInAcrossTeamsSql.DeleteMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
+  security Critical
   arguments AccountId
     @Id uuid
     @team uuid
@@ -236,6 +251,7 @@ SignInAcrossTeamsSql.DeleteMembershipsOfAccount
 
 SignInAcrossTeamsSql.Invitations
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments Since
     @From timestamptz
     @team uuid
@@ -247,6 +263,7 @@ SignInAcrossTeamsSql.Invitations
 
 SignInAcrossTeamsSql.InvitationsToAddress
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments AddressSince
     @Email text
     @From timestamptz
@@ -258,6 +275,7 @@ SignInAcrossTeamsSql.InvitationsToAddress
 
 SignInAcrossTeamsSql.LiveMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -274,6 +292,7 @@ SignInAcrossTeamsSql.LiveMembershipsOfAccount
 
 SignInAcrossTeamsSql.MarkedTeamsOfAccount
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -294,6 +313,7 @@ SignInAcrossTeamsSql.MarkedTeamsOfAccount
 
 SignInAcrossTeamsSql.MembershipsOfAccountToDelete
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -310,6 +330,7 @@ SignInAcrossTeamsSql.MembershipsOfAccountToDelete
 
 SignInAcrossTeamsSql.PendingInvitationOfAddress
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments Address
     @Email text
     @team uuid
@@ -323,6 +344,7 @@ SignInAcrossTeamsSql.PendingInvitationOfAddress
 
 SignInAcrossTeamsSql.SupportMembershipsOfAccount
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -340,6 +362,7 @@ SignInAcrossTeamsSql.SupportMembershipsOfAccount
 
 SignInAcrossTeamsSql.TeamsOfAccount
   file Data/SignInAcrossTeamsSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -357,6 +380,7 @@ SignInAcrossTeamsSql.TeamsOfAccount
 
 SignInSql.AccountExists
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -367,6 +391,7 @@ SignInSql.AccountExists
 
 SignInSql.AccountHasAddress
   file Data/SignInSql.cs
+  security Read
   arguments AccountAddress
     @Email text
     @Id uuid
@@ -378,6 +403,7 @@ SignInSql.AccountHasAddress
 
 SignInSql.AccountOfAddress
   file Data/SignInSql.cs
+  security Read
   arguments Address
     @Email text
     @team uuid
@@ -388,6 +414,7 @@ SignInSql.AccountOfAddress
 
 SignInSql.AccountOfCode
   file Data/SignInSql.cs
+  security Read
   arguments CodeAt
     @CodeHash bytea
     @team uuid
@@ -398,6 +425,7 @@ SignInSql.AccountOfCode
 
 SignInSql.AccountOfCredential
   file Data/SignInSql.cs
+  security Read
   arguments CredentialKey
     @CredentialId bytea
     @team uuid
@@ -408,6 +436,7 @@ SignInSql.AccountOfCredential
 
 SignInSql.AccountWasBornBy
   file Data/SignInSql.cs
+  security Read
   arguments AccountBornBy
     @BornBy date
     @Id uuid
@@ -419,6 +448,7 @@ SignInSql.AccountWasBornBy
 
 SignInSql.ActingMember
   file Data/SignInSql.cs
+  security Read
   arguments MemberAt
     @Team uuid
     @User uuid
@@ -436,6 +466,7 @@ SignInSql.ActingMember
 
 SignInSql.AddFirstPasskey
   file Data/SignInSql.cs
+  security Critical
   arguments FirstPasskey
     @CredentialId bytea
     @Id uuid
@@ -452,6 +483,7 @@ SignInSql.AddFirstPasskey
 
 SignInSql.AddPasskey
   file Data/SignInSql.cs
+  security Critical
   arguments NewPasskey
     @CredentialId bytea
     @Id uuid
@@ -475,6 +507,7 @@ SignInSql.AddPasskey
 
 SignInSql.AddSupportPerson
   file Data/SignInSql.cs
+  security Critical
   arguments NewSupportPerson
     @Id uuid
     @Name text
@@ -486,6 +519,7 @@ SignInSql.AddSupportPerson
 
 SignInSql.AddressChangeToUse
   file Data/SignInSql.cs
+  security Read
   arguments AddressChangeAt
     @team uuid
     @TokenHash bytea
@@ -501,6 +535,7 @@ SignInSql.AddressChangeToUse
 
 SignInSql.AddressChanges
   file Data/SignInSql.cs
+  security Read
   arguments Since
     @From timestamptz
     @team uuid
@@ -511,6 +546,7 @@ SignInSql.AddressChanges
 
 SignInSql.AddressChangesOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments AddressChangesOf
     @Since timestamptz
     @team uuid
@@ -522,6 +558,7 @@ SignInSql.AddressChangesOfAccount
 
 SignInSql.AddressOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -532,6 +569,7 @@ SignInSql.AddressOfAccount
 
 SignInSql.AuditAddressChange
   file Data/SignInSql.cs
+  security Ordinary
   arguments AddressAudit
     @Detail text
     @Id uuid
@@ -545,6 +583,7 @@ SignInSql.AuditAddressChange
 
 SignInSql.AuditInvitation
   file Data/SignInSql.cs
+  security Ordinary
   arguments InvitationAudit
     @Detail text
     @Id uuid
@@ -558,6 +597,7 @@ SignInSql.AuditInvitation
 
 SignInSql.AuditLog
   file Data/SignInSql.cs
+  security Read
   arguments AuditPageAt
     @Before uuid
     @Team uuid
@@ -615,6 +655,7 @@ SignInSql.AuditLog
 
 SignInSql.AuditNames
   file Data/SignInSql.cs
+  security Read
   arguments AuditNamesAt
     @Ids uuid[]
     @Team uuid
@@ -652,6 +693,7 @@ SignInSql.AuditNames
 
 SignInSql.AuditOperator
   file Data/SignInSql.cs
+  security Ordinary
   arguments OperatorAudit
     @Action text
     @Detail text
@@ -666,6 +708,7 @@ SignInSql.AuditOperator
 
 SignInSql.AuditRecovery
   file Data/SignInSql.cs
+  security Ordinary
   arguments RecoveryAudit
     @Id uuid
     @Membership uuid
@@ -678,6 +721,7 @@ SignInSql.AuditRecovery
 
 SignInSql.AuditRevocation
   file Data/SignInSql.cs
+  security Ordinary
   arguments RevocationAudit
     @Detail text
     @Id uuid
@@ -691,6 +735,7 @@ SignInSql.AuditRevocation
 
 SignInSql.AuditRevocationByAccount
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountRevocationAudit
     @Detail text
     @Id uuid
@@ -704,6 +749,7 @@ SignInSql.AuditRevocationByAccount
 
 SignInSql.BeginAssertion
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewAssertion
     @ExpiresAt timestamptz
     @Id uuid
@@ -716,6 +762,7 @@ SignInSql.BeginAssertion
 
 SignInSql.BeginInvitationSignIn
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewInvitationCeremony
     @ExpiresAt timestamptz
     @Id uuid
@@ -729,6 +776,7 @@ SignInSql.BeginInvitationSignIn
 
 SignInSql.BeginNewPasskey
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewPasskeyCeremony
     @ExpiresAt timestamptz
     @Id uuid
@@ -742,6 +790,7 @@ SignInSql.BeginNewPasskey
 
 SignInSql.BeginRecovery
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewRecoveryCeremony
     @ExpiresAt timestamptz
     @Id uuid
@@ -755,6 +804,7 @@ SignInSql.BeginRecovery
 
 SignInSql.BeginRegistration
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewInvitationCeremony
     @ExpiresAt timestamptz
     @Id uuid
@@ -768,6 +818,7 @@ SignInSql.BeginRegistration
 
 SignInSql.BreakGlassRecipients
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row NoticeRecipientRow
@@ -783,6 +834,7 @@ SignInSql.BreakGlassRecipients
 
 SignInSql.ChangeAddress
   file Data/SignInSql.cs
+  security Critical
   arguments NewAddress
     @Email text
     @Id uuid
@@ -793,6 +845,7 @@ SignInSql.ChangeAddress
 
 SignInSql.ChangeRole
   file Data/SignInSql.cs
+  security Critical
   arguments RoleChange
     @ActorRole text
     @Id uuid
@@ -809,6 +862,7 @@ SignInSql.ChangeRole
 
 SignInSql.ClearActionAddress
   file Data/SignInSql.cs
+  security Ordinary
   arguments ActionKey
     @Action uuid
     @team uuid
@@ -818,6 +872,7 @@ SignInSql.ClearActionAddress
 
 SignInSql.CloseInvitation
   file Data/SignInSql.cs
+  security Ordinary
   arguments InvitationOf
     @Invitation uuid
     @Team uuid
@@ -836,6 +891,7 @@ SignInSql.CloseInvitation
 
 SignInSql.CredentialsOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -851,6 +907,7 @@ SignInSql.CredentialsOfAccount
 
 SignInSql.DeleteAccount
   file Data/SignInSql.cs
+  security Critical
   arguments AccountId
     @Id uuid
     @team uuid
@@ -860,6 +917,7 @@ SignInSql.DeleteAccount
 
 SignInSql.DeleteEndedSupportMembership
   file Data/SignInSql.cs
+  security Critical
   arguments MembershipGoneOf
     @Membership uuid
     @Team uuid
@@ -871,6 +929,7 @@ SignInSql.DeleteEndedSupportMembership
 
 SignInSql.DeleteSignInUsesOfAccount
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountId
     @Id uuid
     @team uuid
@@ -880,6 +939,7 @@ SignInSql.DeleteSignInUsesOfAccount
 
 SignInSql.DemoteOwner
   file Data/SignInSql.cs
+  security Critical
   arguments OwnerChange
     @Id uuid
     @Team uuid
@@ -891,6 +951,7 @@ SignInSql.DemoteOwner
 
 SignInSql.EndAction
   file Data/SignInSql.cs
+  security Critical
   arguments ActionEnd
     @Action uuid
     @Outcome text
@@ -901,6 +962,7 @@ SignInSql.EndAction
 
 SignInSql.EndAddressChange
   file Data/SignInSql.cs
+  security Ordinary
   arguments RowId
     @Id uuid
     @team uuid
@@ -910,6 +972,7 @@ SignInSql.EndAddressChange
 
 SignInSql.EndAddressChanges
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountId
     @Id uuid
     @team uuid
@@ -919,6 +982,7 @@ SignInSql.EndAddressChanges
 
 SignInSql.EndCodes
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountId
     @Id uuid
     @team uuid
@@ -929,6 +993,7 @@ SignInSql.EndCodes
 
 SignInSql.EndOperatorMembership
   file Data/SignInSql.cs
+  security Critical
   arguments MembershipGoneOf
     @Membership uuid
     @Team uuid
@@ -940,6 +1005,7 @@ SignInSql.EndOperatorMembership
 
 SignInSql.EndRecoveries
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountId
     @Id uuid
     @team uuid
@@ -949,6 +1015,7 @@ SignInSql.EndRecoveries
 
 SignInSql.EndSignIn
   file Data/SignInSql.cs
+  security Ordinary
   arguments TokenAt
     @CredentialHash bytea
     @team uuid
@@ -963,6 +1030,7 @@ SignInSql.EndSignIn
 
 SignInSql.EndSignIns
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountId
     @Id uuid
     @team uuid
@@ -973,6 +1041,7 @@ SignInSql.EndSignIns
 
 SignInSql.EndSupportMembership
   file Data/SignInSql.cs
+  security Critical
   arguments MembershipGoneOf
     @Membership uuid
     @Team uuid
@@ -984,6 +1053,7 @@ SignInSql.EndSupportMembership
 
 SignInSql.EndTeamCodes
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountInTeam
     @Team uuid
     @User uuid
@@ -994,6 +1064,7 @@ SignInSql.EndTeamCodes
 
 SignInSql.EndTeamSignIns
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountInTeam
     @Team uuid
     @User uuid
@@ -1004,6 +1075,7 @@ SignInSql.EndTeamSignIns
 
 SignInSql.EventsOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments EventsOf
     @Most integer
     @team uuid
@@ -1017,6 +1089,7 @@ SignInSql.EventsOfAccount
 
 SignInSql.HoldAccount
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -1027,6 +1100,7 @@ SignInSql.HoldAccount
 
 SignInSql.HoldAccountWhole
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -1037,6 +1111,7 @@ SignInSql.HoldAccountWhole
 
 SignInSql.HoldActingMember
   file Data/SignInSql.cs
+  security Read
   arguments MemberAt
     @Team uuid
     @User uuid
@@ -1055,6 +1130,7 @@ SignInSql.HoldActingMember
 
 SignInSql.HoldOwnerOfMarkedTeam
   file Data/SignInSql.cs
+  security Read
   arguments MemberAt
     @Team uuid
     @User uuid
@@ -1065,6 +1141,7 @@ SignInSql.HoldOwnerOfMarkedTeam
 
 SignInSql.HoldPasskeysOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -1075,6 +1152,7 @@ SignInSql.HoldPasskeysOfAccount
 
 SignInSql.HoldRegistryRow
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row RegistryHold
@@ -1086,6 +1164,7 @@ SignInSql.HoldRegistryRow
 
 SignInSql.HoldSupportPerson
   file Data/SignInSql.cs
+  security Read
   arguments SupportPersonOf
     @Id uuid
     @team uuid
@@ -1098,6 +1177,7 @@ SignInSql.HoldSupportPerson
 
 SignInSql.HoldSupportPersonWhole
   file Data/SignInSql.cs
+  security Read
   arguments SupportPersonId
     @Id uuid
     @team uuid
@@ -1109,6 +1189,7 @@ SignInSql.HoldSupportPersonWhole
 
 SignInSql.HoldTeam
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row RowId
@@ -1118,6 +1199,7 @@ SignInSql.HoldTeam
 
 SignInSql.HoldTeamInRegistry
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row RegisteredTeamRow
@@ -1128,6 +1210,7 @@ SignInSql.HoldTeamInRegistry
 
 SignInSql.InsertOperatorMembership
   file Data/SignInSql.cs
+  security Critical
   arguments NewSupportMembership
     @Hours integer
     @Id uuid
@@ -1142,6 +1225,7 @@ SignInSql.InsertOperatorMembership
 
 SignInSql.InsertSupportMembership
   file Data/SignInSql.cs
+  security Critical
   arguments NewSupportMembership
     @Hours integer
     @Id uuid
@@ -1156,6 +1240,7 @@ SignInSql.InsertSupportMembership
 
 SignInSql.InvitablePeople
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row InvitablePersonRow
@@ -1174,6 +1259,7 @@ SignInSql.InvitablePeople
 
 SignInSql.InvitablePerson
   file Data/SignInSql.cs
+  security Read
   arguments PersonOf
     @Person uuid
     @Team uuid
@@ -1191,6 +1277,7 @@ SignInSql.InvitablePerson
 
 SignInSql.InvitationOfMarkedTeam
   file Data/SignInSql.cs
+  security Read
   arguments InvitationAt
     @Team uuid
     @TokenHash bytea
@@ -1206,6 +1293,7 @@ SignInSql.InvitationOfMarkedTeam
 
 SignInSql.InvitationToAccept
   file Data/SignInSql.cs
+  security Read
   arguments InvitationAt
     @Team uuid
     @TokenHash bytea
@@ -1229,6 +1317,7 @@ SignInSql.InvitationToAccept
 
 SignInSql.InvitationToRevoke
   file Data/SignInSql.cs
+  security Read
   arguments InvitationOf
     @Invitation uuid
     @Team uuid
@@ -1242,6 +1331,7 @@ SignInSql.InvitationToRevoke
 
 SignInSql.InvitationsOfTeam
   file Data/SignInSql.cs
+  security Read
   arguments TeamSince
     @From timestamptz
     @Team uuid
@@ -1252,6 +1342,7 @@ SignInSql.InvitationsOfTeam
 
 SignInSql.InviteMember
   file Data/SignInSql.cs
+  security Critical
   arguments MemberInvitation
     @Email text
     @ExpiresAt timestamptz
@@ -1271,6 +1362,7 @@ SignInSql.InviteMember
 
 SignInSql.InviteOwner
   file Data/SignInSql.cs
+  security Critical
   arguments NewInvitation
     @Email text
     @ExpiresAt timestamptz
@@ -1285,6 +1377,7 @@ SignInSql.InviteOwner
 
 SignInSql.LiveMembership
   file Data/SignInSql.cs
+  security Read
   arguments MemberAt
     @Team uuid
     @User uuid
@@ -1300,6 +1393,7 @@ SignInSql.LiveMembership
 
 SignInSql.MakeAccount
   file Data/SignInSql.cs
+  security Critical
   arguments NewAccount
     @BirthDate date
     @Country text
@@ -1315,6 +1409,7 @@ SignInSql.MakeAccount
 
 SignInSql.MakeAddressChange
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewAddressChange
     @ExpiresAt timestamptz
     @Id uuid
@@ -1329,6 +1424,7 @@ SignInSql.MakeAddressChange
 
 SignInSql.MakeAnchor
   file Data/SignInSql.cs
+  security Ordinary
   arguments Anchor
     @Team uuid
   row None
@@ -1337,6 +1433,7 @@ SignInSql.MakeAnchor
 
 SignInSql.MakeCode
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewCode
     @Challenge bytea
     @CodeHash bytea
@@ -1352,6 +1449,7 @@ SignInSql.MakeCode
 
 SignInSql.MakeEndedAddressChange
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewEndedAddressChange
     @ExpiresAt timestamptz
     @Id uuid
@@ -1365,6 +1463,7 @@ SignInSql.MakeEndedAddressChange
 
 SignInSql.MakeMembership
   file Data/SignInSql.cs
+  security Critical
   arguments NewMembership
     @GuardianConsentAt timestamptz
     @GuardianConsentBy uuid
@@ -1381,6 +1480,7 @@ SignInSql.MakeMembership
 
 SignInSql.MakePass
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewPass
     @ExpiresAt timestamptz
     @Id uuid
@@ -1394,6 +1494,7 @@ SignInSql.MakePass
 
 SignInSql.MakePerson
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewPerson
     @Id uuid
     @Name text
@@ -1404,6 +1505,7 @@ SignInSql.MakePerson
 
 SignInSql.MakeRecovery
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewRecovery
     @ExpiresAt timestamptz
     @Id uuid
@@ -1416,6 +1518,7 @@ SignInSql.MakeRecovery
 
 SignInSql.MakeRegistryRow
   file Data/SignInSql.cs
+  security Critical
   arguments RegistryRow
     @Name text
     @Team uuid
@@ -1425,6 +1528,7 @@ SignInSql.MakeRegistryRow
 
 SignInSql.MakeSignIn
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewSignIn
     @CredentialHash bytea
     @ExpiresAt timestamptz
@@ -1440,6 +1544,7 @@ SignInSql.MakeSignIn
 
 SignInSql.MakeSignInUse
   file Data/SignInSql.cs
+  security Ordinary
   arguments SignInId
     @SignIn uuid
     @team uuid
@@ -1449,6 +1554,7 @@ SignInSql.MakeSignInUse
 
 SignInSql.MakeSupportTeamPerson
   file Data/SignInSql.cs
+  security Ordinary
   arguments NewSupportTeamPerson
     @Id uuid
     @Name text
@@ -1460,6 +1566,7 @@ SignInSql.MakeSupportTeamPerson
 
 SignInSql.MemberOfTeam
   file Data/SignInSql.cs
+  security Read
   arguments MembershipOf
     @Membership uuid
     @Team uuid
@@ -1480,6 +1587,7 @@ SignInSql.MemberOfTeam
 
 SignInSql.MembersOfTeam
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row MemberRow
@@ -1519,6 +1627,7 @@ SignInSql.MembersOfTeam
 
 SignInSql.MembershipEnds
   file Data/SignInSql.cs
+  security Read
   arguments MembershipOf
     @Membership uuid
     @Team uuid
@@ -1529,6 +1638,7 @@ SignInSql.MembershipEnds
 
 SignInSql.MembershipOfAccountInTeam
   file Data/SignInSql.cs
+  security Read
   arguments MemberAt
     @Team uuid
     @User uuid
@@ -1543,6 +1653,7 @@ SignInSql.MembershipOfAccountInTeam
 
 SignInSql.MembershipOfAccountOrPerson
   file Data/SignInSql.cs
+  security Read
   arguments Joining
     @Person uuid
     @Team uuid
@@ -1554,6 +1665,7 @@ SignInSql.MembershipOfAccountOrPerson
 
 SignInSql.MembershipOfAddress
   file Data/SignInSql.cs
+  security Read
   arguments AddressInTeam
     @Email text
     @Team uuid
@@ -1568,6 +1680,7 @@ SignInSql.MembershipOfAddress
 
 SignInSql.MovePasskeyCount
   file Data/SignInSql.cs
+  security Ordinary
   arguments PasskeyUse
     @CredentialId bytea
     @SignCount bigint
@@ -1583,6 +1696,7 @@ SignInSql.MovePasskeyCount
 
 SignInSql.NamesOf
   file Data/SignInSql.cs
+  security Read
   arguments PersonOf
     @Person uuid
     @Team uuid
@@ -1597,6 +1711,7 @@ SignInSql.NamesOf
 
 SignInSql.OnSupportList
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -1607,6 +1722,7 @@ SignInSql.OnSupportList
 
 SignInSql.OperatorMembershipOfAccountInTeam
   file Data/SignInSql.cs
+  security Read
   arguments MemberAt
     @Team uuid
     @User uuid
@@ -1622,6 +1738,7 @@ SignInSql.OperatorMembershipOfAccountInTeam
 
 SignInSql.PassIsFresh
   file Data/SignInSql.cs
+  security Read
   arguments PassFreshness
     @LeftSeconds integer
     @PassHash bytea
@@ -1633,6 +1750,7 @@ SignInSql.PassIsFresh
 
 SignInSql.PassOf
   file Data/SignInSql.cs
+  security Read
   arguments PassAt
     @PassHash bytea
     @team uuid
@@ -1647,6 +1765,7 @@ SignInSql.PassOf
 
 SignInSql.PasskeyOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments PasskeyKey
     @Account uuid
     @CredentialId bytea
@@ -1662,6 +1781,7 @@ SignInSql.PasskeyOfAccount
 
 SignInSql.PasskeysCount
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -1672,6 +1792,7 @@ SignInSql.PasskeysCount
 
 SignInSql.PasskeysOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -1685,6 +1806,7 @@ SignInSql.PasskeysOfAccount
 
 SignInSql.PendingInvitations
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row PendingInvitationRow
@@ -1708,6 +1830,7 @@ SignInSql.PendingInvitations
 
 SignInSql.PendingInvitationsBy
   file Data/SignInSql.cs
+  security Read
   arguments InvitationsBy
     @Person uuid
     @Team uuid
@@ -1732,6 +1855,7 @@ SignInSql.PendingInvitationsBy
 
 SignInSql.PendingInvitationsToAddress
   file Data/SignInSql.cs
+  security Read
   arguments AddressInTeam
     @Email text
     @Team uuid
@@ -1747,6 +1871,7 @@ SignInSql.PendingInvitationsToAddress
 
 SignInSql.PromoteToOwner
   file Data/SignInSql.cs
+  security Critical
   arguments HeirOfAge
     @BornBy date
     @Id uuid
@@ -1766,6 +1891,7 @@ SignInSql.PromoteToOwner
 
 SignInSql.PurgeTeamNow
   file Data/SignInSql.cs
+  security Critical
   arguments TeamAt
     @Team uuid
   row None
@@ -1774,6 +1900,7 @@ SignInSql.PurgeTeamNow
 
 SignInSql.RecordAddressChange
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1785,6 +1912,7 @@ SignInSql.RecordAddressChange
 
 SignInSql.RecordBreakGlassOpened
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1796,6 +1924,7 @@ SignInSql.RecordBreakGlassOpened
 
 SignInSql.RecordBreakGlassTold
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1807,6 +1936,7 @@ SignInSql.RecordBreakGlassTold
 
 SignInSql.RecordEnrolment
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1818,6 +1948,7 @@ SignInSql.RecordEnrolment
 
 SignInSql.RecordHandOver
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1829,6 +1960,7 @@ SignInSql.RecordHandOver
 
 SignInSql.RecordJoin
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1840,6 +1972,7 @@ SignInSql.RecordJoin
 
 SignInSql.RecordPasskeyAdded
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1851,6 +1984,7 @@ SignInSql.RecordPasskeyAdded
 
 SignInSql.RecordPasskeyRemoved
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1862,6 +1996,7 @@ SignInSql.RecordPasskeyRemoved
 
 SignInSql.RecordPasskeyUse
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1873,6 +2008,7 @@ SignInSql.RecordPasskeyUse
 
 SignInSql.RecordRecovery
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1884,6 +2020,7 @@ SignInSql.RecordRecovery
 
 SignInSql.RecordRemoval
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1895,6 +2032,7 @@ SignInSql.RecordRemoval
 
 SignInSql.RecordRoleChange
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1906,6 +2044,7 @@ SignInSql.RecordRoleChange
 
 SignInSql.RecordSignIn
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1917,6 +2056,7 @@ SignInSql.RecordSignIn
 
 SignInSql.RecordSignOut
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1928,6 +2068,7 @@ SignInSql.RecordSignOut
 
 SignInSql.RecordSupportEnded
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1939,6 +2080,7 @@ SignInSql.RecordSupportEnded
 
 SignInSql.RecordSupportGranted
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1950,6 +2092,7 @@ SignInSql.RecordSupportGranted
 
 SignInSql.RecordTeamPurgeNow
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1961,6 +2104,7 @@ SignInSql.RecordTeamPurgeNow
 
 SignInSql.RecordTeamRestored
   file Data/SignInSql.cs
+  security Ordinary
   arguments SecurityEvent
     @Detail text
     @Id uuid
@@ -1972,6 +2116,7 @@ SignInSql.RecordTeamRestored
 
 SignInSql.RecoverableAccount
   file Data/SignInSql.cs
+  security Read
   arguments Address
     @Email text
     @team uuid
@@ -1982,6 +2127,7 @@ SignInSql.RecoverableAccount
 
 SignInSql.Recoveries
   file Data/SignInSql.cs
+  security Read
   arguments Since
     @From timestamptz
     @team uuid
@@ -1992,6 +2138,7 @@ SignInSql.Recoveries
 
 SignInSql.RecoveriesOfAccount
   file Data/SignInSql.cs
+  security Read
   arguments RecoveriesOf
     @Since timestamptz
     @team uuid
@@ -2003,6 +2150,7 @@ SignInSql.RecoveriesOfAccount
 
 SignInSql.RecoveryToUse
   file Data/SignInSql.cs
+  security Read
   arguments RecoveryAt
     @team uuid
     @TokenHash bytea
@@ -2018,6 +2166,7 @@ SignInSql.RecoveryToUse
 
 SignInSql.RemoveMembership
   file Data/SignInSql.cs
+  security Critical
   arguments MembershipGone
     @Membership uuid
     @Role text
@@ -2030,6 +2179,7 @@ SignInSql.RemoveMembership
 
 SignInSql.RemovePasses
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountId
     @Id uuid
     @team uuid
@@ -2040,6 +2190,7 @@ SignInSql.RemovePasses
 
 SignInSql.RemovePasskey
   file Data/SignInSql.cs
+  security Critical
   arguments PasskeyOf
     @Passkey uuid
     @team uuid
@@ -2051,6 +2202,7 @@ SignInSql.RemovePasskey
 
 SignInSql.RemovePasskeys
   file Data/SignInSql.cs
+  security Critical
   arguments AccountId
     @Id uuid
     @team uuid
@@ -2061,6 +2213,7 @@ SignInSql.RemovePasskeys
 
 SignInSql.RemoveSupportPerson
   file Data/SignInSql.cs
+  security Critical
   arguments SupportPersonId
     @Id uuid
     @team uuid
@@ -2070,6 +2223,7 @@ SignInSql.RemoveSupportPerson
 
 SignInSql.RemoveTeamPasses
   file Data/SignInSql.cs
+  security Ordinary
   arguments AccountInTeam
     @Team uuid
     @User uuid
@@ -2080,6 +2234,7 @@ SignInSql.RemoveTeamPasses
 
 SignInSql.RenamePasskey
   file Data/SignInSql.cs
+  security Ordinary
   arguments PasskeyName
     @Label text
     @Passkey uuid
@@ -2092,6 +2247,7 @@ SignInSql.RenamePasskey
 
 SignInSql.RestoreTeam
   file Data/SignInSql.cs
+  security Critical
   arguments TeamAt
     @Team uuid
   row None
@@ -2101,6 +2257,7 @@ SignInSql.RestoreTeam
 
 SignInSql.RevokeInvitation
   file Data/SignInSql.cs
+  security Critical
   arguments InvitationOf
     @Invitation uuid
     @Team uuid
@@ -2114,6 +2271,7 @@ SignInSql.RevokeInvitation
 
 SignInSql.RevokeInvitationsMadeBy
   file Data/SignInSql.cs
+  security Critical
   arguments InvitationsMadeBy
     @Kept text[]
     @Person uuid
@@ -2129,6 +2287,7 @@ SignInSql.RevokeInvitationsMadeBy
 
 SignInSql.RevokeInvitationsOfMember
   file Data/SignInSql.cs
+  security Critical
   arguments MemberInvitations
     @Person uuid
     @Team uuid
@@ -2149,6 +2308,7 @@ SignInSql.RevokeInvitationsOfMember
 
 SignInSql.ShareAccount
   file Data/SignInSql.cs
+  security Read
   arguments AccountId
     @Id uuid
     @team uuid
@@ -2159,6 +2319,7 @@ SignInSql.ShareAccount
 
 SignInSql.ShareRegistryRow
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row Taken
@@ -2168,6 +2329,7 @@ SignInSql.ShareRegistryRow
 
 SignInSql.SpendAssertion
   file Data/SignInSql.cs
+  security Ordinary
   arguments CeremonyId
     @Ceremony uuid
     @team uuid
@@ -2181,6 +2343,7 @@ SignInSql.SpendAssertion
 
 SignInSql.SpendCode
   file Data/SignInSql.cs
+  security Ordinary
   arguments CodeAt
     @CodeHash bytea
     @team uuid
@@ -2196,6 +2359,7 @@ SignInSql.SpendCode
 
 SignInSql.SpendInvitationCeremony
   file Data/SignInSql.cs
+  security Ordinary
   arguments CeremonyId
     @Ceremony uuid
     @team uuid
@@ -2212,6 +2376,7 @@ SignInSql.SpendInvitationCeremony
 
 SignInSql.SpendNewPasskeyCeremony
   file Data/SignInSql.cs
+  security Ordinary
   arguments CeremonyOf
     @Ceremony uuid
     @team uuid
@@ -2226,6 +2391,7 @@ SignInSql.SpendNewPasskeyCeremony
 
 SignInSql.SpendRecoveryCeremony
   file Data/SignInSql.cs
+  security Ordinary
   arguments CeremonyId
     @Ceremony uuid
     @team uuid
@@ -2240,6 +2406,7 @@ SignInSql.SpendRecoveryCeremony
 
 SignInSql.StartAction
   file Data/SignInSql.cs
+  security Ordinary
   arguments ActionStart
     @Action uuid
     @Execution text
@@ -2250,6 +2417,7 @@ SignInSql.StartAction
 
 SignInSql.SupportList
   file Data/SignInSql.cs
+  security Read
   arguments None
     @team uuid
   row SupportListRow
@@ -2265,6 +2433,7 @@ SignInSql.SupportList
 
 SignInSql.SupportPeople
   file Data/SignInSql.cs
+  security Read
   arguments None
     @team uuid
   row SupportPersonRow
@@ -2278,6 +2447,7 @@ SignInSql.SupportPeople
 
 SignInSql.SupportPerson
   file Data/SignInSql.cs
+  security Read
   arguments SupportPersonId
     @Id uuid
     @team uuid
@@ -2289,6 +2459,7 @@ SignInSql.SupportPerson
 
 SignInSql.SupportTeamPerson
   file Data/SignInSql.cs
+  security Read
   arguments SupportPersonAt
     @SupportPerson uuid
     @Team uuid
@@ -2304,6 +2475,7 @@ SignInSql.SupportTeamPerson
 
 SignInSql.TakeAction
   file Data/SignInSql.cs
+  security Read
   arguments None
     @team uuid
   row ActionWaiting
@@ -2342,6 +2514,7 @@ SignInSql.TakeAction
 
 SignInSql.TargetMembership
   file Data/SignInSql.cs
+  security Read
   arguments MembershipOf
     @Membership uuid
     @Team uuid
@@ -2359,6 +2532,7 @@ SignInSql.TargetMembership
 
 SignInSql.TeamInRegistry
   file Data/SignInSql.cs
+  security Read
   arguments TeamAt
     @Team uuid
   row RegisteredTeamRow
@@ -2369,6 +2543,7 @@ SignInSql.TeamInRegistry
 
 SignInSql.UseAddressChange
   file Data/SignInSql.cs
+  security Ordinary
   arguments AddressChangeOf
     @Id uuid
     @team uuid
@@ -2382,6 +2557,7 @@ SignInSql.UseAddressChange
 
 SignInSql.UseRecovery
   file Data/SignInSql.cs
+  security Ordinary
   arguments RecoveryOf
     @Id uuid
     @team uuid
@@ -2395,6 +2571,7 @@ SignInSql.UseRecovery
 
 SignInSql.ViewSession
   file Data/SignInSql.cs
+  security Read
   arguments ViewAt
     @BindingHash bytea
     @team uuid
@@ -2414,6 +2591,7 @@ SignInSql.ViewSession
 
 SystemSql.ClearInvitationAddresses
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row None
@@ -2424,6 +2602,7 @@ SystemSql.ClearInvitationAddresses
 
 SystemSql.DeleteAgedAuditEntries
   file Data/SystemSql.cs
+  security Ordinary
   arguments AtMost
     @Most integer
     @team uuid
@@ -2435,6 +2614,7 @@ SystemSql.DeleteAgedAuditEntries
 
 SystemSql.NextTeam
   file Data/SystemSql.cs
+  security Read
   arguments TeamAfter
     @After uuid
     @team uuid
@@ -2445,6 +2625,7 @@ SystemSql.NextTeam
 
 SystemSql.SweepAddressChange
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row SweptRow
@@ -2468,6 +2649,7 @@ SystemSql.SweepAddressChange
 
 SystemSql.SweepCeremony
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row SweptRow
@@ -2489,6 +2671,7 @@ SystemSql.SweepCeremony
 
 SystemSql.SweepCode
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row SweptRow
@@ -2510,6 +2693,7 @@ SystemSql.SweepCode
 
 SystemSql.SweepPass
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row SweptRow
@@ -2531,6 +2715,7 @@ SystemSql.SweepPass
 
 SystemSql.SweepRecovery
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row SweptRow
@@ -2554,6 +2739,7 @@ SystemSql.SweepRecovery
 
 SystemSql.SweepSignIn
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row SweptRow
@@ -2575,6 +2761,7 @@ SystemSql.SweepSignIn
 
 SystemSql.SweepSignInUse
   file Data/SystemSql.cs
+  security Ordinary
   arguments None
     @team uuid
   row SweptRow
@@ -2596,6 +2783,7 @@ SystemSql.SweepSignInUse
 
 TeamSql.PersonName
   file Data/TeamSql.cs
+  security Read
   arguments PersonAt
     @Person uuid
     @team uuid

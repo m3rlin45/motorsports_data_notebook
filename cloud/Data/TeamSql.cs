@@ -3,7 +3,7 @@ namespace InfernoCloud.Data;
 public static class TeamSql
 {
 
-    public static readonly Statement<PersonAt, Named> PersonName = Statement<PersonAt, Named>.Of(
+    public static readonly Statement<PersonAt, Named> PersonName = Statement<PersonAt, Named>.Read(
         "select p.name from team.person p where p.team_id = @team and p.id = @Person"
     );
 }
