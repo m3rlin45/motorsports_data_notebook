@@ -1002,8 +1002,11 @@ Check the shipping arm against `lapsim/served.py` and §2.7.
    the raw car's layouts. A car without wet observations can borrow the
    car model's estimate. Recompute these estimates inside each fold.
    A typed time replaces the prefill when scoring pressure.
-3. Keep a logged out-lap whenever reachable at this track through the
-   condition chain. Otherwise simulate it at the flying setting (#377).
+3. Simulate the out-lap from the pit exit join to the line at warm-up
+   use (#377). Match the time over the same final distance on measured
+   out-laps. Prefer the raw car's layout and condition, then its other
+   layouts and then the other cars sharing its model. If there is no
+   estimate use the flying setting. No measured out-lap replaces the run.
 4. Retain logged entries alongside simulated ones. Keep the pooled FJ
    logged. Select by provenance and key. Mirror the order in all ports.
 

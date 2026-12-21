@@ -1,6 +1,6 @@
 {
   "schema_version": 5,
-  "fit_at_utc": "2026-12-21T07:28:40+00:00",
+  "fit_at_utc": "2026-12-21T07:34:45+00:00",
   "data_through_date": "2026-11-28",
   "data_through_local": "2026-11-28 11:17 JST",
   "car_aliases": {
@@ -3036,6 +3036,36 @@
       }
     },
     {
+      "track_canonical": "fuji",
+      "car": "Inferno 86",
+      "condition": "dry",
+      "outlap_moving_s": 161.4709,
+      "outlap_g2": 3.257642272764069,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.3052471592018393,
+        "fr": 3.0211870824542992,
+        "rl": 3.4713996912170466,
+        "rr": 3.2327351581830897
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "fuji",
+      "car": "Inferno 86",
+      "condition": "wet",
+      "outlap_moving_s": 196.5645,
+      "outlap_g2": 1.607532994321351,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 1.488602725912319,
+        "fr": 1.4217778623128634,
+        "rl": 1.787103773075202,
+        "rr": 1.7326476159850197
+      },
+      "source": "sim"
+    },
+    {
       "track_canonical": "motegi",
       "car": "Inferno 86",
       "condition": "dry",
@@ -3050,6 +3080,36 @@
       }
     },
     {
+      "track_canonical": "motegi",
+      "car": "Inferno 86",
+      "condition": "dry",
+      "outlap_moving_s": 171.78070000000002,
+      "outlap_g2": 3.389548983324551,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.1904073716963506,
+        "fr": 3.068438156463401,
+        "rl": 3.698263558945958,
+        "rr": 3.601086846192494
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "motegi",
+      "car": "Inferno 86",
+      "condition": "wet",
+      "outlap_moving_s": 221.00420000000003,
+      "outlap_g2": 1.6093047606783015,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 1.381572263659645,
+        "fr": 1.3576977851810954,
+        "rl": 1.8582419995334853,
+        "rr": 1.83970699433898
+      },
+      "source": "sim"
+    },
+    {
       "track_canonical": "sodegaura",
       "car": "Inferno 86",
       "condition": "dry",
@@ -3062,6 +3122,36 @@
         "rl": 2.7526629131292077,
         "rr": 2.658450869822488
       }
+    },
+    {
+      "track_canonical": "sodegaura",
+      "car": "Inferno 86",
+      "condition": "dry",
+      "outlap_moving_s": 118.95927999999999,
+      "outlap_g2": 2.367738641533437,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 2.2677877294379534,
+        "fr": 2.219457029171213,
+        "rl": 2.506783168571506,
+        "rr": 2.4769266389530755
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "sodegaura",
+      "car": "Inferno 86",
+      "condition": "wet",
+      "outlap_moving_s": 146.8202,
+      "outlap_g2": 1.0927120942015425,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 1.0116647338201823,
+        "fr": 0.9981337141886285,
+        "rl": 1.185505385460921,
+        "rr": 1.175544543336438
+      },
+      "source": "sim"
     },
     {
       "track_canonical": "suzuka",
@@ -3081,14 +3171,14 @@
       "track_canonical": "suzuka",
       "car": "Inferno 86",
       "condition": "dry",
-      "outlap_moving_s": 170.59860353386853,
-      "outlap_g2": 4.993711654125209,
+      "outlap_moving_s": 181.23229999999998,
+      "outlap_g2": 4.145140498995855,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 5.028581532376518,
-        "fr": 5.0845451776168025,
-        "rl": 4.9043856797334255,
-        "rr": 4.95733422677409
+        "fl": 4.152322043291972,
+        "fr": 4.134729386128272,
+        "rl": 4.151844446805381,
+        "rr": 4.141666119757796
       },
       "source": "sim"
     },
@@ -3096,14 +3186,14 @@
       "track_canonical": "suzuka",
       "car": "Inferno 86",
       "condition": "wet",
-      "outlap_moving_s": 193.65663626188237,
-      "outlap_g2": 3.349723870887116,
+      "outlap_moving_s": 225.7679,
+      "outlap_g2": 2.059152391213473,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.3180656699430577,
-        "fr": 3.292343417366407,
-        "rl": 3.4043740199608536,
-        "rr": 3.384112376278147
+        "fl": 1.9893640542252153,
+        "fr": 1.9780361965348123,
+        "rl": 2.139610082970516,
+        "rr": 2.129599231123348
       },
       "source": "sim"
     },
@@ -3152,6 +3242,21 @@
     {
       "track_canonical": "tsukuba_2000",
       "car": "Inferno 86",
+      "condition": "dry",
+      "outlap_moving_s": 92.86341,
+      "outlap_g2": 2.3687333496627954,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 2.300029184852682,
+        "fr": 2.15624925951755,
+        "rl": 2.5738714739427913,
+        "rr": 2.4447834803381587
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "tsukuba_2000",
+      "car": "Inferno 86",
       "condition": "wet",
       "outlap_moving_s": 110.79899597167969,
       "outlap_g2": 1.9071601604324222,
@@ -3162,6 +3267,21 @@
         "rl": 2.176387746426931,
         "rr": 2.0404611428771378
       }
+    },
+    {
+      "track_canonical": "tsukuba_2000",
+      "car": "Inferno 86",
+      "condition": "wet",
+      "outlap_moving_s": 99.27792,
+      "outlap_g2": 1.8970207248639506,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 1.815205993384532,
+        "fr": 1.7231705595302425,
+        "rl": 2.066160852352276,
+        "rr": 1.983545494188752
+      },
+      "source": "sim"
     }
   ],
   "lap_time_typ_by_track_car_cond": [
@@ -7686,6 +7806,36 @@
   "outlap_typ_by_track_raw_car_cond": [
     {
       "track_canonical": "fuji",
+      "car": "KK-F",
+      "condition": "dry",
+      "outlap_moving_s": 150.4973,
+      "outlap_g2": 4.21600615192443,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.6188210810506143,
+        "fr": 3.0460816260881187,
+        "rl": 5.480862263587881,
+        "rr": 4.718259636971105
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "fuji",
+      "car": "KK-F",
+      "condition": "wet",
+      "outlap_moving_s": 156.8761,
+      "outlap_g2": 3.610284989082746,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.016932372750667,
+        "fr": 2.603740983719487,
+        "rl": 4.682212248124715,
+        "rr": 4.138254351736114
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "fuji",
       "car": "KK-F-V2",
       "condition": "dry",
       "outlap_moving_s": 141.92949676513672,
@@ -7697,6 +7847,36 @@
         "rl": 6.77063587151096,
         "rr": 5.773678401732294
       }
+    },
+    {
+      "track_canonical": "fuji",
+      "car": "KK-F-V2",
+      "condition": "dry",
+      "outlap_moving_s": 146.3672,
+      "outlap_g2": 4.710726612853941,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 4.070380322811851,
+        "fr": 3.379004604667402,
+        "rl": 6.155656401572554,
+        "rr": 5.237865122363955
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "fuji",
+      "car": "KK-F-V2",
+      "condition": "wet",
+      "outlap_moving_s": 155.9554,
+      "outlap_g2": 3.722786398025735,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.084786991709891,
+        "fr": 2.662764696785687,
+        "rl": 4.84820989429328,
+        "rr": 4.295384009314081
+      },
+      "source": "sim"
     },
     {
       "track_canonical": "fuji",
@@ -7715,6 +7895,21 @@
     {
       "track_canonical": "fuji",
       "car": "KK-SII",
+      "condition": "dry",
+      "outlap_moving_s": 156.3195,
+      "outlap_g2": 3.6545780367753995,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.074451771982579,
+        "fr": 2.641223109199815,
+        "rl": 4.737906806460537,
+        "rr": 4.164730459458666
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "fuji",
+      "car": "KK-SII",
       "condition": "wet",
       "outlap_moving_s": 172.04199981689453,
       "outlap_g2": 2.761601255701924,
@@ -7727,17 +7922,32 @@
       }
     },
     {
+      "track_canonical": "fuji",
+      "car": "KK-SII",
+      "condition": "wet",
+      "outlap_moving_s": 169.7208,
+      "outlap_g2": 2.7155223557109447,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 2.17630474455118,
+        "fr": 1.9438731526344581,
+        "rl": 3.522097388392244,
+        "rr": 3.219814137265897
+      },
+      "source": "sim"
+    },
+    {
       "track_canonical": "motegi",
       "car": "KK-F",
       "condition": "dry",
-      "outlap_moving_s": 153.94296010641494,
-      "outlap_g2": 4.798789913513579,
+      "outlap_moving_s": 161.12259999999998,
+      "outlap_g2": 4.195127829631458,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.8227936307375514,
-        "fr": 3.545308854764269,
-        "rl": 6.083360505247959,
-        "rr": 5.743696663304536
+        "fl": 3.267754714488201,
+        "fr": 3.0538284659420016,
+        "rl": 5.359836106671362,
+        "rr": 5.099092031424265
       },
       "source": "sim"
     },
@@ -7745,14 +7955,14 @@
       "track_canonical": "motegi",
       "car": "KK-F",
       "condition": "wet",
-      "outlap_moving_s": 164.0122842988079,
-      "outlap_g2": 3.9793826212358248,
+      "outlap_moving_s": 168.90980000000002,
+      "outlap_g2": 3.6574086051397066,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.064865293559768,
-        "fr": 2.8810277101224093,
-        "rl": 5.096354933188028,
-        "rr": 4.875282548073095
+        "fl": 2.771947796132214,
+        "fr": 2.6190099550890262,
+        "rl": 4.710658039840404,
+        "rr": 4.528018629497184
       },
       "source": "sim"
     },
@@ -7760,14 +7970,14 @@
       "track_canonical": "motegi",
       "car": "KK-F-V2",
       "condition": "dry",
-      "outlap_moving_s": 152.5669038790287,
-      "outlap_g2": 5.014690747017037,
+      "outlap_moving_s": 158.85039999999998,
+      "outlap_g2": 4.450863865875775,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.962744880650811,
-        "fr": 3.6714295093049683,
-        "rl": 6.387031202577076,
-        "rr": 6.037557395535295
+        "fl": 3.4406280898106405,
+        "fr": 3.211768271191575,
+        "rl": 5.714103412882171,
+        "rr": 5.436955689618711
       },
       "source": "sim"
     },
@@ -7775,14 +7985,14 @@
       "track_canonical": "motegi",
       "car": "KK-F-V2",
       "condition": "wet",
-      "outlap_moving_s": 165.41392929178824,
-      "outlap_g2": 3.959854641010178,
+      "outlap_moving_s": 167.5611,
+      "outlap_g2": 3.81506737408816,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 2.9924468637538033,
-        "fr": 2.819213830609647,
-        "rl": 5.1164594685210805,
-        "rr": 4.911298401156181
+        "fl": 2.864538065559939,
+        "fr": 2.7041578169237313,
+        "rl": 4.941572961822775,
+        "rr": 4.750000652046195
       },
       "source": "sim"
     },
@@ -7790,14 +8000,14 @@
       "track_canonical": "motegi",
       "car": "KK-SII",
       "condition": "dry",
-      "outlap_moving_s": 155.79370717445357,
-      "outlap_g2": 4.6029865754907,
+      "outlap_moving_s": 163.6769,
+      "outlap_g2": 3.98443473840368,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.671452273650476,
-        "fr": 3.394631207414651,
-        "rl": 5.842890095352192,
-        "rr": 5.502972725545483
+        "fl": 3.0946600590162254,
+        "fr": 2.8984731099349745,
+        "rl": 5.091548901173487,
+        "rr": 4.853056883490031
       },
       "source": "sim"
     },
@@ -7805,14 +8015,14 @@
       "track_canonical": "motegi",
       "car": "KK-SII",
       "condition": "wet",
-      "outlap_moving_s": 171.77124249438543,
-      "outlap_g2": 3.4674627840348444,
+      "outlap_moving_s": 179.87650000000002,
+      "outlap_g2": 3.049494484102424,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 2.62426040961218,
-        "fr": 2.482269662423341,
-        "rl": 4.466635950973168,
-        "rr": 4.296685113130689
+        "fl": 2.254424490594923,
+        "fr": 2.1510903095554323,
+        "rl": 3.957940341048819,
+        "rr": 3.834522795210522
       },
       "source": "sim"
     },
@@ -7820,14 +8030,14 @@
       "track_canonical": "sodegaura",
       "car": "KK-F",
       "condition": "dry",
-      "outlap_moving_s": 103.57624496147739,
-      "outlap_g2": 4.141902041759089,
+      "outlap_moving_s": 107.71119999999999,
+      "outlap_g2": 3.5433614225258054,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.320065590190936,
-        "fr": 3.1748636642856063,
-        "rl": 5.1185395632746635,
-        "rr": 4.954139349285149
+        "fl": 2.7908286890869674,
+        "fr": 2.6690203505865964,
+        "rl": 4.4231090508757065,
+        "rr": 4.290487599553951
       },
       "source": "sim"
     },
@@ -7835,14 +8045,14 @@
       "track_canonical": "sodegaura",
       "car": "KK-F",
       "condition": "wet",
-      "outlap_moving_s": 109.33707869939859,
-      "outlap_g2": 3.355052237821251,
+      "outlap_moving_s": 112.16248,
+      "outlap_g2": 3.047066863394126,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 2.6319157970878804,
-        "fr": 2.5112480620983257,
-        "rl": 4.204677871213735,
-        "rr": 4.072367220885061
+        "fl": 2.36559541029799,
+        "fr": 2.2591431599772687,
+        "rl": 3.8409079389371796,
+        "rr": 3.722620944364065
       },
       "source": "sim"
     },
@@ -7850,14 +8060,14 @@
       "track_canonical": "sodegaura",
       "car": "KK-F-V2",
       "condition": "dry",
-      "outlap_moving_s": 103.17776552170997,
-      "outlap_g2": 4.2260733541177755,
+      "outlap_moving_s": 106.72924,
+      "outlap_g2": 3.715650770195445,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.349202423125384,
-        "fr": 3.1927891817425023,
-        "rl": 5.267279239016068,
-        "rr": 5.095022572587147
+        "fl": 2.922842696981869,
+        "fr": 2.7757073799129244,
+        "rl": 4.662142122053898,
+        "rr": 4.501910881833089
       },
       "source": "sim"
     },
@@ -7865,14 +8075,14 @@
       "track_canonical": "sodegaura",
       "car": "KK-F-V2",
       "condition": "wet",
-      "outlap_moving_s": 110.5422476088975,
-      "outlap_g2": 3.2499500483555015,
+      "outlap_moving_s": 111.80453,
+      "outlap_g2": 3.1182043895111238,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 2.513053683922561,
-        "fr": 2.3972233541893715,
-        "rl": 4.10922278866304,
-        "rr": 3.9803003666470342
+        "fl": 2.4044541190880757,
+        "fr": 2.2982032828035193,
+        "rl": 3.9444318587946485,
+        "rr": 3.8257282973582516
       },
       "source": "sim"
     },
@@ -7880,14 +8090,14 @@
       "track_canonical": "sodegaura",
       "car": "KK-SII",
       "condition": "dry",
-      "outlap_moving_s": 104.59871469002583,
-      "outlap_g2": 3.970574125753149,
+      "outlap_moving_s": 110.25689,
+      "outlap_g2": 3.2358232464483088,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 3.1789067828702167,
-        "fr": 3.0505661356478093,
-        "rl": 4.896554019589461,
-        "rr": 4.756269564905109
+        "fl": 2.5429151608852436,
+        "fr": 2.4333637807183477,
+        "rl": 4.042099454317007,
+        "rr": 3.9249145898726367
       },
       "source": "sim"
     },
@@ -7895,14 +8105,74 @@
       "track_canonical": "sodegaura",
       "car": "KK-SII",
       "condition": "wet",
-      "outlap_moving_s": 113.82208194841756,
-      "outlap_g2": 2.8716536950230935,
+      "outlap_moving_s": 118.58573,
+      "outlap_g2": 2.470984658815,
       "n_laps_used": 0,
       "outlap_q_by_corner": {
-        "fl": 2.228781335092704,
-        "fr": 2.133743960918664,
-        "rl": 3.613669703105469,
-        "rr": 3.5104197809755364
+        "fl": 1.8870935029997637,
+        "fr": 1.811603175157664,
+        "rl": 3.134779747229433,
+        "rr": 3.050462209873139
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "suzuka",
+      "car": "KK-F",
+      "condition": "dry",
+      "outlap_moving_s": 165.3036,
+      "outlap_g2": 5.6035471727816315,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 4.591815055869126,
+        "fr": 4.5350858401024015,
+        "rl": 6.6736634711912535,
+        "rr": 6.613624323963743
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "suzuka",
+      "car": "KK-F",
+      "condition": "wet",
+      "outlap_moving_s": 172.6969,
+      "outlap_g2": 4.883164756196804,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.9685571273575437,
+        "fr": 3.90783414142636,
+        "rl": 5.863490237151078,
+        "rr": 5.792777518852232
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "suzuka",
+      "car": "KK-F-V2",
+      "condition": "dry",
+      "outlap_moving_s": 161.7688,
+      "outlap_g2": 6.060091201679685,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 4.9442688549233536,
+        "fr": 4.896812276824758,
+        "rl": 7.219943481485976,
+        "rr": 7.179340193484652
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "suzuka",
+      "car": "KK-F-V2",
+      "condition": "wet",
+      "outlap_moving_s": 171.7474,
+      "outlap_g2": 5.0120545847718985,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 4.049032683967599,
+        "fr": 3.985613770222587,
+        "rl": 6.045794243431897,
+        "rr": 5.96777764146551
       },
       "source": "sim"
     },
@@ -7921,6 +8191,36 @@
       }
     },
     {
+      "track_canonical": "suzuka",
+      "car": "KK-SII",
+      "condition": "dry",
+      "outlap_moving_s": 163.2986,
+      "outlap_g2": 5.788975711373125,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 4.735368825613628,
+        "fr": 4.731229306098753,
+        "rl": 6.836047384058047,
+        "rr": 6.85325732972207
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "suzuka",
+      "car": "KK-SII",
+      "condition": "wet",
+      "outlap_moving_s": 185.00459999999998,
+      "outlap_g2": 3.922791383288894,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.157287579438027,
+        "fr": 3.1053300449997705,
+        "rl": 4.748826182745932,
+        "rr": 4.679721725971846
+      },
+      "source": "sim"
+    },
+    {
       "track_canonical": "tsukuba_2000",
       "car": "KK-F",
       "condition": "dry",
@@ -7933,6 +8233,21 @@
         "rl": 7.145629137286822,
         "rr": 5.857515185785726
       }
+    },
+    {
+      "track_canonical": "tsukuba_2000",
+      "car": "KK-F",
+      "condition": "dry",
+      "outlap_moving_s": 75.17793999999999,
+      "outlap_g2": 4.838671723488227,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 4.159222770906868,
+        "fr": 3.438095306823556,
+        "rl": 6.3817142656326205,
+        "rr": 5.3756545505898625
+      },
+      "source": "sim"
     },
     {
       "track_canonical": "tsukuba_2000",
@@ -7950,6 +8265,21 @@
     },
     {
       "track_canonical": "tsukuba_2000",
+      "car": "KK-F",
+      "condition": "wet",
+      "outlap_moving_s": 79.7796,
+      "outlap_g2": 3.9758404143435118,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.3061730093959647,
+        "fr": 2.8490276995383366,
+        "rl": 5.196767889463731,
+        "rr": 4.551393058976016
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "tsukuba_2000",
       "car": "KK-F-V2",
       "condition": "dry",
       "outlap_moving_s": 69.03799438476562,
@@ -7961,6 +8291,36 @@
         "rl": 7.298388055122311,
         "rr": 6.247339551310397
       }
+    },
+    {
+      "track_canonical": "tsukuba_2000",
+      "car": "KK-F-V2",
+      "condition": "dry",
+      "outlap_moving_s": 76.61025,
+      "outlap_g2": 4.5889640909218885,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.850157363801268,
+        "fr": 3.2595622753521694,
+        "rl": 6.037796948470688,
+        "rr": 5.208339776063428
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "tsukuba_2000",
+      "car": "KK-F-V2",
+      "condition": "wet",
+      "outlap_moving_s": 79.4553,
+      "outlap_g2": 4.06896201957053,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.358307049924783,
+        "fr": 2.902895257490201,
+        "rl": 5.328179279071648,
+        "rr": 4.686466491795489
+      },
+      "source": "sim"
     },
     {
       "track_canonical": "tsukuba_2000",
@@ -7979,6 +8339,21 @@
     {
       "track_canonical": "tsukuba_2000",
       "car": "KK-SII",
+      "condition": "dry",
+      "outlap_moving_s": 79.09985,
+      "outlap_g2": 4.082901319475507,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 3.4259344790499253,
+        "fr": 2.9277699893821247,
+        "rl": 5.338982994692864,
+        "rr": 4.638917814777115
+      },
+      "source": "sim"
+    },
+    {
+      "track_canonical": "tsukuba_2000",
+      "car": "KK-SII",
       "condition": "wet",
       "outlap_moving_s": 73.75799560546875,
       "outlap_g2": 4.284494599727109,
@@ -7989,6 +8364,21 @@
         "rl": 5.898644146542995,
         "rr": 4.694126669388224
       }
+    },
+    {
+      "track_canonical": "tsukuba_2000",
+      "car": "KK-SII",
+      "condition": "wet",
+      "outlap_moving_s": 83.23829,
+      "outlap_g2": 3.4625302960909363,
+      "n_laps_used": 0,
+      "outlap_q_by_corner": {
+        "fl": 2.833271664578375,
+        "fr": 2.4922424470839677,
+        "rl": 4.500488083788703,
+        "rr": 4.024118988912699
+      },
+      "source": "sim"
     }
   ],
   "lap_time_typ_by_track_raw_car_cond": [
@@ -8334,8 +8724,8 @@
   "simulation": {
     "placed": true,
     "export": {
-      "at_utc": "2026-12-21T07:25:42+00:00",
-      "commit": "d585458e4c430b3de4b90ad5c1aedf4dc5675db7",
+      "at_utc": "2026-12-21T07:31:25+00:00",
+      "commit": "8d4a2047aa9d79fab521866260e383f21ae0565f",
       "dataset_sessions": 435
     },
     "conditions": [
@@ -8343,7 +8733,8 @@
       "wet"
     ],
     "rules": {
-      "outlap": "sim",
+      "outlap": "always",
+      "outlap_use": "warm_up",
       "rows": "raw",
       "wet_lap_time": "wet_fed",
       "digits": 7
@@ -8354,140 +8745,220 @@
         "layout_id": "fuji_gp",
         "car": "Inferno 86",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7237497,
+          "wet": 0.3721203
+        }
       },
       {
         "track_canonical": "motegi",
         "layout_id": "motegi_full",
         "car": "Inferno 86",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7939483,
+          "wet": 0.3721203
+        }
       },
       {
         "track_canonical": "sodegaura",
         "layout_id": "sodegaura",
         "car": "Inferno 86",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.6303204,
+          "wet": 0.3248751
+        }
       },
       {
         "track_canonical": "suzuka",
         "layout_id": "suzuka_full",
         "car": "Inferno 86",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.6770351,
+          "wet": 0.3721203
+        }
       },
       {
         "track_canonical": "tsukuba_2000",
         "layout_id": "tsukuba_2000",
         "car": "Inferno 86",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.5016732,
+          "wet": 0.4193656
+        }
       },
       {
         "track_canonical": "fuji",
         "layout_id": "fuji_gp",
         "car": "KK-F",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7301387,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "motegi",
         "layout_id": "motegi_full",
         "car": "KK-F",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7301387,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "sodegaura",
         "layout_id": "sodegaura",
         "car": "KK-F",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7301387,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "suzuka",
         "layout_id": "suzuka_full",
         "car": "KK-F",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7101295,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "tsukuba_2000",
         "layout_id": "tsukuba_2000",
         "car": "KK-F",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7448294,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "fuji",
         "layout_id": "fuji_gp",
         "car": "KK-F-V2",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.7930609,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "motegi",
         "layout_id": "motegi_full",
         "car": "KK-F-V2",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.741022,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "sodegaura",
         "layout_id": "sodegaura",
         "car": "KK-F-V2",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.741022,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "suzuka",
         "layout_id": "suzuka_full",
         "car": "KK-F-V2",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.741022,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "tsukuba_2000",
         "layout_id": "tsukuba_2000",
         "car": "KK-F-V2",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.6889832,
+          "wet": 0.6185322
+        }
       },
       {
         "track_canonical": "fuji",
         "layout_id": "fuji_gp",
         "car": "KK-SII",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.6161308,
+          "wet": 0.4606682
+        }
       },
       {
         "track_canonical": "motegi",
         "layout_id": "motegi_full",
         "car": "KK-SII",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.6806385,
+          "wet": 0.4984048
+        }
       },
       {
         "track_canonical": "sodegaura",
         "layout_id": "sodegaura",
         "car": "KK-SII",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.6518866,
+          "wet": 0.4984048
+        }
       },
       {
         "track_canonical": "suzuka",
         "layout_id": "suzuka_full",
         "car": "KK-SII",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.731881,
+          "wet": 0.4984048
+        }
       },
       {
         "track_canonical": "tsukuba_2000",
         "layout_id": "tsukuba_2000",
         "car": "KK-SII",
         "dry": "sim",
-        "wet": "sim"
+        "wet": "sim",
+        "out_lap_use": {
+          "dry": 0.6231347,
+          "wet": 0.5361413
+        }
       }
     ],
     "logged_cells_moved": [],
@@ -8504,7 +8975,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8515,7 +8986,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8526,7 +8997,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8537,7 +9008,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8548,7 +9019,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8559,7 +9030,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8570,7 +9041,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8581,7 +9052,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8592,7 +9063,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8603,7 +9074,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8680,7 +9151,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8691,7 +9162,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8790,7 +9261,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8801,7 +9272,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8812,7 +9283,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8823,7 +9294,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8834,7 +9305,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8845,7 +9316,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8856,7 +9327,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8867,7 +9338,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8878,7 +9349,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8889,7 +9360,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8900,7 +9371,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8911,7 +9382,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8922,7 +9393,7 @@
       "condition": "dry",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     },
@@ -8933,7 +9404,7 @@
       "condition": "wet",
       "heat": "sim",
       "lap_time": "sim",
-      "outlap": "logged",
+      "outlap": "sim",
       "curve": "sim",
       "sim_only": false
     }

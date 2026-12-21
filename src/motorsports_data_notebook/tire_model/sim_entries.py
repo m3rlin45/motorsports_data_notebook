@@ -19,7 +19,10 @@ code the standing holdout's ``served`` arm is scored with.
   layout is the main layout of (its venue's ``default_layout``), in each of
   :data:`SIM_CONDITIONS`: the dry at the export's fed use, the wet at its
   wet fed use (``fed.wet``), the wet car run on the same track. Every cell
-  with a committed track and a car model so has a dry and a wet row.
+  with a committed track and a car model so has a dry and a wet row, and
+  its out-lap is the simulated one, driven at the export's out-lap use of
+  the condition (``warm_up``, #377; at the flying lap's use where the
+  export has none).
 - **What it says it did.** ``simulation`` records the export's making, the
   conditions, the rules and GSI's attribution; ``entry_coverage`` is, per
   cell the calculators offer, which kind of row each lookup answers with
@@ -241,7 +244,14 @@ def place_simulated(
             if how != srv.SIM:
                 notes[(track, raw, cond)] = how
         served_cells.append(
-            {"track_canonical": track, "layout_id": exp.layout_id, "car": raw, **why}
+            {
+                "track_canonical": track,
+                "layout_id": exp.layout_id,
+                "car": raw,
+                **why,
+                # the conditions whose out-lap is driven at an out-lap use (#377)
+                "out_lap_use": {cond: float(use) for cond, (use, _b) in exp.warm_up.items()},
+            }
         )
     rows = coverage(out, before, notes, conditions)
     moved = unmoved(out, before, rows)
