@@ -1,11 +1,8 @@
 # Lap simulation data
 
-What the lap simulation (`src/motorsports_data_notebook/tire_model/lapsim/`,
-`docs/tire_model.md` §2.12) produces that other code is built from. The
-gates' reports and caches are not here: they go to `workspace/lapsim/`.
-`exports/` (the simulated laps the pressure model's simulated entries are
-made from) and `cars/` (the car models they are made from) are written
-together by `just tire-lapsim export-entries` (`lapsim/sim_export.py`).
+See [the model](../../docs/tire_model.md) §2.12 and the
+[evaluation workflow](../../docs/calculator_evaluation.md). Reports,
+raw tiles, fold tracks and caches belong under `workspace/lapsim/`.
 
 ## `tracks/`
 
@@ -15,17 +12,7 @@ the reference line, the curvature the heat chain reads
 pit exit's join (`meta.pit`) and the road's bank (`bank_rad`, `bank_flag`,
 `meta.bank`). `<layout>__wet.json` is the line driven on wet days, where a
 layout has the laps for one. A track is rebuilt by running the gate; the
-tracks of gate B3's folds (built from some cars' laps only) are caches and
-stay in `workspace/lapsim/tracks/folds/`.
-
-| file | layout |
-|---|---|
-| `fuji_gp.json` | Fuji Speedway, Grand Prix course |
-| `motegi_full.json` | Mobility Resort Motegi, road course |
-| `sodegaura.json` | Sodegaura Forest Raceway |
-| `suzuka_full.json` | Suzuka Circuit, full course |
-| `tsukuba_2000.json` | Tsukuba Circuit, Course 2000 |
-| `tsukuba_2000__wet.json` | the same, the line driven in the wet |
+tracks from restricted sets of laps stay under `workspace/lapsim/tracks/folds/`.
 
 ### Attribution: the road's bank
 
@@ -61,24 +48,11 @@ the processed elevation tiles used to bank the tracks.
 
 ## `cars/`
 
-One file per car, `<car>.json` (`Inferno_86.json`, `KK-F.json`,
-`KK-SII.json`), written by `just tire-lapsim export-entries` in the same
-run as `exports/`: the car model every export of the car's raw cars is
-solved with (the car fitted on all its laps, with its
-cornering limit, the driver's braking use, the typical use and the logged
-ranges of use put on it). A car here is a family: the KK-F-V2 is a
-powertrain of the KK-F, so `KK-F.json` holds both and an export names the
-powertrain it is solved for (`assumes.powertrain`). The files are not
-edited by hand: a change to the car fit lands by running the command
-again, and a retrain shows as a diff of these files. Numbers are to 7
-significant digits, as the export's, and keys are sorted.
-`CarModel.load` (`lapsim/car.py`) reads a file; nothing else reads them
-yet. Solved again from its file (`pace.build_table`), a car gives its
-exports again within the rounding: the lap time at the fed use the same
-to 0.0001 s on every export, and about 2 % of the binned numbers moved,
-most in the last digit and a few bins by up to 0.003 (m/s or g), as any
-change of one part in 10⁷ to the car moves them (a sample falls into the
-next one-second bin).
+`just tire-lapsim export-entries` writes the full fit and exports
+together. The KK-F family includes KK-F-V2 as a powertrain.
+`CarModel.load` reads the sorted, seven-significant-digit JSON.
+Rebuilding from a rounded model can move a sample across a bin.
+Never edit these files by hand.
 
 | key | what it holds |
 |---|---|
@@ -105,16 +79,11 @@ gate's report) and are not these.
 
 ## `survey/`
 
-Two circuits surveyed from public open data. Fuji Speedway's GP course and
-pit lane as surveyed from the air (#251):
-`fuji_gp.csv` and `fuji_gp_pit.csv`, one row per metre of a reference line
-with the asphalt's edges, the track limits, kerbs, height, grade and bank.
-Written by `just tire-lapsim survey-fuji`; not edited by hand. Derived from
-VIRTUAL SHIZUOKA 2019 LiDAR, Shizuoka Prefecture (静岡県), CC BY 4.0,
-processed. Okayama International Circuit's full course and pit lane
-(#558): `okayama_gp.csv` and `okayama_gp_pit.csv`, the same formats,
-written by `just tire-lapsim survey-okayama`; edges from the Okayama iBox orthophoto (Okayama
-Prefecture, CC BY 4.0, edited), heights from GSI's elevation tiles
-(出典：国土地理院ウェブサイト, 加工して作成); OpenStreetMap only seeds the search.
-The columns, the full attribution and the rules for working on them are in
-[`survey/README.md`](survey/README.md).
+Six course and pit surveys feed map assets. See [survey conventions,
+rebuild commands and credits](survey/README.md). Fuji uses processed
+VIRTUAL SHIZUOKA 2019 LiDAR, Shizuoka Prefecture (静岡県), CC BY 4.0.
+Okayama uses edited Okayama iBox orthophotos, Okayama Prefecture,
+CC BY 4.0, and GSI heights. OpenStreetMap contributors (ODbL) provided
+search seeds. Sodegaura, Suzuka, Motegi and Tsukuba use processed GSI
+photos and elevation tiles (出典：国土地理院ウェブサイト, 加工して作成).
+Retain each survey's full attribution on derived outputs.
