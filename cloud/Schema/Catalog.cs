@@ -47,6 +47,7 @@ public static class Catalog
         $"{Roles.OperatorSchema}.operator_ceremony",
         $"{Roles.OperatorSchema}.operator_action",
         $"{Roles.OperatorSchema}.operator_action_address",
+        $"{Roles.OperatorSchema}.security_ledger",
         Migrator.VersionTable,
         Migrator.PolicyTable,
         $"{Roles.SetupSchema}.script",
