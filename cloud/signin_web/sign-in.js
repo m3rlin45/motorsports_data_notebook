@@ -151,15 +151,10 @@ function again(status) {
 async function noRequest() {
   show("opening", false);
   show("no-app", true);
-  const app = await webApp();
-  if (app === null) {
+  if (!(await showAppLink("app"))) {
     problem(messages.unavailable);
     show("retry", true);
-    return;
   }
-  const link = document.getElementById("app");
-  link.href = app;
-  link.hidden = false;
 }
 
 function start() {
@@ -179,3 +174,6 @@ function start() {
 
 document.getElementById("retry").addEventListener("click", start);
 start();
+if (request !== null) {
+  showAppLink("app");
+}

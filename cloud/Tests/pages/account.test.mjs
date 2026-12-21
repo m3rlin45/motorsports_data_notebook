@@ -88,6 +88,7 @@ function load(page, { hash = "", answers = {}, get, create, browserCreate, parse
   const context = {
     atob,
     btoa,
+    URL,
     URLSearchParams,
     console,
     Date: class extends Date {
@@ -224,9 +225,9 @@ test("the account page signs in, reads the account with the pass, and lists its 
   const page = await signedIn({});
 
   assert.deepEqual(JSON.parse(JSON.stringify(page.asked)), [{ publicKey: { parsed: options } }]);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/account/read", "/api/account/teams-deleting"]);
-  assert.deepEqual(page.sent[2].body, { pass });
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish", "/api/account/read", "/api/account/teams-deleting"]);
   assert.deepEqual(page.sent[3].body, { pass });
+  assert.deepEqual(page.sent[4].body, { pass });
   assert.equal(page.shown("teams-deleting"), false);
   assert.equal(page.shown("ready"), false);
   assert.equal(page.shown("account"), true);
@@ -272,9 +273,9 @@ test("a new address is asked for with the pass, and the page says one thing what
   assert.equal(page.found.get("ask").disabled, true);
   await settle();
 
-  assert.deepEqual(page.sent[4].path, "/api/account/address/ask");
-  assert.deepEqual(page.sent[4].body, { pass, address: "Grace@Example.com" });
-  assert.equal(page.sent[4].init.headers["X-Inferno"], "1");
+  assert.deepEqual(page.sent.at(-1).path, "/api/account/address/ask");
+  assert.deepEqual(page.sent.at(-1).body, { pass, address: "Grace@Example.com" });
+  assert.equal(page.sent.at(-1).init.headers["X-Inferno"], "1");
   assert.equal(page.shown("sending"), false);
   assert.equal(page.shown("asked"), true);
   assert.equal(page.found.get("new-address").value, "");
@@ -351,11 +352,26 @@ test("a begin the service turned away as busy says so, and one that failed says 
   ]) {
     const page = load("account", { answers: { "/api/sign-in/begin": answer(status, { error: "busy" }) } });
     await settle();
-    assert.deepEqual(page.paths(), ["/api/sign-in/begin"]);
+    assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app"]);
     assert.match(page.text("problem"), said);
     assert.equal(page.shown("retry"), true);
     assert.equal(page.found.get("sign-in").disabled, true);
   }
+});
+
+test("account offers recovery before verification and a return to the canonical app", async () => {
+  const page = load("account", {
+    answers: {
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing" }),
+    },
+  });
+  await settle();
+  assert.equal(page.shown("ready"), true);
+  assert.equal(page.found.get("recover-account").href, "/recover");
+  assert.equal(page.shown("back-to-app"), true);
+  assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
+  assert.deepEqual(page.sent.at(-1).body, {});
 });
 
 test("an account with no events says so", async () => {
