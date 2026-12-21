@@ -189,7 +189,15 @@ public static class OperatorActionEntry
             json.WriteString("id", action.Id);
             json.WriteString("kind", action.Kind);
             json.WriteString("operator", action.Operator);
-            json.WriteString("approvedWith", action.ApprovedWith);
+            json.WriteString("session", action.Session);
+            if (action.ApprovedWith is { } historicalKey)
+            {
+                json.WriteString("approvedWith", historicalKey);
+            }
+            else
+            {
+                json.WriteString("approvalMethod", "iap");
+            }
             if (action.TeamId is { } team)
             {
                 json.WriteString("team", team);

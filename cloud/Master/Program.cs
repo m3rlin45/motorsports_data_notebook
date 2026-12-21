@@ -3,23 +3,19 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.Master;
 
-// The master tool (#434 B9; slice 8): the operator's service, a Cloud Run service of the one image behind
-// Identity-Aware Proxy on its own run.app address (infra/modules/platform/master.tf), which only a Google identity
-// granted access reaches. It serves its own pages (`MasterPages`) in every build, since it has no Hosting site,
-// and the pipeline's two routes; where it was told its environment and its database, its JSON API (`MasterApi`):
-// an operator's enrolment, sign-in with a security key, and their keys. Told its environment, it takes no request
-// without the assertion IAP signs for it (`IapAssertion`). The same program holds the command that lets an
-// operator's first key in, `enrol` (`MasterEnrolCommand`), started by its name as the first argument; started with
-// no command, it is the service.
+// The master tool runs behind IAP on its own Cloud Run address. Its pages and pipeline
+// probes can also be served without a deployment configured. The operator API is mapped
+// only when the service has both an IAP audience and a database.
 public sealed class MasterService
 {
     private MasterService() { }
 
     public static int Main(string[] args)
     {
-        if (args is [MasterEnrolCommand.Name, .. var arguments])
+        if (args is ["enrol", ..])
         {
-            return Command(cancel => MasterEnrolCommand.RunAsync(arguments, CommandDatabase, Console.Out, cancel));
+            Console.Error.WriteLine("Operator access is managed through Identity-Aware Proxy.");
+            return 2;
         }
 
         var builder = ServiceApp.CreateBuilder(args, ConnectionBudget.MasterPool);
@@ -42,7 +38,7 @@ public sealed class MasterService
         }
 
         app.MapPipelineRoutes("master");
-        if (deployment is not null && app.Services.GetService<MainDatabase>() is { } database)
+        if (deployment?.MasterIapAudience is not null && app.Services.GetService<MainDatabase>() is { } database)
         {
             app.MapMasterApi(deployment, database);
         }
@@ -50,27 +46,5 @@ public sealed class MasterService
         app.MapMasterPages();
         app.Run();
         return 0;
-    }
-
-    private static int Command(Func<CancellationToken, Task<int>> run)
-    {
-        using var stop = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, pressed) =>
-        {
-            pressed.Cancel = true;
-            stop.Cancel();
-        };
-        return run(stop.Token).GetAwaiter().GetResult();
-    }
-
-    private static MainDatabase? CommandDatabase()
-    {
-#if DEBUG
-        if (Deployment.FromEnvironment() == Deployment.Local)
-        {
-            return MainDatabase.FromLocalEnvironment(ConnectionBudget.Command);
-        }
-#endif
-        return MainDatabase.FromEnvironment(ConnectionBudget.Command);
     }
 }

@@ -1,31 +1,6 @@
-// The master tool's page (#434 B9; slice 8, pieces B2 and C): an operator's enrolment from the link
-// the master-enrol script printed, sign-in with a security key, the home page, a further key added
-// under a touch of one the operator has, and the operator's actions (a team made, the support list,
-// a break-glass opened and ended), each asked for, shown as the
-// one sentence the service made of it, and done on a touch of a key. One page, at /, for all of them.
-//
-// Nothing is kept in storage. The session is a cookie the page never sees (HttpOnly), sent with the
-// page's own requests alone (same-origin); IAP's own cookie goes with them the same way. Every
-// WebAuthn call is made in a press itself, with nothing awaited before it: Safari asks for a user's
-// gesture. Every text the service sends (an operator's name, a team's) is put in as text.
 "use strict";
 
-const texts = {
-  touch: "Follow your browser's security key prompt.",
-  secondKey: "Add a second key to continue. Store it separately.",
-  enrolGone: "Registration failed. Reopen your link or request a new one.",
-  refused: "Request failed.",
-  lost: "Connection failed. Reload and sign in to Google if prompted.",
-  approve: "Verify with an existing key.",
-  newKey: "Register your new key.",
-  added: "Security key registered.",
-  signedOut: "Signed out.",
-  asked: "Action ready for review.",
-  approved: "Approved. Job started.",
-  approvedOnly: "Approved. The job couldn't start.",
-  notStartedAgain: "The job still couldn't start.",
-  waiting: "Action pending. Check recent actions for updates.",
-};
+const reviewLifetime = 5 * 60 * 1000;
 
 function requestOf(body) {
   return {
@@ -47,89 +22,9 @@ async function post(path, body) {
   }
 }
 
-function enrolmentToken(hash) {
-  const match = /^#enrol=([A-Za-z0-9_-]{43})$/.exec(hash);
-  return match === null ? null : match[1];
-}
-
-function fromBase64Url(text) {
-  const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
-}
-
-function toBase64Url(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function creationOptions(json) {
-  if (typeof PublicKeyCredential !== "undefined" && typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function") {
-    return PublicKeyCredential.parseCreationOptionsFromJSON(json);
-  }
-  return {
-    ...json,
-    challenge: fromBase64Url(json.challenge),
-    user: { ...json.user, id: fromBase64Url(json.user.id) },
-    excludeCredentials: (json.excludeCredentials ?? []).map((c) => ({ ...c, id: fromBase64Url(c.id) })),
-  };
-}
-
-function requestOptions(json) {
-  if (typeof PublicKeyCredential !== "undefined" && typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function") {
-    return PublicKeyCredential.parseRequestOptionsFromJSON(json);
-  }
-  return {
-    ...json,
-    challenge: fromBase64Url(json.challenge),
-    allowCredentials: (json.allowCredentials ?? []).map((c) => ({ ...c, id: fromBase64Url(c.id) })),
-  };
-}
-
-function credentialJson(credential) {
-  if (typeof credential.toJSON === "function") {
-    return credential.toJSON();
-  }
-  const response = credential.response;
-  const json = {
-    id: credential.id,
-    rawId: toBase64Url(credential.rawId),
-    type: credential.type,
-    authenticatorAttachment: credential.authenticatorAttachment ?? undefined,
-    clientExtensionResults: credential.getClientExtensionResults ? credential.getClientExtensionResults() : {},
-    response: { clientDataJSON: toBase64Url(response.clientDataJSON) },
-  };
-  if (response.attestationObject !== undefined) {
-    json.response.attestationObject = toBase64Url(response.attestationObject);
-    json.response.transports = response.getTransports ? response.getTransports() : [];
-  } else {
-    json.response.authenticatorData = toBase64Url(response.authenticatorData);
-    json.response.signature = toBase64Url(response.signature);
-    json.response.userHandle = response.userHandle ? toBase64Url(response.userHandle) : undefined;
-  }
-  return json;
-}
-
-function when(text) {
-  return text === null ? "never" : new Date(text).toLocaleString();
-}
-
-function homeView(home) {
-  return {
-    name: home.name,
-    keys: home.keys.map((key) => "Key " + key.place + ": registered " + when(key.createdAt) + ", last used " + when(key.lastUsedAt)),
-    notice: home.secondKeyNeeded ? texts.secondKey : null,
-    teams: home.secondKeyNeeded || home.teams === null ? null : home.teams.map((team) => team.name + " (" + team.status + ")"),
-    canAddKey: home.keys.length < 4,
-  };
-}
-
 function actionLine(action) {
-  const line = action.what + " · " + action.operator + " · " + when(action.askedAt) + " (" + action.stands + ")";
+  const askedAt = new Date(action.askedAt).toLocaleString();
+  const line = action.what + " · " + action.operator + " · " + askedAt + " (" + action.stands + ")";
   return action.outcome === null ? line : line + ". " + action.outcome;
 }
 
@@ -139,321 +34,316 @@ function breakGlassBody(fields, ending) {
 }
 
 function choicesOf(items) {
-  return items.map((item) => ({ value: item.id, text: item.name + (item.status === undefined ? "" : " (" + item.status + ")") + " " + item.id }));
+  return items.map((item) => ({
+    value: item.id,
+    text: item.name + (item.status === undefined ? "" : " (" + item.status + ")") + " · " + item.id,
+  }));
 }
 
-function fieldsOf(entries) {
-  const fields = {};
-  for (const [name, value] of entries) {
-    fields[name] = String(value);
+function startConsole() {
+  const status = document.getElementById("said");
+  const element = (id) => document.getElementById(id);
+  const home = element("home");
+  const actionsPanel = element("actions");
+  const identity = element("identity");
+  const signInPanel = element("sign-in");
+  const signInButton = element("google-sign-in");
+  const signOutButton = element("sign-out");
+  const dialog = element("confirm");
+  const approveButton = element("approve-action");
+  const sentence = element("sentence");
+  const retry = element("not-started");
+
+  let active = true;
+  let working = false;
+  let review = null;
+  let reviewTimer;
+  let followTimer;
+
+  async function send(path, body) {
+    const answer = await post(path, body);
+    return active ? answer : { status: 0, body: null };
   }
-  return fields;
-}
 
-if (typeof document !== "undefined") {
-  const say = (text) => {
-    const element = document.getElementById("said");
-    element.textContent = text ?? "";
-    element.hidden = text === null;
-  };
-  const show = (id) => {
-    for (const section of ["enrolment", "sign-in", "home"]) {
-      document.getElementById(section).hidden = section !== id;
+  function say(text) {
+    status.textContent = text ?? "";
+    status.hidden = text === null;
+  }
+
+  function clearReview() {
+    review = null;
+    clearTimeout(reviewTimer);
+    sentence.textContent = "";
+    if (dialog.open) dialog.close();
+  }
+
+  function leaveConsole() {
+    clearReview();
+    clearTimeout(followTimer);
+    home.hidden = true;
+    identity.hidden = true;
+    retry.hidden = true;
+    element("name").textContent = "";
+    for (const id of ["teams", "support-list", "actions-list", "break-glass-team", "break-glass-person"]) {
+      element(id).replaceChildren();
     }
-  };
-  const press = (id, enabled) => {
-    document.getElementById(id).disabled = !enabled;
-  };
+    for (const id of ["make-team", "support-add", "break-glass"]) {
+      element(id).reset();
+    }
+  }
 
-  let enrolling = null;
-  let signingIn = null;
-  let approving = null;
-  let registering = null;
-  let asking = null;
+  function fail(status) {
+    leaveConsole();
+    signInPanel.hidden = status === 403;
+    if (status === 401) {
+      say("Your console session expired. Continue with Google to sign in.");
+    } else if (status === 403) {
+      say("Access was denied. Open the console with an authorized Google account.");
+    } else {
+      say("The console couldn't verify your session. Reload if Google asks you to sign in.");
+    }
+  }
 
-  const fill = (id, items) => {
-    const select = document.getElementById(id);
+  async function run(task) {
+    if (!active || working) return;
+    working = true;
+    actionsPanel.inert = true;
+    signInButton.disabled = signOutButton.disabled = approveButton.disabled = true;
+    try {
+      await task();
+    } catch {
+      fail(0);
+    } finally {
+      working = false;
+      actionsPanel.inert = false;
+      signInButton.disabled = signOutButton.disabled = approveButton.disabled = false;
+    }
+  }
+
+  function textList(id, lines, empty) {
+    element(id).replaceChildren(
+      ...(lines.length === 0 ? [empty] : lines).map((line) => Object.assign(document.createElement("li"), { textContent: line })),
+    );
+  }
+
+  function fill(id, items, placeholder) {
+    const select = element(id);
     const chosen = select.value;
-    select.replaceChildren(...choicesOf(items).map((choice) => Object.assign(document.createElement("option"), { value: choice.value, textContent: choice.text })));
-    if (choicesOf(items).some((choice) => choice.value === chosen)) {
-      select.value = chosen;
-    }
-  };
+    const options = [{ value: "", text: placeholder }, ...choicesOf(items)];
+    select.replaceChildren(...options.map((option) => Object.assign(document.createElement("option"), { value: option.value, textContent: option.text })));
+    select.value = options.some((option) => option.value === chosen) ? chosen : "";
+  }
 
-  async function openActions() {
-    const answer = await post("/api/actions", {});
-    if (answer.status !== 200) {
-      document.getElementById("actions").hidden = true;
+  async function refreshActions() {
+    const answer = await send("/api/actions", {});
+    if (answer.status !== 200 || !Array.isArray(answer.body?.supportList) || !Array.isArray(answer.body?.actions)) {
+      fail(answer.status);
       return null;
     }
-    const list = document.getElementById("support-list");
-    list.replaceChildren(
-      ...answer.body.supportList.map((person) => {
-        const item = Object.assign(document.createElement("li"), { textContent: person.name + " " });
-        const off = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove" });
-        off.setAttribute("aria-label", "Remove " + person.name + " from support list");
-        off.addEventListener("click", () => ask("/api/actions/support-person/remove", { supportPerson: person.id }));
-        item.append(off);
+
+    const { supportList, actions } = answer.body;
+    const list = element("support-list");
+    if (supportList.length === 0) {
+      textList("support-list", [], "No staff on the support list.");
+    } else {
+      list.replaceChildren(...supportList.map((person) => {
+        const item = document.createElement("li");
+        const name = Object.assign(document.createElement("span"), { textContent: person.name });
+        const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "Review removal" });
+        remove.setAttribute("aria-label", "Review removing " + person.name + " from the support list");
+        remove.addEventListener("click", () => ask("/api/actions/support-person/remove", { supportPerson: person.id }));
+        item.append(name, remove);
         return item;
-      }),
-    );
-    fill("break-glass-person", answer.body.supportList);
-    document
-      .getElementById("actions-list")
-      .replaceChildren(...answer.body.actions.map((action) => Object.assign(document.createElement("li"), { textContent: actionLine(action) })));
-    document.getElementById("actions").hidden = false;
-    return answer.body.actions;
+      }));
+    }
+    fill("break-glass-person", supportList, "Choose a staff member");
+    textList("actions-list", actions.map(actionLine), "No recent actions.");
+    return actions;
   }
 
-  async function ask(route, body) {
-    const answer = await post(route, body);
-    if (answer.status === 401) {
-      await openSignIn();
-      return;
-    }
-    if (answer.status !== 200) {
-      say(answer.status === 400 ? texts.refused : texts.lost);
-      return;
-    }
-    asking = answer.body;
-    document.getElementById("sentence").textContent = asking.sentence;
-    document.getElementById("confirm").hidden = false;
-    document.getElementById("not-started").hidden = true;
-    press("touch-action", true);
-    say(texts.asked);
-  }
-
-  async function follow(id) {
-    for (let tries = 0; tries < 40; tries++) {
-      const actions = await openActions();
-      const action = (actions ?? []).find((each) => each.id === id);
-      if (action !== undefined && action.stands === "ended") {
-        say(action.outcome);
+  async function openHome(enterIfNeeded) {
+    let answer = await send("/api/home", {});
+    if (answer.status === 401 && enterIfNeeded) {
+      const signed = await send("/api/sign-in", {});
+      if (signed.status !== 200 || signed.body?.signedIn !== true) {
+        fail(signed.status);
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      answer = await send("/api/home", {});
     }
-    say(texts.waiting);
-  }
+    if (answer.status !== 200 || typeof answer.body?.name !== "string" || !answer.body.name || !Array.isArray(answer.body.teams)) {
+      fail(answer.status);
+      return;
+    }
+    if (await refreshActions() === null) return;
 
-  async function openHome() {
-    const answer = await post("/api/home", {});
-    if (answer.status === 401) {
-      await openSignIn();
-      return;
-    }
-    if (answer.status !== 200) {
-      say(texts.lost);
-      return;
-    }
-    const view = homeView(answer.body);
-    document.getElementById("name").textContent = view.name;
-    const keys = document.getElementById("keys");
-    keys.replaceChildren(...view.keys.map((line) => Object.assign(document.createElement("li"), { textContent: line })));
-    const notice = document.getElementById("notice");
-    notice.textContent = view.notice ?? "";
-    notice.hidden = view.notice === null;
-    const teams = document.getElementById("teams");
-    document.getElementById("registry").hidden = view.teams === null;
-    teams.replaceChildren(...(view.teams ?? []).map((line) => Object.assign(document.createElement("li"), { textContent: line })));
-    fill("break-glass-team", view.teams === null ? [] : answer.body.teams);
-    press("add-key", view.canAddKey);
-    press("approve-key", false);
-    press("new-key", false);
-    show("home");
-    if (view.teams !== null) {
-      await openActions();
-    }
-  }
-
-  async function openSignIn() {
-    show("sign-in");
-    press("sign-in-key", false);
-    const opened = await post("/api/sign-in/begin", {});
-    if (opened.status !== 200) {
-      say(texts.lost);
-      return;
-    }
-    signingIn = opened.body;
+    const { name, teams } = answer.body;
+    element("name").textContent = name;
+    textList("teams", teams.map((team) => team.name + " (" + team.status + ")"), "No teams.");
+    fill("break-glass-team", teams, "Choose a team");
     say(null);
-    press("sign-in-key", true);
+    signInPanel.hidden = true;
+    identity.hidden = false;
+    home.hidden = false;
   }
 
-  async function openEnrolment(token) {
-    show("enrolment");
-    press("enrol-key", false);
-    const opened = await post("/api/enrol/begin", { token });
-    if (opened.status !== 200) {
-      say(opened.status === 400 ? texts.enrolGone : texts.lost);
-      return;
-    }
-    enrolling = opened.body;
-    say(null);
-    press("enrol-key", true);
+  function expireReview() {
+    clearReview();
+    say("This review expired. Review the action again to approve it.");
   }
 
-  async function finish(route, ceremony, credential, then) {
-    const answer = await post(route, { ceremony, credential: credentialJson(credential) });
-    if (answer.status === 200) {
-      await then(answer.body);
-    } else if (answer.status === 401) {
-      await openSignIn();
-    } else {
-      say(answer.status === 400 ? texts.refused : texts.lost);
-    }
+  function ask(route, body) {
+    if (home.hidden || review !== null) return;
+    return run(async () => {
+      const expires = Date.now() + reviewLifetime;
+      const answer = await send(route, body);
+      if (answer.status === 400) {
+        say("The action was refused. Check the details and review again.");
+        return;
+      }
+      if (answer.status !== 200 || ![answer.body?.action, answer.body?.sentence, answer.body?.confirmation]
+        .every((value) => typeof value === "string" && value.length > 0)) {
+        fail(answer.status);
+        return;
+      }
+      if (Date.now() >= expires) {
+        expireReview();
+        return;
+      }
+      const { action, confirmation } = answer.body;
+      review = { action, confirmation, expires };
+      sentence.textContent = answer.body.sentence;
+      say(null);
+      dialog.showModal();
+      reviewTimer = setTimeout(expireReview, expires - Date.now());
+    });
   }
 
-  document.getElementById("enrol-key").addEventListener("click", () => {
-    if (enrolling === null) {
+  function follow(id, remaining = 40) {
+    clearTimeout(followTimer);
+    if (home.hidden) return;
+    if (remaining === 0) {
+      say("Action pending. Check recent actions for updates.");
       return;
     }
-    const { ceremony, options } = enrolling;
-    enrolling = null;
-    press("enrol-key", false);
-    say(texts.touch);
-    navigator.credentials.create({ publicKey: creationOptions(options) }).then(
-      (credential) => finish("/api/enrol/finish", ceremony, credential, () => { say(null); return openHome(); }),
-      () => say(texts.enrolGone),
-    );
+    followTimer = setTimeout(() => {
+      if (home.hidden) return;
+      if (working || review !== null) {
+        follow(id, remaining);
+        return;
+      }
+      run(async () => {
+        const actions = await refreshActions();
+        if (actions === null) return;
+        const action = actions.find((each) => each.id === id);
+        if (action?.stands === "ended") {
+          say(action.outcome ?? "The action ended. Check recent actions for details.");
+        } else {
+          follow(id, remaining - 1);
+        }
+      });
+    }, 3000);
+  }
+
+  function cancelReview() {
+    clearReview();
+    say("Approval canceled.");
+  }
+
+  element("cancel-action").addEventListener("click", cancelReview);
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    cancelReview();
   });
 
-  document.getElementById("sign-in-key").addEventListener("click", () => {
-    if (signingIn === null) {
+  approveButton.addEventListener("click", () => {
+    if (home.hidden || working || review === null) return;
+    if (Date.now() >= review.expires) {
+      expireReview();
       return;
     }
-    const { ceremony, options } = signingIn;
-    signingIn = null;
-    press("sign-in-key", false);
-    say(texts.touch);
-    navigator.credentials.get({ publicKey: requestOptions(options) }).then(
-      (credential) => finish("/api/sign-in/finish", ceremony, credential, () => { say(null); return openHome(); }),
-      () => { say(texts.refused); return openSignIn(); },
-    );
-  });
-
-  document.getElementById("add-key").addEventListener("click", async () => {
-    press("add-key", false);
-    const opened = await post("/api/keys/add/begin", {});
-    if (opened.status === 401) {
-      await openSignIn();
-      return;
-    }
-    if (opened.status !== 200) {
-      say(opened.status === 400 ? texts.refused : texts.lost);
-      return;
-    }
-    approving = opened.body;
-    say(texts.approve);
-    press("approve-key", true);
-  });
-
-  document.getElementById("approve-key").addEventListener("click", () => {
-    if (approving === null) {
-      return;
-    }
-    const { ceremony, options } = approving;
-    approving = null;
-    press("approve-key", false);
-    navigator.credentials.get({ publicKey: requestOptions(options) }).then(
-      (credential) =>
-        finish("/api/keys/add/approve", ceremony, credential, (opened) => {
-          registering = opened;
-          say(texts.newKey);
-          press("new-key", true);
-        }),
-      () => say(texts.refused),
-    );
-  });
-
-  document.getElementById("new-key").addEventListener("click", () => {
-    if (registering === null) {
-      return;
-    }
-    const { ceremony, options } = registering;
-    registering = null;
-    press("new-key", false);
-    navigator.credentials.create({ publicKey: creationOptions(options) }).then(
-      (credential) => finish("/api/keys/add/finish", ceremony, credential, () => { say(texts.added); return openHome(); }),
-      () => say(texts.refused),
-    );
+    const { action, confirmation } = review;
+    clearReview();
+    say("Approving action…");
+    run(async () => {
+      const answer = await send("/api/actions/approve", { action, confirmation });
+      if (answer.status === 400) {
+        say("Approval was refused. Review the action again.");
+      } else if (answer.status !== 200 || answer.body?.approved !== true || typeof answer.body.started !== "boolean") {
+        fail(answer.status);
+        if (answer.status !== 401 && answer.status !== 403) {
+          say("The approval result is unknown. Reopen the console and check recent actions before trying again.");
+        }
+      } else if (answer.body.started) {
+        retry.hidden = true;
+        say("Action approved. Job started.");
+        follow(action);
+      } else {
+        retry.hidden = false;
+        say("Action approved. The job couldn't start.");
+        await refreshActions();
+      }
+    });
   });
 
   for (const [form, route] of [
     ["make-team", "/api/actions/make-team"],
     ["support-add", "/api/actions/support-person/add"],
   ]) {
-    document.getElementById(form).addEventListener("submit", (event) => {
+    element(form).addEventListener("submit", (event) => {
       event.preventDefault();
-      ask(route, fieldsOf(new FormData(event.target).entries()));
+      ask(route, Object.fromEntries(new FormData(event.target)));
     });
   }
 
-  document.getElementById("break-glass").addEventListener("submit", (event) => {
+  element("break-glass").addEventListener("submit", (event) => {
     event.preventDefault();
     const ending = event.submitter?.id === "break-glass-end";
-    const fields = fieldsOf(new FormData(event.target).entries());
+    const fields = Object.fromEntries(new FormData(event.target));
+    if (!fields.team || !fields.supportPerson) {
+      say("Choose a team and a staff member.");
+      return;
+    }
     ask(ending ? "/api/actions/break-glass/end" : "/api/actions/break-glass/open", breakGlassBody(fields, ending));
   });
 
-  document.getElementById("touch-action").addEventListener("click", () => {
-    if (asking === null) {
-      return;
-    }
-    const { action, options } = asking;
-    asking = null;
-    press("touch-action", false);
-    navigator.credentials.get({ publicKey: requestOptions(options) }).then(
-      async (credential) => {
-        const answer = await post("/api/actions/approve", { action, credential: credentialJson(credential) });
-        document.getElementById("confirm").hidden = true;
-        if (answer.status === 401) {
-          await openSignIn();
-        } else if (answer.status !== 200) {
-          say(answer.status === 400 ? texts.refused : texts.lost);
-        } else if (!answer.body.started) {
-          say(texts.approvedOnly);
-          document.getElementById("not-started").hidden = false;
-          await openActions();
-        } else {
-          say(texts.approved);
-          await follow(action);
-        }
-      },
-      () => say(texts.refused),
-    );
+  element("run-again").addEventListener("click", () => {
+    if (home.hidden || retry.hidden || review !== null) return;
+    run(async () => {
+      const answer = await send("/api/actions/run", {});
+      if (answer.status !== 200 || typeof answer.body?.started !== "boolean") {
+        fail(answer.status);
+      } else if (answer.body.started) {
+        retry.hidden = true;
+        say("Job started.");
+        await refreshActions();
+      } else {
+        say("The job still couldn't start.");
+      }
+    });
   });
 
-  document.getElementById("cancel-action").addEventListener("click", () => {
-    asking = null;
-    press("touch-action", false);
-    document.getElementById("confirm").hidden = true;
-    say(null);
-  });
-
-  document.getElementById("run-again").addEventListener("click", async () => {
-    const answer = await post("/api/actions/run", {});
-    if (answer.status === 200 && answer.body.started) {
-      document.getElementById("not-started").hidden = true;
-      say(texts.approved);
-      await openActions();
+  signInButton.addEventListener("click", () => run(() => openHome(true)));
+  signOutButton.addEventListener("click", () => run(async () => {
+    leaveConsole();
+    say("Signing out…");
+    const answer = await send("/api/sign-out", {});
+    if (answer.status === 200 && answer.body?.signedOut === true) {
+      signInPanel.hidden = false;
+      say("Signed out of the console.");
     } else {
-      say(answer.status === 200 ? texts.notStartedAgain : texts.lost);
+      fail(answer.status);
     }
-  });
+  }));
 
-  document.getElementById("sign-out").addEventListener("click", async () => {
-    await post("/api/sign-out", {});
-    say(texts.signedOut);
-    await openSignIn();
+  window.addEventListener("pagehide", () => {
+    active = false;
+    leaveConsole();
   });
-
-  const token = enrolmentToken(window.location.hash);
-  if (window.location.hash !== "") {
-    history.replaceState(null, "", window.location.pathname);
-  }
-  if (token !== null) {
-    openEnrolment(token);
-  } else {
-    openHome();
-  }
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) window.location.reload();
+  });
+  run(() => openHome(true));
 }
+
+if (typeof document !== "undefined") startConsole();

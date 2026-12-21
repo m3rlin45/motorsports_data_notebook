@@ -7,7 +7,6 @@ public sealed record Deployment(
     string SenderAddress,
     string SenderName,
     string MasterOrigin,
-    string MasterRelyingPartyId,
     string? MasterIapAudience
 )
 {
@@ -21,7 +20,6 @@ public sealed record Deployment(
             "noreply@staging.inferno.racing",
             "Inferno Racing (staging)",
             "https://master-883572809751.asia-northeast1.run.app",
-            "master-883572809751.asia-northeast1.run.app",
             "/projects/883572809751/locations/asia-northeast1/services/master"
         );
 
@@ -33,15 +31,14 @@ public sealed record Deployment(
             "noreply@inferno.racing",
             "Inferno Racing",
             "https://master-113795248249.asia-northeast1.run.app",
-            "master-113795248249.asia-northeast1.run.app",
             "/projects/113795248249/locations/asia-northeast1/services/master"
         );
 
 #if DEBUG
     /// <summary>
     /// A run at a desk (#434, slice 4): the web server on port 8080, the sign-in service on 8081 and
-    /// the master tool on 8082 of <c>localhost</c>, so that a real browser can enrol and sign in against a local
-    /// database. Told it, each service listens on the loopback alone, serves its site's pages
+    /// the master tool’s static pages on 8082 of <c>localhost</c>. The web and sign-in sites can enrol and
+    /// sign in against a local database. Told it, each service listens on the loopback alone, serves its site's pages
     /// itself and reaches a database by host and port with no password
     /// (<c>DatabaseSettings.FromLocal</c>). Mail is not sent from a desk, which has no key: it is
     /// printed (<c>DeskMail</c>), make-team's invitation with its link among it, from a sender on a
@@ -57,7 +54,6 @@ public sealed record Deployment(
             "noreply@desk.example",
             "Inferno Racing (desk)",
             "http://localhost:8082",
-            "localhost",
             null
         );
 #endif

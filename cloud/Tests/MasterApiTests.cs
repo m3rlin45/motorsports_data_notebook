@@ -1,11 +1,9 @@
-using System.Buffers.Text;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using InfernoCloud.Data;
 using InfernoCloud.Master;
-using InfernoCloud.Schema;
 using InfernoCloud.Service;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -22,9 +20,9 @@ internal sealed class MasterSite : IAsyncDisposable
     private readonly WebApplicationFactory<MasterService> factory;
     private readonly MainDatabase database;
 
-    public MasterSite(TestCluster cluster, IOperatorActionJob? job = null)
+    public MasterSite(TestCluster cluster, IOperatorActionJob? job = null, bool signedIn = true)
     {
-        database = cluster.Service(TestCluster.Logins.Master, pool: ConnectionBudget.MasterPool);
+        database = cluster.Service(TestCluster.Logins.Master, pool: ConnectionBudget.MasterPool, signedIn: signedIn);
         factory = new WebApplicationFactory<MasterService>().WithWebHostBuilder(host =>
             host.ConfigureTestServices(services =>
             {
@@ -46,16 +44,15 @@ internal sealed class MasterSite : IAsyncDisposable
 
     public CapturedLog Log { get; } = new();
 
-    public string?[] Routes =>
-        [
-            .. factory
-                .Services.GetRequiredService<EndpointDataSource>()
-                .Endpoints.OfType<RouteEndpoint>()
-                .Select(endpoint => endpoint.RoutePattern.RawText)
-                .Order(StringComparer.Ordinal),
-        ];
-
-    public async Task<MasterAnswer> PostAsync(string route, string body = "{}", string? session = null, string? origin = null, string? header = ApiRoutes.WriteHeaderValue)
+    public async Task<MasterAnswer> PostAsync(
+        string route,
+        string body = "{}",
+        string? session = null,
+        string? origin = null,
+        string? header = ApiRoutes.WriteHeaderValue,
+        string? assertion = null,
+        bool around = false
+    )
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, ApiRoutes.PagesPrefix + route) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body)) };
         request.Content.Headers.TryAddWithoutValidation("Content-Type", "application/json");
@@ -70,6 +67,12 @@ internal sealed class MasterSite : IAsyncDisposable
             request.Headers.TryAddWithoutValidation("Cookie", $"{MasterApi.SessionCookie}={session}");
         }
 
+        if (assertion is not null)
+        {
+            request.Headers.TryAddWithoutValidation(IapAssertion.Header, assertion);
+        }
+
+        request.Options.Set(ThroughIap.Around, around);
         using var response = await Client.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.True(response.Headers.CacheControl?.NoStore);
         return new MasterAnswer(
@@ -78,9 +81,6 @@ internal sealed class MasterSite : IAsyncDisposable
             response.Headers.TryGetValues("Set-Cookie", out var cookies) ? [.. cookies] : []
         );
     }
-
-    public static string AnswerBody(Guid ceremony, string credential) =>
-        new JsonObject { ["ceremony"] = ceremony.ToString("D"), ["credential"] = JsonNode.Parse(credential) }.ToJsonString();
 
     public async ValueTask DisposeAsync()
     {
@@ -92,11 +92,14 @@ internal sealed class MasterSite : IAsyncDisposable
 
 internal sealed record MasterAnswer(HttpStatusCode Status, string Body, string[] Cookies)
 {
-    public JsonElement Json => JsonDocument.Parse(Body).RootElement.Clone();
-
-    public Guid Ceremony => Json.GetProperty("ceremony").GetGuid();
-
-    public JsonElement Options => Json.GetProperty("options");
+    public JsonElement Json
+    {
+        get
+        {
+            using var body = JsonDocument.Parse(Body);
+            return body.RootElement.Clone();
+        }
+    }
 
     public string? Session =>
         Cookies.Select(cookie => cookie.Split(';')[0]).Where(pair => pair.StartsWith(MasterApi.SessionCookie + "=", StringComparison.Ordinal))
@@ -109,72 +112,16 @@ public sealed class MasterApiTests(TestCluster cluster)
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private const string Refused = """{"error":"refused"}""";
     private const string SignedOut = """{"error":"signed-out"}""";
     private const string Forbidden = """{"error":"forbidden"}""";
-
-    private const byte HardwareKey = SoftAuthenticator.Present | SoftAuthenticator.Verified | SoftAuthenticator.Attested;
-
-    private async Task<(int Exit, string Said)> CommandAsync(params string[] arguments)
-    {
-        using var output = new StringWriter();
-        var exit = await MasterEnrolCommand.RunAsync(arguments, () => cluster.Service(TestCluster.Logins.Master, pool: 1), output, Cancel);
-        return (exit, output.ToString());
-    }
-
-    private async Task<string> EnrolmentAsync(string name = "Ada Operator", bool replace = false)
-    {
-        var token = Secret.New();
-        var (exit, said) = await CommandAsync([name, Convert.ToHexStringLower(token.Hash), .. replace ? new[] { MasterEnrolCommand.Replace } : []]);
-        Assert.True(exit == 0, said);
-        Assert.DoesNotContain(token.Text, said, StringComparison.Ordinal);
-        Assert.DoesNotContain(Convert.ToHexStringLower(token.Hash), said, StringComparison.Ordinal);
-        return token.Text;
-    }
-
-    private static string TokenBody(string token) => new JsonObject { ["token"] = token }.ToJsonString();
-
-    private static async Task<string> EnrolKeyAsync(MasterSite site, string token, SoftAuthenticator key)
-    {
-        var opened = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(token));
-        Assert.Equal(HttpStatusCode.OK, opened.Status);
-        var finished = await site.PostAsync(MasterApi.EnrolFinishRoute, MasterSite.AnswerBody(opened.Ceremony, key.Register(opened.Options, MasterSite.Origin, flags: HardwareKey, transports: ["usb"])));
-        Assert.Equal((HttpStatusCode.OK, """{"signedIn":true}"""), (finished.Status, finished.Body));
-        return finished.Session!;
-    }
-
-    private static async Task<MasterAnswer> AddKeyAsync(MasterSite site, string session, SoftAuthenticator approver, uint count, SoftAuthenticator added, byte flags = HardwareKey)
-    {
-        var opened = await site.PostAsync(MasterApi.KeyBeginRoute, session: session);
-        Assert.Equal(HttpStatusCode.OK, opened.Status);
-        var approved = await site.PostAsync(MasterApi.KeyApproveRoute, MasterSite.AnswerBody(opened.Ceremony, approver.Assert(opened.Options, MasterSite.Origin, count)), session);
-        if (approved.Status != HttpStatusCode.OK)
-        {
-            return approved;
-        }
-
-        return await site.PostAsync(MasterApi.KeyFinishRoute, MasterSite.AnswerBody(approved.Ceremony, added.Register(approved.Options, MasterSite.Origin, flags: flags, transports: ["usb"])), session);
-    }
-
-    private static async Task<MasterAnswer> SignInAsync(MasterSite site, SoftAuthenticator key, uint count)
-    {
-        var opened = await site.PostAsync(MasterApi.SignInBeginRoute);
-        Assert.Equal(HttpStatusCode.OK, opened.Status);
-        return await site.PostAsync(MasterApi.SignInFinishRoute, MasterSite.AnswerBody(opened.Ceremony, key.Assert(opened.Options, MasterSite.Origin, count)));
-    }
-
-    private async Task<long> CountAsync(string query)
-    {
-        await using var look = cluster.AsSuperuser();
-        return await look.ScalarAsync<long>(query, Cancel);
-    }
+    private const string Refused = """{"error":"refused"}""";
 
     [Fact]
-    public async Task TheApiExistsOnlyWithBothTheEnvironmentAndTheDatabase()
+    public async Task TheApiRequiresAnIapAudienceAndDatabase()
     {
-        await using var database = cluster.Service(TestCluster.Logins.Master, pool: 1);
+        await using var database = cluster.Service(TestCluster.Logins.Master, pool: 1, signedIn: false);
 
-        string?[] Told(Deployment? deployment, MainDatabase? given)
+        string?[] Routes(Deployment? deployment, MainDatabase? given)
         {
             using var factory = new WebApplicationFactory<MasterService>().WithWebHostBuilder(host =>
                 host.ConfigureTestServices(services =>
@@ -194,489 +141,208 @@ public sealed class MasterApiTests(TestCluster cluster)
         }
 
         string[] pages = ["/", "/health", "/master.css", "/master.js", "/version"];
-        Assert.Equal(pages, Told(null, null));
-        Assert.Equal(pages, Told(Deployment.Staging, null));
-        Assert.Equal(pages, Told(null, database));
+        Assert.Equal(pages, Routes(null, null));
+        Assert.Equal(pages, Routes(Deployment.Staging, null));
+        Assert.Equal(pages, Routes(null, database));
+#if DEBUG
+        Assert.Equal(pages, Routes(Deployment.Local, database));
+#endif
         Assert.Equal(
             [.. pages.Concat(MasterApi.Routes.Select(route => ApiRoutes.PagesPrefix + route)).Order(StringComparer.Ordinal)],
-            Told(Deployment.Staging, database)
+            Routes(Deployment.Staging, database)
         );
     }
 
     [Fact]
-    public async Task HealthSaysTheDatabaseAnswersAndThePagesAreServed()
+    public async Task SignInSetsAStrictCookieAndUsesTheVerifiedGoogleIdentity()
     {
         await World.DeployAsync(cluster, Cancel);
+        var team = await World.MakeTeamAsync(cluster, "alpha", Cancel);
         await using var site = new MasterSite(cluster);
+        var signedIn = await site.PostAsync(MasterApi.SignInRoute);
 
-        using var health = await site.Client.GetAsync("/health", Cancel);
-        Assert.Equal("""{"status":"ok","service":"master","database":"ok"}""", await health.Content.ReadAsStringAsync(Cancel));
-
-        foreach (var path in new[] { "/", "/master.js", "/master.css", "/version" })
-        {
-            using var response = await site.Client.GetAsync(path, Cancel);
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {path} returned {(int)response.StatusCode}, expected 200.");
-        }
-    }
-
-    [Fact]
-    public async Task AnEnrolmentGivesTheFirstKeyAndASessionAndAsksForTheSecondKey()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var token = await EnrolmentAsync();
-        var key = new SoftAuthenticator();
-
-        var opened = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(token));
-
-        Assert.Equal(HttpStatusCode.OK, opened.Status);
-        Assert.Equal(Deployment.Staging.MasterRelyingPartyId, opened.Options.GetProperty("rp").GetProperty("id").GetString());
-        Assert.Equal("Ada Operator", opened.Options.GetProperty("user").GetProperty("name").GetString());
-        var selection = opened.Options.GetProperty("authenticatorSelection");
-        Assert.Equal("required", selection.GetProperty("residentKey").GetString());
-        Assert.Equal("required", selection.GetProperty("userVerification").GetString());
-        Assert.Equal("none", opened.Options.GetProperty("attestation").GetString());
-        Assert.Empty(opened.Cookies);
-
-        var finished = await site.PostAsync(
-            MasterApi.EnrolFinishRoute,
-            MasterSite.AnswerBody(opened.Ceremony, key.Register(opened.Options, MasterSite.Origin, flags: HardwareKey, transports: ["usb"]))
+        Assert.Equal((HttpStatusCode.OK, """{"signedIn":true}"""), Said(signedIn));
+        var token = Assert.IsType<string>(signedIn.Session);
+        Assert.NotNull(Secret.HashOf(token));
+        Assert.Matches(
+            "^__Host-operator=[a-zA-Z0-9_-]+; max-age=600; path=/; secure; samesite=strict; httponly$",
+            Assert.Single(signedIn.Cookies)
         );
 
-        Assert.Equal((HttpStatusCode.OK, """{"signedIn":true}"""), (finished.Status, finished.Body));
-        var cookie = Assert.Single(finished.Cookies);
-        Assert.Matches("^__Host-operator=[A-Za-z0-9_-]{43}; max-age=600; path=/; secure; samesite=strict; httponly$", cookie);
-        await using var look = cluster.AsSuperuser();
-        Assert.Equal(
-            "1 key, place 1, usb, not backup eligible; 1 session of 10 minutes; enrolment used",
-            await look.ScalarAsync<string>(
-                """
-                select format('%s key, place %s, %s, %s; %s session of %s minutes; enrolment %s',
-                    (select count(*) from operator.operator_credential),
-                    (select place from operator.operator_credential),
-                    (select array_to_string(transports, ',') from operator.operator_credential),
-                    (select case when is_backup_eligible then 'backup eligible' else 'not backup eligible' end from operator.operator_credential),
-                    (select count(*) from operator.operator_session where ended_at is null),
-                    (select extract(epoch from expires_at - created_at)::int / 60 from operator.operator_session),
-                    (select case when used_at is null then 'open' else 'used' end from operator.operator_enrolment))
-                """,
-                Cancel
-            )
-        );
-
-        var home = await site.PostAsync(MasterApi.HomeRoute, session: finished.Session);
+        var home = await site.PostAsync(MasterApi.HomeRoute, session: token);
         Assert.Equal(HttpStatusCode.OK, home.Status);
-        Assert.Equal("Ada Operator", home.Json.GetProperty("name").GetString());
-        Assert.Equal(1, home.Json.GetProperty("keys").GetArrayLength());
-        Assert.True(home.Json.GetProperty("secondKeyNeeded").GetBoolean());
-        Assert.Equal(JsonValueKind.Null, home.Json.GetProperty("teams").ValueKind);
+        Assert.Equal(IapSigner.Operator, home.Json.GetProperty("name").GetString());
+        var listedTeam = Assert.Single(home.Json.GetProperty("teams").EnumerateArray());
+        Assert.Equal(team.Team, listedTeam.GetProperty("id").GetGuid());
+        Assert.False(home.Json.TryGetProperty("keys", out _));
+
+        var renamed = IapSigner.Shared.Assertion(email: "renamed@example.com");
+        var sameSubject = await site.PostAsync(MasterApi.HomeRoute, session: token, assertion: renamed);
+        Assert.Equal(HttpStatusCode.OK, sameSubject.Status);
+        Assert.Equal("renamed@example.com", sameSubject.Json.GetProperty("name").GetString());
+
+        Assert.Contains(site.Log.Lines, line => line.Contains($"signed in as IAP subject {IapSigner.Subject}", StringComparison.Ordinal));
+        Assert.DoesNotContain(site.Log.Lines, line => line.Contains(IapSigner.Operator, StringComparison.Ordinal));
+        Assert.DoesNotContain(site.Log.Lines, line => line.Contains(token, StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task ALinkOpensOnceAndALaterEnrolmentClosesAnEarlierLink()
+    public async Task ASessionRequiresTheSameSubjectOnEveryRequest()
     {
         await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var first = await EnrolmentAsync();
-        var second = await EnrolmentAsync();
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var token = (await site.PostAsync(MasterApi.SignInRoute)).Session!;
+        // The email is the same, but authorization follows the signed immutable subject.
+        var someoneElse = IapSigner.Shared.Assertion(subject: "accounts.google.com:9876543210");
 
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(first))));
-        await EnrolKeyAsync(site, second, new SoftAuthenticator());
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(second))));
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(Secret.New().Text))));
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody("not a token"))));
-    }
-
-    [Fact]
-    public async Task TwoAnswersToOneLinkEnrolOneKey()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var token = await EnrolmentAsync();
-        var one = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(token));
-        var two = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(token));
-
-        var answers = await Task.WhenAll(
-            site.PostAsync(MasterApi.EnrolFinishRoute, MasterSite.AnswerBody(one.Ceremony, new SoftAuthenticator().Register(one.Options, MasterSite.Origin, flags: HardwareKey))),
-            site.PostAsync(MasterApi.EnrolFinishRoute, MasterSite.AnswerBody(two.Ceremony, new SoftAuthenticator().Register(two.Options, MasterSite.Origin, flags: HardwareKey)))
-        );
-
-        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.BadRequest], answers.Select(answer => answer.Status).Order());
-        Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_credential"));
-        Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_session"));
-    }
-
-    [Fact]
-    public async Task AnAnswerOnALinkClosedOrExpiredSinceEnrolsNothing()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-
-        var closed = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(await EnrolmentAsync()));
-        Assert.Equal(HttpStatusCode.OK, closed.Status);
-        await EnrolmentAsync();
-        Assert.Equal(
-            (HttpStatusCode.BadRequest, Refused),
-            Said(await site.PostAsync(MasterApi.EnrolFinishRoute, MasterSite.AnswerBody(closed.Ceremony, new SoftAuthenticator().Register(closed.Options, MasterSite.Origin, flags: HardwareKey))))
-        );
-
-        var expired = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(await EnrolmentAsync()));
-        Assert.Equal(HttpStatusCode.OK, expired.Status);
-        await using (var look = cluster.AsSuperuser())
+        foreach (var route in new[] { MasterApi.HomeRoute, MasterApi.ActionsRoute, MasterApi.ActionRunRoute })
         {
-            await look.RunAsync(
-                "update operator.operator_enrolment set created_at = created_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes' where used_at is null",
-                Cancel
-            );
+            Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(route, session: token, assertion: someoneElse)));
         }
 
-        Assert.Equal(
-            (HttpStatusCode.BadRequest, Refused),
-            Said(await site.PostAsync(MasterApi.EnrolFinishRoute, MasterSite.AnswerBody(expired.Ceremony, new SoftAuthenticator().Register(expired.Options, MasterSite.Origin, flags: HardwareKey))))
-        );
+        Assert.Equal(0, job.Starts);
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.SignOutRoute, session: token, assertion: someoneElse)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.HomeRoute, session: token)).Status);
 
-        Assert.Equal(2, site.Log.Lines.Count(line => line.Contains("refused at enrol/finish: the enrolment is used or expired.", StringComparison.Ordinal)));
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_credential"));
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_session"));
-    }
-
-    public static readonly TheoryData<string, byte> NotAHardwareKey = new()
-    {
-        { "a synced passkey (backup eligible)", HardwareKey | SoftAuthenticator.BackupEligible },
-        { "a synced passkey, backed up", HardwareKey | SoftAuthenticator.BackupEligible | SoftAuthenticator.BackedUp },
-        { "the user not verified", SoftAuthenticator.Present | SoftAuthenticator.Attested },
-    };
-
-    [Theory]
-    [MemberData(nameof(NotAHardwareKey))]
-    public async Task OnlyAHardwareKeyWithTheUserVerifiedIsEnrolled(string what, byte flags)
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var token = await EnrolmentAsync();
-        var opened = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(token));
-
-        var finished = await site.PostAsync(MasterApi.EnrolFinishRoute, MasterSite.AnswerBody(opened.Ceremony, new SoftAuthenticator().Register(opened.Options, MasterSite.Origin, flags: flags)));
-
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(finished));
-        Assert.Empty(finished.Cookies);
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_credential"));
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_session"));
-        await EnrolKeyAsync(site, token, new SoftAuthenticator());
-        _ = what;
-    }
-
-    [Theory]
-    [InlineData("https://auth.staging.inferno.racing", null)]
-    [InlineData("https://master-113795248249.asia-northeast1.run.app", null)]
-    [InlineData(null, "auth.staging.inferno.racing")]
-    [InlineData(null, "run.app")]
-    public async Task AnAnswerForAnotherOriginOrHostIsRefused(string? origin, string? relyingParty)
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var token = await EnrolmentAsync();
-        var opened = await site.PostAsync(MasterApi.EnrolBeginRoute, TokenBody(token));
-
-        var finished = await site.PostAsync(
-            MasterApi.EnrolFinishRoute,
-            MasterSite.AnswerBody(opened.Ceremony, new SoftAuthenticator().Register(opened.Options, origin ?? MasterSite.Origin, relyingParty, flags: HardwareKey))
-        );
-
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(finished));
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_credential"));
+        var otherToken = (await site.PostAsync(MasterApi.SignInRoute, session: token, assertion: someoneElse)).Session;
+        Assert.NotNull(otherToken);
+        Assert.NotEqual(token, otherToken);
+        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute, session: otherToken)));
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.HomeRoute, session: token)).Status);
     }
 
     [Fact]
-    public async Task TheSecondKeyIsAddedUnderATouchOfTheFirstAndThenTheRegistryIsShown()
+    public async Task SigningInAgainRotatesThePreviousCookieAndSignOutEndsTheSession()
     {
         await World.DeployAsync(cluster, Cancel);
-        await World.MakeTeamAsync(cluster, "alpha", Cancel);
         await using var site = new MasterSite(cluster);
-        var first = new SoftAuthenticator();
-        var session = await EnrolKeyAsync(site, await EnrolmentAsync(), first);
+        var oldToken = (await site.PostAsync(MasterApi.SignInRoute)).Session!;
+        var newToken = (await site.PostAsync(MasterApi.SignInRoute, session: oldToken)).Session!;
+        Assert.NotEqual(oldToken, newToken);
+        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute, session: oldToken)));
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.HomeRoute, session: newToken)).Status);
 
-        var opened = await site.PostAsync(MasterApi.KeyBeginRoute, session: session);
-        Assert.Equal(HttpStatusCode.OK, opened.Status);
-        var allowed = Assert.Single(opened.Options.GetProperty("allowCredentials").EnumerateArray());
-        Assert.Equal(Convert.ToBase64String(first.CredentialId).TrimEnd('=').Replace('+', '-').Replace('/', '_'), allowed.GetProperty("id").GetString());
-        var approved = await site.PostAsync(MasterApi.KeyApproveRoute, MasterSite.AnswerBody(opened.Ceremony, first.Assert(opened.Options, MasterSite.Origin, 1)), session);
-        Assert.Equal(HttpStatusCode.OK, approved.Status);
-        Assert.Single(approved.Options.GetProperty("excludeCredentials").EnumerateArray());
-        var second = new SoftAuthenticator();
-        var added = await site.PostAsync(MasterApi.KeyFinishRoute, MasterSite.AnswerBody(approved.Ceremony, second.Register(approved.Options, MasterSite.Origin, flags: HardwareKey)), session);
-
-        Assert.Equal((HttpStatusCode.OK, """{"place":2}"""), Said(added));
-        var home = await site.PostAsync(MasterApi.HomeRoute, session: session);
-        Assert.False(home.Json.GetProperty("secondKeyNeeded").GetBoolean());
-        Assert.Equal([1, 2], home.Json.GetProperty("keys").EnumerateArray().Select(key => key.GetProperty("place").GetInt32()));
-        Assert.Equal(["alpha"], home.Json.GetProperty("teams").EnumerateArray().Select(team => team.GetProperty("name").GetString()));
-
-        Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, second, 1)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SignInAsync(site, first, 2)).Status);
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await SignInAsync(site, first, 2)));
+        var signedOut = await site.PostAsync(MasterApi.SignOutRoute, session: newToken);
+        Assert.Equal((HttpStatusCode.OK, """{"signedOut":true}"""), Said(signedOut));
+        Assert.Matches("^__Host-operator=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; secure; samesite=strict; httponly$", Assert.Single(signedOut.Cookies));
+        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute, session: newToken)));
     }
 
     [Fact]
-    public async Task TwoSignInsAtOnceWithOneCounterSignInOnce()
+    public async Task AValidIapAssertionDoesNotExtendAnExpiredSession()
     {
         await World.DeployAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster);
-        var key = new SoftAuthenticator();
-        await EnrolKeyAsync(site, await EnrolmentAsync(), key);
-        var one = await site.PostAsync(MasterApi.SignInBeginRoute);
-        var two = await site.PostAsync(MasterApi.SignInBeginRoute);
-
-        var answers = await Task.WhenAll(
-            site.PostAsync(MasterApi.SignInFinishRoute, MasterSite.AnswerBody(one.Ceremony, key.Assert(one.Options, MasterSite.Origin, 1))),
-            site.PostAsync(MasterApi.SignInFinishRoute, MasterSite.AnswerBody(two.Ceremony, key.Assert(two.Options, MasterSite.Origin, 1)))
-        );
-
-        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.BadRequest], answers.Select(answer => answer.Status).Order());
-        Assert.Equal(2L, await CountAsync("select count(*) from operator.operator_session"));
-        Assert.Equal(1L, await CountAsync("select sign_count from operator.operator_credential"));
-    }
-
-    [Fact]
-    public async Task OnlyTheOperatorsOwnKeyApprovesAKeyInTheirOwnSession()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var ada = new SoftAuthenticator();
-        var adaSession = await EnrolKeyAsync(site, await EnrolmentAsync("Ada Operator"), ada);
-        var bea = new SoftAuthenticator();
-        var beaSession = await EnrolKeyAsync(site, await EnrolmentAsync("Bea Operator"), bea);
-
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await AddKeyAsync(site, adaSession, bea, 1, new SoftAuthenticator())));
-        // A key made for this host but never enrolled: its registration was never sent.
-        var stranger = new SoftAuthenticator();
-        using (var unsent = JsonDocument.Parse(
-            new JsonObject
-            {
-                ["challenge"] = "AAAA",
-                ["rp"] = new JsonObject { ["id"] = Deployment.Staging.MasterRelyingPartyId },
-                ["user"] = new JsonObject { ["id"] = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(Guid.NewGuid().ToString("D"))) },
-            }.ToJsonString()
-        ))
-        {
-            stranger.Register(unsent.RootElement, MasterSite.Origin, flags: HardwareKey);
-        }
-
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await AddKeyAsync(site, adaSession, stranger, 1, new SoftAuthenticator())));
-
-        var opened = await site.PostAsync(MasterApi.KeyBeginRoute, session: adaSession);
-        var crossed = await site.PostAsync(MasterApi.KeyApproveRoute, MasterSite.AnswerBody(opened.Ceremony, ada.Assert(opened.Options, MasterSite.Origin, 1)), beaSession);
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(crossed));
-        Assert.Equal(2L, await CountAsync("select count(*) from operator.operator_credential"));
-    }
-
-    [Fact]
-    public async Task AFifthKeyIsRefused()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var first = new SoftAuthenticator();
-        var session = await EnrolKeyAsync(site, await EnrolmentAsync(), first);
-        for (uint count = 1; count <= 3; count++)
-        {
-            Assert.Equal(HttpStatusCode.OK, (await AddKeyAsync(site, session, first, count, new SoftAuthenticator())).Status);
-        }
-
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await AddKeyAsync(site, session, first, 4, new SoftAuthenticator())));
-        Assert.Equal(4L, await CountAsync("select count(*) from operator.operator_credential"));
-    }
-
-    [Fact]
-    public async Task ASyncedPasskeyIsNotAddedAsAFurtherKey()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var first = new SoftAuthenticator();
-        var session = await EnrolKeyAsync(site, await EnrolmentAsync(), first);
-
-        var added = await AddKeyAsync(site, session, first, 1, new SoftAuthenticator(), HardwareKey | SoftAuthenticator.BackupEligible);
-
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(added));
-        Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_credential"));
-    }
-
-    [Fact]
-    public async Task ASessionEndsAfterTenMinutesAndAtSignOut()
-    {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var key = new SoftAuthenticator();
-        var session = await EnrolKeyAsync(site, await EnrolmentAsync(), key);
-        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.HomeRoute, session: session)).Status);
-
+        var token = (await site.PostAsync(MasterApi.SignInRoute)).Session!;
         await using (var look = cluster.AsSuperuser())
         {
             await look.RunAsync("update operator.operator_session set created_at = created_at - interval '10 minutes', expires_at = expires_at - interval '10 minutes'", Cancel);
         }
 
-        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute, session: session)));
-        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.KeyBeginRoute, session: session)));
+        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute, session: token)));
         Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute)));
-
-        var again = (await SignInAsync(site, key, 1)).Session!;
-        var signedOut = await site.PostAsync(MasterApi.SignOutRoute, session: again);
-        Assert.Equal((HttpStatusCode.OK, """{"signedOut":true}"""), Said(signedOut));
-        Assert.Matches("^__Host-operator=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; secure; samesite=strict; httponly$", Assert.Single(signedOut.Cookies));
-        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute, session: again)));
-
-        // Each session in the log with the Google identity IAP let through for it, by its subject, never the address.
-        Assert.Equal(
-            ["enrol/finish", "sign-in/finish"],
-            site
-                .Log.Lines.Where(line => line.StartsWith("Information: An operator signed in at ", StringComparison.Ordinal))
-                .Where(line => line.EndsWith(", IAP's accounts.google.com:1234567890.", StringComparison.Ordinal))
-                .Select(line => line.Split(' ')[6].TrimEnd(':'))
-        );
-        Assert.DoesNotContain(site.Log.Lines, line => line.Contains(IapSigner.Operator, StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task AnOperatorWithKeysIsEnrolledAgainOnlyToReplaceThem()
+    public async Task BreakGlassOpenAndEndRequireSeparateConfirmationsFromTheAskingSession()
     {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var lost = new SoftAuthenticator();
-        var session = await EnrolKeyAsync(site, await EnrolmentAsync(), lost);
+        var (team, _, support) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
+        var job = new InProcessActionJob(cluster);
+        await using var site = new MasterSite(cluster, job);
+        var firstSession = (await site.PostAsync(MasterApi.SignInRoute)).Session!;
+        var otherIdentity = IapSigner.Shared.Assertion(subject: "accounts.google.com:9876543210");
+        var openBody = new JsonObject
+        {
+            ["team"] = team.Team,
+            ["supportPerson"] = support.Id,
+            ["hours"] = 4,
+            ["reason"] = BreakGlassTests.Reason,
+        };
 
-        var (exit, said) = await CommandAsync("Ada Operator", Convert.ToHexStringLower(World.MadeUp()));
-        Assert.Equal(1, exit);
-        Assert.StartsWith("master-enrol: refused: the operator Ada Operator has 1 key(s)", said, StringComparison.Ordinal);
-        Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_enrolment"));
+        var open = await site.PostAsync(MasterApi.BreakGlassOpenRoute, openBody.ToJsonString(), firstSession);
+        Assert.Equal(HttpStatusCode.OK, open.Status);
+        var openApproval = ApprovalBody(open);
+        Assert.Contains(BreakGlassTests.Reason, open.Json.GetProperty("sentence").GetString(), StringComparison.Ordinal);
+        Assert.Equal(
+            (HttpStatusCode.Unauthorized, SignedOut),
+            Said(await site.PostAsync(MasterApi.ActionApproveRoute, openApproval, firstSession, assertion: otherIdentity))
+        );
+        Assert.Equal(
+            (HttpStatusCode.Forbidden, Forbidden),
+            Said(await site.PostAsync(MasterApi.ActionApproveRoute, openApproval, firstSession, origin: "https://example.com"))
+        );
+        Assert.Equal(0, job.Starts);
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.ActionApproveRoute, openApproval, firstSession)).Status);
+        var opened = Assert.Single(job.Runs);
+        Assert.Equal(0, opened.Exit);
 
-        var token = await EnrolmentAsync(replace: true);
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_credential"));
-        Assert.Equal((HttpStatusCode.Unauthorized, SignedOut), Said(await site.PostAsync(MasterApi.HomeRoute, session: session)));
-        var opened = await site.PostAsync(MasterApi.SignInBeginRoute);
-        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.SignInFinishRoute, MasterSite.AnswerBody(opened.Ceremony, lost.Assert(opened.Options, MasterSite.Origin, 5)))));
-        await EnrolKeyAsync(site, token, new SoftAuthenticator());
-        Assert.Equal(1L, await CountAsync("select count(*) from operator.operator_account"));
+        openBody.Remove("hours");
+        openBody.Remove("reason");
+        var end = await site.PostAsync(MasterApi.BreakGlassEndRoute, openBody.ToJsonString(), firstSession);
+        Assert.Equal(HttpStatusCode.OK, end.Status);
+        Assert.Equal(
+            (HttpStatusCode.BadRequest, Refused),
+            Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApprovalBody(end, open), firstSession))
+        );
+        var secondSession = (await site.PostAsync(MasterApi.SignInRoute, session: firstSession)).Session!;
+        Assert.Equal(
+            (HttpStatusCode.Unauthorized, SignedOut),
+            Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApprovalBody(end), firstSession))
+        );
+        Assert.Equal(
+            (HttpStatusCode.BadRequest, Refused),
+            Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApprovalBody(end), secondSession))
+        );
+        Assert.Equal(1, job.Starts);
+
+        var freshEnd = await site.PostAsync(MasterApi.BreakGlassEndRoute, openBody.ToJsonString(), secondSession);
+        Assert.Equal(HttpStatusCode.OK, freshEnd.Status);
+        Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.ActionApproveRoute, ApprovalBody(freshEnd), secondSession)).Status);
+        Assert.Equal((HttpStatusCode.BadRequest, Refused), Said(await site.PostAsync(MasterApi.ActionApproveRoute, ApprovalBody(freshEnd), secondSession)));
+        Assert.Equal(2, job.Starts);
+        Assert.Equal(0, job.Runs[1].Exit);
+        Assert.Contains(site.Log.Lines, line => line.Contains($"approved action {freshEnd.Json.GetProperty("action").GetGuid()}, for IAP's {IapSigner.Subject}.", StringComparison.Ordinal));
     }
 
-    public static readonly TheoryData<string?, string?> NotTheMasterToolsPage = new()
-    {
-        { null, ApiRoutes.WriteHeaderValue },
-        { "https://master-113795248249.asia-northeast1.run.app", ApiRoutes.WriteHeaderValue },
-        { "https://auth.staging.inferno.racing", ApiRoutes.WriteHeaderValue },
-        { "https://master-883572809751.asia-northeast1.run.app:443", ApiRoutes.WriteHeaderValue },
-        { "https://master-883572809751-an.a.run.app", ApiRoutes.WriteHeaderValue },
-        { "https://master-883572809751.asia-northeast1.run.app", null },
-        { "https://master-883572809751.asia-northeast1.run.app", "0" },
-    };
-
     [Theory]
-    [MemberData(nameof(NotTheMasterToolsPage))]
-    public async Task AWriteFromAnywhereButTheMasterToolsPageIsForbidden(string? origin, string? header)
+    [InlineData("", ApiRoutes.WriteHeaderValue)]
+    [InlineData("https://auth.staging.inferno.racing", ApiRoutes.WriteHeaderValue)]
+    [InlineData("https://master-883572809751.asia-northeast1.run.app:443", ApiRoutes.WriteHeaderValue)]
+    [InlineData("https://master-883572809751.asia-northeast1.run.app", null)]
+    [InlineData("https://master-883572809751.asia-northeast1.run.app", "0")]
+    public async Task EveryRouteRequiresTheExactOriginAndWriteHeader(string origin, string? header)
     {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var token = await EnrolmentAsync();
+        await using var site = new MasterSite(cluster, signedIn: false);
 
         foreach (var route in MasterApi.Routes)
         {
-            var answer = await site.PostAsync(route, route == MasterApi.EnrolBeginRoute ? TokenBody(token) : "{}", origin: origin ?? "", header: header);
+            var answer = await site.PostAsync(route, origin: origin, header: header);
             Assert.Equal((HttpStatusCode.Forbidden, Forbidden), Said(answer));
             Assert.Empty(answer.Cookies);
         }
-
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_ceremony"));
     }
 
-    [Fact]
-    public async Task AReplacementAndAKeyAddedAtOnceTakeTurns()
+    [Theory]
+    [InlineData("/enrol/begin")]
+    [InlineData("/enrol/finish")]
+    [InlineData("/sign-in/begin")]
+    [InlineData("/sign-in/finish")]
+    [InlineData("/keys/add/begin")]
+    [InlineData("/keys/add/approve")]
+    [InlineData("/keys/add/finish")]
+    public async Task ThereAreNoEnrollmentOrKeyRoutes(string route)
     {
-        await World.DeployAsync(cluster, Cancel);
-        await using var site = new MasterSite(cluster);
-        var first = new SoftAuthenticator();
-        var session = await EnrolKeyAsync(site, await EnrolmentAsync(), first);
-        var opened = await site.PostAsync(MasterApi.KeyBeginRoute, session: session);
-        var approved = await site.PostAsync(MasterApi.KeyApproveRoute, MasterSite.AnswerBody(opened.Ceremony, first.Assert(opened.Options, MasterSite.Origin, 1)), session);
-        var credential = new SoftAuthenticator().Register(approved.Options, MasterSite.Origin, flags: HardwareKey);
-
-        await using var look = cluster.AsSuperuser();
-        await using var connection = await look.OpenConnectionAsync(Cancel);
-        await using var holding = await connection.BeginTransactionAsync(Cancel);
-        await connection.RunAsync("select id from operator.operator_account for update", Cancel);
-        var adding = site.PostAsync(MasterApi.KeyFinishRoute, MasterSite.AnswerBody(approved.Ceremony, credential), session);
-        await RecoveryLockTests.WaitingAsync(cluster, 1);
-        var replacing = CommandAsync("Ada Operator", Convert.ToHexStringLower(World.MadeUp()), MasterEnrolCommand.Replace);
-        await RecoveryLockTests.WaitingAsync(cluster, 2);
-        await holding.RollbackAsync(Cancel);
-
-        var added = await adding;
-        var (exit, said) = await replacing;
-
-        Assert.Equal(0, exit);
-        Assert.DoesNotContain("40P01", said, StringComparison.Ordinal);
-        Assert.Contains(added.Status, new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized });
-        Assert.DoesNotContain(site.Log.Lines, line => line.Contains("40P01", StringComparison.Ordinal));
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_credential"));
-        Assert.Equal(0L, await CountAsync("select count(*) from operator.operator_session where ended_at is null"));
+        await using var site = new MasterSite(cluster, signedIn: false);
+        Assert.Equal(HttpStatusCode.NotFound, (await site.PostAsync(route)).Status);
     }
+
+    private static string ApprovalBody(MasterAnswer action, MasterAnswer? confirmationFrom = null) =>
+        new JsonObject
+        {
+            ["action"] = action.Json.GetProperty("action").GetGuid(),
+            ["confirmation"] = (confirmationFrom ?? action).Json.GetProperty("confirmation").GetString(),
+        }.ToJsonString();
 
     private static (HttpStatusCode, string) Said(MasterAnswer answer) => (answer.Status, answer.Body);
-
-    [Fact]
-    public async Task OfAnAccountTheToolMayWriteItsRemovalAlone()
-    {
-        string[] statements =
-        [
-            "update operator.operator_account set name = 'Someone else'",
-            "update operator.operator_account set id = uuidv7()",
-            "update operator.operator_account set created_at = now() - interval '1 day'",
-            "delete from operator.operator_account",
-        ];
-
-        await World.DeployAsync(cluster, Cancel);
-        await EnrolmentAsync();
-        await using var master = cluster.As(TestCluster.Logins.Master, errorDetail: true);
-        await using var connection = await master.OpenConnectionAsync(Cancel);
-
-        await using (var held = await connection.BeginTransactionAsync(Cancel))
-        {
-            await connection.RunAsync($"set local role {Roles.Master}", Cancel);
-            await connection.RunAsync("select id from operator.operator_account for update", Cancel);
-            await connection.RunAsync("update operator.operator_account set removed_at = removed_at", Cancel);
-            await held.RollbackAsync(Cancel);
-        }
-
-        await Assert.AllAsync(statements, async statement =>
-        {
-            await using var refused = await connection.BeginTransactionAsync(Cancel);
-            await connection.RunAsync($"set local role {Roles.Master}", Cancel);
-            var failed = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => connection.RunAsync(statement, Cancel));
-            Assert.Equal(Npgsql.PostgresErrorCodes.InsufficientPrivilege, failed.SqlState);
-        });
-    }
-}
-
-public sealed class MasterEnrolValidationTests
-{
-    [Theory]
-    [InlineData(new string[0], 2)]
-    [InlineData(new[] { "Ada Operator" }, 2)]
-    [InlineData(new[] { "Ada Operator", "00", "replace", "x" }, 2)]
-    [InlineData(new[] { "Ada Operator", "not hex" }, 1)]
-    [InlineData(new[] { "Ada Operator", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }, 1)]
-    [InlineData(new[] { "ada@example.com", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
-    [InlineData(new[] { " Ada", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
-    [InlineData(new[] { "", "0000000000000000000000000000000000000000000000000000000000000000" }, 1)]
-    [InlineData(new[] { "Ada Operator", "0000000000000000000000000000000000000000000000000000000000000000", "Replace" }, 2)]
-    public async Task TheCommandRefusesInvalidArgumentsBeforeTheDatabase(string[] arguments, int code)
-    {
-        using var output = new StringWriter();
-        var exit = await MasterEnrolCommand.RunAsync(
-            arguments,
-            () => throw new InvalidOperationException("master-enrol opened its database before rejecting the input."),
-            output,
-            TestContext.Current.CancellationToken
-        );
-
-        Assert.Equal(code, exit);
-        Assert.DoesNotContain("example.com", output.ToString(), StringComparison.Ordinal);
-    }
 }

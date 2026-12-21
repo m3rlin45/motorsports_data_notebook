@@ -42,14 +42,12 @@ public sealed class DeploymentTests
             var origin = new Uri(here.MasterOrigin);
             Assert.Equal("https", origin.Scheme);
             Assert.Equal(here.MasterOrigin, origin.GetLeftPart(UriPartial.Authority));
-            Assert.Equal(origin.Host, here.MasterRelyingPartyId);
-            Assert.Matches("^master-[0-9]+\\.asia-northeast1\\.run\\.app$", here.MasterRelyingPartyId);
-            Assert.DoesNotContain("inferno.racing", here.MasterRelyingPartyId, StringComparison.Ordinal);
-            var number = here.MasterRelyingPartyId["master-".Length..here.MasterRelyingPartyId.IndexOf('.', StringComparison.Ordinal)];
+            Assert.Matches("^master-[0-9]+\\.asia-northeast1\\.run\\.app$", origin.Host);
+            var number = origin.Host["master-".Length..origin.Host.IndexOf('.', StringComparison.Ordinal)];
             Assert.Equal($"/projects/{number}/locations/asia-northeast1/services/master", here.MasterIapAudience);
         }
 
-        Assert.NotEqual(Deployment.Staging.MasterRelyingPartyId, Deployment.Production.MasterRelyingPartyId);
+        Assert.NotEqual(Deployment.Staging.MasterOrigin, Deployment.Production.MasterOrigin);
     }
 
     [Fact]
@@ -65,7 +63,6 @@ public sealed class DeploymentTests
                 Deployment.Staging.SenderAddress,
                 "Inferno Racing (staging)",
                 "https://master-883572809751.asia-northeast1.run.app",
-                "master-883572809751.asia-northeast1.run.app",
                 "/projects/883572809751/locations/asia-northeast1/services/master"
             ),
             Deployment.From(Told("staging"))
@@ -81,7 +78,6 @@ public sealed class DeploymentTests
                 Deployment.Production.SenderAddress,
                 "Inferno Racing",
                 "https://master-113795248249.asia-northeast1.run.app",
-                "master-113795248249.asia-northeast1.run.app",
                 "/projects/113795248249/locations/asia-northeast1/services/master"
             ),
             Deployment.From(Told("production"))
@@ -99,7 +95,6 @@ public sealed class DeploymentTests
                 Deployment.Local.SenderAddress,
                 "Inferno Racing (desk)",
                 "http://localhost:8082",
-                "localhost",
                 null
             ),
             Deployment.From(Told("local"))

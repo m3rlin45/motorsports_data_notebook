@@ -24,42 +24,18 @@ internal enum Sender
 
 internal sealed record OperatorSide(
     string Name,
+    string Subject,
     Guid Account,
-    Guid Key,
-    byte[] CredentialId,
-    byte[] PublicKey,
-    Guid Enrolment,
-    byte[] EnrolmentHash,
     Guid Session,
     byte[] SessionHash,
-    Guid Approval,
-    Guid Registration,
-    Guid Enrolling,
+    byte[] ConfirmationHash,
     Guid Action,
     Guid Waiting,
     Guid Running
 )
 {
-    public static OperatorSide Of(string name) =>
-        new(
-            name,
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
-            World.MadeUp(),
-            World.MadeUp(),
-            Guid.CreateVersion7(),
-            World.MadeUp(),
-            Guid.CreateVersion7(),
-            World.MadeUp(),
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7()
-        );
-
-    public string State => $"state of {Name}";
+    public static OperatorSide Of(string name, string subject) =>
+        new(name, subject, Guid.CreateVersion7(), Guid.CreateVersion7(), World.MadeUp(), World.MadeUp(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
 
     public string TeamName => $"Team of {Name}";
 
@@ -194,8 +170,8 @@ internal sealed record TwoTeams(
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
-            OperatorSide.Of("Operator one"),
-            OperatorSide.Of("Operator two")
+            OperatorSide.Of("Operator one", "accounts.google.com:10001"),
+            OperatorSide.Of("Operator two", "accounts.google.com:10002")
         );
 
     // Every row of the tables of `account`, `operator` and `team` taken away, and the world written again, in one
@@ -330,27 +306,19 @@ internal sealed record TwoTeams(
         {
             await connection.RunAsync(
                 """
-                insert into operator.operator_account (id, name, created_at) values (@account, @name, @when);
-                insert into operator.operator_credential (id, operator_id, place, credential_id, public_key, sign_count, is_backup_eligible, transports, created_at)
-                values (@key, @account, 1, @credentialId, @publicKey, 5, false, '{usb}', @when);
-                insert into operator.operator_enrolment (id, operator_id, token_hash, replaces_keys, created_at, expires_at)
-                values (@enrolment, @account, @enrolmentHash, false, now(), now() + interval '15 minutes');
-                insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at)
-                values (@session, @account, @sessionHash, now(), now() + interval '10 minutes');
-                insert into operator.operator_ceremony (id, kind, state, operator_id, enrolment_id, session_id, approval_id, created_at, expires_at) values
-                    (@approval, 'key approval', @state, @account, null, @session, null, now(), now() + interval '5 minutes'),
-                    (@registration, 'key registration', @state, @account, null, @session, @approval, now(), now() + interval '5 minutes'),
-                    (@enrolling, 'enrolment', @state, @account, @enrolment, null, null, now(), now() + interval '5 minutes');
-                insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at)
-                values (@action, @account, @session, 'make team', @teamName, @state, @later - interval '5 minutes');
+                insert into operator.operator_account (id, name, iap_subject, created_at) values (@account, @name, @subject, @when);
+                insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at, is_iap)
+                values (@session, @account, @sessionHash, now(), now() + interval '10 minutes', true);
+                insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at, confirmation_hash)
+                values (@action, @account, @session, 'make team', @teamName, '', @later - interval '5 minutes', @confirmationHash);
                 insert into operator.operator_action
-                    (id, operator_id, session_id, kind, support_person_id, state, asked_at, approved_at, approved_with)
-                values (@waiting, @account, @session, 'support person remove', @supportPerson, @state,
-                    @when - interval '1 minute', @when + make_interval(secs => @order), @key);
+                    (id, operator_id, session_id, kind, support_person_id, state, asked_at, iap_approved_at, confirmation_hash)
+                values (@waiting, @account, @session, 'support person remove', @supportPerson, '',
+                    @when - interval '1 minute', @when + make_interval(secs => @order), @confirmationHash);
                 insert into operator.operator_action
-                    (id, operator_id, session_id, kind, name, state, asked_at, approved_at, approved_with, execution, started_at)
-                values (@running, @account, @session, 'support person add', 'Support of ' || @name, @state,
-                    @when - interval '3 minutes', @when - interval '2 minutes', @key, 'planted execution', @when - interval '1 minute');
+                    (id, operator_id, session_id, kind, name, state, asked_at, iap_approved_at, confirmation_hash, execution, started_at)
+                values (@running, @account, @session, 'support person add', 'Support of ' || @name, '',
+                    @when - interval '3 minutes', @when - interval '2 minutes', @confirmationHash, 'planted execution', @when - interval '1 minute');
                 insert into operator.operator_action_address (action_id, email, owner_name)
                 values (@action, @address, 'Owner of the team'), (@running, @address, null);
                 """,
@@ -358,17 +326,10 @@ internal sealed record TwoTeams(
                 ("account", side.Account),
                 ("name", side.Name),
                 ("when", When),
-                ("key", side.Key),
-                ("credentialId", side.CredentialId),
-                ("publicKey", side.PublicKey),
-                ("enrolment", side.Enrolment),
-                ("enrolmentHash", side.EnrolmentHash),
+                ("subject", side.Subject),
                 ("session", side.Session),
                 ("sessionHash", side.SessionHash),
-                ("approval", side.Approval),
-                ("registration", side.Registration),
-                ("enrolling", side.Enrolling),
-                ("state", side.State),
+                ("confirmationHash", side.ConfirmationHash),
                 ("action", side.Action),
                 ("waiting", side.Waiting),
                 ("running", side.Running),

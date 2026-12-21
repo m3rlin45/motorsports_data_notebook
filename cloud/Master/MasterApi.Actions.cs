@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using InfernoCloud.Data;
 using InfernoCloud.Service;
@@ -11,7 +10,7 @@ namespace InfernoCloud.Master;
 
 public static partial class MasterApi
 {
-    private static void MapActions(RouteGroupBuilder api, ILogger logger, OperatorKeys keys, MasterDatabase master, IOperatorActionJob? job)
+    private static void MapActions(RouteGroupBuilder api, ILogger logger, MasterDatabase master, IOperatorActionJob? job)
     {
         // A team made and its owner invited, by make-team.
         api.MapPost(
@@ -35,7 +34,6 @@ public static partial class MasterApi
                 return await AskAsync(
                     http,
                     logger,
-                    keys,
                     master,
                     "actions/make-team",
                     new ActionAsked(OperatorActions.MakeTeam, null, null, request.Name, request.OwnerName, address, null, null),
@@ -61,7 +59,6 @@ public static partial class MasterApi
                 return await AskAsync(
                     http,
                     logger,
-                    keys,
                     master,
                     "actions/support-person/add",
                     new ActionAsked(OperatorActions.SupportPersonAdd, null, null, request.Name, null, address, null, null),
@@ -82,7 +79,6 @@ public static partial class MasterApi
                 return await AskAsync(
                     http,
                     logger,
-                    keys,
                     master,
                     "actions/support-person/remove",
                     new ActionAsked(OperatorActions.SupportPersonRemove, null, request.SupportPerson, null, null, null, null, null),
@@ -109,7 +105,6 @@ public static partial class MasterApi
                 return await AskAsync(
                     http,
                     logger,
-                    keys,
                     master,
                     "actions/break-glass/open",
                     new ActionAsked(OperatorActions.BreakGlassOpen, request.Team, request.SupportPerson, null, null, null, reason, (short)request.Hours),
@@ -130,7 +125,6 @@ public static partial class MasterApi
                 return await AskAsync(
                     http,
                     logger,
-                    keys,
                     master,
                     "actions/break-glass/end",
                     new ActionAsked(OperatorActions.BreakGlassEnd, request.Team, request.SupportPerson, null, null, null, null, null),
@@ -144,8 +138,8 @@ public static partial class MasterApi
             async (HttpContext http, CancellationToken cancel) =>
             {
                 if (
-                    await StrictJson.ReadAsync(http.Request, MasterJson.Strict.ActionAnswerRequest, cancel) is not
-                    { Credential.ValueKind: JsonValueKind.Object } request
+                    await StrictJson.ReadAsync(http.Request, MasterJson.Strict.ActionAnswerRequest, cancel) is not { } request
+                    || Secret.HashOf(request.Confirmation) is not { } confirmation
                 )
                 {
                     return RefusedFor(logger, "actions/approve", "not the route's request");
@@ -156,14 +150,15 @@ public static partial class MasterApi
                     return SignedOut;
                 }
 
-                var credential = request.Credential.GetRawText();
+                var caller = CallerOf(http);
                 MasterStep<string> step;
                 try
                 {
                     step = await master.ApproveActionAsync(
+                        caller.Subject,
                         session,
                         request.Action,
-                        (state, lookups) => keys.VerifyAssertionAsync(state, credential, lookups, http, cancel),
+                        confirmation,
                         cancel
                     );
                 }
@@ -178,7 +173,7 @@ public static partial class MasterApi
                         logger.LogInformation(
                             "An operator approved action {Action}, for IAP's {Subject}.",
                             request.Action,
-                            IapAssertion.CallerOf(http)?.Subject ?? "none (no IAP at a desk)"
+                            caller.Subject
                         );
                         return Results.Json(new ApprovedAnswer(true, await StartAsync(job, logger, cancel)), MasterJson.Strict.ApprovedAnswer);
                     case MasterStep<string>.Refused refused:
@@ -208,7 +203,7 @@ public static partial class MasterApi
                 MasterStep<ActionRecord> step;
                 try
                 {
-                    step = await master.ActionsAsync(session, cancel);
+                    step = await master.ActionsAsync(CallerOf(http).Subject, session, cancel);
                 }
                 catch (DatabaseException failed)
                 {
@@ -238,14 +233,15 @@ public static partial class MasterApi
                     return SignedOut;
                 }
 
+                var caller = CallerOf(http);
                 return await Answer(
                     logger,
                     "actions",
-                    () => master.ActionsAsync(session, cancel),
+                    () => master.ActionsAsync(caller.Subject, session, cancel),
                     record =>
                         Results.Json(
                             new ActionsAnswer(
-                                [.. record.Actions.Select(ActionAnswerOf)],
+                                [.. record.Actions.Select(row => ActionAnswerOf(row, caller.Email))],
                                 [.. record.SupportList.Select(person => new SupportPersonAnswer(person.Id, person.Name))]
                             ),
                             MasterJson.Strict.ActionsAnswer
@@ -258,7 +254,6 @@ public static partial class MasterApi
     private static async Task<IResult> AskAsync(
         HttpContext http,
         ILogger logger,
-        OperatorKeys keys,
         MasterDatabase master,
         string at,
         ActionAsked asked,
@@ -270,15 +265,12 @@ public static partial class MasterApi
             return SignedOut;
         }
 
+        var confirmation = Secret.New();
         return await Answer(
             logger,
             at,
-            () => master.AskActionAsync(session, asked, (account, lookups) => keys.BeginApprovalAsync(account, lookups, http, cancel), cancel),
-            opened =>
-            {
-                using var options = JsonDocument.Parse(opened.OptionsJson);
-                return Results.Json(new AskedAnswer(opened.Action, opened.Sentence, options.RootElement.Clone()), MasterJson.Strict.AskedAnswer);
-            }
+            () => master.AskActionAsync(CallerOf(http).Subject, session, asked, confirmation.Hash, cancel),
+            opened => Results.Json(new AskedAnswer(opened.Action, opened.Sentence, confirmation.Text), MasterJson.Strict.AskedAnswer)
         );
     }
 
@@ -293,12 +285,12 @@ public static partial class MasterApi
         return await job.StartAsync(cancel);
     }
 
-    private static ActionAnswer ActionAnswerOf(ActionRow row) =>
+    private static ActionAnswer ActionAnswerOf(ActionRow row, string operatorName) =>
         new(
             row.Id,
             row.Kind,
             OperatorActions.What(new OperatorActions.Stored(row.Kind, row.Name, null, null, null, row.ListedName, row.TeamId, row.TeamName, row.Hours, row.Reason)),
-            row.OperatorName,
+            operatorName,
             Utc(row.AskedAt),
             row.ApprovedAt is { } approved ? Utc(approved) : null,
             row.StartedAt is { } started ? Utc(started) : null,
@@ -309,7 +301,7 @@ public static partial class MasterApi
                 { EndedAt: not null } => "ended",
                 { StartedAt: not null } => "running",
                 { ApprovedAt: not null } => "approved, waiting for the job",
-                { IsWaiting: true } => "waiting for a touch",
+                { IsWaiting: true } => "waiting for confirmation",
                 _ => "not approved",
             }
         );
@@ -325,9 +317,9 @@ internal sealed record BreakGlassOpenRequest(Guid Team, Guid SupportPerson, int 
 
 internal sealed record BreakGlassEndRequest(Guid Team, Guid SupportPerson);
 
-internal sealed record ActionAnswerRequest(Guid Action, JsonElement Credential);
+internal sealed record ActionAnswerRequest(Guid Action, string Confirmation);
 
-internal sealed record AskedAnswer(Guid Action, string Sentence, JsonElement Options);
+internal sealed record AskedAnswer(Guid Action, string Sentence, string Confirmation);
 
 internal sealed record ApprovedAnswer(bool Approved, bool Started);
 

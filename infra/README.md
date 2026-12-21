@@ -35,8 +35,8 @@ before release. The separate `mail_key` switch keeps the slot independent of ide
 
 For activation, verify production organization policies (#647), sizing, budget, DNS and
 mail readiness (#527), then release the candidate that passed staging. Confirm working
-production DNS and HTTPS, operator enrollment and sign-in, and a clean second plan from
-`settled`. Initial access is for operator accounts. Before the first outside invitation,
+production DNS and HTTPS, sign-in to the master tool through IAP and a clean second plan from
+`settled`. Limit initial access to operator accounts. Before the first outside invitation,
 remove the Resend setup connector, revoke its grant and decide backup and recovery readiness
 under #435.
 
@@ -70,7 +70,7 @@ grants are in `cloud/Schema/Roles.cs` and `Policies.cs`.
 | `server@…` | `team_role`, team tables through the guard | 8 |
 | `signin@…` | `signin_role`, accounts, sign-in, and the commands it runs | 8 |
 | `jobrunner@…` | `system_role`, bounded cleanup | 1 |
-| `master@…` | `master_role`, operator accounts, keys, sessions and actions | 2 |
+| `master@…` | `master_role`, operator identities, sessions and actions | 2 |
 | [Support reader](#the-support-reader) | `support_role`, read-only entry to one team | 1 |
 
 These are ceilings. `ConnectionBudget.cs` deliberately overcommits staging, with 22 available
@@ -205,19 +205,16 @@ A failed staging run has no new `staging-<commit>` mark for production.
 
 ### Making a team
 
-The owner runs the `make-team` job through the bootstrap script.
-
-```bash
-infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
-```
+In the [master tool](#the-master-tool), open **Create a team**, enter the team and owner
+details, and review and approve the action. The sign-in service sends the owner's invitation.
 
 The registry, anchor, owner's person, owner's seven-day invitation and audit row are written
 in one transaction. The command sends the invitation before commit. A send error rolls
 the transaction back. If commit fails after a send, the mailed link opens nothing and the
-command reports a message ID. Run the command again. Only the hash is stored, so the same
-link cannot be sent again. The job's execution arguments retain the address, while the script
-masks it in its output. The owner's invitation counts against the environment's day and the
-address's window. An existing account accepts with its own key.
+command reports a message ID. Request and approve a new action to try again. Only the hash is
+stored, so the same link cannot be sent again. The address is stored on the action and kept
+out of the job's execution arguments. The owner's invitation counts against the environment's
+day and the address's window. An existing account accepts with its own key.
 
 ### Mail
 
@@ -327,22 +324,16 @@ read-only access. **End access** ends a team grant. Only Inferno Racing can end 
 access granted by the operator. Removing a support person from the list ends their open
 grants and break-glass access.
 
-```bash
-infra/bootstrap/support_person.sh staging add ADDRESS "NAME"
-infra/bootstrap/support_person.sh staging remove ID
-infra/bootstrap/support_person.sh staging list
-```
+Use the [master tool](#the-master-tool) to list support staff and review and approve additions
+or removals.
 
-For abuse, security or a legal demand, the operator can open break-glass for a listed support
-person, with a reason and one to 72 hours. Opening mails the owner and admins, and both opening
-and ending leave an [operator log](#the-operators-log) entry and a team audit row. A required
-send or log write that fails aborts the transaction. The log contains IDs and times, while
-the team's audit row contains the reason.
-
-```bash
-infra/bootstrap/break_glass.sh staging open TEAM SUPPORT-PERSON-ID HOURS "REASON"
-infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
-```
+For abuse, security or a legal demand, open **Emergency support access** in the master tool.
+Choose the team and a listed support person. For a grant, enter a reason of 10–500 characters
+and a duration from one to 72 hours, then choose **Review grant**. To end access early, choose
+**Review end of access**. Check the action details and choose **Approve action**. Opening access emails the
+team's owner and admins. Both opening and ending leave an [operator log](#the-operators-log)
+entry and a team audit row. The log contains IDs and times. The team's audit row records the
+reason. A required send or log write that fails aborts the transaction.
 
 ### The support reader
 
@@ -473,8 +464,11 @@ attempt ID on retry. The sign-in service has object-create permission only, and 
 use `ifGenerationMatch=0` so an entry already at that name cannot be overwritten.
 
 Objects are held 180 days and deleted the following day. Both environments use unlocked
-policies, so the owner and pipeline can remove the protection. Commands bypassed by the
-project Owner are outside this log until the operator identity is separated (#442).
+policies, so the owner and pipeline can remove the protection. The project Owner retains
+separate infrastructure privileges. The staging bootstrap fallback can execute commands
+under those privileges without an IAP review. Direct break-glass keeps its notification and
+audit requirements. Separation of the project Owner from the day-to-day operator belongs
+to #442.
 
 ## The master tool
 
@@ -484,31 +478,23 @@ check stays on with the IAP agent as invoker. The service checks IAP's signed as
 against the environment's configured audience before serving pages, APIs or pipeline checks.
 It uses its own database account and the separate `operator` schema.
 
-Use `ask` to keep another person's address out of shell history. The project Owner role
-alone does not admit a caller through IAP.
+The service-specific IAP grant (`roles/iap.httpsResourceAccessor`) gives a Google account
+full operator access, including emergency support. Grant it only to trusted operators. The
+project Owner also needs this grant to use the tool. Use `ask` to keep the address out of
+shell history.
 
 ```bash
 infra/bootstrap/master_access.sh grant staging ask
 infra/bootstrap/master_access.sh revoke staging ask
-infra/bootstrap/master_enrol.sh staging "NAME"
-```
-
-For production, grant the operator access and enroll after the release pipeline has
-deployed the master tool and the `master-enrol` job.
-
-```bash
 infra/bootstrap/master_access.sh grant production ask
-infra/bootstrap/master_enrol.sh production "NAME"
+infra/bootstrap/master_access.sh revoke production ask
 ```
 
-The enrol command prints a single-use link with a 15-minute token. The job receives only
-its hash. If both keys are lost, run the enrol command with `replace` to remove the old
-keys and end the old sessions in one transaction. Operators need two physical security
-keys before using the rest of the tool, and may have at most four. Adding another key
-requires touching an existing key. The service uses its host as the WebAuthn relying-party
-ID and matches origin exactly. Sessions last ten minutes and ceremonies five. Keep the service name and region once a key is enrolled.
-Registrations require discoverable keys and user verification. Backup-eligible credentials
-are refused.
+Open the master's `run.app` address and sign in to Google through IAP. The application
+session lasts ten minutes and is bound to the Google subject in IAP's signed assertion.
+Every operator request requires the matching IAP identity. Legacy master keys and sessions
+cannot grant live access. Signing out ends the application session. Revoke the IAP grant
+to prevent further operator requests once the IAM change takes effect.
 
 The pipeline first checks that IAP refuses an unauthenticated request, then signs a JWT with
 the pipeline identity for the candidate's address and uses it for its check. A bare Cloud
@@ -523,29 +509,28 @@ get traffic only after the service checks pass.
 ### The operator's actions
 
 The master tool can ask for team creation, support-list addition or removal, or break-glass
-opening or ending. The operator sees the action sentence and has five minutes from the
-database's ask time to approve with a key touch. The service will then start
-`operator-action`, which validates the request, takes the approved action once and records
-the result. The job accepts no arguments or overrides and takes at most 20 actions
-per execution. It checks that the approving key and operator are still live, and claims
-the oldest eligible approval separately from execution and outcome recording. If the job
-fails to start, retry from the tool within the hour after approval. An action already
-claimed is never run again, even if the job stops before recording the outcome.
+opening or ending. The operator reviews the action details and explicitly approves within
+five minutes of requesting the review, using the same live IAP-bound session. The service
+then starts `operator-action`, which validates the request, takes the approved action once
+and records the result. The job accepts no arguments or overrides and takes at most 20 actions
+per execution. It claims the oldest eligible approval separately from execution and outcome
+recording. An approved action remains eligible to start for one hour after approval, even
+if the operator's IAP grant is subsequently revoked. If the job fails to start, use
+**Retry job** within that hour. An action already claimed is never run again, even if the
+job stops before recording the outcome.
 A claim with no outcome still appears running. Inspect the job log before taking any
 further action. The action cannot start its command before the immutable log entry.
 
 The tool can request and approve actions and start only this job. The sign-in service job
 takes approved actions and records outcomes. The job runner prunes records with
-`guard.operator_forget()`. Action addresses are removed a day after approval or touch expiry.
-Untouched actions are deleted 180 days after touch expiry, other actions 180 days after
-their latest time, and sessions 180 days after expiry. Ceremonies and enrolments are deleted
-a day after expiry.
+`guard.operator_forget()`. Action addresses are removed a day after approval or review expiry.
+Unapproved actions are deleted 180 days after the review expires, other actions 180 days
+after the latest of approval, claim or completion, and sessions 180 days after expiry.
 
-A compromised master service can approve actions or enroll credentials itself (#694).
-The touch currently constrains operators using the tool, while independence from the service
-requires separating enrolment and approval verification. The command still enforces the action
-types and their argument rules. The immutable entry carries IDs, times, the kind and its
-outcome at take time. It excludes names, reasons and addresses.
+A compromised master service can approve actions itself (#694). The command enforces
+the action types and their argument rules. The immutable entry carries the operator and
+session IDs, the IAP approval method, the action's other IDs, times, kind and outcome at claim.
+It excludes names, reasons and addresses.
 
 ## Where things are
 

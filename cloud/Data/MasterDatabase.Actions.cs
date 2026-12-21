@@ -1,52 +1,28 @@
 namespace InfernoCloud.Data;
 
-/// <summary>
-/// The operator's actions, the master tool's half (#434 B9; slice 8, part C): an action asked
-/// for and the touch that approves it, and the record of every action. What an action does is the
-/// sign-in service's command's (<see cref="SignInDatabase.TakeActionAsync"/>).
-/// </summary>
+/// <summary>Creates and approves an action in one verified IAP subject's master session.</summary>
 /// <remarks>
-/// <para>
-/// An action holds the passkey library's state of the assertion that approves it, so an answer
-/// approves the one row whose state it was made from: a second action of the same content has a
-/// challenge of its own, and an answer to one is refused for the other. It is asked for and
-/// approved in one session, within five minutes (0012), and approved once, by the one update that
-/// finds it unapproved.
-/// </para>
-/// <para>
-/// The sentence the operator approves is made from the stored row and nothing the page sent
-/// (<see cref="OperatorActions.Sentence"/>), and nothing it is made from can change between the
-/// asking and the approval: the tool may update an action's approval alone, the command may update
-/// only the columns it writes as it runs one and may delete an address but not change it, and
-/// nobody may change a support person's name or a team's (Policies.cs). An approval whose address is gone, or
-/// whose support person has left the list, or whose team has left the registry, is refused.
-/// </para>
-/// <para>
-/// Lock order, as every step of the tool's: the operator's account first, through the session, then
-/// the action. The command never locks an account of the operator's, and takes approved actions
-/// alone, so it never waits for the tool, nor the tool for it.
-/// </para>
+/// The page receives a fresh confirmation token for the stored action sentence. The database
+/// matches its hash, operator, session and action together. Only the first approval of the
+/// unexpired row can succeed. The job uses the stored arguments and claims the approval once.
+/// Lock order is operator, session, action. The job locks the approved action alone.
 /// </remarks>
 public sealed partial class MasterDatabase
 {
     public Task<MasterStep<ActionOpened>> AskActionAsync(
+        string subject,
         byte[] sessionHash,
         ActionAsked asked,
-        Func<Guid, IPasskeyLookups, Task<SignInCeremony>> begin,
+        byte[] confirmationHash,
         CancellationToken cancel
     ) =>
         database.InTransactionAsync<MasterStep<ActionOpened>>(
             Role,
             async transaction =>
             {
-                if (await HeldSessionAsync(transaction, sessionHash) is not { } session)
+                if (await HeldSessionAsync(transaction, subject, sessionHash) is not { } session)
                 {
                     return new MasterStep<ActionOpened>.SignedOut();
-                }
-
-                if ((await transaction.ReadOneAsync(MasterSql.KeyCountOf, new OperatorId(session.OperatorId))).Keys < KeysBeforeAnything)
-                {
-                    return Refuse<ActionOpened>("the operator has fewer keys than the tool asks before anything");
                 }
 
                 if (!OperatorActions.Built.Contains(asked.Kind) || OperatorActions.HasAddress(asked.Kind) != asked.Email is not null)
@@ -64,7 +40,6 @@ public sealed partial class MasterDatabase
                     return Refuse<ActionOpened>("the team is not in the registry");
                 }
 
-                var made = await begin(session.OperatorId, new OperatorKeyLookups(transaction));
                 var id = Guid.CreateVersion7();
                 await transaction.RunAsync(
                     MasterSql.AskAction,
@@ -78,7 +53,7 @@ public sealed partial class MasterDatabase
                         asked.Name,
                         asked.Reason,
                         asked.Hours,
-                        made.State
+                        confirmationHash
                     )
                 );
                 if (asked.Email is { } email)
@@ -87,46 +62,33 @@ public sealed partial class MasterDatabase
                 }
 
                 var stored =
-                    await transaction.ReadOptionalAsync(MasterSql.HoldActionToApprove, new ActionToApprove(id, session.OperatorId, session.Id))
+                    await transaction.ReadOptionalAsync(MasterSql.HoldActionToApprove, new ActionToApprove(id, session.OperatorId, session.Id, confirmationHash))
                     ?? throw new DatabaseException("an action written in this transaction was not read back");
-                return new MasterStep<ActionOpened>.Done(new ActionOpened(id, SentenceOf(stored), made.OptionsJson));
+                return new MasterStep<ActionOpened>.Done(new ActionOpened(id, SentenceOf(stored)));
             },
             cancel
         );
 
-    // Approves an action, in order: the session's account is held, and the session must be live, of an operator
-    // with `KeysBeforeAnything` keys; the action is held, and must be that operator's, asked in that session,
-    // unapproved and unexpired, with its address where its kind has one, its support person still on the list and
-    // its team still in the registry; `verify` must accept the answer against the action's own state, by a key of
-    // the operator's, whose counter must rise; then the action is approved with that key. A refusal writes
-    // nothing: the action waits for another touch until it expires. The sentence approved. DatabaseException: The
-    // database refused or could not be reached.
     public Task<MasterStep<string>> ApproveActionAsync(
+        string subject,
         byte[] sessionHash,
         Guid action,
-        Func<string, IPasskeyLookups, Task<AssertedPasskey?>> verify,
+        byte[] confirmationHash,
         CancellationToken cancel
     ) =>
         database.InTransactionAsync<MasterStep<string>>(
             Role,
             async transaction =>
             {
-                if (await HeldSessionAsync(transaction, sessionHash) is not { } session)
+                if (await HeldSessionAsync(transaction, subject, sessionHash) is not { } session)
                 {
                     return new MasterStep<string>.SignedOut();
                 }
 
-                if ((await transaction.ReadOneAsync(MasterSql.KeyCountOf, new OperatorId(session.OperatorId))).Keys < KeysBeforeAnything)
+                var approval = new ActionToApprove(action, session.OperatorId, session.Id, confirmationHash);
+                if (await transaction.ReadOptionalAsync(MasterSql.HoldActionToApprove, approval) is not { } held)
                 {
-                    return Refuse<string>("the operator has fewer keys than the tool asks before anything");
-                }
-
-                if (
-                    await transaction.ReadOptionalAsync(MasterSql.HoldActionToApprove, new ActionToApprove(action, session.OperatorId, session.Id)) is not
-                    { } held
-                )
-                {
-                    return Refuse<string>("the action is not waiting for this session's touch: unknown, another's, approved or expired");
+                    return Refuse<string>("the action is not awaiting this session's confirmation or the confirmation did not match");
                 }
 
                 if (OperatorActions.HasAddress(held.Kind) && held.Email is null)
@@ -144,19 +106,9 @@ public sealed partial class MasterDatabase
                     return Refuse<string>("the team has left the registry since the action was asked for");
                 }
 
-                if (await verify(held.State, new OperatorKeyLookups(transaction)) is not { } key || key.Account != session.OperatorId)
+                if (await transaction.RunAsync(MasterSql.ApproveAction, approval) != 1)
                 {
-                    return Refuse<string>("the passkey library refused the answer, or it is another operator's key");
-                }
-
-                if (await transaction.ReadOptionalAsync(MasterSql.MoveKeyCount, new PasskeyUse(key.Account, key.CredentialId, key.SignCount)) is not { } used)
-                {
-                    return Refuse<string>("the key's counter did not rise above the one stored, or the key is gone");
-                }
-
-                if (await transaction.RunAsync(MasterSql.ApproveAction, new ActionApproval(action, used.Id)) != 1)
-                {
-                    throw new DatabaseException("an action held unapproved was not approved");
+                    return Refuse<string>("the action or session expired before approval");
                 }
 
                 return new MasterStep<string>.Done(SentenceOf(held));
@@ -164,19 +116,14 @@ public sealed partial class MasterDatabase
             cancel
         );
 
-    public Task<MasterStep<ActionRecord>> ActionsAsync(byte[] sessionHash, CancellationToken cancel) =>
+    public Task<MasterStep<ActionRecord>> ActionsAsync(string subject, byte[] sessionHash, CancellationToken cancel) =>
         database.InTransactionAsync<MasterStep<ActionRecord>>(
             Role,
             async transaction =>
             {
-                if (await transaction.ReadOptionalAsync(MasterSql.SessionOf, new TokenHash(sessionHash)) is not { } session)
+                if (await HeldSessionAsync(transaction, subject, sessionHash) is not { } session)
                 {
                     return new MasterStep<ActionRecord>.SignedOut();
-                }
-
-                if ((await transaction.ReadOneAsync(MasterSql.KeyCountOf, new OperatorId(session.OperatorId))).Keys < KeysBeforeAnything)
-                {
-                    return Refuse<ActionRecord>("the operator has fewer keys than the tool asks before anything");
                 }
 
                 var actions = await transaction.ReadAsync(MasterSql.Actions, new OperatorId(session.OperatorId));
@@ -205,7 +152,7 @@ public sealed partial class MasterDatabase
 
 public sealed record ActionAsked(string Kind, Guid? TeamId, Guid? SupportPersonId, string? Name, string? OwnerName, string? Email, string? Reason, short? Hours);
 
-public sealed record ActionOpened(Guid Action, string Sentence, string OptionsJson);
+public sealed record ActionOpened(Guid Action, string Sentence);
 
 public sealed record ListedPerson(Guid Id, string Name);
 

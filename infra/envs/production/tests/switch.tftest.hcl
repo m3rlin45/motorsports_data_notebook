@@ -65,7 +65,7 @@ run "production_has_identity" {
   }
 
   assert {
-    condition     = output.commands == "break-glass make-team operator-action prove-mail support-person master-enrol"
+    condition     = output.commands == "break-glass make-team operator-action prove-mail support-person"
     error_message = "Production's pipeline must configure the operator's command jobs."
   }
 
@@ -227,7 +227,6 @@ run "off_means_absent" {
       && length(data.google_project.master) == 0
       && length(google_service_account.master) == 0
       && length(google_cloud_run_v2_service.master) == 0
-      && length(google_cloud_run_v2_job.master_enrol) == 0
       && length(google_cloud_run_v2_job_iam_member.master_starts_operator_action) == 0
       && length(google_cloud_run_v2_service_iam_member.iap_invokes_master) == 0
       && length(google_iap_web_cloud_run_service_iam_member.pipeline_through_iap) == 0
