@@ -146,6 +146,11 @@ internal sealed record TwoTeams(
 
     public DateTime DayBefore => When.AddDays(-1);
 
+    public Guid Upload { get; } = Guid.CreateVersion7();
+    public Guid ExpiredUpload { get; } = Guid.CreateVersion7();
+    public static string RawHash => new('a', 64);
+    public static string ExpiredHash => new('b', 64);
+
     public static TwoTeams New() =>
         new(
             Side.Of("alpha", "driver"),
@@ -213,6 +218,9 @@ internal sealed record TwoTeams(
                 insert into team.person (team_id, id, name, support_person_id) values
                     (@team, @supportTeamPerson, 'Inferno Racing support (Support of the list)', @supportPerson),
                     (@team, @supportEndedPerson, 'Inferno Racing support (earlier)', null);
+                insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state)
+                values (@team, @upload, @rawHash, 100, @name || '.xrk', @ownerPerson, @when, @when + interval '24 hours', 'uploading'),
+                       (@team, @expiredUpload, @expiredHash, 200, @name || '.xrz', @ownerPerson, @when - interval '25 hours', @when - interval '1 hour', 'uploading');
                 insert into account.user_account (id, email, email_verified_at, birth_date, country) values
                     (@owner, 'owner@' || @name || '.example', @when, date '1985-07-21', 'JP'),
                     (@joiner, 'joiner@' || @name || '.example', @when, null, null);
@@ -252,6 +260,10 @@ internal sealed record TwoTeams(
                 """,
                 cancel,
                 ("team", side.Team),
+                ("upload", Upload),
+                ("expiredUpload", ExpiredUpload),
+                ("rawHash", RawHash),
+                ("expiredHash", ExpiredHash),
                 ("name", side.Name),
                 ("owner", side.Owner),
                 ("joiner", side.Joiner),

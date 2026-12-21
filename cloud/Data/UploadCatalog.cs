@@ -1,0 +1,102 @@
+namespace InfernoCloud.Data;
+
+/// <summary>A raw file in the request's team, with a session only while its uploader can use it.</summary>
+public sealed record RawUpload(
+    Guid Id,
+    string Sha256,
+    long Size,
+    string Name,
+    long? ModifiedMs,
+    Guid Person,
+    DateTime CreatedAt,
+    DateTime ExpiresAt,
+    string State,
+    string? SessionUrl,
+    DateTime? StoredAt = null
+);
+
+public sealed record UploadReservation(string Status, RawUpload? Upload = null);
+
+public static class UploadCatalog
+{
+    public static bool CanUpload(TeamRequest request) =>
+        !request.Scoped && request.Role is "owner" or "admin" or "engineer" or "driver";
+
+    public static async Task<UploadReservation> ReserveAsync(
+        TeamRequest request, string sha256, long size, string name, long? modifiedMs, long quotaBytes
+    )
+    {
+        if (!CanUpload(request))
+        {
+            return new("forbidden");
+        }
+
+        if (size <= 0 || quotaBytes < 0 || name.Length is < 1 or > 255 ||
+            sha256.Length != 64 || !sha256.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f'))
+        {
+            return new("conflict");
+        }
+
+        // The anchor lock is shared by reservation and state changes. The quota is the sum of
+        // immutable originals and unexpired reservations, examined after acquiring the lock.
+        await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
+        await request.RunAsync(TeamSql.ExpireRawUpload, new RawHash(sha256));
+        var found = await request.ReadOptionalAsync(TeamSql.RawUploadByHash, new RawHashForPerson(sha256, request.Person));
+        if (found is not null)
+        {
+            if (found.Size != size)
+            {
+                return new("conflict");
+            }
+
+            return new(found.State == "stored" ? "exists" : "reserved", found);
+        }
+
+        var available = await request.ReadOneAsync(TeamSql.RawQuota, new RawQuotaRequest(size, quotaBytes));
+        if (!available.Allowed)
+        {
+            return new("quota");
+        }
+
+        var now = DateTime.UtcNow;
+        var id = Guid.CreateVersion7();
+        await request.RunAsync(TeamSql.ReserveRawUpload, new RawReservation(id, sha256, size, name, modifiedMs, request.Person, now, now.AddHours(24)));
+        return new("reserved", await request.ReadOneAsync(TeamSql.RawUploadByHash, new RawHashForPerson(sha256, request.Person)));
+    }
+
+    public static Task<RawUpload?> ReadAsync(TeamRequest request, Guid id) =>
+        CanUpload(request)
+            ? request.ReadOptionalAsync(TeamSql.ReadRawUpload, new RawAccess(id, request.Person))
+            : Task.FromResult<RawUpload?>(null);
+
+    public static async Task<RawUpload?> AttachSessionAsync(TeamRequest request, Guid id, string sessionUrl)
+    {
+        if (!CanUpload(request))
+        {
+            return null;
+        }
+
+        await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
+        await request.RunAsync(TeamSql.AttachRawSession, new RawSession(id, request.Person, sessionUrl));
+        return await ReadAsync(request, id);
+    }
+
+    public static async Task<RawUpload?> MarkStoredAsync(TeamRequest request, Guid id)
+    {
+        if (!CanUpload(request))
+        {
+            return null;
+        }
+
+        await request.ReadOneAsync(TeamSql.LockUploads, None.Value);
+        var changed = await request.RunAsync(TeamSql.StoreRawUpload, new RawAccess(id, request.Person));
+        var file = await ReadAsync(request, id);
+        if (changed == 1 && file is not null)
+        {
+            // Release the other uploaders' reservations before dropping the team lock.
+            await request.RunAsync(TeamSql.ExpireRawUpload, new RawHash(file.Sha256, Stored: true));
+        }
+
+        return file;
+    }
+}

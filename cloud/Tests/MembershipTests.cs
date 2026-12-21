@@ -183,6 +183,9 @@ public sealed class MembershipTests(TestCluster cluster)
         await using var look = cluster.AsSuperuser();
         var tables = await World.TeamTablesAsync(look, Cancel);
 
+        await World.PlantRawFileAsync(cluster, a, Cancel);
+        await World.PlantRawFileAsync(cluster, b, Cancel);
+
         // As the tables' owner, which row-level security is forced on like anyone.
         await World.AsAsync(
             cluster,
