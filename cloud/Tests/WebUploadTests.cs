@@ -33,6 +33,8 @@ public sealed partial class WebApiTests
 
     private const string Init = "/api/upload/init";
     private const string Commit = "/api/upload/commit";
+    private const string ListFiles = "/api/files/list";
+    private const string FirstPage = """{"before":null}""";
     private static readonly string Digest = new('a', 64);
 
     private static string FileBody(string name) => JsonSerializer.Serialize(new { name, size = 100L, sha256 = Digest, modifiedMs = 1700000000000L });
@@ -46,9 +48,13 @@ public sealed partial class WebApiTests
         await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(storage));
         var owner = await EnrolAsync(site);
         var session = await SignInAsync(web, site, owner);
-        Assert.True((await web.ReadAsync(session)).Json.GetProperty("uploadsEnabled").GetBoolean());
+        var capabilities = (await web.ReadAsync(session)).Json;
+        Assert.True(capabilities.GetProperty("uploadsEnabled").GetBoolean());
+        Assert.True(capabilities.GetProperty("filesEnabled").GetBoolean());
 
         Task<WebAnswer> Send(string path, string body) => web.PostAsync(path, body, cookie: session.Cookie, mark: session.Mark);
+        var empty = await Send(ListFiles, FirstPage);
+        Assert.Equal((HttpStatusCode.OK, """{"files":[],"next":null}""", Private), (empty.Status, empty.Body, empty.CacheControl));
         var file = FileBody("one.XRK");
         Assert.Equal(HttpStatusCode.Forbidden, (await web.PostAsync(Init, file, origin: null, cookie: session.Cookie, mark: session.Mark)).Status);
         Assert.Equal(HttpStatusCode.Unauthorized, (await web.PostAsync(Init, file, cookie: session.Cookie, mark: "stale")).Status);
@@ -63,10 +69,19 @@ public sealed partial class WebApiTests
         Assert.Equal("uploading", started.Json.GetProperty("status").GetString());
         Assert.Equal(started.Body, (await Send(Init, file)).Body);
         Assert.Equal((owner.Team, id, 100L), Assert.Single(storage.Starts));
+        var pending = Assert.Single((await Send(ListFiles, FirstPage)).Json.GetProperty("files").EnumerateArray());
+        Assert.Equal(new[] { "id", "name", "size", "status", "uploader", "createdAt", "storedAt" },
+            pending.EnumerateObject().Select(property => property.Name));
+        Assert.Equal((id, "one.XRK", 100L, "uploading", "Ada Owner"), (pending.GetProperty("id").GetGuid(),
+            pending.GetProperty("name").GetString(), pending.GetProperty("size").GetInt64(), pending.GetProperty("status").GetString(),
+            pending.GetProperty("uploader").GetString()));
+        Assert.Equal(DateTimeKind.Utc, pending.GetProperty("createdAt").GetDateTime().Kind);
+        Assert.Equal(JsonValueKind.Null, pending.GetProperty("storedAt").ValueKind);
 
         var second = await EnrolAsync(site, "Beta", "beta@example.com");
         var other = await SignInAsync(web, site, second);
         var body = JsonSerializer.Serialize(new { id });
+        Assert.Empty((await web.PostAsync(ListFiles, FirstPage, cookie: other.Cookie, mark: other.Mark)).Json.GetProperty("files").EnumerateArray());
         Assert.Equal(HttpStatusCode.Conflict, (await web.PostAsync(Commit, body, cookie: other.Cookie, mark: other.Mark)).Status);
         Assert.Empty(storage.Commits);
 
@@ -77,10 +92,101 @@ public sealed partial class WebApiTests
         Assert.Equal(stored.Body, (await Send(Commit, body)).Body);
         Assert.Equal(stored.Body, (await Send(Init, FileBody("renamed.xrk"))).Body);
         Assert.Equal((owner.Team, id, 100L, Digest), Assert.Single(storage.Commits));
+        var listed = Assert.Single((await Send(ListFiles, FirstPage)).Json.GetProperty("files").EnumerateArray());
+        Assert.Equal(id, listed.GetProperty("id").GetGuid());
+        Assert.Equal("stored", listed.GetProperty("status").GetString());
+        Assert.Equal("one.XRK", listed.GetProperty("name").GetString());
+        Assert.Equal(pending.GetProperty("createdAt").GetDateTime(), listed.GetProperty("createdAt").GetDateTime());
+        Assert.Equal(DateTimeKind.Utc, listed.GetProperty("storedAt").GetDateTime().Kind);
         var separate = await web.PostAsync(Init, file, cookie: other.Cookie, mark: other.Mark);
         Assert.NotEqual(id, separate.Json.GetProperty("id").GetGuid());
         Assert.Equal(second.Team, storage.Starts[1].Team);
         Assert.DoesNotContain(web.Log.Lines, line => line.Message.Contains("upload_id=private-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FileHistoryHasStablePagesAndUsesTheSessionsCurrentAccess()
+    {
+        await World.DeployAsync(cluster, Cancel);
+        await using var site = new SignInSite(cluster);
+        await using var web = new WebSite(cluster, WebSite.Calling(site), services => services.AddSingleton<IUploadStorage>(new TestStorage()));
+        var owner = await EnrolAsync(site);
+        var driver = await EnrolDriverAsync(site, owner);
+        var ownerSession = await SignInAsync(web, site, owner);
+        var driverSession = await SignInAsync(web, site, driver);
+
+        // Twenty-six stored files, one pending from each uploader, and an expired reservation.
+        // Use ordered UUIDv7 ids so even if the clock changes the page boundaries are known.
+        await Hand(
+            """
+            insert into team.raw_file (team_id, id, sha256, size, name, person_id, created_at, expires_at, state, stored_at, session_url)
+            select @team, ('019b0000-0000-7000-8000-' || lpad(i::text, 12, '0'))::uuid, lpad(i::text, 64, '0'),
+              100, 'file-' || i || '.xrk', case when i = 28 then @owner else @driver end,
+              case when i = 29 then now() - interval '25 hours' else now() end,
+              case when i = 29 then now() - interval '1 hour' else now() + interval '24 hours' end,
+              case when i <= 26 then 'stored' else 'uploading' end,
+              case when i <= 26 then now() end,
+              case when i > 26 then 'https://example.test/secret' end
+            from generate_series(1, 29) i
+            """, ("team", owner.Team), ("owner", owner.Person), ("driver", driver.Person));
+
+        await Hand("update team.membership set role = 'viewer' where team_id = @team and person_id = @person",
+            ("team", owner.Team), ("person", driver.Person));
+        var read = (await web.ReadAsync(driverSession)).Json;
+        Assert.Equal("viewer", read.GetProperty("role").GetString());
+        Assert.True(read.GetProperty("filesEnabled").GetBoolean());
+        Assert.False(read.TryGetProperty("uploadsEnabled", out _));
+
+        Task<WebAnswer> Send(WebSession session, string body) => web.PostAsync(ListFiles, body, cookie: session.Cookie, mark: session.Mark);
+        foreach (var malformed in new[] { "{}", """{"before":"invalid"}""", """{"before":null,"team":"foreign"}""", """{"before":null,"before":null}""" })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await Send(driverSession, malformed)).Status);
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await web.PostAsync(ListFiles, FirstPage, origin: null, cookie: driverSession.Cookie, mark: driverSession.Mark)).Status);
+        var stale = await web.PostAsync(ListFiles, FirstPage, cookie: driverSession.Cookie, mark: ownerSession.Mark);
+        Assert.Equal(HttpStatusCode.Unauthorized, stale.Status);
+        Assert.Empty(stale.SetCookies);
+
+        var first = await Send(driverSession, FirstPage);
+        Assert.Equal((HttpStatusCode.OK, Private), (first.Status, first.CacheControl));
+        var files = first.Json.GetProperty("files").EnumerateArray().ToArray();
+        Assert.Equal(Enumerable.Range(3, 25).Reverse().Select(i => $"file-{i}.xrk"), files.Select(f => f.GetProperty("name").GetString()));
+        Assert.Equal("uploading", files[0].GetProperty("status").GetString());
+        Assert.All(files.Skip(1), f => Assert.Equal("stored", f.GetProperty("status").GetString()));
+        Assert.All(files, f => Assert.Equal("Bea Driver", f.GetProperty("uploader").GetString()));
+        Assert.DoesNotContain("https://example.test/secret", first.Body, StringComparison.Ordinal);
+        Assert.Equal(files[^1].GetProperty("id").GetGuid(), first.Json.GetProperty("next").GetGuid());
+
+        var second = await Send(driverSession, JsonSerializer.Serialize(new { before = first.Json.GetProperty("next").GetGuid() }));
+        Assert.Equal(HttpStatusCode.OK, second.Status);
+        Assert.Equal(new[] { "file-2.xrk", "file-1.xrk" },
+            second.Json.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("name").GetString()));
+        Assert.Equal(JsonValueKind.Null, second.Json.GetProperty("next").ValueKind);
+
+        var ownersFiles = (await Send(ownerSession, FirstPage)).Json.GetProperty("files").EnumerateArray().ToArray();
+        Assert.Equal("file-28.xrk", ownersFiles[0].GetProperty("name").GetString());
+        Assert.Equal("Ada Owner", ownersFiles[0].GetProperty("uploader").GetString());
+        Assert.Equal("file-26.xrk", ownersFiles[1].GetProperty("name").GetString());
+        Assert.Equal("Bea Driver", ownersFiles[1].GetProperty("uploader").GetString());
+
+        await Hand("update team.membership set scoped = true where team_id = @team and person_id = @person",
+            ("team", owner.Team), ("person", driver.Person));
+        var scoped = (await web.ReadAsync(driverSession)).Json;
+        Assert.False(scoped.TryGetProperty("filesEnabled", out _));
+        Assert.False(scoped.TryGetProperty("uploadsEnabled", out _));
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(driverSession, FirstPage)).Status);
+
+        Assert.Equal(HttpStatusCode.OK, (await web.EndAsync(driverSession)).Status);
+        var ended = await Send(driverSession, FirstPage);
+        Assert.Equal(HttpStatusCode.Unauthorized, ended.Status);
+        Assert.Equal([Cleared], ended.SetCookies);
+
+        await using var disabled = new WebSite(cluster, WebSite.Calling(site));
+        var disabledRead = (await disabled.ReadAsync(ownerSession)).Json;
+        Assert.False(disabledRead.TryGetProperty("filesEnabled", out _));
+        Assert.False(disabledRead.TryGetProperty("uploadsEnabled", out _));
+        Assert.Equal(HttpStatusCode.NotFound, (await disabled.PostAsync(ListFiles, FirstPage, cookie: ownerSession.Cookie, mark: ownerSession.Mark)).Status);
     }
 
     [Fact]

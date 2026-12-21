@@ -19,6 +19,8 @@ internal sealed class WebServerSamples : SampleFile
             Writes(TeamSql.ReserveRawUpload, new RawReservation(world.First, new string('c', 64), 50, "new.xrk", 123,
                 world.OwnerPerson, world.When, world.When.AddHours(24)), 1),
             Reads(TeamSql.ReadRawUpload, new RawAccess(world.Upload, world.OwnerPerson), upload),
+            Reads(TeamSql.ListRawFiles, new RawPageAt(world.OwnerPerson, null),
+                new RawFileSummary(world.Upload, "alpha.xrk", 100, "uploading", "Owner of alpha", world.When, null)),
             Writes(TeamSql.AttachRawSession, new RawSession(world.Upload, world.OwnerPerson, "https://example.test/session"), 1),
             Writes(TeamSql.StoreRawUpload, new RawAccess(world.Upload, world.OwnerPerson), 1),
         ];

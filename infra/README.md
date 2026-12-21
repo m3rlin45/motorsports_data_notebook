@@ -137,9 +137,12 @@ order documented in `cloud/Data/SignInDatabase.cs`.
 modification time, size, uploader and reservation and storage times. A pending reservation lasts 24
 hours. The web server locks the team's anchor while admitting an upload, counting stored bytes
 and unexpired reservations against the configured quota. Concurrent reservations use that same
-lock. Only the uploader receives a pending resumable session, and scoped members and viewers
-cannot use the upload catalog. A stored file can be identified by other members who may upload,
-without a session credential. The support reader cannot read the session URL.
+lock. Only the uploader receives a pending resumable session. Scoped members and viewers
+cannot reserve or commit uploads. A stored file can be identified by other members who may upload,
+without a session credential. All unscoped team members can list stored files and their own
+unexpired reservations by descending UUIDv7, 25 at a time. The list returns names, sizes,
+upload status, uploader names and reservation and storage times. The support reader cannot
+read the session URL.
 
 ### The additive gate
 
@@ -386,9 +389,9 @@ marks must not clear a newer session. The server calls the configured sign-in ho
 
 The first transfer path ends at verified storage. The deployment pipeline does not set
 `INFERNO_RAW_BUCKET` yet. Only the staging server with a database and this setting maps the
-two routes. The home page shows the transfer controls only when `/api/session/read` returns
+three routes. The home page shows the transfer controls only when `/api/session/read` returns
 `uploadsEnabled: true` for an unscoped owner, admin, engineer or driver. The session checks
-above apply to both routes. The browser never supplies a team or an object name.
+above apply to all three routes. The browser never supplies a team or an object name.
 
 1. POST `/api/upload/init` with the base name (`name`), byte count (`size`), lowercase hex
    `sha256` and modification time in Unix milliseconds (`modifiedMs`). The staging limits
@@ -402,6 +405,10 @@ above apply to both routes. The browser never supplies a team or an object name.
    size and SHA-256, then copies that generation into the team's raw prefix with a create-only
    precondition. It rechecks authorization before marking the catalog row stored. Repeating
    the commit after a lost response returns the stored result. Stored does not mean parsed.
+4. POST `/api/files/list` with `{"before":null}` for the newest files, or the previous
+   response's `next` cursor for older files. The response lists visible files, with a null
+   `next` when there are no more. The session advertises this capability as
+   `filesEnabled: true` for every unscoped member, including viewers.
 
 Before enabling real uploads, apply the [raw upload storage](#raw-upload-storage) plan through
 the staging pipeline and verify the runtime identity can create incoming objects, read the

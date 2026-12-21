@@ -2616,6 +2616,30 @@ TeamSql.ExpireRawUpload
   text
     | delete from team.raw_file where team_id = @team and sha256 = @Sha256 and state = 'uploading' and expires_at <= clock_timestamp()
 
+TeamSql.ListRawFiles
+  file Data/TeamSql.cs
+  arguments RawPageAt
+    @Before uuid
+    @Person uuid
+    @team uuid
+  row RawFileSummary
+    id uuid
+    name text
+    size bigint
+    status text
+    uploader text
+    created_at timestamp with time zone
+    stored_at timestamp with time zone
+  text
+    | select f.id, f.name, f.size, f.state as status, p.name as uploader, f.created_at, f.stored_at
+    | from team.raw_file f
+    | join team.person p on p.team_id = @team and p.id = f.person_id
+    | where f.team_id = @team
+    |   and (f.state = 'stored' or (f.state = 'uploading' and f.person_id = @Person and f.expires_at > clock_timestamp()))
+    |   and (@Before is null or f.id < @Before)
+    | order by f.id desc
+    | limit 26
+
 TeamSql.LockUploads
   file Data/TeamSql.cs
   arguments None

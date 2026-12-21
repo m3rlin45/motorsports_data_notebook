@@ -1115,6 +1115,7 @@ public sealed class TeamDatabaseTests(TestCluster cluster)
                 nameof(TeamSql.RawQuota),
                 nameof(TeamSql.ReserveRawUpload),
                 nameof(TeamSql.ReadRawUpload),
+                nameof(TeamSql.ListRawFiles),
                 nameof(TeamSql.AttachRawSession),
                 nameof(TeamSql.StoreRawUpload),
             ],
