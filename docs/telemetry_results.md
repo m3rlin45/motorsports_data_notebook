@@ -1,9 +1,30 @@
 # M0 evidence for the shared telemetry reader
 
-## Schema 6 comparison
+## Final M0 change
+
+The current reader applies a single measurement policy to both native
+datasets and pinned releases. Removing the compatibility path is part
+of closing M0. Keep this change in draft until the measurement discrepancy
+and the pressure and warmup regression below are resolved. Verify the
+accepted refined results again after any fix, using the same folds,
+scored cases and thresholds. Any exclusion needs a documented sensor,
+timing or model-support reason independent of prediction error.
 
 Use the [current release guide](telemetry.md) and the
 [two-draw commands](telemetry_evaluation.md#reproduce-the-comparison).
+The refined-only release is `release-56e4fb0dcb850d3adc70eb4e7560e225`.
+The new freeze is
+`selection:e8ae89edbc3e8d61e751b0d0715b38886cc345f78204230b8afaeb39ea40f468`.
+Its window and coverage files match the refined outputs from the
+preceding change byte for byte. All 16 standing folds, 86 blocked splits
+and 688 descriptive scores agree. The standing selector now records
+the refined policy. The version identifiers and selector description
+reflect that change.
+
+## Schema 6 comparison before removal
+
+Reproduce the three runs below with the
+[reader and guide from PR #915](https://github.com/m3rlin45/motorsports_data_notebook/blob/95b72988da33335bcf6ad109f391ceba7d8f33f1/docs/telemetry_evaluation.md#reproduce-the-comparison).
 The unmodified reference is `1f0690f793a82dd25cc7c4b74b469298a3fd7618`.
 It uses warm-up pace on out-laps, wet pace by raw car and exact simulated
 entries for the requested track, car and condition. A missing cell has

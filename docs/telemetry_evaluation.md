@@ -51,15 +51,16 @@ car and track assets, 20 evenly spaced track nodes per complete selected lap,
 and condition-specific simulation. Heat uses the existing logged and
 simulated lap-mean tire heat calculations in G·m/s.
 
-## Predeclared compatibility and regression rules
+## Predeclared numerical equivalence and regression rules
 
 - Require identical row membership, fold membership, measurement validity,
-  exclusions, anchor kind, and candidate strata in the compatibility run.
+  exclusions, anchor kind, and candidate strata in the historical
+  compatibility comparison.
 - Pressure and warmup targets and predictions must agree within an absolute
   tolerance of 1e-8 bar or degrees Celsius. Motion and heat require relative
   and absolute tolerances of 1e-8 in the recorded units. Compare anchor and
   heat inputs, and check missingness explicitly. These are numerical
-  compatibility tolerances and the scorecard also reports any positive
+  equivalence tolerances and the scorecard also reports any positive
   error increase.
 - In the refined release, count target changes separately from prediction
   changes. Compare bias, MAE, RMSE and absolute P95 error on common rows with
@@ -90,10 +91,10 @@ simulated lap-mean tire heat calculations in G·m/s.
 Use the pre-migration schema 6 checkout
 `1f0690f793a82dd25cc7c4b74b469298a3fd7618` and its own native dataset for
 the reference runs. Build a fresh M0 release using the
-[release guide](telemetry.md#build-and-select-a-release). Both migrated
-workflows read that exact release. Run each workflow in a fresh output
-directory with the same offline GSI tiles. The current comparison uses
-two matching draws of the strict holdout. From the migrated checkout:
+[release guide](telemetry.md#build-and-select-a-release). Run the reference
+and refined workflows in fresh output directories with the same offline GSI
+tiles. The current comparison uses two matching draws of the strict holdout.
+From the migrated checkout:
 
 ~~~sh
 uv run --extra tire-model --extra tire-etl python scripts/m0_consumers.py \
@@ -101,11 +102,6 @@ uv run --extra tire-model --extra tire-etl python scripts/m0_consumers.py \
   --dataset /path/to/pinned-1f0690f793a8/data/tire_dataset \
   --release-id legacy-1f0690f793a8 --mode legacy \
   --gsi-dir /path/to/gsi --draws 2 --output /path/to/previous
-
-uv run --extra tire-model --extra tire-etl python scripts/m0_consumers.py \
-  --dataset "$STORE/$RELEASE_ID/dataset" --release-id "$RELEASE_ID" \
-  --mode compatibility --gsi-dir /path/to/gsi --draws 2 \
-  --output /path/to/compatibility --before /path/to/previous
 
 uv run --extra tire-model --extra tire-etl python scripts/m0_consumers.py \
   --dataset "$STORE/$RELEASE_ID/dataset" --release-id "$RELEASE_ID" \
@@ -127,9 +123,13 @@ Each output contains `workflow.json` with the mode, revision, release,
 GSI input digests, exact commands, working directories and runtimes.
 The `workspace/` directory holds isolated caches, fold fits and gate
 reports. `pressure/` and `motion/` hold the scorecards. With `--before`,
-both comparison directories are generated and compatibility returns
-nonzero if either comparison fails. Use a separate output directory to
-repeat a run or select the previous release again.
+both comparison directories are generated. The workflow returns nonzero if
+either comparison fails. Use a separate output directory to repeat a run or
+select the previous release again. Reproduce the historical schema 6
+compatibility run using the release and implementation from
+[PR #915](https://github.com/m3rlin45/motorsports_data_notebook/pull/915).
+The saved previous, compatibility and refined bundles can still be compared
+with the evaluator below.
 
 ### Historical five-arm comparison
 
@@ -164,7 +164,7 @@ comparison.
 ### Individual gate and capture commands
 
 Run from the pinned consumer checkout with its own environment and isolated
-workspace. The example below uses migrated compatibility mode. Do the
+workspace. The example below uses the refined reader. Do the
 strict holdout first as described in
 [calculator evaluation](calculator_evaluation.md). In particular, the local
 GSI tile cache must have the tiles needed by strict fold track rebuilding.
@@ -172,9 +172,8 @@ Save the elapsed time and complete command with the bundle.
 
 ~~~sh
 uv sync --frozen --extra tire-model --extra tire-etl
-export M0_TELEMETRY_MODE=compatibility
 dataset="$STORE/$RELEASE_ID/dataset"
-work="$PWD/workspace/m0/$RELEASE_ID/manual-compatibility"
+work="$PWD/workspace/m0/$RELEASE_ID/manual-refined"
 mkdir -p "$work"
 cp -a /path/to/gsi "$work/gsi"
 holdout_started=$SECONDS
@@ -187,9 +186,8 @@ Use the selection version consistently across arms. The old source has no
 shared reader, so identify that baseline with the pinned legacy source and
 calibration version, such as `legacy-1f0690f793a8` and `legacy-0.24.0`. On the
 migrated source, obtain the release and calibration IDs from the reader.
-Use `M0_TELEMETRY_MODE=compatibility` or `M0_TELEMETRY_MODE=refined` as
-declared for that run. The captured provenance records the reader identity
-and checks the requested release and calibration against it.
+The captured provenance records the reader identity and checks the requested
+release and calibration against it.
 
 ~~~sh
 calibration_id="$(uv run python - "$dataset" <<'PY'
@@ -204,7 +202,7 @@ uv run python -m motorsports_data_notebook.telemetry_evaluate capture-pressure \
   --dataset "$dataset" --rows "${rows[0]}" --sessions "$sessions" \
   --gsi-dir "$work/gsi" --output "$work/pressure" \
   --release-id "$RELEASE_ID" --calibration-id "$calibration_id" \
-  --reader-mode "$M0_TELEMETRY_MODE" \
+  --reader-mode refined \
   --model-revision "$(sl log -r . -T '{node}')" \
   --selection-version m0-pressure-v1 --runtime-s "$holdout_runtime" \
   --command-record "just tire-lapsim --dataset-root $dataset --workspace $work --tracks-dir data/lapsim/tracks check-pressure-holdout --draws 2"
@@ -214,7 +212,7 @@ uv run python -m motorsports_data_notebook.telemetry_evaluate capture-motion \
   --tracks-dir data/lapsim/tracks --cars-dir data/lapsim/cars \
   --output "$work/motion" \
   --release-id "$RELEASE_ID" --calibration-id "$calibration_id" \
-  --reader-mode "$M0_TELEMETRY_MODE" \
+  --reader-mode refined \
   --model-revision "$(sl log -r . -T '{node}')" \
   --selection-version m0-motion-v1
 ~~~
@@ -262,18 +260,16 @@ Compare the corresponding captures with:
 
 ~~~sh
 uv run python -m motorsports_data_notebook.telemetry_evaluate compare \
-  --before /path/to/previous/pressure --after /path/to/compatibility/pressure \
-  --output workspace/evaluation/pressure_compatibility --compatibility
-uv run python -m motorsports_data_notebook.telemetry_evaluate compare \
   --before /path/to/previous/pressure --after /path/to/refined/pressure \
   --output workspace/evaluation/pressure_refined
 ~~~
 
-Repeat those commands for the motion bundles. Compatibility returns
-nonzero if any per-observation input, target, prediction, status or reason
-changes outside the predeclared tolerances, or if the captured baseline
-data file digests change. The refined report preserves
-row-level differences and the original run manifests for investigation.
+Repeat the command for the motion bundles. For numerical equivalence of
+historical saved bundles, pass `--compatibility` to `compare` and point to
+the two saved bundle directories. That check returns nonzero if any
+per-observation input, target, prediction, status or reason changes outside
+the predeclared tolerances, or if the captured baseline data file digests
+change. The refined report preserves row-level differences and the original run manifests for investigation.
 Changed model revisions and releases are expected inputs to a comparison,
 but schema, metric definitions, fold membership and evaluation settings
 must agree.
@@ -334,7 +330,7 @@ leakage, self-comparison and perturbed reference solver cases.
 
 ### Repeated draws and aggregate tables
 
-The commands above use `--draws 2` on all three workflows. This runs
+The workflow commands above use `--draws 2` on both runs. This runs
 `check-pressure-holdout --draws 2` with the single schema 6 `served` arm.
 Draw 0 reproduces the standing membership and draw 1 changes the random
 seed only. Use the `draw` groups in each pressure comparison's private

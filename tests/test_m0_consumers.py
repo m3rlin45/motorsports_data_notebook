@@ -92,10 +92,24 @@ def test_workflow_refuses_a_different_verified_release(tmp_path, monkeypatch):
     (dataset.parent / "manifest.json").touch()
     args = SimpleNamespace(dataset=dataset, release_id="requested", mode="refined")
 
-    def reader(path, *, mode):
-        assert path == dataset and mode == "refined"
+    def reader(path):
+        assert path == dataset
         return SimpleNamespace(release_id="actual", calibration_id="calibration")
 
     monkeypatch.setattr(workflow, "TelemetryReader", reader)
     with pytest.raises(ValueError, match="expected release requested, selected actual"):
         workflow.select_input(args, "revision", {})
+
+
+@pytest.mark.parametrize("mode", ["legacy", "refined"])
+def test_workflow_refuses_inherited_retired_reader_mode(monkeypatch, mode):
+    monkeypatch.setenv("M0_TELEMETRY_MODE", "compatibility")
+    with pytest.raises(ValueError, match="M0_TELEMETRY_MODE"):
+        workflow.consumer_env(mode)
+
+
+def test_workflow_rejects_retired_mode_even_without_environment(monkeypatch):
+    monkeypatch.delenv("M0_TELEMETRY_MODE", raising=False)
+    with pytest.raises(ValueError, match="unsupported workflow mode"):
+        workflow.consumer_env("compatibility")
+    assert workflow.consumer_env("refined")["M0_TELEMETRY_MODE"] == "refined"

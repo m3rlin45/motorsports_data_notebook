@@ -193,7 +193,7 @@ def lay_base(geom: Any, kin: pa.Table) -> LayBase | None:
     n = len(geom)
     okxy = np.isfinite(geom.x) & np.isfinite(geom.y)
     t = np.asarray(kin.column("t_session_s").to_numpy(zero_copy_only=False), float)
-    still, hard = kinematics_masks(kin, refined=geom.refined)
+    still, hard = kinematics_masks(kin)
     interpolation, rejected = heat_clock_plan(series, t)
     return LayBase(
         n=n,

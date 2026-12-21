@@ -110,7 +110,7 @@ class StintSeries:
     # pit-exit anchor, else the first scored bin after the last hole before
     # it (see REANCHOR_SECONDS). None when the stint has no hole.
     seg_anchor: np.ndarray | None = None
-    # Native lap numbers with discarded samples in refined mode. A rolling
+    # Native lap numbers with discarded samples. A rolling
     # second can contain samples from both sides of a lap boundary.
     hole_laps: np.ndarray | None = None
 
@@ -233,8 +233,8 @@ def _session_inputs(root_str: str, session_id: str, frame: str) -> SessionInputs
     if where is None:
         return _read_inputs(root_str, session_id, frame)
     reader = TelemetryReader(Path(root_str))
-    # Older refined tyre inputs lack the native heat-clock flags.
-    clock_version = "|native-heat-clock-1" if reader.refined and frame == TYRES else ""
+    # Older tyre inputs lack the native heat-clock flags.
+    clock_version = "|native-heat-clock-1" if frame == TYRES else ""
     name = hashlib.sha256(f"{reader.signature}|{session_id}|{frame}{clock_version}".encode())
     path = where / f"{name.hexdigest()[:32]}.pickle"
     if path.exists():
@@ -655,13 +655,9 @@ def _bin_on_clock(
         clock[GPS_HEAT_REJECTED][rows] if GPS_HEAT_REJECTED in clock else None,
     )
     hole = hard | unavailable
-    hole_laps = None
-    if "hard_discard" in clock:  # present on every refined kinematics table
-        # Preserve the actual lap even if the corresponding rolling second
-        # belongs to the previous lap or the clock is stopped at the hole.
-        hole_laps = np.unique(clock["lap"][hole])
-    else:
-        hole &= moving
+    # Preserve the actual lap even if the corresponding rolling second
+    # belongs to the previous lap or the clock is stopped at the hole.
+    hole_laps = np.unique(clock["lap"][hole])
     valid = np.bincount(b[hole], minlength=n) == 0
     g2 = heat.rate(lat_s, lng_s, v, car)
     q4 = None

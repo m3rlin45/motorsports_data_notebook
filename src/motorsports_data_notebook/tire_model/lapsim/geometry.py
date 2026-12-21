@@ -345,7 +345,6 @@ class SessionGeometry:
     t_implausible: np.ndarray = field(default_factory=lambda: np.zeros(0))
     t_discard: np.ndarray = field(default_factory=lambda: np.zeros(0))
     stint_id: np.ndarray = field(default_factory=lambda: np.zeros(0))
-    refined: bool = False
     native_stint_spans: dict[int, tuple[float, float]] = field(default_factory=dict)
 
     def __len__(self) -> int:
@@ -387,9 +386,7 @@ def edge_crossings(
     return np.asarray(sorted(out), dtype=float)
 
 
-def session_geometry(
-    gps: pa.Table, session_id: str, layout_id: str, *, refined: bool = False
-) -> SessionGeometry | None:
+def session_geometry(gps: pa.Table, session_id: str, layout_id: str) -> SessionGeometry | None:
     """Geometry of one session from its ``gps`` family rows
     (:func:`~...tire_etl.dataset.load_group`); None when the session has no
     usable GPS or too little driving for a lag fit."""
@@ -423,7 +420,7 @@ def session_geometry(
     stint = _column(gps, "stint_id", n)[order] if "stint_id" in names else np.zeros(n)
     # Capture the native acquisition bounds before rejecting position fixes.
     native_stint_spans: dict[int, tuple[float, float]] = {}
-    if refined and "stint_id" in names:
+    if "stint_id" in names:
         for st in np.unique(stint[np.isfinite(stint)]):
             times = t[(stint == st) & np.isfinite(t)]
             if len(times):
@@ -438,14 +435,11 @@ def session_geometry(
                 lo, hi = min(lo, lap_spans[num][0]), max(hi, lap_spans[num][1])
             lap_spans[num] = (lo, hi)
 
-    if refined:
-        # Discarded yaw must not contribute to the integrated course or lag fit.
-        # Zero increments keep the discarded interval on its own continuous
-        # clock for speed; the course itself is explicitly missing.
-        course_raw, raw_seg = doppler_course(t, np.where(disc, 0.0, yaw))
-        course_raw[disc] = np.nan
-    else:
-        course_raw, raw_seg = doppler_course(t, yaw)
+    # Discarded yaw must not contribute to the integrated course or lag fit.
+    # Zero increments keep the discarded interval on its own continuous
+    # clock for speed; the course itself is explicitly missing.
+    course_raw, raw_seg = doppler_course(t, np.where(disc, 0.0, yaw))
+    course_raw[disc] = np.nan
     ok = _plausible_fixes(t, lat, lon) & np.isfinite(t)
     ok &= np.concatenate([[True], np.diff(t) > 0])  # strictly increasing time
     t_bad = t[~ok]
@@ -454,8 +448,7 @@ def session_geometry(
     t, lat, lon, alt, v, lat_g = t[ok], lat[ok], lon[ok], alt[ok], v[ok], lat_g[ok]
     lap, disc_k, course_raw, raw_seg = lap[ok], disc[ok], course_raw[ok], raw_seg[ok]
     cut = (np.diff(raw_seg) != 0) | (np.diff(t) > GAP_MAX_S + _GAP_EPS_S)
-    if refined:
-        cut |= (disc_k[1:] != disc_k[:-1]) | (stint[ok][1:] != stint[ok][:-1])
+    cut |= (disc_k[1:] != disc_k[:-1]) | (stint[ok][1:] != stint[ok][:-1])
     seg = np.concatenate([[0], np.cumsum(cut)]).astype(np.int64)
 
     xy = local_xy(lat, lon, gate.lat, gate.lon)
@@ -467,11 +460,10 @@ def session_geometry(
     speed = at_offset(t, v, seg, lag.tau_s)
     course = at_offset(t, course_raw, seg, lag.tau_s)
     lat_g_dop = at_offset(t, lat_g, seg, lag.tau_s)
-    if refined:
-        # Keep speed for the rolling clock and GPS position for lap identities;
-        # discarded course and accelerations must never become motion inputs.
-        course[disc_k] = np.nan
-        lat_g_dop[disc_k] = np.nan
+    # Keep speed for the rolling clock and GPS position for lap identities;
+    # discarded course and accelerations must never become motion inputs.
+    course[disc_k] = np.nan
+    lat_g_dop[disc_k] = np.nan
 
     use = np.isfinite(chord) & np.isfinite(course) & (speed >= LAG_MIN_SPEED_MS)
     diff = wrap_angle(course - chord)
@@ -486,14 +478,11 @@ def session_geometry(
         anchored |= m
     course[~anchored] = np.nan
 
-    if refined:
-        a_pos = np.full(len(t), np.nan)
-        edges = np.flatnonzero(np.r_[True, seg[1:] != seg[:-1], True])
-        for a, b in zip(edges[:-1], edges[1:]):
-            if not disc_k[a]:
-                a_pos[a:b], _, _ = position_kinematics(t[a:b], lat[a:b], lon[a:b], speed[a:b])
-    else:
-        a_pos, _, _ = position_kinematics(t, lat, lon, np.nan_to_num(speed, nan=0.0))
+    a_pos = np.full(len(t), np.nan)
+    edges = np.flatnonzero(np.r_[True, seg[1:] != seg[:-1], True])
+    for a, b in zip(edges[:-1], edges[1:]):
+        if not disc_k[a]:
+            a_pos[a:b], _, _ = position_kinematics(t[a:b], lat[a:b], lon[a:b], speed[a:b])
 
     trace = GpsTrace(t_ms=np.round(t * 1000.0).astype(np.int64), lat=lat, lon=lon)
     keep = np.concatenate([[True], np.diff(trace.t_ms) > 0])
@@ -525,7 +514,6 @@ def session_geometry(
         lap_spans=lap_spans,
         t_implausible=t_bad,
         stint_id=stint[ok],
-        refined=refined,
         native_stint_spans=native_stint_spans,
         t_discard=np.asarray(gps.column("t_session_s").to_numpy(zero_copy_only=False), float)[
             order
@@ -543,7 +531,7 @@ def load_session_geometry(root: Path, session_id: str, layout_id: str) -> Sessio
     gps = reader.group(session_id, "gps", GPS_COLUMNS)
     if gps is None:
         return None
-    return session_geometry(gps, session_id, layout_id, refined=reader.refined)
+    return session_geometry(gps, session_id, layout_id)
 
 
 def match_laps(geom: SessionGeometry) -> dict[int, tuple[float, float, float]]:
@@ -871,7 +859,7 @@ def _reference_pace(bests: np.ndarray) -> float:
     return float(b[REFERENCE_PACE_RANK - 1] if b.size >= REFERENCE_PACE_RANK else b[0])
 
 
-def classify_laps(index: pd.DataFrame, *, refined: bool = False) -> pd.DataFrame:
+def classify_laps(index: pd.DataFrame) -> pd.DataFrame:
     """Add the clean-lap verdict and the build population to a lap index."""
     df = index.copy()
     reason = pd.Series("", index=df.index, dtype=object)
@@ -884,12 +872,10 @@ def classify_laps(index: pd.DataFrame, *, refined: bool = False) -> pd.DataFrame
     _fail(~df["matched"].astype(bool), "no_interval")
     _fail(df["n_implausible"] > 0, "implausible_fix")
     _fail(~(df["max_gap_s"] <= GAP_MAX_S + _GAP_EPS_S), "gap")
-    # Refined geometry also splits a continuous recording at discard edges.
+    # Geometry also splits a continuous recording at discard edges.
     # Preserve the underlying verdict when there is no actual time gap.
-    if refined:
-        _fail(df["has_discard"].astype(bool), "discard")
-    _fail(~df["one_segment"].astype(bool), "gap")
     _fail(df["has_discard"].astype(bool), "discard")
+    _fail(~df["one_segment"].astype(bool), "gap")
     _fail(~(df["min_speed_ms"] >= MOVING_MS), "slow")
     cand = reason == ""
     median_len = df[cand].groupby("layout_id")["length_m"].median()
@@ -1059,7 +1045,7 @@ def clean_lap_index(
     gone = {str(s) for s in without}
     if gone:
         raw = raw[~raw["session_id"].astype(str).isin(gone)].reset_index(drop=True)
-    return classify_laps(raw, refined=TelemetryReader(root).refined)
+    return classify_laps(raw)
 
 
 def _read_index_cache(cache_file: Path, sig: str) -> pd.DataFrame | None:

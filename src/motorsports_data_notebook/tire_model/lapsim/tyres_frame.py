@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pyarrow as pa
 
-from ...tire_etl.telemetry import ContinuousClockPlan, continuous_clock_plan, continuous_segments
+from ...tire_etl.telemetry import ContinuousClockPlan, continuous_segments
 from . import bank as bankmod
 from . import frame as frm
 from . import geometry as geo
@@ -38,7 +38,6 @@ class TyresSeries:
     long_g: np.ndarray
     on_line: np.ndarray  # bool: laid on the track's line (bank and grade applied)
     hard: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
-    refined: bool = False
     t_implausible: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
 
@@ -67,10 +66,8 @@ def project_session(
     return s, off
 
 
-def _still(speed: np.ndarray, refined: bool) -> np.ndarray:
-    if refined:
-        return np.isfinite(speed) & (speed < STILL_SPEED_MS)
-    return np.asarray(np.nan_to_num(speed, nan=0.0) < STILL_SPEED_MS)
+def _still(speed: np.ndarray) -> np.ndarray:
+    return np.isfinite(speed) & (speed < STILL_SPEED_MS)
 
 
 def _native_segments(
@@ -116,18 +113,17 @@ def session_series(geom: geo.SessionGeometry, track: "TrackModel | None") -> Tyr
         if len(geom.discard) == len(geom)
         else np.zeros(len(geom), dtype=bool)
     )
-    if geom.refined:
-        # The position clock has already removed implausible fixes. Their
-        # timestamps still delimit where a derived heat value can be inferred.
-        seg = geom.seg
-        if len(geom.stint_id) == len(geom):
-            seg = continuous_segments(geom.t, seg, geom.stint_id)
-        seg, disc, _ = _native_segments(geom.t, seg, disc, geom.t_implausible)
-        geom = replace(geom, seg=seg, discard=disc)
+    # The position clock has already removed implausible fixes. Their
+    # timestamps still delimit where a derived heat value can be inferred.
+    seg = geom.seg
+    if len(geom.stint_id) == len(geom):
+        seg = continuous_segments(geom.t, seg, geom.stint_id)
+    seg, disc, _ = _native_segments(geom.t, seg, disc, geom.t_implausible)
+    geom = replace(geom, seg=seg, discard=disc)
     lat, lng = frm.ground_series(geom)
     lat = np.asarray(lat, float).copy()
     lng = np.asarray(lng, float).copy()
-    still = _still(geom.speed, geom.refined)
+    still = _still(geom.speed)
     lat[still & ~np.isfinite(lat)] = 0.0
     lng[still & ~np.isfinite(lng)] = 0.0
     on_line = np.zeros(len(geom), dtype=bool)
@@ -151,7 +147,6 @@ def session_series(geom: geo.SessionGeometry, track: "TrackModel | None") -> Tyr
         long_g=lng,
         on_line=on_line,
         hard=disc,
-        refined=geom.refined,
         t_implausible=geom.t_implausible,
     )
 
@@ -178,8 +173,6 @@ def interpolate_on_clock(
             lo_[plan.hi_at],
             ln_[plan.hi_at],
         )
-        for sel, j in ((plan.head, 0), (plan.tail, len(idx) - 1)):
-            lat[sel], lng[sel], on[sel] = la[j], lo_[j], ln_[j]
     return lat, lng, on
 
 
@@ -195,19 +188,9 @@ def heat_clock_plan(
     t, hard = series.t, series.hard
     usable = np.isfinite(series.lat_g) & np.isfinite(series.long_g)
     none = np.zeros(len(query), dtype=bool)
-    if not series.refined or not len(t):
-        return (
-            continuous_clock_plan(
-                query,
-                t,
-                usable,
-                segment=series.seg,
-                hard=hard,
-                refined=series.refined,
-                legacy_fill_s=FILL_MAX_S,
-            ),
-            none,
-        )
+    if not len(t):
+        empty = np.zeros(0, dtype=np.int64)
+        return ContinuousClockPlan(empty, none, empty, np.zeros(0), empty, empty), none
 
     seg, hard, blocked = _native_segments(t, series.seg, hard, series.t_implausible)
     a, b, within, rejected = _native_brackets(t, hard, blocked, series.t_implausible, query)
@@ -218,7 +201,7 @@ def heat_clock_plan(
     if not len(idx):
         empty = np.zeros(0, dtype=np.int64)
         return (
-            ContinuousClockPlan(idx, none, empty, np.zeros(0), empty, empty, none, none),
+            ContinuousClockPlan(idx, none, empty, np.zeros(0), empty, empty),
             rejected,
         )
     ts = t[idx]
@@ -244,8 +227,6 @@ def heat_clock_plan(
             (query[inside] - ts[a[inside]]) / span[inside],
             at_rows,
             at_idx,
-            none,
-            none,
         ),
         rejected,
     )
@@ -256,7 +237,7 @@ def on_clock(series: TyresSeries, t: np.ndarray) -> tuple[np.ndarray, np.ndarray
     return interpolate_on_clock(plan, series.lat_g, series.long_g, series.on_line)
 
 
-def kinematics_masks(kin: pa.Table, *, refined: bool = False) -> tuple[np.ndarray, np.ndarray]:
+def kinematics_masks(kin: pa.Table) -> tuple[np.ndarray, np.ndarray]:
     """The stationary and hard-discard masks on the output kinematics clock."""
     names = kin.schema.names
     speed = (
@@ -264,7 +245,7 @@ def kinematics_masks(kin: pa.Table, *, refined: bool = False) -> tuple[np.ndarra
         if "speed_ms" in names
         else np.full(len(kin), np.nan)
     )
-    still = _still(speed, refined)
+    still = _still(speed)
     hard = (
         np.asarray(kin.column("hard_discard").to_numpy(zero_copy_only=False), bool)
         if "hard_discard" in names
@@ -316,7 +297,7 @@ def laid_columns(
     t = np.asarray(kin.column("t_session_s").to_numpy(zero_copy_only=False), float)
     plan, rejected = heat_clock_plan(series, t)
     lat, lng, on = interpolate_on_clock(plan, series.lat_g, series.long_g, series.on_line)
-    still, hard = kinematics_masks(kin, refined=geom.refined)
+    still, hard = kinematics_masks(kin)
     return finish_laid_columns(lat, lng, on, still, hard | rejected)
 
 

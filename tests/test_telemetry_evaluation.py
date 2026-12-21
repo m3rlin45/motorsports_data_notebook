@@ -1,6 +1,7 @@
 """Paired coverage and planted regressions for tire, thermal and ride scores."""
 
 from dataclasses import replace
+import sys
 
 import numpy as np
 import pandas as pd
@@ -104,6 +105,38 @@ def test_wheel_and_circuit_regression_hidden_by_pooled_mean(tmp_path):
     assert overview(report, "pressure", {"layout": "sodegaura"})["delta"]["mae"] < 0
     again, pair = compare(*read_bundle(tmp_path / "before"), *read_bundle(tmp_path / "after"))
     assert report["groups"] == again["groups"] and len(pair) == 2
+
+
+@pytest.mark.parametrize("prediction, expected", [(1.0, 0), (1.1, 1)])
+def test_numerical_equivalence_of_historical_bundles(tmp_path, monkeypatch, prediction, expected):
+    from motorsports_data_notebook import telemetry_evaluate
+
+    write_bundle(
+        tmp_path / "before",
+        run(provenance={"reader_mode": "legacy"}),
+        pd.DataFrame([row("a")]),
+    )
+    write_bundle(
+        tmp_path / "after",
+        run(provenance={"reader_mode": "compatibility"}),
+        pd.DataFrame([row("a", prediction=prediction)]),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "telemetry_evaluate",
+            "compare",
+            "--before",
+            str(tmp_path / "before"),
+            "--after",
+            str(tmp_path / "after"),
+            "--output",
+            str(tmp_path / "report"),
+            "--compatibility",
+        ],
+    )
+    assert telemetry_evaluate.main() == expected
 
 
 def test_cooldown_and_missing_interval_are_visible():

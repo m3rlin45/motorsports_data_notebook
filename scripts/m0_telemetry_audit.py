@@ -22,7 +22,7 @@ def main() -> None:
     parser.add_argument("dataset", type=Path)
     parser.add_argument("windows", type=Path)
     args = parser.parse_args()
-    reader = TelemetryReader(args.dataset, mode="refined")
+    reader = TelemetryReader(args.dataset)
     groups: Counter = Counter()
     overlap: Counter = Counter()
     tpms_gyro: Counter = Counter()

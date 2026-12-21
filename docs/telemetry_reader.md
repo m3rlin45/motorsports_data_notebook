@@ -10,10 +10,9 @@ extractor and native observations do not change.
 Use the dataset directory inside a verified release (`<releases>/<id>/dataset`).
 The reader opens and verifies the release once per process. The same dataset
 directory can be supplied to the existing model and lap simulation commands.
-Set `M0_TELEMETRY_MODE=refined` explicitly for the experimental run and
-`M0_TELEMETRY_MODE=compatibility` in its paired comparison. A legacy mutable
-dataset directory defaults to compatibility, while a pinned release defaults to
-refined. A reader's signature includes the release, reader source, mode and
+The refined policy applies to both mutable dataset directories and pinned
+releases. Unset `M0_TELEMETRY_MODE` if it selects the retired compatibility
+reader. A reader's signature includes the release, reader source, policy and
 calibration registry digest. Release verification is repeated on a new process.
 
 This example is also exercised by
@@ -67,11 +66,11 @@ selection provenance. Pressure validation uses those same functions. Lap
 replay records the release, reader signature and selection version.
 Reader signatures are part of lap index, control sample, TPMS, fit and
 session-input cache identities. Use isolated cache directories for comparison
-arms. To roll back, reopen the old release, select compatibility, and use its
-own cache directory.
+arms. To reproduce the historical compatibility run, use the old release,
+its own cache directory and the reader from [PR #915](https://github.com/m3rlin45/motorsports_data_notebook/pull/915).
 
 The geometry lag fit remains the existing offline course/chord calculation.
-Refined mode splits position/velocity alignment at discontinuities, stint
+The reader splits position/velocity alignment at discontinuities, stint
 changes and discard transitions. The derived GPS reference for selected
 kinematics is calculated separately within continuous intervals. Acquisition
 clock correction is an affine calibration of the native timestamp. No
@@ -85,9 +84,8 @@ Tyres-frame laying and the fold-specific cached projection apply the same
 restriction. The rolling thermal clock marks affected seconds invalid instead
 of treating an omitted measurement as zero. The shared lap heat binning
 rejects a lap flagged with a hard hole; the D1 gate checks the resulting chain
-and production values. Legacy compatibility keeps the pre-migration hole
-behavior for comparison.
-Refined tire heat uses the existing one-second allowance for derived
+and production values.
+Tire heat uses the existing one-second allowance for derived
 acceleration only within a continuous native segment. For example the
 centered half-second derivative needs a quarter second of support on
 each side. Hold the closest derived value at that edge only while the
@@ -112,7 +110,7 @@ correction is applied without an independent installed reference. Schema 9
 does not retain shock observations. Native wheel speeds are km/h.
 
 The parked TPMS prefix and restart rule are unchanged and shared by both
-tire preparation and continuous fitting. Refined alignment reports a rejected
+tire preparation and continuous fitting. Alignment reports a rejected
 sample separately from missing and stale values. The archived kinematics
 verdict identifies frozen IMU windows, outliers and GPS substitutions;
 raw observations remain available even where measurements are rejected.

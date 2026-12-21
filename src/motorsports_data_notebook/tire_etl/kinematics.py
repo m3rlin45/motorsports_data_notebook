@@ -961,23 +961,10 @@ KINEMATICS_COLUMNS = [
 
 
 def load_kinematics(dataset_root: Path, session_id: str) -> pa.Table | None:
-    """The session's validated kinematics (see :func:`session_kinematics`)
-    from its timeseries file and the verdict stored in it; None when the
-    session has no file, no verdict (pre-schema-7 file) or no usable series.
-    """
-    from .dataset import read_timeseries, timeseries_metadata, timeseries_path
+    """Read the session's validated kinematics through the shared telemetry reader."""
+    from .telemetry import load_kinematics as read_kinematics
 
-    path = timeseries_path(dataset_root, session_id)
-    if path is None:
-        return None
-    meta = timeseries_metadata(path)
-    if not meta["kinematics"]:
-        return None
-    verdict = KinematicsVerdict.from_json(meta["kinematics"])
-    ts = read_timeseries(path, columns=KINEMATICS_COLUMNS, families=["gps", "accel", "gyro"])
-    if len(ts) == 0:
-        return None
-    return session_kinematics(ts, verdict)
+    return read_kinematics(dataset_root, session_id)
 
 
 def score_chosen(ts: pa.Table, verdict: KinematicsVerdict) -> dict[str, AxisCheck]:

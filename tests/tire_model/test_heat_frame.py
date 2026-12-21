@@ -6,6 +6,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
+from motorsports_data_notebook.tire_etl.telemetry import TelemetryReader
 from motorsports_data_notebook.tire_model import heat_frame as hf
 
 
@@ -83,10 +84,8 @@ class TestFrameOf:
 
 class TestLoadHeatKinematics:
     def test_sensor_is_load_kinematics_itself(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import motorsports_data_notebook.tire_etl.kinematics as km
-
         kin = _kin()
-        monkeypatch.setattr(km, "load_kinematics", lambda root, sid: kin)
+        monkeypatch.setattr(TelemetryReader, "kinematics", lambda self, sid: kin)
         assert hf.load_heat_kinematics(Path("."), "s", hf.SENSOR) is kin
         with hf.using(hf.SENSOR):
             assert hf.load_heat_kinematics(Path("."), "s") is kin
@@ -94,37 +93,38 @@ class TestLoadHeatKinematics:
     def test_tyres_rebuilds_from_the_sessions_layout_and_track(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import motorsports_data_notebook.tire_etl.kinematics as km
         from motorsports_data_notebook.tire_model.lapsim import tyres_frame as tf
 
         kin = _kin()
         seen: dict = {}
-        monkeypatch.setattr(km, "load_kinematics", lambda root, sid: kin)
+        monkeypatch.setattr(TelemetryReader, "kinematics", lambda self, sid: kin)
         monkeypatch.setattr(hf, "session_layout", lambda root, sid: "tsukuba_2000")
         monkeypatch.setattr(hf, "layout_track", lambda layout: f"track:{layout}")
         monkeypatch.setattr(hf, "_GROUND", {})
 
         from motorsports_data_notebook.tire_model.lapsim import geometry as geo
 
-        def geometry(root, sid, layout):  # type: ignore[no-untyped-def]
-            return f"geometry:{sid}:{layout}"
+        from .lapsim.test_tyres_frame import _geometry
+
+        geom = _geometry(np.array([0.0, 1.0]))
+        flagged = hf._heat_clock_flags(kin, geom)
 
         def fake(geom, table, track):  # type: ignore[no-untyped-def]
             seen.update(geom=geom, track=track, table=table)
             return "rebuilt"
 
         # what is of the session alone, then its laying on the track
-        monkeypatch.setattr(geo, "load_session_geometry", geometry)
+        monkeypatch.setattr(geo, "load_session_geometry", lambda *a: geom)
         monkeypatch.setattr(tf, "laid_kinematics", fake)
         got = hf.load_heat_kinematics(Path("."), "s")  # the default frame
         assert got == "rebuilt"
         assert seen == {
-            "geom": "geometry:s:tsukuba_2000",
+            "geom": geom,
             "track": "track:tsukuba_2000",
-            "table": kin,
+            "table": flagged,
         }
         inputs = hf.heat_inputs(Path("."), "s")
-        assert (inputs.layout, inputs.geom, inputs.kin) == ("tsukuba_2000", seen["geom"], kin)
+        assert (inputs.layout, inputs.geom, inputs.kin) == ("tsukuba_2000", geom, flagged)
         assert hf.heat_track(Path("."), "s") == "track:tsukuba_2000"
         # an explicit frame wins over the one in force
         with hf.using(hf.TYRES):
@@ -135,11 +135,9 @@ class TestFallbacks:
 
     @pytest.fixture(autouse=True)
     def _fresh(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import motorsports_data_notebook.tire_etl.kinematics as km
-
         monkeypatch.setattr(hf, "_GROUND", {})
         monkeypatch.setattr(hf, "_LEFT_OUT", {})
-        monkeypatch.setattr(km, "load_kinematics", lambda root, sid: _kin())
+        monkeypatch.setattr(TelemetryReader, "kinematics", lambda self, sid: _kin())
 
     def test_no_layout_is_left_out_with_a_warning(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -173,7 +171,11 @@ class TestFallbacks:
             seen["track"] = track
             return table
 
-        monkeypatch.setattr(geo, "load_session_geometry", lambda *a: "geometry")
+        from .lapsim.test_tyres_frame import _geometry
+
+        monkeypatch.setattr(
+            geo, "load_session_geometry", lambda *a: _geometry(np.array([0.0, 1.0]))
+        )
         monkeypatch.setattr(tf, "laid_kinematics", fake)
         with caplog.at_level("WARNING"), hf.using(hf.TYRES, tracks_dir=tmp_path):
             assert hf.load_heat_kinematics(Path("."), "s") is not None
@@ -338,7 +340,6 @@ def test_outer_heat_bounds_without_stint_labels_include_removed_gps_fixes():
     from .lapsim.test_tyres_frame import _geometry
 
     geom = _geometry(np.array([1.0, 2.0, 3.0]))
-    geom.refined = True
     geom.t_implausible = np.array([0.5, 4.0])
     kin = pa.table(
         {

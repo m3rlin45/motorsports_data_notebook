@@ -251,16 +251,15 @@ def heat_rejections(
     """Hard rejections, unsupported outer rows and other unavailable heat.
 
     A native rejection always vetoes heat, including at rest. Missing speed
-    or derived motion within the acquired span also vetoes refined heat.
-    Only unsupported outer rows without rolling time are exempt. Legacy
-    callers retain their own treatment of rows labelled discard.
+    or derived motion within the acquired span also vetoes heat.
+    Only unsupported outer rows without rolling time are exempt.
     """
     import numpy as np
 
     discarded = np.zeros(len(speed), dtype=bool) if gone is None else gone
-    if hard is None:
-        return np.zeros_like(discarded), np.zeros_like(discarded), discarded
-    rejected = hard.copy() if gps_rejected is None else hard | gps_rejected
+    rejected = np.zeros_like(discarded) if hard is None else hard.copy()
+    if gps_rejected is not None:
+        rejected |= gps_rejected
     unavailable = discarded.copy()
     if outside is not None:
         unavailable |= ~(np.isfinite(speed) & np.isfinite(lat) & np.isfinite(lng))
@@ -288,7 +287,7 @@ def heat_inputs(root: Path, session_id: str, frame: str | None = None) -> HeatIn
     geom = None
     if layout is not None and layout in LAYOUTS:
         geom = load_session_geometry(Path(root), sid, layout)
-    if reader.refined and geom is not None:
+    if geom is not None:
         kin = _heat_clock_flags(kin, geom)
     return HeatInputs(sid, frame, kin, layout, geom, where)
 

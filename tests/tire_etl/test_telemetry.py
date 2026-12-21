@@ -10,6 +10,7 @@ from motorsports_data_notebook.tire_etl.telemetry import (
     Calibration,
     TelemetryReader,
     independent_target,
+    mask_stale_tpms,
 )
 
 
@@ -61,7 +62,7 @@ def test_clock_scale_hold_and_discard(tmp_path: Path):
     verdict = kinematics.KinematicsVerdict(window_s=1.0, window_first=2, windows="D")
     dataset.write_timeseries(native, path, kinematics=verdict.to_json())
 
-    reader = TelemetryReader(tmp_path, mode="refined")
+    reader = TelemetryReader(tmp_path)
     q = np.array([0.5, 1.5, 2.1, 3.4, 5.5, 6.4, 10.4])
     m = reader.aligned("s", "gear", q, stint=np.array([1, 1, 1, 1, 2, 2, 2]))
     np.testing.assert_allclose(m.value, [3, 2, np.nan, 1, np.nan, np.nan, 3], equal_nan=True)
@@ -75,6 +76,17 @@ def test_clock_scale_hold_and_discard(tmp_path: Path):
     assert np.isnan(reader.aligned("s", "gear", np.array([8.8])).value[0])
 
 
+def test_kinematics_loader_uses_shared_reader(tmp_path: Path, monkeypatch):
+    expected = pa.table({"hard_discard": [True]})
+
+    def read(self, session_id):
+        assert self.root == tmp_path and session_id == "s"
+        return expected
+
+    monkeypatch.setattr(TelemetryReader, "kinematics", read)
+    assert kinematics.load_kinematics(tmp_path, "s") is expected
+
+
 def test_both_real_consumers_use_the_same_kinematics_and_tpms(tmp_path: Path, monkeypatch):
     from motorsports_data_notebook.tire_model import cleaning, heat_frame, statespace
     from motorsports_data_notebook.tire_model.lapsim import frame, samples
@@ -86,7 +98,7 @@ def test_both_real_consumers_use_the_same_kinematics_and_tpms(tmp_path: Path, mo
     path = tmp_path / "timeseries" / source.parent.name / source.name
     path.parent.mkdir(parents=True)
     path.symlink_to(source)
-    monkeypatch.setenv("M0_TELEMETRY_MODE", "refined")
+    monkeypatch.delenv("M0_TELEMETRY_MODE", raising=False)
     # A calibration of the tire's pressure is observable in both tire
     # cleaning and continuous thermal preparation. It is not applied to yaw.
     (tmp_path / "calibrations.yaml").write_text(
@@ -107,17 +119,17 @@ def test_both_real_consumers_use_the_same_kinematics_and_tpms(tmp_path: Path, mo
     reader = TelemetryReader(tmp_path)
     tire = cleaning.load_tpms_timeseries(tmp_path, sid)
     assert tire is not None
-    old = TelemetryReader(tmp_path, mode="compatibility").group(sid, "tpms")
-    assert old is not None
-    old_pressure = old["tpms_press_fl_bar"].to_numpy(zero_copy_only=False)
+    native = reader.native(sid, family="tpms")
+    assert native is not None
+    raw_pressure = mask_stale_tpms(native)["tpms_press_fl_bar"].to_numpy(zero_copy_only=False)
     np.testing.assert_allclose(
-        tire["tpms_press_fl_bar"].to_numpy(zero_copy_only=False), 1.1 * old_pressure, equal_nan=True
+        tire["tpms_press_fl_bar"].to_numpy(zero_copy_only=False), 1.1 * raw_pressure, equal_nan=True
     )
     with heat_frame.using(heat_frame.SENSOR):
         inputs = statespace._read_inputs(str(tmp_path), sid, heat_frame.SENSOR)
         assert inputs.tpms is not None
         np.testing.assert_allclose(
-            inputs.tpms["tpms_press_fl_bar"], 1.1 * old_pressure, equal_nan=True
+            inputs.tpms["tpms_press_fl_bar"], 1.1 * raw_pressure, equal_nan=True
         )
         tire_kin = inputs.heat.kin
         assert tire_kin is not None
@@ -158,8 +170,19 @@ def test_installation_change_and_unknown(tmp_path: Path):
         },
     ]
     (tmp_path / "calibrations.yaml").write_text(yaml.safe_dump({"schema": 1, "records": records}))
-    r = TelemetryReader(tmp_path, mode="refined")
+    r = TelemetryReader(tmp_path)
     assert r.calibration("2026-05-31_session", "steer_deg").revision == "first"
     assert r.calibration("2026-06-01_session", "steer_deg").scale == -1.0
     assert r.calibration("2026-06-01_session", "brake_bar").basis == "unknown"
     assert np.isnan(r.calibration("2026-06-01_session", "brake_bar").uncertainty)
+
+
+def test_telemetry_policy_no_compatibility_mode(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("M0_TELEMETRY_MODE", raising=False)
+    default = TelemetryReader(tmp_path)
+    assert default.mode == "refined"
+    monkeypatch.setenv("M0_TELEMETRY_MODE", "refined")
+    assert TelemetryReader(tmp_path).signature == default.signature
+    monkeypatch.setenv("M0_TELEMETRY_MODE", "compatibility")
+    with pytest.raises(ValueError, match="Unset M0_TELEMETRY_MODE"):
+        TelemetryReader(tmp_path)

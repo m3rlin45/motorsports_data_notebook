@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from motorsports_data_notebook.tire_model.lapsim.telemetry_windows import (
     blocked_splits,
     fold_scores,
     session_index,
+    standing_splits,
     validate_windows,
 )
 
@@ -98,6 +100,45 @@ def test_camera_duplicate_quarantines_complete_dates():
     manifest = blocked_splits(rows, "release")
     assert manifest["quarantined_dates"] == ["2025-01-01", "2025-02-01"]
     assert all({"a", "b", "c"} <= set(f["roles"]["excluded"]) for f in manifest["folds"])
+
+
+def test_standing_splits_use_refined_production_selector(monkeypatch, tmp_path):
+    from motorsports_data_notebook.tire_model import validate
+    from motorsports_data_notebook.tire_model.lapsim import pressure_gate
+
+    release = SimpleNamespace(
+        id="release",
+        dataset_root=tmp_path,
+        session_records={sid: _record(sid, "2025-01-01", "fuji_gp") for sid in ("train", "test")},
+        sources=[],
+    )
+    prod = SimpleNamespace(sessions={}, raw_laps={}, trained={"train", "test"}, conditions={})
+    monkeypatch.setenv("M0_TELEMETRY_MODE", "refined")
+
+    def load(root):
+        assert root == tmp_path
+        assert os.environ["M0_TELEMETRY_MODE"] == "refined"
+        return prod
+
+    def pick(sessions, raw_laps, *, fold, **settings):
+        assert settings == {
+            "n_per_bucket": 2,
+            "min_bucket_size": 10,
+            "rain_min_bucket_size": 3,
+            "seed": 0,
+            "session_condition": prod.conditions,
+        }
+        return ["test"] if fold == 0 else []
+
+    monkeypatch.setattr(pressure_gate, "load_production", load)
+    monkeypatch.setattr(validate, "_pick_holdout_sessions", pick)
+    manifest = standing_splits(release)
+    assert manifest["mode"] == "refined"
+    assert len(manifest["folds"]) == 1
+    assert manifest["folds"][0]["train"] == ["train"]
+    assert manifest["folds"][0]["test"] == ["test"]
+    assert manifest["folds"][0]["shared_dates"] == ["2025-01-01"]
+    assert os.environ["M0_TELEMETRY_MODE"] == "refined"
 
 
 def test_native_stint_keeps_pressure_and_motion_gaps():

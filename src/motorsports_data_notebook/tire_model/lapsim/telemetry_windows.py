@@ -12,7 +12,6 @@ from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
 import multiprocessing
-import os
 from pathlib import Path
 from typing import Any
 
@@ -289,7 +288,7 @@ def _context(row: dict) -> dict:
 def _session_windows(
     root: Path, row: dict, laps: list[dict], restarts: list[dict]
 ) -> tuple[list[dict], list[dict]]:
-    reader = TelemetryReader(root, mode="refined")
+    reader = TelemetryReader(root)
     native = reader.native(row["session_id"], [])
     bounds, unresolved = lap_bounds(native, laps)
     base = _context(row)
@@ -656,56 +655,47 @@ def blocked_splits(sessions: dict, release_id: str) -> dict:
 
 
 def standing_splits(release) -> dict:
-    """Record the exact historical calculator population via its own selector."""
-    from ...tire_etl.telemetry import MODE_ENV
+    """Record the calculator population on the pinned release via its own selector."""
     from ..validate import _pick_holdout_sessions
     from .pressure_gate import load_production
 
-    previous = os.environ.get(MODE_ENV)
-    os.environ[MODE_ENV] = "compatibility"
-    try:
-        prod = load_production(release.dataset_root)
-        sessions = session_index(release, prod.conditions)
-        folds = []
-        for k in range(20):
-            held = _pick_holdout_sessions(
-                prod.sessions,
-                prod.raw_laps,
-                fold=k,
-                n_per_bucket=2,
-                min_bucket_size=10,
-                rain_min_bucket_size=3,
-                seed=0,
-                session_condition=prod.conditions,
-            )
-            if not held:
-                break
-            train = sorted(prod.trained - set(held))
-            test = sorted(held)
-            train_tokens = {token for sid in train for token in sessions[sid]["source_tokens"]}
-            test_tokens = {token for sid in test for token in sessions[sid]["source_tokens"]}
-            train_days = {sessions[sid]["date"] for sid in train}
-            test_days = {sessions[sid]["date"] for sid in test}
-            folds.append(
-                {
-                    "fold_id": identity("standing", release.id, k, train, test),
-                    "fold": k,
-                    "train": train,
-                    "test": test,
-                    "shared_dates": sorted(train_days & test_days),
-                    "shared_source_tokens": sorted(train_tokens & test_tokens),
-                }
-            )
-    finally:
-        if previous is None:
-            os.environ.pop(MODE_ENV, None)
-        else:
-            os.environ[MODE_ENV] = previous
+    prod = load_production(release.dataset_root)
+    sessions = session_index(release, prod.conditions)
+    folds = []
+    for k in range(20):
+        held = _pick_holdout_sessions(
+            prod.sessions,
+            prod.raw_laps,
+            fold=k,
+            n_per_bucket=2,
+            min_bucket_size=10,
+            rain_min_bucket_size=3,
+            seed=0,
+            session_condition=prod.conditions,
+        )
+        if not held:
+            break
+        train = sorted(prod.trained - set(held))
+        test = sorted(held)
+        train_tokens = {token for sid in train for token in sessions[sid]["source_tokens"]}
+        test_tokens = {token for sid in test for token in sessions[sid]["source_tokens"]}
+        train_days = {sessions[sid]["date"] for sid in train}
+        test_days = {sessions[sid]["date"] for sid in test}
+        folds.append(
+            {
+                "fold_id": identity("standing", release.id, k, train, test),
+                "fold": k,
+                "train": train,
+                "test": test,
+                "shared_dates": sorted(train_days & test_days),
+                "shared_source_tokens": sorted(train_tokens & test_tokens),
+            }
+        )
     return {
         "release_id": release.id,
         "split_version": SPLIT_VERSION,
         "selector": "validate._pick_holdout_sessions",
-        "mode": "compatibility",
+        "mode": "refined",
         "settings": {
             "max_folds": 20,
             "n_per_bucket": 2,
@@ -715,7 +705,7 @@ def standing_splits(release) -> dict:
         },
         "session_index": sessions,
         "folds": folds,
-        "limitations": "Session-level historical comparison, with same-date siblings and possible source aliases. Historical train membership records the pressure fit population, not a whole-date block. See #269.",
+        "limitations": "Session-level historical comparison, with same-date siblings and possible source aliases. Train membership records the pressure fit population, not a whole-date block. See #269.",
     }
 
 
@@ -826,7 +816,7 @@ def _json_write(path: Path, value: Any) -> None:
 def build_windows(release, standing_release, output: Path, *, workers: int = 1) -> dict:
     from .geometry import load_sessions, load_laps, session_conditions
 
-    reader = TelemetryReader(release, mode="refined")
+    reader = TelemetryReader(release)
     source_dir = Path(__file__).parent
     pin = {
         "release_id": release.id,

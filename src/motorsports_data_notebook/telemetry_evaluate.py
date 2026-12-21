@@ -688,6 +688,11 @@ def _reader_provenance(args) -> tuple[dict, dict]:
     else:
         telemetry = import_module("motorsports_data_notebook.tire_etl.telemetry")
         reader = telemetry.TelemetryReader(args.dataset)
+        if reader.mode != "refined":
+            raise ValueError(
+                "this evaluator requires the refined reader; "
+                "use the historical checkout to capture other modes"
+            )
         if args.release_id != reader.release_id:
             raise ValueError(
                 f"expected release {args.release_id}, reader selected {reader.release_id}"
@@ -749,7 +754,7 @@ def main() -> int:
             c.add_argument(f"--{flag}", required=True)
         c.add_argument("--command-record")
         c.add_argument("--runtime-s", type=float)
-        c.add_argument("--reader-mode", choices=("legacy", "compatibility", "refined"))
+        c.add_argument("--reader-mode", choices=("legacy", "refined"))
     p = subs.choices["capture-pressure"]
     p.add_argument("--rows", type=Path, required=True)
     p.add_argument("--sessions", type=Path, required=True)
@@ -762,7 +767,11 @@ def main() -> int:
     c = subs.add_parser("compare")
     for flag in ("before", "after", "output"):
         c.add_argument(f"--{flag}", type=Path, required=True)
-    c.add_argument("--compatibility", action="store_true")
+    c.add_argument(
+        "--compatibility",
+        action="store_true",
+        help="Require numerical equivalence of saved bundles",
+    )
     args = parser.parse_args()
     if args.command == "compare":
         report = compare_bundles(args.before, args.after, args.output)

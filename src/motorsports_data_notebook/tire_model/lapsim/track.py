@@ -98,16 +98,14 @@ def _session_inertial(root: Path, session_id: str) -> tuple[np.ndarray, np.ndarr
     src = np.asarray(kin.column("lat_source").to_numpy(zero_copy_only=False), dtype=object)
     order = np.argsort(t, kind="stable")
     t, lat, src = t[order], lat[order], src[order]
-    refined = TelemetryReader(root).refined
     stint = (
         np.asarray(kin.column("stint_id").to_numpy(zero_copy_only=False))[order]
         if "stint_id" in kin.column_names
         else np.zeros(len(t))
     )
-    segments = continuous_segments(t, src, stint) if refined else None
+    segments = continuous_segments(t, src, stint)
     smooth = geo.nan_window_mean(lat, t, INERTIAL_SMOOTH_S / 2.0, segments=segments)
-    if refined:
-        smooth[~np.isfinite(lat)] = np.nan
+    smooth[~np.isfinite(lat)] = np.nan
     return t, smooth, np.isin(src, IMU_SOURCES)
 
 
@@ -117,29 +115,24 @@ def accel_delay(
     """How far the accelerometer's lateral g trails GPS position (s)."""
     if t_acc.size < 200:
         return float("nan")
-    dop = geo.nan_window_mean(
-        geom.lat_g_doppler, geom.t, 0.1, segments=geom.seg if geom.refined else None
-    )
+    dop = geo.nan_window_mean(geom.lat_g_doppler, geom.t, 0.1, segments=geom.seg)
     use = np.isfinite(dop) & np.isfinite(geom.speed) & (geom.speed >= geo.LAG_MIN_SPEED_MS)
-    if geom.refined:
-        stints = geom.stint_id if len(geom.stint_id) == len(geom.t) else np.zeros(len(geom.t))
-        at = np.clip(np.searchsorted(geom.t, t_acc, side="right") - 1, 0, len(geom.t) - 1)
-        st_acc = stints[at]
+    stints = geom.stint_id if len(geom.stint_id) == len(geom.t) else np.zeros(len(geom.t))
+    at = np.clip(np.searchsorted(geom.t, t_acc, side="right") - 1, 0, len(geom.t) - 1)
+    st_acc = stints[at]
 
-        def align(tt, query_stint):
-            return continuous_on_clock(
-                tt,
-                t_acc,
-                lat_acc,
-                source=is_imu,
-                stint=st_acc,
-                rejected=~is_imu,
-                query_stint=query_stint,
-            )
+    def align(tt, query_stint):
+        return continuous_on_clock(
+            tt,
+            t_acc,
+            lat_acc,
+            source=is_imu,
+            stint=st_acc,
+            rejected=~is_imu,
+            query_stint=query_stint,
+        )
 
-        use &= np.isfinite(align(geom.t, stints)) & ~geom.discard
-    else:
-        use &= np.interp(geom.t, t_acc, is_imu.astype(float)) > 0.999
+    use &= np.isfinite(align(geom.t, stints)) & ~geom.discard
     use &= (geom.t > t_acc[0] + 1.0) & (geom.t < t_acc[-1] - 1.0)
     if use.sum() < 500:
         return float("nan")
@@ -147,7 +140,7 @@ def accel_delay(
     lags = np.arange(ACCEL_DELAY_RANGE_S[0], ACCEL_DELAY_RANGE_S[1] + 1e-9, 0.01)
     corr = np.full(lags.size, np.nan)
     for i, lag in enumerate(lags):
-        x = align(tt + lag, stints[use]) if geom.refined else np.interp(tt + lag, t_acc, lat_acc)
+        x = align(tt + lag, stints[use])
         ok = np.isfinite(x)
         if ok.sum() >= 500 and np.std(x[ok]) > 0:
             corr[i] = np.corrcoef(x[ok], ref[ok])[0, 1]
@@ -231,31 +224,22 @@ def _lap_traces(
             )
             if covered:
                 assert slope is not None
-                if geom.refined:
-                    gs = (
-                        geom.stint_id
-                        if len(geom.stint_id) == len(geom.t)
-                        else np.zeros(len(geom.t))
-                    )
-                    gidx = np.clip(
-                        np.searchsorted(geom.t, t_in, side="right") - 1, 0, len(geom.t) - 1
-                    )
-                    trace_idx = np.clip(
-                        np.searchsorted(geom.t, tr.t, side="right") - 1, 0, len(geom.t) - 1
-                    )
-                    aligned = continuous_on_clock(
-                        tr.t + delay,
-                        t_in,
-                        lat_in,
-                        source=imu_in,
-                        stint=gs[gidx],
-                        rejected=~imu_in,
-                        query_stint=gs[trace_idx],
-                    )
-                    if np.isfinite(aligned).all():
-                        lat_g = aligned / slope
-                else:
-                    lat_g = np.interp(tr.t + delay, t_in, lat_in) / slope
+                gs = geom.stint_id if len(geom.stint_id) == len(geom.t) else np.zeros(len(geom.t))
+                gidx = np.clip(np.searchsorted(geom.t, t_in, side="right") - 1, 0, len(geom.t) - 1)
+                trace_idx = np.clip(
+                    np.searchsorted(geom.t, tr.t, side="right") - 1, 0, len(geom.t) - 1
+                )
+                aligned = continuous_on_clock(
+                    tr.t + delay,
+                    t_in,
+                    lat_in,
+                    source=imu_in,
+                    stint=gs[gidx],
+                    rejected=~imu_in,
+                    query_stint=gs[trace_idx],
+                )
+                if np.isfinite(aligned).all():
+                    lat_g = aligned / slope
         laps[int(lap_num)] = (tr, lat_g, delay)
     return laps, delay
 

@@ -245,9 +245,9 @@ def test_fit_trains_around_a_discarded_window(tmp_path: Path) -> None:
     assert 180 // LAP_S not in holed and 0 in holed
 
 
-@pytest.mark.parametrize("refined", [False, True])
+@pytest.mark.parametrize("has_hard_mask", [False, True])
 def test_lap_holes_survive_the_rolling_clock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refined: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_hard_mask: bool
 ) -> None:
     # The start of each lap shares a rolling second with the previous lap.
     t = np.arange(0.0, 420.0, 0.25)
@@ -269,7 +269,7 @@ def test_lap_holes_survive_the_rolling_clock(
             "lat_source": np.where(gone, "discard", "tyres"),
         }
     )
-    if refined:
+    if has_hard_mask:
         kin = kin.append_column("hard_discard", pa.array(hard))
     tpms = pd.DataFrame({"t_session_s": t, "lap_num": lap, "tpms_press_fl_bar": 1.8 + t / 1000})
     inputs = ss.SessionInputs(heat_frame.HeatInputs("s", heat_frame.TYRES, kin), tpms, None)
@@ -301,14 +301,13 @@ def test_lap_holes_survive_the_rolling_clock(
             cached = ss.build_stint_series(tmp_path, laps)
             assert any(k[0] == "clock" for k in memo)
             reused = ss.build_stint_series(tmp_path, laps)
-    # The legacy comparison keeps its bin-only exclusions. Refined heat
-    # withholds every lap containing a discarded sample, even if that sample
+    # Heat withholds every lap containing a discarded sample, even if that sample
     # had no rolling time, as well as laps assigned the affected bins.
-    expected = {6} if refined else {1, 2, 3, 4, 5, 6}
+    expected = {6}
     for stints in (direct, cached, reused):
         s = stints[0]
         assert s.valid is not None
-        assert set(np.flatnonzero(~s.valid)) == ({60, 180, 300} if refined else {60})
+        assert set(np.flatnonzero(~s.valid)) == {60, 180, 300}
         assert set(ss.lap_heat_components(stints)["lap_num"]) == expected
         assert set(ss.lap_heat_share(stints, share)["lap_num"]) == expected
 

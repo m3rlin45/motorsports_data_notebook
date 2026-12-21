@@ -1,7 +1,7 @@
 # Telemetry windows and frozen validation splits (M0.4)
 
 Select a content-addressed release from the M0 inventory and release workflow.
-The window index reads `tire_etl.telemetry.TelemetryReader` in refined mode and
+The window index reads `tire_etl.telemetry.TelemetryReader` and
 uses the release's session, lap and stint identities. It covers every session
 in that release, including circuits outside the first three M0 layouts.
 
@@ -86,14 +86,16 @@ selection rules or thresholds change.
 ### Standing calculator comparison
 
 `standing_splits.json` calls the existing `validate._pick_holdout_sessions`
-through `pressure_gate.load_production` in compatibility mode. It records a
+through `pressure_gate.load_production` with the refined reader. It records a
 maximum of 20 time-sorted folds, two sessions per original track/car/condition
-bucket, minimum ten dry or three wet sessions. It pins the original pressure
-fit and scored session populations and reports shared dates and source tokens.
+bucket, minimum ten dry or three wet sessions. It pins the pressure fit and
+scored session populations and reports shared dates and source tokens.
 The recipe is the historical session comparison from
 [calculator evaluation](calculator_evaluation.md). Its same-day sibling and
 short-session limitations are tracked independently in #269. This membership
-is intended for paired regression evaluation under #847.
+is intended for paired regression evaluation under #847. For the original
+compatibility selection use the previously frozen manifest and its release,
+or reproduce the freeze using the implementation in [PR #915](https://github.com/m3rlin45/motorsports_data_notebook/pull/915).
 
 ### Date, prospective and layout tests
 

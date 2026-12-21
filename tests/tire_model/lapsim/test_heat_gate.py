@@ -212,7 +212,6 @@ def test_outer_imu_rows_and_real_holes_use_the_same_heat_veto(tmp_path, monkeypa
     elif control == "threshold":
         v[t == 80.02] = ss.MOVING_SPEED_MS
     geom = _geometry(native_t)
-    geom.refined = True
     geom.stint_id = (native_t >= 80).astype(int) + 1
     geom.native_stint_spans = {
         st: (float(native_t[geom.stint_id == st].min()), float(native_t[geom.stint_id == st].max()))
@@ -238,7 +237,6 @@ def test_outer_imu_rows_and_real_holes_use_the_same_heat_veto(tmp_path, monkeypa
         }
     )
     track = _track()
-    monkeypatch.setenv("M0_TELEMETRY_MODE", "refined")
     monkeypatch.setattr(TelemetryReader, "kinematics", lambda self, sid: raw)
     monkeypatch.setattr(hf, "session_layout", lambda *args: "tsukuba_2000")
     monkeypatch.setattr(hf, "layout_track", lambda *args: track)

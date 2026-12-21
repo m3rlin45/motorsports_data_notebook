@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from motorsports_data_notebook.telemetry_evaluation import digest
-from motorsports_data_notebook.tire_etl.telemetry import TelemetryReader
+from motorsports_data_notebook.tire_etl.telemetry import MODE_ENV, TelemetryReader
 
 REPO = Path(__file__).resolve().parents[1]
 EVALUATOR = REPO / "src/motorsports_data_notebook/telemetry_evaluate.py"
@@ -37,12 +37,17 @@ def copy_ground(source: Path, output: Path) -> dict[str, str]:
 
 
 def consumer_env(mode: str) -> dict[str, str]:
+    if mode not in ("legacy", "refined"):
+        raise ValueError(f"unsupported workflow mode: {mode}")
     env = os.environ.copy()
+    requested = env.get(MODE_ENV)
+    if requested and requested != "refined":
+        raise ValueError(f"{MODE_ENV}={requested!r} is no longer supported; unset {MODE_ENV}")
     # uv must select the requested checkout's own environment and imports.
-    for name in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH", "M0_TELEMETRY_MODE"):
+    for name in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH", MODE_ENV):
         env.pop(name, None)
-    if mode != "legacy":
-        env["M0_TELEMETRY_MODE"] = mode
+    if mode == "refined":
+        env[MODE_ENV] = "refined"
     return env
 
 
@@ -67,9 +72,7 @@ def select_input(args, revision: str, env: dict[str, str]) -> str:
     else:
         if args.dataset.name != "dataset" or not (args.dataset.parent / "manifest.json").is_file():
             raise ValueError("select the dataset directory inside a pinned release")
-        reader = TelemetryReader(
-            args.dataset, mode="compatibility" if args.mode == "legacy" else args.mode
-        )
+        reader = TelemetryReader(args.dataset)
         if reader.release_id != args.release_id:
             raise ValueError(f"expected release {args.release_id}, selected {reader.release_id}")
 
@@ -224,8 +227,6 @@ def run(args) -> int:
                 "--output",
                 str(args.output / f"{kind}_comparison"),
             ]
-            if args.mode == "compatibility":
-                compare.append("--compatibility")
             results.append(execute(f"compare-{kind}", compare, REPO, check=False)["returncode"])
     return int(any(results))
 
@@ -235,7 +236,7 @@ def main() -> int:
     for flag in ("dataset", "gsi-dir", "output"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--release-id", required=True)
-    parser.add_argument("--mode", choices=("legacy", "compatibility", "refined"), required=True)
+    parser.add_argument("--mode", choices=("legacy", "refined"), required=True)
     parser.add_argument("--checkout", type=Path, default=REPO)
     parser.add_argument("--before", type=Path)
     parser.add_argument("--workers", type=int, default=12)

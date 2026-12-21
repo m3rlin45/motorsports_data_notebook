@@ -12,7 +12,6 @@ import pandas as pd
 
 from ..heat_frame import GPS_HEAT_REJECTED, OUTSIDE_HEAT_CLOCK, heat_rejections
 from ..heat_input import ShareParams
-from ...tire_etl.telemetry import TelemetryReader
 from . import car as cm
 from . import geometry as geo
 from . import holdout as ho
@@ -121,7 +120,6 @@ def _sensor_laps(root: Path, laps: pd.DataFrame, cars: Iterable[str] | None = No
 
 def chain_lap_heat(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams]) -> pd.DataFrame:
     rows: list[dict] = []
-    strict = TelemetryReader(root).refined
     for (
         sid,
         car,
@@ -150,7 +148,7 @@ def chain_lap_heat(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams
             ("phase", lat, lng, PHASE_S),
             ("smooth", lat_lp, lng_lp, 0.0),
         ):
-            bins = bin_1s(t, v, lat_, lng_, a, b, phase_s=phase, hard_invalid=strict and hole)
+            bins = bin_1s(t, v, lat_, lng_, a, b, phase_s=phase, hard_invalid=hole)
             for c, q in zip(CORNERS, lap_heat(bins, shares[car])):
                 row[f"{tag}_{c}"] = float(q)
         rows.append(row)
@@ -160,9 +158,8 @@ def chain_lap_heat(root: Path, laps: pd.DataFrame, shares: dict[str, ShareParams
 def sensor_lap_bins(
     root: Path, laps: pd.DataFrame
 ) -> dict[tuple[str, int], tuple[LapBins, str, bool]]:
-    strict = TelemetryReader(root).refined
     return {
-        (sid, lap_num): (bin_1s(t, v, lat, lng, a, b, hard_invalid=strict and hole), source, hole)
+        (sid, lap_num): (bin_1s(t, v, lat, lng, a, b, hard_invalid=hole), source, hole)
         for sid, _car, lap_num, hole, source, _counts, t, v, lat, lng, _lp, _lg, a, b in _sensor_laps(
             root, laps
         )
@@ -255,9 +252,7 @@ def _tyres_frame_laps(  # type: ignore[no-untyped-def]
         t, v = sig.geom.t, np.nan_to_num(sig.geom.speed, nan=0.0)
         for n, a, b in zip(own["lap_num"], own["t_start_s"], own["t_end_s"]):
             i0, i1 = np.searchsorted(t, [a, b])
-            hard = sig.geom.refined and bool(
-                np.any((sig.geom.t_discard >= a) & (sig.geom.t_discard < b))
-            )
+            hard = bool(np.any((sig.geom.t_discard >= a) & (sig.geom.t_discard < b)))
             yield sid, car, int(n), t[i0:i1], v[i0:i1], lat[i0:i1], along[i0:i1], a, b, hard
 
 
@@ -432,12 +427,7 @@ def check_heat_chain(
     rep.items.append(
         GateItem(
             "A lap with a hole has no heat",
-            bool(
-                no_heat == len(holed)
-                and (
-                    not TelemetryReader(root).refined or int(prod_none["hole"].sum()) == len(holed)
-                )
-            ),
+            bool(no_heat == len(holed) and int(prod_none["hole"].sum()) == len(holed)),
             f"{len(holed)} laps hold a heat-input hole; the chain gives {no_heat} of them no "
             f"heat; production gives no heat to {len(prod_none)} laps, {int(prod_none['hole'].sum())} "
             "of them with a hole",

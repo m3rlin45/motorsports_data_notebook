@@ -20,7 +20,6 @@ export STORE="$PWD/workspace/m0/releases"
 uv run python -m motorsports_data_notebook.tire_etl.release build \
     data/tire_dataset workspace/m0/archive.json "$STORE" > workspace/m0/build.json
 export RELEASE_ID="$(jq -r .release_id workspace/m0/build.json)"
-export M0_TELEMETRY_MODE=refined
 uv run python -m motorsports_data_notebook.tire_etl.release inspect "$STORE" "$RELEASE_ID"
 uv run python -m motorsports_data_notebook.tire_model.lapsim.telemetry_windows \
     --releases-dir "$STORE" --release-id "$RELEASE_ID" \
@@ -33,10 +32,10 @@ See [sensor evidence and calibration](telemetry_reader.md) and
 [window eligibility and frozen splits](telemetry_windows.md). For a refresh,
 compare the two private inventories before rebuilding. Inspect changed sources
 and their dependent sessions and channels. Use a new output directory and
-pass the previous release to `--standing-release-id` to preserve its calculator
-folds. Keep the old windows manifest with its release for the original blocked
-tests. New dates can enter a new evaluation only after its assignments are
-frozen. Reopen the old ID and its matching checkout for rollback.
+pass the previous release to `--standing-release-id` to use that release for
+the standing calculator selector. Keep the old windows manifest with its
+release and matching checkout for the original frozen tests. New dates can
+enter a new evaluation only after its assignments are frozen. Reopen the old ID and its matching checkout for rollback.
 
 ## Trace a rejected reading
 
@@ -105,11 +104,11 @@ The historical reference `9d3b14389c1714c5064db58f45794e281c05be86` belongs to t
 five-arm evidence in [the results](telemetry_results.md). Reproduce that
 comparison with its own [checkout and package versions](telemetry_evaluation.md#historical-five-arm-comparison).
 
-Run the unmodified reference first. Run the migrated readers in compatibility
-mode on the newly pinned release, then run the refined policy on that same
-release. Give each workflow its own empty workspace and the same elevation
-tiles. Keep the standing holdout separate from blocked date and layout
-tests. Use the default calculator protocol (up to 20 folds, two sessions
+Run the unmodified reference first, then the refined policy on the newly
+pinned release. The earlier three-way comparison, including the migrated
+compatibility reader, can be reproduced from [PR #915](https://github.com/m3rlin45/motorsports_data_notebook/pull/915).
+Give each workflow its own empty workspace and the same elevation tiles.
+Keep the standing holdout separate from blocked date and layout tests. Use the default calculator protocol (up to 20 folds, two sessions
 per bucket, dry minimum 10 and wet minimum 3), tire-frame heat, shipping
 rules and no leakage switches. Use two matched draws, with seeds 0 and 1,
 and report each draw separately. Schema 6 scores the shipped calculator
@@ -119,8 +118,8 @@ Compare the actual saved holdout options, including arms and fold settings,
 within each calculator generation. See [calculator evaluation](calculator_evaluation.md)
 for track, car, cleaning, compound and pressure refits.
 
-For compatibility require identical membership, target values, missingness,
-exclusions and anchors. Allow absolute differences of 1e-8 bar or °C for
+For numerical equivalence of existing comparison bundles require identical
+membership, target values, missingness, exclusions and anchors. Allow absolute differences of 1e-8 bar or °C for
 predictions and absolute and relative tolerances of 1e-8 for heat and lap
 replay. Compare by observation identity before computing grouped errors.
 Count every missing or added row. Inspect differences by wheel, car, layout,

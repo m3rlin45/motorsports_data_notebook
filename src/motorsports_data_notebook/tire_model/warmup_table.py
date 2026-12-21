@@ -257,8 +257,7 @@ def _build_warmup_table(
         raw_car_entries=raw_car_entries,
     )
 
-    if telemetry.refined or not telemetry.release_id.startswith("legacy:"):
-        model["telemetry"] = provenance
+    model["telemetry"] = provenance
     if write_artifacts:
         model = _write_artifacts(root, model)
 

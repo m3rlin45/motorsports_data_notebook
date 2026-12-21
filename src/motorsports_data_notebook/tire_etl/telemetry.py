@@ -23,7 +23,6 @@ import pyarrow.parquet as pq
 import yaml
 
 from . import dataset, kinematics as kin
-from .aggregates import channel_series
 
 READER_VERSION = 1
 CALIBRATIONS_FILE = "calibrations.yaml"
@@ -143,7 +142,7 @@ class Measurement:
 def hold_last(
     t_query: np.ndarray, t: np.ndarray, x: np.ndarray, max_age_s: float = HEARTBEAT_S
 ) -> np.ndarray:
-    """Compatibility primitive on a sorted clock. Refined reads use align_samples."""
+    """Hold the last sample on a sorted clock until the age limit."""
     out = np.full(np.shape(t_query), np.nan)
     if len(t) == 0:
         return out
@@ -236,59 +235,6 @@ class ContinuousClockPlan:
     w_in: np.ndarray
     at_rows: np.ndarray
     hi_at: np.ndarray
-    head: np.ndarray
-    tail: np.ndarray
-
-
-def continuous_clock_plan(
-    query: np.ndarray,
-    t: np.ndarray,
-    usable: np.ndarray,
-    *,
-    segment: np.ndarray,
-    hard: np.ndarray,
-    refined: bool,
-    legacy_fill_s: float,
-) -> ContinuousClockPlan:
-    """Align derived continuous values, permitting only bounded soft holes.
-
-    Both modes exclude hard-rejected fixes and refuse brackets spanning such
-    fixes. Refined mode also requires continuous segments, the GPS gap bound,
-    and no holding beyond the usable measurements.
-    """
-    if len(hard) != len(t):
-        hard = np.zeros(len(t), dtype=bool)
-    idx = np.flatnonzero(usable & ~hard)
-    n, m = len(query), len(idx)
-    if not m or not n:
-        none = np.zeros(n, dtype=bool)
-        empty = np.zeros(0, dtype=np.int64)
-        return ContinuousClockPlan(idx, none, empty, np.zeros(0), empty, empty, none, none)
-
-    ts = t[idx]
-    n_hard = np.r_[0, np.cumsum(hard)]
-    hi = np.searchsorted(ts, query, side="left")
-    exact = (hi < m) & (ts[np.minimum(hi, m - 1)] == query)
-    a = np.clip(hi - 1, 0, m - 1)
-    b = np.clip(hi, 0, m - 1)
-    span = ts[b] - ts[a]
-    clean = n_hard[idx[b]] - n_hard[idx[a] + 1] == 0
-    inside = (hi > 0) & (hi < m) & (span <= legacy_fill_s) & clean
-    if refined:
-        inside &= (segment[idx[a]] == segment[idx[b]]) & (span <= GPS_GAP_S)
-    w = np.where(span > 0, (query - ts[a]) / np.where(span > 0, span, 1.0), 0.0)
-    w = np.clip(w, 0.0, 1.0)
-    at_rows = np.flatnonzero(exact)
-    return ContinuousClockPlan(
-        idx=idx,
-        inside=inside,
-        a_in=a[inside],
-        w_in=w[inside],
-        at_rows=at_rows,
-        hi_at=hi[at_rows],
-        head=(not refined) & (hi == 0) & ~exact & (ts[0] - query <= legacy_fill_s),
-        tail=(not refined) & (hi >= m) & (query - ts[-1] <= legacy_fill_s),
-    )
 
 
 def continuous_on_clock(
@@ -463,12 +409,17 @@ def _reader_code_id() -> str:
 class TelemetryReader:
     """Read one release or a legacy dataset directory.
 
-    Pinned releases opt into refined quality by default. A mutable
-    legacy path retains compatibility unless M0_TELEMETRY_MODE requests
-    refined. The mode participates in every consumer cache signature.
+    Both use refined quality. The mode participates in every consumer cache
+    signature and provenance record.
     """
 
-    def __init__(self, root_or_release: Any, *, mode: str | None = None) -> None:
+    def __init__(self, root_or_release: Any) -> None:
+        requested_mode = os.environ.get(MODE_ENV)
+        if requested_mode and requested_mode != self.mode:
+            raise ValueError(
+                f"{MODE_ENV}={requested_mode!r} is no longer supported. "
+                f"Unset {MODE_ENV} to use the refined telemetry reader."
+            )
         self.root = Path(getattr(root_or_release, "dataset_root", root_or_release))
         manifest = self.root.parent / "manifest.json"
         pinned = getattr(root_or_release, "id", None)
@@ -489,9 +440,6 @@ class TelemetryReader:
                 raise ValueError("Release object does not identify this dataset path")
             pinned = self._release.id
         self.release_id = str(pinned or f"legacy:{self.root.resolve()}")
-        self.mode = mode or os.environ.get(MODE_ENV) or ("refined" if pinned else "compatibility")
-        if self.mode not in ("refined", "compatibility"):
-            raise ValueError(f"unknown telemetry mode {self.mode!r}")
         self.records = _registry(self.root / CALIBRATIONS_FILE)
         self._meta: dict[str, dict] = {}
 
@@ -529,8 +477,8 @@ class TelemetryReader:
             )
 
     @property
-    def refined(self) -> bool:
-        return self.mode == "refined"
+    def mode(self) -> str:
+        return "refined"
 
     @property
     def calibration_id(self) -> str:
@@ -566,7 +514,7 @@ class TelemetryReader:
         return self._meta[session_id]
 
     def calibration(self, session_id: str, channel: str) -> Calibration:
-        if not self.refined or not self.records:
+        if not self.records:
             return Calibration()
         session = self._session(session_id)
         date = str(session.get("date") or session_id[:10])
@@ -628,15 +576,14 @@ class TelemetryReader:
         TPMS stale masking shares one rule. GPS structural fields retain
         the coordinates and discard marks so lap/stint identities survive.
         """
-        timing = self.refined and any(r.get("delay_s") or r.get("drift_ppm") for r in self.records)
+        timing = any(r.get("delay_s") or r.get("drift_ppm") for r in self.records)
         native = self.native(
             session_id, None if family == "tpms" or timing else columns, family=family
         )
         if native is None:
             return None
         table = mask_stale_tpms(native) if family == "tpms" else native
-        if self.refined:
-            table = self._correct_group(session_id, family, table)
+        table = self._correct_group(session_id, family, table)
         if columns is not None:
             keep = set(dataset.TIMESERIES_KEY_COLUMNS) | set(columns)
             table = table.select([c for c in table.column_names if c in keep])
@@ -685,36 +632,28 @@ class TelemetryReader:
 
     def kinematics(self, session_id: str) -> pa.Table | None:
         """Selected sensor-frame kinematics via the existing verdict and source policy."""
-        active = (
-            self.refined
-            and any(
-                self.calibration(session_id, channel).apply for channel in kin.KINEMATICS_COLUMNS
-            )
-            if any(r.get("apply") for r in self.records)
-            else False
+        active = any(r.get("apply") for r in self.records) and any(
+            self.calibration(session_id, channel).apply for channel in kin.KINEMATICS_COLUMNS
         )
-        if not self.refined:
-            table = kin.load_kinematics(self.root, session_id)
-        else:
-            verdict = kin.verdict_from_metadata(self._metadata(session_id).get("kinematics"))
-            if verdict is None:
-                return None
-            native = self.native(session_id, kin.KINEMATICS_COLUMNS)
-            if native is None:
-                return None
-            parts = []
-            for family in ("gps", "accel", "gyro"):
-                sub = native.filter(pc.equal(native.column("family"), family))
-                if len(sub):
-                    parts.append(self._correct_group(session_id, family, sub) if active else sub)
-            table = (
-                kin.session_kinematics(
-                    pa.concat_tables(parts, promote_options="permissive"), verdict, strict=True
-                )
-                if parts
-                else None
+        verdict = kin.verdict_from_metadata(self._metadata(session_id).get("kinematics"))
+        if verdict is None:
+            return None
+        native = self.native(session_id, kin.KINEMATICS_COLUMNS)
+        if native is None:
+            return None
+        parts = []
+        for family in ("gps", "accel", "gyro"):
+            sub = native.filter(pc.equal(native.column("family"), family))
+            if len(sub):
+                parts.append(self._correct_group(session_id, family, sub) if active else sub)
+        table = (
+            kin.session_kinematics(
+                pa.concat_tables(parts, promote_options="permissive"), verdict, strict=True
             )
-        if table is None or not self.refined:
+            if parts
+            else None
+        )
+        if table is None:
             return table
         hard = self.hard_mask(session_id, _values(table, "t_session_s"))
         hard |= np.asarray(table.column("lat_source").to_numpy(zero_copy_only=False)) == kin.DISCARD
@@ -949,21 +888,7 @@ class TelemetryReader:
         stint: np.ndarray | None = None,
     ) -> dict[str, np.ndarray]:
         """Control values on the replay clock; maneuver eligibility is downstream."""
-        if self.refined:
-            return {
-                name: self.aligned(session_id, name, query, stint=stint).value for name in names
-            }
-        table = self.group(session_id, family, names)
-        if table is None:
-            return {}
-        out = {}
-        for name in names:
-            t, x = channel_series(table, name, "t_session_s")
-            ok = np.isfinite(t) & np.isfinite(x)
-            if ok.sum() >= 10:
-                order = np.argsort(t[ok], kind="stable")
-                out[name] = hold_last(query, t[ok][order], x[ok][order], 2.5)
-        return out
+        return {name: self.aligned(session_id, name, query, stint=stint).value for name in names}
 
 
 # Physical dependencies for independent target scoring. A shared source token
