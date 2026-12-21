@@ -75,22 +75,12 @@ def test_cli_predict_parses_full_invocation_then_fails_loading_model(tmp_path) -
         )
 
 
-def test_cli_subcommands_are_registered() -> None:
-    import argparse
+@pytest.mark.parametrize("command", ["build-warmup-table", "audit-sensors", "validate", "holdout"])
+def test_cli_subcommands_are_registered(command: str, capsys: pytest.CaptureFixture) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main([command, "--dataset-root", "/nonexistent", "--help"])
 
-    cases: list[list[str]] = [
-        ["build-warmup-table", "--dataset-root", "/nonexistent"],
-        ["audit-sensors", "--dataset-root", "/nonexistent"],
-        ["validate", "--dataset-root", "/nonexistent"],
-        ["holdout", "--dataset-root", "/nonexistent"],
-    ]
-    for argv in cases:
-        # Each subcommand should parse cleanly. Most will fail downstream
-        # because the dataset doesn't exist; that's fine — we're testing
-        # argparse here, not the I/O.
-        try:
-            main(argv)
-        except (FileNotFoundError, ValueError, SystemExit):
-            pass
-        except argparse.ArgumentError as e:
-            pytest.fail(f"argparse rejected subcommand {argv[0]!r}: {e}")
+    assert exc.value.code == 0
+    help_text = capsys.readouterr().out
+    assert command in help_text
+    assert "--dataset-root" in help_text

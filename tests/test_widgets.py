@@ -62,12 +62,6 @@ class TestLoadSession:
 
         assert result is mock_log_file
 
-    def test_load_session_adds_speed_kmh_channel(self, mock_log_file):
-        with patch(AIM_XRK_PATCH_PATH, return_value=mock_log_file):
-            result = load_session(b"fake_data")
-
-        assert "speed_kmh" in result.channels
-
     def test_load_session_speed_kmh_is_correct(self, mock_log_file):
         with patch(AIM_XRK_PATCH_PATH, return_value=mock_log_file):
             result = load_session(b"fake_data")
@@ -79,12 +73,6 @@ class TestLoadSession:
 
         expected = gps_speed_arr * 3.6
         np.testing.assert_array_almost_equal(speed_kmh_arr, expected, decimal=5)
-
-    def test_load_session_adds_distance_m_channel(self, mock_log_file):
-        with patch(AIM_XRK_PATCH_PATH, return_value=mock_log_file):
-            result = load_session(b"fake_data")
-
-        assert "distance_m" in result.channels
 
     def test_load_session_distance_resets_per_lap(self, mock_log_file):
         with patch(AIM_XRK_PATCH_PATH, return_value=mock_log_file):
@@ -103,13 +91,6 @@ class TestLoadSession:
 
             if len(lap_distances) > 0:
                 assert lap_distances[0] == pytest.approx(0, abs=1)
-
-    def test_load_session_adds_lap_time_column(self, mock_log_file):
-        with patch(AIM_XRK_PATCH_PATH, return_value=mock_log_file):
-            result = load_session(b"fake_data")
-
-        laps_df = result.laps.to_pandas()
-        assert "lap_time" in laps_df.columns
 
     def test_load_session_lap_time_is_timedelta(self, mock_log_file):
         with patch(AIM_XRK_PATCH_PATH, return_value=mock_log_file):
