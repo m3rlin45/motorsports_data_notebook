@@ -1,6 +1,5 @@
 import { isTrackCondition } from './model.js';
 
-// Restore prediction inputs and remembered targets over the app's defaults.
 export function restorePredictionSettings(settings, saved) {
   const prediction = Object.assign(settings.Prediction, saved.Prediction ?? {});
   const condition = prediction.Condition;

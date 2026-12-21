@@ -1,9 +1,3 @@
-// The sign-in host's sign-in page (cloud/signin_web/index.html and sign-in.js) outside a browser:
-// its script runs after common.js in a context of its own, against the elements its HTML file has
-// (by id, hidden or not as the file says), a stand-in for fetch and for the browser's passkey
-// dialog. What is held here is the list of the account's teams after the passkey: the teams to
-// pick, and apart from them the teams being deleted (#433, ruling 107). Run by
-// `just cloud-pages-test` and by build-cloud.yml.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,7 +5,6 @@ import vm from "node:vm";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
-// A node the page makes, or one of its HTML file's: text is only ever text.
 function node(tag, attributes = "") {
   const listeners = {};
   return {
@@ -54,7 +47,6 @@ function node(tag, attributes = "") {
   };
 }
 
-// The elements the page's HTML has, by id: an element the script asks for that the page lacks fails.
 function elements(html) {
   const found = new Map();
   for (const [, tag, attributes] of html.matchAll(/<([a-z0-9]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
@@ -63,13 +55,10 @@ function elements(html) {
   return found;
 }
 
-// What a node shows, as text: its own and its children's, in order.
 const textOf = (shown) => (typeof shown === "string" ? shown : [shown.textContent, ...shown.children.map(textOf)].join(""));
 
-// A response as fetch gives one.
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
-// Lets every awaited step of the page run.
 const settle = async () => {
   for (let i = 0; i < 20; i++) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -85,7 +74,6 @@ const pass = "P".repeat(42) + "w";
 const challenge = "C".repeat(42) + "A";
 const alpha = "0193b6a0-0000-7000-8000-000000000001";
 
-// The page opened by the web app, signed in with the passkey: the finish answers what is given.
 async function signedIn(finished, more = {}) {
   const found = elements(read("index.html"));
   const sent = [];

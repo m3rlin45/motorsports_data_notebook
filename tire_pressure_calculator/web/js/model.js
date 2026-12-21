@@ -10,52 +10,33 @@
 export const P_ATM_BAR = 1.0;
 export const T_ZERO_C_TO_K = 273.15;
 
-// Match SCHEMA_VERSION in predict.py.
 export const SUPPORTED_SCHEMA_VERSION = 5;
 
-// The entry tables per raw car beside the pooled ones (#383):
-// the same rows, `car` the car the session names, for each raw
-// car `car_aliases` pools under another name. Mirrors predict.py.
 export const RAW_CAR_TABLES = {
   g2_typ_by_track_car_cond: 'g2_typ_by_track_raw_car_cond',
   lap_time_typ_by_track_car_cond: 'lap_time_typ_by_track_raw_car_cond',
   outlap_typ_by_track_car_cond: 'outlap_typ_by_track_raw_car_cond',
 };
 
-// Where an entry row's numbers come from (its `source`, absent meaning
-// logged): 'sim' is a lap simulated on a committed track, whose road bank is
-// processed from GSI's elevation tiles, so a prediction that reads one shows
-// GSI's attribution. Mirrors predict.py.
 export const SIM = 'sim';
 export const LOGGED = 'logged';
 
-// How a simulated pace curve answers the prediction's lap time (its
-// `support`): answered either way, flagged unless 'ok'. Mirrors predict.py.
 export const PACE_OK = 'ok';
 export const PACE_OUTSIDE_SUPPORT = 'outside_support';
 export const PACE_NO_SOLUTION = 'no_solution';
 
-// The last element of a compound K's source where the K is the car's fitted
-// K of the condition times the compound's multiplier (lookupCompoundK).
-// Mirrors predict.py.
 export const CAR_K_X_MULTIPLIER = 'car_k_x_multiplier';
 
-// The steps of answeringRows that answer with an average of rows.
 const AVERAGED_STEPS = ['track_car_pooled', 'track_pooled', 'global'];
 
 const isSim = (r) => (r.source ?? LOGGED) === SIM;
 
-// The logged rows: what an averaged fallback step reads (the lead's ruling
-// of 2026-11-27), so that a car with no simulated entry of its own reads
-// what it read before the simulated rows came. Mirrors predict.py.
 const logged = (rows) => rows.filter((r) => !isSim(r));
 
-// 'sim' if any of the rows is simulated, else 'logged'.
 export function rowProvenance(rows) {
   return rows.some(isSim) ? SIM : LOGGED;
 }
 
-// Round exact halves to even for displayed pressures and temperatures.
 export function roundTo(value, digits) {
   const factor = 10 ** digits;
   const x = value * factor;
@@ -71,11 +52,6 @@ export function tEffectiveC(tAirC, tRoadC, wRoad) {
   return (1 - wRoad) * tAirC + wRoad * tRoadC;
 }
 
-// Closed-form warmup from the tire's starting temperature tStartC (default:
-// in equilibrium at tEffC). The start excess decays with the same tau:
-//   T(t) = T_eff + K*q*(1 - e^{-t/tau}) + (T_start - T_eff)*e^{-t/tau}
-// Schema v5 carries no per-track constant: the circuit enters only through
-// its per-corner heat input q.
 export function warmupCurveC(tSeconds, tEffC, kKelvinPerG2, g2Typ, tauSec, tStartC = null) {
   if (tauSec <= 0) throw new RangeError(`tau_sec must be > 0; got ${tauSec}`);
   if (tSeconds < 0) throw new RangeError(`t_seconds must be >= 0; got ${tSeconds}`);
@@ -86,9 +62,6 @@ export function warmupCurveC(tSeconds, tEffC, kKelvinPerG2, g2Typ, tauSec, tStar
   return tEffC + deltaTInf * warmupFrac + (start - tEffC) * decay;
 }
 
-// Warm-up from pit exit: the out-lap (gentler, its own rolling time) from
-// tStartC, then the flying laps from the temperature at the end of the
-// out-lap. Exact for piecewise-constant g². Returns [tAfterOutlap, tHot].
 export function warmupTwoStageC(
   tOutlapS, g2Outlap, tFlyingS, g2Flying, tEffC, kKelvinPerG2, tauSec, tStartC) {
   const tAfterOut = warmupCurveC(
@@ -98,8 +71,6 @@ export function warmupTwoStageC(
   return [tAfterOut, tHot];
 }
 
-// Invert Gay-Lussac: cold gauge pressure from target hot gauge pressure +
-// hot/cold temperatures (gauge <-> absolute via +pAtm).
 export function gayLussacColdPressureBar(targetHotPressureBar, tHotC, tColdC, pAtmBar = P_ATM_BAR) {
   const tColdK = tColdC + T_ZERO_C_TO_K;
   const tHotK = tHotC + T_ZERO_C_TO_K;
@@ -111,42 +82,31 @@ export function gayLussacColdPressureBar(targetHotPressureBar, tHotC, tColdC, pA
   return pColdAbs - pAtmBar;
 }
 
-// Track-surface temperature proxy from air temp + cloud cover.
-// 0 % cloud cover => T_air + deltaSunMaxC; 100 % => T_air.
 export function tRoadProxyC(tAirC, cloudCoverPct, sunFactor = 1.0, deltaSunMaxC = 10.0) {
   if (cloudCoverPct === null || cloudCoverPct === undefined) return tAirC;
   const clamped = Math.max(0, Math.min(100, cloudCoverPct));
   return tAirC + deltaSunMaxC * (1 - clamped / 100) * sunFactor;
 }
 
-// ---- Manual-mode helpers ----
 
-// Percent adjustment applied in Kelvin space, rounded to 0.1 degC.
 export function adjustedHotTempC(targetHotTempC, adjustPercent) {
   const baseK = targetHotTempC + T_ZERO_C_TO_K;
   const adjustedK = baseK * (1 + adjustPercent / 100);
   return roundTo(adjustedK - T_ZERO_C_TO_K, 1);
 }
 
-// Displayed "Set Cold" value: Gay-Lussac inversion rounded to 3 decimals.
-// Return zero for temperatures at or below absolute zero.
 export function cornerColdPressureBar(targetHotPressureBar, effectiveHotTempC, currentTempC) {
   if (effectiveHotTempC + T_ZERO_C_TO_K <= 0) return 0;
   if (currentTempC + T_ZERO_C_TO_K <= 0) return 0;
   return roundTo(gayLussacColdPressureBar(targetHotPressureBar, effectiveHotTempC, currentTempC), 3);
 }
 
-// The track states a prediction is asked for (predict.py's
-// TRACK_CONDITIONS): dry or wet. 'damp', the third state of models before
-// 2026-12-12, is not one of them.
 export const TRACK_CONDITIONS = Object.freeze(['dry', 'wet']);
 
-// True for 'dry' or 'wet', in any case.
 export function isTrackCondition(condition) {
   return typeof condition === 'string' && TRACK_CONDITIONS.includes(condition.toLowerCase());
 }
 
-// ---- Condition fallback chain (mirrors predict.py:_CONDITION_FALLBACK) ----
 
 const CONDITION_CHAIN = {
   dry: ['dry'],
@@ -160,15 +120,12 @@ export function conditionChain(condition) {
 const average = (rows, pick) => rows.reduce((s, r) => s + pick(r), 0) / rows.length;
 const sum = (rows, pick) => rows.reduce((s, r) => s + pick(r), 0);
 
-// Use the requested corner's value when present, or the row's scalar value.
 const perCornerOr = (byCorner, corner, mean) => {
   if (corner === null || corner === undefined || !byCorner) return mean;
   const v = byCorner[corner];
   return typeof v === 'number' ? v : mean;
 };
 
-// Piecewise-linear interpolation clamped to the endpoints. Must stay in
-// lockstep with Python (pinned by the parity fixture).
 export function interpClamped(x, xs, ys) {
   if (x <= xs[0]) return ys[0];
   if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
@@ -181,7 +138,6 @@ export function interpClamped(x, xs, ys) {
   return ys[ys.length - 1];
 }
 
-// Lookup helpers and fallback chains for tire_model.json, mirroring Python.
 export class TireModel {
   constructor(dto) {
     const version = dto?.schema_version;
@@ -194,17 +150,12 @@ export class TireModel {
     this.dto = dto;
   }
 
-  // The cars the model's constants were fitted as (FJ, Inferno 86).
   get fittedCars() {
     return [...new Set(this.dto.tau_sec_by_car_corner_cond.map((r) => r.car))].sort();
   }
 
   isFittedCar(car) { return this.fittedCars.includes(car); }
 
-  // The cars offered for selection: the fitted cars, with a pooled car
-  // whose raw cars have their own entries in the artifact (#383) listed as
-  // those raw cars (KK-SII, KK-F, KK-F-V2 in place of FJ). An artifact
-  // without raw-car rows offers the fitted cars, as before.
   get availableCars() {
     const fitted = this.fittedCars;
     const aliases = this.dto.car_aliases ?? {};
@@ -216,10 +167,6 @@ export class TireModel {
     return [...fitted.filter((c) => !split.has(c)), ...raws].sort();
   }
 
-  // The car to select for a saved one: kept where it is offered; a fitted
-  // (pooled) name saved before its raw cars were listed keeps working on
-  // the pooled entries; a raw name the artifact does not list resolves to
-  // its pooled car, as before. null for a car the model does not know.
   selectableCar(saved) {
     if (!saved) return null;
     const offered = this.availableCars;
@@ -228,7 +175,6 @@ export class TireModel {
     return offered.includes(pooled) || this.isFittedCar(pooled) ? pooled : null;
   }
 
-  // Display the latest session's local start time or its date in the footer.
   get dataThrough() {
     const local = this.dto.data_through_local;
     if (typeof local === 'string' && local) return local;
@@ -236,8 +182,6 @@ export class TireModel {
     return typeof d === 'string' && d ? d.slice(0, 10) : null;
   }
 
-  // Resolve an alias-pooled car name (e.g. KK-F / KK-SII -> FJ) onto the
-  // label the model was fitted with. Unknown cars pass through.
   resolveCar(car) {
     const aliases = this.dto.car_aliases;
     return (aliases && Object.prototype.hasOwnProperty.call(aliases, car)) ? aliases[car] : car;
@@ -267,10 +211,6 @@ export class TireModel {
     return null;
   }
 
-  // Every condition's logged row at `track` for the car whose entries
-  // answer there: the raw car's own where it has any, else the fitted car's
-  // (the track_car_pooled fallback; an average, so a simulated row is not
-  // counted).
   entryRowsAtTrack(table, track, car) {
     const fit = this.resolveCar(car);
     if (fit !== car) {
@@ -281,16 +221,6 @@ export class TireModel {
     return logged((this.dto[table] ?? []).filter((r) => r.track_canonical === track && r.car === fit));
   }
 
-  // The rows of an entry table that answer (track, car, condition), and the
-  // step that found them: one row by the condition chain ('exact',
-  // 'fallback(<cond>)'; a raw car's own first; a simulated row only at the
-  // exact condition), else every condition's row
-  // at the track for the car ('track_car_pooled'), else the pooled rows at
-  // the track ('track_pooled'), else, with globalStep, every pooled row
-  // ('global'; none: 'global' with no rows). The averaged steps read logged
-  // rows only, and a step the filter leaves empty is skipped. Every lookup
-  // walks this one chain, and a prediction's provenance is read from the
-  // rows it found. Mirrors predict.py's _answering_rows.
   answeringRows(table, track, car, condition, { globalStep }) {
     for (const cond of conditionChain(condition)) {
       const exact = cond === condition;
@@ -306,8 +236,6 @@ export class TireModel {
   }
 
   get availableTracks() {
-    // Every track with an entry (a typical heat input), a raw car's own
-    // included (a track only the simulation covers for it).
     const observed = [
       ...this.dto.g2_typ_by_track_car_cond,
       ...(this.dto[RAW_CAR_TABLES.g2_typ_by_track_car_cond] ?? []),
@@ -315,7 +243,6 @@ export class TireModel {
     return [...new Set(observed)].sort();
   }
 
-  // Restrict model selections to track states and default to dry.
   get availableConditions() { return this.dto.conditions.values.filter((c) => TRACK_CONDITIONS.includes(c)); }
   get defaultCondition() {
     const d = this.dto.conditions.default;
@@ -326,8 +253,6 @@ export class TireModel {
   get deltaSunMaxC() { return this.dto.energy_balance.t_road_proxy.delta_sun_max_c; }
   get pAtmBar() { return this.dto.gay_lussac.p_atm_bar; }
 
-  // The constants (tau, K, compound K, corner defaults, hot-pressure
-  // targets) are the fitted car's: a raw name resolves through car_aliases.
   lookupTau(car, corner, condition) {
     car = this.resolveCar(car);
     const rows = this.dto.tau_sec_by_car_corner_cond;
@@ -396,8 +321,6 @@ export class TireModel {
     };
   }
 
-  // Typical flying-lap heat input. Pooled fallbacks average the selected
-  // corner's value over the pooled rows.
   lookupG2(track, car, condition, corner = null) {
     const value = (r) => perCornerOr(r.q_typ_by_corner, corner, r.g2_typ);
     const { rows, source } = this.answeringRows(
@@ -412,17 +335,13 @@ export class TireModel {
     };
   }
 
-  // ---- Compound-aware K (base × compound multiplier) ----
 
-  // Distinct compounds fitted for a car, for UI enumeration.
   availableCompounds(car) {
     car = this.resolveCar(car);
     const rows = this.dto.K_by_car_compound_corner_cond ?? [];
     return [...new Set(rows.filter((r) => r.car === car).map((r) => r.compound))].sort();
   }
 
-  // A compound's fitted ratio to the car's base K (K_compound_multipliers);
-  // 1 where the artifact has none.
   compoundMultiplier(car, compound) {
     car = this.resolveCar(car);
     const hit = (this.dto.K_compound_multipliers ?? []).find(
@@ -430,12 +349,6 @@ export class TireModel {
     return hit ? hit.multiplier : 1;
   }
 
-  // Compound-specific K, or null when the artifact has none (caller keeps
-  // the car's K). Order (predict.py:_lookup_compound_k): the compound's own
-  // K of the condition; off the dry, the car's fitted K bucket of the
-  // condition (not a prior) times the compound's multiplier, the decomposed
-  // form K_base × m (source ends in CAR_K_X_MULTIPLIER); then the
-  // compound's K down the rest of the condition chain (the dry).
   lookupCompoundK(car, compound, corner, condition) {
     car = this.resolveCar(car);
     const rows = this.dto.K_by_car_compound_corner_cond ?? [];
@@ -471,9 +384,6 @@ export class TireModel {
     return null;
   }
 
-  // Steady-state hot temp / hot pressure medians for UI prefills, via the
-  // condition chain; null when the artifact has no entry (caller keeps its
-  // static defaults).
   lookupCornerDefaults(car, corner, condition) {
     car = this.resolveCar(car);
     const rows = this.dto.corner_defaults_by_car_corner_cond ?? [];
@@ -492,9 +402,6 @@ export class TireModel {
     return null;
   }
 
-  // Team hot-pressure target for (car, compound) from
-  // hot_pressure_targets.yaml (bar gauge), or null when the artifact has
-  // none for that pair (caller falls back to the measured median).
   lookupTargetHotPressure(car, compound) {
     if (!compound) return null;
     car = this.resolveCar(car);
@@ -503,10 +410,7 @@ export class TireModel {
     return hit ? { targetHotPressureBar: hit.target_hot_pressure_bar } : null;
   }
 
-  // ---- Target-lap-time pace scaling ----
 
-  // The pace curve of the row lookupG2 reads (a condition-chain hit; an
-  // average of rows has none).
   lookupG2PaceCurve(track, car, condition) {
     const { rows, source } = this.answeringRows(
       'g2_typ_by_track_car_cond', track, car, condition, { globalStep: true });
@@ -514,12 +418,6 @@ export class TireModel {
     return rows[0].g2_vs_lap_time ?? null;
   }
 
-  // Multiplier on the typical heat input for a target lap time; mirrors
-  // the Python predictor's _g2_pace_scale. Preferred: ratio along the
-  // bucket's simulated-lap curve — the corner's own series when `corner`
-  // is given and the curve carries g2_by_corner, else the corner mean
-  // (anchored at lap_time_typ so target === typical scales by exactly 1).
-  // Fallback: the physics exponent. Clamped either way.
   g2PaceScale(track, car, condition, lapTimeTypS, targetLapTimeS, corner = null) {
     const paceCfg = this.dto.g2_lap_time_model ?? {};
     const lo = paceCfg.multiplier_clamp?.min ?? 0.4;
@@ -541,10 +439,6 @@ export class TireModel {
     return { scale: Math.min(hi, Math.max(lo, scale)), source: 'exponent' };
   }
 
-  // Typical out-lap (pit exit to the first start/finish crossing): rolling
-  // seconds and g², integrated first from the typed pit-exit temperature.
-  // Without an entry for the track the segment is zero-length. Use the
-  // scalar outlap_g2 when no per-corner value is available.
   lookupOutlap(track, car, condition, corner = null) {
     const g2 = (r) => perCornerOr(r.outlap_q_by_corner, corner, r.outlap_g2);
     const { rows, source } = this.answeringRows(
@@ -573,13 +467,6 @@ export class TireModel {
     };
   }
 
-  // How the simulated pace curve a prediction reads answers lapTimeS (the
-  // target, else the typical lap time): 'no_solution' under its fastest
-  // knot (answered there, the clamp), 'outside_support' outside its
-  // `support` (the lap times of the car's logged range of use at the
-  // layout) or past its slowest knot, else 'ok'; null where the row the pace
-  // scale reads is not simulated (or is an average of rows). Display only.
-  // Mirrors predict.py's pace_status.
   paceStatus(track, car, condition, lapTimeS) {
     const { rows, source } = this.answeringRows(
       'g2_typ_by_track_car_cond', track, car, condition, { globalStep: true });
@@ -597,18 +484,12 @@ export class TireModel {
     return PACE_OK;
   }
 
-  // A pooled car selected where its raw cars are offered in its place (a
-  // saved "FJ" from before #383): it reads the pooled, logged entries, and
-  // the UI hints to pick the raw car for its own.
   isPooledSelection(car) {
     return !!car && this.isFittedCar(car) && !this.availableCars.includes(car);
   }
 
 }
 
-// Per-corner cold-pressure prediction (port of CircuitPredictor.Predict /
-// predict.py:predict_cold_pressure). Returns the recommended cold pressure
-// plus the intermediate quantities.
 export function predictCorner(model, {
   track, car, condition, lapWithinStint, ambientTempC,
   trackTempC = null, cloudCoverPct = null, corner,
@@ -620,36 +501,25 @@ export function predictCorner(model, {
     throw new RangeError(`track_condition must be dry or wet; got '${condition}'`);
   }
 
-  // The constants are the car the model was fitted as; the entries (heat,
-  // pace curve, lap time, out-lap) are a raw car's own where the artifact
-  // has them (#383).
   const entryCar = car;
   car = model.resolveCar(car);
 
-  // One tire on all four corners — the compound applies to every corner.
   let k = model.lookupK(car, corner, cond);
   if (compound) {
     const hit = model.lookupCompoundK(car, compound, corner, cond);
     if (hit) k = hit;
   }
   const tau = model.lookupTau(car, corner, cond);
-  // The circuit enters only through its per-corner heat input (v5 has no
-  // track constant); entries without the map fall back to the mean.
   const g2 = model.lookupG2(track, entryCar, cond, corner);
   const lap = model.lookupLapTime(track, entryCar, cond);
 
-  // T_road: user-supplied -> sun-cover proxy -> fall back to T_air.
   const tRoadC = trackTempC ?? tRoadProxyC(
     ambientTempC, cloudCoverPct, model.sunFactorDefault, model.deltaSunMaxC);
   const tEffC = tEffectiveC(ambientTempC, tRoadC, model.wRoad);
 
-  // "What's the tire at right now?" -- Gay-Lussac cold side AND the warmup
-  // curve's initial condition (a rested tire sits at T_air, not T_eff).
   const tColdC = coldTireTempC ?? ambientTempC;
   const tStartC = tColdC;
 
-  // Target-lap-time feature: pace sets both time-on-track and tire energy
-  // (the heat multiplier is per corner: the simulated lap loads them differently).
   let g2Scale = 1.0;
   let g2PaceSource = null;
   let lapTimeForClockS = lap.valueSeconds;
@@ -665,7 +535,6 @@ export function predictCorner(model, {
     lapTimeForClockS = targetLapTimeS;
   }
 
-  // Time at the end of flying lap N; the out-lap is a separate segment.
   const tAtLapNs = lapWithinStint * lapTimeForClockS;
   let outlapS = 0.0;
   let outlapG2 = 0.0;
@@ -679,8 +548,6 @@ export function predictCorner(model, {
       outlapSource = `${outlapSource ?? 'none'}+override`;
     }
   }
-  // Where the entry rows read come from: a simulated one carries GSI's
-  // attribution (mirrors predict.py).
   const heatProvenance = rowProvenance(model.answeringRows(
     'g2_typ_by_track_car_cond', track, entryCar, cond, { globalStep: true }).rows);
   const lapTimeProvenance = rowProvenance(model.answeringRows(
@@ -735,21 +602,7 @@ export function predictCorner(model, {
   };
 }
 
-// ---- Stint trajectory (Preview) ----
 
-// Temperature and gauge pressure of one corner over a stint, from pit
-// exit at the recommended cold pressure: what the gauge would read as
-// the car runs. The temperature follows the same two-stage warm-up as
-// predictCorner (out-lap, then flying laps at the target pace); the
-// pressure follows it by Gay-Lussac from the cold set point, so it
-// reaches the target hot pressure exactly at the end of the target lap
-// and keeps rising past it as the tire keeps warming.
-//
-// `horizonLaps` flying laps are covered (default: five times the target
-// lap, at least ten laps); `samplesPerLap` points per lap plus every lap
-// boundary. Returns the underlying prediction, the clock lap time, the
-// time at the end of each lap (index 0 = end of the out-lap), the target
-// lap's time, and the sampled points.
 export function predictCornerTrajectory(model, inputs, { horizonLaps = null, samplesPerLap = 20 } = {}) {
   const p = predictCorner(model, inputs);
   const lapS = p.targetLapTimeS ?? p.lapTimeTypS;

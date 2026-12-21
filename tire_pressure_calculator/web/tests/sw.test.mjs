@@ -36,7 +36,6 @@ test('assets referenced by index.html and app.css are precached', () => {
 
 test('cache name carries the deploy-stamped build placeholder', () => {
   assert.match(swSource, /const CACHE = 'tire-pressure-calculator-__BUILD__'/);
-  // The deploy workflow substitutes it — keep the two in sync.
   const workflow = readFileSync(
     new URL('../../../.github/workflows/build-tire-pressure-web.yml', import.meta.url), 'utf8');
   assert.match(workflow, /sed -i "s\/__BUILD__\//);
@@ -52,8 +51,6 @@ test('the footer version is stamped by the deploy from pyproject', () => {
 });
 
 test('a new build takes over open clients and the page reloads once', () => {
-  // The worker must not wait for the old one's windows to close (an
-  // installed PWA may never close) and must claim pages it did not load.
   assert.match(swSource, /self\.skipWaiting\(\)/);
   assert.match(swSource, /self\.clients\.claim\(\)/);
   // The old cache is deleted before claim, never before the new precache

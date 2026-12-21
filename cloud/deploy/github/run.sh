@@ -29,7 +29,6 @@ case "$ENVIRONMENT" in
     exit 2
     ;;
 esac
-# Unique to this attempt of this workflow run: the two builds it starts carry it as a tag.
 readonly RUN="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
 finish() {
@@ -49,7 +48,6 @@ finish() {
   exit 1
 }
 
-# The build of this run that carries the tag KIND: "id status", or nothing if there is none yet.
 build_with() {
   gcloud builds list --project="$PROJECT_ID" --region=global --limit=50 --format=json 2>/dev/null \
     | jq --raw-output --arg run "run-${RUN}" --arg kind "$1" \
@@ -82,12 +80,10 @@ wait_for() {
   done
 }
 
-# Why wait_for gave up: the build never appeared, or it did not end in time.
 overdue() {
   if [[ -z "$build_id" ]]; then echo "it did not start"; else echo "it did not end in time"; fi
 }
 
-# The id of the first step of a build that did not succeed.
 failed_step() {
   gcloud builds describe "$1" --project="$PROJECT_ID" --region=global --format=json \
     | jq --raw-output '[.steps[] | select(.status != "SUCCESS")][0].id // "unknown"'
@@ -101,7 +97,6 @@ if ! gcloud pubsub topics publish "$TOPIC" --project="$PROJECT_ID" --message="$m
   finish failed "ask (publishing the request)"
 fi
 
-# The frame: the project's own check that this commit may run here.
 if ! wait_for frame 300 900; then
   finish failed "frame ($(overdue))" "$build_id"
 fi
@@ -109,7 +104,6 @@ if [[ "$build_status" != SUCCESS ]]; then
   finish failed "frame: $(failed_step "$build_id")" "$build_id"
 fi
 
-# The commit's own pipeline, which the frame started.
 if ! wait_for pipeline 300 "$PIPELINE_WAIT"; then
   finish failed "pipeline ($(overdue))" "$build_id"
 fi

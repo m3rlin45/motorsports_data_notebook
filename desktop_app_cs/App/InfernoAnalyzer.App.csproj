@@ -9,13 +9,10 @@
     <IsAotCompatible>true</IsAotCompatible>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!-- Source-generated P/Invoke (HangWatch walks the UI thread's stack with the Windows unwinder). -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- NativeAOT on Windows and Linux (CI); the Windows cross-build from Linux passes -p:PublishAot=false (see justfile). -->
     <PublishAot>true</PublishAot>
   </PropertyGroup>
 
-  <!-- The headless tests reach the named controls of the views. -->
   <ItemGroup>
     <InternalsVisibleTo Include="InfernoAnalyzer.Tests" />
   </ItemGroup>
@@ -31,11 +28,9 @@
   <ItemGroup>
     <ProjectReference Include="..\Core\InfernoAnalyzer.Core.csproj" />
     <ProjectReference Include="..\Charting\InfernoAnalyzer.Charting.csproj" />
-    <!-- The one place the backend is chosen (see ChartSurfaces.cs). -->
     <ProjectReference Include="..\Charting.ScottPlot\InfernoAnalyzer.Charting.ScottPlot.csproj" />
   </ItemGroup>
 
-  <!-- Window icon and About image (regenerate with tools/make_icon.py). -->
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
@@ -50,12 +45,6 @@
   <Target Name="InfernoEmbedGraphics" BeforeTargets="PrepareForBuild" DependsOnTargets="ResolvePackageAssets"
           Condition="'$(InfernoSelfExtract)' == 'true' and '$(PublishAot)' == 'true' and '$(RuntimeIdentifier)' != ''">
     <ItemGroup>
-      <!--
-        On Linux two packages supply libSkiaSharp.so: Avalonia's SkiaSharp.NativeAssets.Linux and, through
-        ScottPlot, an older SkiaSharp.NativeAssets.Linux.NoDependencies. A publish ships the former, so
-        that is the one embedded (a second copy would fail the compile as a duplicate resource name).
-        The Windows packages also carry the libraries' debug symbols (.pdb), which are not libraries.
-      -->
       <_InfernoGraphics Include="@(NativeCopyLocalItems)"
                         Condition="('%(Filename)' == 'libSkiaSharp' or '%(Filename)' == 'libHarfBuzzSharp' or '%(Filename)' == 'av_libglesv2') and '%(Extension)' != '.pdb' and !$([System.String]::Copy('%(NuGetPackageId)').EndsWith('.NoDependencies'))" />
     </ItemGroup>

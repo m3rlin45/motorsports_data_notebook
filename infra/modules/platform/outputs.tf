@@ -13,9 +13,6 @@ output "hosting_url" {
   value       = google_firebase_hosting_site.site.default_url
 }
 
-# What a run's steps read to learn what this environment has (cloud/deploy/steps/infra.sh writes
-# both where the later steps find them). Plain words separated by spaces: the steps' images have
-# no JSON reader.
 
 output "services" {
   description = "The Cloud Run services a run deploys, checks and moves traffic to, in that order."

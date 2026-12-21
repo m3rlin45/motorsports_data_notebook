@@ -21,8 +21,6 @@
 set -o pipefail
 
 readonly PREFIX="rehearsal_"
-# The one name the first form of this step gave every run's database. No run makes it now, so one
-# that is there was left by a run of that form that was stopped, and goes.
 readonly FIRST_FORM="rehearsal"
 
 instance="$(database)"
@@ -30,7 +28,6 @@ if [[ -z "$instance" ]]; then
   echo "this environment has no database; nothing to rehearse"
   exit 0
 fi
-# OpenTofu's name for the instance is its connection name, project:region:instance.
 readonly INSTANCE="${instance##*:}"
 
 real="$(settings_of server | tr ',' '\n' | sed -n 's/^DATABASE_NAME=//p')"
@@ -39,9 +36,6 @@ if [[ -z "$real" || "$real" == "$PREFIX"* || "$real" == "$FIRST_FORM" ]]; then
   exit 1
 fi
 
-# The longest a run lives: its pipeline's timeout, as this commit's file has it. A database whose
-# name says it was made longer ago than that is one whose run is over (made after its build
-# began, which ended by then), and is a leftover.
 lifetime="$(sed -n 's/^timeout: \([0-9][0-9]*\)s$/\1/p' "cloud/deploy/$ENVIRONMENT.yaml")"
 if [[ -z "$lifetime" ]]; then
   echo "rehearsal: cloud/deploy/$ENVIRONMENT.yaml gives no timeout, so no leftover's run is known to be over"
@@ -57,7 +51,6 @@ began="$(date +%s)"
 REHEARSAL="${PREFIX}${began}_${id}"
 readonly REHEARSAL="${REHEARSAL:0:63}"
 
-# names: the instance's databases, one a line; fails, saying so, when they cannot be listed.
 names() {
   if ! gcloud sql databases list --instance="$INSTANCE" --project="$PROJECT_ID" --format='value(name)'; then
     echo "rehearsal: the instance's databases could not be listed" >&2
@@ -65,9 +58,6 @@ names() {
   fi
 }
 
-# drop NAME: that rehearsal's database gone, if it is there. A connection of the jobs that the
-# server still counts keeps it from being dropped for a moment, so it is asked again. Fails when
-# the databases cannot be listed, as when it cannot be dropped: either way it may be left.
 drop() {
   local name="$1" tries=0 listed
   while :; do

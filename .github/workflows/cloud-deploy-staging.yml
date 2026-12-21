@@ -20,7 +20,6 @@ on:
 permissions: {}
 
 jobs:
-  # Every other workflow of this commit has to pass first. A master that is red is skipped.
   gate:
     if: vars.CLOUD_STAGING_PROJECT_NUMBER != ''
     runs-on: ubuntu-latest

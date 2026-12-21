@@ -15,8 +15,6 @@ data="$(cd "$(dirname "$0")" && pwd)/.postgres"
 
 bin=""
 for candidate in "$(dirname "$(command -v initdb 2>/dev/null || true)")" /usr/lib/postgresql/18/bin; do
-  # The version read whole, not through a pipe into grep -q, whose early exit pipefail could take
-  # for a failure (SC2337).
   if [ -x "$candidate/initdb" ] && [[ "$("$candidate/initdb" --version)" == *" 18."* ]]; then
     bin=$candidate
     break
@@ -38,7 +36,6 @@ case "${1:-}" in
       "$bin/initdb" -D "$data" -U postgres --auth=trust -E UTF8 --locale=C > /dev/null
     fi
     if "$bin/pg_ctl" -D "$data" status > /dev/null; then
-      # The fourth line of postmaster.pid is the running server's port.
       running_port="$(sed -n '4p' "$data/postmaster.pid")"
       if [ "$running_port" != "$port" ]; then
         echo "postgres.sh: this checkout's PostgreSQL is already running on port $running_port. Use that port or stop it before starting it on port $port." >&2

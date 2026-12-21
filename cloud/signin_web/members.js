@@ -124,7 +124,6 @@ async function reread(preserveDrafts = false) {
   return true;
 }
 
-// A small button of an entry; `second` for the one that leaves things as they are.
 function stepButton(label, pressed, second = false) {
   const button = document.createElement("button");
   button.type = "button";
@@ -305,7 +304,6 @@ async function change(pass, path, body, done, said = {}, refusedRereads = false)
   }
 }
 
-// What a step did, said above the team as it is shown afresh.
 function note(text) {
   const element = document.getElementById("done");
   element.textContent = text ?? "";
@@ -315,7 +313,6 @@ function note(text) {
   }
 }
 
-// A time as the person's own clock writes it, in an element that holds it as the service gave it.
 function time(at) {
   const element = document.createElement("time");
   element.dateTime = at;
@@ -323,7 +320,6 @@ function time(at) {
   return element;
 }
 
-// A line under an entry, of text and times.
 function line(...parts) {
   const element = document.createElement("span");
   element.className = "detail";
@@ -369,7 +365,6 @@ function invitationItem(invitation) {
   address.textContent = invitation.address;
   const item = document.createElement("li");
   item.append(address, " as " + (roles[invitation.role] ?? invitation.role));
-  // Its two marks, so that whoever replaces or revokes it sees what it carried.
   if (invitation.scoped) {
     item.append(", limited access");
   }
@@ -389,10 +384,7 @@ function invitationItem(invitation) {
   return item;
 }
 
-// --- Inferno Racing support (#434 B9) ---
 
-// What a grant is held to, as the service holds it (SupportGrants; MembersPageRulesTests holds the
-// two equal): a reason of 10 to 500 characters, and 1 to 72 hours, 24 offered first.
 const supportRules = { reasonLeast: 10, reasonMost: 500, hoursMost: 72, hoursUsual: 24 };
 
 // A support membership, labelled from the membership itself (its reason, and whether the operator
@@ -426,9 +418,6 @@ function supportItem(member, role) {
   return item;
 }
 
-// The button that ends support now, in its own entry: the removal, asked once more. Support that
-// has ended already, or that someone else ended, is no error for whoever pressed it: the team is
-// read again and shown as it is.
 function endSupportButton(item, member, who) {
   const team = opened?.team.name ?? "the team";
   const words = "End " + who + "'s access to " + team + " now? This signs them out of the team immediately.";
@@ -444,9 +433,6 @@ function endSupportButton(item, member, who) {
   return actions;
 }
 
-// Letting Inferno Racing support in, for an owner or an admin, whose page has the support list: a
-// person picked from it, what they are to look at, and for how long; then a question that names
-// them, the team and the end, before anything is sent.
 function showSupport(page) {
   const entry = document.getElementById("support-entry");
   const listed = Array.isArray(page.supportPeople) ? page.supportPeople : null;
@@ -512,8 +498,6 @@ function showSupport(page) {
       stepButton("Continue", () => {
         const said = reason.value.trim();
         const given = Number(hours.value);
-        // Counted in characters, as the service and the table count them (a UTF-16 length counts
-        // some characters twice); and none a reader cannot see, which the service refuses.
         const length = [...said].length;
         if (length < supportRules.reasonLeast || length > supportRules.reasonMost) {
           missing.textContent =
@@ -552,10 +536,7 @@ function showSupport(page) {
   begin();
 }
 
-// --- Revoking an invitation ---
 
-// The button that begins a revocation, in the invitation's own entry, where the service said the
-// reader may (it decides; the page only spares a useless button). Its press asks once more.
 function revokeButton(item, invitation) {
   const role = roles[invitation.role] ?? invitation.role;
   const person = invitation.person === null ? "" : ", for " + invitation.person;
@@ -579,10 +560,7 @@ function revokeButton(item, invitation) {
   return actions;
 }
 
-// --- Removing a member ---
 
-// Whom the reader's role may remove (ruling 91): the owner anyone but the owner, an admin an
-// engineer, a driver or a viewer. The service decides; the page only spares a useless button.
 function mayRemove(role, member) {
   if (member.role === "owner") {
     return false;
@@ -590,8 +568,6 @@ function mayRemove(role, member) {
   return role === "owner" || (role === "admin" && ["engineer", "driver", "viewer"].includes(member.role));
 }
 
-// The button that begins a removal, in the member's own entry. Its press asks once more, naming
-// the person, their address and the team, and what happens to them.
 function removeButton(item, member) {
   const whom = member.address === null ? member.name : member.name + " (" + member.address + ")";
   const team = opened?.team.name ?? "the team";
@@ -610,14 +586,9 @@ function removeButton(item, member) {
   return actions;
 }
 
-// --- Changing a member's role ---
 
-// The roles a member may be given here: a new owner comes by the hand-over alone.
 const rolesToGive = ["admin", "engineer", "driver", "viewer"];
 
-// The roles a member of each role may invite someone to be, as the service holds it (#433, ruling
-// 104; MembersPageRulesTests holds the two equal), and in words: a member whose role is lowered loses the pending invitations they made that
-// the new role could not have made.
 const rolesInvitedBy = { owner: rolesToGive, admin: rolesToGive, engineer: ["driver", "viewer"] };
 const invitesInWords = {
   engineer: "engineers can invite only drivers and viewers",
@@ -626,10 +597,6 @@ const invitesInWords = {
 };
 const invitedBy = (role) => rolesInvitedBy[role] ?? [];
 
-// Whether the reader may change the member's role, as the service holds it (#433, ruling 91): the
-// owner, every member's but the owner's own and a support membership's; an admin, an engineer's, a
-// driver's or a viewer's. The service decides; the page only spares a useless button. A member
-// whose account is gone has no address to name, and is not offered.
 function mayChangeRole(reader, member) {
   if (member.role === "owner" || member.supportReason !== null || member.address === null) {
     return false;
@@ -637,12 +604,6 @@ function mayChangeRole(reader, member) {
   return reader === "owner" || (reader === "admin" && ["engineer", "driver", "viewer"].includes(member.role));
 }
 
-// The button that begins a change of role, in the member's own entry. Its press offers the roles
-// the member may be given; a role pressed puts the button back and asks once more, naming the
-// person, the address and what will happen: a scoped member made an admin loses the limit on what
-// they see (#433, ruling 103), and a member whose role is lowered the invitations the new role
-// could not have made, which the page cannot see and names by their roles (ruling 104). An admin
-// who would make someone an admin is told they cannot take it back.
 function roleButton(item, member, reader) {
   const actions = document.createElement("span");
   actions.className = "actions change-role";
@@ -682,16 +643,7 @@ function roleButton(item, member, reader) {
   return actions;
 }
 
-// --- Inviting someone by mail ---
 
-// The invitation's block, under the invitations, where the reader's role invites anyone (#433,
-// rulings 93, 95, 96, 102 and 103): a button that opens the form; the form, their address, the
-// role (those the reader's role invites) and who they are, someone new by name or, for an owner or
-// an admin, one of the team's people who may be invited again; whether they are scoped, for any
-// role but an admin's and always where the reader is scoped, and whether they are under 16 and a
-// parent or guardian agrees; and a
-// button that asks once more, naming the address, the person, the team, the role and the marks,
-// before the invitation is mailed.
 function showInvite(page) {
   const offered = invitedBy(page.role);
   const entry = document.getElementById("invite-entry");
@@ -725,7 +677,6 @@ function showInvite(page) {
     entry.replaceChildren(actions);
   };
   const form = () => {
-    // What an earlier step said is not this invitation's answer.
     problem(null);
     note(null);
     const address = document.createElement("input");
@@ -736,7 +687,6 @@ function showInvite(page) {
     const role = document.createElement("select");
     role.id = "invite-role";
     role.append(...offered.map((each) => option(roles[each] ?? each, each)));
-    // A driver where the reader may invite one: never an admin unless chosen.
     role.value = offered.includes("driver") ? "driver" : offered[0];
     const name = document.createElement("input");
     name.type = "text";
@@ -768,8 +718,6 @@ function showInvite(page) {
       scopedField.hidden = !scopable();
     });
     parts.push(scopedField);
-    // A scoped reader invites scoped members alone (the service holds it): the mark is ticked and
-    // fixed, with why. An engineer, the one reader who can be scoped, invites no admin.
     const readerScoped = page.scoped === true;
     if (readerScoped) {
       scoped.checked = true;
@@ -833,12 +781,8 @@ function showInvite(page) {
   begin();
 }
 
-// The longest name typed for someone new (the service's Invitations.NameLength).
 const nameLength = 80;
 
-// What is wrong with a name typed for someone new, in plain words, or null: the service's rules
-// (MakeTeamCommand.NameRefusal and MailText), said before anything is sent. The service refuses
-// such a name too, with the one answer every refused step has.
 function nameProblem(name) {
   if (name.length > nameLength) {
     return "Enter a name with up to " + nameLength + " characters.";
@@ -846,8 +790,6 @@ function nameProblem(name) {
   if (/[\p{Cc}\p{Cs}\u{2028}\u{2029}\u{202A}-\u{202E}\u{2066}-\u{2069}]/u.test(name)) {
     return "Remove any unsupported characters from the name.";
   }
-  // Read as the service reads it: format characters (a soft hyphen, a zero width space or joiner)
-  // left out, and letters by code point.
   const plain = Array.from(name)
     .filter((each) => !/\p{Cf}/u.test(each))
     .join("");
@@ -860,11 +802,6 @@ function nameProblem(name) {
   return null;
 }
 
-// What the page already holds of the address, compared as the service keeps addresses,
-// lower-cased. An owner's or an admin's page holds the members: a member's address is not sent to
-// (the page says so and sends nothing). Every page holds pending invitations, an engineer's only
-// those they made: one the reader may not revoke keeps any other from being sent; those they may
-// are replaced by this one, as the question says. The service decides all of it again.
 function knownOf(page, address) {
   const kept = address.toLowerCase();
   const member = (Array.isArray(page.members) ? page.members : []).find((each) => typeof each.address === "string" && each.address.toLowerCase() === kept);
@@ -884,9 +821,6 @@ function knownOf(page, address) {
   return { stop: null, more: "" };
 }
 
-// The question before an invitation is mailed: whom, at what address, to which team, as what, with
-// which marks, and what the mail does. An admin who would invite an admin is told they cannot take
-// it back (#433, ruling 102).
 function inviteWords(reader, who, given) {
   const team = opened?.team.name ?? "the team";
   const role = roles[given.role] ?? given.role;
@@ -899,7 +833,6 @@ function inviteWords(reader, who, given) {
   );
 }
 
-// --- Handing the team over ---
 
 // Whether the reader may hand the team to the member, as the service holds it (#433, ruling 92):
 // the owner, to any live member but a support membership. The service decides, and also refuses a
@@ -936,8 +869,6 @@ function handOverButton(item, member) {
 // members; who may see it was built without a ruling. Closed until asked for; once open, read
 // again from its newest entry whenever the team is shown afresh. ---
 
-// What each action the log is written with is called here. An action not in the table is shown
-// as it was written, never left out.
 const auditWords = {
   "team made": "Team created",
   "membership made": "Member added",
@@ -955,9 +886,6 @@ const auditWords = {
   "team mark changed": "Team's deletion changed",
 };
 
-// Who acted, in words: a person of the team by their name; the operator and the support reader
-// as Inferno Racing support, never which person; the database's own roles (a job, a change made
-// outside the services) as the service. A kind not known is shown as it was written.
 function auditWho(entry) {
   if (entry.actorKind === "person" || entry.actorKind === "user") {
     return entry.actorName ?? "a former member";
@@ -971,12 +899,6 @@ function auditWho(entry) {
   return entry.actorKind;
 }
 
-// A part of what an entry says besides, in the page's words, as pieces of a line; null for one that
-// would only say again whom the entry names. The service answers the parts with every id put as the
-// name of the team's person it is: one the team has no more is a former member. A role is said as
-// the members list says it, a time in the reader's own clock, a reason or a free text as it was
-// written (an address of a change of address included: an owner and an admin see members'
-// addresses already). A part the page has no words for is shown labelled, never left out.
 function auditPart(part, entry) {
   const who = part.name ?? "a former member";
   switch (part.kind) {
@@ -1013,7 +935,6 @@ function auditPart(part, entry) {
   }
 }
 
-// An entry's parts as one line, "; " between them, its first letter a capital.
 function auditDetails(entry) {
   const pieces = [];
   for (const part of entry.details.map((each) => auditPart(each, entry))) {
@@ -1031,8 +952,6 @@ function auditDetails(entry) {
   return pieces;
 }
 
-// An entry, put in as text: what was done and to whom, then by whom and when, then what it says
-// besides, in the page's words.
 function auditItem(entry) {
   const what = document.createElement("strong");
   what.textContent = auditWords[entry.action] ?? entry.action;
@@ -1049,8 +968,6 @@ function auditItem(entry) {
   return item;
 }
 
-// The log while it is open: the id of the last entry shown, which the older page is asked for
-// with. Null while it is closed.
 let audit = null;
 
 function closeAudit() {
@@ -1114,8 +1031,6 @@ document.getElementById("audit-more").addEventListener("click", () => {
   readAudit(true);
 });
 
-// The team as the service answered: an owner's or an admin's page has members; an engineer's has
-// only the invitations they made.
 function showTeam(name, page) {
   document.getElementById("team-name").textContent = name;
   document.getElementById("role").textContent = roles[page.role] ?? page.role;

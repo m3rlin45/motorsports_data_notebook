@@ -24,8 +24,6 @@ function problem(text) {
   element.hidden = text === null;
 }
 
-// A write to the service, as its routes for the pages take one. The body of an answer other than
-// 200 is not read: a refusal says nothing of why.
 async function post(path, body) {
   const response = await fetch(path, {
     method: "POST",
@@ -37,10 +35,6 @@ async function post(path, body) {
   return { status: response.status, body: response.ok ? await response.json() : null };
 }
 
-// The web app's challenge and state in a fragment's parameters; null where they are not there or
-// cannot be. The challenge is base64url of 32 bytes (the SHA-256 of the app's verifier), which the
-// service holds it to as well: one that cannot be is not carried through a sign-in that would be
-// refused at its end.
 function appRequest(given) {
   const challenge = given.get("challenge");
   const state = given.get("state");
@@ -186,7 +180,6 @@ async function backToApp(pass, team, request) {
   }
 }
 
-// The app at the origin named by the service. Navigation carries no state from this page.
 async function webApp() {
   try {
     const answer = await post("/api/web-app", {});
@@ -229,7 +222,6 @@ function toBase64Url(buffer) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// The options of a registration in WebAuthn's JSON form, as the browser's create() takes them.
 function creationOptions(json) {
   if (typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function") {
     return PublicKeyCredential.parseCreationOptionsFromJSON(json);
@@ -242,7 +234,6 @@ function creationOptions(json) {
   };
 }
 
-// The options of an assertion in WebAuthn's JSON form, as the browser's get() takes them.
 function requestOptions(json) {
   if (typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function") {
     return PublicKeyCredential.parseRequestOptionsFromJSON(json);
@@ -254,17 +245,7 @@ function requestOptions(json) {
   };
 }
 
-// The credential in WebAuthn's JSON form, a registration's answer or an assertion's, as the
-// browser's toJSON() writes it. An object that stands in for the browser's (one a password
-// manager's extension hands back, for one) can have a toJSON() that leaves out members the
-// service needs, so what toJSON() wrote is kept and every member it lacks (each of them, where
-// there is no toJSON()) is written from the credential's own. A member the service needs lacks
-// where it is absent or null; one the service takes absent or null (the attachment, the
-// transports, the user handle) lacks only where it is absent.
 function credentialJson(credential) {
-  // What reading a member gives; undefined where it gives null or nothing, or throws: a stand-in
-  // can lack a method, or carry the browser's own prototype, whose members refuse any object but
-  // the browser's.
   function readable(read) {
     try {
       return read() ?? undefined;
@@ -277,7 +258,6 @@ function credentialJson(credential) {
     return value !== null && typeof value === "object" ? { ...value } : {};
   }
 
-  // Bytes in base64url; undefined for none, which no member of a credential is.
   function encoded(read) {
     const text = readable(() => {
       const bytes = read();
@@ -298,8 +278,6 @@ function credentialJson(credential) {
     }
   }
 
-  // A toJSON() that cannot be called (none, or the browser's own, which refuses a stand-in) is as
-  // none: every member is then written from the credential's own.
   const json = copied(readable(() => credential.toJSON()));
   const response = copied(json.response);
   json.response = response;
@@ -308,7 +286,6 @@ function credentialJson(credential) {
   need(json, "rawId", encoded(() => credential.rawId));
   need(json, "type", readable(() => credential.type));
   may(json, "authenticatorAttachment", readable(() => credential.authenticatorAttachment));
-  // A browser gives an empty object where no extension answered.
   need(json, "clientExtensionResults", readable(() => credential.getClientExtensionResults()) ?? {});
   need(response, "clientDataJSON", encoded(() => own.clientDataJSON));
   if (response.signature != null || readable(() => "signature" in own)) {
@@ -322,9 +299,6 @@ function credentialJson(credential) {
   return json;
 }
 
-// A sign-in's ceremony, for a passkey the browser finds (#434 B2): begin names no account, and is
-// refused by nothing but the checks every route has and the instance's limit on begins (#646),
-// which it answers as busy (503). Throws a BeginBusy for that, and an Error for any other answer.
 class BeginBusy extends Error {}
 
 async function openSignIn() {
@@ -338,8 +312,6 @@ async function openSignIn() {
   return { id: answer.body.ceremony, options: answer.body.options };
 }
 
-// What a page says where its ceremony could not be opened: busy, or its own message for a
-// service that did not answer.
 function beginFailure(error, unavailable) {
   return error instanceof BeginBusy
     ? "Too many sign-in attempts. Try again in a minute."
@@ -371,7 +343,6 @@ function beginFailure(error, unavailable) {
 //   messages    { cancelled, noPasskeys, pressAgain }
 // and is given renew(), which opens a fresh ceremony in place of the one held.
 function keepCeremony(page) {
-  // The server answers a ceremony for five minutes; the page uses one for four.
   const usableMs = 4 * 60 * 1000;
   const report = page.report ?? problem;
 
@@ -409,8 +380,6 @@ function keepCeremony(page) {
     ceremony = { ...fresh, openedAt: Date.now() };
     page.ready();
     page.button.disabled = false;
-    // While a press is under way the timer leaves its ceremony alone: one that went stale while
-    // its dialog was open is replaced when the press ends without sending it.
     renewal = setTimeout(() => {
       if (!pressing) {
         renew();
@@ -418,7 +387,6 @@ function keepCeremony(page) {
     }, usableMs);
   }
 
-  // The button's press: the browser is called here, before anything is awaited.
   function press() {
     if (pressing) {
       return;
@@ -453,7 +421,6 @@ function keepCeremony(page) {
     });
   }
 
-  // What came of the dialog, and the page's answer to it.
   async function settle(used, asking) {
     let credential = null;
     let failure = null;
@@ -473,7 +440,6 @@ function keepCeremony(page) {
       return undefined;
     }
 
-    // Sent: a ceremony is answered once, whatever comes of it.
     clearTimeout(renewal);
     ceremony = null;
     return page.answer(used, credential);
@@ -483,7 +449,6 @@ function keepCeremony(page) {
   return { renew, press };
 }
 
-// Whether this browser can use a passkey at all.
 function passkeysAvailable() {
   return Boolean(window.PublicKeyCredential && navigator.credentials);
 }

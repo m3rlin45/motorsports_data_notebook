@@ -27,14 +27,12 @@
     <Grid ColumnDefinitions="216,8,*">
       <Border Grid.Column="0" Classes="card">
         <DockPanel>
-          <!-- What is plotted, in panel order, always in sight: untick to remove, drag to reorder. -->
           <TextBlock DockPanel.Dock="Top" Classes="section" Text="Shown" Margin="0,0,0,4" IsVisible="{Binding HasShownChannels}" />
           <ListBox x:Name="ShownList" DockPanel.Dock="Top" Classes="rows" ItemsSource="{Binding ShownChannels}" MaxHeight="220" Margin="0,0,0,12"
                    IsVisible="{Binding HasShownChannels}" AutomationProperties.Name="Shown channels"
                    ToolTip.Tip="Panels top to bottom. Drag to reorder; untick to remove.">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:ChannelChoiceViewModel">
-                <!-- The name is a TextBlock, not Content: a channel called speed_kmh must keep its underscore. -->
                 <CheckBox IsChecked="{Binding IsSelected}" IsTabStop="False" AutomationProperties.Name="{Binding Name}">
                   <TextBlock Text="{Binding Name}" />
                 </CheckBox>

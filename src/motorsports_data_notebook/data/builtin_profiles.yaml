@@ -1,33 +1,14 @@
-# Vehicle profiles for AIM telemetry channel mapping.
-#
-# To add your vehicle, submit a PR with:
-# 1. A new entry under "profiles" with your vehicle's channel names and shock
-#    calibration (or motion ratios)
-# 2. Your logger serial number under "logger_map" pointing to your profile
-#
-# Channel names must match exactly what appears in Race Studio 3 / AIM logger config.
-#
-# Motion ratio convention: the suspension analysis works from the logged shock
-# pot (stroke sensor) channel, so every profile's motion ratio is
-# POT travel / WHEEL travel (wheel_velocity = pot_velocity / ratio). Each
-# profile stores a `shock_calibration` block with the measured slopes per axle:
-#   wheel_per_sensor  - mm of wheel travel per mm of pot travel (pot/wheel = 1/this)
-#   damper_per_sensor - mm of damper travel per mm of pot travel (1.0 when the
-#                       pot is mounted on the damper)
-#   damper_per_wheel  - mm of damper travel per mm of wheel travel, fitted
-#                       directly (not a ratio of the two slopes above); for
-#                       spring/damper-rate modeling, not used by the analysis
-# and `motion_ratios` are derived from it (pot/wheel). An explicit
-# `motion_ratios` entry overrides the derived value (e.g. asymmetric L/R).
-# Fit a measured table with scripts/fit_shock_calibration.py.
-#
-# `track_width_mm` (front/rear, hub centre to hub centre) is used by the roll
-# gradient analysis: roll = atan((wheel_left - wheel_right) / track).
+# Match channel names in Race Studio 3 / AIM exactly. Add new profiles with a logger_map entry.
+# Suspension uses pot travel / wheel travel, so wheel velocity is pot velocity divided by the ratio.
+# Derive ratios as 1 / wheel_per_sensor (mm wheel per mm pot). Explicit ratios override the fit, e.g. for L/R asymmetry.
+# damper_per_sensor is mm damper per mm pot. Fit damper_per_wheel directly for spring/damper rate modeling.
+# Use scripts/fit_shock_calibration.py. Raw points are [wheel position, damper length, pot reading] in mm.
+# Track width is hub-centre to hub-centre. Roll is atan((wheel_left - wheel_right) / track).
 
 profiles:
   toyota_86_zn6:
     name: Toyota 86 ZN6
-    # AiM Solo2 DL / MXP 1.3 + Toyota GT86 CAN expansion
+    # AiM Solo2 DL / MXP 1.3 with Toyota GT86 CAN expansion.
     channel_names:
       throttle: PPS
       brake: BrakePress
@@ -96,9 +77,7 @@ profiles:
       tire_temp_rr_6: RR_Ch6
       tire_temp_rr_7: RR_Ch7
       tire_temp_rr_8: RR_Ch8
-    # Shock pots mounted on the dampers, so pot/wheel equals the damper/wheel
-    # geometry ratio: 0.997 front (MacPherson strut), 0.768 rear (multi-link).
-    # damper_per_sensor is 1.0 by construction (pot on the damper body).
+    # Damper-mounted pots give damper_per_sensor = 1 and pot/wheel = damper/wheel.
     shock_calibration:
       front:
         wheel_per_sensor: 1.003009   # 1 / 0.997
@@ -114,7 +93,7 @@ profiles:
 
   honda_ek9:
     name: Honda Civic EK9
-    # AiM Solo logger — GPS-only, no CAN bus, no shock pots
+    # AiM Solo GPS-only. No CAN or shock pots.
     channel_names:
       gps_speed: GPS Speed
       gps_latitude: GPS Latitude
@@ -138,7 +117,7 @@ profiles:
 
   super_fj:
     name: Super FJ
-    # AiM MXm logger
+    # AiM MXm logger.
     channel_names:
       throttle: ACCEL
       brake: BRK
@@ -166,8 +145,7 @@ profiles:
 
   kk_s2:
     name: KK-SII
-    # AiM SW4 logger + Trailbrake TPMS (+ 100 mm stroke sensors since 2026)
-    # Note: separate front/rear brake channels; brake maps to front brake
+    # SW4 with Trailbrake TPMS and 100 mm pots since 2026. Main brake channel is front pressure.
     channel_names:
       throttle: Throttle
       brake: F_BRK
@@ -201,8 +179,7 @@ profiles:
       tpms_temp_fr: TPMS_Temp_RF
       tpms_temp_rl: TPMS_Temp_LR
       tpms_temp_rr: TPMS_Temp_RR
-    # Not calibrated yet: pot/wheel assumed 1:1 until the stroke sensors are
-    # measured like the KK-F's (expect similar values to kk_f).
+    # Assume pot/wheel = 1 until the KK-SII stroke sensors can be measured.
     shock_calibration:
       front:
         wheel_per_sensor: 1.0
@@ -212,36 +189,19 @@ profiles:
         wheel_per_sensor: 1.0
         damper_per_sensor: 1.0
         damper_per_wheel: 1.0
-    # MYST KK-S published figures (front 1498 / rear 1503 mm); verify on the car
+    # Published MYST KK-S widths. Verify on the car.
     track_width_mm:
       front: 1498
       rear: 1503
 
   kk_f:
     name: KK-F
-    # Shares SW4 logger 8401203 with the KK-SII but runs its own config with the
-    # MYST ECU stream (channel set taken from the 2026-09-27 Tsukuba race file):
-    # throttle/brake come from the ECU (Throttle_PCT %, P_Brake_Actual bar; the
-    # ECU's Pbrake_Value is sign-inverted and not mapped), no separate rear brake
-    # pressure, and the SW4 "steering" channel is uncalibrated (0-0.5 deg).
-    # 100 mm stroke sensors on all corners.
-    #
-    # ECU channels, as surveyed over every KK-F file (2026-11-14, #254):
-    # - TA: throttle angle, 5.0 deg closed to 84.0 deg open, in every file.
-    #   Throttle_PCT exists from 2026-08-23 only and is not a linear function
-    #   of TA (residual 7-10 % rms), so both are mapped.
-    # - P_Brake_Actual: logged on change with a 2 s heartbeat, in steps of
-    #   0.625 bar. Its peak is 0.625 x the peak of the ECU count that
-    #   Pbrake_Value carries negated at a regular 10 Hz, on every day.
-    # - GP: the ECU's gear position (0-7, and 100 on about 0.3 % of samples).
-    #   The SW4's own "Gear" channel disagrees with it (374 samples in 6th
-    #   on a Tsukuba file where GP never reads 6) and is not mapped.
-    # - SPD_FL: the one wheel-speed pickup. It reads 1.00-1.07 x GPS speed
-    #   on part of each file and spikes up to 3238 km/h on the rest (15-84 %
-    #   of the samples above 36 km/h on five files probed); mapped so the
-    #   raw channel is kept.
-    # - steering: a floor of -101.9 deg from 2026-08-23 to 2026-09-25, and
-    #   within 0-0.5 deg from 2026-09-26.
+    # Shares the SW4 serial with the KK-SII, with its own MYST ECU config (2026-09-27 Tsukuba).
+    # Channel survey (#254, 2026-11-14): TA covers 5–84° and is not linear with Throttle_PCT (available from 2026-08-23).
+    # P_Brake_Actual logs changes with a 2 s heartbeat in 0.625 bar steps. Pbrake_Value is a negated count at 10 Hz.
+    # ECU GP is the gear source because the SW4 Gear channel disagrees. GP occasionally reads 100.
+    # SPD_FL is retained for raw inspection. It can spike over 3,000 km/h.
+    # Steering is uncalibrated (−101.9° floor before 2026-09-26, 0–0.5° after). No rear brake channel.
     channel_names:
       throttle: Throttle_PCT
       throttle_angle: TA
@@ -277,19 +237,8 @@ profiles:
       tpms_temp_fr: TPMS_Temp_RF
       tpms_temp_rl: TPMS_Temp_LR
       tpms_temp_rr: TPMS_Temp_RR
-    # Stroke-sensor calibration, measured 2026-10 with spring and ARB removed,
-    # one corner per axle (left/right assumed symmetric). Linear least-squares
-    # slopes fitted with scripts/fit_shock_calibration.py; `points` are the raw
-    # rows [wheel position, damper length, stroke sensor reading] in mm with any
-    # fixed zero reference. The sensor is not parallel to the damper, so the
-    # damper/wheel geometry ratio differs from pot/wheel; `damper_per_wheel`
-    # is fitted directly from the damper-vs-wheel points (0.908 front /
-    # 0.771 rear), not taken as a ratio of the two sensor slopes.
-    #
-    # The suspension analysis uses pot -> wheel only: `motion_ratios` derive as
-    # pot/wheel = 1 / wheel_per_sensor (0.875 front, 0.742 rear) and divide the
-    # logged channel (wheel_velocity = pot_velocity / ratio). Pots are zeroed on
-    # the car; with linear slopes the zero offset has no effect.
+    # Measured October 2026 with spring and ARB removed, one corner per axle. Assumes L/R symmetry.
+    # The pot is not parallel to the damper, so fit damper_per_wheel directly. Zero offsets do not affect slopes.
     shock_calibration:
       front:
         wheel_per_sensor: 1.1433
@@ -328,30 +277,18 @@ profiles:
           - [440.1, 259.2, 48.7]
           - [452.2, 249.2, 57.9]
         excluded_points: [1, 2]
-    # ASSUMED equal to the KK-S (1498 / 1503 mm) until measured. JAF FJ1500
-    # rules only bound it (tread >= 1200 mm, overall width <= 1700 mm).
+    # Widths assumed from KK-S until measured. JAF FJ1500 limits tread to ≥1200 mm and overall width to ≤1700 mm.
     track_width_mm:
       front: 1498
       rear: 1503
 
   kk_f_dl:
     name: KK-F (data logger)
-    # The KK-F before it got the SW4 wheel: 2026-05-31 to 2026-07-04, logged by
-    # two stand-alone AiM data loggers with the same MYST ECU stream — 6521016
-    # (device name "Inferno KK-F") and 6520348 (the "Inferno Solo2DL", which
-    # also recorded the 718 Cayman). No TPMS and no stroke sensors. Channel
-    # set surveyed over all 24 files (2026-11-14, #254):
-    # - no throttle percentage: only the ECU's throttle angle TA (5.0 deg
-    #   closed to 84.0 deg open), so `throttle` is left unmapped;
-    # - P_Brake: brake pressure, positive, logged on change with a 2 s
-    #   heartbeat. Its peak equals the peak of the ECU count ("Pbrake",
-    #   negated) on every file, where the SW4 config's P_Brake_Actual is
-    #   0.625 x that count: for the same count this channel reads 1.6 x the
-    #   SW4's. Daily peaks are 48-63 here and 22-39 on the SW4;
-    # - "Steering" (capital S) from 2026-06-15, with dropouts to -1600 deg;
-    # - the logger's own accelerometer reads lateral at 0.43-0.55 x the GPS
-    #   value on these files (docs/tire_model.md 1.0d), so the analysis keys
-    #   point at the GPS-derived accelerations, as on the SW4.
+    # Early KK-F (2026-05-31 to 2026-07-04), before SW4, on two AiM loggers with the same MYST ECU stream.
+    # Survey of 24 files (#254): no TPMS, pots or throttle percentage. TA is throttle angle, 5–84°.
+    # P_Brake logs changes with a 2 s heartbeat. This count reads 1.6× the SW4 P_Brake_Actual for the same ECU count.
+    # Steering (capital S) starts on 2026-06-15 and can drop to −1600°. Prefer GPS-derived acceleration because
+    # the logger's lateral accelerometer reads 0.43–0.55× GPS (docs/tire_model.md §1.0d).
     channel_names:
       throttle_angle: TA
       brake: P_Brake
@@ -379,20 +316,15 @@ profiles:
       front_right: 1.0
       rear_left: 1.0
       rear_right: 1.0
-    # ASSUMED equal to the KK-S, as for `kk_f`.
+    # Widths assumed from KK-S, as for kk_f.
     track_width_mm:
       front: 1498
       rear: 1503
 
   kk_f_v2:
     name: KK-F-V2
-    # The KK-F from 2026-11-13 on, with a new intake that makes more power. It
-    # is logged under its own Race Studio vehicle name ("KK-F-V2") so sessions
-    # before and after the change stay apart. Same chassis, logger config,
-    # sensors and suspension as the KK-F: everything below is a copy of `kk_f`
-    # as of 2026-11-13 (channel names, the 2026-10 stroke-sensor calibration
-    # and the assumed track widths). Keep the two in step until something on
-    # the car other than the engine changes.
+    # New intake from 2026-11-13. Keep the separate Race Studio identity for before/after comparison.
+    # Share logger channels, stroke calibration and track widths with kk_f until those change.
     channel_names:
       throttle: Throttle_PCT
       throttle_angle: TA
@@ -428,19 +360,7 @@ profiles:
       tpms_temp_fr: TPMS_Temp_RF
       tpms_temp_rl: TPMS_Temp_LR
       tpms_temp_rr: TPMS_Temp_RR
-    # Stroke-sensor calibration, measured 2026-10 with spring and ARB removed,
-    # one corner per axle (left/right assumed symmetric). Linear least-squares
-    # slopes fitted with scripts/fit_shock_calibration.py; `points` are the raw
-    # rows [wheel position, damper length, stroke sensor reading] in mm with any
-    # fixed zero reference. The sensor is not parallel to the damper, so the
-    # damper/wheel geometry ratio differs from pot/wheel; `damper_per_wheel`
-    # is fitted directly from the damper-vs-wheel points (0.908 front /
-    # 0.771 rear), not taken as a ratio of the two sensor slopes.
-    #
-    # The suspension analysis uses pot -> wheel only: `motion_ratios` derive as
-    # pot/wheel = 1 / wheel_per_sensor (0.875 front, 0.742 rear) and divide the
-    # logged channel (wheel_velocity = pot_velocity / ratio). Pots are zeroed on
-    # the car; with linear slopes the zero offset has no effect.
+    # Same October 2026 stroke-sensor fit as kk_f. Raw rows are [wheel position, damper length, pot reading] in mm.
     shock_calibration:
       front:
         wheel_per_sensor: 1.1433
@@ -479,16 +399,14 @@ profiles:
           - [440.1, 259.2, 48.7]
           - [452.2, 249.2, 57.9]
         excluded_points: [1, 2]
-    # ASSUMED equal to the KK-S (1498 / 1503 mm) until measured. JAF FJ1500
-    # rules only bound it (tread >= 1200 mm, overall width <= 1700 mm).
+    # Widths assumed from KK-S, as for kk_f.
     track_width_mm:
       front: 1498
       rear: 1503
 
   iracing:
     name: iRacing
-    # iRacing telemetry — all cars use the same channel names
-    # Throttle/Brake are 0-1 (not 0-100%), Speed is m/s, shock channels are velocity (m/s)
+    # iRacing inputs use 0–1 throttle/brake, m/s speed and m/s damper velocity.
     channel_names:
       throttle: Throttle
       brake: Brake
@@ -530,13 +448,8 @@ profiles:
       rear_left: 1.0
       rear_right: 1.0
 
-# Logger ID -> profile name mappings.
-#
-# A logger shared between cars (same serial, different Race Studio config) can
-# map per vehicle: `default` is used when the vehicle is unknown, `by_vehicle`
-# matches the Race Studio vehicle name (file metadata "Vehicle" in .xrk files,
-# or the second "_" token of the file name, e.g. CMD_KK-F_Suzuka West_..., for
-# .xrz exports that lack it). Matching is case-insensitive.
+# Shared loggers use by_vehicle with case-insensitive Race Studio names. An unknown vehicle uses default.
+# The match uses XRK Vehicle metadata or the second underscore-delimited token of an XRZ export name.
 logger_map:
   6519522: toyota_86_zn6    # Inferno 86 — Solo2 DL (no shock pots or TPMS)
   6701209: toyota_86_zn6    # Inferno 86 — MXP 1.3 (with shock pots + TPMS from Aug 2025)

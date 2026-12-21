@@ -8,7 +8,6 @@
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 
-# Taken into a variable first: a run with no word of the commands stops here.
 commands="$(commands)"
 if [[ -z "$commands" ]]; then
   echo "this environment has no operator's commands; nothing to do"

@@ -14,9 +14,6 @@ import vm from "node:vm";
 
 const read = (name) => readFileSync(new URL(`../../web/${name}`, import.meta.url), "utf8");
 
-// The page's crypto: node's random values, and a SHA-256 that answers at once, in a resolved
-// promise. Node's own crypto.subtle.digest runs on its thread pool, which settle() does not wait
-// for, so a slow or busy machine would leave "Sign in" unfinished when the test goes on.
 const crypto = {
   getRandomValues: (array) => globalThis.crypto.getRandomValues(array),
   subtle: {
@@ -32,7 +29,6 @@ const crypto = {
 
 const signInHost = "https://auth.staging.inferno.racing";
 
-// A node of a page's HTML file: text is only ever text.
 function node(tag, attributes = "") {
   const listeners = {};
   return {
@@ -53,7 +49,6 @@ function node(tag, attributes = "") {
   };
 }
 
-// The elements a page's HTML has, by id: an element the script asks for that the page lacks fails.
 function elements(html) {
   const found = new Map();
   for (const [, tag, attributes] of html.matchAll(/<([a-z0-9]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
@@ -62,20 +57,13 @@ function elements(html) {
   return found;
 }
 
-// Letters a mark, a token or a code may hold, padded to the 43 characters of 32 bytes in base64url.
 const padded = (text) => text.padEnd(43, "x");
 
-// The web server, as WebApi answers the pages, over the browser's one cookie: a sign-in for each
-// token, with its mark, its team and whether it is live. A request whose cookie and mark do not
-// answer to each other is refused (401) and the cookie kept; one whose session has ended is
-// refused and the cookie cleared. The codes are the sign-in host's, each for a team and a
-// challenge.
 class Server {
   sessions = new Map();
   codes = new Map();
   made = 0;
 
-  // The role a session's read answers.
   role = "owner";
 
   code(team, challenge) {
@@ -84,14 +72,11 @@ class Server {
     return code;
   }
 
-  // The live session the stored mark is the mark of, by team; null when there is none.
   teamOf(mark) {
     const session = [...this.sessions.values()].find((each) => each.mark === mark);
     return session?.live ? session.team : null;
   }
 
-  // What /api/sign-in-host answers: the sign-in host's origin, unless a test says otherwise (404
-  // where the service has no API, as production's until its switch).
   signInHostAnswer = [200, { signInHost }];
 
   answer(browser, path, body, mark) {
@@ -127,7 +112,6 @@ class Server {
   }
 }
 
-// A browser's storage for one origin. Every change is told to the browser, from the page that made it.
 class Storage {
   items = new Map();
 
@@ -162,7 +146,6 @@ class Storage {
   }
 }
 
-// Storage the browser refuses the site: every use throws, as a browser that blocks a site's data does.
 const refused = new Proxy(
   {},
   {
@@ -172,7 +155,6 @@ const refused = new Proxy(
   },
 );
 
-// What a page's own localStorage is: the browser's one, whose changes are told to the other tabs.
 function localFor(browser, page) {
   const shared = browser.local;
   return {
@@ -196,20 +178,15 @@ function localFor(browser, page) {
 }
 
 class Browser {
-  // The web app's origin the tabs are on, and the sign-in host a page of it is to send them to.
   origin = "https://staging.inferno.racing";
   signInHost = signInHost;
   server = new Server();
   local = new Storage();
   cookie = null;
   tabs = [];
-  // Whether the web server answers at all; a fetch fails where it does not.
   reachable = true;
-  // Whether the browser lets the site keep anything (a refusal throws at every use), and whether
-  // it has crypto.subtle (a secure context).
   storing = true;
   subtle = true;
-  // Whether crypto.subtle's digest fails where it exists.
   digestFails = false;
 
   tab() {
@@ -222,7 +199,6 @@ class Browser {
     return this.local.getItem("inferno.session.mark");
   }
 
-  // A change to localStorage, told to the page each other tab shows if that tab is awake.
   changed(from, key, oldValue, newValue) {
     for (const tab of this.tabs) {
       const page = tab.page;
@@ -251,15 +227,12 @@ class Tab {
     this.browser = browser;
   }
 
-  // The tab goes to one of the web app's pages.
   go(name, hash = "") {
     this.page = load(this, name, hash);
     this.pages.push(this.page);
     return this.page;
   }
 
-  // The tab goes to the sign-in host, with the challenge and the state in the fragment: to its
-  // sign-in page, its invitation page, or its Account and Team views.
   leave(address) {
     const url = new URL(address);
     assert.equal(url.origin, this.browser.signInHost);
@@ -275,7 +248,6 @@ class Tab {
     this.page = null;
   }
 
-  // At the sign-in host's invitation page: the passkey saved, and back to /signed-in with a code.
   enrolIn(team) {
     const { page, invitation, challenge, state } = this.atSignInHost;
     assert.equal(page, "/invitation");
@@ -283,7 +255,6 @@ class Tab {
     return this.signInAs(team);
   }
 
-  // At the sign-in host: the passkey and the team, and back to /signed-in with the code.
   signInAs(team) {
     const { challenge, state } = this.atSignInHost;
     this.atSignInHost = null;
@@ -295,8 +266,6 @@ class Tab {
     this.awake = false;
   }
 
-  // Awake again: shown again ("visibilitychange"), back from the back-forward cache ("pageshow"),
-  // or with nothing said to the page ("unannounced").
   wake(how) {
     this.awake = true;
     if (how === "visibilitychange") {
@@ -307,21 +276,18 @@ class Tab {
     }
   }
 
-  // Answers the requests whose answers were held, in the order they were sent.
   release() {
     for (const answer of this.held.splice(0)) {
       answer();
     }
   }
 
-  // The team the tab's page shows; null where it shows none.
   get shows() {
     const page = this.page;
     return page !== null && page.shown("signed-in") ? page.text("team") : null;
   }
 }
 
-// A page of the web app loaded in a tab: session.js, then the page's own script.
 function load(tab, name, hash) {
   const browser = tab.browser;
   const found = elements(read(`${name}.html`));
@@ -375,8 +341,6 @@ function load(tab, name, hash) {
     URL,
     URLSearchParams,
     TextEncoder,
-    // The page's crypto (above): without subtle where the browser has none, and with a digest
-    // that fails where a test says so.
     crypto: !browser.subtle
       ? { getRandomValues: crypto.getRandomValues }
       : browser.digestFails
@@ -431,14 +395,12 @@ function load(tab, name, hash) {
   return page;
 }
 
-// Lets every awaited step, event and navigation run.
 const settle = async () => {
   for (let i = 0; i < 50; i++) {
     await new Promise((resolve) => setImmediate(resolve));
   }
 };
 
-// The whole way in, from a tab showing "Sign in": the sign-in host, then /signed-in, then home.
 async function signIn(tab, team) {
   assert.equal(tab.page.shown("signed-out"), true);
   tab.page.click("sign-in");
@@ -448,7 +410,6 @@ async function signIn(tab, team) {
   assert.equal(tab.page.name, "index");
 }
 
-// Every request each page of the tab sent that carried a mark carried the one the page loaded with.
 function sentOnlyItsOwnMark(tab) {
   for (const page of tab.pages) {
     for (const request of page.sent.filter((each) => each.mark !== null)) {
@@ -457,7 +418,6 @@ function sentOnlyItsOwnMark(tab) {
   }
 }
 
-// A browser with two tabs on the app, signed in to Alpha Racing in the first.
 async function twoTabsOnAlpha() {
   const browser = new Browser();
   const a = browser.tab();
@@ -580,7 +540,6 @@ test("a refusal that arrives after another tab kept a new mark leaves that mark,
   await signIn(a, "Alpha Racing");
   const first = a.page;
 
-  // The new session's cookie is in the jar and its mark not yet kept, as "Sign out" is pressed.
   c.holdNext = true;
   c.signInAs("Bravo Racing");
   await settle();
@@ -659,14 +618,11 @@ for (const [what, set, said] of [
   });
 }
 
-// --- The page an invitation's link opens (/invited) ----------------------------------------------
 
 const invitedTeam = "0193b6a0-0000-7000-8000-000000000001";
 const invitedToken = "T".repeat(42) + "w";
 const invitation = `${invitedTeam}.${invitedToken}`;
 
-// Everything the browser holds for the site, and every body the pages of a tab sent its server:
-// where the invitation's token must never be.
 function heldAnywhere(browser, tab) {
   return [
     ...browser.local.items.values(),
@@ -679,7 +635,6 @@ function heldAnywhere(browser, tab) {
 test("an invitation's link: the fragment goes at once, a sign-in is started in the tab, and enrolling ends signed in to the team", async () => {
   const browser = new Browser();
   const tab = browser.tab();
-  // Whatever the web server would name, the page asks it nothing.
   browser.server.signInHostAnswer = [200, { signInHost: "https://elsewhere.example" }];
   const page = tab.go("invited", `#${invitation}`);
   assert.deepEqual(page.replaced, ["/invited"]);
@@ -711,7 +666,6 @@ test("a code that comes back with a state this tab did not make is not redeemed,
   await settle();
   const { challenge } = tab.atSignInHost;
 
-  // Another's code and state, handed to this browser: what a link to the sign-in host made elsewhere would bring.
   const code = browser.server.code("Mallory Racing", challenge);
   const page = tab.go("signed-in", `#code=${code}&state=${"S".repeat(22)}`);
   await settle();
@@ -733,7 +687,6 @@ test("a browser signed in to another team: enrolling replaces that session, as \
   assert.equal(c.shows, "Bravo Racing");
   assert.notEqual(browser.mark, alpha);
   assert.equal(browser.server.teamOf(browser.mark), "Bravo Racing");
-  // The first session is not ended: no cookie holds it any more, as when a second sign-in finishes.
   assert.equal([...browser.server.sessions.values()].find((session) => session.mark === alpha).live, true);
   assert.equal(a.shows, "Bravo Racing");
   sentOnlyItsOwnMark(a);

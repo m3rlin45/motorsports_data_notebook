@@ -36,7 +36,6 @@ const messages = {
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
-// Where an account has the invitation's address: the same steps, with that account's passkey.
 const withAccount = {
   cancelled:
     "Passkey verification was canceled or timed out. Try again.",
@@ -57,13 +56,8 @@ const declaring = {
     "Under 16, you need a parent or guardian's consent. Once you have it, ask for a new invitation confirming consent.",
 };
 
-// The ages that decide who may join (the service's Ages): 13 for an account, 16 to join without a
-// guardian's consent, 18 to own a team.
 const ages = { account: 13, withoutConsent: 16, owner: 18 };
 
-// Every code of ISO 3166-1 (the service's Countries.Assigned), and those where the service is not
-// offered (Countries.NotOffered, which says why for each): the EEA, the United Kingdom and
-// Switzerland, each with every territory of its own that has a code of its own.
 const countries = [
   "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX", "AZ",
   "BA", "BB", "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BR", "BS",
@@ -90,14 +84,10 @@ const notOffered = new Set([
   "PN", "SH", "GS", "TC",
 ]);
 
-// Today's date as the service has it, in UTC, as yyyy-mm-dd.
 function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
-// The day a person who is the given years old today was born at the latest (the service's
-// Ages.BornBy): the same day of the month that many years before, the 28th of February for the
-// 29th in a year that has none, so one born on the 29th is a year older on the 1st of March.
 function bornBy(day, years) {
   const [year, month, date] = day.split("-").map(Number);
   const then = year - years;
@@ -106,7 +96,6 @@ function bornBy(day, years) {
   return [String(then).padStart(4, "0"), String(month).padStart(2, "0"), String(kept).padStart(2, "0")].join("-");
 }
 
-// Whether the text is a day of the calendar, as yyyy-mm-dd, from 1900 on and not after today.
 function isBirthDate(text, day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || text < "1900-01-01" || text > day) {
     return false;
@@ -116,9 +105,6 @@ function isBirthDate(text, day) {
   return read.getUTCFullYear() === year && read.getUTCMonth() === month - 1 && read.getUTCDate() === date;
 }
 
-// Which rule keeps a new account out (a key of declaring), or null where it may join: the
-// service's order, the country, then 13, then 18 for an owner's invitation, then 16 where the
-// invitation carries no guardian's consent. Dates as yyyy-mm-dd compare as text.
 function declarationRefusal(birthDate, country, role, guardianConsent, day) {
   if (!isBirthDate(birthDate, day)) {
     return "noBirthDate";
@@ -142,7 +128,6 @@ function declarationRefusal(birthDate, country, role, guardianConsent, day) {
   return null;
 }
 
-// The country list, by its English names, once.
 function fillCountries() {
   const select = document.getElementById("country");
   if (select.filled) {
@@ -153,7 +138,6 @@ function fillCountries() {
   try {
     names = new Intl.DisplayNames(["en"], { type: "region" });
   } catch {
-    // A browser without it shows the codes.
   }
   const named = countries.map((code) => ({ code, name: names?.of(code) ?? code }));
   named.sort((a, b) => a.name.localeCompare(b.name, "en"));
@@ -166,13 +150,10 @@ function fillCountries() {
   document.getElementById("birth-date").max = today();
 }
 
-// What the person declared, as the fields hold it.
 function declaration() {
   return { birthDate: document.getElementById("birth-date").value, country: document.getElementById("country").value };
 }
 
-// What the page says while a ceremony of one kind or the other is held: keepCeremony reads the
-// messages as it needs them.
 const forNewAccount = { cancelled: messages.cancelled, pressAgain: messages.pressAgain };
 
 function mode(hasAccount) {
@@ -186,8 +167,6 @@ function mode(hasAccount) {
 
 const link = readLink();
 
-// The team and token together with the web app's challenge and state. A fragment without a
-// complete handoff does not open an invitation.
 function readLink() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
@@ -207,11 +186,8 @@ function readLink() {
   return { team: parts[1], token: parts[2], request };
 }
 
-// Whether the service said the invitation's team is being deleted (#433, ruling 107): it cannot be
-// joined now, which the page says in place of its usual refusal.
 let teamDeleting = false;
 
-// A ceremony for the invitation, and what the page shows of it; null when it is refused.
 async function open() {
   teamDeleting = false;
   const answer = await post("/api/invitation/open", { team: link.team, token: link.token });
@@ -240,8 +216,6 @@ async function open() {
   };
 }
 
-// A passkey the browser saved for an answer that was refused is not an account's: the browser is
-// told so where it can be, so that it does not offer it at sign-in.
 function forget(credential, options) {
   if (typeof PublicKeyCredential.signalUnknownCredential === "function") {
     PublicKeyCredential.signalUnknownCredential({ rpId: options.rp.id, credentialId: credential.id }).catch(() => {});
@@ -267,7 +241,6 @@ const keeper = keepCeremony({
     problem(messages.unavailable);
     show("retry", true);
   },
-  // A new account's declaration, checked before the browser is called: nothing is awaited.
   check(ceremony) {
     if (ceremony.hasAccount) {
       return null;
@@ -285,8 +258,6 @@ const keeper = keepCeremony({
   messages,
 });
 
-// The answer to the ceremony: the invitation is accepted, or a fresh ceremony tells whether it is
-// gone or the answer was not taken.
 async function accept(used, credential) {
   let answered;
   try {
@@ -315,7 +286,6 @@ async function accept(used, credential) {
     return keeper.renew();
   }
   if (used.hasAccount) {
-    // The account's own passkey, which the browser must keep offering: it is not reported.
     problem(withAccount.notJoined);
   } else {
     forget(credential, used.options);
@@ -324,12 +294,9 @@ async function accept(used, credential) {
   return keeper.renew();
 }
 
-// Accepted, and not signed in: the person signs in from the app.
 async function saved(hasAccount) {
   const shown = hasAccount ? "joined" : "saved";
   show(shown, true);
-  // Sign-in starts at the web app: the link goes there where the service says where it is,
-  // and to this host's own sign-in page, which links to it, where it does not.
   const app = await webApp();
   if (app !== null) {
     document.getElementById(shown === "joined" ? "app-joined" : "app").href = app;

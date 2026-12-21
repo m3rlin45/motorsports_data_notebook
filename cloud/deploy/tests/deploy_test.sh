@@ -31,7 +31,6 @@ expect() {
   fi
 }
 
-# expect_not WHAT COMMAND...: the command must fail (or, of a look in the calls, find nothing).
 expect_not() {
   local what="$1"
   shift
@@ -43,21 +42,12 @@ expect_not() {
   fi
 }
 
-# The steps, with /workspace (which a build has and this machine has not) moved under $work, and
-# of the commit's other files those the hosting step reads.
 mkdir -p "$work/src/cloud/deploy" "$work/src/infra/envs/staging" "$work/bin"
 cp -R "$ROOT/cloud/deploy/steps" "$work/src/cloud/deploy/steps"
 cp "$ROOT/cloud/deploy/staging.yaml" "$ROOT/cloud/deploy/production.yaml" "$work/src/cloud/deploy/"
 cp -R "$ROOT/cloud/firebase.json" "$ROOT/cloud/web" "$ROOT/cloud/signin_web" "$work/src/cloud/"
 sed --in-place "s#/workspace#$work/workspace#g" "$work/src/cloud/deploy/steps/lib.sh"
 
-# Stand-ins. Each call is written to $work/calls. curl answers /version with $SERVING, or with
-# $STALE at an address that contains $STALE_AT; /health as the service the address is of (the
-# sign-in service's addresses have "signin" or "-auth" in them), or as the web server at an
-# address that contains $WRONG_AT, and with $SIGNED_IN, which is how a service with a database
-# says it signed in to it; a site's latest release is "disabled" for the site $DISABLED;
-# a site's page at its address without ".html" is the commit's own, but at an address that ends in
-# $PASSED_ON, which Hosting passed on to the service and the service did not find. gcloud answers "describe" with a candidate revision.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
@@ -176,7 +166,6 @@ case "$url" in
     ;;
 esac
 STUB
-# OpenTofu: the call, and of its outputs those the steps read.
 cat > "$work/bin/tofu" <<'STUB'
 #!/usr/bin/env bash
 echo "tofu $*" >> "$CALLS"
@@ -190,13 +179,11 @@ case "$*" in
   "output -raw iap") echo -n "master" ;;
 esac
 STUB
-# The Firebase CLI: the call, and the sites it would find each target to mean.
 cat > "$work/bin/npx" <<'STUB'
 #!/usr/bin/env bash
 echo "npx $*" >> "$CALLS"
 echo "firebaserc $(tr -d ' \n' < .firebaserc)" >> "$CALLS"
 STUB
-# Time passes a minute at each look and no wait is real, so that a check which cannot pass ends.
 cat > "$work/bin/date" <<'STUB'
 #!/usr/bin/env bash
 now="$(cat "$CLOCK" 2>/dev/null || echo 0)"
@@ -215,7 +202,6 @@ STUB
 chmod +x "$work/bin/"*
 export CALLS="$work/calls" CLOCK="$work/clock" DATABASES="$work/databases"
 
-# step NAME: runs a step of a run for COMMIT_A in $ENVIRONMENT, as the pipeline would.
 step() {
   (cd "$work/src" && PATH="$work/bin:$PATH" COMMIT="$COMMIT_A" \
     bash "cloud/deploy/steps/$1.sh") > "$work/out" 2>&1
@@ -223,15 +209,9 @@ step() {
 called() { grep --quiet --fixed-strings -- "$1" "$CALLS" 2>/dev/null; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 
-# What staging's services are told of its database and of the environment (and the sign-in
-# service where the mail key is kept), as OpenTofu's `settings` output has it.
 readonly SETTINGS_SERVER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging"
 readonly SETTINGS_SIGNIN="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging,MAIL_KEY_SECRET=projects/inferno-racing-staging/secrets/resend-api-key"
 
-# fresh ENVIRONMENT: a run that has come as far as the deploy step would leave it. What the
-# environment has is what the infra step would have written from OpenTofu's outputs: staging has
-# the sign-in service, its site and the database, production is held back from each
-# (infra/envs/*/tests/).
 fresh() {
   rm -rf "$work/workspace" "$CALLS" "$CLOCK" "$work/src/cloud/.firebaserc"
   mkdir -p "$work/workspace/run"
@@ -265,8 +245,6 @@ fresh() {
   echo "asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234" > "$work/workspace/run/image"
 }
 
-# with_master: staging as fresh leaves it, with the master tool too, behind IAP: told the database,
-# its own login and the environment, as OpenTofu's `settings` has it, and with its command.
 readonly SETTINGS_MASTER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=master@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging"
 with_master() {
   echo -n "server signin master" > "$work/workspace/run/services"
@@ -276,7 +254,6 @@ with_master() {
   echo "master-00007 https://candidate.master.example https://master.example" > "$work/workspace/run/revision.master"
 }
 
-# --- A revision that fails its check ---------------------------------------------------------------
 
 fresh staging
 export SERVING="$COMMIT_B"
@@ -314,7 +291,6 @@ fresh production
 export SERVING="$COMMIT_A"
 expect "check passes in production, where no service has a database to sign in to" step check
 
-# --- The master tool, behind IAP -------------------------------------------------------------------
 
 fresh staging
 with_master
@@ -384,7 +360,6 @@ export SERVING="$COMMIT_A"
 expect_not "check fails when the infra step left no word of the services behind IAP" step check
 expect_not "  and asks nothing of any service's address" said "answers"
 
-# --- What the environment has ---------------------------------------------------------------------
 
 fresh staging
 rm "$work/workspace/run/services" "$work/workspace/run/sites" "$work/workspace/run/database" "$work/workspace/run/settings" "$work/workspace/run/commands" "$work/workspace/run/scheduled" "$work/workspace/run/iap"
@@ -398,7 +373,6 @@ expect "  and its operator's commands" test "$(cat "$work/workspace/run/commands
 expect "  and its scheduled jobs" test "$(cat "$work/workspace/run/scheduled")" = "jobs"
 expect "  and its services behind IAP" test "$(cat "$work/workspace/run/iap")" = "master"
 
-# --- The database's two steps ----------------------------------------------------------------------
 
 readonly IMAGE_REF="asia-northeast1-docker.pkg.dev/inferno-racing-staging/images/server@sha256:1234"
 
@@ -432,16 +406,12 @@ for environment in staging production; do
   expect "$environment's run takes guard, then migrate, then deploys" grep --quiet " guard migrate deploy " <<< " $steps"
 done
 
-# --- The rehearsal from empty (#645) -----------------------------------------------------------------
 
-# The line number in the calls of the first call holding the text.
 line_of() { grep --line-number --fixed-strings -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
 databases_are() { [[ "$(tr '\n' ' ' < "$DATABASES")" == "$1" ]]; }
 never_the_real_one() { ! grep --quiet -e "sql databases create inferno " -e "sql databases delete inferno " "$CALLS"; }
 nothing_made() { [[ ! -e "$CALLS" ]] || ! grep --quiet "sql databases create" "$CALLS"; }
 
-# A staging run of the build $BUILD whose rehearse step begins at the clock's 100000 s; its
-# database is $OURS. A leftover is one made more than staging's timeout before.
 readonly BUILD="0F2C7D1E-5a6b-4c3d-9e8f-7a6b5c4d3e2f"
 readonly OURS="rehearsal_100000_0f2c7d1e_5a6b_4c3d_9e8f_7a6b5c4d3e2f"
 LIFETIME="$(sed -n 's/^timeout: \([0-9]*\)s$/\1/p' "$ROOT/cloud/deploy/staging.yaml")"
@@ -472,10 +442,6 @@ expect_not "  and changing no job's own settings" grep --quiet "run jobs update 
 expect "  saying it passed" said "rehearsal: this commit's guard and migrate passed on an empty database"
 expect "staging's run gives the step its build's id" grep --quiet -x -F -- "      - BUILD_ID=\$BUILD_ID" "$ROOT/cloud/deploy/staging.yaml"
 
-# Leftovers: one whose run is over (made more than the timeout before), one made exactly the
-# timeout before and one a minute before (either may be a run still going), one whose name says
-# nothing of when, the first form's one name (rehearsal, which no run makes now), and one that is
-# neither.
 over="rehearsal_$((100000 - LIFETIME - 1))_over"
 edge="rehearsal_$((100000 - LIFETIME))_edge"
 going="rehearsal_99940_going"
@@ -572,7 +538,6 @@ expect "staging's run rehearses just before it marks the image" grep --quiet " r
 steps="$(sed -n 's/^  - id: //p' "$ROOT/cloud/deploy/production.yaml" | tr '\n' ' ')"
 expect_not "production's run does not rehearse" grep --quiet " rehearse " <<< " $steps "
 
-# --- One image, a command for each service ----------------------------------------------------------
 
 fresh staging
 expect "deploy runs in staging" step deploy
@@ -614,7 +579,6 @@ rm "$work/workspace/run/services"
 expect_not "a step fails when the infra step left no list of services" step deploy
 expect_not "  and asks Google Cloud for nothing" called "gcloud"
 
-# --- Traffic, and the tag production looks for -----------------------------------------------------
 
 fresh staging
 expect "traffic moves all of it to the checked revisions" step traffic
@@ -636,7 +600,6 @@ expect "traffic runs in production" step traffic
 expect "  for the web server" called "update-traffic server --project=inferno-racing-prod"
 expect_not "  and for nothing else" called "signin"
 
-# --- The operator's commands -------------------------------------------------------------------------
 
 fresh staging
 expect "commands runs in staging" step commands
@@ -674,7 +637,6 @@ for environment in staging production; do
   expect "$environment's run gives the scheduled jobs theirs after that, past the migrate step" grep --quiet " migrate .* traffic commands scheduled " <<< " $steps"
 done
 
-# --- The scheduled jobs ------------------------------------------------------------------------------
 
 fresh staging
 expect "scheduled runs in staging" step scheduled
@@ -710,12 +672,10 @@ echo "$COMMIT_B is serving" > "$work/workspace/run/superseded"
 expect "a superseded run's mark passes" step mark
 expect_not "  and tags nothing" called "gcloud"
 
-# In the pipeline mark comes last, after everything that can fail.
 last_step="$(grep '^  - id: ' "$ROOT/cloud/deploy/staging.yaml" | tail -1)"
 expect "mark is the last step of staging's run" test "$last_step" = "  - id: mark"
 expect_not "production's run marks nothing" grep --quiet "mark.sh" "$ROOT/cloud/deploy/production.yaml"
 
-# --- The Hosting sites ------------------------------------------------------------------------------
 
 fresh staging
 expect "hosting runs in staging" step hosting
@@ -758,13 +718,10 @@ export PASSED_ON="invitation"
 expect_not "hosting fails when a page is passed on to the service rather than served" step hosting
 expect_not "  and says it is shown" said "/invitation shows the page"
 
-# Every entry of firebase.json is a target the steps know a service for, with a page of its own.
 targets="$(node --print 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hosting.map((entry) => entry.target + "=" + entry.rewrites[0].run.serviceId + ":" + entry.public).join(" ")' "$ROOT/cloud/firebase.json")"
 expect "firebase.json's targets are the services, each in front of its own" test "$targets" = "server=server:web signin=signin:signin_web"
 
-# --- The issue that says an environment is broken ---------------------------------------------------
 
-# report RESULT: runs report.sh for a staging run of COMMIT_A; OPEN_ISSUE is the open issue, if any.
 report() {
   rm -f "$CALLS"
   PATH="$work/bin:$PATH" GITHUB_REPOSITORY=owner/repository GITHUB_REPOSITORY_OWNER=owner \
@@ -791,7 +748,6 @@ export OPEN_ISSUE=""
 expect "a pass with no issue open runs" report passed
 expect_not "  and does nothing" test -s "$CALLS"
 
-# --- How long a run may take, and how long its workflow waits for it ------------------------------
 
 # The seconds of an environment's own timeout, of the wait run.sh gives its pipeline, and of the
 # production workflow's job.
@@ -809,7 +765,6 @@ expect "staging's workflow waits for its run's whole timeout and ten minutes mor
 expect "production's likewise" waits_for production
 production_has_an_hour() { [[ "$(build_timeout production)" -ge 3600 ]]; }
 expect "  and production's run has an hour, for the switch's first apply (#644)" production_has_an_hour
-# The frame: 300 s to appear and 900 to end; the pipeline: 300 to appear and its wait.
 job_outlasts() {
   local minutes
   minutes="$(job_limit)"
@@ -817,18 +772,12 @@ job_outlasts() {
 }
 expect "  and its workflow's job outlasts both waits" job_outlasts
 
-# --- Production with its switch on ------------------------------------------------------------------
 
-# Production's run on the day its switch is on (infra/envs/production/main.tf, `identity = true`),
-# held before that change. The infra step's outputs are written here as the module gives them for
-# production (by hand, as staging's are above: the plan's tests hold the module's side), and the
-# steps after it run in the pipeline's order on one run, as production.yaml takes them.
 production_with_the_switch_on() {
   local settings_server="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=server@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production"
   local settings_signin="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=signin@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production,MAIL_KEY_SECRET=projects/inferno-racing-prod/secrets/resend-api-key"
   local settings_master="DATABASE_INSTANCE=inferno-racing-prod:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=master@inferno-racing-prod.iam,INFERNO_ENVIRONMENT=production,OPERATOR_ACTION_JOB=projects/inferno-racing-prod/locations/asia-northeast1/jobs/operator-action"
   local signin_commands="break-glass make-team operator-action prove-mail support-person"
-  # Every step production's run takes, in order. A step added, taken out or moved changes this.
   local production_steps="fetch order infra resolve guard migrate deploy check traffic commands scheduled hosting settled"
   local steps job command
 

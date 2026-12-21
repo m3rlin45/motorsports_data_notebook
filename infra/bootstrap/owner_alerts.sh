@@ -28,7 +28,6 @@ readonly JOB="jobs"
 readonly FAILED="The job runner failed"
 readonly ABSENT="The job runner has not run"
 readonly CHANNEL_NAME="The owner"
-# The absence alert's window (runner_alert.tf), in seconds.
 readonly WINDOW=12600
 
 usage() {
@@ -46,7 +45,6 @@ case "$ENVIRONMENT" in
 esac
 
 ADDRESS=""
-# A text with the address taken out, so that what a tool said can be shown.
 masked() {
   local text="$1"
   if [[ -n "$ADDRESS" ]]; then
@@ -55,8 +53,6 @@ masked() {
   printf '%s\n' "$text"
 }
 
-# Runs gcloud and prints what it printed on stdout; what it says on stderr is shown only if it
-# fails, and then without the address.
 said=""
 run_gcloud() {
   local errors status=0 out
@@ -77,10 +73,6 @@ loud() {
   FAILURES=$((FAILURES + 1))
 }
 
-# The job runner's alerts, those labelled mails=owner: "NAME<tab>DISPLAY NAME<tab>CHANNELS" a line,
-# the channels joined by ",". Every alert is listed and chosen here, by its label, rather than by a
-# filter of gcloud's. Fields are read between "|", which no name holds: a tab would let an empty
-# field vanish.
 policies() {
   local policy label display channels
   run_gcloud beta monitoring policies list --project="$PROJECT_ID" \
@@ -92,8 +84,6 @@ policies() {
   done <<< "$said"
 }
 
-# The owner's channel's name, or nothing: the email channel labelled mails=owner, chosen here from
-# every channel. More than one stops the script.
 channel() {
   local found="" name type label
   run_gcloud beta monitoring channels list --project="$PROJECT_ID" \
@@ -112,8 +102,6 @@ channel() {
   printf '%s' "$found"
 }
 
-# Stops unless both alerts are there: with the switch off (production today) or before the first
-# apply there is nothing to mail about.
 both_alerts() {
   local display failed="" absent=""
   while IFS=$'\t' read -r _ display _; do
@@ -133,7 +121,6 @@ case "$ACTION" in
     existing="$(channel)"
 
     read -r -p "The owner's address (sent to Google and written nowhere else): " ADDRESS
-    # An address of these characters alone, which also keeps the file below plain JSON.
     if [[ ! "$ADDRESS" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
       ADDRESS=""
       echo "that is not an address of the form name@domain: nothing is made" >&2
@@ -217,7 +204,6 @@ EOF
       fi
     done <<< "$list"
 
-    # When the job last finished, which the absence alert cannot see before it has once (README).
     if run_gcloud run jobs executions list --job="$JOB" --region="$REGION" --project="$PROJECT_ID" \
       --limit=50 --format='value(status.completionTime,status.failedCount.yesno(yes=failed,no=succeeded))'; then
       last="$(grep -v $'^\t' <<< "$said" | grep . | sort -r | head -n 1 || true)"
@@ -248,7 +234,6 @@ EOF
       echo "${PROJECT_ID}: there is no owner's channel"
       exit 0
     fi
-    # --force takes the channel off every alert that has it.
     run_gcloud beta monitoring channels delete "$name" --project="$PROJECT_ID" --force --quiet
     echo "${PROJECT_ID}: the owner's channel, and its address, are deleted; the alerts mail no one until make is run again"
     ;;

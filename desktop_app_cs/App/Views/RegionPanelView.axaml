@@ -14,7 +14,6 @@
     its rows need when the sidebar has the room (MainWindow.ArrangeSidebar); otherwise the rows scroll.
   -->
   <Border Classes="card">
-    <!-- Header on top, map at the bottom, and the list takes what is between: it is what scrolls when the sidebar is short. -->
     <DockPanel>
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
         <Button x:Name="WholeLap" DockPanel.Dock="Right" Classes="chip" Classes.lit="{Binding !HasSelection}" Content="Whole lap"
@@ -33,7 +32,6 @@
       <TextBlock DockPanel.Dock="Bottom" Classes="subtle" Text="{Binding SectorsHint}" TextWrapping="Wrap" Margin="0,4,0,0"
                  IsVisible="{Binding SectorsHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
       <ScrollViewer x:Name="Rows" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <!-- The right margin is where the scroll bar appears, clear of the speeds. -->
         <StackPanel x:Name="RowsContent" IsEnabled="{Binding IsUsed}" Margin="0,0,10,0">
           <ItemsControl x:Name="CornerRows" ItemsSource="{Binding Corners}" AutomationProperties.Name="Corners">
             <ItemsControl.ItemTemplate>

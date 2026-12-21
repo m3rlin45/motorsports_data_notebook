@@ -95,5 +95,4 @@ tags:
 timeout: 600s
 
 options:
-  # A build that runs as an account of ours keeps its log in Cloud Logging, in the project.
   logging: CLOUD_LOGGING_ONLY

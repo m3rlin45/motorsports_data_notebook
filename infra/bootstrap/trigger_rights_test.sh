@@ -35,18 +35,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-in need, and nothing else.
 mkdir -p "$work/system" "$work/bin" "$work/state"
 for tool in bash cat grep mv sed; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud, over the files of $STATE: policy (role|member|condition a line, as the script's format
-# gives the flattened policy, the condition "conditional" or nothing), roles (name|deleted of the
-# project's custom roles), rights (the custom role's rights, one line) and stage (its stage).
-# $FAILS names a command ("roles create", "add-iam-policy-binding", ...) that fails; with $UNSEEN
-# the policy does not show a grant just made (one not yet visible); with $POLICY_READS the policy
-# is read that many times and then fails. $NUMBER_GIVEN is the project number answered.
 cat > "$work/bin/gcloud" << 'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
@@ -110,8 +103,6 @@ esac
 STUB
 chmod +x "$work/bin/"*
 
-# A project as Google leaves it: the account holds the broad role, beside other grants (another
-# account with the same role, the pipeline as owner), and there is no custom role.
 fresh() {
   printf '%s|%s|\n%s|%s|\n%s|%s|\n' "$BROAD" "$ACCOUNT" "$BROAD" "$OTHER" \
     "roles/owner" "serviceAccount:pipeline@inferno-racing-staging.iam.gserviceaccount.com" > "$work/state/policy"
@@ -120,20 +111,17 @@ fresh() {
   : > "$work/state/stage"
   : > "$work/state/reads"
 }
-# role RIGHTS [DELETED [STAGE]]: the role, with the rights given, at stage GA unless another is.
 role() {
   echo "$ROLE|${2:-}" > "$work/state/roles"
   echo "$1" > "$work/state/rights"
   echo "${3:-GA}" > "$work/state/stage"
 }
-# grant ROLE [CONDITION]: the account is granted the role, without a condition unless one is given.
 grant() { echo "$1|$ACCOUNT|${2:-}" >> "$work/state/policy"; }
 ungrant() {
   grep -v -x -F -- "$1|$ACCOUNT|" "$work/state/policy" > "$work/state/policy.new" || true
   mv "$work/state/policy.new" "$work/state/policy"
 }
 
-# run ACTION ENVIRONMENT: the script, what it printed in $work/out.
 run() {
   : > "$work/calls"
   CALLS="$work/calls" STATE="$work/state" PATH="$work/bin:$work/system" \
@@ -143,14 +131,11 @@ fails() { ! run "$@"; }
 not() { ! "$@"; }
 called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
-# in_policy ROLE|MEMBER: the policy grants it, without a condition.
 in_policy() { grep --quiet --line-regexp --fixed-strings -- "$1|" "$work/state/policy"; }
-# The line number in the calls of the first call holding the text, or nothing.
 line_of() { grep --line-number --fixed-strings -- "$1" "$work/calls" | head -n 1 | cut -d: -f1; }
 changed_nothing() { not grep --quiet -e "add-iam-policy-binding" -e "remove-iam-policy-binding" -e "roles create" -e "roles update" -e "roles undelete" "$work/calls"; }
 broad_kept() { in_policy "$BROAD|$ACCOUNT" && not called "remove-iam-policy-binding"; }
 
-# --- make ---------------------------------------------------------------------------------------
 
 fresh
 expect "make leaves the account the narrow role alone" run make staging
@@ -270,7 +255,6 @@ case_13() { NUMBER_GIVEN="(unset)" fails make staging; }
 expect "a project number that is not one stops make" case_13
 expect "  before anything is changed" changed_nothing
 
-# --- check --------------------------------------------------------------------------------------
 
 fresh
 role "cloudbuild.builds.create"

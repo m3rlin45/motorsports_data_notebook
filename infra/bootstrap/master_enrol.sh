@@ -26,11 +26,7 @@ set -euo pipefail
 
 readonly REGION="asia-northeast1"
 readonly JOB="master-enrol"
-# What the image is started with to be the command (cloud/deploy/steps/lib.sh, command_of, which
-# master_enrol_test.sh holds this to). An execution's arguments replace the job's whole, so they are
-# given again, the command's own after them.
 readonly COMMAND="master/InfernoCloud.Master.dll,enrol"
-# The arguments are handed to gcloud as one list with this between them (`gcloud topic escaping`).
 readonly SEPARATOR=$'\x1f'
 
 usage() {
@@ -45,7 +41,6 @@ readonly ENVIRONMENT="$1" NAME="$2" REPLACE="${3:-}"
 case "$ENVIRONMENT" in
   staging)
     readonly PROJECT_ID="inferno-racing-staging"
-    # The master tool's address (cloud/Service/Deployment.cs, MasterOrigin).
     readonly ORIGIN="https://master-883572809751.asia-northeast1.run.app"
     ;;
   production)
@@ -60,8 +55,6 @@ if [[ "$NAME" =~ [[:cntrl:]] || "$NAME" == *@* ]]; then
   exit 1
 fi
 
-# The token: 32 random bytes, as the link carries them (base64url), and their SHA-256 in hex, which
-# is all the job is told. Kept in this shell alone.
 digest() {
   if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi
 }
@@ -72,8 +65,6 @@ if [[ ! "$token" =~ ^[A-Za-z0-9_-]{43}$ || ! "$hash" =~ ^[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 
-# The execution's name is what gcloud prints; what it says besides, on success too, goes to its
-# error stream, which is kept aside and shown only when the job was not started.
 said="$(mktemp)"
 trap 'rm -f "$said"' EXIT
 arguments="^${SEPARATOR}^${COMMAND//,/$SEPARATOR}${SEPARATOR}${NAME}${SEPARATOR}${hash}${REPLACE:+${SEPARATOR}${REPLACE}}"
@@ -89,7 +80,6 @@ if [[ -z "$execution" ]]; then
 fi
 echo "${PROJECT_ID}: ${JOB}: execution ${execution}"
 
-# The job's own limit is five minutes (OpenTofu); this gives up a little after it.
 deadline=$(($(date +%s) + 420))
 while :; do
   counts="$(gcloud run jobs executions describe "$execution" --project="$PROJECT_ID" --region="$REGION" \
@@ -106,9 +96,6 @@ while :; do
   sleep 5
 done
 
-# What the job printed, once its last line has reached Cloud Logging. An enrolment made ends with
-# the line that says so (MasterEnrolCommand.Made); any other end says "refused", "failed" or
-# "cancelled", or is the usage.
 if [[ "$counts" == "1 0 0" ]]; then
   last="^${JOB}: enrolment made"
 else

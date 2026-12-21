@@ -24,7 +24,6 @@
 set -euo pipefail
 
 readonly SECRET="resend-api-key"
-# The longest key taken, as cloud/SignIn/ResendMail.cs takes it.
 readonly LONGEST=256
 
 usage() {
@@ -39,8 +38,6 @@ case "$1" in
   *) usage ;;
 esac
 
-# The key, from standard input with no echo where it is a terminal (a pipe is read as it is). The
-# prompt goes to the error stream, so that nothing of this reaches the output.
 key=""
 if [[ -t 0 ]]; then
   printf 'The Resend key for %s (sending access only, restricted to its sending domain; it is not shown): ' "$1" >&2
@@ -63,8 +60,6 @@ if ! listed="$(gcloud secrets versions list "$SECRET" --project="$PROJECT_ID" --
 fi
 before="$(awk -F'\t' '$2 == "ENABLED" { print $1 }' <<< "$listed")"
 
-# printf is the shell's own, so the key is in no process's arguments; gcloud reads it from its
-# standard input (--data-file=-), with no line end after it.
 if ! said="$(printf '%s' "$key" | gcloud secrets versions add "$SECRET" --project="$PROJECT_ID" --data-file=- --quiet 2>&1)"; then
   unset key
   echo "${PROJECT_ID}: ${SECRET}: the key was not added; nothing was disabled:" >&2
@@ -82,7 +77,6 @@ for version in $before; do
   echo "${PROJECT_ID}: ${SECRET}: disabled version ${version}, enabled before."
 done
 
-# What is enabled now must be one version, not one of those before.
 now="$(gcloud secrets versions list "$SECRET" --project="$PROJECT_ID" --format='value(name.basename(),state)' | awk -F'\t' '$2 == "ENABLED" { print $1 }')"
 if [[ "$(wc -l <<< "$now")" -ne 1 || -z "$now" ]] || grep --quiet --line-regexp --fixed-strings -- "$now" <<< "$before"; then
   echo "${PROJECT_ID}: ${SECRET}: the enabled versions are not the one added alone (enabled: $(echo "$now" | tr '\n' ' ')): look at it in the console." >&2

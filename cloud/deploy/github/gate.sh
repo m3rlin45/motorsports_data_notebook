@@ -16,14 +16,10 @@ set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_OUTPUT:?}"
 
-# The workflows of one push are queued within seconds of each other, but not at once: the list is
-# read only after this long, and has to hold still between two readings.
 readonly SETTLE="${GATE_SETTLE:-90}"
 readonly INTERVAL="${GATE_INTERVAL:-30}"
-# The slowest workflows (the desktop apps' builds) take well under this.
 readonly LIMIT="${GATE_LIMIT:-7200}"
 
-# Every other workflow run of this commit's push: one line each, "status conclusion name".
 runs() {
   gh api --paginate \
     "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${GITHUB_SHA}&event=push&per_page=100" \
@@ -51,7 +47,6 @@ while :; do
   echo "${current:-(no other workflow ran for this commit)}"
 
   if [[ "$current" == "$previous" ]] && { [[ -z "$current" ]] || ! grep --quiet --invert-match '^completed ' <<<"$current"; }; then
-    # The list held still and every run in it has finished.
     failed="$(grep --invert-match --extended-regexp '^(completed (success|skipped|neutral) .*)?$' <<<"$current" || true)"
     if [[ -z "$failed" ]]; then
       decide true "Every other workflow of ${GITHUB_SHA} passed."

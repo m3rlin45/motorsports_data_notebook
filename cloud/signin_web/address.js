@@ -24,7 +24,6 @@ const messages = {
 
 const token = readLink();
 
-// The link's token: what follows the "#", 32 bytes in base64url; null when there is none.
 function readLink() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
@@ -33,8 +32,6 @@ function readLink() {
   return /^[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : null;
 }
 
-// An assertion's ceremony (openSignIn, common.js): busy where the instance's limit on begins
-// turned it away.
 const open = openSignIn;
 
 function failed(error) {
@@ -60,7 +57,6 @@ const keeper = keepCeremony({
   messages,
 });
 
-// The answer to the ceremony: the account's pass, then the change confirmed with it.
 async function finish(used, credential) {
   let signedIn;
   try {
@@ -91,8 +87,6 @@ async function finish(used, credential) {
   }
   show("confirming", true);
   if (confirmed !== null && confirmed.status === 400) {
-    // A refusal says nothing of why: the person may press again with another passkey, or ask
-    // for a new link.
     problem(messages.refused);
     offerNewLink();
   } else {

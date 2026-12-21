@@ -15,15 +15,12 @@
 # the other services are. Its one command, master-enrol, lets an operator's first key in
 # (infra/bootstrap/master_enrol.sh; cloud/Master/MasterEnrolCommand.cs).
 
-# IAP's API, switched on with the service, and IAP's own identity, which reaches the service on the
-# operator's behalf and is asked for by name: turning an API on does not make it at once.
 resource "google_project_service" "iap" {
   count = var.identity ? 1 : 0
 
   project = var.project_id
   service = "iap.googleapis.com"
 
-  # An API is never switched off by removing it from here: that is done by hand, knowingly.
   disable_on_destroy = false
 }
 
@@ -37,8 +34,6 @@ resource "google_project_service_identity" "iap" {
   depends_on = [google_project_service.iap]
 }
 
-# A new identity is not at once one IAM knows (jobs.tf, the scheduler's): IAP's agent is granted the
-# invoker's role once it is. The wait happens once, when the identity is made.
 resource "time_sleep" "iap_identity_settles" {
   count = var.identity ? 1 : 0
 
@@ -47,16 +42,12 @@ resource "time_sleep" "iap_identity_settles" {
   depends_on = [google_project_service_identity.iap]
 }
 
-# The project's number: IAP's access rules on a Cloud Run service are made under it, not under the
-# project's id (hashicorp/terraform-provider-google#23092).
 data "google_project" "master" {
   count = var.identity ? 1 : 0
 
   project_id = var.project_id
 }
 
-# The service runs as an account of its own, which holds a database login's two roles
-# (database.tf) and nothing else.
 resource "google_service_account" "master" {
   count = var.identity ? 1 : 0
 
@@ -79,22 +70,17 @@ resource "google_cloud_run_v2_service" "master" {
   iap_enabled          = true
   invoker_iam_disabled = false
 
-  # The service holds nothing; the pipeline's identity may replace it. Its name is not to change
-  # once a key is enrolled: the relying-party ID is its address.
   deletion_protection = false
 
   template {
     service_account = google_service_account.master[0].email
 
-    # Scales to zero, one instance at most: one operator.
     scaling {
       min_instance_count = 0
       max_instance_count = 1
     }
 
     containers {
-      # Google's sample container, until the first run of the pipeline deploys the image and the
-      # command that makes it the master tool (see ignore_changes).
       image = "us-docker.pkg.dev/cloudrun/container/hello"
 
       resources {
@@ -109,8 +95,6 @@ resource "google_cloud_run_v2_service" "master" {
   }
 
   lifecycle {
-    # As the other services (main.tf): the deploy steps set the image, the command, what a revision
-    # is told and the traffic.
     ignore_changes = [
       client,
       client_version,
@@ -128,8 +112,6 @@ resource "google_cloud_run_v2_service" "master" {
   depends_on = [google_project_service.api, google_project_service.iap]
 }
 
-# IAP's agent may call the service, on that service alone: with the invoker check on, nothing else
-# can (the pipeline's own calls pass through IAP too).
 resource "google_cloud_run_v2_service_iam_member" "iap_invokes_master" {
   count = var.identity ? 1 : 0
 
@@ -142,10 +124,6 @@ resource "google_cloud_run_v2_service_iam_member" "iap_invokes_master" {
   depends_on = [time_sleep.iap_identity_settles]
 }
 
-# The pipeline's check through IAP (cloud/deploy/steps/lib.sh, authorization). The project's Owner
-# role, which the pipeline holds, does not pass IAP: it has no iap.webServiceVersions.accessViaIAP,
-# which only "IAP-secured Web App User" holds (read from the two roles, 2026-12-17). So the pipeline
-# is granted that role, on this service alone.
 resource "google_iap_web_cloud_run_service_iam_member" "pipeline_through_iap" {
   count = var.identity ? 1 : 0
 
@@ -156,10 +134,6 @@ resource "google_iap_web_cloud_run_service_iam_member" "pipeline_through_iap" {
   member                 = "serviceAccount:${local.pipeline}"
 }
 
-# With Google's managed OAuth client, IAP takes no identity token of a service account's but one
-# whose audience is a client on an allow-list (or a client of one's own); it does take a JWT the
-# account signs itself, with the service's address as its audience. The Owner role has no
-# iam.serviceAccounts.signJwt, so the pipeline may sign as itself, on its own account alone.
 resource "google_service_account_iam_member" "pipeline_signs_as_itself" {
   count = var.identity ? 1 : 0
 
@@ -168,13 +142,6 @@ resource "google_service_account_iam_member" "pipeline_signs_as_itself" {
   member             = "serviceAccount:${local.pipeline}"
 }
 
-# The master tool starts the job operator-action (sign_in.tf) once an operator has approved an
-# action with a key (#434 B9; slice 8, part C): an invoker of that one job, which may start an
-# execution as the job is and nothing more. Overriding a job's command or arguments is another
-# right (run.jobs.runWithOverrides), which it has not, so it cannot make the sign-in service's
-# account run another program of the image, or this one with arguments of its choosing; what the
-# job does is in the actions' rows (cloud/SignIn/OperatorActionCommand.cs). It reads no execution
-# either: an action's outcome is in its row.
 resource "google_cloud_run_v2_job_iam_member" "master_starts_operator_action" {
   count = var.identity ? 1 : 0
 
@@ -198,19 +165,16 @@ resource "google_cloud_run_v2_job" "master_enrol" {
   location = var.region
   name     = "master-enrol"
 
-  # The job holds nothing; the pipeline's identity may replace it.
   deletion_protection = false
 
   template {
     template {
       service_account = google_service_account.master[0].email
 
-      # One transaction; its refusal is for the person who started it to read.
       max_retries = 0
       timeout     = "300s"
 
       containers {
-        # Google's sample job, until a run sets the image and the command (see ignore_changes).
         image = "us-docker.pkg.dev/cloudrun/container/job"
 
         resources {
@@ -220,7 +184,6 @@ resource "google_cloud_run_v2_job" "master_enrol" {
           }
         }
 
-        # What the service is told: the database, the master tool's login, the environment.
         dynamic "env" {
           for_each = local.program_settings["master"]
 
@@ -264,9 +227,6 @@ resource "google_cloud_run_v2_job" "master_enrol" {
 }
 
 locals {
-  # What each service's revisions are told (the `settings` output): what each program that signs
-  # in to the database is told (database.tf), the master tool among them.
-  # The master tool is also told the job its approved actions start (cloud/Master/OperatorActionJob.cs).
   service_settings = {
     for program, settings in local.program_settings : program => merge(
       settings,
@@ -274,7 +234,5 @@ locals {
     )
   }
 
-  # The pipeline's identity, which infra/bootstrap/bootstrap.sh makes (PIPELINE_NAME) and this
-  # configuration never declares.
   pipeline = "pipeline@${var.project_id}.iam.gserviceaccount.com"
 }

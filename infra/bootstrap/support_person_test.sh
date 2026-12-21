@@ -35,17 +35,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-ins need, and nothing else.
 mkdir -p "$work/system" "$work/bin"
 for tool in awk bash cat grep head mktemp rm sed tr; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: an execute names the execution support-person-q4m8z on its output and says more on its
-# error stream, as gcloud does, or with $EXECUTE_FAILS fails saying the address back, as an error
-# of the API's might; the execution has ended as $OUTCOME says (succeeded, failed, or running,
-# which never ends); the job's log is $work/log, or its first line alone at the first read with
-# $LOG_PARTIAL.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf 'gcloud %s\n' "$*" >> "$CALLS"
@@ -75,7 +69,6 @@ if [[ "$1 $2" == "logging read" ]]; then
   fi
 fi
 STUB
-# Time passes a minute at each look and no wait is real, so that a wait that cannot end ends.
 cat > "$work/bin/date" <<'STUB'
 #!/usr/bin/env bash
 now="$(cat "$CLOCK" 2>/dev/null || echo 0)"
@@ -85,7 +78,6 @@ STUB
 printf '#!/usr/bin/env bash\n' > "$work/bin/sleep"
 chmod +x "$work/bin/"*
 
-# run ARGUMENT...: the script, with what it printed in $work/out.
 run() {
   : > "$work/calls"
   rm -f "$work/clock" "$work/log.read"
@@ -110,7 +102,6 @@ expect "add: prints the job's last line, once" said_once "$ADDED"
 expect "add: says the execution succeeded" said "inferno-racing-staging: support-person: execution support-person-q4m8z succeeded"
 expect "add: never prints the address" never_said "$ADDRESS"
 
-# The command the script gives the job is the one the run gives it.
 command_of="$(cd "$ROOT" && ENVIRONMENT=staging COMMIT=test bash -c '. cloud/deploy/steps/lib.sh && command_of support-person')"
 expect "the job's command is lib.sh's command_of support-person" \
   called "--args=^${SEPARATOR}^${command_of//,/$SEPARATOR}${SEPARATOR}add"

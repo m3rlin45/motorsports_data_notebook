@@ -4,7 +4,6 @@
 terraform {
   required_version = "~> 1.13"
 
-  # Made once by infra/bootstrap/bootstrap.sh: versioned, in this environment's own project.
   backend "gcs" {
     bucket = "inferno-racing-prod-tofu-state"
     prefix = "platform"
@@ -34,7 +33,6 @@ provider "google" {
   project = local.project_id
 }
 
-# Firebase's APIs are billed to, and take their quota from, the project that calls them.
 provider "google-beta" {
   project               = local.project_id
   billing_project       = local.project_id
@@ -47,18 +45,11 @@ module "platform" {
   project_id  = local.project_id
   environment = "production"
 
-  # The apex's cutover (#449 A3): the product's site, and www redirecting to it. The owner makes
-  # the DNS records that infra/bootstrap/dns_records.sh lists, in the order of the cutover's steps.
   hosting_domains = [
     { name = "inferno.racing" },
     { name = "www.inferno.racing", redirect_target = "inferno.racing" },
   ]
 
-  # Production's switch (#433, ruling 57; #434 B10). Off, production has nothing #434 adds but the
-  # mail key's slot (below): no sign-in service, no second site, no database, and its run takes no
-  # step for them. This one line is turned on by the owner's word, with
-  # `sign_in_domains = [{ name = "auth.inferno.racing" }]` beside it, once the whole of #434 works
-  # in staging.
   identity = false
 
   # The mail key's slot ahead of the switch (the owner's word): Secret Manager's API and the empty
@@ -83,7 +74,6 @@ output "hosting_url" {
   value = module.platform.hosting_url
 }
 
-# Read by the run's steps (cloud/deploy/steps/infra.sh).
 output "services" {
   value = module.platform.services
 }

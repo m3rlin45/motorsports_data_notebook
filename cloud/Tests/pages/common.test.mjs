@@ -1,6 +1,3 @@
-// The sign-in host's shared script (cloud/signin_web/common.js) outside a browser. A page loads it
-// as a plain script, so it is read here as text into a context of its own, given the browser's
-// base64 functions. Run by `just cloud-pages-test` and by build-cloud.yml.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,7 +8,6 @@ vm.runInContext(readFileSync(new URL("../../signin_web/common.js", import.meta.u
   filename: "common.js",
 });
 
-// What the page sends of a credential: its JSON text, as the service reads it.
 const sent = (credential) => JSON.parse(JSON.stringify(page.credentialJson(credential)));
 
 const bytes = (...values) => Uint8Array.from(values).buffer;
@@ -24,7 +20,6 @@ const authenticatorData = bytes(11, 12, 13);
 const signature = bytes(14, 15, 16);
 const userHandle = bytes(17, 18, 19);
 
-// A registration's answer and an assertion's as a browser's toJSON() writes them.
 const registered = {
   id: text(rawId),
   rawId: text(rawId),
@@ -47,7 +42,6 @@ const asserted = {
   clientExtensionResults: {},
 };
 
-// A credential's own members, as a browser's object has them; `toJSON` is given or left out.
 function registration({ toJSON, extensions = true, transports = true } = {}) {
   const response = { clientDataJSON: clientData, attestationObject: attestation };
   if (transports) {
@@ -71,8 +65,6 @@ function credential(response, { toJSON, extensions }) {
   return made;
 }
 
-// The passkey library's own JSON types (ASP.NET Core Identity 10, IdentityJsonSerializerContext)
-// refuse an answer that lacks one of these, or has null for it.
 const needed = ["id", "type", "clientExtensionResults", "response"];
 const neededOfRegistration = ["clientDataJSON", "attestationObject"];
 const neededOfAssertion = ["clientDataJSON", "authenticatorData", "signature"];
@@ -94,9 +86,6 @@ test("a credential with no toJSON() is written from its own members", () => {
 });
 
 test("a complete toJSON() is sent exactly as it was written", () => {
-  // As a browser writes them, with members the page would not write by hand, and own members that
-  // differ from what toJSON() wrote: what toJSON() wrote is what is sent. A browser leaves out an
-  // attachment it does not know.
   const browserRegistered = {
     ...registered,
     response: { ...registered.response, authenticatorData: text(authenticatorData), publicKeyAlgorithm: -7 },
@@ -110,7 +99,6 @@ test("a complete toJSON() is sent exactly as it was written", () => {
 });
 
 test("a toJSON() that leaves out clientExtensionResults has them from the credential", () => {
-  // As on staging: the device saved the passkey, and the library refused the answer for this.
   const json = sent(registration({ toJSON: () => without(registered, "clientExtensionResults") }));
   assert.deepEqual(json.clientExtensionResults, { credProps: { rk: true } });
   assert.deepEqual(json, registered);
@@ -134,7 +122,6 @@ test("an assertion with a null user handle sends none, and never an empty one", 
   const noHandle = { ...asserted, response: without(asserted.response, "userHandle") };
   assert.deepEqual(sent(assertion({ handle: null })), noHandle);
   assert.deepEqual(sent(assertion({ toJSON: () => noHandle, handle: null })), noHandle);
-  // A null the browser wrote is kept: the library takes the member absent or null.
   const nullHandle = { ...asserted, response: { ...asserted.response, userHandle: null } };
   assert.deepEqual(sent(assertion({ toJSON: () => nullHandle })), nullHandle);
   assertComplete(sent(assertion({ handle: null })), neededOfAssertion);
@@ -151,8 +138,6 @@ test("a stand-in with no getClientExtensionResults() and no getTransports() does
 });
 
 test("a stand-in whose members refuse to be read, as the browser's own prototype's do, does not throw", () => {
-  // An object given the browser's prototype has its getters and methods, which throw on any
-  // object but the browser's own.
   const refuse = () => {
     throw new TypeError("'get authenticatorAttachment' called on an object that does not implement interface PublicKeyCredential.");
   };

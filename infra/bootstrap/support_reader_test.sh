@@ -14,8 +14,6 @@ readonly work
 trap 'rm -rf "$work"' EXIT
 
 readonly ADDRESS="owner@example.com"
-# What the stand-in gcloud hands out as its database login token, from a file, so that no other
-# process of the run has it in its environment.
 readonly STAND_IN_LOGIN_TOKEN="ya29.stand-in-login-token"
 failures=0
 
@@ -31,18 +29,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-ins need, and nothing else: so that a tool this machine
-# has (psql, say) can be taken away by leaving its stand-in out.
 mkdir -p "$work/system" "$work/bin"
 for tool in bash cat grep mktemp python3 rm sed seq sleep; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: signed in as $ACCOUNT; the instance's users are those listed in $work/users, a name and
-# a type to a line, tab between, as `--format='value(name,type)'` gives them (a built-in user has
-# no type); a create or delete says the address back, as gcloud does, and fails if $FAILS names
-# the subcommand; the login token command answers what $TOKEN_FILE holds, and with $NO_TOKEN
-# "fails" it fails, or with "empty" answers nothing. It hands out no other token.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
@@ -70,9 +61,6 @@ case "$1 $2 $3" in
 esac
 STUB
 
-# The proxy: writes its environment to $work/proxy-environment, listens on the port it is given
-# until it is stopped, and says so in $work/proxy; with $PROXY_FAILS it says the address it was
-# given, and ends at once.
 cat > "$work/bin/cloud-sql-proxy" <<'STUB'
 #!/usr/bin/env bash
 echo "cloud-sql-proxy $*" >> "$CALLS"
@@ -96,9 +84,6 @@ trap 'kill "$listener"; echo stopped > "$PROXY_STATE"; exit 0' TERM
 wait
 STUB
 
-# psql: what it was asked, its environment in $work/psql-environment, and a line that names the
-# user, as an error of the server's might; with $PSQL_SHOWS_PASSWORD it also prints its password,
-# as a file that reads its environment could.
 cat > "$work/bin/psql" <<'STUB'
 #!/usr/bin/env bash
 echo "psql $*" >> "$CALLS"
@@ -109,7 +94,6 @@ STUB
 chmod +x "$work/bin/"*
 echo "$STAND_IN_LOGIN_TOKEN" > "$work/token"
 
-# run ACTION ENVIRONMENT [ARGUMENT]: the script, with what it printed in $work/out.
 run() {
   : > "$work/calls"
   : > "$work/proxy-environment"
@@ -121,13 +105,10 @@ run() {
 }
 
 called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
-# holds FILE TEXT: the file holds the text.
 holds() { grep --quiet --fixed-strings -- "$2" "$1"; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 not() { ! "$@"; }
 
-# users [NAME TYPE]...: the instance's users, our web server's login always among them, as a
-# Cloud SQL user of a service account is named.
 readonly SERVER="server@inferno-racing-staging.iam"
 users() {
   printf '%s\tCLOUD_IAM_SERVICE_ACCOUNT\n' "$SERVER" > "$work/users"
@@ -231,8 +212,6 @@ expect "sql FILE: never prints the token" not said "$STAND_IN_LOGIN_TOKEN"
 PSQL_SHOWS_PASSWORD=yes expect "sql FILE: a file that prints the password, runs" run sql staging "$work/check.sql"
 expect "sql FILE: what it printed is shown without the token" said "password: a token"
 expect "sql FILE: and never with it" not said "$STAND_IN_LOGIN_TOKEN"
-# A caller's shell that exports variables of the script's names, or a password of its own, carries
-# nothing to the proxy, and psql's password is the token.
 PGPASSWORD="the caller's password" LOGIN_TOKEN="the caller's token" \
   expect "sql FILE: with PGPASSWORD and LOGIN_TOKEN exported by the caller, runs" run sql staging "$work/check.sql"
 expect "sql FILE: the proxy ran, so its environment was seen (exported)" holds "$work/proxy-environment" "PATH"

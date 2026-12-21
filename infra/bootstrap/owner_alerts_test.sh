@@ -34,20 +34,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-in need, and nothing else.
 mkdir -p "$work/system" "$work/bin" "$work/state"
 for tool in bash cat date grep head mktemp mv python3 rm sed sort; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud, over the files of $STATE, each a line a thing, its fields between "|" as the script's
-# formats ask: policies (name, label mails, display name, channels joined by ","), channels (name,
-# type, label mails),
-# executions (completion time and "failed" or "succeeded", as the script's format gives them; a
-# running execution has no completion time). A create or update keeps a copy of the file it was given in
-# content, its mode in content-mode and its path in content-path; a create fails, saying the
-# address back as an error of Google's might, when $FAILS is "create". describe answers $ENABLED
-# and $VERIFICATION.
 cat > "$work/bin/gcloud" << 'STUB'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
@@ -121,13 +112,8 @@ esac
 STUB
 chmod +x "$work/bin/"*
 
-# A time N hours ago, as Cloud Run writes a completion time.
 ago() { date -u -d "-$1 hours" +%Y-%m-%dT%H:%M:%S.123456Z; }
 
-# A project with both alerts, with the channels given ("" for none), and no owner's channel; the
-# job last finished an hour ago ($last_finish), and an execution is running. Beside them, an alert
-# and two channels that are not the script's: the off switch's, with its Pub/Sub channel, and an
-# email channel with no label.
 last_finish=""
 readonly OTHERS_POLICY="projects/p/alertPolicies/9|||projects/p/notificationChannels/5"
 readonly OTHERS_CHANNELS=$'projects/p/notificationChannels/5|pubsub|\nprojects/p/notificationChannels/6|email|'
@@ -140,7 +126,6 @@ fresh() {
   rm -f "$work/state/content" "$work/state/content-mode" "$work/state/content-path"
 }
 
-# run ACTION ENVIRONMENT [INPUT]: the script, the input on its stdin, what it printed in $work/out.
 run() {
   : > "$work/calls"
   local status=0
@@ -148,7 +133,6 @@ run() {
     "$HERE/owner_alerts.sh" "$1" "$2" > "$work/out" 2>&1 || status=$?
   return "$status"
 }
-# fails ...: run fails.
 fails() { ! run "$@"; }
 
 called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
@@ -157,13 +141,10 @@ holds() { grep --quiet --fixed-strings -- "$2" "$1"; }
 not() { ! "$@"; }
 count() { grep -c --fixed-strings -- "$1" "$work/calls" || true; }
 channels() { grep -c -F '|email|owner' "$work/state/channels" || true; }
-# Neither what it printed nor any command line holds the address.
 unseen() { not grep --quiet --fixed-strings -- "$1" "$work/out" "$work/calls"; }
-# The file the address was sent in was the user's alone, and is gone.
 content_gone() { [[ "$(cat "$work/state/content-mode")" == 0o600 && ! -e "$(cat "$work/state/content-path")" ]]; }
 owner_channel() { echo "$CHANNEL|email|owner" >> "$work/state/channels"; }
 
-# --- make ---------------------------------------------------------------------------------------
 
 fresh
 expect "make makes the owner's channel" run make staging "$ADDRESS"
@@ -232,7 +213,6 @@ expect "a create that fails fails make" create_fails
 masked_error() { said "INVALID_ARGUMENT: the owner's address" && unseen "$ADDRESS" && content_gone; }
 expect "  and what Google said is shown without the address" masked_error
 
-# --- check --------------------------------------------------------------------------------------
 
 fresh "$CHANNEL" "$CHANNEL"
 owner_channel
@@ -281,7 +261,6 @@ fresh
 expect "check fails without the alerts (the switch off)" fails check production
 expect "  loudly" said "are not both there"
 
-# --- remove -------------------------------------------------------------------------------------
 
 fresh "$CHANNEL" "$CHANNEL"
 owner_channel
@@ -296,13 +275,11 @@ expect "  and deletes nothing" deleted_nothing
 expect "an unknown environment is refused" fails check desks
 expect "an unknown action is refused" fails send staging
 
-# --- OpenTofu neither holds nor reads the channel ---------------------------------------------------
 
 ROOT="$(cd "$HERE/../.." && pwd)"
 readonly ROOT
 : > "$work/out"
 
-# ignores_channels FILE: every alert declared in the file ignores its channels, and there are two.
 ignores_channels() {
   local line in_policy="" policies=0 ignoring=0
   while IFS= read -r line; do
@@ -318,8 +295,6 @@ ignores_channels() {
   [[ $policies -eq 2 && $ignoring -eq $policies ]]
 }
 
-# reads_a_channel FOLDER: an OpenTofu file under it reads a notification channel, whose address a
-# data source would copy into the state.
 reads_a_channel() {
   grep --recursive --quiet --extended-regexp --include='*.tf' --include='*.tftest.hcl' --exclude-dir=.terraform -- \
     '^[[:space:]]*(data|ephemeral)[[:space:]]+"google_monitoring_notification_channel"' "$1"

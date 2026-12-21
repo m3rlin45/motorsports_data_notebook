@@ -20,7 +20,6 @@
         </StackPanel>
         <CheckBox DockPanel.Dock="Right" Content="Whole-lap reference" IsChecked="{Binding Regions.ShowWholeLap}" IsEnabled="{Binding CanShowWholeLap}" Margin="0,0,16,0"
                   ToolTip.Tip="With regions ticked: draw the whole-lap result behind theirs, for reference. One session only: two sessions are compared with each other, without it" />
-        <!-- The title gives way (ellipsis) before the region tag does. -->
         <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left">
           <TextBlock Grid.Column="0" Classes="title" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                      Text="{Binding Spec.Title, FallbackValue='Roll gradient', TargetNullValue='Roll gradient'}" />

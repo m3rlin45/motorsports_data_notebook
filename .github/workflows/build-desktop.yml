@@ -71,8 +71,6 @@ jobs:
         working-directory: desktop_app
         run: uv run pyinstaller --clean --noconfirm inferno_analyzer.spec
 
-      # The build succeeds even when the bundle cannot start, so launch it and
-      # require the main window. A crash on start leaves no window.
       - name: Smoke test
         run: |
           xvfb-run -a bash -c '

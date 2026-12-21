@@ -18,7 +18,6 @@ case "${1:-}" in
     ;;
 esac
 
-# The login's token is held in memory for this run and is never printed or written.
 call() {
   curl --silent --show-error --fail-with-body \
     --header "Authorization: Bearer $(gcloud auth print-access-token)" \
@@ -26,7 +25,6 @@ call() {
     "https://firebasehosting.googleapis.com/v1beta1/projects/${PROJECT_ID}/$1"
 }
 
-# Every site of the project: the default one, whose id is the project's, and any other.
 sites="$(call sites | jq --raw-output '.sites[]?.name | sub(".*/"; "")')"
 [[ -n "$sites" ]] || { echo "${PROJECT_ID}: no Hosting site"; exit 1; }
 

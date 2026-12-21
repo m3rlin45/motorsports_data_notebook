@@ -25,7 +25,6 @@ mock_provider "google-beta" {
 }
 mock_provider "time" {}
 
-# Staging as it is declared (main.tf): what the run's steps will read.
 run "staging_has_the_sign_in_host" {
   command = plan
 
@@ -54,7 +53,6 @@ run "staging_has_the_sign_in_host" {
     error_message = "Staging's services would not be told that they are staging's."
   }
 
-  # Where the mail key is kept is the sign-in service's to know, and not the web server's.
   assert {
     condition = (
       startswith(split(" ", output.settings)[0], "server=") && !strcontains(split(" ", output.settings)[0], "MAIL_KEY_SECRET=")
@@ -64,7 +62,6 @@ run "staging_has_the_sign_in_host" {
     error_message = "Staging's sign-in service would not be told where the mail key is kept, or the web server would."
   }
 
-  # The key's slot is there, and what the sign-in service is told is that slot.
   assert {
     condition = (
       module.platform.mail_key_secret == "projects/inferno-racing-staging/secrets/resend-api-key"
@@ -84,9 +81,6 @@ run "staging_has_the_sign_in_host" {
   }
 }
 
-# The module with the switch on: the job runner (#434 B8), a job under its own account and login,
-# told the database and the environment, started every hour by Cloud Scheduler as an account that
-# may start that one job and do nothing else.
 run "the_job_runner_runs_hourly_as_itself" {
   command = plan
 
@@ -145,7 +139,6 @@ run "the_job_runner_runs_hourly_as_itself" {
     error_message = "The job runner does not reach the database by Cloud Run's Cloud SQL socket."
   }
 
-  # Until a run gives it the image, the job is Google's sample, which opens no database.
   assert {
     condition = (
       google_cloud_run_v2_job.jobs[0].template[0].template[0].containers[0].image == "us-docker.pkg.dev/cloudrun/container/job"
@@ -163,7 +156,6 @@ run "the_job_runner_runs_hourly_as_itself" {
     error_message = "The job runner would run as several tasks, or a failed run would be run again by itself."
   }
 
-  # Its account holds the database's two rules, project-wide, and nothing else.
   assert {
     condition = toset([
       for rule in google_project_iam_member.database_access : rule.role if rule.member == "serviceAccount:jobrunner@example.iam.gserviceaccount.com"
@@ -171,7 +163,6 @@ run "the_job_runner_runs_hourly_as_itself" {
     error_message = "The job runner's account does not hold the database's two rules, or holds another project-wide role."
   }
 
-  # The scheduler's account may start the job, on that job alone, and holds no project-wide role.
   assert {
     condition = (
       google_cloud_run_v2_job_iam_member.scheduler_starts_jobs[0].name == "jobs"
@@ -191,7 +182,6 @@ run "the_job_runner_runs_hourly_as_itself" {
     error_message = "Cloud Scheduler's API is not turned on, or its identity is not asked for, or the API would be turned off with the switch."
   }
 
-  # The instance cap and hourly schedule bound ceremony intake in cloud/Tests/SweepLimitTests.cs.
   assert {
     condition     = google_cloud_run_v2_service.sign_in[0].template[0].scaling[0].max_instance_count == 2
     error_message = "The sign-in instance cap changed. Recheck how many ceremonies a sweep needs to delete between runs."
@@ -210,9 +200,6 @@ run "the_job_runner_runs_hourly_as_itself" {
   }
 }
 
-# The owner hears when the job runner stops (#433, ruling 111; runner_alert.tf): one mail when an
-# execution fails, one when none has finished for three and a half hours, each once an incident,
-# and no channel declared, so that the owner's address is in no file, plan or state.
 run "the_owner_hears_when_the_job_runner_stops" {
   command = plan
 
@@ -290,8 +277,6 @@ run "the_owner_hears_when_the_job_runner_stops" {
   }
 }
 
-# The module with the switch on: the operator's commands (#434 B9, B10), each a job of the
-# sign-in service's code under its account and its login, told the database and the environment.
 run "the_operators_commands_are_the_sign_in_services" {
   command = plan
 
@@ -372,9 +357,6 @@ run "the_mail_key_is_read_by_the_sign_in_service_alone" {
     }
   }
 
-  # The API and the secret are one each, at index 0 of a count: staging's secret holds the real
-  # key and is kept from deletion, so neither address may move (a for_each, a rename, a second
-  # instance), whatever asks for the slot.
   assert {
     condition = (
       length(google_project_service.mail_key) == 1
@@ -409,8 +391,6 @@ run "the_mail_key_is_read_by_the_sign_in_service_alone" {
     error_message = "The sign-in service's account is not granted the secret accessor role on the mail key's secret alone, as one member of one role."
   }
 
-  # Project-wide, the sign-in service's account holds the database's two rules and no other, and
-  # no project-wide rule gives anyone a secret: the key is read on its secret alone.
   assert {
     condition = toset([
       for rule in google_project_iam_member.database_access : rule.role if rule.member == "serviceAccount:signin@example.iam.gserviceaccount.com"
@@ -426,8 +406,6 @@ run "the_mail_key_is_read_by_the_sign_in_service_alone" {
     error_message = "A project-wide rule gives a right on secrets."
   }
 
-  # The sign-in service's program is told where the key is kept, by a name known before an apply;
-  # the web server is not.
   assert {
     condition = (
       local.program_settings["signin"]["MAIL_KEY_SECRET"] == "projects/example/secrets/resend-api-key"
@@ -437,9 +415,6 @@ run "the_mail_key_is_read_by_the_sign_in_service_alone" {
   }
 }
 
-# The module with the switch on and the mail key's slot asked for besides (production's `mail_key`,
-# left on when its switch is turned on): the same one API, one secret and one grant at the same
-# addresses, and the sign-in service told where the key is, as with the switch alone.
 run "the_slot_asked_for_beside_the_switch_changes_nothing" {
   command = plan
 
@@ -471,8 +446,6 @@ run "the_slot_asked_for_beside_the_switch_changes_nothing" {
   }
 }
 
-# The module with the switch on: the off switch disables both sites, since its alert sums the
-# project's bytes and names no site (#434 B10).
 run "the_off_switch_covers_every_site" {
   command = plan
 
@@ -498,8 +471,6 @@ run "the_off_switch_covers_every_site" {
   }
 }
 
-# The module with the switch on: the database as #434 B10 declares it. Each line here is a rule
-# that a later change could drop without any plan complaining.
 run "the_database_is_as_declared" {
   command = plan
 
@@ -560,8 +531,6 @@ run "the_database_is_as_declared" {
     error_message = "The database can be deleted, or has no backups with point-in-time recovery."
   }
 
-  # The logins: service accounts, none with a password, and the setup login alone in the role
-  # that makes roles.
   assert {
     condition = alltrue([
       for login in google_sql_user.login :
@@ -587,7 +556,6 @@ run "the_database_is_as_declared" {
     error_message = "A database login's account holds a role beyond reaching the instance and signing in."
   }
 
-  # The two steps: each a job under its own login, never run a second time by itself.
   assert {
     condition = {
       for step, job in google_cloud_run_v2_job.database_step :
@@ -616,8 +584,6 @@ run "the_database_is_as_declared" {
     error_message = "A failed step on the database would be run again by itself."
   }
 
-  # What the deploy step tells each service's revisions of the database and of the environment,
-  # and the sign-in service's where the mail key is kept.
   assert {
     condition = output.settings == join(" ", [
       "server=DATABASE_INSTANCE=${output.database},DATABASE_NAME=inferno,DATABASE_USER=account@project.iam,INFERNO_ENVIRONMENT=staging",
@@ -677,8 +643,6 @@ run "the_ledger_keeps_each_entry_a_year" {
     error_message = "OpenTofu would empty the ledger's bucket to remove it."
   }
 
-  # A retention policy deletes nothing: one rule deletes each entry, and only once its retention
-  # is over, so that the rule never meets an object still held.
   assert {
     condition = (
       length(google_storage_bucket.ledger[0].lifecycle_rule) == 1
@@ -697,10 +661,6 @@ run "the_ledger_keeps_each_entry_a_year" {
   }
 }
 
-# The module with the switch on: the operator's log (operator_log.tf), as the ledger is held: in
-# Tokyo, by IAM alone and never public; every entry kept 180 days, the policy not locked (locking is
-# production's switch's to decide), and deleted by one lifecycle rule the day after; never emptied
-# by OpenTofu; and the sign-in service's account the one member, which may create objects alone.
 run "the_operators_log_keeps_each_entry_180_days" {
   command = plan
 
@@ -748,8 +708,6 @@ run "the_operators_log_keeps_each_entry_180_days" {
   }
 }
 
-# A revision is told one of the two deployed environments the image knows by name
-# (cloud/Service/Deployment.cs); a plan for any other name stops before it reaches a service.
 run "an_unknown_environment_is_refused" {
   command = plan
 
@@ -899,8 +857,6 @@ run "the_master_tool_is_behind_iap" {
     error_message = "The pipeline may not sign as itself, or may sign as another account."
   }
 
-  # The master tool's account holds the two roles a database login holds, to reach the instance and
-  # sign in as itself (database.tf), and no other role of the project's.
   assert {
     condition = toset([
       for grant in google_project_iam_member.database_access : grant.role if grant.member == "serviceAccount:master@example.iam.gserviceaccount.com"
@@ -908,8 +864,6 @@ run "the_master_tool_is_behind_iap" {
     error_message = "The master tool's account does not hold exactly a database login's two roles."
   }
 
-  # The service is told the database, its own login and the environment, and not where the mail
-  # key is kept.
   assert {
     condition = local.service_settings["master"] == {
       DATABASE_INSTANCE   = google_sql_database_instance.main[0].connection_name
@@ -921,9 +875,6 @@ run "the_master_tool_is_behind_iap" {
     error_message = "The master tool is not told the database, its own login, the environment and the job it starts, and nothing else."
   }
 
-  # The master tool's account may start operator-action and no other job (#434 B9; slice 8,
-  # part C): the one Cloud Run right it holds, on that one job, with no override of its program
-  # or arguments (run.invoker has run.jobs.run, not run.jobs.runWithOverrides).
   assert {
     condition = (
       length(google_cloud_run_v2_job_iam_member.master_starts_operator_action) == 1
@@ -936,8 +887,6 @@ run "the_master_tool_is_behind_iap" {
     error_message = "The master tool's account may not start operator-action alone, or holds another Cloud Run right."
   }
 
-  # master-enrol (#434 B9; slice 8, piece B2): a job of the master tool's code under its account
-  # and its login, reaching the database by Cloud Run's socket, never run again by itself.
   assert {
     condition = (
       length(google_cloud_run_v2_job.master_enrol) == 1

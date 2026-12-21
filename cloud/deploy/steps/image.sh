@@ -10,6 +10,5 @@ else
   docker push --quiet "$IMAGE:$COMMIT"
 fi
 
-# The image by its digest, which is what is deployed: a tag can be moved, a digest cannot.
 docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$COMMIT" > "$RUN_DIR/image"
 echo "image: $(cat "$RUN_DIR/image")"

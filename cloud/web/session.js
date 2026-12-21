@@ -38,13 +38,10 @@ async function post(path, body, mark = null) {
   return { status: response.status, body: response.ok ? await response.json() : null };
 }
 
-// A mark is base64url of a SHA-256: 43 characters.
 function isMark(text) {
   return typeof text === "string" && /^[A-Za-z0-9_-]{43}$/.test(text);
 }
 
-// The kept mark; null when there is none, or what is kept is not a mark (it is then removed), or
-// the browser keeps nothing for this site.
 function keptMark() {
   try {
     const mark = localStorage.getItem(markKey);
@@ -62,9 +59,6 @@ function keepMark(mark) {
   localStorage.setItem(markKey, mark);
 }
 
-// Removes the kept mark if it is still `mark`, and says whether it is gone. Another tab may have
-// kept a new session's mark, or removed it, since this page loaded; what it kept is not this page's
-// to remove.
 function forgetMarkIf(mark) {
   if (keptMark() !== mark) {
     return false;
@@ -72,13 +66,10 @@ function forgetMarkIf(mark) {
   try {
     localStorage.removeItem(markKey);
   } catch {
-    // Nothing can be kept where storage is refused, so nothing is left to remove.
   }
   return true;
 }
 
-// Whether the kept mark is no longer `mark`, the one the page loaded with: another tab has signed
-// out, or in, since.
 function markMoved(mark) {
   return keptMark() !== mark;
 }
@@ -92,11 +83,6 @@ function reload() {
   }
 }
 
-// Reloads the page whenever the kept mark is no longer `current()`, the mark of the session it
-// shows (null when it shows none). Another tab's change is told at once by a "storage" event (with
-// no key when the whole storage was cleared). A tab that was asleep (frozen, or in the back-forward
-// cache) is told nothing, so the mark is looked at again whenever the page is shown, and before
-// every request it sends with a mark (markMoved).
 function watchMark(current) {
   const check = () => {
     if (markMoved(current())) {
@@ -116,7 +102,6 @@ function watchMark(current) {
   });
 }
 
-// An origin of http or https, or null: nothing else is navigated to.
 function originOf(text) {
   try {
     const url = new URL(text);
@@ -126,9 +111,6 @@ function originOf(text) {
   }
 }
 
-// Why this browser cannot start a sign-in here, by the name of the page's message for it, or
-// null. crypto.subtle exists only in a secure context (https, or localhost); a browser can refuse
-// a site its storage.
 function cannotSignIn() {
   if (!window.crypto?.subtle) {
     return "noCrypto";

@@ -1,16 +1,4 @@
-# What #434 adds to an environment, all of it behind one switch (var.identity; #433, ruling 57).
-#
-# Today that is the sign-in service, the Hosting site in front of it and the operator's commands
-# (#434 B2, B9, B10). With the switch off nothing in this file exists: it is absent from the plan,
-# not declared and disabled, so a second plan stays clean, and the run takes no step for it (the
-# module's `services`, `sites` and `commands` outputs are what the steps read). The one exception
-# is the mail key's slot, which `mail_key` asks for ahead of the switch (below).
-#
-# The service and the site have the shapes of the web server's and of its site (main.tf).
 
-# The sign-in service runs as an account of its own. It has no roles but the two that let it sign
-# in to the database (database.tf), and the right to read the mail key's secret, on that secret
-# alone (below).
 resource "google_service_account" "sign_in" {
   count = var.identity ? 1 : 0
 
@@ -38,14 +26,12 @@ resource "google_service_account" "sign_in" {
 # reads the key and nothing can prove it. Both keep `count`, so that staging's addresses
 # (mail_key[0]) never move: its secret holds the real key and is kept from deletion.
 
-# The API is switched on with the secret's slot, not for every environment (main.tf's list is).
 resource "google_project_service" "mail_key" {
   count = (var.identity || var.mail_key) ? 1 : 0
 
   project = var.project_id
   service = "secretmanager.googleapis.com"
 
-  # An API is never switched off by removing it from here: that is done by hand, knowingly.
   disable_on_destroy = false
 }
 
@@ -59,7 +45,6 @@ resource "google_secret_manager_secret" "mail_key" {
     auto {}
   }
 
-  # It holds the owner's key: OpenTofu does not delete it.
   deletion_protection = true
 
   depends_on = [google_project_service.mail_key]
@@ -79,14 +64,8 @@ resource "google_secret_manager_secret_iam_member" "sign_in_reads_mail_key" {
 }
 
 locals {
-  # Where the mail key is kept, the secret's resource name, where the environment has the slot;
-  # nothing where it has none. Made of what is known before an apply, so that a plan shows it
-  # whole (the module's `mail_key_secret` output; envs/*/tests hold each environment to it).
   mail_key_secret = join("", [for secret in google_secret_manager_secret.mail_key : "projects/${var.project_id}/secrets/${secret.secret_id}"])
 
-  # What the sign-in service's program is told of mail (cloud/SignIn/MailKeySecret.cs): where the
-  # key is kept. A service's revisions by the deploy step, a command by its job, as the database's
-  # settings are (database.tf, program_settings).
   mail_settings = var.identity ? { MAIL_KEY_SECRET = local.mail_key_secret } : {}
 }
 
@@ -97,11 +76,9 @@ resource "google_cloud_run_v2_service" "sign_in" {
   location = var.region
   name     = "signin"
 
-  # Open to the public, as the web server is, by the same switch (main.tf).
   ingress              = "INGRESS_TRAFFIC_ALL"
   invoker_iam_disabled = true
 
-  # The service holds nothing; the pipeline's identity may replace it.
   deletion_protection = false
 
   template {
@@ -113,8 +90,6 @@ resource "google_cloud_run_v2_service" "sign_in" {
     }
 
     containers {
-      # Google's sample container, until the first run of the pipeline deploys the image and the
-      # command that makes it the sign-in service (see ignore_changes).
       image = "us-docker.pkg.dev/cloudrun/container/hello"
 
       resources {
@@ -130,9 +105,6 @@ resource "google_cloud_run_v2_service" "sign_in" {
   }
 
   lifecycle {
-    # The service does not start where it is told its environment and its database and not where
-    # the mail key is kept (#434, slice 5): it is never planned without the key's slot and the
-    # reference to it, whatever a later change to this file does to either.
     precondition {
       condition     = length(google_secret_manager_secret.mail_key) == 1 && local.mail_key_secret != "" && lookup(local.mail_settings, "MAIL_KEY_SECRET", "") == local.mail_key_secret
       error_message = "The sign-in service is planned without the mail key's slot, or without being told where it is kept: it would not start."
@@ -155,9 +127,6 @@ resource "google_cloud_run_v2_service" "sign_in" {
   depends_on = [google_project_service.api]
 }
 
-# The sign-in host's site. A site's id is one name among every Firebase project there is and
-# cannot be changed afterwards; it answers at <project>-auth.web.app. What it serves is
-# cloud/signin_web/ and its rule in cloud/firebase.json, released by the pipeline.
 resource "google_firebase_hosting_site" "sign_in" {
   provider = google-beta
   count    = var.identity ? 1 : 0
@@ -177,7 +146,6 @@ resource "google_firebase_hosting_custom_domain" "sign_in" {
   custom_domain   = each.value.name
   redirect_target = each.value.redirect_target
 
-  # The DNS records are made by the owner, later; an apply does not wait for them.
   wait_dns_verification = false
 }
 
@@ -206,7 +174,6 @@ resource "google_cloud_run_v2_job" "command" {
   location = var.region
   name     = each.key
 
-  # The job holds nothing; the pipeline's identity may replace it.
   deletion_protection = false
 
   template {
@@ -219,7 +186,6 @@ resource "google_cloud_run_v2_job" "command" {
       timeout     = "300s"
 
       containers {
-        # Google's sample job, until a run sets the image and the command (see ignore_changes).
         image = "us-docker.pkg.dev/cloudrun/container/job"
 
         resources {
@@ -242,9 +208,6 @@ resource "google_cloud_run_v2_job" "command" {
           }
         }
 
-        # The operator's log's bucket, which break-glass writes its entries to, and
-        # support-person remove an entry of each break-glass it ends
-        # (cloud/SignIn/OperatorLog.cs); told to every command, as the rest is.
         env {
           name  = "INFERNO_OPERATOR_LOG"
           value = google_storage_bucket.operator_log[0].name

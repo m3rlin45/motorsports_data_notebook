@@ -1,4 +1,3 @@
-# Python
 __pycache__/
 .coverage
 coverage_html/
@@ -24,7 +23,6 @@ wheels/
 .cache/
 pypi/
 
-# Virtual environments
 .env
 .venv
 env/
@@ -33,33 +31,26 @@ ENV/
 env.bak/
 venv.bak/
 
-# Jupyter
 .ipynb_checkpoints
 */.ipynb_checkpoints/*
 
-# IDEs
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# OS
 .DS_Store
 Thumbs.db
 
-# User workspace - this is where users work!
 workspace/
 !workspace/.gitkeep
 
-# Data files
 *.csv
 *.parquet
-# ...except the committed tire dataset and the surveyed track tables (#251)
 !data/tire_dataset/**/*.parquet
 !data/lapsim/survey/*.csv
 
-# JupyterLite build output
 dist/
 _output/
 
@@ -68,14 +59,10 @@ _output/
 desktop_app/.wine_build/
 desktop_app_driver/.wine_build/
 
-# Claude Code
 .claude/settings.local.json
 
-# Session analysis state
 .session-analysis/
 
-# OpenTofu (infra/): state and variable files never enter the repository (#449 A4). The state
-# is in each environment's bucket; nothing needs a variable file.
 .terraform/
 *.tfstate
 *.tfstate.*

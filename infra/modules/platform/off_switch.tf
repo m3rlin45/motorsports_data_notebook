@@ -54,10 +54,7 @@ resource "time_sleep" "off_switch_identities_settle" {
   depends_on = [google_project_service_identity.off_switch]
 }
 
-# --- The workflow and its identity ---------------------------------------------------------------
 
-# The switch's identity can change this project's Hosting sites and do nothing else: releasing
-# "disabled" is a change to a site, and Hosting has no narrower permission.
 resource "google_service_account" "hosting_off" {
   project      = var.project_id
   account_id   = "hosting-off-switch"
@@ -95,7 +92,6 @@ resource "google_workflows_workflow" "hosting_off" {
   depends_on = [time_sleep.off_switch_identities_settle]
 }
 
-# --- From the alert to the workflow --------------------------------------------------------------
 
 resource "google_pubsub_topic" "hosting_off" {
   project = var.project_id
@@ -113,8 +109,6 @@ resource "google_monitoring_notification_channel" "hosting_off" {
   depends_on = [google_project_service.off_switch_api]
 }
 
-# Cloud Monitoring publishes as its own service agent, which exists once the project has a
-# Pub/Sub notification channel.
 resource "google_pubsub_topic_iam_member" "monitoring_publishes" {
   project = var.project_id
   topic   = google_pubsub_topic.hosting_off.name
@@ -124,7 +118,6 @@ resource "google_pubsub_topic_iam_member" "monitoring_publishes" {
   depends_on = [google_monitoring_notification_channel.hosting_off]
 }
 
-# The trigger's identity can start a workflow and do nothing else.
 resource "google_service_account" "hosting_off_trigger" {
   project      = var.project_id
   account_id   = "hosting-off-trigger"
@@ -164,7 +157,6 @@ resource "google_eventarc_trigger" "hosting_off" {
   ]
 }
 
-# --- The alert -----------------------------------------------------------------------------------
 
 resource "google_monitoring_alert_policy" "hosting_bytes" {
   project      = var.project_id

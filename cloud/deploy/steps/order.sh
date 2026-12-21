@@ -5,7 +5,6 @@
 . cloud/deploy/steps/lib.sh
 set -o pipefail
 
-# The web server, which every environment has and every run deploys, says what is serving.
 url="$(gcloud run services describe server --project="$PROJECT_ID" --region="$REGION" \
   --format='value(status.url)' 2>/dev/null || true)"
 if [[ -z "$url" ]]; then

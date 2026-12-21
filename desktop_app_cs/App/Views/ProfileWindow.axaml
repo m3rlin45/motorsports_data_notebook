@@ -6,11 +6,6 @@
         x:DataType="vm:MainWindowViewModel"
         Title="Vehicle profile" Width="640" Height="460" MinWidth="560" MinHeight="380" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource AppPageBrush}">
-  <!--
-    Channel names, motion ratios, track widths and thresholds are set once per
-    vehicle, so they live here rather than taking a third of the main window.
-    The window is not modal: the charts behind it update as the values change.
-  -->
   <DockPanel Margin="16">
     <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,12">
       <TextBlock Classes="title" Text="Channel names and vehicle constants" />

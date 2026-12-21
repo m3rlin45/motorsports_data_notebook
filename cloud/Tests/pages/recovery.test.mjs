@@ -1,8 +1,3 @@
-// The sign-in host's two recovery pages (cloud/signin_web/recover.* and recovery.*) outside a
-// browser: each page's script runs after common.js in a context of its own, against the elements
-// its HTML file has (by id, hidden or not as the file says), a stand-in for fetch, and, for the
-// recovery page, a stand-in for the browser's passkey dialog. Run by `just cloud-pages-test` and
-// by build-cloud.yml.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,7 +5,6 @@ import vm from "node:vm";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
-// The elements a page's HTML has, by id: an element the script asks for that the page lacks fails.
 function elements(html) {
   const found = new Map();
   for (const [, tag, attributes] of html.matchAll(/<([a-z]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
@@ -37,10 +31,8 @@ function elements(html) {
   return found;
 }
 
-// A response as fetch gives one.
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
-// A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
 function load(page, { hash = "", answers = {}, create } = {}) {
   const found = elements(read(`${page}.html`));
   const sent = [];
@@ -53,7 +45,6 @@ function load(page, { hash = "", answers = {}, create } = {}) {
     URLSearchParams,
     console,
     Date,
-    // Timers are not run: a ceremony's renewal is minutes away and not what is tested here.
     setTimeout: () => 0,
     clearTimeout: () => {},
     document: {
@@ -93,7 +84,6 @@ function load(page, { hash = "", answers = {}, create } = {}) {
   return { found, sent, replaced, asked, shown: (id) => !found.get(id).hidden, text: (id) => found.get(id).textContent };
 }
 
-// Lets every awaited step of the page run.
 const settle = async () => {
   for (let i = 0; i < 20; i++) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -193,7 +183,6 @@ test("Use a different email reopens the form and sends only after a new submissi
 
 const options = { rp: { id: "auth.staging.inferno.racing" }, challenge: "AAAA", user: { id: "AAAA", name: "ada@example.com", displayName: "ada@example.com" } };
 
-// A credential as the browser's dialog hands one back.
 const credential = { id: "cred", toJSON: () => ({ id: "cred", rawId: "cred", type: "public-key", response: { clientDataJSON: "x", attestationObject: "y" }, clientExtensionResults: {} }) };
 
 test("the link's token is taken out of the address bar, opens the ceremony, and saves the new passkey", async () => {
@@ -215,7 +204,6 @@ test("the link's token is taken out of the address bar, opens the ceremony, and 
   assert.equal(page.found.get("save").disabled, false);
 
   page.found.get("save").fire("click");
-  // Made in the page's own context: compared as its JSON.
   assert.deepEqual(JSON.parse(JSON.stringify(page.asked)), [{ publicKey: { parsed: options } }]);
   await settle();
 

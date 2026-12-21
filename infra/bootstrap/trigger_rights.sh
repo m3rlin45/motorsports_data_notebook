@@ -29,7 +29,6 @@
 # a grant to the account on a bucket, a service account, the folder or the Organization.
 
 set -euo pipefail
-# A command that fails inside $(...) stops the script too.
 shopt -s inherit_errexit
 
 readonly ROLE_ID="triggerStarts"
@@ -54,7 +53,6 @@ case "$ACTION" in
   *) usage ;;
 esac
 
-# Every command names its project: the login's own default project is never used or changed.
 g() { gcloud --quiet "$@"; }
 
 readonly ROLE="projects/${PROJECT_ID}/roles/${ROLE_ID}"
@@ -66,18 +64,11 @@ if [[ ! "$PROJECT_NUMBER" =~ ^[0-9]+$ ]]; then
 fi
 readonly ACCOUNT="serviceAccount:${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com"
 
-# A read that failed stops the script, saying which. Each read is an assignment of its own, as
-# one inside another command's words ("<<< $(...)", an argument) sets no exit status and would
-# not stop it.
 unread() {
   echo "${PROJECT_ID}: $1 could not be read" >&2
   exit 1
 }
 
-# The roles the account holds on the project, one a line; one granted under a condition is
-# followed by " (under a condition)", so that it never matches the role itself. The whole policy
-# is read and the account's lines are chosen here, between "|", which no role or member holds;
-# the condition is read as "conditional" or nothing, never as its own text.
 held() {
   local policy role member condition
   policy="$(g projects get-iam-policy "$PROJECT_ID" --flatten='bindings[].members' \
@@ -94,10 +85,8 @@ held() {
   done <<< "$policy"
 }
 
-# holds ROLE ROLES: ROLES, one a line, has ROLE.
 holds() { grep --quiet --line-regexp --fixed-strings -- "$1" <<< "$2"; }
 
-# The custom role's state: "missing", "deleted", or its stage and its rights, "STAGE|RIGHTS".
 role_state() {
   local listed described deleted stage rights
   listed="$(g iam roles list --project="$PROJECT_ID" --show-deleted --format='value[separator="|"](name,deleted)')" ||
@@ -148,7 +137,6 @@ case "$ACTION" in
         echo "${PROJECT_ID}: role ${ROLE_ID} is at stage GA and holds ${RIGHT} alone"
         ;;
       *)
-        # A role at any stage but GA is not taken as usable: a disabled one grants nothing.
         IFS='|' read -r stage rights <<< "$state"
         g iam roles update "$ROLE_ID" --project="$PROJECT_ID" --permissions="$RIGHT" --stage=GA > /dev/null
         echo "${PROJECT_ID}: role ${ROLE_ID} was at stage ${stage:-none} holding ${rights:-nothing}; it is at stage GA with ${RIGHT} alone now"
@@ -164,7 +152,6 @@ case "$ACTION" in
       echo "${PROJECT_ID}: the account is given ${ROLE_ID}"
     fi
 
-    # The broad role goes only once the policy shows the narrow one held.
     roles="$(held)"
     if ! holds "$ROLE" "$roles"; then
       echo "${PROJECT_ID}: the account does not hold ${ROLE_ID} without a condition: ${BROAD} is left in place" >&2

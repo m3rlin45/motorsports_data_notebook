@@ -14,7 +14,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
-# Wine configuration
 export WINEPREFIX="$SCRIPT_DIR/.wine_build"
 export WINEARCH=win64
 export WINEDEBUG=-all
@@ -29,7 +28,6 @@ echo "========================================="
 echo " Inferno Analyzer Build (Wine)"
 echo "========================================="
 
-# Check dependencies
 for cmd in wine xvfb-run wget; do
     if ! command -v $cmd &> /dev/null; then
         echo "Error: $cmd is required but not installed."
@@ -38,16 +36,11 @@ for cmd in wine xvfb-run wget; do
     fi
 done
 
-# Use wine64 if available, otherwise wine
 WINE_CMD="wine"
 if command -v wine64 &> /dev/null; then
     WINE_CMD="wine64"
 fi
 
-# Wine Python needs valid console handles (stdin/stdout/stderr).
-# In non-interactive shells (CI, piped output, etc.), Wine can't obtain
-# Windows console handles, causing "init_sys_streams: Invalid handle".
-# Use `script` to allocate a pseudo-TTY so Wine gets valid handles.
 wine_python() {
     local cmd="$WINE_CMD \"$WINE_PYTHON\""
     local arg
@@ -57,14 +50,12 @@ wine_python() {
     script -qc "$cmd" /dev/null
 }
 
-# Initialize Wine prefix if needed
 if [ ! -d "$WINEPREFIX" ]; then
     echo "Initializing Wine prefix..."
     wineboot --init
     wineserver -w || sleep 5
 fi
 
-# Install Python if not present
 if [ ! -f "$WINE_PYTHON" ]; then
     echo "Downloading Python ${PYTHON_VERSION} installer..."
     wget -q --show-progress "$PYTHON_INSTALLER_URL" -O "/tmp/python-installer.exe"
@@ -79,7 +70,6 @@ if [ ! -f "$WINE_PYTHON" ]; then
         Include_test=0 \
         Include_doc=0
 
-    # Wait for installer to finish
     wineserver -w || sleep 10
 
     rm -f "/tmp/python-installer.exe"
@@ -92,22 +82,16 @@ if [ ! -f "$WINE_PYTHON" ]; then
     echo "Python installed successfully."
 fi
 
-# Check Python works
 echo ""
 echo "Wine Python version:"
 wine_python --version
 
-# Verify tkinter works
 echo "Checking tkinter..."
 wine_python -c "import tkinter; print('tkinter OK')"
 
-# Install/update pip packages
 echo ""
 echo "Installing Python packages..."
 wine_python -m pip install --upgrade pip
-# Pin versions to match main project (pyproject.toml).
-# Exception: numpy<2 because numpy 2.x uses crealf() which Wine's ucrtbase.dll
-# doesn't implement.
 wine_python -m pip install \
     customtkinter \
     tkinterdnd2 \
@@ -120,8 +104,6 @@ wine_python -m pip install \
     "pyyaml>=6,<7" \
     pyinstaller
 
-# Remove unused pyarrow components to reduce bundle size (~33 MB)
-# The apps only use core Arrow tables + compute (arrow.dll, arrow_compute.dll, arrow_python.dll)
 echo "Stripping unused pyarrow components..."
 PYARROW_DIR="$PYTHON_DIR/Lib/site-packages/pyarrow"
 rm -f "$PYARROW_DIR"/arrow_flight.dll "$PYARROW_DIR"/arrow_flight.lib
@@ -138,19 +120,16 @@ rm -rf "$PYARROW_DIR"/include "$PYARROW_DIR"/src "$PYARROW_DIR"/tests
 
 echo "Packages installed."
 
-# Create build directory in Wine
 BUILD_DIR="$WINEPREFIX/drive_c/build"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/src"
 mkdir -p "$BUILD_DIR/motorsports_data_notebook_src"
 
-# Copy source files
 echo ""
 echo "Copying source files..."
 cp -r "$SCRIPT_DIR/src/inferno_analyzer" "$BUILD_DIR/src/"
 cp -r "$REPO_ROOT/src/motorsports_data_notebook" "$BUILD_DIR/motorsports_data_notebook_src/"
 
-# Create PyInstaller spec file
 cat > "$BUILD_DIR/build.spec" << 'SPECEOF'
 # -*- mode: python ; coding: utf-8 -*-
 import sys
@@ -206,14 +185,12 @@ exe = EXE(
 )
 SPECEOF
 
-# Run PyInstaller via xvfb
 echo ""
 echo "Running PyInstaller (this may take several minutes)..."
 cd "$BUILD_DIR"
 
 xvfb-run -a script -qc "$WINE_CMD \"$WINE_PYTHON\" -m PyInstaller --clean --noconfirm build.spec" /dev/null
 
-# Check result
 if [ -f "$BUILD_DIR/dist/InfernoAnalyzer.exe" ]; then
     mkdir -p "$SCRIPT_DIR/dist"
     cp "$BUILD_DIR/dist/InfernoAnalyzer.exe" "$SCRIPT_DIR/dist/"

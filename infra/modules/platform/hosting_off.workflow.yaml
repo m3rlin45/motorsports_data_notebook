@@ -1,7 +1,3 @@
-# The Hosting off switch (#449 A5). Started by the traffic alert, through its Pub/Sub topic.
-# It disables every Hosting site of the project (#434 B10: the alert sums them all and names
-# none), which then serve nothing until the operator turns them back on
-# (infra/bootstrap/hosting_on.sh). The list of sites, below, is filled in by OpenTofu.
 main:
   params: [event]
   steps:
@@ -11,7 +7,6 @@ main:
           - sites: SITE_IDS
           - disabled: []
     - decide:
-        # The alert also sends a message when its incident closes: only an open one acts.
         switch:
           - condition: ${default(map.get(notice, ["incident", "state"]), "") != "open"}
             return: "not an open incident: nothing done"

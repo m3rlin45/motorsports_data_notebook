@@ -24,8 +24,6 @@ const messages = {
 const returned = readReturn();
 const kept = takeKept();
 
-// The code and the state the sign-in host returned with; the code is null where there is none,
-// or what is there cannot be one (base64url of 32 bytes: 43 characters).
 function readReturn() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
@@ -36,8 +34,6 @@ function readReturn() {
   return { code: code !== null && /^[A-Za-z0-9_-]{43}$/.test(code) ? code : null, state: given.get("state") };
 }
 
-// The verifier and the state kept at the press of "Sign in", removed as they are read; null where
-// none are kept.
 function takeKept() {
   try {
     const text = sessionStorage.getItem(signInKey);

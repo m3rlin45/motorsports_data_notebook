@@ -1,4 +1,3 @@
-// English and Japanese UI strings for the web calculator.
 
 export const STRINGS = {
   en: {
@@ -84,7 +83,6 @@ export const STRINGS = {
 export const SUPPORTED_LANGUAGES = ['en', 'ja'];
 export const FALLBACK_LANGUAGE = 'en';
 
-// Resolve a user preference ("auto"/"en"/"ja") to an effective language.
 export function resolveLanguage(preference, navigatorLanguage) {
   let pref = preference;
   if (!pref || pref === 'auto') pref = (navigatorLanguage || 'en').slice(0, 2).toLowerCase();

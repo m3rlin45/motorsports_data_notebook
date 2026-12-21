@@ -1,5 +1,3 @@
-// UI wiring for the tire pressure calculator web app. All model math lives
-// in model.js; this file owns DOM, settings persistence, and localization.
 
 import {
   TireModel, predictCorner, predictCornerTrajectory, adjustedHotTempC, cornerColdPressureBar,
@@ -9,12 +7,8 @@ import { renderPressureChart } from './chart.js';
 import { restorePredictionSettings } from './settings.js';
 import { STRINGS, resolveLanguage } from './strings.js';
 
-// Key used for the browser's persisted calculator settings.
 const STORAGE_KEY = 'tire-pressure-calculator/settings';
 
-// Stamped by the deploy workflow (.github/workflows/build-tire-pressure-web.yml)
-// from pyproject.toml; the repo copy keeps the placeholder, which renders
-// as "dev" locally.
 const APP_VERSION = '__VERSION__';
 
 const MODE_MANUAL = 0;
@@ -32,7 +26,6 @@ const CONDITIONS = [
   { value: 'wet', key: 'ConditionWet' },
 ];
 
-// ---- Settings ----
 
 function defaultCorner() {
   return { CurrentTemp: 20.0, TargetHotTemp: 80.0, TargetHotPressure: 1.8 };
@@ -58,17 +51,10 @@ function defaultSettings() {
       Compound: null,
     },
     UiLanguage: 'auto',
-    // Corner targets remembered per configuration ("car|compound|condition"
-    // -> { fl: { TargetHotTemp, TargetHotPressure }, ... }). A configuration
-    // is prefilled from the model / team table the first time it is opened
-    // and after Reset; otherwise the targets the user left for it come back.
     TargetMemory: {},
   };
 }
 
-// True when settings came from storage (vs factory defaults). First run
-// prefills the corner targets from the model; a returning user's values
-// for the active configuration are left alone.
 let hadSavedSettings = false;
 
 function loadSettings() {
@@ -78,8 +64,6 @@ function loadSettings() {
     if (!raw) return defaults;
     hadSavedSettings = true;
     const parsed = JSON.parse(raw);
-    // Shallow-merge each section over the defaults so partial/older payloads
-    // still produce a complete settings object.
     for (const c of CORNERS) {
       Object.assign(defaults[c.settingsKey], parsed[c.settingsKey] ?? {});
     }
@@ -98,16 +82,12 @@ function saveSettings() {
   } catch { /* private-mode storage failures are non-fatal */ }
 }
 
-// ---- State ----
 
 const settings = loadSettings();
 let model = null; // TireModel | null
 let modelLoadSettled = false; // suppress the "unavailable" warning while fetching
 let lang = resolveLanguage(settings.UiLanguage, navigator.language);
 const predictions = { fl: null, fr: null, rl: null, rr: null }; // predicted hot °C
-// Preview: the corner cards show pressure-over-stint charts instead of
-// their fields. A view state, not a setting (never persisted); only
-// meaningful in Circuit Prediction mode.
 let preview = false;
 
 const t = (key) => STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
@@ -115,7 +95,6 @@ const t = (key) => STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
 const isPredictionMode = () => settings.Mode === MODE_PREDICTION && model !== null;
 const isPreview = () => preview && isPredictionMode();
 
-// ---- DOM handles ----
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -140,9 +119,6 @@ const els = {
   paceFlag: $('paceFlag'),
 };
 
-// "Model data: 2026-10-02 14:23 JST · v1.1.1": the newest session in the
-// model and the deployed app version, so a cached PWA can be told apart
-// from the latest deploy at a glance.
 function appVersionLabel() {
   return APP_VERSION.startsWith('__') ? 'dev' : `v${APP_VERSION}`;
 }
@@ -152,7 +128,6 @@ function renderLastUpdated() {
   els.lastUpdated.textContent = `${data} · ${appVersionLabel()}`;
 }
 
-// ---- Corner cards ----
 
 function buildCornerCards() {
   for (const c of CORNERS) {
@@ -201,7 +176,6 @@ function buildCornerCards() {
       min: 0, max: 200, decimals: 1,
       get: () => cs.TargetHotTemp,
       set: (v) => { cs.TargetHotTemp = v; stashTargets(); },
-      // Unfocused, an active temp adjustment shows "80.0 (84.2)".
       display: () => settings.TempAdjustPercent !== 0
         ? `${cs.TargetHotTemp.toFixed(1)} (${adjustedHotTempC(cs.TargetHotTemp, settings.TempAdjustPercent).toFixed(1)})`
         : cs.TargetHotTemp.toFixed(1),
@@ -214,8 +188,6 @@ function buildCornerCards() {
   }
 }
 
-// Numeric text input: shows a formatted value when idle, raw editable value
-// on focus, clamps + persists on commit (blur or Enter).
 function bindNumberInput(input, { min, max, decimals, get, set, display = null }) {
   input._refresh = () => {
     if (document.activeElement === input) return;
@@ -235,8 +207,6 @@ function bindNumberInput(input, { min, max, decimals, get, set, display = null }
   });
 }
 
-// Enter advances focus to the next field (what every form does); on the
-// last field it just commits by dropping focus.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   const el = e.target;
@@ -254,10 +224,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// ---- Prediction ----
 
-// Inputs for predictCorner / predictCornerTrajectory for one corner, or
-// null when the prediction cannot run.
 function cornerInputs(c) {
   const p = settings.Prediction;
   if (!isPredictionMode() || !p.Track || !p.Car) return null;
@@ -277,9 +244,6 @@ function cornerInputs(c) {
   };
 }
 
-// What the current prediction says about its entry, shared by the corners:
-// whether it reads a simulated row (GSI's attribution) and the simulated
-// pace curve's status at the lap time (a flag unless 'ok').
 let entryNotes = { usesSimulation: false, paceStatus: null };
 
 function refreshPredictions() {
@@ -299,17 +263,13 @@ function refreshPredictions() {
   }
 }
 
-// The pace flag's string for a status, or null for none ('ok', no status).
 function paceFlagKey(status) {
   if (status === PACE_NO_SOLUTION) return 'PaceNoSolution';
   if (status === PACE_OUTSIDE_SUPPORT) return 'PaceOutsideSupport';
   return null;
 }
 
-// ---- Preview charts ----
 
-// Charts are sized from their scroll container, so they follow the
-// viewport (and the grid's row height) instead of a fixed pixel size.
 const chartResizeObserver = typeof ResizeObserver === 'function'
   ? new ResizeObserver(() => { if (isPreview()) renderCharts(); })
   : null;
@@ -346,7 +306,6 @@ function renderCharts() {
   }
 }
 
-// ---- Rendering ----
 
 function applyStrings() {
   document.documentElement.lang = lang;
@@ -380,9 +339,6 @@ function applyStrings() {
     settings.Prediction.Condition);
 }
 
-// Lap times read as minutes:seconds — "1:05.2" — the way everyone thinks
-// about them. Sub-minute laps display as plain seconds ("58.4"). Input
-// accepts either form.
 function formatLapTime(s) {
   if (!Number.isFinite(s) || s <= 0) return '';
   if (s < 60) return s.toFixed(1);
@@ -403,8 +359,6 @@ function parseLapTime(raw) {
   return Number.isFinite(v) ? v : null;
 }
 
-// Target lap time always carries a value: the typical lap for the current
-// (track, car, condition). Snaps on selection change; edit it per session.
 function snapTargetLap() {
   const p = settings.Prediction;
   if (!model || !p.Track || !p.Car) return;
@@ -412,9 +366,7 @@ function snapTargetLap() {
   if (Number.isFinite(typ) && typ > 0) p.TargetLapTimeS = Math.round(typ * 10) / 10;
 }
 
-// ---- Corner targets per configuration ----
 
-// The configuration whose targets the corner cards currently show.
 let activeTargetKey = null;
 
 function targetKey() {
@@ -422,7 +374,6 @@ function targetKey() {
   return p.Car ? `${p.Car}|${p.Compound ?? ''}|${p.Condition}` : null;
 }
 
-// Remember the corner cards' targets for the active configuration.
 function stashTargets() {
   if (!activeTargetKey) return;
   const mem = {};
@@ -457,10 +408,6 @@ function loadTargetsForSelection({ keepCurrent = false } = {}) {
   stashTargets();
 }
 
-// Defaults for a configuration: the target hot temp is the model's
-// steady-state median for the selected (car, condition); the target hot
-// pressure the team's target for the selected (car, compound), else that
-// median. Buckets missing from the artifact keep whatever the fields hold.
 function snapCornerTargets() {
   const p = settings.Prediction;
   if (!model || !p.Car) return;
@@ -474,9 +421,6 @@ function snapCornerTargets() {
   }
 }
 
-// Compound choices depend on the selected car. The choice is FORCED —
-// every run has exactly one tire on all four corners, so there is no
-// pooled "default" option; an unset selection snaps to the first compound.
 function fillCompoundSelects() {
   const car = settings.Prediction.Car;
   const compounds = model && car ? model.availableCompounds(car) : [];
@@ -511,15 +455,12 @@ function render() {
   els.modeContent.textContent = prediction ? t('ModePrediction') : t('ModeManual');
   els.modelUnavailable.hidden = model !== null || !modelLoadSettled;
 
-  // Preview swaps the corner fields for charts and hides the setup
-  // (inputs panel + bottom bar) until the user comes back to it.
   const inPreview = isPreview();
   document.body.classList.toggle('preview', inPreview);
   els.previewBtn.hidden = !prediction;
   els.previewBtn.textContent = inPreview ? t('SetupButton') : t('PreviewButton');
   els.previewBtn.setAttribute('aria-pressed', String(inPreview));
 
-  // Bottom bar: temp adjust only in manual mode.
   els.adjustGroup.hidden = prediction;
   els.adjustSlider.value = String(settings.TempAdjustPercent);
   els.adjustLabel.textContent = settings.TempAdjustPercent === 0
@@ -527,7 +468,6 @@ function render() {
     : t('TempAdjustFormat').replace('{0}',
         (settings.TempAdjustPercent > 0 ? '+' : '') + settings.TempAdjustPercent.toFixed(1));
 
-  // Prediction panel.
   els.predPanel.hidden = !prediction;
   const p = settings.Prediction;
   els.trackSelect.value = p.Track ?? '';
@@ -546,7 +486,6 @@ function render() {
   els.paceFlag.textContent = flag === null ? '' : t(flag);
   els.gsiAttribution.hidden = !(prediction && entryNotes.usesSimulation);
 
-  // Corner cards.
   for (const c of CORNERS) {
     const cs = settings[c.settingsKey];
     const card = els.cornerGrid.querySelector(`[data-corner="${c.id}"]`);
@@ -556,8 +495,6 @@ function render() {
     card.querySelector('.out-pred').textContent =
       predictedHot === null ? '—' : predictedHot.toFixed(1);
 
-    // Effective hot temp: prediction when available, else the (possibly
-    // percent-adjusted) manual target.
     const effectiveHot = predictedHot ?? adjustedHotTempC(cs.TargetHotTemp, settings.TempAdjustPercent);
     let cold = 0;
     try {
@@ -569,7 +506,6 @@ function render() {
   if (inPreview) renderCharts();
 }
 
-// ---- Event wiring ----
 
 function wireEvents() {
   els.modeToggle.addEventListener('click', () => {
@@ -583,9 +519,6 @@ function wireEvents() {
   els.previewBtn.addEventListener('click', () => {
     preview = !preview;
     render();
-    // Entering Preview always starts at pit exit, whatever was scrolled
-    // to last time (after render, once the containers are displayed —
-    // a hidden element's scroll offset cannot be set).
     if (preview) {
       for (const scroll of els.cornerGrid.querySelectorAll('.chart-scroll')) scroll.scrollLeft = 0;
     }
@@ -639,7 +572,6 @@ function wireEvents() {
 
   els.carSelect.addEventListener('change', () => {
     settings.Prediction.Car = els.carSelect.value || null;
-    // Compounds are per-car: snap to the new car's first compound.
     settings.Prediction.Compound = null;
     fillCompoundSelects();
     snapTargetLap();
@@ -701,11 +633,7 @@ function wireEvents() {
   });
 }
 
-// ---- Model loading ----
 
-// The deploy workflow copies data/tire_dataset/tire_model.json next to
-// index.html; the second path makes `just tire-web-serve` (repo root over
-// plain http.server) work without an assembly step.
 async function loadModel() {
   for (const url of ['./tire_model.json', '../../data/tire_dataset/tire_model.json']) {
     try {
@@ -717,7 +645,6 @@ async function loadModel() {
   return null;
 }
 
-// ---- Init ----
 
 async function init() {
   buildCornerCards();
@@ -732,11 +659,6 @@ async function init() {
   if (model !== null) {
     const p = settings.Prediction;
     if (!p.Track || !model.availableTracks.includes(p.Track)) p.Track = model.availableTracks[0] ?? null;
-    // A saved car is kept where the model offers it; a pooled name saved
-    // before its raw cars were listed (FJ) keeps working and stays in the
-    // list while selected; a raw name the model does not list resolves to
-    // its pooled car (e.g. "KK-SII" -> "FJ" on an artifact without raw-car
-    // entries).
     p.Car = model.selectableCar(p.Car) ?? model.availableCars[0] ?? null;
     const cars = p.Car && !model.availableCars.includes(p.Car)
       ? [...model.availableCars, p.Car] : model.availableCars;
@@ -746,8 +668,6 @@ async function init() {
     fillCompoundSelects();
     if (p.TargetLapTimeS === null) snapTargetLap();
     if (p.CloudCoverPct === null) p.CloudCoverPct = 50;
-    // First run prefills; saved settings keep the active configuration's
-    // fields (restored from memory when it has an entry).
     loadTargetsForSelection({ keepCurrent: hadSavedSettings });
     saveSettings();
   } else {
@@ -771,8 +691,6 @@ init();
 // and the current worker keeps serving. Settings live in localStorage,
 // so the reload loses nothing.
 if ('serviceWorker' in navigator) {
-  // A first install also claims the page (controllerchange with no previous
-  // controller); only a change of controller is an update worth a reload.
   let hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

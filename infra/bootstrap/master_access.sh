@@ -44,7 +44,6 @@ case "$ACTION" in
   *) usage ;;
 esac
 
-# A text with the address taken out, so that what gcloud said can be shown.
 ADDRESS=""
 masked() {
   local text="$1"
@@ -54,8 +53,6 @@ masked() {
   printf '%s\n' "$text"
 }
 
-# The address of the account gcloud is signed in as, the one asked for, or the one given, in lower
-# case; a person's, not a service account's (the pipeline's grant is OpenTofu's).
 address() {
   local given="$1" address=""
   if [[ "$given" == ask ]]; then

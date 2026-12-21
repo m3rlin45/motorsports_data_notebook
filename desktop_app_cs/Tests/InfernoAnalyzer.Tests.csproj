@@ -1,10 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!--
-    The test project is NativeAOT-publishable, so CI runs the suite in the mode the app ships in:
-    `dotnet test` runs it under the JIT (the inner loop), `dotnet publish -r <rid>` produces a native
-    test executable that links the same static libraries as the app.
-  -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <OutputType>Exe</OutputType>
@@ -12,18 +7,11 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
-  <!--
-    xunit v3 4.x, AOT flavour: tests are discovered by a source generator instead of reflection.
-    Avalonia.Headless.XUnit is reflection-based and built on xunit v3 3.x, so UI tests go through
-    Avalonia.Headless directly (see Ui.cs).
-  -->
   <ItemGroup>
     <PackageReference Include="Avalonia.Headless" Version="$(AvaloniaVersion)" />
-    <!-- Real Skia drawing in headless tests, so render smoke tests produce actual PNGs. -->
     <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
-    <!-- mtp-off: `dotnet test` stays on VSTest, the runner the repository-wide global.json selects. -->
     <PackageReference Include="xunit.v3.aot.mtp-off" Version="4.0.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
   </ItemGroup>

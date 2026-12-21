@@ -10,7 +10,6 @@ import vm from "node:vm";
 
 const read = (name) => readFileSync(new URL(`../../signin_web/${name}`, import.meta.url), "utf8");
 
-// The elements a page's HTML has, by id: an element the script asks for that the page lacks fails.
 function elements(html) {
   const found = new Map();
   for (const [, tag, attributes] of html.matchAll(/<([a-z]+)\b([^>]*\bid="[^"]+"[^>]*)>/g)) {
@@ -40,10 +39,8 @@ function elements(html) {
   return found;
 }
 
-// A response as fetch gives one.
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
-// Storage that fails the test on any use: the sign-in host's pages keep nothing.
 function untouchable(name) {
   return new Proxy(
     {},
@@ -55,8 +52,6 @@ function untouchable(name) {
   );
 }
 
-// The page loaded: its elements, the requests it sent, the addresses it went to, and what the
-// address bar was left with.
 function load({
   hash = "",
   answers = {},
@@ -68,10 +63,8 @@ function load({
   now = Date.now(),
 } = {}) {
   const found = elements(read("invitation.html"));
-  // What the person declared, as a new account's fields hold it when the button is pressed.
   found.get("birth-date").value = birthDate;
   found.get("country").value = country;
-  // The page's clock: Date as it is, but for what now is.
   class PageDate extends Date {
     constructor(...given) {
       super(...(given.length === 0 ? [now] : given));
@@ -92,7 +85,6 @@ function load({
     console,
     Date: PageDate,
     Intl,
-    // Timers are not run: a ceremony's renewal is minutes away and not what is tested here.
     setTimeout: () => 0,
     clearTimeout: () => {},
     document: {
@@ -157,7 +149,6 @@ function load({
   };
 }
 
-// Lets every awaited step of the page run.
 const settle = async () => {
   for (let i = 0; i < 20; i++) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -174,19 +165,15 @@ const teamPass = "Q".repeat(42) + "A";
 const code = "K".repeat(42) + "A";
 const returnTo = "https://staging.inferno.racing/signed-in";
 
-// A made-up adult's declaration, living where the service is offered.
 const adult = { birthDate: "1985-07-21", country: "JP" };
 
 const options = { rp: { id: "auth.staging.inferno.racing" }, challenge: "AAAA", user: { id: "AAAA", name: "ada@example.com", displayName: "Ada Owner" } };
 const opened = { ceremony: "c-1", options, teamName: "Alpha Racing", role: "owner", address: "ada@example.com", personName: "Ada Owner", guardianConsent: false, hasAccount: false };
 
-// A credential as the browser's dialog hands one back.
 const credential = { id: "cred", toJSON: () => ({ id: "cred", rawId: "cred", type: "public-key", response: { clientDataJSON: "x", attestationObject: "y" }, clientExtensionResults: {} }) };
 
-// An assertion as the browser's dialog hands one back: the account's own passkey.
 const assertion = { id: "own", toJSON: () => ({ id: "own", rawId: "own", type: "public-key", response: { clientDataJSON: "x", authenticatorData: "y", signature: "z", userHandle: "u" }, clientExtensionResults: {} }) };
 
-// The service, every step taken.
 function service(more = {}) {
   let ceremonies = 0;
   return {
@@ -199,10 +186,8 @@ function service(more = {}) {
   };
 }
 
-// The fragment the web app's page /invited sends the browser here with.
 const fromTheApp = (more = {}) => "#" + new URLSearchParams({ invitation, challenge, state, ...more }).toString();
 
-// The requests a page sent, by path, and every body that held `text`.
 const paths = (page) => page.sent.map((request) => request.path);
 const holding = (page, text) => page.sent.filter((request) => JSON.stringify(request.body).includes(text)).map((request) => request.path);
 
@@ -220,12 +205,10 @@ test("from the web app: enrolled, then signed in by the team's pass and the code
   await settle();
 
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/sign-in/team", "/api/sign-in/code"]);
-  // A new account's answer goes with what it declared.
   assert.deepEqual(page.sent[1].body, { team, token, ceremony: "c-1", credential: credential.toJSON(), ...adult });
   assert.deepEqual(page.sent[2].body, { pass, team });
   assert.deepEqual(page.sent[3].body, { pass: teamPass, challenge });
   assert.deepEqual(page.went, [`${returnTo}#code=${code}&state=${state}`]);
-  // The token went only to enrolling, the passes only to the steps after, the state to no server.
   assert.deepEqual(holding(page, token), ["/api/invitation/open", "/api/invitation/accept"]);
   assert.deepEqual(holding(page, pass), ["/api/sign-in/team"]);
   assert.deepEqual(holding(page, teamPass), ["/api/sign-in/code"]);
@@ -238,7 +221,6 @@ test("from the web app: enrolled, then signed in by the team's pass and the code
   }
 });
 
-// What the person sees when enrolling did not sign them in: the passkey saved, and the link to the app.
 async function savedAndNotSignedIn(page) {
   await settle();
   page.press();
@@ -250,7 +232,6 @@ async function savedAndNotSignedIn(page) {
   assert.equal(page.shown("problem"), false);
   assert.equal(page.shown("retry"), false);
   assert.deepEqual(page.went, []);
-  // The enrolment is not asked for again: no fresh ceremony is opened.
   assert.equal(paths(page).filter((path) => path === "/api/invitation/open").length, 1);
 }
 
@@ -344,8 +325,6 @@ test("a fragment with no invitation offers a return to the app and sends no invi
   }
 });
 
-// Where an account has the invitation's address (#433, ruling 97): the same page asks for that
-// account's passkey instead of saving one, and is told nothing else of the account.
 const assertionOptions = { rpId: "auth.staging.inferno.racing", challenge: "AAAA", userVerification: "required" };
 const withAccount = (more = {}) => {
   let ceremonies = 0;
@@ -368,7 +347,6 @@ test("an address that has an account: its passkey is asked for, and the person i
   page.press();
   await settle();
 
-  // Made in the page's own context: compared by what they hold.
   assert.deepEqual(JSON.parse(JSON.stringify(asked)), [{ publicKey: { parsedRequest: assertionOptions } }]);
   assert.deepEqual(paths(page), ["/api/invitation/open", "/api/invitation/accept", "/api/sign-in/team", "/api/sign-in/code"]);
   assert.deepEqual(page.sent[1].body, { team, token, ceremony: "c-1", credential: assertion.toJSON() });
@@ -432,18 +410,14 @@ test("the address taken by an account between two openings: the next ceremony as
   assert.equal(page.text("save"), "Join team");
 });
 
-// --- A new account's birth date and country (#434 B7; #433, rulings 16, 94 and 95) ------------
 
-// The page's words for each rule, read from its own context.
 const declaring = (page) => vm.runInContext("declaring", page.context);
 
-// The service's answers to an invitation of the role, carrying a guardian's consent or not.
 const invitedAs = (role, guardianConsent) =>
   service({
     "/api/invitation/open": answer(200, { ...opened, role, guardianConsent }),
   });
 
-// The page pressed with a declaration, at a time: what it said, and whether a passkey was asked.
 async function declared({ birthDate, country = "JP", role = "driver", guardianConsent = false, now = Date.UTC(2026, 6, 1, 12) }) {
   let created = 0;
   const page = load({
@@ -460,8 +434,6 @@ async function declared({ birthDate, country = "JP", role = "driver", guardianCo
   return { page, created, accepted: paths(page).includes("/api/invitation/accept") };
 }
 
-// Refused by the page: no passkey asked, nothing sent, the rule in plain words, and the button
-// left to press again once the person has corrected a mistake.
 async function refusedFor(rule, given) {
   const { page, created, accepted } = await declared(given);
   assert.equal(created, 0, JSON.stringify(given) + ": a passkey was asked");
@@ -508,19 +480,12 @@ test("a country where the service is unavailable is refused and a supported coun
   await taken({ birthDate: adult.birthDate, country: "JP" });
 });
 
-// The service's birthday cases from DeclareAgeTests, by the page's clock in UTC.
 const onTheDay = [
-  // 13, for any invitation (a guardian's consent given, so that 16 does not decide).
   { rule: "underAccount", birthDate: "2013-07-01", guardianConsent: true, before: Date.UTC(2026, 5, 30, 23, 59), on: Date.UTC(2026, 6, 1, 0, 0) },
-  // Born on the 29th of February: 13 on the 1st of March of a year without one.
   { rule: "underAccount", birthDate: "2012-02-29", guardianConsent: true, before: Date.UTC(2025, 1, 28, 12), on: Date.UTC(2025, 2, 1, 0, 0) },
-  // 16, by an invitation that carries no guardian's consent.
   { rule: "underConsent", birthDate: "2010-07-01", before: Date.UTC(2026, 5, 30, 12), on: Date.UTC(2026, 6, 1, 0, 0) },
-  // Born on the 29th of February: 16 on the 29th in a year that has one.
   { rule: "underConsent", birthDate: "2008-02-29", role: "viewer", before: Date.UTC(2024, 1, 28, 12), on: Date.UTC(2024, 1, 29, 0, 0) },
-  // 18, by an owner's invitation.
   { rule: "underOwner", birthDate: "2008-07-01", role: "owner", before: Date.UTC(2026, 5, 30, 12), on: Date.UTC(2026, 6, 1, 0, 0) },
-  // Born on the 29th of February: 18 on the 1st of March of a year without one.
   { rule: "underOwner", birthDate: "2008-02-29", role: "owner", before: Date.UTC(2026, 1, 28, 23, 59), on: Date.UTC(2026, 2, 1, 0, 0) },
 ];
 

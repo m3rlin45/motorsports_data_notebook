@@ -1,7 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
-  <!-- The master tool (#434 B9; slice 8): the operator's service, behind Identity-Aware Proxy on its
-       own run.app address. Its pages are in the program itself: it has no Hosting site. -->
   <PropertyGroup>
     <RootNamespace>InfernoCloud.Master</RootNamespace>
   </PropertyGroup>
@@ -10,7 +8,6 @@
     <ProjectReference Include="..\Service\InfernoCloud.Service.csproj" />
   </ItemGroup>
 
-  <!-- The pages, compiled into the program by name (MasterPages.cs): nothing is read from a folder. -->
   <ItemGroup>
     <EmbeddedResource Include="pages\*" LogicalName="pages/%(Filename)%(Extension)" />
   </ItemGroup>

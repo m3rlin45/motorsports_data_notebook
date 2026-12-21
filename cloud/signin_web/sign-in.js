@@ -22,7 +22,6 @@ const messages = {
 
 const request = readRequest();
 
-// The app's challenge and state (appRequest); null when the page was not opened by the app.
 function readRequest() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
@@ -31,8 +30,6 @@ function readRequest() {
   return appRequest(new URLSearchParams(fragment));
 }
 
-// An assertion's ceremony (openSignIn, common.js): busy where the instance's limit on begins
-// turned it away.
 const open = openSignIn;
 
 function failed(error) {
@@ -58,9 +55,6 @@ const keeper = keepCeremony({
   messages,
 });
 
-// The answer to the ceremony: the account's pass and its teams, or a refusal that says nothing of
-// why. A refused passkey is not reported to the browser as unknown: the refusal may be the
-// ceremony's or the counter's, and the browser would then drop a passkey the account holds.
 async function finish(used, credential) {
   let answered;
   try {
@@ -86,9 +80,6 @@ async function finish(used, credential) {
   return undefined;
 }
 
-// The account's teams, one button each; a press picks one. A team being deleted is shown under
-// them with what is happening to it, and cannot be picked: its owner is sent to the account page,
-// where it can be restored.
 function list(pass, teams, deleting) {
   const items = document.getElementById("team-list");
   items.replaceChildren();
@@ -130,7 +121,6 @@ function list(pass, teams, deleting) {
   show("teams", true);
 }
 
-// The team picked, and the way back to the app (backToApp).
 async function pick(pass, team) {
   show("teams", false);
   show("going", true);
@@ -139,15 +129,12 @@ async function pick(pass, team) {
   return status === 200 ? undefined : again(status);
 }
 
-// A step after the passkey was refused (the pass ran out, or the membership ended) or not
-// answered: the person signs in again.
 function again(status) {
   show("going", false);
   problem(status === 400 ? messages.notFinished : messages.unavailable);
   return keeper.renew();
 }
 
-// Opened without the app's request: the page signs nobody in and links to the app.
 async function noRequest() {
   show("opening", false);
   show("no-app", true);

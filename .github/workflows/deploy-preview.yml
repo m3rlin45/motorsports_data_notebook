@@ -6,7 +6,6 @@ on:
       - master
   pull_request:
 
-# Allow only one concurrent deployment per branch
 concurrency:
   group: pages-preview-${{ github.ref }}
   cancel-in-progress: true

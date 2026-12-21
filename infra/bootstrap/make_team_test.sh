@@ -34,17 +34,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-ins need, and nothing else.
 mkdir -p "$work/system" "$work/bin"
 for tool in awk bash cat grep head mktemp rm sed tr; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: an execute names the execution make-team-x7k2p on its output and says more on its error
-# stream, as gcloud does, or with $EXECUTE_FAILS fails saying the address back, as an error of the
-# API's might; the execution has ended as $OUTCOME says (succeeded, failed, or running, which never
-# ends); the job's log is $work/log, or nothing while $LOG_LATE says so, or its first line alone at
-# the first read with $LOG_PARTIAL.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf 'gcloud %s\n' "$*" >> "$CALLS"
@@ -75,7 +69,6 @@ if [[ "$1 $2" == "logging read" && -z "${LOG_LATE:-}" ]]; then
   fi
 fi
 STUB
-# Time passes a minute at each look and no wait is real, so that a wait that cannot end ends.
 cat > "$work/bin/date" <<'STUB'
 #!/usr/bin/env bash
 now="$(cat "$CLOCK" 2>/dev/null || echo 0)"
@@ -85,7 +78,6 @@ STUB
 printf '#!/usr/bin/env bash\n' > "$work/bin/sleep"
 chmod +x "$work/bin/"*
 
-# run ARGUMENT...: the script, with what it printed in $work/out.
 run() {
   : > "$work/calls"
   rm -f "$work/clock" "$work/log.read"
@@ -96,12 +88,9 @@ run() {
 called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 not() { ! "$@"; }
-# said_once TEXT: the output holds the text on exactly one line.
 said_once() { [[ "$(grep --count --fixed-strings -- "$1" "$work/out")" -eq 1 ]]; }
-# never_said TEXT: the output holds the text in no case.
 never_said() { not grep --quiet --fixed-strings --ignore-case -- "$1" "$work/out"; }
 
-# The job's log as the command writes it when it makes the team and mails the invitation.
 made() {
   printf '%s\n' \
     "make-team: made team 0193a1b2-0000-7000-8000-000000000001 (\"Alpha Racing, Inc.\"), its owner's person 0193a1b2-0000-7000-8000-000000000002 (\"Ada Owner\") and the owner's invitation 0193a1b2-0000-7000-8000-000000000003, which can be accepted until 2026-12-17 12:00 UTC." \
@@ -124,7 +113,6 @@ expect "staging: says the execution succeeded" said "inferno-racing-staging: mak
 expect "staging: never prints the address" never_said "$ADDRESS"
 expect "staging: does not show what gcloud says beside the execution's name" not said "has successfully started running"
 
-# The command the script gives the job is the one the run gives it.
 command_of="$(cd "$ROOT" && ENVIRONMENT=staging COMMIT=test bash -c '. cloud/deploy/steps/lib.sh && command_of make-team')"
 expect "the job's command is lib.sh's command_of make-team" \
   called "--args=^${SEPARATOR}^${command_of//,/$SEPARATOR}${SEPARATOR}Alpha Racing, Inc."
@@ -136,7 +124,6 @@ expect "a refusal: says the execution did not succeed" \
   said "make-team: execution make-team-x7k2p did not succeed (succeeded, failed, cancelled: 0 1 0)"
 expect "a refusal: never prints the address" never_said "$ADDRESS"
 
-# Whatever the job's log holds, the address is not printed, in any case.
 printf '%s\n' "an error that quotes ${ADDRESS} and ADA@Example.com" "make-team: failed: the database refused" > "$work/log"
 OUTCOME=failed expect "a log that quotes the address: fails" not run staging "Alpha" "Ada Owner" "Ada@EXAMPLE.com"
 expect "a log that quotes the address: shown without it" said "an error that quotes the owner's address and the owner's address"
@@ -159,8 +146,6 @@ expect "a log that has the line made but not yet the line mailed: waits for it a
 expect "a log that has the line made but not yet the line mailed: read it again" \
   test "$(grep --count "gcloud logging read" "$work/calls")" -eq 2
 
-# A send that failed, or a run cancelled after its send, ends the job's log in one line, which is
-# waited for and printed.
 printf '%s\n' "make-team: failed: the owner's invitation was not mailed (mail: the message cannot be said to be sent: Resend answered 403, refusing the key for the sender's domain). Nothing is made." > "$work/log"
 OUTCOME=failed expect "a send that failed: fails" not run staging "Alpha" "Ada Owner" "$ADDRESS"
 expect "a send that failed: prints the job's line" said "make-team: failed: the owner's invitation was not mailed"

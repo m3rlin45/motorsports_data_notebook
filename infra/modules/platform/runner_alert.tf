@@ -20,7 +20,6 @@
 # which is the mail's text.
 
 locals {
-  # The job's finished executions, of either result.
   jobs_finished = var.identity ? join(" AND ", [
     "resource.type = \"cloud_run_job\"",
     "resource.labels.job_name = \"${google_cloud_run_v2_job.jobs[0].name}\"",
@@ -69,7 +68,6 @@ resource "google_monitoring_alert_policy" "jobs_failed" {
     notification_prompts = ["OPENED"]
   }
 
-  # Set by infra/bootstrap/owner_alerts.sh, never here (above).
   notification_channels = []
 
   documentation {
@@ -138,7 +136,6 @@ resource "google_monitoring_alert_policy" "jobs_absent" {
     notification_prompts = ["OPENED"]
   }
 
-  # Set by infra/bootstrap/owner_alerts.sh, never here (above).
   notification_channels = []
 
   documentation {

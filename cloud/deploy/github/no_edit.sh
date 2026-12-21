@@ -42,7 +42,6 @@ if [ -d "$head" ]; then
     [ -e "$file" ] || continue
     name="$(basename "$file")"
     [ -e "$base/$name" ] && continue
-    # The names sort as their numbers do (four digits first), and master's last is its highest.
     if [ -n "$highest" ] && [[ ! "${name:0:4}" > "${highest:0:4}" ]]; then
       echo "REFUSED: $MIGRATIONS/$name is new, and its number is not above master's last file ($highest)."
       found=$((found + 1))

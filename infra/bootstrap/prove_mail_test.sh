@@ -32,17 +32,11 @@ expect() {
   fi
 }
 
-# The commands the script and the stand-ins need, and nothing else.
 mkdir -p "$work/system" "$work/bin"
 for tool in awk bash cat grep head mktemp rm sed tr; do
   ln -s "$(command -v "$tool")" "$work/system/$tool"
 done
 
-# gcloud: an execute names the execution prove-mail-q4m8z on its output and says more on its error
-# stream, as gcloud does, or with $EXECUTE_FAILS fails saying the address back; the execution has
-# ended as $OUTCOME says (succeeded, failed, or running, which never ends); the job's log is
-# $work/log, or nothing while $LOG_LATE says so, or its first line alone at the first read with
-# $LOG_PARTIAL.
 cat > "$work/bin/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf 'gcloud %s\n' "$*" >> "$CALLS"
@@ -73,7 +67,6 @@ if [[ "$1 $2" == "logging read" && -z "${LOG_LATE:-}" ]]; then
   fi
 fi
 STUB
-# Time passes a minute at each look and no wait is real, so that a wait that cannot end ends.
 cat > "$work/bin/date" <<'STUB'
 #!/usr/bin/env bash
 now="$(cat "$CLOCK" 2>/dev/null || echo 0)"
@@ -83,7 +76,6 @@ STUB
 printf '#!/usr/bin/env bash\n' > "$work/bin/sleep"
 chmod +x "$work/bin/"*
 
-# run ARGUMENT...: the script, with what it printed in $work/out.
 run() {
   : > "$work/calls"
   rm -f "$work/clock" "$work/log.read"
@@ -94,14 +86,10 @@ run() {
 called() { grep --quiet --fixed-strings -- "$1" "$work/calls"; }
 said() { grep --quiet --fixed-strings -- "$1" "$work/out"; }
 not() { ! "$@"; }
-# said_once TEXT: the output holds the text on exactly one line.
 said_once() { [[ "$(grep --count --fixed-strings -- "$1" "$work/out")" -eq 1 ]]; }
-# executed_ending TEXT: the job was started with arguments that end with the text.
 executed_ending() { [[ "$(grep --fixed-strings -- "gcloud run jobs execute" "$work/calls")" == *"$1" ]]; }
-# never_said TEXT: the output holds the text in no case.
 never_said() { not grep --quiet --fixed-strings --ignore-case -- "$1" "$work/out"; }
 
-# The job's log when every step holds, as the command writes it (cloud/SignIn/ProveMailCommand.cs).
 working() {
   printf '%s\n' \
     "prove-mail: TEMPORARY (#434, slice 5): what staging's mail key can do, step by step: (b), (c), then (a)." \
@@ -112,7 +100,6 @@ working() {
     "prove-mail: result: every step held: staging's key sends, from staging's domain alone, and does nothing else." > "$work/log"
 }
 
-# The job's log for a key that can do more than send: (b) is said loudly and nothing more is tried.
 too_wide() {
   printf '%s\n' \
     "prove-mail: TEMPORARY (#434, slice 5): what staging's mail key can do, step by step: (b), (c), then (a)." \
@@ -143,13 +130,10 @@ expect "staging: says the execution succeeded" \
 expect "staging: never prints the address" never_said "$ADDRESS"
 expect "staging: does not show what gcloud says beside the execution's name" not said "has successfully started running"
 
-# The command the script gives the job is the one the run gives it.
 command_of="$(cd "$ROOT" && ENVIRONMENT=staging COMMIT=test bash -c '. cloud/deploy/steps/lib.sh && command_of prove-mail')"
 expect "the job's command is lib.sh's command_of prove-mail" \
   called "--args=^${SEPARATOR}^${command_of//,/$SEPARATOR}${SEPARATOR}${ADDRESS}"
 
-# A key that can do more than send: the job fails, and every line it printed is shown, the loud one
-# among them.
 too_wide
 OUTCOME=failed expect "a key too wide: fails" not run staging "$ADDRESS"
 expect "a key too wide: prints the loud line" said "prove-mail: (b) !!! this key can do more than send"
@@ -159,7 +143,6 @@ expect "a key too wide: says the execution did not succeed" \
   said "prove-mail: execution prove-mail-q4m8z did not succeed (succeeded, failed, cancelled: 0 1 0): not every step held"
 expect "a key too wide: never prints the address" never_said "$ADDRESS"
 
-# Whatever the job's log holds, the address is not printed, in any case.
 printf '%s\n' "an error that quotes ${ADDRESS} and ADA@Example.com" "prove-mail: refused: the proof of mail is run in staging only" > "$work/log"
 OUTCOME=failed expect "a log that quotes the address: fails" not run staging "Ada@EXAMPLE.com"
 expect "a log that quotes the address: shown without it" said "an error that quotes the address and the address"

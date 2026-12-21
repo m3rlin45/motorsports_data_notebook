@@ -1,19 +1,12 @@
 <Project>
 
-  <!-- Shared compiler settings for the cloud services and their tests (#449). -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!--
-      The commit the image was built from, passed by the image build (`-p:InfernoCommit=<sha>`).
-      It is compiled into every assembly and not read from the environment, so that production,
-      which runs the image staging ran, answers the same commit whatever its deploy sets.
-    -->
     <InfernoCommit Condition="'$(InfernoCommit)' == ''">dev</InfernoCommit>
-    <!-- The database's driver, in one place for the data layer's projects and the tests. -->
     <NpgsqlVersion>10.0.4</NpgsqlVersion>
   </PropertyGroup>
 
@@ -21,7 +14,6 @@
     <AssemblyMetadata Include="Commit" Value="$(InfernoCommit)" />
   </ItemGroup>
 
-  <!-- A statement's text is a constant (#443 K10.4): statements.globalconfig. -->
   <ItemGroup>
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)statements.globalconfig" />
   </ItemGroup>

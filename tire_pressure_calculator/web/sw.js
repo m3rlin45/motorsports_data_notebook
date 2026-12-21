@@ -35,9 +35,6 @@ const SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then(async (cache) => {
     await cache.addAll(SHELL);
-    // Best-effort model precache so offline works from the very first
-    // visit. Present next to index.html on the deployed site; absent in
-    // local dev (the app falls back to the repo's data dir there).
     try { await cache.add('./tire_model.json'); } catch { /* dev serve */ }
     await self.skipWaiting();
   }));
@@ -54,7 +51,6 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
 
   if (url.pathname.endsWith('tire_model.json')) {
-    // Network-first: fresh model when online, last-synced model offline.
     event.respondWith(
       fetch(event.request)
         .then((resp) => {
@@ -68,8 +64,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App shell: cache-first, network fallback (also fills the cache for
-  // anything fetched before the worker took control).
   event.respondWith(caches.match(event.request).then((hit) =>
     hit ?? fetch(event.request).then((resp) => {
       if (resp.ok) {
