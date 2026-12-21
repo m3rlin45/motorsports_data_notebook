@@ -59,14 +59,32 @@ const textOf = (shown) =>
 const answer = (status, body = null) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 // A page loaded: its elements, the requests it sent, and what it gave the passkey dialog.
-function load(page, { hash = "", answers = {}, get, create, now = () => 0 } = {}) {
+function load(page, { hash = "", answers = {}, get, create, browserCreate, parseCreation, now = () => 0 } = {}) {
   const found = elements(read(`${page}.html`));
   const sent = [];
   const replaced = [];
   const asked = [];
   const created = [];
+  const browserCreated = [];
   const timers = new Map(); // the timers set and not cleared, by id
   let timerId = 0;
+  class CredentialsContainer {
+    create(options) {
+      assert.equal(this, credentials);
+      browserCreated.push(options);
+      return browserCreate(options);
+    }
+  }
+  const credentials = Object.assign(new CredentialsContainer(), {
+    get(options) {
+      asked.push(options);
+      return get();
+    },
+    create(options) {
+      created.push(options);
+      return create();
+    },
+  });
   const context = {
     atob,
     btoa,
@@ -97,21 +115,11 @@ function load(page, { hash = "", answers = {}, get, create, now = () => 0 } = {}
     },
     location: { hash, pathname: `/${page}` },
     history: { replaceState: (state, title, address) => replaced.push(address) },
-    navigator: {
-      credentials: {
-        get(options) {
-          asked.push(options);
-          return get();
-        },
-        create(options) {
-          created.push(options);
-          return create();
-        },
-      },
-    },
+    navigator: { credentials },
+    CredentialsContainer: browserCreate === undefined ? undefined : CredentialsContainer,
     PublicKeyCredential: {
       parseRequestOptionsFromJSON: (json) => ({ parsed: json }),
-      parseCreationOptionsFromJSON: (json) => ({ made: json }),
+      parseCreationOptionsFromJSON: parseCreation ?? ((json) => ({ made: json })),
     },
     async fetch(path, init) {
       sent.push({ path, init, body: JSON.parse(init.body) });
@@ -133,6 +141,7 @@ function load(page, { hash = "", answers = {}, get, create, now = () => 0 } = {}
     replaced,
     asked,
     created,
+    browserCreated,
     shown: (id) => !found.get(id).hidden,
     text: (id) => textOf(found.get(id)),
     paths: () => sent.map((request) => request.path),
@@ -666,7 +675,7 @@ async function adding(answers, name = "  Spare key ", more = {}) {
   return page;
 }
 
-test("a passkey is added: the passkey once more, the account read with the fresh pass, then a press of its own for the browser's window", async () => {
+test("regular passkey creation uses the instance method after verification", async () => {
   let added = false;
   const addedEvent = { ...event("passkey added", `passkey ${rowId}`), at: "2026-12-16T09:00:00+00:00" };
   const sessionEvent = event("signed in", `sign-in ${rowId} to team ${inferno.id}`);
@@ -682,7 +691,7 @@ test("a passkey is added: the passkey once more, the account read with the fresh
       passkeys: added ? [phone, key, spare] : account.passkeys,
       events: added ? [addedEvent, sessionEvent, ...account.events] : [sessionEvent, ...account.events],
     }),
-  });
+  }, " Spare key ", { browserCreate: () => assert.fail("The regular path uses the instance method") });
   assert.equal(eventLabels(page)[0], "Signed in to Inferno");
   assert.equal(page.shown("add-question"), true);
   assert.equal(page.shown("add-make"), false);
@@ -698,10 +707,12 @@ test("a passkey is added: the passkey once more, the account read with the fresh
   assert.equal(page.created.length, 0);
   assert.equal(page.shown("add-confirm"), false);
   assert.equal(page.shown("add-make"), true);
+  assert.equal(page.text("add-make"), "Create new passkey");
 
   page.found.get("add-make").fire("click");
   assert.deepEqual(JSON.parse(JSON.stringify(page.created)), [{ publicKey: { made: { challenge: "BBBB" } } }]);
   await settle();
+  assert.equal(page.browserCreated.length, 0);
 
   // The answer saved, then the account read again with the same pass, for its events, and the
   // teams it is deleting with it.
@@ -722,6 +733,123 @@ test("a passkey is added: the passkey once more, the account read with the fresh
   assert.equal(page.shown("add"), true);
   assert.match(page.text("passkey-done"), /The new passkey is added/);
   assert.equal(page.shown("problem"), false);
+});
+
+test("cancelling the manager prompt offers native creation on the next click with the same ceremony", async () => {
+  const serverOptions = {
+    rp: { id: "auth.staging.inferno.racing", name: "Inferno Racing" },
+    user: { id: "AAA", name: "ada@example.com", displayName: "Ada" },
+    challenge: "BBB",
+    excludeCredentials: [{ id: "CCC", type: "public-key", transports: ["internal"] }],
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    attestation: "none",
+    timeout: 300000,
+  };
+  const parsedOptions = {
+    ...serverOptions,
+    user: { ...serverOptions.user, id: Uint8Array.of(0) },
+    challenge: Uint8Array.of(1),
+    excludeCredentials: [{ ...serverOptions.excludeCredentials[0], id: Uint8Array.of(2) }],
+  };
+  let rejectFirst;
+  const first = new Promise((_, reject) => {
+    rejectFirst = reject;
+  });
+  let registrationAttempts = 0;
+  const page = await adding(
+    {
+      "/api/sign-in/finish": finishing(),
+      "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: serverOptions }),
+      "/api/account/passkeys/finish": answer(200, { passkeys: [phone, key, spare] }),
+    },
+    "Spare key",
+    {
+      create: async () => { throw Object.assign(new Error("cancelled"), { name: "NotAllowedError" }); },
+      parseCreation(options) {
+        assert.equal(options, serverOptions);
+        return { ...parsedOptions };
+      },
+      browserCreate: () => (registrationAttempts++ === 0 ? first : Promise.resolve(made)),
+    },
+  );
+  page.found.get("add-confirm").fire("click");
+  await settle();
+
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.text("add-make"), "Create new passkey");
+  page.found.get("add-make").fire("click");
+  await settle();
+  assert.equal(page.browserCreated.length, 0);
+  assert.equal(page.created.length, 1);
+  assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
+  assert.equal(page.text("add-make"), "Try another device");
+
+  page.found.get("add-make").fire("click");
+  assert.deepEqual(structuredClone(page.browserCreated[0].publicKey), {
+    ...parsedOptions,
+    hints: ["security-key", "hybrid"],
+  });
+  for (const id of ["add-make", "add-keep"]) {
+    assert.equal(page.found.get(id).disabled, true);
+  }
+  page.found.get("add-make").fire("click");
+  assert.equal(page.created.length, 1);
+  assert.equal(page.browserCreated.length, 1);
+
+  rejectFirst(Object.assign(new Error("cancelled"), { name: "NotAllowedError" }));
+  await settle();
+  assert.match(page.text("problem"), /Choose Try another device/);
+  assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
+  for (const id of ["add-make", "add-keep"]) {
+    assert.equal(page.found.get(id).disabled, false);
+  }
+  assert.equal(page.created.length, 1);
+  assert.equal(page.browserCreated.length, 1);
+  page.found.get("add-make").fire("click");
+  await settle();
+
+  assert.equal(page.browserCreated.length, 2);
+  assert.equal(page.created.length, 1);
+  assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/begin").length, 1);
+  const finishes = page.sent.filter(({ path }) => path === "/api/account/passkeys/finish");
+  assert.deepEqual(finishes.map(({ body }) => body), [{ pass: freshPass, ceremony: "n-1", credential: made.toJSON(), name: "Spare key" }]);
+});
+
+test("a null result offers another device even when the browser has no native creation method", async () => {
+  const page = await adding(
+    { "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }) },
+    "Spare key",
+    { create: async () => null },
+  );
+  page.found.get("add-confirm").fire("click");
+  await settle();
+
+  page.found.get("add-make").fire("click");
+  await settle();
+  assert.equal(page.text("add-make"), "Try another device");
+  page.found.get("add-make").fire("click");
+  assert.match(page.text("problem"), /can’t open a prompt for another device/);
+  assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
+  assert.deepEqual(structuredClone(page.created), [{ publicKey: { made: { challenge: "BBBB" } } }]);
+});
+
+test("a server refusal after creation asks the user to start again instead of creating another credential", async () => {
+  const page = await adding({
+    "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
+    "/api/account/passkeys/finish": answer(400),
+  });
+  page.found.get("add-confirm").fire("click");
+  await settle();
+  page.found.get("add-make").fire("click");
+  await settle();
+  page.found.get("add-make").fire("click");
+
+  assert.equal(page.created.length, 1);
+  assert.equal(page.browserCreated.length, 0);
+  assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/finish").length, 1);
+  assert.equal(page.shown("add-question"), false);
+  assert.match(page.text("problem"), /The new passkey was not added/);
 });
 
 test("a passkey added with no name sends none", async () => {
@@ -781,7 +909,6 @@ test("another account's passkey adds nothing: no ceremony is begun, and the page
 });
 
 test("a window the device refuses, as one that holds a passkey of the account, says so and keeps the ceremony for another press", async () => {
-  let refuse = true;
   const page = await adding(
     {
       "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: { challenge: "BBBB" } }),
@@ -790,11 +917,9 @@ test("a window the device refuses, as one that holds a passkey of the account, s
     "Spare key",
     {
       create: async () => {
-        if (refuse) {
-          throw Object.assign(new Error("excluded"), { name: "InvalidStateError" });
-        }
-        return made;
+        throw Object.assign(new Error("excluded"), { name: "InvalidStateError" });
       },
+      browserCreate: async () => made,
     },
   );
   page.found.get("add-confirm").fire("click");
@@ -802,11 +927,12 @@ test("a window the device refuses, as one that holds a passkey of the account, s
 
   page.found.get("add-make").fire("click");
   await settle();
-  assert.match(page.text("problem"), /already holds a passkey of this account/);
+  assert.match(page.text("problem"), /already holds a passkey for this account/);
   assert.equal(page.paths().includes("/api/account/passkeys/finish"), false);
   assert.equal(page.found.get("add-make").disabled, false);
+  assert.equal(page.text("add-make"), "Try another device");
+  assert.equal(page.browserCreated.length, 0);
 
-  refuse = false;
   page.found.get("add-make").fire("click");
   await settle();
   assert.equal(page.paths().filter((path) => path === "/api/account/passkeys/begin").length, 1);
@@ -819,16 +945,20 @@ test("a new passkey's ceremony held past its time is not used: the page says to 
   const page = await adding(
     { "/api/account/passkeys/begin": answer(200, { ceremony: "n-1", options: {} }) },
     "Spare key",
-    { now: () => time },
+    { now: () => time, create: async () => null, browserCreate: () => assert.fail("An expired ceremony must not open the chooser") },
   );
   page.found.get("add-confirm").fire("click");
   await settle();
+  page.found.get("add-make").fire("click");
+  await settle();
+  assert.equal(page.text("add-make"), "Try another device");
 
   time = 4 * 60 * 1000;
   page.found.get("add-make").fire("click");
   await settle();
 
-  assert.equal(page.created.length, 0);
+  assert.equal(page.created.length, 1);
+  assert.equal(page.browserCreated.length, 0);
   assert.match(page.text("problem"), /That took too long/);
   assert.equal(page.shown("add-question"), false);
 });
