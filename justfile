@@ -27,8 +27,11 @@ typecheck-notebooks:
 test:
     uv run pytest tests/ --cov=motorsports_data_notebook --cov-report=term-missing --cov-report=html:coverage_html
 
+# Run static checks
+check-static: lint typecheck lint-notebooks typecheck-notebooks
+
 # Run all checks
-check: lint typecheck lint-notebooks typecheck-notebooks test
+check: check-static test
 
 # Workspace management
 clean:
