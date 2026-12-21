@@ -271,7 +271,7 @@ services and recovery executable keep their normal Google endpoints.
 The same test is part of the cloud CI suite. A failure blocks the normal
 staging deploy. A passing run covers application behavior with emulated storage.
 Verify real cloud behavior separately with the
-[vault documentation](../../infra/envs/vault/README.md).
+[vault rehearsal](../../infra/envs/vault/README.md#6-recovery-rehearsals-and-recorded-results).
 
 ### Additional recovery checks
 
