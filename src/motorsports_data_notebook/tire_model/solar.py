@@ -1,13 +1,4 @@
-"""Solar geometry for the cooling sink: how much sun the asphalt sees.
-
-The dataset's track temperature is a proxy (air + a flat clear-sky offset,
-see :func:`energy_balance.t_road_proxy_c`); it knows nothing about the
-sun's height. This module gives the clear-sky irradiance factor
-``sin(elevation)`` for a session's start time and the track's coordinates,
-attenuated by the hourly cloud cover with the Kasten–Czeplak law
-``1 − 0.75·N^3.4`` (``N`` the cloud fraction), so a fitted coefficient
-turns it into the sink's solar offset in kelvin.
-"""
+"""Solar geometry for the cooling sink: how much sun the asphalt sees."""
 
 from __future__ import annotations
 

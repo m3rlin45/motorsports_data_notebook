@@ -1,15 +1,4 @@
-"""Track registry: canonical names, coordinates, timezones.
-
-Maintained by hand — when a new track appears in filenames, add it here with
-approximate lat/lon (main straight is fine) and the IANA timezone. Coordinates
-are only used to query Open-Meteo historical weather, so 3 decimal places is
-plenty.
-
-This file only maps *names* to a pooled canonical track id. Which layout of
-a venue was actually driven (and whether the logger's lap beacon was on the
-right start/finish line) is decided from GPS in :mod:`.layouts`, which holds
-the per-venue gate geometry.
-"""
+"""Track registry: canonical names, coordinates, timezones."""
 
 from __future__ import annotations
 
@@ -32,10 +21,6 @@ class TrackInfo:
 # Canonical list. Keys are the lowercased track name tokens as they appear in
 # AIM filenames (e.g. "Tsukuba"). Alias map below handles common variants.
 _TRACKS: dict[str, TrackInfo] = {
-    # Coordinates are the start/finish line as measured from GPS traces in the
-    # dataset (they must stay within ~10 km of layouts.VENUES — tested). The
-    # original Tsukuba/Sodegaura values were 28 km / 9 km off, so weather
-    # fetched before 2026-10 for those venues came from the wrong place.
     "tsukuba_2000": TrackInfo(
         canonical="tsukuba_2000",
         display="Tsukuba Circuit (2000)",
@@ -79,8 +64,6 @@ _TRACKS: dict[str, TrackInfo] = {
         timezone="Asia/Tokyo",
     ),
     "minami": TrackInfo(
-        # "MINAMI" / "MINAMI_CHIBA_1" in AIM metadata: Minami Chiba Circuit.
-        # Coordinates measured from the GPS trace (S/F line).
         canonical="minami",
         display="Minami Chiba Circuit",
         lat=35.488,
@@ -88,8 +71,6 @@ _TRACKS: dict[str, TrackInfo] = {
         timezone="Asia/Tokyo",
     ),
     "okayama": TrackInfo(
-        # Okayama International Circuit (formerly TI Circuit Aida). No logs
-        # yet: the control line as read in the Okayama iBox orthophoto (#558).
         canonical="okayama",
         display="Okayama International Circuit",
         lat=34.914,
@@ -98,13 +79,10 @@ _TRACKS: dict[str, TrackInfo] = {
     ),
 }
 
-# Map arbitrary filename tokens (after lowercasing + stripping) to canonical IDs.
 _ALIASES: dict[str, str] = {
     "tsukuba": "tsukuba_2000",
     "tsukuba2000": "tsukuba_2000",
     "tc2000": "tsukuba_2000",
-    # Dash variants ("Tsukuba_Car" / "Tsukuba_Bike" in the Venue metadata):
-    # same tarmac, S/F lines within ~2 m of each other.
     "tsukubacar": "tsukuba_2000",
     "tsukubabike": "tsukuba_2000",
     "sodegaura": "sodegaura",
@@ -118,8 +96,6 @@ _ALIASES: dict[str, str] = {
     "marutai": "marutai",
     "suzuka": "suzuka",
     "suzukacar": "suzuka",
-    # Suzuka layouts pool under one venue (like Fuji GP/Short, Motegi/East).
-    # Which layout was actually driven is decided from GPS in layouts.py.
     "suzukawest": "suzuka",
     "suzukaeast": "suzuka",
     "minami": "minami",
@@ -137,11 +113,7 @@ _ALIASES: dict[str, str] = {
 
 
 def normalize_track_name(raw: str) -> str | None:
-    """Map a raw filename track token to a canonical track ID.
-
-    Returns None if the token is unknown. Callers should then record the raw
-    value in the ``track`` column and leave ``track_canonical`` as null.
-    """
+    """Map a raw filename track token to a canonical track ID."""
     key = "".join(c.lower() for c in raw if c.isalnum())
     return _ALIASES.get(key)
 

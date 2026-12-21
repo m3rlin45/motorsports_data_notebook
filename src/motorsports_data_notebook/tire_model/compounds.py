@@ -1,21 +1,4 @@
-"""Per-session tire-compound labels for model training and prediction.
-
-Two sources, in priority order:
-
-1. ``data/tire_dataset/tire_compounds.yaml`` — the human-curated
-   exception list (one compound per session — every run has one tire on
-   all four corners): sessions the notes / comment parse cannot label,
-   such as a day with no comment whose tire the previous day's notes
-   establish. Authoritative wherever it has a value; kept minimal.
-2. ``notes_matches.parquet`` — compounds the per-day LLM stage
-   (``tire_etl.session_notes``) read from the run notes and from each
-   file's own RaceStudio comment, normalized here. Wheel-set labels (``SET:<name>``) resolve
-   through the sidecar's optional ``wheel_sets`` mapping (e.g. the 86's
-   black wheels carried the RE-71RS set through 2025).
-
-Sessions with no label are assigned jointly with the pressure regression
-(EM, see compound_infer) — every run carries exactly one compound.
-"""
+"""Per-session tire-compound labels for model training and prediction."""
 
 from __future__ import annotations
 
@@ -30,18 +13,11 @@ logger = logging.getLogger(__name__)
 
 COMPOUNDS_FILE = "tire_compounds.yaml"
 
-# Canonical spellings for the tires this team runs. Extend as new tires
-# appear in the notes. DRY / WET are the formula cars' generic slick and
-# rain tires (the KK-F / KK-SII run one of each, chosen by the weather).
 _CANONICAL = ("A052", "RE-71RS", "A050", "NS-2R", "AD09", "CR-S", "ZIII", "DRY", "WET")
 
 
 def normalize_compound(raw: object) -> str | None:
-    """Map a free-text compound mention to its canonical name, or None.
-
-    ``SET:<name>`` wheel-set labels are returned verbatim (upper-cased name)
-    so the caller can resolve them via the sidecar's wheel_sets mapping.
-    """
+    """Map a free-text compound mention to its canonical name, or None."""
     if raw is None or not isinstance(raw, str) or not raw.strip():
         return None
     s = re.sub(r"[\s\-_]", "", raw.upper())
@@ -71,15 +47,7 @@ def normalize_compound(raw: object) -> str | None:
 
 
 def load_condition_seeds(dataset_root: Path) -> dict[str, dict[str, str]]:
-    """The sidecar's declarative ``condition_seeds`` block.
-
-    Maps ``raw car -> {track_condition -> compound}`` for cars whose tire
-    choice follows the weather (the FJ cars' DRY/WET tires): an all-dry
-    session seeds as the dry tire, an all-wet one as the wet tire, and a
-    session whose laps mix conditions is left for signature inference.
-    Keyed by the car the session names, not the pooled fit car
-    (:func:`.compound_infer.apply_condition_seeds`).
-    """
+    """The sidecar's declarative ``condition_seeds`` block."""
     import yaml
 
     sidecar_path = dataset_root / COMPOUNDS_FILE
@@ -94,17 +62,7 @@ def load_condition_seeds(dataset_root: Path) -> dict[str, dict[str, str]]:
 
 
 def load_compound_labels(dataset_root: Path) -> pd.DataFrame:
-    """Return per-session compound labels: columns
-    ``session_id, compound, source``.
-
-    All four corners always run the same compound (team rule), so a label
-    is one value per session. Two sources, in precedence order: the
-    human-curated sidecar (``source = "sidecar"``) and the per-day parse of
-    the run notes and the files' own RaceStudio comments
-    (``tire_etl.session_notes``; ``source = "notes"``). Legacy
-    per-axle sidecar entries (``front``/``rear``) are accepted and collapse
-    to the front value.
-    """
+    """Return per-session compound labels: columns ``session_id, compound, source``."""
     import yaml  # local import to keep top-of-module deps minimal
 
     frames: list[pd.DataFrame] = []
@@ -159,8 +117,6 @@ def load_compound_labels(dataset_root: Path) -> pd.DataFrame:
         m["compound"] = m["compound"].fillna(rear)
         m = m[m["compound"].notna()]
         if len(m) > 0:
-            # One note-session may match several telemetry sessions; keep the
-            # highest-confidence row per session.
             m = (
                 m.sort_values("match_confidence", ascending=False)
                 .drop_duplicates("session_id")
@@ -172,6 +128,5 @@ def load_compound_labels(dataset_root: Path) -> pd.DataFrame:
         return pd.DataFrame(columns=["session_id", "compound", "source"])
 
     out = pd.concat(frames, ignore_index=True)
-    # Sidecar first (it was appended first) — drop notes rows it covers.
     out = out.drop_duplicates("session_id", keep="first").reset_index(drop=True)
     return out

@@ -1,16 +1,4 @@
-"""Per-lap tire aggregates derived from a single-lap timeseries slice.
-
-The timeseries pa.Table is the source of truth; this module computes cheap
-summary statistics for the ``laps/`` fast-query layer. Statistics gracefully
-degrade when channels are missing (NaN passthrough).
-
-Since dataset schema 7 a lap slice holds several raw timebases: every channel
-column is an Arrow null outside the rows of its own timebase, so each
-statistic reads a channel together with the ``t_lap_s`` of exactly its own
-samples (:func:`channel_series`). A single-clock table where every column is
-valid on every row (the pre-schema-7 layout, synthetic fixtures) is the
-special case where all series share one clock.
-"""
+"""Per-lap tire aggregates derived from a single-lap timeseries slice."""
 
 from __future__ import annotations
 
@@ -42,8 +30,6 @@ class CornerTireAggregates:
     surf_min: float
     surf_max: float
     # Lap-relative time (s) of the first valid temperature / pressure sample.
-    # On an out-lap this says when the TPMS woke up relative to the lap
-    # start, so the pit-exit reading can be placed on the stint clock.
     temp_first_valid_s: float = float("nan")
     press_first_valid_s: float = float("nan")
 
@@ -51,13 +37,7 @@ class CornerTireAggregates:
 def channel_series(
     ts: pa.Table, name: str, t_col: str = "t_lap_s"
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``(t, values)`` of ``name``'s own samples, as float64 arrays.
-
-    The channel's own samples are the rows where the column is *valid*
-    (not an Arrow null); NaN values inside its timebase are kept, so a
-    sensor dropout stays a NaN sample rather than vanishing. Missing
-    column or time column: two empty arrays.
-    """
+    """``(t, values)`` of ``name``'s own samples, as float64 arrays."""
     if name not in ts.schema.names or t_col not in ts.schema.names:
         return _EMPTY, _EMPTY
     col = ts.column(name)
@@ -117,13 +97,7 @@ def _interp_onto(t_out: np.ndarray, t_in: np.ndarray, v_in: np.ndarray) -> np.nd
 
 
 def surface_zone_mean(ts: pa.Table, corner: str) -> tuple[np.ndarray, np.ndarray]:
-    """``(t, mean)`` of the corner's IR zones across the zones.
-
-    The eight zone channels of a corner may sit on two raw timebases
-    (zones 1-4 and 5-8 on the AIM IR controller); the mean is taken on the
-    clock of the zone with the most samples, the others interpolated onto
-    it.
-    """
+    """``(t, mean)`` of the corner's IR zones across the zones."""
     zones = [channel_series(ts, f"surf_temp_{corner}_ch{i}_c") for i in range(1, 9)]
     zones = [(t, v) for t, v in zones if t.size]
     if not zones:
@@ -147,14 +121,7 @@ def surface_zone_mean(ts: pa.Table, corner: str) -> tuple[np.ndarray, np.ndarray
 
 
 def compute_corner_aggregates(lap_ts: pa.Table, corner: str) -> CornerTireAggregates:
-    """Compute per-corner tire aggregates from a single lap's timeseries rows.
-
-    ``lap_ts`` is a wide timeseries table with columns like
-    ``tpms_press_fl_bar``, ``tpms_temp_fl_c``, ``surf_temp_fl_ch1_c`` and
-    ``t_lap_s``. The extractor runs this on the raw timeseries; the model
-    runs it again on the masked one (``tire_model.cleaning``), so the stale
-    TPMS wake-up samples are judged at training time, not here.
-    """
+    """Compute per-corner tire aggregates from a single lap's timeseries rows."""
     t_p, press = channel_series(lap_ts, f"tpms_press_{corner}_bar")
     # Note: rise rate is in bar/min (not kPa/min)
     t_t, temp = channel_series(lap_ts, f"tpms_temp_{corner}_c")
@@ -201,17 +168,8 @@ def _speed_kmh_series(lap_ts: pa.Table) -> tuple[np.ndarray, np.ndarray]:
 
 
 def compute_lap_dynamics(lap_ts: pa.Table, kin: pa.Table | None = None) -> dict[str, float]:
-    """Compute lap-level dynamics summary (speed, G, heat proxy, etc.).
-
-    Speed, brake and throttle come from ``lap_ts``; the accelerations from
-    ``kin`` when given (the session's validated kinematics on the chosen
-    sensor's clock, see :mod:`.kinematics`), else from the ``lat_g`` /
-    ``long_g`` columns of ``lap_ts``. Lateral and longitudinal g may sit on
-    different clocks: the heat proxies are sums of per-axis integrals, so
-    each axis is integrated on its own samples. A lap with a discarded
-    window (``lat_source == "discard"`` rows in ``kin``: no usable sensor
-    there) has no acceleration summary — its heat proxies and g peaks are
-    NaN rather than an integral with a hole in it.
+    """Integrate validated kinematics at native rate. A discarded window makes the lap's dynamics
+    unknown.
     """
     t_all = (
         np.asarray(lap_ts.column("t_lap_s").to_numpy(zero_copy_only=False), dtype=np.float64)
@@ -226,10 +184,6 @@ def compute_lap_dynamics(lap_ts: pa.Table, kin: pa.Table | None = None) -> dict[
     t_long, long_g = channel_series(g_src, "long_g")
 
     speed_valid = speed[~np.isnan(speed)]
-    # Finite samples only: the KK-F's brake channel on its 2026-05/07 loggers
-    # carries a few -inf samples, stored as logged. These are plain sample
-    # means: on a channel the logger records on change (the KK-F's brake and
-    # throttle percentage) they weight the moments it changes, not time.
     brake_valid = brake[np.isfinite(brake)]
     thr_valid = throttle[np.isfinite(throttle)]
 

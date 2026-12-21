@@ -1,31 +1,4 @@
-"""Joint compound-assignment + K estimation (multi-task, two losses).
-
-Compound labels are sparse, but compounds separate strongly in heat-per-G².
-Rather than classify-then-refit, this fits a single joint objective per
-car and axle:
-
-- latent variable: the axle's compound for each session;
-- supervised loss: labeled/seeded sessions are pinned to their compound
-  (responsibility 1);
-- regression loss: every lap contributes
-  ``(ΔT − K[compound, corner, cond] · x)²`` with
-  ``x = q·warmup_frac``, weighted by the session's compound
-  responsibilities.
-
-Under Gaussian residuals the optimum is a mixture of linear regressions,
-solved by EM in closed form: the E-step computes per-(session, axle)
-posteriors over compounds from the lap residuals; the M-step refits each
-``K[car, compound, corner, condition]`` by responsibility-weighted least
-squares through the origin. Iterated to convergence.
-
-Ground rules:
-- Human/seeded labels always win (pinned); inference never overrides.
-- Soft assignments are TRAINING-only. Held-out evaluation uses human/seed
-  labels exclusively — classifying a held-out session from its own
-  temperatures would leak the target into the model choice.
-- A car participates only when at least two compounds each have at least
-  ``MIN_LABELED_SESSIONS`` labeled sessions.
-"""
+"""Joint compound-assignment + K estimation (multi-task, two losses)."""
 
 from __future__ import annotations
 
@@ -43,22 +16,12 @@ MIN_LABELED_SESSIONS = 2  # per (car, compound) for that car to participate
 MIN_LAPS_PER_AXLE = 5  # session laps needed for a meaningful posterior
 HARD_ASSIGN_RESP = 0.9  # report threshold for the audit CLI
 SIGMA2_FLOOR = 4.0  # °C² — residual-variance floor so the E-step stays sane
-# Laps within a session share setup, driver and weather, so they are far
-# from independent draws: temper each session's posterior to this many
-# effective observations. Without it the E-step saturates (softmax over a
-# sum of dozens of laps) and even genuinely ambiguous sessions get claimed
-# with certainty, dragging a cluster toward them.
 SESSION_EFF_SAMPLES = 4.0
 # Outlier gate: a free session whose BEST cluster still fits badly (mean
 # per-lap chi² above this) matches no known compound — e.g. a tire we have
 # no labels for — and must stay unlabeled rather than be absorbed into the
 # nearest cluster and drag its K.
 OUTLIER_CHI2_PER_LAP = 9.0
-# A (compound, corner, condition) bucket only exists when pinned sessions
-# put at least this many laps in it. Free sessions refine anchored buckets
-# but cannot spawn new ones — otherwise a symmetric-fixed-point forms where
-# unlabeled laps create identical K for every compound in a bucket no
-# pinned data covers, and the E-step can never tell them apart.
 MIN_PINNED_LAPS_PER_BUCKET = 5.0
 EM_MAX_ITER = 30
 EM_TOL = 1e-4
@@ -105,16 +68,6 @@ def _suff_stats(
     laps_for_fit: pd.DataFrame,
     tau_by_car_corner_cond: dict,
 ) -> pd.DataFrame:
-    """Per-(session, corner, condition) sufficient statistics.
-
-    Columns: session_id, car, corner, condition, sxx, sxy, syy, n where
-    x = q·(1 − e^{−Δt/τ}) and y = ΔT − (T_start − T_eff)·e^{−Δt/τ},
-    with q the lap's per-corner driving intensity ``q_lap_{corner}`` when
-    the frame carries it (schema v5) and ``heat_proxy/on_track_s`` otherwise,
-    i.e. the known initial-condition term is moved to the response side so
-    the regression through the origin recovers K (see
-    ``warmup_table._compute_stint_anchor``).
-    """
     laps = laps_for_fit.copy()
     laps["g2_lap"] = laps["heat_proxy"] / laps["on_track_s"]
     laps = laps[
@@ -175,38 +128,9 @@ def fit_compounds_em(
     list[AxleAssignment],
     dict[str, dict[str, float]],
 ]:
-    """Joint EM over compound assignments and a DECOMPOSED K.
-
-    ``pressure_prior``: multiply the E-step by a per-(car, compound)
-    Gaussian on the session's set (pit-exit) pressure, fitted from the
-    labeled sessions when every compound has ≥ PRESSURE_PRIOR_MIN_SESSIONS
-    of them — teams run compounds at characteristic pressures, which the
-    thermal likelihood alone cannot see.
-
-    K is structured, not free per bucket:
-
-        K_effective = K_base[car, corner, cond] · m[car, compound]
-
-    (this function fits
-    ``K_base`` per (car, corner, condition) and one scalar multiplier per
-    (car, compound), by responsibility-weighted alternating least squares
-    inside each M-step.) The structure pools statistical strength — every
-    lap of every compound informs K_base, and each compound's m is shared
-    across corners and conditions — and it removes the symmetric fixed
-    point free-bucket fitting suffered from. Identifiability: the
-    lap-weighted geometric mean of m over a car's compounds is 1, so
-    K_base is the car's "average tire" and m the compound's ratio.
-
-    Selection is FORCED: every eligible (session, axle) carries a posterior
-    over the car's compounds (pinned one-hot where labeled/seeded, softmax
-    elsewhere) — there is no unlabeled pool inside a participating car.
-    Sessions whose best fit is still poor are flagged ``poor_fit`` (audit:
-    possible unknown tire) but still assigned softly.
-
-    Returns ``(k_by_compound, assignments, multipliers)`` where
-    ``k_by_compound`` maps ``(car, compound, corner, condition) ->
-    (K, stderr, n_effective)`` (the base·m product, ready for the artifact),
-    and ``multipliers`` maps ``car -> {compound: m}``.
+    """Alternate fitting heat multipliers and assigning one compound to every eligible lap of a
+    session. Known labels stay pinned. Identify relative gain by anchoring a compound multiplier at
+    one.
     """
     if laps_for_fit.empty or labels.empty:
         return {}, [], {}
@@ -286,7 +210,6 @@ def fit_compounds_em(
         if sess_press:
             mu_sd: dict[str, tuple[float, float]] = {}
             for comp in compounds:
-                # in an order of their own, not the hash's: the same sum every run
                 pinned_ids = sorted(pinned_here.get(comp, set()))
                 vals = [sess_press[s] for s in pinned_ids if s in sess_press]
                 if len(vals) >= PRESSURE_PRIOR_MIN_SESSIONS:
@@ -317,7 +240,6 @@ def fit_compounds_em(
 
         prev_ll = -np.inf
         for _ in range(max_iter):
-            # ---- M-step: alternating LS on (base, m) ----
             resp_eff = resp * robust_w[:, None]
             for _als in range(3):
                 for corner, cond, ui, sxx, sxy, syy, n_arr in bucket_arrays:
@@ -339,7 +261,6 @@ def fit_compounds_em(
                         den += b * b * float(np.sum(w * sxx))
                     if den > 0:
                         m[j] = num / den
-                # Anchor: lap-weighted geometric mean of m == 1.
                 w_c = np.array(
                     [max(float(np.sum(resp[:, j] * n_u_arr)), 1e-9) for j in range(n_comp)]
                 )
@@ -378,7 +299,6 @@ def fit_compounds_em(
                 if den > 0:
                     sigma2[corner] = max(num / den, SIGMA2_FLOOR)
 
-            # ---- E-step ----
             loglik = np.zeros((n_units, n_comp))
             covered = np.zeros((n_units, n_comp))
             for corner, cond, ui, sxx, sxy, syy, n_arr in bucket_arrays:
@@ -431,7 +351,6 @@ def fit_compounds_em(
         best_chi2 = chi2_num.min(axis=1) / n_u_arr
         poor = best_chi2 > OUTLIER_CHI2_PER_LAP
 
-        # ---- Export effective K = base·m with stderr + effective n ----
         for corner, cond, ui, sxx, sxy, syy, n_arr in bucket_arrays:
             b = base.get((corner, cond))
             if b is None:
@@ -471,19 +390,7 @@ def apply_condition_seeds(
     laps: pd.DataFrame,
     seeds: dict[str, dict[str, str]],
 ) -> pd.DataFrame:
-    """Expand declarative condition seeds into per-session labels.
-
-    ``seeds`` (from the sidecar's ``condition_seeds`` block) maps
-    ``raw car -> {condition -> compound}`` — e.g. every all-dry KK-SII session
-    seeds as DRY tires, every all-wet one as WET. Sessions with mixed or
-    unlisted conditions are left alone, and existing labels always win.
-
-    A seed is a property of the tyres a car runs, so it is listed per raw
-    car and matched on the car the session names: the laps' ``raw_car``
-    (kept beside the pooled car by ``warmup_table.apply_car_aliases``) when
-    the frame has it, else ``car``. How the fit pools the cars does not move
-    a seed (#393).
-    """
+    """Expand declarative condition seeds into per-session labels."""
     if not seeds or laps.empty:
         return labels
     have = set(labels["session_id"]) if not labels.empty else set()

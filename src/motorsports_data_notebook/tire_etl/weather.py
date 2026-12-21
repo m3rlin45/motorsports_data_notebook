@@ -1,20 +1,4 @@
-"""Open-Meteo Historical Weather Archive client with per-(track, year) cache.
-
-Free API, no key required:
-  https://archive-api.open-meteo.com/v1/archive
-
-The cache is ``weather_hourly/<track>/<YYYY>.parquet``: one row per UTC hour
-(``ts_utc``, ``%Y-%m-%dT%H:%M``, the hour's stamp; precipitation is the
-preceding hour's sum), grouped by UTC day, ``YYYY`` the UTC day's year. For
-every track day (a JST date, as ``sessions.date``) it holds the UTC days that
-cover that JST day and the :data:`DAYS_BEFORE` JST days before it
-(:func:`utc_days_for`): the surface water balance needs that history
-(``tire_model/wetness.py``, ``LEAD_IN_HOURS``). A UTC day is complete with 24
-hourly rows and no null value; complete days are never fetched again, the rest
-are fetched one request per contiguous run of days. Rows already cached are kept as they are
-(an archive that revises a recent day is logged, not followed), except a row
-with a null value, which a fetched row with that value replaces.
-"""
+"""Open-Meteo Historical Weather Archive client with per-(track, year) cache."""
 
 from __future__ import annotations
 
@@ -90,12 +74,7 @@ def _parse_response_to_table(payload: dict) -> pa.Table:
 
 
 def utc_days_for(dates: Iterable[_date]) -> set[_date]:
-    """The UTC days the cache holds for the track days ``dates`` (JST dates).
-
-    JST day ``D`` runs from 15:00 UTC of ``D − 1`` to 15:00 UTC of ``D``, so
-    ``D`` and the :data:`DAYS_BEFORE` JST days before it lie in the
-    UTC days ``D − DAYS_BEFORE − 1`` … ``D``.
-    """
+    """The UTC days the cache holds for the track days ``dates`` (JST dates)."""
     return {d - timedelta(days=k) for d in dates for k in range(DAYS_BEFORE + 2)}
 
 
@@ -110,7 +89,6 @@ def _complete_days(table: pa.Table | None) -> set[str]:
 
 
 def _runs(days: Iterable[_date]) -> list[tuple[_date, _date]]:
-    """``days`` as (first, last) runs of consecutive days, in order."""
     out: list[tuple[_date, _date]] = []
     for d in sorted(set(days)):
         if out and d == out[-1][1] + timedelta(days=1):
@@ -139,10 +117,6 @@ class _Merged:
 
 
 def _merge_and_write(path: Path, existing: pa.Table | None, new: pa.Table) -> _Merged:
-    """Write ``existing`` with the hours of ``new`` it lacks, and ``new``'s
-    row in place of a cached row with a null that ``new`` has a value for.
-    Every other cached row stays as it is; where ``new`` differs from it
-    the difference is counted."""
     out = _Merged(max_abs_diff={})
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = new.cast(SCHEMA).to_pandas().drop_duplicates("ts_utc").set_index("ts_utc")
@@ -178,13 +152,8 @@ def fetch_for_track(
     dataset_root: Path | None = None,
     pause_s: float = REQUEST_PAUSE_S,
 ) -> dict[str, int] | None:
-    """Fetch and cache the track's hourly archive for the track days ``dates``
-    (JST dates) and the :data:`DAYS_BEFORE` days before each
-    (:func:`utc_days_for`); see the module docstring.
-
-    Returns the counts (``days`` wanted, ``cached`` already complete,
-    ``requests``, ``failed`` requests, ``added`` / ``filled`` / ``differing``
-    hours), or None for an unknown track.
+    """Fetch and cache the track's hourly archive for the track days ``dates`` (JST dates) and the
+    :data:`DAYS_BEFORE` days before each (:func:`utc_days_for`); see the module docstring.
     """
     if dataset_root is None:
         dataset_root = default_dataset_root()
@@ -242,12 +211,8 @@ def run_enrich_weather(
     dataset_root: Path | None = None,
     pause_s: float = REQUEST_PAUSE_S,
 ) -> dict[str, int]:
-    """Fetch weather for every (track_canonical, date) in ``sessions`` and
-    the days before each (:func:`fetch_for_track`).
-
-    If ``sessions`` is None, reads sessions from the dataset parquet partitions.
-    Returns ``tracks``, ``dates`` (track days) and the summed counts of
-    :func:`fetch_for_track`.
+    """Fetch weather for every (track_canonical, date) in ``sessions`` and the days before each
+    (:func:`fetch_for_track`).
     """
     from .paths import sessions_dir
 

@@ -1,43 +1,4 @@
-"""Pace model: a faster (or slower) lap simulated per second through the
-production heat equations.
-
-The calculator's target lap time asks a counterfactual — *the same car on
-the same circuit, lapping at a different pace*. This module answers it from
-the logged laps themselves instead of a fitted pace→heat curve:
-
-1. Take the bucket's reference laps (the ``N_REFERENCE_LAPS`` training laps
-   nearest its typical lap time) as logged, sample by sample: speed ``V``,
-   lateral g, longitudinal g, duration ``dt``.
-2. Scale the whole lap uniformly to the target lap time with the speed
-   multiplier ``m = T_lap / T_target``: ``V' = m·V``, ``lat' = m²·lat`` (same
-   line, same corner radius, so lateral acceleration goes with speed
-   squared), longitudinal g unchanged (braking and traction already at
-   their limits), ``dt' = dt / m`` (the same piece of track at ``m`` times
-   the speed). The lap time is then exactly ``T_lap / m``.
-3. Push the rescaled samples through the schema-v5 per-corner heat
-   equations (:func:`heat_input.share_heat_rate`: the car's fitted force
-   shares, ``q_i = V·|F_i|``) and take each corner's lap-mean heat input
-   relative to the unscaled lap.
-
-The median over the reference laps of those per-corner ratios, on a grid of
-lap times around the typical lap, is stored in the artifact as the bucket's
-``g2_vs_lap_time`` curve (``g2`` = corner mean for consumers that predate
-per-corner curves, ``g2_by_corner`` per corner). Nothing in it is fitted:
-the only inputs are the logged laps and the heat model's own force shares.
-
-Why uniform scaling: checked within sessions (fastest clean laps against the
-session's median laps, observed per-corner heat ratio from the per-second
-heat model; see :func:`fast_lap_check`), the uniform transform reproduces
-the real fast laps' heat with no bias on all four corners. Scaling only the
-corner-limited samples, or a dynamically consistent point-mass lap with
-braking and traction held at the lap's limits, over-predicts the heat by
-1–3 %: a median lap is not at those limits, and a faster lap gains speed
-everywhere. A fitted lap-time exponent of 4 (the between-session optimum)
-over-predicts by 4 %, so it was absorbing day effects, not pace.
-
-Buckets without usable timeseries fall back to the physics exponent
-``DEFAULT_EXPONENT`` (``q = |F|·V ∝ V³``).
-"""
+"""Pace model: a faster (or slower) lap simulated per second through the production heat equations."""
 
 from __future__ import annotations
 
@@ -56,16 +17,13 @@ logger = logging.getLogger(__name__)
 
 CORNERS = ("fl", "fr", "rl", "rr")
 
-#: Lap-time grid of the stored curve, as multiples of the bucket's typical lap.
 GRID_FACTORS: tuple[float, ...] = tuple(float(x) for x in np.linspace(0.75, 1.5, 9))
-#: Training laps nearest the typical lap time that are simulated per bucket.
 N_REFERENCE_LAPS = 15
 #: Fewer simulated laps than this and the bucket gets no curve (exponent fallback).
 MIN_REFERENCE_LAPS = 5
 #: Physics fallback for a bucket with no curve: heat ∝ V·|F| with F ∝ V².
 DEFAULT_EXPONENT = 3.0
 METHOD = "uniform_scaled_lap_shares"
-#: Samples slower than this (pit lane, stops) carry no usable curvature.
 MIN_SPEED_MS = 3.0
 
 _TS_COLUMNS = ["lap_num", "t_lap_s", "speed_ms", "lat_g", "long_g"]
@@ -79,8 +37,6 @@ class LapSamples:
     speed_ms: np.ndarray
     lat_g: np.ndarray
     long_g: np.ndarray
-    #: The accelerometer or GPS verdict for the lap, ``mixed`` when the
-    #: source changes part-way, empty when unknown.
     source: str = ""
 
     @property
@@ -88,24 +44,14 @@ class LapSamples:
         return float(self.dt_s.sum())
 
 
-# One session's samples per dataset root, frame and track it is laid on, per
-# process: the timeseries is immutable during a build / CV run and reading
-# it is the expensive part. On a fold's own tracks (heat_frame.laid_on) a
-# session's samples are kept in _SAMPLE_FOLD under those tracks' identities,
-# and dropped when samples are first asked for on other tracks: one set of
-# fold tracks at a time, never read on another.
 _SAMPLE_CACHE: dict[tuple[str, str, str], dict[tuple[str, int], LapSamples]] = {}
 _SAMPLE_FOLD: dict[str, Any] = {"tracks": None, "sessions": {}, "laps": {}}
-# The same, lap by lap (:meth:`LapSamplesOf.want`): per session its laps'
-# samples and the laps read.
 _LAP_CACHE: dict[tuple[str, str, str], tuple[dict[tuple[str, int], LapSamples], set[int]]] = {}
 
 
 def _session_samples(
     root: Path, session_id: str, frame: str, laps: set[int] | None = None
 ) -> dict[tuple[str, int], LapSamples]:
-    """The samples of the session's laps (of ``laps`` alone when given: a
-    lap's samples are of its own rows of the kinematics alone)."""
     from .heat_frame import (
         SENSOR,
         HeatFrameError,
@@ -175,7 +121,6 @@ def _session_samples(
         lap_source: dict[int, str] = {}
         if "lat_source" in kin.schema.names:
             ts["_source"] = kin.column("lat_source").to_pandas().to_numpy()
-            # a lap with a discarded sensor window has a hole in its g trace
             holed = set(ts.loc[ts["_source"] == "discard", "lap_num"].unique())
             ts = ts[~ts["lap_num"].isin(holed)]
             for lap_num, names in ts.groupby("lap_num")["_source"].unique().items():
@@ -195,19 +140,11 @@ def _session_samples(
 
 
 def _of_laps(kin: Any, laps: set[int]) -> np.ndarray:
-    """Which rows of the kinematics ``kin`` are of ``laps``."""
     nums = np.asarray(kin.column("lap_num").to_numpy(zero_copy_only=False), dtype=float)
     return np.isin(nums, np.array(sorted(laps), dtype=float))
 
 
 def load_lap_samples(root: Path) -> dict[tuple[str, int], LapSamples]:
-    """Per-(session_id, lap_num) samples of every session's validated
-    kinematics on the kinematics clock, in the heat frame in force
-    (:func:`~.heat_frame.load_heat_kinematics`: speed and the lateral /
-    longitudinal g, the tyres' frame by default, each session laid on the
-    track in place for its layout), cached per frame and track. A dataset
-    the frame cannot be built for at all is an error
-    (:class:`~.heat_frame.HeatFrameError`), not a skipped file."""
     every = LapSamplesOf(root)
     out: dict[tuple[str, int], LapSamples] = {}
     for sid in every.sessions:
@@ -365,23 +302,6 @@ def lap_heat_ratios(
 
 
 class _LapHeat:
-    """:func:`corner_heat_means` of a lap and of the lap scaled
-    (:func:`scaled_lap`), with what the four tyres and every scaling have
-    in common made once: a scaling leaves the longitudinal g as it is, so
-    the front axle's share of the lateral force, the brake bias's logistic
-    and each tyre's longitudinal force are the lap's own; the two tyres of
-    an axle read one ``tanh`` of each lateral part (both axles where their
-    transfer scales are equal). The statements are those of
-    :func:`.heat_input.share_heat_rate` in its order of arithmetic, so the
-    means are the same to the last bit.
-
-    Parameters
-    ----------
-    share : ShareParams
-        The car's force shares.
-    samples : LapSamples
-        The lap.
-    """
 
     def __init__(self, share: ShareParams, samples: LapSamples) -> None:
         long_pos = np.maximum(samples.long_g, 0.0)
@@ -429,20 +349,10 @@ def build_pace_model(
     n_reference: int = N_REFERENCE_LAPS,
     grid_factors: Sequence[float] = GRID_FACTORS,
 ) -> dict[tuple[str, str, str], dict]:
-    """Per-(track, car, condition) ``g2_vs_lap_time`` curves from simulated laps.
-
-    ``laps`` is the prepped training frame of flying laps (``session_id``,
-    ``lap_num``, ``track_canonical``, ``car``, ``condition``, ``on_track_s``);
-    only its laps are simulated, so held-out CV folds never leak in.
-    ``share_by_car`` are the fitted force shares (:class:`PhysicalFit.share`).
-    A bucket with fewer than :data:`MIN_REFERENCE_LAPS` simulable laps, or a
-    car without shares, gets no curve.
-    """
+    """Per-(track, car, condition) ``g2_vs_lap_time`` curves from simulated laps."""
     needed = {"session_id", "lap_num", "track_canonical", "car", "condition", "on_track_s"}
     if laps.empty or not needed.issubset(laps.columns):
         return {}
-    # each lap's samples read when it is one a bucket simulates: no curve
-    # without any, as with every session read first
     samples_by_lap = LapSamplesOf(root)
     meta = laps[sorted(needed)].drop_duplicates()
     meta = meta[(meta["condition"] != "unknown") & meta["on_track_s"].notna()]
@@ -491,9 +401,6 @@ def build_pace_model(
     return curves
 
 
-# ------------------------------------------------------------ within-session check
-
-
 def fast_lap_check(
     laps: pd.DataFrame,
     samples_by_lap: dict[tuple[str, int], LapSamples],
@@ -504,24 +411,7 @@ def fast_lap_check(
     reference_band: float = 0.02,
     min_laps: int = 8,
 ) -> pd.DataFrame:
-    """Does the simulation reproduce how real fast laps heat the tyres?
-
-    Per session with ``min_laps`` flying laps: reference laps within
-    ``reference_band`` of the session's median lap time, fast laps between
-    ``faster_than`` and ``not_faster_than`` times the median. Observed
-    per-corner ratio = mean ``q_lap_c`` (fast) / mean ``q_lap_c``
-    (reference), from the per-second heat model's own per-lap intensities;
-    predicted = the simulation from each reference lap to the fast laps'
-    mean time (median over reference laps). The ratio is a few percent, so
-    it is only meaningful between laps measured by the same sensor (the
-    GPS-derived accelerations read about 15 % more heat than the IMU's on
-    the same car): in a session whose laps come from more than one sensor
-    source — an IMU stream that stops part-way through the run — only the
-    laps of its most common single source are compared. Returns one row per
-    session with
-    ``log_obs_{c}`` and ``log_pred_{c}``; an unbiased simulation has
-    ``mean(log_obs - log_pred) ≈ 0`` and slope ≈ 1 on every corner.
-    """
+    """Does the simulation reproduce how real fast laps heat the tyres?"""
     q_cols = [f"q_lap_{c}" for c in CORNERS]
     needed = {"session_id", "lap_num", "car", "on_track_s", *q_cols}
     if laps.empty or not needed.issubset(laps.columns):

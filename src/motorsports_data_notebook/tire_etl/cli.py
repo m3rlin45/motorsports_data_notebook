@@ -51,7 +51,6 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
 
 def _cmd_enrich_notes(args: argparse.Namespace) -> int:
-    """One `claude -p` call per track day over run notes + logger file comments."""
     from .session_notes import DEFAULT_MODEL, run_enrich_notes
 
     model = args.model or DEFAULT_MODEL
@@ -86,15 +85,6 @@ def _cmd_enrich_amedas(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit_tracks(args: argparse.Namespace) -> int:
-    """Report sessions whose track/laps were reconciled from GPS, or could not be.
-
-    This is the human-review step after ``extract``: every row here is a
-    file whose filename/dash variant disagreed with the GPS trace
-    (``gps_override``), carried no track at all (``gps``), had its laps
-    re-split at the correct start/finish (``gps_resplit``), could not be
-    verified (``logger_unverified``), or has no canonical track. Exit code 1
-    when any session is still unresolved (null ``track_canonical`` with laps).
-    """
     import duckdb
 
     root = args.dataset_root
@@ -136,7 +126,6 @@ def _cmd_audit_tracks(args: argparse.Namespace) -> int:
 
 
 def _cmd_manifest_diff(args: argparse.Namespace) -> int:
-    """Compare the working-copy manifest with a committed revision by file group."""
     import json
     import subprocess
 
@@ -176,19 +165,6 @@ def _cmd_manifest_diff(args: argparse.Namespace) -> int:
 
 
 def _cmd_kinematics_audit(args: argparse.Namespace) -> int:
-    """Per-session sensor verdict with the regression numbers and the A2 gate.
-
-    Every row is one session's accelerometer / gyro source as the extractor
-    decided it, the IMU's lateral / longitudinal / yaw slope and correlation
-    against the GPS reference, the *chosen* series re-regressed on the
-    reference lap (longitudinal on braking samples), and how many of the
-    session's 20 s windows use the IMU, the GPS fallback, or are discarded
-    (``win_*``; ``win_mismatch`` counts the windows where a live IMU does not
-    follow the reference). ``--recheck``
-    recomputes the verdict from the timeseries files with the current
-    thresholds and marks sessions whose verdict would change. Exit code 1
-    when a chosen series falls outside the gate bands.
-    """
     from .kinematics import kinematics_audit
 
     frame = kinematics_audit(
@@ -343,11 +319,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Parse AIM files with libxrk's Rust backend. The default Cython parser
-    # leaks ~30 MB of native memory per file (m3rlin45/libxrk#111); the Rust
-    # one is flat and matches it on every logger channel, timecode and lap.
-    # libxrk reads the variable at import, so it is set before any command
-    # imports it; an explicit LIBXRK_BACKEND in the environment wins.
     os.environ.setdefault("LIBXRK_BACKEND", "rust")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     args = build_parser().parse_args(argv)

@@ -1,41 +1,5 @@
-"""GPS-based circuit layout detection and lap re-splitting.
-
-Why this exists
----------------
-The AIM logger splits laps with a virtual beacon taken from whichever track
-*variant* the driver selected on the dash. When the selection is wrong (the
-car runs the full Suzuka circuit with "Suzuka West" selected; "Tsukuba_Bike"
-selected in a car session) three things go wrong downstream:
-
-1. The filename / ``Venue`` metadata carries the wrong variant, so the
-   filename-based track resolution either maps to the wrong canonical track
-   or to none at all (and the session silently drops out of the model).
-2. Lap boundaries sit at the *variant's* start/finish line, which can be
-   half a lap away from the real one. Per-lap aggregates are then phase
-   shifted and the out-lap / in-lap bookkeeping is off.
-3. Nothing records that this happened, so it cannot be audited.
-
-This module resolves all three from the GPS trace itself:
-
-- Every known venue has a set of **gates** — points on the start/finish line
-  of each layout the venue offers. A **layout** is the set of gates a lap of
-  that layout crosses (the first gate is its start/finish, used to split
-  laps). E.g. Suzuka full course crosses both the main and the West-course
-  S/F; the West course crosses only the West one.
-- :func:`detect_layout` finds the venue from the GPS centroid, counts
-  crossings of every gate, picks the most specific layout whose gates were
-  all crossed, and checks where the logger's lap beacon actually sits.
-  Layouts that share every gate (Fuji GP vs Short) are told apart by the
-  **measured lap length** — the median GPS path length between consecutive
-  start/finish crossings — against each layout's nominal ``lap_length_m``.
-  The dash variant name only breaks a tie the geometry cannot (and is
-  recorded as ``declared_layout_id`` either way).
-- When the beacon is not on the resolved layout's S/F, :func:`resplit_laps`
-  rebuilds the laps table from GPS crossings of the correct gate.
-
-Gate coordinates were measured from the committed dataset (median GPS
-position at the logger's lap starts, per declared variant). Add a venue by
-measuring the S/F point of each layout the same way.
+"""Resolve layouts by directional GPS gate crossings and measured lap length. Length distinguishes
+variants that cross the same gates. See data/tire_dataset/README.md.
 """
 
 from __future__ import annotations
@@ -51,10 +15,6 @@ from .tracks import normalize_track_name
 
 logger = logging.getLogger(__name__)
 
-# --------------------------------------------------------------------------
-# Registry
-# --------------------------------------------------------------------------
-
 
 @dataclass(frozen=True)
 class Gate:
@@ -67,14 +27,7 @@ class Gate:
 
 @dataclass(frozen=True)
 class Layout:
-    """One drivable layout of a venue.
-
-    ``gates`` lists the gates a lap of this layout crosses exactly once; the
-    first entry is the layout's own start/finish and is the gate laps are
-    split on. ``track_canonical`` is the model bucket the layout feeds —
-    variants of one venue are pooled under the venue's canonical track id
-    (matching the long-standing Fuji GP/Short and Motegi/East pooling).
-    """
+    """One drivable layout of a venue."""
 
     layout_id: str
     track_canonical: str
@@ -111,12 +64,7 @@ VENUES: dict[str, Venue] = {
     "tsukuba_2000": Venue(
         venue_id="tsukuba_2000",
         gates={"sf": Gate("sf", 36.15010, 139.91944)},
-        layouts=(
-            # The "Tsukuba_Car" and "Tsukuba_Bike" dash variants share the
-            # same tarmac and (within ~2 m) the same S/F line, so they are
-            # one layout here; the declared variant is still recorded.
-            Layout("tsukuba_2000", "tsukuba_2000", ("sf",), "Tsukuba Circuit 2000"),
-        ),
+        layouts=(Layout("tsukuba_2000", "tsukuba_2000", ("sf",), "Tsukuba Circuit 2000"),),
         default_layout="tsukuba_2000",
     ),
     "sodegaura": Venue(
@@ -129,14 +77,6 @@ VENUES: dict[str, Venue] = {
         venue_id="fuji",
         gates={"sf": Gate("sf", 35.37218, 138.92709)},
         layouts=(
-            # Both layouts list the main-straight S/F, so the gate set cannot
-            # separate them: the measured lap length does (GP 4,563 m, Short
-            # about 1.5 km). Every "Fuji GP Sh" session in the dataset so far
-            # lapped the GP course (4,490-4,550 m of GPS path per lap), so the
-            # declared variant is never trusted here (#209). The real short
-            # course's own S/F has not been measured yet; a genuine short-course
-            # session would cross no registered gate and surface in the track
-            # audit as unverified.
             Layout("fuji_gp", "fuji", ("sf",), "Fuji Speedway GP", lap_length_m=4563.0),
             Layout("fuji_short", "fuji", ("sf",), "Fuji Speedway Short", lap_length_m=1475.0),
         ),
@@ -175,17 +115,8 @@ VENUES: dict[str, Venue] = {
     ),
     "okayama": Venue(
         venue_id="okayama",
-        # The gate is the painted control line (the finish line) as seen in
-        # the Okayama iBox orthophoto, not from logs (none yet): the full-width
-        # line in front of the control tower, with the grid's boxes upstream
-        # of it and the first corner about 200 m on, as on the operator's
-        # course drawing (2025-01-28). Other painted lines cross the pit
-        # straight (the grid's front line, a line from the left edge to the
-        # pit exit's blend line); they are not the control line (#558).
         gates={"sf": Gate("sf", 34.91430, 134.21895)},
         layouts=(
-            # The four-wheel full course. The motorcycle course (3,747 m, a
-            # chicane at corner 2) shares the gate and is not registered.
             Layout(
                 "okayama_gp",
                 "okayama",
@@ -198,7 +129,6 @@ VENUES: dict[str, Venue] = {
     ),
 }
 
-# Dash / filename variant strings -> layout id. Keys are lowercased alnum.
 _LAYOUT_ALIASES: dict[str, str] = {
     "tsukuba": "tsukuba_2000",
     "tsukuba2000": "tsukuba_2000",
@@ -236,10 +166,6 @@ def normalize_layout_name(raw: str | None) -> str | None:
     key = "".join(c.lower() for c in raw if c.isalnum())
     return _LAYOUT_ALIASES.get(key)
 
-
-# --------------------------------------------------------------------------
-# Geometry helpers
-# --------------------------------------------------------------------------
 
 _EARTH_R_M = 6_371_000.0
 VENUE_RADIUS_M = 15_000.0  # GPS centroid must be within this of a venue reference
@@ -282,12 +208,7 @@ def gps_trace_from_log(
     lat_channel: str = "GPS Latitude",
     lon_channel: str = "GPS Longitude",
 ) -> GpsTrace | None:
-    """Pull a cleaned (lat, lon, t) trace out of a LogFile-like object.
-
-    Drops zero / non-finite fixes and anything farther than ``VENUE_RADIUS_M``
-    from the trace's median position (GPS glitches have been seen jumping
-    thousands of km mid-session). Returns None when there is no usable GPS.
-    """
+    """Pull a cleaned (lat, lon, t) trace out of a LogFile-like object."""
     chans = log.channels
     if lat_channel not in chans or lon_channel not in chans:
         return None
@@ -298,7 +219,6 @@ def gps_trace_from_log(
     lon_t = lon_tbl.column("timecodes").to_numpy().astype(np.int64)
     lon = lon_tbl.column(lon_channel).to_numpy(zero_copy_only=False).astype(np.float64)
     if len(t) != len(lon_t) or not np.array_equal(t, lon_t):
-        # Align longitude onto the latitude timebase (nearest-previous sample).
         idx = np.searchsorted(lon_t, t, side="right") - 1
         idx = np.clip(idx, 0, len(lon) - 1)
         lon = lon[idx]
@@ -337,14 +257,7 @@ def gate_crossings(
     half_width_m: float = GATE_HALF_WIDTH_M,
     min_speed_ms: float = MIN_CROSS_SPEED_MS,
 ) -> np.ndarray:
-    """Return crossing times (ms, float) of ``gate`` by ``trace``.
-
-    The gate's line is perpendicular to the dominant travel direction of the
-    samples that pass within ``GATE_HEADING_RADIUS_M`` of the gate point —
-    so a gate is a point plus a data-derived heading, and a crossing is a
-    trajectory segment that goes from behind the line to in front of it
-    within ``half_width_m`` laterally, travelling at least ``min_speed_ms``.
-    """
+    """Return crossing times (ms, float) of ``gate`` by ``trace``."""
     xy = _local_xy(trace.lat, trace.lon, gate.lat, gate.lon)
     if len(xy) < 2:
         return np.empty(0, dtype=np.float64)
@@ -400,15 +313,7 @@ def nearest_gate_to_points(
 
 
 def lap_path_lengths_m(trace: GpsTrace, gate: Gate) -> np.ndarray:
-    """GPS path length (m) of every interval between consecutive crossings of ``gate``.
-
-    The trace's cumulative path length is interpolated at the crossing
-    times, so a lap's length is independent of pace and of the sample rate
-    (unlike lap *time*, which cannot separate a 4.5 km GP lap in a slow car
-    from a 1.5 km short-course lap in a fast one). GPS dropouts shorten a
-    lap, spurious double crossings make near-zero intervals: callers take the
-    median.
-    """
+    """GPS path length (m) of every interval between consecutive crossings of ``gate``."""
     times = gate_crossings(trace, gate)
     if times.size < 2:
         return np.empty(0, dtype=np.float64)
@@ -424,10 +329,6 @@ def median_lap_length_m(trace: GpsTrace, gate: Gate) -> float | None:
     lengths = lap_path_lengths_m(trace, gate)
     return float(np.median(lengths)) if lengths.size else None
 
-
-# --------------------------------------------------------------------------
-# Detection
-# --------------------------------------------------------------------------
 
 LAP_SOURCE_LOGGER = "logger"  # logger beacon sits on the resolved layout's S/F
 LAP_SOURCE_RESPLIT = "gps_resplit"  # laps rebuilt from GPS crossings of the correct S/F
@@ -485,14 +386,6 @@ def _pick_layout(
     declared_layout_id: str | None,
     lap_lengths: dict[str, float] | None = None,
 ) -> tuple[Layout | None, str]:
-    """Most specific layout whose gates were all crossed.
-
-    Ties between layouts with the same gate count are broken by the measured
-    lap length (``lap_lengths``: gate name -> median lap path length in m)
-    against the layouts' nominal ``lap_length_m`` when every tied layout
-    declares one, else by the declared variant, the venue default and
-    finally registry order.
-    """
     matching = [lay for lay in venue.layouts if all(crossings.get(g, 0) >= 1 for g in lay.gates)]
     if not matching:
         return None, "no layout matched the gate crossings"
@@ -522,19 +415,8 @@ def resplit_laps(
     max_frac: float = 2.0,
     min_edge_s: float = 10.0,
 ) -> pa.Table:
-    """Build a laps table from consecutive GPS crossings of ``gate``.
-
-    Intervals shorter than ``min_frac`` × reference or longer than
-    ``max_frac`` × reference are dropped (spurious double crossings, pit
-    stops), which leaves a gap in the timeline exactly where the logger would
-    have typed an in/out lap — so downstream stint detection behaves the same
-    way. The reference lap time is ``ref_lap_s`` when given (the logger's own
-    median lap duration is the natural choice: a beacon on the wrong gate
-    still measures full laps), else the median interval. Laps are renumbered
-    1..N and typed ``"full"``; the segment from the first GPS sample to the
-    first crossing is lap 0 typed ``"out"`` and the segment after the last
-    crossing is typed ``"in"``, mirroring what the logger emits, when each is
-    at least ``min_edge_s`` long.
+    """Build laps from GPS gate crossings. Drop implausible intervals while leaving gaps for stint
+    detection. At the ends, emit out- and in-laps that meet the minimum duration.
     """
     times = gate_crossings(trace, gate)
     if times.size < 2:
@@ -588,14 +470,7 @@ def detect_layout(
     lat_channel: str = "GPS Latitude",
     lon_channel: str = "GPS Longitude",
 ) -> LayoutDetection:
-    """Resolve the layout actually driven and decide whether laps need re-splitting.
-
-    ``declared_track_raw`` is the filename track token; ``venue_meta`` the
-    logger's ``Venue`` metadata (used when the filename token is unknown,
-    e.g. ``CMD_KK-F_Race_a_0338.xrk``). GPS is the final arbiter for the
-    track and the lap boundaries; the declared variant only breaks ties
-    between layouts that share all their gates (Fuji GP vs Short).
-    """
+    """Resolve the layout actually driven and decide whether laps need re-splitting."""
     declared_raw = declared_track_raw
     declared_canonical = normalize_track_name(declared_raw) if declared_raw else None
     declared_layout = normalize_layout_name(declared_raw)
@@ -648,8 +523,6 @@ def detect_layout(
                 lap_lengths[name] = med
     layout, why = _pick_layout(venue, crossings, declared_layout, lap_lengths)
     if layout is None:
-        # Never completed a lap through any gate: trust the declaration if it
-        # belongs to this venue, else the venue default.
         if declared_layout and any(l.layout_id == declared_layout for l in venue.layouts):
             layout = venue.layout(declared_layout)
         else:
@@ -686,10 +559,6 @@ def detect_layout(
             resplit = candidate
             lap_source = LAP_SOURCE_RESPLIT
         elif n_logger > 0 and beacon_gate is not None and beacon_gate != layout.sf_gate:
-            # The logger's laps are split on another layout's line and the car
-            # never completed a lap through this layout's S/F: those are not
-            # laps of the resolved layout (typically a one-lap fragment), so
-            # the session ends up with no laps rather than mislabelled ones.
             resplit = candidate
             lap_source = LAP_SOURCE_RESPLIT
             why += "; beacon on wrong gate and no full lap at S/F, logger laps dropped"
@@ -720,13 +589,7 @@ def detect_layout(
 
 
 def apply_layout_correction(log, det: LayoutDetection) -> None:
-    """Replace ``log.laps`` with the GPS re-split table when the detection asks for it.
-
-    Mutates ``log`` in place and recomputes the derived ``lap_time`` column
-    the loader adds. The per-lap ``distance_m`` channel (if present) is
-    dropped because it was integrated over the old lap boundaries; the ETL
-    does not consume it.
-    """
+    """Replace ``log.laps`` with the GPS re-split table when the detection asks for it."""
     if det.lap_source != LAP_SOURCE_RESPLIT or det.resplit_laps is None:
         return
     from .._util import _add_lap_time

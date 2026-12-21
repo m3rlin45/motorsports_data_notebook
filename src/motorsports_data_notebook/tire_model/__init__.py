@@ -1,8 +1,4 @@
-"""Cold tire pressure predictor — physically-based v0.
-
-Stage-by-stage public API (re-exports populated as later commits land
-warmup_table.build_warmup_table and predict.predict_cold_pressure).
-"""
+"""Cold tire pressure predictor — physically-based v0."""
 
 from __future__ import annotations
 

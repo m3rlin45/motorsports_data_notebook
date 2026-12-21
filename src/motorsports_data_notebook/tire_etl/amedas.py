@@ -1,21 +1,4 @@
-"""JMA AMeDAS 10-minute observations with a per-(station, year) cache.
-
-Source: 気象庁 過去の気象データ検索, the 10-minute pages
-  https://www.data.jma.go.jp/stats/etrn/view/10min_a1.php  (AMeDAS stations)
-  https://www.data.jma.go.jp/stats/etrn/view/10min_s1.php  (staffed stations)
-
-出典：気象庁ホームページ (https://www.data.jma.go.jp/stats/etrn/). JMA's web
-content may be reused with this attribution.
-
-One page is one station and one JST calendar day: 144 rows stamped at the END
-of each 10-minute interval, "00:10" ... "24:00" (24:00 is the next day's
-00:00). The cache stores what the page says, at that step: no interpolation,
-no resampling, no altitude correction. Those are the consumer's, at training
-time (:func:`temperature_at_altitude` is the lapse-rate step, unapplied).
-
-Like :mod:`.weather` this is enrichment, not the extractor: it reads only the
-sessions table's ``(track_canonical, date)`` pairs.
-"""
+"""JMA AMeDAS 10-minute observations with a per-(station, year) cache."""
 
 from __future__ import annotations
 
@@ -47,7 +30,6 @@ _Temp = TypeVar("_Temp", float, np.ndarray)
 PAGE_URL = "https://www.data.jma.go.jp/stats/etrn/view/10min_{kind}1.php"
 SOURCE_LINE = "出典：気象庁ホームページ (https://www.data.jma.go.jp/stats/etrn/)"
 
-# A plain browser User-Agent; nothing about the user or the project.
 _USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/120.0 Safari/537.36"
@@ -65,8 +47,6 @@ AIR_BRACKET_S = 1800.0
 _STEP = timedelta(minutes=10)
 _TS_FORMAT = "%Y-%m-%dT%H:%M"  # as weather_hourly's ts_utc
 
-# Every station's file has every column; a station without an instrument (an
-# AMeDAS station has no barometer, Hitachi-Omiya no hygrometer) has nulls.
 SCHEMA = pa.schema(
     [
         ("ts_utc", pa.string()),  # END of the 10-minute interval, UTC
@@ -114,11 +94,6 @@ _DIRECTIONS: dict[str, float] = {
 _DIRECTIONS["静穏"] = 0.0
 
 
-# ---------------------------------------------------------------------------
-# Registry
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class Station:
     """One JMA station as the etrn pages address it."""
@@ -152,8 +127,6 @@ STATIONS: dict[str, Station] = {
     )
 }
 
-# track_canonical -> (nearest station's AMeDAS number, circuit altitude m).
-# A track of tracks.py that is not here (minami, marutai) has no station.
 _TRACK_STATIONS: dict[str, tuple[str, float]] = {
     "tsukuba_2000": ("40281", 24.0),
     "sodegaura": ("45291", 98.0),
@@ -184,11 +157,6 @@ def page_url(station: Station, day: _date) -> str:
         + f"?prec_no={station.prec_no}&block_no={station.block_no}"
         + f"&year={day.year}&month={day.month}&day={day.day}&view="
     )
-
-
-# ---------------------------------------------------------------------------
-# Parsing
-# ---------------------------------------------------------------------------
 
 
 class AmedasParseError(ValueError):
@@ -275,7 +243,6 @@ def _span(v: str | None) -> int:
 
 
 def _header_paths(rows: list[list[_Cell]]) -> list[tuple[str, ...]]:
-    """Each column's header labels from top to bottom, spans expanded."""
     grid: dict[tuple[int, int], _Cell] = {}
     for r, row in enumerate(rows):
         c = 0
@@ -301,12 +268,6 @@ def _header_paths(rows: list[list[_Cell]]) -> list[tuple[str, ...]]:
 
 
 def _column_keys(paths: list[tuple[str, ...]]) -> list[str | None]:
-    """Name each column by its header text, never by its position.
-
-    A direction column (leaf label 風向) belongs to the speed column before
-    it: on an ``a1`` page both sit under 平均 / 最大瞬間, on an ``s1`` page
-    the direction follows its speed at the same level.
-    """
     keys: list[str | None] = []
     last_speed: str | None = None
     for path in paths:
@@ -348,18 +309,6 @@ def _column_keys(paths: list[tuple[str, ...]]) -> list[str | None]:
 
 
 def parse_cell(text: str, column: str) -> float | None:
-    """One cell's value as the cache stores it.
-
-    JMA's quality marks: a trailing ``)`` (quasi-normal) or ``]`` (insufficient
-    data) keeps the value; ``×`` and ``///`` (missing) and ``#`` (doubtful) are
-    null; ``--`` in a precipitation cell is no precipitation (0.0). A blank
-    cell (sunshine at night) is null.
-
-    Raises
-    ------
-    ValueError
-        The cell is none of these.
-    """
     s = text.strip()
     if not s:
         return None
@@ -387,26 +336,8 @@ def _ts_utc(day: _date, hhmm: str) -> str:
 
 
 def parse_day_page(html: str, day: _date) -> pa.Table:
-    """Parse one 10-minute page (``a1`` or ``s1``) into rows of :data:`SCHEMA`.
-
-    Parameters
-    ----------
-    html
-        The page as JMA serves it.
-    day
-        The page's JST calendar date (the request's year/month/day).
-
-    Returns
-    -------
-    pa.Table
-        One row per row of the page, ``ts_utc`` the END of the interval in
-        UTC ("24:00" is the next day's 00:00 JST). Unrecognised cells are
-        null, with one warning per page.
-
-    Raises
-    ------
-    AmedasParseError
-        No table with a 時分 and a 気温 column, or a malformed row.
+    """Parse one full JMA day of 10-minute observations. Interpret the 24:00 record as midnight of the
+    following day.
     """
     p = _TablesParser()
     p.feed(html)
@@ -447,11 +378,6 @@ def parse_day_page(html: str, day: _date) -> pa.Table:
     )
 
 
-# ---------------------------------------------------------------------------
-# Cache
-# ---------------------------------------------------------------------------
-
-
 def _cache_path(dataset_root: Path, amedas_no: str, year: int) -> Path:
     return amedas_dir(dataset_root) / amedas_no / f"{year}.parquet"
 
@@ -475,18 +401,6 @@ def _load_cache(path: Path) -> pa.Table | None:
 
 
 def store_days(dataset_root: Path, amedas_no: str, tables: Iterable[pa.Table]) -> int:
-    """Merge parsed day tables into the station's cache files.
-
-    A file holds the JST days of one calendar year, so a page's 144 rows are
-    always in one file. A row of a new table replaces a cached row with the
-    same ``ts_utc``; each file is written sorted, de-duplicated, zstd, via a
-    tmp file.
-
-    Returns
-    -------
-    int
-        Rows written across files.
-    """
     new = [t for t in tables if len(t)]
     if not new:
         return 0
@@ -502,7 +416,6 @@ def store_days(dataset_root: Path, amedas_no: str, tables: Iterable[pa.Table]) -
 
 
 def _dedupe_last(table: pa.Table) -> pa.Table:
-    """Keep the last row of each ``ts_utc``."""
     ts = table.column("ts_utc").to_pylist()
     last = {t: i for i, t in enumerate(ts)}
     return table.take(pa.array(sorted(last.values()), pa.int64()))
@@ -519,11 +432,6 @@ def _merge_and_write(path: Path, existing: pa.Table | None, new: pa.Table, ameda
     tmp = path.with_suffix(".parquet.tmp")
     pq.write_table(combined, tmp, compression="zstd", compression_level=3)
     tmp.replace(path)
-
-
-# ---------------------------------------------------------------------------
-# Fetching
-# ---------------------------------------------------------------------------
 
 
 class _Throttle:
@@ -575,20 +483,6 @@ def fetch_station_days(
     today: _date | None = None,
     pause_s: float = REQUEST_PAUSE_S,
 ) -> dict[str, int]:
-    """Fetch and cache the station's pages for ``days`` not yet complete.
-
-    A day with 144 cached rows is never requested again; today's and later
-    JST dates are never requested. Requests are sequential, ``pause_s`` apart.
-    A page that fails or does not parse is a warning and is left for the next
-    run.
-
-    Returns
-    -------
-    dict[str, int]
-        ``days`` asked for, ``cached`` (complete already), ``skipped`` (today
-        or later), ``fetched``, ``incomplete`` (fetched, under 144 rows) and
-        ``failed``.
-    """
     if dataset_root is None:
         dataset_root = default_dataset_root()
     if today is None:
@@ -637,7 +531,6 @@ def fetch_station_days(
     finally:
         if own_client:
             http.close()
-        # Write what arrived even if a later request raised.
         n = store_days(dataset_root, station.amedas_no, tables)
     logger.info(
         "amedas: %s (%s) %d pages -> %d rows", station.name_en, station.amedas_no, len(tables), n
@@ -654,11 +547,7 @@ def fetch_for_track(
     today: _date | None = None,
     pause_s: float = REQUEST_PAUSE_S,
 ) -> dict[str, int] | None:
-    """Fetch and cache the track's station for ``dates`` and the two days before each.
-
-    Returns None (with a log line) for a track that is unknown or has no
-    station assigned.
-    """
+    """Fetch and cache the track's station for ``dates`` and the two days before each."""
     if get_track(track_canonical) is None:
         logger.warning("unknown track %s — skipping AMeDAS fetch", track_canonical)
         return None
@@ -688,12 +577,7 @@ def run_enrich_amedas(
     today: _date | None = None,
     pause_s: float = REQUEST_PAUSE_S,
 ) -> dict[str, int]:
-    """Fetch AMeDAS pages for every (track_canonical, date) in ``sessions``.
-
-    If ``sessions`` is None, reads them from the dataset's sessions partitions.
-    Returns the summed counts of :func:`fetch_station_days` plus ``tracks``
-    (with a station) and ``unmapped`` (known or unknown tracks without one).
-    """
+    """Fetch AMeDAS pages for every (track_canonical, date) in ``sessions``."""
     if dataset_root is None:
         dataset_root = default_dataset_root()
     if sessions is None:
@@ -733,11 +617,6 @@ def run_enrich_amedas(
     return totals
 
 
-# ---------------------------------------------------------------------------
-# Loading (for consumers)
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class TrackObservations:
     """A circuit's primary-station series with both altitudes."""
@@ -762,12 +641,7 @@ def load_station_observations(dataset_root: Path, amedas_no: str) -> pa.Table:
 
 
 def load_track_observations(dataset_root: Path, track_canonical: str) -> TrackObservations | None:
-    """The track's primary station's 10-minute series, as cached.
-
-    Returns None for a track with no station assigned. Values are as the
-    pages publish them: ``ts_utc`` is the END of each interval, temperatures
-    are at the station's altitude (see :func:`temperature_at_altitude`).
-    """
+    """The track's primary station's 10-minute series, as cached."""
     ts = station_for_track(track_canonical)
     if ts is None:
         return None
@@ -792,11 +666,7 @@ def temperature_at_altitude(
     to_altitude_m: float,
     lapse_k_per_km: float = LAPSE_RATE_K_PER_KM,
 ) -> _Temp:
-    """Carry an air temperature from one altitude to another at a fixed lapse rate.
-
-    ``temp_c − lapse · (to − from) / 1000``; works element-wise on numpy arrays.
-    Not applied by the loader: the consumer decides when to use it.
-    """
+    """Carry an air temperature from one altitude to another at a fixed lapse rate."""
     return temp_c - lapse_k_per_km * (to_altitude_m - from_altitude_m) / 1000.0
 
 
@@ -806,25 +676,8 @@ def interpolate_bracketed(
     at_s: np.ndarray,
     max_gap_s: float = AIR_BRACKET_S,
 ) -> np.ndarray:
-    """Linear interpolation of an instantaneous series, only where it is bracketed.
-
-    Parameters
-    ----------
-    times_s
-        Reading times, seconds on any common clock, ascending.
-    values
-        Readings; NaN is no reading.
-    at_s
-        Instants to read the series at.
-    max_gap_s
-        An instant is read only where a reading at or before it and one at or
-        after it both lie within this of it; elsewhere the result is NaN.
-
-    Returns
-    -------
-    np.ndarray
-        float64, one value per instant: the straight line between the two
-        nearest readings (the reading itself on a stamp).
+    """Interpolate valid observations only when the requested time is bracketed within the allowed
+    gap. Return NaN outside support.
     """
     t_all = np.asarray(times_s, dtype=float)
     v_all = np.asarray(values, dtype=float)
@@ -856,14 +709,7 @@ def interpolate_bracketed(
 def circuit_air_temperature(
     obs: TrackObservations, at_s: np.ndarray, max_gap_s: float = AIR_BRACKET_S
 ) -> np.ndarray:
-    """The station's air temperature at each instant, carried to the circuit's altitude.
-
-    :func:`interpolate_bracketed` over the station's ``temperature_c`` (a
-    10-minute row's temperature is the reading at its stamp), then
-    :func:`temperature_at_altitude` from the station's altitude to the
-    circuit's. ``at_s`` is seconds since the Unix epoch, UTC; NaN where the
-    readings do not bracket the instant.
-    """
+    """The station's air temperature at each instant, carried to the circuit's altitude."""
     tbl = obs.table
     if len(tbl) == 0:
         return np.full(np.shape(at_s), np.nan)

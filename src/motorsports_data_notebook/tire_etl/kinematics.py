@@ -1,49 +1,5 @@
-"""IMU validation against GPS and the per-session sensor verdict.
-
-The logger's inertial channels are not always trustworthy: a miscalibrated
-IMU reads lateral g at half the true value, a swapped harness flips or
-twists an axis, a dead sensor is flat. The extractor therefore compares each
-candidate series with a **reference derived from GPS position and speed** on
-the session's fastest full lap and records **one verdict per session** for
-the accelerometer (``accel_source``: both axes together) and one for the
-gyro (``gyro_source``), with every regression number, on the session row and
-in the timeseries file's metadata. Fallback order: IMU → IMU with its two
-horizontal channels exchanged (``imu_swapped``) → IMU corrected for a
-rotated mount (``imu_rotated``) → the logger's own GPS-derived channels
-(validated the same way) → series derived here from position and speed.
-The raw channels are stored untouched; the verdict is
-applied by :func:`load_kinematics`, which puts speed and the chosen
-lateral / longitudinal / yaw series on one clock for the consumers.
-
-The session verdict says which sensor is sound; a **per-window source** says
-where it can be used. The session is cut into fixed 20 s windows of session
-time and each gets one of three sources: ``imu`` (the session's IMU is sound
-and has samples in the window), ``gps`` (it does not, and the GPS fallback —
-the logger's GPS channels when they validated, else the position-derived
-series — has no spike in the window) or ``discard`` (neither). An IMU stream
-that stops part-way through a run is used while it lasts and the GPS takes
-over; a stretch where the IMU is frozen while the car is driving goes to
-the GPS; a GPS spike with no IMU to fall back on is discarded and the
-consumers leave a hole there (:func:`session_kinematics` emits NaN rows
-with source ``discard``). Windows where a live IMU does not follow the GPS
-reference are counted (``n_mismatch``): up to three are taken as the
-reference's fault (a receiver still acquiring, a spin), more than that and
-the IMU is not trusted for the session.
-
-Reference (right-positive lateral, forward-positive longitudinal, right-
-positive yaw rate, matching the logged ``LateralAcc`` convention)::
-
-    κ      = signed curvature of the ~10 m smoothed local-XY path
-    a_lat  = V² κ            a_long = dV/dt (0.5 s centred)      ω = V κ
-
-Checks per candidate axis (moving samples, V ≥ 3 m/s, of the reference lap;
-the candidate smoothed over the same 0.5 s window as the reference before
-the comparison): has samples (coverage ≥ 90 %), not flat (std ≥ 0.1 g /
-5 °/s), in family (OLS slope ∈ [0.85, 1.15] for the accelerometer,
-[0.9, 1.1] for the gyro; corr ≥ 0.9 lateral and yaw / ≥ 0.85 longitudinal;
-|offset| ≤ 0.4 g / 10 °/s) and not twisted (correlation with the *other*
-axis' reference ≤ 0.5). The audit also reports the longitudinal regression
-on braking samples only (reference < −0.2 g), the A2 gate's definition.
+"""Validate IMU acceleration and yaw against position-derived kinematics. Select the sensor per window
+and mark unusable windows for downstream consumers. See docs/tire_model.md §1.0d–e.
 """
 
 from __future__ import annotations
@@ -78,9 +34,6 @@ COVERAGE_MIN = 0.9
 COVERAGE_TOL_S = 0.5
 STD_MIN = {"g": 0.1, "dps": 5.0}
 SLOPE_BAND = (0.85, 1.15)
-# The gyro gets the A2 gate's own band: a 0.87× yaw scale (the Inferno 86
-# since 2025-06-09, the SFJ) is a calibration fault the position-derived
-# yaw does not have, where a 0.9× lateral g is still the better sensor.
 SLOPE_BAND_YAW = (0.9, 1.1)
 CORR_MIN = 0.9
 # dV/dt from 25 Hz GPS speed is the noisier reference: a healthy IMU's
@@ -89,40 +42,23 @@ CORR_MIN = 0.9
 CORR_MIN_LONG = 0.85
 OFFSET_MAX = {"g": 0.4, "dps": 10.0}
 CROSS_CORR_MAX = 0.5
-# A slope failure near the cross-correlation limit may also be a rotation.
 ROTATION_SLOPE_CROSS_MIN = 0.45
 MAX_IMU_ROTATION_DEG = 60.0
 BRAKE_REF_G = -0.2
 MIN_BRAKE_SAMPLES = 50
 MIN_FIT_SAMPLES = 20
 
-# Per-window source. Windows are fixed bins of session time.
 WINDOW_S = 20.0
 WINDOW_COVERAGE_MIN = 0.9  # IMU live in a window: this share of its GPS samples has an IMU sample
 WINDOW_MIN_MOVING_S = 5.0  # a window is compared with the reference only with this much moving time
-# Reference excitation (std, g) a window needs for its correlation to mean
-# anything, and the correlation under which a live IMU is a mismatch. On
-# 22,000 windows of trusted sessions the 1st percentile of the lateral
-# correlation is 0.90 at this excitation.
 WINDOW_REF_STD_MIN = {"lat": 0.3, "long": 0.2}
 WINDOW_CORR_MIN = 0.5
-# More mismatched windows than this and the IMU is not trusted for the
-# session. Healthy sessions have 0-2 (the GPS reference at fault: a receiver
-# still acquiring at the start of a file, a position spike, a spin).
 MISMATCH_CAP = 3
-# A frozen IMU: flat (STD_MIN) while the reference shows cornering at speed.
-# The speed floor keeps a parked car under a wandering GPS fix out of it.
 WINDOW_STUCK_SPEED_MS = 15.0
-# A GPS-derived acceleration above this is a spike, not the car (the fastest
-# car here peaks near 2 g; the 99th percentile of a window's maximum is 2.3).
 GPS_SANE_MAX_G = 3.0
 WINDOW_IMU, WINDOW_GPS, WINDOW_DISCARD, WINDOW_EMPTY = "I", "G", "D", "-"
 DISCARD = "discard"  # the lat_source / long_source of a discarded window's rows
 
-# ``imu_swapped``: the IMU's two horizontal channels are exchanged in the file
-# (the KK-SII dash since 2026-03-18 logs the car's longitudinal acceleration
-# as LateralAcc and vice versa, both signs intact); the loader hands out the
-# columns exchanged, the stored channels stay as logged.
 IMU_SOURCES = ("imu", "imu_swapped", "imu_rotated")
 ACCEL_SOURCES = (*IMU_SOURCES, "gps_channel", "gps_position", "none")
 GYRO_SOURCES = ("imu", "gps_position", "none")
@@ -137,7 +73,6 @@ CANDIDATE_COLUMNS = {
     ("gps", "yaw"): "gps_yaw_rate_dps",
 }
 METRICS = ("slope", "corr", "offset", "coverage", "std", "cross")
-# Session-row columns the verdict contributes (all nullable).
 KIN_ROW_COLUMNS: list[tuple[str, pa.DataType]] = (
     [
         ("accel_source", pa.string()),
@@ -195,15 +130,8 @@ class KinematicsVerdict:
     ref_lap: int | None = None
     note: str = ""
     checks: dict[str, AxisCheck] = field(default_factory=dict)
-    # The GPS series used where the IMU is not: ``gps_channel`` or ``gps_position``.
     gps_fallback: str = "gps_position"
-    # The lap the IMU was scored on when it does not cover ``ref_lap``.
     imu_ref_lap: int | None = None
-    # Per-window source: window ``i`` of ``windows`` spans
-    # ``[(window_first + i) · window_s, (window_first + i + 1) · window_s)`` of
-    # session time and is ``I`` (imu), ``G`` (gps fallback), ``D`` (discard)
-    # or ``-`` (no GPS sample). Empty: no windows were scored and the whole
-    # session uses ``accel_source``.
     window_s: float = WINDOW_S
     window_first: int = 0
     windows: str = ""
@@ -212,7 +140,6 @@ class KinematicsVerdict:
     imu_rot_deg: float | None = None
     imu_rot_out_of_range_deg: float | None = None
 
-    # -- serialisation ---------------------------------------------------
     def to_json(self) -> dict:
         data = {
             "accel_source": self.accel_source,
@@ -316,9 +243,6 @@ def empty_verdict_row() -> dict:
     return {name: None for name, _ in KIN_ROW_COLUMNS}
 
 
-# ------------------------------------------------------------------ reference
-
-
 def _window_mean(x: np.ndarray, key: np.ndarray, half_width: float) -> np.ndarray:
     """Mean of ``x`` over the samples whose ``key`` (sorted) lies within
     ``± half_width`` of each sample's own key."""
@@ -329,11 +253,6 @@ def _window_mean(x: np.ndarray, key: np.ndarray, half_width: float) -> np.ndarra
 
 
 def _plausible_fixes(t_s: np.ndarray, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
-    """Mask of the GPS samples worth projecting: finite, not the (0, 0)
-    no-fix value, within :data:`MAX_FIX_RADIUS_M` of the session's median
-    position (a receiver still acquiring reports positions anywhere on the
-    globe) and not an isolated spike (both neighbouring steps above
-    :data:`MAX_FIX_JUMP_M`)."""
     ok = np.asarray(np.isfinite(lat) & np.isfinite(lon) & (lat != 0.0) & (lon != 0.0), bool)
     if ok.sum() < 5:
         return ok
@@ -354,14 +273,8 @@ def _plausible_fixes(t_s: np.ndarray, lat: np.ndarray, lon: np.ndarray) -> np.nd
 def position_kinematics(
     t_s: np.ndarray, lat: np.ndarray, lon: np.ndarray, v_ms: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``(a_lat_g, a_long_g, yaw_dps)`` from GPS position and speed.
-
-    Right-positive lateral acceleration ``V²κ``, forward-positive
-    longitudinal ``dV/dt`` and right-positive yaw rate ``Vκ`` on the input
-    samples (sorted by time). Curvature comes from the local-XY path
-    smoothed over :data:`XY_SMOOTH_M` and is zero below 1 m/s, where the
-    fix jitters; ``dV/dt`` uses a :data:`LONG_SMOOTH_S` centred window.
-    Implausible fixes (:func:`_plausible_fixes`) are interpolated across.
+    """Derive acceleration and yaw from GPS position and speed on the GPS clock. Positive lateral
+    acceleration denotes a right turn and positive longitudinal acceleration denotes drive.
     """
     n = len(t_s)
     nan = np.full(n, np.nan)
@@ -383,8 +296,6 @@ def position_kinematics(
     keep = np.concatenate([[True], np.diff(s) > 0])
     kappa_right = np.zeros(n)
     if s[-1] > MAX_PATH_POINTS * PATH_GRID_M:
-        # Should be unreachable after _plausible_fixes; never allocate a
-        # planet-sized grid whatever the input.
         logger.warning(
             "position_kinematics: path length %.0f km exceeds the grid cap; no reference",
             s[-1] / 1000.0,
@@ -396,7 +307,6 @@ def position_kinematics(
         yg = np.interp(s_grid, s[keep], y[keep])
         w = max(int(round(XY_SMOOTH_M / 2.0 / PATH_GRID_M)), 1)
         kernel = np.ones(2 * w + 1) / (2 * w + 1)
-        # Edge-pad before smoothing so the path's ends do not bend towards 0.
         xs = np.convolve(np.pad(xg, w, mode="edge"), kernel, mode="valid")
         ys = np.convolve(np.pad(yg, w, mode="edge"), kernel, mode="valid")
         dx = np.gradient(xs, PATH_GRID_M)
@@ -406,7 +316,6 @@ def position_kinematics(
         kappa_ccw = (dx * ddy - dy * ddx) / np.maximum((dx * dx + dy * dy) ** 1.5, 1e-9)
         kappa_right = -np.interp(s, s_grid, kappa_ccw)
     kappa_right[v < 1.0] = 0.0
-    # Strictly increasing time for the dV/dt window and gradient.
     tt = t + np.arange(n) * 1e-9
     v_s = _window_mean(v, tt, LONG_SMOOTH_S / 2.0)
     with np.errstate(all="ignore"):
@@ -414,9 +323,6 @@ def position_kinematics(
     a_lat = v * v * kappa_right / G_MS2
     yaw = v * kappa_right * (180.0 / math.pi)
     return a_lat, np.nan_to_num(a_long, nan=0.0), yaw
-
-
-# --------------------------------------------------------------------- checks
 
 
 def _sorted_series(t: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -429,7 +335,6 @@ def _sorted_series(t: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray
 
 
 def _nearest_distance(t_c: np.ndarray, t_r: np.ndarray) -> np.ndarray:
-    """Distance from each reference time to the nearest candidate sample."""
     if t_c.size == 0:
         return np.full(t_r.shape, np.inf)
     idx = np.searchsorted(t_c, t_r)
@@ -450,14 +355,7 @@ def check_axis(
     other_ref: np.ndarray | None = None,
     braking_only: bool = False,
 ) -> AxisCheck:
-    """Regress a candidate series on its reference over the moving samples.
-
-    The candidate is interpolated onto the reference clock for the
-    comparison only. ``braking_only`` restricts the regression to samples
-    where the reference is below :data:`BRAKE_REF_G` (the A2 gate's
-    longitudinal score), falling back to every moving sample when fewer
-    than :data:`MIN_BRAKE_SAMPLES` exist.
-    """
+    """Regress a candidate series on its reference over the moving samples."""
     kind = "dps" if axis == "yaw" else "g"
     band = SLOPE_BAND_YAW if axis == "yaw" else SLOPE_BAND
     chk = AxisCheck(candidate=candidate, axis=axis)
@@ -495,11 +393,6 @@ def check_axis(
         o = np.asarray(other_ref, float)[sel]
         if np.std(o) > 0 and np.std(x) > 0:
             chk.cross = float(abs(np.corrcoef(x, o)[0, 1]))
-    # Twisted (swapped or rotated axes: the candidate follows the *other*
-    # axis' reference) is tested before the slope so a 90° mount reads
-    # "twisted", not "flipped" — its slope on its own reference is a small
-    # number of either sign. A truly flipped axis has |slope| ≈ 1 and a
-    # small cross-correlation.
     if chk.coverage < COVERAGE_MIN:
         chk.reason = "coverage"
     elif not chk.std >= STD_MIN[kind]:
@@ -516,9 +409,6 @@ def check_axis(
         chk.reason = "ok"
         chk.passed = True
     return chk
-
-
-# -------------------------------------------------------------------- verdict
 
 
 def reference_lap_order(
@@ -614,11 +504,7 @@ def _rotate_horizontal(
 
 
 def _fit_imu_rotation(lap: pa.Table, ref: dict) -> float | None:
-    """Least-squares correction in degrees on the jointly covered moving samples.
-
-    Centering each axis keeps constant offsets out of the angle estimate.
-    The subsequent axis checks still measure those offsets and the gain.
-    """
+    """Least-squares correction in degrees on the jointly covered moving samples."""
     lat, c_lat = _on_clock(lap, "lat_g", ref["t"], smooth=True)
     long, c_long = _on_clock(lap, "long_g", ref["t"], smooth=True)
     pairs = np.array([lat, long, ref["lat"], ref["long"]])
@@ -643,19 +529,7 @@ def _corr(a: np.ndarray, b: np.ndarray) -> float:
 def score_windows(
     ts: pa.Table, imu: str | None, gps_fallback: str, *, imu_rot_deg: float | None = None
 ) -> tuple[int, str, int]:
-    """Source of every :data:`WINDOW_S` window of the session.
-
-    ``imu`` is the session's sound accelerometer source or None;
-    ``gps_fallback`` the GPS series used where the IMU is not.
-    Returns ``(window_first, codes, n_mismatch)``: one code
-    per consecutive window from ``window_first`` (see
-    :class:`KinematicsVerdict`) and the number of windows where a live IMU
-    does not follow a sane, excited position reference.
-
-    A window is ``I`` when the IMU has samples for it and is not frozen,
-    else ``G`` when the GPS fallback covers it without a spike over
-    :data:`GPS_SANE_MAX_G` (smoothed over 0.5 s, car moving), else ``D``.
-    """
+    """Source of every :data:`WINDOW_S` window of the session."""
     names = set(ts.schema.names)
     ref = _gps_reference(ts) if {"speed_ms", "gps_lat", "gps_lon"} <= names else None
     if ref is None:
@@ -723,13 +597,9 @@ def score_windows(
 def validate_session(
     ts: pa.Table, ref_lap: int | None, ref_laps: list[int] | None = None
 ) -> KinematicsVerdict:
-    """Run every candidate axis against the GPS reference of ``ref_lap``,
-    decide the session's accelerometer and gyro sources, and score the
-    source of every window of the session (:func:`score_windows`).
-
-    ``ref_laps`` (the full laps, fastest first) lets the IMU be scored on
-    the fastest lap it has samples for when its stream stopped before
-    ``ref_lap``; the windows then use it for the part of the run it covers.
+    """Run every candidate axis against the GPS reference of ``ref_lap``, decide the session's
+    accelerometer and gyro sources, and score the source of every window of the session
+    (:func:`score_windows`).
     """
     names = set(ts.schema.names)
     verdict = KinematicsVerdict(ref_lap=ref_lap)
@@ -745,7 +615,6 @@ def validate_session(
         verdict.gyro_source = "imu" if has_imu_yaw else "none"
         return verdict
     lap = _lap_rows(ts, ref_lap)  # type: ignore[arg-type]
-    # The IMU's own reference lap: the fastest full lap it covers.
     imu_lap_num = _imu_reference_lap(ts, ref_lap, ref_laps)  # type: ignore[arg-type]
     imu_lap, imu_ref = lap, ref
     if imu_lap_num != ref_lap:
@@ -854,11 +723,9 @@ def validate_session(
 
 
 def mark_discarded(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table:
-    """``ts`` with the sparse ``discard`` column: true on every row (of any
-    timebase) whose session time falls in a window the verdict discarded,
-    null elsewhere. The samples themselves are untouched; the column makes
-    the verdict's mark something a query can filter on. Placed after the
-    other key columns."""
+    """``ts`` with the sparse ``discard`` column: true on every row (of any timebase) whose session
+    time falls in a window the verdict discarded, null elsewhere.
+    """
     if "t_session_s" not in ts.schema.names:
         return ts
     t = np.asarray(ts.column("t_session_s").to_numpy(zero_copy_only=False), float)
@@ -870,9 +737,6 @@ def mark_discarded(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table:
     keys |= {"t_session_s", "t_lap_s"}
     at = 1 + max(i for i, n in enumerate(ts.schema.names) if n in keys)
     return ts.add_column(at, "discard", column)
-
-
-# --------------------------------------------------------------------- loader
 
 
 def _interp_series(t_out: np.ndarray, t_in: np.ndarray, x_in: np.ndarray) -> np.ndarray:
@@ -916,11 +780,8 @@ def _kin_part(
     t_v, v = speed
     spd = _interp_series(t_b, t_v, v) if t_v.size else np.full(n, np.nan)
     yaw = _interp_series(t_b, gps["t"], gps["yaw"]) if gps is not None else np.full(n, np.nan)
-    # the source labels as arrow strings from the start: one value repeated,
-    # not a Python string per row
     yaw_src = _repeated("gps_position" if gps is not None else "none", n)
     if yaw_imu is not None and yaw_imu[0].size >= 2:
-        # the gyro where it has samples, the position-derived yaw rate elsewhere
         have = _nearest_distance(yaw_imu[0], t_b) <= COVERAGE_TOL_S
         yaw = np.where(have, np.interp(t_b, *yaw_imu), yaw)
         yaw_src = pc.if_else(pa.array(have), _repeated("imu", n), yaw_src)
@@ -939,22 +800,8 @@ def _kin_part(
 
 
 def session_kinematics(ts: pa.Table, verdict: KinematicsVerdict) -> pa.Table | None:
-    """GPS speed plus the verdict's lateral / longitudinal / yaw series.
-
-    Each window of the session contributes rows from the source the verdict
-    gave it (:func:`score_windows`): the IMU's own samples where it is
-    ``imu`` (channels exchanged for ``imu_swapped`` or rotated for ``imu_rotated``; longitudinal
-    interpolated onto the lateral channel's samples when they sit on another
-    timebase), the GPS clock with the fallback series where it is ``gps``,
-    and the GPS clock with NaN accelerations where it is ``discard`` — the
-    rows are kept so that a consumer integrating over time sees the hole
-    instead of stepping across it. A verdict without windows uses
-    ``accel_source`` for the whole session.
-
-    Columns ``t_session_s, lap_num, stint_id, t_lap_s, speed_ms, lat_g,
-    long_g, yaw_rate_dps`` and per row ``lat_source / long_source``
-    (``imu``, ``imu_swapped``, ``imu_rotated``, ``gps_channel``, ``gps_position`` or
-    ``discard``) and ``yaw_source``.
+    """Put validated acceleration, yaw and speed on the selected sensor clock in each window.
+    Discarded windows carry NaN accelerations.
     """
     names = set(ts.schema.names)
     if "t_session_s" not in names:
@@ -1111,7 +958,6 @@ GATE_LONG_CORR = 0.85
 
 
 def _gate_flags(scores: dict[str, AxisCheck]) -> str:
-    """The A2 gate on the chosen series: ``"ok"`` or the failing checks."""
     bad: list[str] = []
     lat, long, yaw = scores.get("lat"), scores.get("long"), scores.get("yaw")
     if lat is None or not (GATE_LAT_SLOPE[0] <= lat.slope <= GATE_LAT_SLOPE[1]):

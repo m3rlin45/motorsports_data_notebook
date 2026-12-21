@@ -11,16 +11,7 @@ def assign_stint_ids(
     *,
     gap_s: float = 600.0,
 ) -> pa.Array:
-    """Return an int16 array of stint IDs, one per row of ``laps``.
-
-    A new stint starts whenever ``start_time[i] - end_time[i-1]`` exceeds
-    ``gap_s`` seconds (pit-and-wait between sessions). Stint IDs start at 1
-    and are strictly monotonic.
-
-    ``laps`` is expected to have ``start_time`` and ``end_time`` columns in
-    milliseconds (AIM convention); the table must already be sorted by
-    ``start_time``.
-    """
+    """Return an int16 array of stint IDs, one per row of ``laps``."""
     n = len(laps)
     if n == 0:
         return pa.array([], type=pa.int16())

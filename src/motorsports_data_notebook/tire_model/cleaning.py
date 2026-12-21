@@ -1,36 +1,5 @@
-"""Training-side data cleaning for the tire dataset.
-
-The extractor (:mod:`..tire_etl`) turns the AIM files into in-repo data with
-the minimum processing needed for a stable, manageable dataset: it splits
-laps and stints, resolves the circuit from GPS, selects and renames channels
-(stored verbatim at their native rates, dataset schema 7), validates the IMU
-against GPS, and writes a raw per-lap summary. Nothing under ``data/tire_dataset/`` is masked, filtered or judged.
-Every decision about which samples and laps the model may learn from is made
-here, at training time, so a cleaning rule can change without re-extracting.
-
-Four steps, in the order the model applies them:
-
-1. :func:`mask_stale_tpms` — a TPMS module that is asleep at roll-out
-   reports its stored value until it wakes; that stale prefix is masked per
-   corner (:func:`mask_stale_session_prefix`), and so is the stale packet a
-   stint starts with after a stop in the session
-   (:func:`mask_stale_stint_starts`). Both consumers of the streams read
-   them through it: the lap aggregates below and the per-second fit
-   (``statespace._session_timeseries``).
-2. :func:`recompute_tpms_lap_aggregates` — the per-lap TPMS summary columns
-   (start / end / min / max / mean, rise rate, first-valid time) are rebuilt
-   from the masked timeseries, so an out-lap's ``tpms_*_start`` — the stint
-   anchor — is the first *live* reading.
-3. :func:`apply_filters` — ``tire_usable`` / ``exclude_reason`` per lap.
-4. :func:`drifting_tpms` — a corner whose amount of gas falls against its
-   siblings' through a session (a leak, or a transducer that drifts) is
-   flagged from :func:`gas_drift_screen` and its TPMS columns are masked
-   for that session, at training and scoring alike.
-
-:func:`clean_laps` runs all four over a laps frame and is what every model
-entry point (fit, holdout, notes validation, sensor audit, compound
-inference) goes through. ``tire-model clean-laps`` writes the result to a
-parquet file for ad-hoc queries.
+"""Training-time masking and eligibility for raw tire telemetry. Rebuild lap summaries after masking
+stale TPMS packets. See docs/tire_model.md §1.0a–a″.
 """
 
 from __future__ import annotations
@@ -62,8 +31,6 @@ TPMS_TS_COLUMNS = [f"tpms_press_{c}_bar" for c in CORNERS] + [f"tpms_temp_{c}_c"
 #: streams of every TPMS kit in the dataset (logged to 0.01 bar, so a count
 #: shows as a step of 0.03 or 0.04 bar; #371).
 TPMS_PRESSURE_STEP_BAR = 0.0313
-#: :func:`mask_stale_stint_starts`: a stint's first pressure change of this
-#: many counts or more ...
 STALE_RESTART_MIN_STEPS = 3
 #: ... within this many seconds of the stint's first reading shows that the
 #: readings before it were a held packet.
@@ -84,24 +51,8 @@ def tpms_lap_columns() -> list[str]:
     return cols
 
 
-# ------------------------------------------------------------ 1. stale TPMS
-
-
 def _stale_prefix_len(arr: np.ndarray) -> int:
-    """Return the count of leading stale-sensor samples in ``arr``.
-
-    A TPMS module that's still asleep reports its last pre-sleep ADC value
-    bit-for-bit identical sample to sample; once it wakes up, ±1-LSB
-    sensor noise gives every sample a different float value. So the
-    sleeping signature is a *sustained* run of strictly-equal values at
-    the head of the series.
-
-    Walk forward from the first finite sample to the first one whose
-    value differs bit-exactly. If that gap is 0 or 1 sample, the sensor
-    was awake from the start — return 0. Otherwise return the length of
-    the constant prefix. An entirely flat array returns its full length
-    (sensor never woke up for the whole session).
-    """
+    """Return the count of leading stale-sensor samples in ``arr``."""
     if arr.size <= 1:
         return 0
     finite_mask = ~np.isnan(arr)
@@ -118,20 +69,7 @@ def _stale_prefix_len(arr: np.ndarray) -> int:
 
 
 def mask_stale_session_prefix(ts: pa.Table) -> pa.Table:
-    """Mask the leading stale-sensor samples in each TPMS channel as NaN.
-
-    Operates session-wide (across every lap in this timeseries), because
-    the sensor wake-up only happens once per physical run, not on every
-    lap. The decision is made **per corner**: a corner's pressure and
-    temperature come from one module in one radio packet, so the first
-    change on *either* stream proves the module is awake, and from that
-    sample on the other stream's (possibly still constant — the values are
-    quantised to 1 °C / 0.03 bar) reading is a real reading. Both streams
-    are therefore unmasked from the earlier of their two first-change
-    points. Different corners still wake independently. The samples are
-    the module's own packets at their native rate, so the first unmasked
-    reading is the first live one.
-    """
+    """Mask the leading stale-sensor samples in each TPMS channel as NaN."""
     new_table = ts
     for c in CORNERS:
         names = [
@@ -146,8 +84,6 @@ def mask_stale_session_prefix(ts: pa.Table) -> pa.Table:
             for n in names
         }
         stale = {n: _stale_prefix_len(a) for n, a in arrays.items()}
-        # A stream that never changes (stale_len == its length) cannot
-        # vouch for the module; take the earliest *real* change.
         proven = [v for n, v in stale.items() if v < arrays[n].size]
         corner_stale = min(proven) if proven else max(stale.values())
         if corner_stale == 0:
@@ -168,30 +104,7 @@ def mask_stale_stint_starts(
     min_steps: int = STALE_RESTART_MIN_STEPS,
     window_s: float = STALE_RESTART_WINDOW_S,
 ) -> pa.Table:
-    """Mask the held packet a stint starts with after a stop (#371, rule A).
-
-    The modules go silent while the car stands and wake once it rolls at
-    20–30 km/h; until then the logger keeps re-sending the last packet it
-    had, the hot pressure of the pit entry. :func:`mask_stale_session_prefix`
-    catches that once, at the start of the recording; a stop in the middle
-    of a session starts a new stint on such a packet.
-
-    Per stint and corner, on the stint's first lap (the lowest ``lap_num``
-    with its ``stint_id``): take the corner's finite pressure samples in
-    time order and find the first one that differs from the first. If it
-    differs by ``min_steps`` counts of :data:`TPMS_PRESSURE_STEP_BAR` or more
-    (more than half a count short of it, so the threshold sits between two
-    quantised step sizes) within ``window_s`` of the first sample, every
-    earlier sample of that lap is masked on both of the corner's streams
-    (the stint's anchor pairs them). Three counts need a true change of more than
-    two, about 65 mbar or 8 K of gas, which the tyre cannot make in a minute;
-    two counts a hot restart can. Pressure is unmasked at its own first
-    change, not at the temperature's, so the stint's anchor is the first
-    fresh pressure, read at its own time.
-
-    ``ts`` needs ``stint_id``, ``lap_num`` and ``t_session_s`` beside the
-    TPMS columns; it is returned with the same columns.
-    """
+    """Mask the held packet a stint starts with after a stop (#371, rule A)."""
     missing = [c for c in ("stint_id", "lap_num", "t_session_s") if c not in ts.schema.names]
     if missing:
         raise ValueError(f"the TPMS table lacks {missing}")
@@ -242,18 +155,8 @@ def mask_stale_tpms(ts: pa.Table) -> pa.Table:
     return mask_stale_stint_starts(mask_stale_session_prefix(ts))
 
 
-# --------------------------------------------- 2. per-lap TPMS aggregates
-
-
 def load_tpms_timeseries(root: Path, session_id: str) -> pa.Table | None:
-    """The session's TPMS streams (plus ``lap_num`` / ``t_lap_s``), masked.
-
-    The ``tpms`` family of the native-rate file: each corner's pressure and
-    temperature are valid on the rows of that corner's own timebase (null
-    elsewhere), which the per-corner masking and the lap aggregates read
-    through :func:`~..tire_etl.aggregates.channel_series`. ``None`` when the
-    session has no timeseries file or no TPMS channels.
-    """
+    """The session's TPMS streams (plus ``lap_num`` / ``t_lap_s``), masked."""
     ts = load_group(root, session_id, "tpms", columns=TPMS_TS_COLUMNS)
     if ts is None:
         return None
@@ -265,13 +168,7 @@ def load_tpms_timeseries(root: Path, session_id: str) -> pa.Table | None:
 
 
 def recompute_tpms_lap_aggregates(laps: pd.DataFrame, ts: pa.Table) -> pd.DataFrame:
-    """Rebuild one session's per-lap TPMS summary columns from ``ts``.
-
-    ``laps`` holds that session's rows (any other columns are kept as they
-    are); ``ts`` is its masked TPMS timeseries from
-    :func:`load_tpms_timeseries`. Mirrors the extractor's lap summary, so
-    the only difference from the committed columns is the masking.
-    """
+    """Rebuild one session's per-lap TPMS summary columns from ``ts``."""
     out = laps.copy()
     lap_col = ts.column("lap_num").to_numpy()
     values: dict[str, list[float]] = {col: [] for col in tpms_lap_columns()}
@@ -312,9 +209,6 @@ def _dataset_signature(root: Path) -> tuple[tuple[str, int, int], ...]:
 def _cleaned_tpms_aggregates(
     root_str: str, signature: tuple[tuple[str, int, int], ...]
 ) -> pd.DataFrame:
-    """Cleaned per-lap TPMS columns for every session with a TPMS timeseries,
-    keyed by ``(session_id, lap_num)``. Cached per dataset state: the fit and
-    the k-fold holdout reload the laps many times per run."""
     root = Path(root_str)
     files = sorted(laps_dir(root).glob("*.parquet"))
     key_cols = ["session_id", "lap_num"]
@@ -336,15 +230,8 @@ def _cleaned_tpms_aggregates(
     return out
 
 
-# ------------------------------------------------------- 3. lap filters
-
-
 @dataclass(frozen=True)
 class FilterConfig:
-    # Out-laps are tire-model data: the pit-exit TPMS reading is the stint's
-    # initial condition and the lap's own g²/moving time make it an ordinary
-    # warm-up observation. They are judged on moving time, not lap time
-    # (the lap time includes the grid / pit-lane wait).
     exclude_outlap: bool = False
     min_outlap_moving_s: float = 60.0
     exclude_inlap: bool = True
@@ -370,16 +257,7 @@ FILTER_INPUT_COLUMNS = (
 def apply_filters(
     laps: pd.DataFrame | pa.Table, cfg: FilterConfig | None = None
 ) -> pd.DataFrame | pa.Table:
-    """Return ``laps`` with ``tire_usable`` and ``exclude_reason`` columns filled.
-
-    ``laps`` must contain :data:`FILTER_INPUT_COLUMNS` plus per-corner
-    ``tpms_press_{c}_min`` / ``_max``; ``moving_s`` when out-laps are kept.
-    The best lap used for the "too slow" rule is per ``(session_id, stint_id)``
-    when a ``session_id`` column is present, else per ``stint_id``, and is
-    taken over the flying laps only: an out-lap or an in-lap is a partial lap,
-    and a short in-lap as the "best" would drop every real lap of its stint
-    (#391). A pyarrow table in gives a pyarrow table back.
-    """
+    """Return ``laps`` with ``tire_usable`` and ``exclude_reason`` columns filled."""
     cfg = cfg or FilterConfig()
     is_table = isinstance(laps, pa.Table)
     df = laps.to_pandas() if isinstance(laps, pa.Table) else laps.copy()
@@ -408,7 +286,6 @@ def apply_filters(
             if keys[i] not in best_by_stint or t < best_by_stint[keys[i]]:
                 best_by_stint[keys[i]] = t
 
-        # TPMS stuck / missing check: need at least one corner to span > tol.
         ranges = np.full((n, len(CORNERS)), np.nan)
         for j, c in enumerate(CORNERS):
             lo_col, hi_col = f"tpms_press_{c}_min", f"tpms_press_{c}_max"
@@ -467,20 +344,10 @@ def apply_filters(
     return df
 
 
-# --------------------------------------------- 4. a corner losing gas (#373)
-
-#: :func:`gas_drift_screen`: a steady lap's TPMS temperature moves by at most
-#: this much within the lap on every tyre (one count of the 1 °C reading) ...
 DRIFT_STEADY_TEMP_RANGE_C = 1.0
-#: ... and a session is judged on this many steady laps or more ...
 DRIFT_MIN_STEADY_LAPS = 8
-#: ... spanning this much on-track time or more.
 DRIFT_MIN_SPAN_S = 900.0
-#: :func:`drifting_tpms`: the chance that a sound tyre anywhere in the dataset
-#: is flagged (a one-sided Bonferroni bound over the screened tyre-sessions).
 DRIFT_FALSE_FLAG_RATE = 0.05
-#: :func:`drifting_tpms` flags nothing on fewer screened tyre-sessions than
-#: this: the sound tyres' spread is read from them.
 DRIFT_MIN_SCREENED = 20
 #: Gauge to absolute pressure (bar) and °C to K, for the amount of gas.
 _DRIFT_P_ATM_BAR = 1.013
@@ -488,27 +355,8 @@ _DRIFT_ZERO_C_K = 273.15
 
 
 def gas_drift_screen(laps: pd.DataFrame) -> pd.DataFrame:
-    """Each tyre's change in its amount of gas against its siblings over a
-    session's steady laps (#373).
-
-    The amount of gas in a tyre goes as ``(P + 1.013) / (T + 273.15)`` (gauge
-    bar, the sensor's °C); on steady laps it changes only by a leak or by a
-    transducer that drifts, and the session's other tyres share whatever the
-    sensors have in common. Per session, over its usable laps on which all
-    four tyres read a finite mean pressure and temperature and a temperature
-    range within the lap of :data:`DRIFT_STEADY_TEMP_RANGE_C` or less: each
-    tyre's log amount of gas of the lap means, less the mean of the other
-    three tyres', is fitted linearly against the session's on-track clock
-    (each lap's end on the cumulative ``on_track_s`` of all its laps, in lap
-    order), and the slope times the span is the tyre's change over the
-    session, in %. A session is judged on :data:`DRIFT_MIN_STEADY_LAPS`
-    steady laps over :data:`DRIFT_MIN_SPAN_S` or more.
-
-    ``laps`` is a cleaned laps frame (:func:`clean_laps`' columns, every lap
-    of the sessions to judge). Returns one row per judged session and tyre:
-    ``session_id, corner, change_pct``, ``sibling_changes_pct`` (each of the
-    other three tyres' change against the remaining two, so that a flag can
-    ask for a sound reference), ``n_steady`` and ``span_s``.
+    """Each tyre's change in its amount of gas against its siblings over a session's steady laps
+    (#373).
     """
     cols = ["session_id", "corner", "change_pct", "sibling_changes_pct", "n_steady", "span_s"]
     need = {"session_id", "lap_num", "on_track_s", "tire_usable"}
@@ -565,29 +413,7 @@ def drifting_tpms(
     *,
     without: frozenset[str] | set[str] = frozenset(),
 ) -> pd.DataFrame:
-    """Flag the tyres that lose gas through a session (#373).
-
-    The threshold is read from the sound tyres, not set by hand: over every
-    tyre-session of ``screen`` (:func:`gas_drift_screen`) the centre ``m``
-    is the median change and the scale ``s`` is 1.4826 × the median absolute
-    deviation from it (robust, so a leaking tyre does not widen it). A tyre
-    is flagged when its change is below ``m − z·s``, ``z`` being the
-    one-sided quantile at which a sound tyre anywhere among the ``N``
-    screened tyre-sessions is flagged by chance with probability
-    ``false_flag_rate`` at most (Bonferroni: ``z = Φ⁻¹(1 − rate / N)``), and
-    when its reference is sound: each of the other three tyres' change
-    against the remaining two lies within ``z·s`` of ``m``. Only a loss is
-    flagged; a tyre does not gain gas in a session. Nothing is flagged on
-    fewer than :data:`DRIFT_MIN_SCREENED` tyre-sessions.
-
-    ``without`` are sessions the threshold is read without (a holdout's
-    held-out sessions): ``m``, ``s`` and ``N`` are of the other sessions'
-    tyres, and every tyre of ``screen``, theirs among them, is judged
-    against it on its own change.
-
-    Returns ``screen`` with ``flagged`` and the ``threshold_pct`` and
-    ``reference_band_pct`` used.
-    """
+    """Flag the tyres that lose gas through a session (#373)."""
     out = screen.copy()
     left = ~out["session_id"].astype(str).isin({str(x) for x in without}).to_numpy(dtype=bool)
     n = int(left.sum())
@@ -609,9 +435,6 @@ def drifting_tpms(
 
 @lru_cache(maxsize=4)
 def _drift_screen(root_str: str, signature: tuple[tuple[str, int, int], ...]) -> pd.DataFrame:
-    """:func:`gas_drift_screen` of every session of the dataset at ``root``,
-    cleaned by steps 1–3 with the default filters: a row per session and
-    tyre, of that session's own laps alone. Cached per dataset state."""
     root = Path(root_str)
     files = sorted(laps_dir(root).glob("*.parquet"))
     if not files:
@@ -689,9 +512,6 @@ def mask_corner_sessions(
     return out
 
 
-# ------------------------------------------------------------- all four
-
-
 def _clean_steps_1_to_3(root: Path, laps: pd.DataFrame, cfg: FilterConfig | None) -> pd.DataFrame:
     df = laps.copy()
     if not df.empty and laps_dir(root).exists() and timeseries_dir(root).exists():
@@ -717,18 +537,7 @@ def _clean_steps_1_to_3(root: Path, laps: pd.DataFrame, cfg: FilterConfig | None
 
 
 def clean_laps(root: Path, laps: pd.DataFrame, cfg: FilterConfig | None = None) -> pd.DataFrame:
-    """Masked TPMS aggregates, usability flags and the drift flag for a laps
-    frame read from ``root``.
-
-    Rows whose session has a TPMS timeseries under ``root`` get their TPMS
-    summary columns replaced by the cleaned values; the others keep what the
-    frame had. A corner that :func:`drifting_tpms` flags over the whole
-    dataset (the threshold read without the sessions of a
-    :func:`holding_out` block) has its TPMS columns masked for that
-    session. A frame that lacks
-    the filter inputs (synthetic test data, frames that were cleaned
-    already) is returned unchanged when it carries a ``tire_usable`` column.
-    """
+    """Masked TPMS aggregates, usability flags and the drift flag for a laps frame read from ``root``."""
     out, drift = clean_laps_but_drift(root, laps, cfg)
     if drift:
         out = mask_corner_sessions(out, drifting_flags(root))
@@ -738,24 +547,8 @@ def clean_laps(root: Path, laps: pd.DataFrame, cfg: FilterConfig | None = None) 
 def clean_laps_but_drift(
     root: Path, laps: pd.DataFrame, cfg: FilterConfig | None = None
 ) -> tuple[pd.DataFrame, bool]:
-    """:func:`clean_laps` but the drift mask, and whether :func:`clean_laps`
-    masks the drifting tyres (:func:`drifting_flags`) in it. The mask sets
-    TPMS summary columns of whole (session, corner) pairs to NaN, so it can
-    be put on any frame of these rows, filtered or not.
-
-    Parameters
-    ----------
-    root : Path
-        The dataset root the laps were read from.
-    laps : pandas.DataFrame
-        The laps frame as read.
-    cfg : FilterConfig, optional
-        The usability filters.
-
-    Returns
-    -------
-    tuple of (pandas.DataFrame, bool)
-        The cleaned frame, unmasked, and whether the mask applies.
+    """Return the cleaned frame before drift masking and a flag saying whether the drift mask applies.
+    The mask operates on whole (session, corner) pairs.
     """
     if not set(FILTER_INPUT_COLUMNS).issubset(laps.columns):
         if "tire_usable" in laps.columns:
@@ -768,17 +561,4 @@ def clean_laps_but_drift(
 
 
 def drifting_flags(root: Path) -> frozenset[tuple[str, str]]:
-    """The ``(session_id, corner)`` pairs :func:`clean_laps` masks as losing
-    gas: :func:`drifting_tpms` with its threshold read without the sessions
-    of the :func:`holding_out` block in force.
-
-    Parameters
-    ----------
-    root : Path
-        The dataset root.
-
-    Returns
-    -------
-    frozenset of tuple of (str, str)
-    """
     return _drifting_tpms_flags(str(root), _dataset_signature(root), _HELD_OUT["ids"])
