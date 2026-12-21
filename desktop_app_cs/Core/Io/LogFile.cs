@@ -1,16 +1,12 @@
 namespace InfernoAnalyzer.Core.Io;
 
-/// <summary>
-/// A telemetry session: channels at their native rates, the laps table and
-/// the file metadata. Immutable; the filter/select/resample operations return
-/// new instances and follow libxrk's Python <c>LogFile</c> exactly, so the
-/// analysis kernels see the same data as the notebooks.
-/// </summary>
+// A telemetry session: channels at their native rates, the laps table and the file metadata. Immutable; the
+// filter/select/resample operations return new instances and follow libxrk's Python `LogFile` exactly, so the
+// analysis kernels see the same data as the notebooks.
 public sealed class LogFile
 {
     private readonly Dictionary<string, Channel> _byName;
 
-    /// <summary>Create a session from parsed parts; channel order is preserved.</summary>
     public LogFile(
         IReadOnlyList<Channel> channels,
         IReadOnlyList<Lap> laps,
@@ -30,43 +26,28 @@ public sealed class LogFile
         }
     }
 
-    /// <summary>Channels in parser order.</summary>
     public IReadOnlyList<Channel> Channels { get; }
 
-    /// <summary>Laps in table order.</summary>
     public IReadOnlyList<Lap> Laps { get; }
 
-    /// <summary>
-    /// File metadata with every value as text: scalars as their string form
-    /// (as Python's <c>str()</c> would give), nested values as JSON. The keys
-    /// the profile lookup reads are <c>Logger ID</c> and <c>Vehicle</c>.
-    /// </summary>
     public IReadOnlyDictionary<string, string> Metadata { get; }
 
-    /// <summary>The full metadata document as JSON.</summary>
     public string MetadataJson { get; }
 
-    /// <summary>Path the session was loaded from, or a placeholder for bytes.</summary>
     public string FileName { get; }
 
-    /// <summary>Channel names in order.</summary>
     public IEnumerable<string> ChannelNames => Channels.Select(c => c.Name);
 
-    /// <summary>Whether a channel exists.</summary>
     public bool HasChannel(string name) => _byName.ContainsKey(name);
 
-    /// <summary>Look up a channel.</summary>
-    /// <exception cref="KeyNotFoundException">No such channel.</exception>
     public Channel this[string name] =>
         _byName.TryGetValue(name, out var channel)
             ? channel
             : throw new KeyNotFoundException($"Channel not found: {name}");
 
-    /// <summary>Try to look up a channel.</summary>
     public bool TryGetChannel(string name, out Channel channel) => _byName.TryGetValue(name, out channel!);
 
-    /// <summary>Only the named channels, in the given order.</summary>
-    /// <exception cref="KeyNotFoundException">A name is missing.</exception>
+    // Only the named channels, in the given order. KeyNotFoundException: A name is missing.
     public LogFile SelectChannels(IEnumerable<string> names)
     {
         var wanted = names.ToList();
@@ -79,10 +60,6 @@ public sealed class LogFile
         return With(wanted.Select(n => _byName[n]).ToList(), Laps);
     }
 
-    /// <summary>
-    /// Samples with <c>start &lt;= t &lt; end</c> in every channel, and the laps
-    /// overlapping the range (<c>lap.Start &lt; end &amp;&amp; lap.End &gt; start</c>).
-    /// </summary>
     public LogFile FilterByTimeRange(long start, long end, IEnumerable<string>? names = null)
     {
         var source = names is null ? this : SelectChannels(names);
@@ -91,8 +68,7 @@ public sealed class LogFile
         return With(channels, laps);
     }
 
-    /// <summary>The time range of lap <paramref name="num"/> (first matching row).</summary>
-    /// <exception cref="ArgumentException">No such lap.</exception>
+    // The time range of lap `num` (first matching row). ArgumentException: No such lap.
     public LogFile FilterByLap(int num, IEnumerable<string>? names = null)
     {
         var lap = Laps.FirstOrDefault(l => l.Num == num)
@@ -107,8 +83,7 @@ public sealed class LogFile
         return With(source.Channels.Select(c => c.ResampleTo(timecodes)).ToList(), Laps);
     }
 
-    /// <summary>Every channel resampled onto the timecodes of <paramref name="reference"/>.</summary>
-    /// <exception cref="KeyNotFoundException">No such reference channel.</exception>
+    // Every channel resampled onto the timecodes of `reference`. KeyNotFoundException: No such reference channel.
     public LogFile ResampleToChannel(string reference, IEnumerable<string>? names = null)
     {
         if (!_byName.TryGetValue(reference, out var channel))
@@ -119,14 +94,12 @@ public sealed class LogFile
         return ResampleToTimecodes(channel.Timecodes, names);
     }
 
-    /// <summary>A copy with an extra (or replaced) channel appended.</summary>
     public LogFile WithChannel(Channel channel)
     {
         var channels = Channels.Where(c => c.Name != channel.Name).Append(channel).ToList();
         return With(channels, Laps);
     }
 
-    /// <summary>A copy with a different laps table.</summary>
     public LogFile WithLaps(IReadOnlyList<Lap> laps) => With(Channels, laps);
 
     private LogFile With(IReadOnlyList<Channel> channels, IReadOnlyList<Lap> laps) =>

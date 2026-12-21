@@ -2,13 +2,10 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// The analysis loop every tab shares: what is displayed when requests
-/// overlap, when there is nothing to analyse, and when a run fails.
-/// </summary>
+// The analysis loop every tab shares: what is displayed when requests overlap, when there is nothing to analyse,
+// and when a run fails.
 public class AnalysisTabTests
 {
-    /// <summary>A tab whose analysis blocks until released, so a test can change the inputs mid-run.</summary>
     private sealed class GatedTab : AnalysisTabViewModel<GatedTab.Input, string>
     {
         public sealed record Input(string Value);

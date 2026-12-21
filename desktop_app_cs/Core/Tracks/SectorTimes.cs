@@ -2,33 +2,15 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.Core.Tracks;
 
-/// <summary>One lap's sector times.</summary>
-/// <param name="LapNum">Lap number.</param>
-/// <param name="LapTimeS">Lap time from the laps table.</param>
-/// <param name="Sectors">Sector times in seconds; NaN where a gate was not crossed.</param>
-/// <param name="GateTimesS">Lap-relative crossing time of each gate, NaN when not crossed.</param>
 public sealed record LapSplits(int LapNum, double LapTimeS, double[] Sectors, double[] GateTimesS)
 {
-    /// <summary>Every gate was crossed in order.</summary>
     public bool Complete => Sectors.All(s => !double.IsNaN(s));
 }
 
-/// <summary>The split-times table for a set of laps on a track.</summary>
-/// <param name="Track">The track.</param>
-/// <param name="Laps">Rows, in the order requested.</param>
-/// <param name="BestSector">Fastest time per sector over the complete laps (NaN when none).</param>
-/// <param name="TheoreticalBestS">Sum of the best sectors (NaN when any sector has none).</param>
-/// <param name="BestLapNum">Lap number of the fastest complete lap, or null.</param>
 public sealed record SplitTable(TrackDefinition Track, IReadOnlyList<LapSplits> Laps, double[] BestSector, double TheoreticalBestS, int? BestLapNum);
 
-/// <summary>Sector times from GPS paths crossing gate chords.</summary>
 public static class SectorTimes
 {
-    /// <summary>
-    /// Crossing times of the track's gates along a lap's GPS path, in gate
-    /// order (each gate is searched after the previous crossing). The path is
-    /// lap-filtered GPS samples; times are ms on the session clock.
-    /// </summary>
     public static double[] GateCrossingsS(ReadOnlySpan<double> lat, ReadOnlySpan<double> lon, ReadOnlySpan<long> timecodes, TrackDefinition track, long lapStartMs)
     {
         var origin = track.Anchor;
@@ -68,7 +50,7 @@ public static class SectorTimes
         return result;
     }
 
-    /// <summary>Parameter t in [0, 1] along P→Q where it crosses segment A→B, or null when they do not intersect.</summary>
+    // Return the fractional position along P→Q at the crossing of A→B, or null for no crossing.
     public static double? SegmentParameter(double px, double py, double qx, double qy, double ax, double ay, double bx, double by)
     {
         var rx = qx - px;
@@ -86,7 +68,6 @@ public static class SectorTimes
         return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : null;
     }
 
-    /// <summary>Sector times for one lap (sector i = gate i crossing − previous crossing; the last to the lap end).</summary>
     public static LapSplits ForLap(Lap lap, ReadOnlySpan<double> lat, ReadOnlySpan<double> lon, ReadOnlySpan<long> timecodes, TrackDefinition track)
     {
         var gates = GateCrossingsS(lat, lon, timecodes, track, lap.StartTime);
@@ -131,11 +112,6 @@ public static class SectorTimes
         return new SplitTable(track, rows, best, theoretical, bestLap);
     }
 
-    /// <summary>
-    /// A gate across the path at <paramref name="index"/>: a chord of
-    /// <paramref name="halfWidthM"/> metres either side, perpendicular to the
-    /// direction of travel (the track editor's "add gate here").
-    /// </summary>
     public static SectorGate GateAcrossPath(ReadOnlySpan<double> lat, ReadOnlySpan<double> lon, int index, string name, GeoPoint origin, double halfWidthM = 25)
     {
         var i0 = Math.Max(index - 1, 0);

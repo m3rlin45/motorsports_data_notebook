@@ -2,85 +2,54 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.Core.Analysis;
 
-/// <summary>A detected corner; port of the Python <c>Corner</c> dataclass.</summary>
 public sealed class Corner
 {
-    /// <summary>Corner number (1-indexed).</summary>
     public int Id { get; set; }
 
-    /// <summary>Corner name, e.g. "Turn 1".</summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>'L' or 'R'.</summary>
     public char Direction { get; set; }
 
-    /// <summary>Array index where the corner begins.</summary>
     public int StartIdx { get; set; }
 
-    /// <summary>Array index where the corner ends.</summary>
     public int EndIdx { get; set; }
 
-    /// <summary>Distance along the track where the corner begins, metres.</summary>
     public double StartDist { get; set; }
 
-    /// <summary>Distance along the track where the corner ends, metres.</summary>
     public double EndDist { get; set; }
 
-    /// <summary>Array index of the apex (maximum curvature).</summary>
     public int ApexIdx { get; set; }
 
-    /// <summary>Distance along the track of the apex, metres.</summary>
     public double ApexDist { get; set; }
 
-    /// <summary>Maximum curvature at the apex, 1/m.</summary>
     public double MaxCurvature { get; set; }
 
-    /// <summary>Corner length in metres.</summary>
     public double Length => EndDist - StartDist;
 
-    /// <summary>Approximate radius at the apex, metres (10 km for a straight).</summary>
     public double Radius => MaxCurvature > 1e-6 ? 1.0 / MaxCurvature : 10000.0;
 
-    /// <summary>A copy.</summary>
     public Corner Clone() => (Corner)MemberwiseClone();
 }
 
-/// <summary>Curvature along a lap, from <see cref="Corners.ComputeCurvature"/>.</summary>
-/// <param name="Curvature">Smoothed absolute curvature, 1/m.</param>
-/// <param name="SignedCurvature">Signed curvature: positive left, negative right.</param>
-/// <param name="Radius">Radius of curvature, metres, capped at 10 km.</param>
 public sealed record CurvatureResult(double[] Curvature, double[] SignedCurvature, double[] Radius);
 
-/// <summary>
-/// Corner detection from GPS via curvature analysis; port of <c>corners.py</c>.
-/// </summary>
 public static class Corners
 {
-    /// <summary>Default curvature threshold, 1/m (≈ 167 m radius).</summary>
     public const double DefaultThreshold = 0.006;
 
-    /// <summary>Default minimum corner length, metres.</summary>
     public const double DefaultMinCornerLength = 15;
 
-    /// <summary>Default minimum gap between same-direction corners, metres.</summary>
     public const double DefaultMinGap = 80;
 
-    /// <summary>Default position smoothing window, samples.</summary>
     public const int DefaultPosSmoothWindow = 15;
 
-    /// <summary>Default curvature smoothing window, samples.</summary>
     public const int DefaultCurvSmoothWindow = 30;
 
-    /// <summary>Earth radius used by the projection, metres.</summary>
     private const double EarthRadius = 6371000;
 
     /// <summary><c>numpy.radians</c> multiplies by this constant (not divide-by-180 after multiplying by π).</summary>
     private const double DegToRad = Math.PI / 180.0;
 
-    /// <summary>
-    /// <c>compute_lap_distance</c>: cumulative distance from integrating speed
-    /// (m/s) over the sample intervals, first interval zero.
-    /// </summary>
     public static double[] ComputeLapDistance(ReadOnlySpan<long> timecodes, ReadOnlySpan<double> speed)
     {
         var n = timecodes.Length;
@@ -101,10 +70,7 @@ public static class Corners
         return distance;
     }
 
-    /// <summary>
-    /// <c>gps_to_local_xy</c>: equirectangular projection centred on the mean
-    /// latitude/longitude, metres.
-    /// </summary>
+    /// <summary><c>gps_to_local_xy</c>: equirectangular projection centred on the mean latitude/longitude, metres.</summary>
     public static (double[] X, double[] Y) GpsToLocalXy(ReadOnlySpan<double> lat, ReadOnlySpan<double> lon)
     {
         var lat0 = Numerics.Mean(lat) * DegToRad;
@@ -123,10 +89,6 @@ public static class Corners
         return (x, y);
     }
 
-    /// <summary>
-    /// <c>compute_curvature</c>: κ = (x'y'' − y'x'') / (x'² + y'²)^1.5 on
-    /// smoothed positions, then smoothed again.
-    /// </summary>
     public static CurvatureResult ComputeCurvature(
         ReadOnlySpan<double> x,
         ReadOnlySpan<double> y,
@@ -167,11 +129,6 @@ public static class Corners
         return new CurvatureResult(curvature, signed, radius);
     }
 
-    /// <summary>
-    /// <c>identify_corners</c>: GPS → local XY → distance along the path →
-    /// curvature → corners. Samples at exactly (0, 0) are dropped first
-    /// (iRacing reports them before the car is on track).
-    /// </summary>
     public static List<Corner> IdentifyCorners(
         ReadOnlySpan<double> lat,
         ReadOnlySpan<double> lon,
@@ -188,11 +145,9 @@ public static class Corners
         return IdentifyCornersFromCurvature(distance, curvature.Curvature, curvature.SignedCurvature, threshold, minCornerLength, minGap);
     }
 
-    /// <summary>Corners of a lap from its GPS channels (names from the profile).</summary>
     public static List<Corner> IdentifyCorners(LogFile lap, string latitudeChannel, string longitudeChannel) =>
         IdentifyCorners(lap[latitudeChannel].Values, lap[longitudeChannel].Values);
 
-    /// <summary>Cumulative distance along the XY path (first step zero).</summary>
     public static double[] PathDistance(ReadOnlySpan<double> x, ReadOnlySpan<double> y)
     {
         var steps = new double[x.Length];
@@ -206,12 +161,6 @@ public static class Corners
         return Numerics.CumulativeSum(steps);
     }
 
-    /// <summary>
-    /// <c>identify_corners_from_curvature</c>: runs of curvature above the
-    /// threshold become corners, split where the sign flips; short ones are
-    /// dropped and same-direction neighbours closer than <paramref name="minGap"/>
-    /// are merged; then numbered.
-    /// </summary>
     public static List<Corner> IdentifyCornersFromCurvature(
         ReadOnlySpan<double> distance,
         ReadOnlySpan<double> curvature,
@@ -286,7 +235,6 @@ public static class Corners
         return merged;
     }
 
-    /// <summary>Append the corner [start, end] when it is at least <paramref name="minCornerLength"/> long.</summary>
     private static void AddIfLongEnough(
         List<Corner> corners,
         ReadOnlySpan<double> distance,

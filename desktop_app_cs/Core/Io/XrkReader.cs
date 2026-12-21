@@ -5,23 +5,16 @@ using Apache.Arrow.C;
 
 namespace InfernoAnalyzer.Core.Io;
 
-/// <summary>
-/// Reads AIM .xrk/.xrz files through <c>libxrk-ffi</c>: every channel and
-/// the laps table cross the boundary as Arrow record batches via the C Data
-/// Interface, the metadata as JSON.
-/// </summary>
+// Reads AIM .xrk/.xrz files through `libxrk-ffi`: every channel and the laps table cross the boundary as Arrow
+// record batches via the C Data Interface, the metadata as JSON.
 public static class XrkReader
 {
-    /// <summary>Parse the file at <paramref name="path"/>.</summary>
-    /// <exception cref="InvalidDataException">libxrk rejected the file.</exception>
     public static LogFile Read(string path)
     {
         var handle = XrkNative.xrk_open_path(path, out var error);
         return Build(handle, error, path);
     }
 
-    /// <summary>Parse in-memory file bytes.</summary>
-    /// <exception cref="InvalidDataException">libxrk rejected the data.</exception>
     public static unsafe LogFile Read(ReadOnlySpan<byte> data, string fileName = "<bytes>")
     {
         nint handle;
@@ -34,7 +27,6 @@ public static class XrkReader
         return Build(handle, error, fileName);
     }
 
-    /// <summary>The libxrk-ffi crate version, as a smoke test of the native library.</summary>
     public static string NativeVersion => XrkNative.Version;
 
     private static LogFile Build(nint handle, nint error, string fileName)
@@ -59,14 +51,9 @@ public static class XrkReader
     }
 }
 
-/// <summary>Arrow record batches → the session model.</summary>
 internal static class ArrowConvert
 {
-    /// <summary>
-    /// A channel batch (<c>timecodes</c> + value column named <paramref name="name"/>),
-    /// or null when the value column is a list: a vector-valued channel has
-    /// no scalar series to hold.
-    /// </summary>
+    // List-valued channels have no scalar series, so this reader returns null for them.
     public static Channel? ToChannel(RecordBatch batch, string name)
     {
         var valueIndex = batch.Schema.GetFieldIndex(name, StringComparer.Ordinal);
@@ -98,7 +85,6 @@ internal static class ArrowConvert
         return new Channel(name, timecodes, values, metadata, valueType);
     }
 
-    /// <summary>The laps batch (<c>num</c>, <c>start_time</c>, <c>end_time</c>, <c>lap_type</c>, optional <c>session</c>).</summary>
     public static List<Lap> ToLaps(RecordBatch batch)
     {
         var nums = ToInt64(batch.Column("num"));
@@ -123,11 +109,8 @@ internal static class ArrowConvert
         return laps;
     }
 
-    /// <summary>
-    /// Metadata JSON → text values: strings as-is, numbers and booleans in
-    /// their JSON form (what Python's <c>str()</c> gives for ints), null as
-    /// empty, arrays/objects as raw JSON.
-    /// </summary>
+    // Metadata JSON → text values: strings as-is, numbers and booleans in their JSON form (what Python's `str()`
+    // gives for ints), null as empty, arrays/objects as raw JSON.
     public static Dictionary<string, string> FlattenMetadata(string json)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);

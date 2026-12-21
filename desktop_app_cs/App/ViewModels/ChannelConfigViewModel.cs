@@ -5,12 +5,10 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>One channel-name entry (canonical key → logged channel name).</summary>
 public sealed partial class ChannelEntryViewModel : ObservableObject
 {
     private readonly Action _onChanged;
 
-    /// <summary>Create an entry for <paramref name="key"/>.</summary>
     public ChannelEntryViewModel(string key, string label, string value, Action onChanged)
     {
         Key = key;
@@ -19,15 +17,12 @@ public sealed partial class ChannelEntryViewModel : ObservableObject
         _onChanged = onChanged;
     }
 
-    /// <summary>Canonical key, e.g. "shock_fl".</summary>
     public string Key { get; }
 
-    /// <summary>Display label, e.g. "FL Shock".</summary>
     public string Label { get; }
 
     private string _value;
 
-    /// <summary>The logged channel name.</summary>
     public string Value
     {
         get => _value;
@@ -40,28 +35,20 @@ public sealed partial class ChannelEntryViewModel : ObservableObject
         }
     }
 
-    /// <summary>Channel names of the session, for completion.</summary>
     [ObservableProperty]
     private IReadOnlyList<string> _suggestions = Array.Empty<string>();
 
-    /// <summary>Whether the entry can be edited (B entries are read-only while synced).</summary>
     [ObservableProperty]
     private bool _isEditable = true;
 
-    /// <summary>Set the value without raising the change callback.</summary>
     public void SetSilently(string value) => SetProperty(ref _value, value, nameof(Value));
 }
 
-/// <summary>
-/// Channel mapping for one tab, per session: the Python <c>BaseConfigPanel</c>
-/// with its A/B entries, "keep B in sync with A" switch and profile fill.
-/// </summary>
 public partial class ChannelConfigViewModel : ObservableObject
 {
     private readonly IReadOnlyList<(string Key, string Label)> _keys;
     private bool _suppress;
 
-    /// <summary>Create entries for <paramref name="keys"/> (canonical key, label), defaulting from <see cref="ChannelKeys.DefaultChannelNames"/>.</summary>
     public ChannelConfigViewModel(IReadOnlyList<(string Key, string Label)> keys)
     {
         _keys = keys;
@@ -72,34 +59,26 @@ public partial class ChannelConfigViewModel : ObservableObject
         }
     }
 
-    /// <summary>Raised when any value the analysis depends on changes.</summary>
     public event Action? Changed;
 
-    /// <summary>Session A entries.</summary>
     public ObservableCollection<ChannelEntryViewModel> EntriesA { get; } = new();
 
-    /// <summary>Session B entries (follow A while <see cref="SyncWithA"/>).</summary>
     public ObservableCollection<ChannelEntryViewModel> EntriesB { get; } = new();
 
-    /// <summary>The entries being shown/edited: A or B.</summary>
     public ObservableCollection<ChannelEntryViewModel> Entries => ActiveSession == SessionSlot.B ? EntriesB : EntriesA;
 
-    /// <summary>The session whose entries are shown and edited.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Entries))]
     [NotifyPropertyChangedFor(nameof(IsSessionA))]
     [NotifyPropertyChangedFor(nameof(IsSessionB))]
     private SessionSlot _activeSession = SessionSlot.A;
 
-    /// <summary>Shown once Session B has loaded.</summary>
     [ObservableProperty]
     private bool _hasSessionB;
 
-    /// <summary>Keep B's entries equal to A's.</summary>
     [ObservableProperty]
     private bool _syncWithA = true;
 
-    /// <summary>Radio binding.</summary>
     public bool IsSessionA
     {
         get => ActiveSession == SessionSlot.A;
@@ -112,7 +91,6 @@ public partial class ChannelConfigViewModel : ObservableObject
         }
     }
 
-    /// <summary>Radio binding.</summary>
     public bool IsSessionB
     {
         get => ActiveSession == SessionSlot.B;
@@ -141,7 +119,6 @@ public partial class ChannelConfigViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    /// <summary>Hook for subclasses with extra per-session fields.</summary>
     protected virtual void OnSyncChanged(bool synced)
     {
     }
@@ -163,7 +140,6 @@ public partial class ChannelConfigViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    /// <summary>Copy A's values into B silently.</summary>
     protected void CopyAToB()
     {
         for (var i = 0; i < EntriesA.Count; i++)
@@ -174,12 +150,10 @@ public partial class ChannelConfigViewModel : ObservableObject
         CopyExtrasAToB();
     }
 
-    /// <summary>Hook for subclasses with extra per-session fields.</summary>
     protected virtual void CopyExtrasAToB()
     {
     }
 
-    /// <summary>Fill a session's entries from a profile (silently, then one change event).</summary>
     public void SetFromProfile(VehicleProfile profile, SessionSlot session = SessionSlot.A)
     {
         _suppress = true;
@@ -201,12 +175,10 @@ public partial class ChannelConfigViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    /// <summary>Hook for subclasses: fill their extra fields from the profile.</summary>
     protected virtual void SetExtrasFromProfile(VehicleProfile profile, SessionSlot session)
     {
     }
 
-    /// <summary>Offer a session's channel names for completion.</summary>
     public void UpdateAvailableChannels(SessionSlot session, IReadOnlyList<string> names)
     {
         foreach (var entry in session == SessionSlot.B ? EntriesB : EntriesA)
@@ -215,7 +187,6 @@ public partial class ChannelConfigViewModel : ObservableObject
         }
     }
 
-    /// <summary>Restore the package defaults for the active session.</summary>
     [RelayCommand]
     public void Reset()
     {
@@ -234,12 +205,6 @@ public partial class ChannelConfigViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    /// <summary>
-    /// Follow the sessions: offer the loaded files' channel names, fill the
-    /// entries from their vehicle profiles, and show the Session B controls
-    /// only while a comparison is loaded. B keeps following A unless it is a
-    /// different vehicle with a profile of its own.
-    /// </summary>
     public void OnSessionsChanged(SessionViewModel a, SessionViewModel b)
     {
         if (a.Log is not null)
@@ -267,14 +232,12 @@ public partial class ChannelConfigViewModel : ObservableObject
         }
     }
 
-    /// <summary>The numeric fields of a session beyond the channel names (none by default).</summary>
     protected virtual IEnumerable<NumericFieldViewModel> NumericFields(SessionSlot session) => Array.Empty<NumericFieldViewModel>();
 
     /// <summary>The first validation error among a session's numeric fields, or null when they are all usable.</summary>
     public string? FirstError(SessionSlot session) =>
         NumericFields(session == SessionSlot.B && !SyncWithA ? SessionSlot.B : SessionSlot.A).Select(f => f.Error).FirstOrDefault(e => e is not null);
 
-    /// <summary>Canonical key → channel name for a session (B follows A while synced).</summary>
     public Dictionary<string, string> GetChannelNames(SessionSlot session)
     {
         var entries = session == SessionSlot.B && !SyncWithA ? EntriesB : EntriesA;

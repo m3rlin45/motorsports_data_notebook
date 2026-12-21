@@ -3,7 +3,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Core.Analysis;
 
-/// <summary>Roll-vs-lateral-G data and fit for one axle; port of <c>AxleRollData</c>.</summary>
 public sealed record AxleRollData(
     string Axle,
     double[] LateralG,
@@ -16,11 +15,9 @@ public sealed record AxleRollData(
     long[] BinCounts,
     int NSamples)
 {
-    /// <summary>Magnitude of the roll gradient, deg/g.</summary>
     public double AbsGradientDegPerG => Math.Abs(GradientDegPerG);
 }
 
-/// <summary>Roll gradient analysis for both axles; port of <c>RollGradientResult</c>.</summary>
 public sealed record RollGradientResult(
     AxleRollData Front,
     AxleRollData Rear,
@@ -35,32 +32,24 @@ public sealed record RollGradientResult(
     double[]? XM,
     double[]? YM)
 {
-    /// <summary>True when every sample has a local track position.</summary>
     public bool HasTrackMap => XM is { Length: > 0 } && YM is not null;
 
-    /// <summary>Front gradient / rear gradient (alternative roll ratio estimate).</summary>
     public double GradientRatio =>
         Rear.GradientDegPerG == 0 || !double.IsFinite(Rear.GradientDegPerG) ? double.NaN : Front.GradientDegPerG / Rear.GradientDegPerG;
 
-    /// <summary>Mean of the front and rear gradient magnitudes.</summary>
     public double MeanGradientDegPerG => 0.5 * (Front.AbsGradientDegPerG + Rear.AbsGradientDegPerG);
 
-    /// <summary>Front gradient magnitude minus rear.</summary>
     public double FrontMinusRearDegPerG => Front.AbsGradientDegPerG - Rear.AbsGradientDegPerG;
 
-    /// <summary>True if front and rear roll in the same direction for a given lateral g.</summary>
     public bool SignsConsistent => Numerics.Sign(Front.GradientDegPerG) == Numerics.Sign(Rear.GradientDegPerG);
 }
 
-/// <summary>Roll gradient and roll ratio from shock pot travel; port of <c>roll_gradient.py</c>.</summary>
 public static class RollGradient
 {
     private const double GMs2 = 9.80665;
 
-    /// <summary>Canonical channel keys the analysis needs.</summary>
     public static readonly string[] RequiredKeys = { "shock_fl", "shock_fr", "shock_rl", "shock_rr", "lateral_g" };
 
-    /// <summary><c>compute_roll_angle_deg</c>: degrees(atan((left − right) / track)).</summary>
     public static double[] ComputeRollAngleDeg(ReadOnlySpan<double> leftTravelMm, ReadOnlySpan<double> rightTravelMm, double trackMm)
     {
         if (trackMm <= 0)
@@ -77,11 +66,6 @@ public static class RollGradient
         return roll;
     }
 
-    /// <summary>
-    /// <c>fit_roll_gradient</c>: least-squares <c>roll = gradient·g + intercept</c>
-    /// over finite samples with |g| ≥ <paramref name="minLateralG"/>; all NaN
-    /// with fewer than two samples or no spread.
-    /// </summary>
     public static (double Gradient, double Intercept, double R2) FitRollGradient(ReadOnlySpan<double> lateralG, ReadOnlySpan<double> rollDeg, double minLateralG = 0.0)
     {
         var xs = new List<double>(lateralG.Length);
@@ -119,10 +103,6 @@ public static class RollGradient
         return (slope, intercept, r2);
     }
 
-    /// <summary>
-    /// <c>bin_roll_by_lateral_g</c>: mean roll in fixed-width lateral-g bins,
-    /// dropping bins with fewer than <paramref name="minCount"/> samples.
-    /// </summary>
     public static (double[] Centers, double[] Means, long[] Counts) BinRollByLateralG(ReadOnlySpan<double> lateralG, ReadOnlySpan<double> rollDeg, double binSizeG = 0.1, int minCount = 5)
     {
         var xs = new List<double>();
@@ -176,7 +156,6 @@ public static class RollGradient
         return (centers.ToArray(), means.ToArray(), kept.ToArray());
     }
 
-    /// <summary><c>_smooth</c>: centred moving average with edge padding (no-op for window ≤ 1 or short input).</summary>
     public static double[] Smooth(double[] x, int window)
     {
         if (window <= 1 || x.Length < window)
@@ -209,7 +188,6 @@ public static class RollGradient
         return result;
     }
 
-    /// <summary><c>_lateral_to_g</c>: m/s² channels are divided by g.</summary>
     public static double[] LateralToG(double[] values, string unit)
     {
         var u = unit.ToLowerInvariant().Replace(" ", "");
@@ -221,10 +199,8 @@ public static class RollGradient
         return values.Select(v => v / GMs2).ToArray();
     }
 
-    /// <summary>Per-lap aligned inputs: smoothed lateral g, front and rear roll, and optional GPS.</summary>
     public sealed record LapInputs(double[] LateralG, double[] RollFront, double[] RollRear, string Unit, double[]? Lat, double[]? Lon, long[]? Timecodes = null)
     {
-        /// <summary>Only the samples inside <paramref name="windows"/> (needs <see cref="Timecodes"/>).</summary>
         public LapInputs Within(IReadOnlyList<(long Start, long End)> windows)
         {
             var keep = Tracks.TrackRegions.Keep(windows, Timecodes ?? throw new InvalidOperationException("these inputs carry no timecodes"));
@@ -239,7 +215,6 @@ public static class RollGradient
         }
     }
 
-    /// <summary><c>_collect_aligned</c> for one lap-filtered session.</summary>
     public static LapInputs CollectAligned(
         LogFile lap,
         IReadOnlyDictionary<string, string> channelNames,
@@ -277,7 +252,6 @@ public static class RollGradient
         return new LapInputs(Smooth(lateral, smoothingWindow), rollFront, rollRear, unit, gpsLat, gpsLon, aligned[fl].Timecodes);
     }
 
-    /// <summary>GPS channel names when configured and present, else null.</summary>
     public static (string Lat, string Lon)? GpsChannels(LogFile log, IReadOnlyDictionary<string, string> channelNames)
     {
         if (channelNames.TryGetValue("gps_latitude", out var lat) && channelNames.TryGetValue("gps_longitude", out var lon)
@@ -303,7 +277,6 @@ public static class RollGradient
         }
     }
 
-    /// <summary><c>analyze_roll_gradient</c> on a lap-filtered session.</summary>
     public static RollGradientResult AnalyzeRollGradient(
         LogFile lap,
         IReadOnlyDictionary<string, string> channelNames,
@@ -318,12 +291,10 @@ public static class RollGradient
         return BuildResult(inputs.LateralG, inputs.RollFront, inputs.RollRear, trackWidths, inputs.Unit, minLateralG, binSizeG, inputs.Lat, inputs.Lon);
     }
 
-    /// <summary>
-    /// <c>analyze_roll_gradient_multi_lap</c>: samples of all laps concatenated before fitting; unprocessable laps skipped.
-    /// <paramref name="cancellation"/> is checked between laps. With <paramref name="windowsByLap"/> (not in
-    /// Python) only the samples inside a lap's windows are kept, after smoothing over the whole lap: the
-    /// part of each lap inside the selected track regions (<see cref="Tracks.TrackRegions"/>).
-    /// </summary>
+    // `analyze_roll_gradient_multi_lap`: samples of all laps concatenated before fitting; unprocessable laps
+    // skipped. `cancellation` is checked between laps. With `windowsByLap` (not in Python) only the samples inside
+    // a lap's windows are kept, after smoothing over the whole lap: the part of each lap inside the selected track
+    // regions (`Tracks.TrackRegions`).
     public static RollGradientResult AnalyzeRollGradientMultiLap(
         LogFile log,
         IReadOnlyList<int> lapNumbers,
@@ -379,7 +350,6 @@ public static class RollGradient
             haveGps ? parts.SelectMany(p => p.Lon!).ToArray() : null);
     }
 
-    /// <summary><c>_build_result</c>: per-axle fits plus the front-vs-rear roll ratio fit and binning.</summary>
     public static RollGradientResult BuildResult(
         double[] lateral,
         double[] rollFront,

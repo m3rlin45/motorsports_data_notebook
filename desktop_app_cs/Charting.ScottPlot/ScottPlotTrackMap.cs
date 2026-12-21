@@ -5,17 +5,11 @@ using ScottPlot.Avalonia;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// ScottPlot 5 implementation of a <see cref="TrackMapSpec"/>: coloured paths
-/// and labelled points in equal units. Points that carry an id are
-/// clickable: the pointer turns into a hand over them and a click reports
-/// the id through <see cref="ChartPoint.ItemId"/>. The spec's highlights are
-/// built once and only shown or hidden by <see cref="HighlightItem"/>, so
-/// following the pointer on another chart costs a redraw, not a rebuild.
-/// The same goes for the position marker of a spec with a
-/// <see cref="TrackMapSpec.Cursor"/>: <see cref="SetCursor"/> moves one
-/// marker along that line.
-/// </summary>
+// ScottPlot 5 implementation of a `TrackMapSpec`: coloured paths and labelled points in equal units. Points that
+// carry an id are clickable: the pointer turns into a hand over them and a click reports the id through
+// `ChartPoint.ItemId`. The spec's highlights are built once and only shown or hidden by `HighlightItem`, so
+// following the pointer on another chart costs a redraw, not a rebuild. The same goes for the position marker of a
+// spec with a `TrackMapSpec.Cursor`: `SetCursor` moves one marker along that line.
 public sealed class ScottPlotTrackMap : ScottPlotGridSurface<TrackMapSpec>
 {
     private static readonly Avalonia.Input.Cursor HandCursor = new(StandardCursorType.Hand);
@@ -28,7 +22,6 @@ public sealed class ScottPlotTrackMap : ScottPlotGridSurface<TrackMapSpec>
     /// <summary>Where the position marker is drawn (map units), or null while it is hidden.</summary>
     internal (double X, double Y)? CursorPoint => _cursorMarker is { IsVisible: true } m ? (m.X, m.Y) : null;
 
-    /// <inheritdoc />
     public override void SetCursor(double? x)
     {
         if (x == _cursorAt)
@@ -44,7 +37,6 @@ public sealed class ScottPlotTrackMap : ScottPlotGridSurface<TrackMapSpec>
         }
     }
 
-    /// <summary>Put the marker where <see cref="_cursorAt"/> falls on the spec's cursor line, or hide it.</summary>
     private void PlaceCursor()
     {
         if (_cursorMarker is null)
@@ -87,13 +79,10 @@ public sealed class ScottPlotTrackMap : ScottPlotGridSurface<TrackMapSpec>
         _cursorMarker.IsVisible = true;
     }
 
-    /// <summary>The id whose highlight is showing, or -1.</summary>
     internal int HighlightedItem => _highlighted;
 
-    /// <summary>How many plottables are showing for the current highlight.</summary>
     internal int VisibleHighlightParts => _highlights.Count(h => h.Plottable.IsVisible);
 
-    /// <inheritdoc />
     public override void HighlightItem(int id)
     {
         if (id == _highlighted)
@@ -117,10 +106,8 @@ public sealed class ScottPlotTrackMap : ScottPlotGridSurface<TrackMapSpec>
         }
     }
 
-    /// <inheritdoc />
     protected override void InstallInput(AvaPlot avaPlot, int index) => DataAreaInput.InstallFree(avaPlot.UserInputProcessor);
 
-    /// <inheritdoc />
     protected override void Build(TrackMapSpec spec, TrackMapSpec? previous)
     {
         EnsurePlots(1, 1);
@@ -204,18 +191,15 @@ public sealed class ScottPlotTrackMap : ScottPlotGridSurface<TrackMapSpec>
         CommitView();
     }
 
-    /// <inheritdoc />
     protected override void OnPointerMoved(int index, Coordinates at, PointerEventArgs e)
     {
         base.OnPointerMoved(index, at, e);
         PlotAt(0).Cursor = PointNear(at) >= 0 ? HandCursor : Avalonia.Input.Cursor.Default;
     }
 
-    /// <inheritdoc />
     protected override void OnPointerPressed(int index, Coordinates at, PointerPressedEventArgs e) =>
         RaiseClicked(new ChartPoint(at.X, at.Y, index, PointNear(at)));
 
-    /// <summary>Id of the clickable point within a few pixels of <paramref name="at"/>, or -1.</summary>
     internal int PointNear(Coordinates at)
     {
         if (Spec is null)

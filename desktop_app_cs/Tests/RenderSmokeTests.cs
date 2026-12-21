@@ -10,17 +10,13 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// Renders the Time/Distance view headlessly against the committed fixture
-/// and writes the frames to <c>bin/.../renders/</c>. Proves the ScottPlot
-/// adapter draws without a display and leaves images to eyeball.
-/// </summary>
+// Renders the Time/Distance view headlessly against the committed fixture and writes the frames to
+// `bin/.../renders/`. Proves the ScottPlot adapter draws without a display and leaves images to eyeball.
 public class RenderSmokeTests
 {
     private static string FixturePath =>
         Path.Combine(AppContext.BaseDirectory, "Fixtures", "laps.json");
 
-    /// <summary>Where the PNGs go.</summary>
     public static string RenderDir
     {
         get
@@ -31,19 +27,15 @@ public class RenderSmokeTests
         }
     }
 
-    /// <summary>
-    /// Save a captured frame as a PNG under <see cref="RenderDir"/>. The frame is held until the
-    /// encoder returns: Avalonia's Skia backend encodes from a pixmap that does not keep its bitmap
-    /// alive, so in fully optimised code (a NativeAOT build) a collection during the encode can
-    /// finalise the bitmap and free the pixels being read.
-    /// </summary>
+    // Save a captured frame as a PNG under `RenderDir`. The frame is held until the encoder returns: Avalonia's
+    // Skia backend encodes from a pixmap that does not keep its bitmap alive, so in fully optimised code (a
+    // NativeAOT build) a collection during the encode can finalise the bitmap and free the pixels being read.
     internal static void SaveRender(Bitmap frame, string fileName)
     {
         frame.Save(Path.Combine(RenderDir, fileName), new PngBitmapEncoderOptions());
         GC.KeepAlive(frame);
     }
 
-    /// <summary>A window showing the Time/Distance tab for a fixture.</summary>
     private static (Window Window, TimeDistanceViewModel ViewModel, TimeDistanceView View) ShowFixture(string path, double width = 1280, double height = 860)
     {
         var vm = new TimeDistanceViewModel(new SessionViewModel("A", new ProfileStore("/nonexistent/profiles.yaml")));
@@ -77,11 +69,8 @@ public class RenderSmokeTests
         Assert.Equal(XAxisMode.Time, vm.Spec!.XAxis);
     });
 
-    /// <summary>
-    /// Opt-in stress render: set INFERNO_DENSE_FIXTURE to a fixture path
-    /// (e.g. the output of `just cs-fixture-dense`) to render it and report
-    /// load/render timings in the test output. Skipped otherwise.
-    /// </summary>
+    // Opt-in stress render: set INFERNO_DENSE_FIXTURE to a fixture path (e.g. the output of `just
+    // cs-fixture-dense`) to render it and report load/render timings in the test output. Skipped otherwise.
     [Fact]
     public Task Dense_fixture_renders_when_provided() => Ui.Run(() =>
     {
@@ -99,11 +88,6 @@ public class RenderSmokeTests
         File.WriteAllText(Path.Combine(RenderDir, "strip_chart_dense.txt"), $"{vm.Summary}\nload+build {loadMs} ms, first render {renderMs} ms\n");
     });
 
-    /// <summary>
-    /// Renders the ScottPlot backend directly with the view panned to the
-    /// start line, so the frame shows the previous lap faded on the left, the
-    /// lap boundary markers, and the cursor inside the context region.
-    /// </summary>
     [Fact]
     public Task Context_laps_render_faded_with_lap_markers() => Ui.Run(() =>
     {
@@ -124,11 +108,6 @@ public class RenderSmokeTests
         SaveRender(frame!, "strip_chart_context.png");
     });
 
-    /// <summary>
-    /// Drives a real pointer move through Avalonia's input pipeline (not
-    /// <see cref="CursorLinkGroup.SetCursor"/>) so the hover path from the
-    /// ScottPlot control to the link group is exercised end to end.
-    /// </summary>
     [Fact]
     public Task Hovering_a_panel_moves_the_linked_cursor() => Ui.Run(() =>
     {

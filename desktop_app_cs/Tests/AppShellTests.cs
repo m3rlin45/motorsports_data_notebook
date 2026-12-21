@@ -13,14 +13,12 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The session slot and window view models over the Fuji 86 sample.</summary>
 public class AppShellTests
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");
 
     private static readonly Lazy<LogFile> Sample = new(() => SessionLoader.Load(SessionParityTests.SamplePath(), BuiltinOnly));
 
-    /// <summary>The label of an iRacing session comes from the metadata libibt derives from the session info.</summary>
     [Fact]
     public Task Session_label_names_the_iracing_car_and_driver() => Ui.Run(() =>
     {

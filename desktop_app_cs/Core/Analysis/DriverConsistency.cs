@@ -2,16 +2,13 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.Core.Analysis;
 
-/// <summary>Per-lap trace slice around a corner, for the detail overlay.</summary>
 public sealed record LapTrace(int LapNum, double[] Distance, double[] Throttle, double[] Brake, double[] LateralG);
 
 /// <summary>Consistency of one corner across laps; port of the desktop app's <c>CornerConsistencyData</c>.</summary>
 public sealed class CornerConsistency
 {
-    /// <summary>The corner.</summary>
     public required Corner Corner { get; init; }
 
-    /// <summary>Throttle acceptance % per lap where it was found.</summary>
     public List<double> TaValues { get; } = new();
     public double TaMean { get; set; }
     public double TaStd { get; set; }
@@ -25,7 +22,6 @@ public sealed class CornerConsistency
     public double SpeedMean { get; set; }
     public double SpeedStd { get; set; }
 
-    /// <summary>Corner exit speed per lap, km/h.</summary>
     public List<double> ExitSpeedValues { get; } = new();
     public double ExitSpeedMean { get; set; }
     public double ExitSpeedStd { get; set; }
@@ -33,17 +29,13 @@ public sealed class CornerConsistency
     /// <summary>Length of the acceleration segment after the corner, metres.</summary>
     public double AccelZoneLength { get; set; }
 
-    /// <summary>Exit-speed spread × acceleration zone length: where consistency pays most.</summary>
     public double OpportunityScore { get; set; }
 
-    /// <summary>Per-lap traces from before the braking zone to past the corner exit.</summary>
     public List<LapTrace> LapTraces { get; } = new();
 
-    /// <summary>Start of the braking segment, when one exists.</summary>
     public double? BrakingStart { get; set; }
 }
 
-/// <summary>Everything the Driver Consistency tab shows; port of <c>DriverConsistencyResult</c>.</summary>
 public sealed record DriverConsistencyResult(
     List<Corner> Corners,
     List<CornerConsistency> CornerData,
@@ -53,19 +45,12 @@ public sealed record DriverConsistencyResult(
     double[] RefLon,
     double[] RefDistance);
 
-/// <summary>
-/// The desktop app's driver-consistency pipeline (corners from the fastest
-/// selected lap, zones and segment stats across the selected laps, throttle
-/// acceptance per lap and corner, per-corner aggregates and traces); port of
-/// <c>desktop_app/.../driver/analysis/driver_consistency.py</c>.
-/// </summary>
 public static class DriverConsistency
 {
-    /// <summary>Channel keys the pipeline reads from the profile mapping.</summary>
     public static readonly string[] RequiredKeys = { "throttle", "brake", "lateral_g", "gps_latitude", "gps_longitude", "gps_speed" };
 
-    /// <summary>Run the pipeline over <paramref name="selectedLaps"/>; <paramref name="cancellation"/> is checked between laps.</summary>
-    /// <exception cref="InvalidOperationException">No selected lap exists, or no corner was detected.</exception>
+    // Run the pipeline over `selectedLaps`; `cancellation` is checked between laps. InvalidOperationException: No
+    // selected lap exists, or no corner was detected.
     public static DriverConsistencyResult Analyze(
         LogFile log,
         IReadOnlyList<int> selectedLaps,

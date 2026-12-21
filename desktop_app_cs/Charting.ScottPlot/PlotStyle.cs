@@ -4,24 +4,17 @@ using ScottPlot.Plottables;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// The one chart style every ScottPlot surface shares: surfaces and ink from
-/// the <see cref="ChartTheme"/>, a quiet axis (left and bottom frame in the
-/// grid colour, no minor ticks, regular-weight captions smaller than the
-/// data), flat legend and label boxes, and the UI font.
-/// </summary>
+// The one chart style every ScottPlot surface shares: surfaces and ink from the `ChartTheme`, a quiet axis (left
+// and bottom frame in the grid colour, no minor ticks, regular-weight captions smaller than the data), flat legend
+// and label boxes, and the UI font.
 internal static class PlotStyle
 {
-    /// <summary>Corner radius of label and annotation boxes.</summary>
     public const float BoxRadius = 4;
 
-    /// <summary>Resolve a spec colour (hex or <see cref="ChartColors"/> token) for <paramref name="theme"/>.</summary>
     public static Color Color(ChartTheme theme, string color) => global::ScottPlot.Color.FromHex(theme.Resolve(color));
 
-    /// <summary>Opacity of translucent fills: opaque in high-contrast themes.</summary>
     public static double Alpha(ChartTheme theme, double alpha) => theme.HighContrast ? 1 : alpha;
 
-    /// <summary>Style <paramref name="plot"/>'s surfaces, axes, grid, title and legend.</summary>
     public static void Apply(Plot plot, ChartTheme theme)
     {
         ScottPlotFonts.UseFamily(theme.FontFamily);
@@ -63,14 +56,8 @@ internal static class PlotStyle
         plot.Legend.ShadowColor = Colors.Transparent;
     }
 
-    /// <summary>
-    /// Pick a font per label from the characters it holds, so a session
-    /// named in Japanese still draws (Skia does no per-glyph fallback). Call
-    /// once every label of the plot has its text.
-    /// </summary>
     public static void FitFonts(Plot plot) => plot.Font.Automatic();
 
-    /// <summary>A hidden text box that follows the pointer; the caller sets its text and location on hover.</summary>
     public static Text HoverLabel(Plot plot, ChartTheme theme)
     {
         var label = plot.Add.Text(string.Empty, 0, 0);
@@ -84,7 +71,6 @@ internal static class PlotStyle
         return label;
     }
 
-    /// <summary>Show <paramref name="label"/> at <paramref name="location"/> with <paramref name="text"/>.</summary>
     public static void ShowHover(Text label, string text, Coordinates location)
     {
         label.LabelText = text;
@@ -93,7 +79,6 @@ internal static class PlotStyle
         label.IsVisible = true;
     }
 
-    /// <summary>A boxed note in a corner of the data area.</summary>
     public static Annotation Note(Plot plot, ChartTheme theme, string text, Alignment alignment)
     {
         var note = plot.Add.Annotation(text, alignment);
@@ -103,7 +88,6 @@ internal static class PlotStyle
         return note;
     }
 
-    /// <summary>Unboxed text in a corner of the data area (warnings, empty-data messages).</summary>
     public static Annotation Caption(Plot plot, ChartTheme theme, string text, Alignment alignment, string color)
     {
         var note = plot.Add.Annotation(text, alignment);

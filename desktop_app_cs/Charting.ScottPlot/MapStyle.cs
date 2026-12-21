@@ -3,18 +3,13 @@ using ScottPlot;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// How every track map is drawn, whichever chart it is part of: no axes or
-/// grid (the coordinates are metres from an arbitrary origin and mean
-/// nothing to the reader), equal metres per pixel, a scale bar, and the
-/// title as a caption inside the frame.
-/// </summary>
+// How every track map is drawn, whichever chart it is part of: no axes or grid (the coordinates are metres from an
+// arbitrary origin and mean nothing to the reader), equal metres per pixel, a scale bar, and the title as a
+// caption inside the frame.
 internal static class MapStyle
 {
-    /// <summary>Width of the neutral track outline.</summary>
     public const float OutlineWidth = 2;
 
-    /// <summary>Clear <paramref name="plot"/> and style it as a map.</summary>
     public static void Begin(Plot plot, ChartTheme theme, string caption)
     {
         plot.Clear();
@@ -28,11 +23,8 @@ internal static class MapStyle
         }
     }
 
-    /// <summary>
-    /// Fit the data with equal units and, unless <paramref name="scaleBar"/> is off (a map too
-    /// small to read one from), add a scale bar sized to a round length near a fifth of the
-    /// map's extent.
-    /// </summary>
+    // Fit the data with equal units and, unless `scaleBar` is off (a map too small to read one from), add a scale
+    // bar sized to a round length near a fifth of the map's extent.
     public static void Finish(Plot plot, ChartTheme theme, bool scaleBar = true)
     {
         plot.Axes.AutoScale();
@@ -54,7 +46,7 @@ internal static class MapStyle
         plot.Axes.Rules.Add(new global::ScottPlot.AxisRules.SquareZoomOut(plot.Axes.Bottom, plot.Axes.Left));
     }
 
-    /// <summary>The largest of 1, 2 or 5 × 10ⁿ not above <paramref name="metres"/>.</summary>
+    // Choose the largest of 1, 2 or 5 × 10ⁿ that fits the available metres.
     internal static double RoundLength(double metres)
     {
         var magnitude = Math.Pow(10, Math.Floor(Math.Log10(metres)));

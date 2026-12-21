@@ -3,11 +3,6 @@ using Avalonia.Controls;
 
 namespace InfernoAnalyzer.App.Controls;
 
-/// <summary>
-/// Automation peer of a custom-drawn control: it has no child controls for a
-/// screen reader to walk, so it at least announces itself by name, with a
-/// summary of what it shows, and takes part in keyboard navigation.
-/// </summary>
 internal sealed class CustomDrawnPeer : ControlAutomationPeer
 {
     private readonly AutomationControlType _type;

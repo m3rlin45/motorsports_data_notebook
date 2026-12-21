@@ -21,7 +21,6 @@ internal static class Program
         }
     }
 
-    /// <summary>Also used by the Avalonia designer.</summary>
     public static AppBuilder BuildAvaloniaApp()
     {
         AvaloniaLog.Install();

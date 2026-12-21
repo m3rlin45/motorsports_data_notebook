@@ -7,22 +7,16 @@ using ScottPlot.Plottables;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// ScottPlot 5 implementation of a <see cref="HistogramGridSpec"/>: one
-/// <see cref="AvaPlot"/> per panel in a grid, shaded bands behind the bars,
-/// side-by-side bars when a panel has several series, and a hover label
-/// naming the bar under the pointer. The x cursor is reported like the strip
-/// chart's; <see cref="IChartSurface.SetCursor"/> is a no-op since bins, not
-/// samples, are shown.
-/// </summary>
+// ScottPlot 5 implementation of a `HistogramGridSpec`: one `AvaPlot` per panel in a grid, shaded bands behind the
+// bars, side-by-side bars when a panel has several series, and a hover label naming the bar under the pointer. The
+// x cursor is reported like the strip chart's; `IChartSurface.SetCursor` is a no-op since bins, not samples, are
+// shown.
 public sealed class ScottPlotHistogramGrid : ScottPlotGridSurface<HistogramGridSpec>
 {
     private readonly List<Panel> _panels = new();
 
-    /// <inheritdoc />
     protected override void OnPlotCreated(AvaPlot avaPlot, int index) => _panels.Add(new Panel());
 
-    /// <inheritdoc />
     protected override void Build(HistogramGridSpec spec, HistogramGridSpec? previous)
     {
         EnsurePlots(spec.Panels.Count, spec.Columns);
@@ -121,7 +115,6 @@ public sealed class ScottPlotHistogramGrid : ScottPlotGridSurface<HistogramGridS
         CommitView();
     }
 
-    /// <inheritdoc />
     protected override void OnPointerMoved(int index, Coordinates at, PointerEventArgs e)
     {
         base.OnPointerMoved(index, at, e);
@@ -151,7 +144,6 @@ public sealed class ScottPlotHistogramGrid : ScottPlotGridSurface<HistogramGridS
         HideHover(index);
     }
 
-    /// <inheritdoc />
     protected override void OnPointerExited(int index)
     {
         base.OnPointerExited(index);

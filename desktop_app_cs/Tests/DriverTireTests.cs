@@ -5,7 +5,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Throttle acceptance against Python on the Fuji 86 sample (Fixtures/driver_analysis_86.json).</summary>
 public class DriverAnalysisParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -63,7 +62,6 @@ public class DriverAnalysisParityTests
         }
     }
 
-    /// <summary>The whole desktop pipeline runs on the loaded session and agrees with the fixture's throttle-acceptance values.</summary>
     [Fact]
     public void Driver_consistency_pipeline_runs_on_the_session()
     {
@@ -99,13 +97,10 @@ public class DriverAnalysisParityTests
     }
 }
 
-/// <summary>
-/// Tire grip against Python on the Fuji 86 sample (Fixtures/tire_grip_86.json).
-/// The lateral, inline and TPMS channels are float32 arrays in Python, so
-/// numpy computes the means, bucket edges and percentiles in single
-/// precision; the C# port computes in double, hence 1e-6 tolerances and a
-/// small allowance for samples that sit on a bucket edge.
-/// </summary>
+// Tire grip against Python on the Fuji 86 sample (Fixtures/tire_grip_86.json). The lateral, inline and TPMS
+// channels are float32 arrays in Python, so numpy computes the means, bucket edges and percentiles in single
+// precision; the C# port computes in double, hence 1e-6 tolerances and a small allowance for samples that sit on a
+// bucket edge.
 public class TireGripParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -178,7 +173,6 @@ public class TireGripParityTests
     }
 }
 
-/// <summary>Unit tests for the driver and tire-grip primitives.</summary>
 public class DriverTireTests
 {
     [Fact]

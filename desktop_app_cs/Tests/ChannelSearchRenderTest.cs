@@ -8,7 +8,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The channel search box filters the list and its clear button empties it.</summary>
 public class ChannelSearchRenderTest
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");

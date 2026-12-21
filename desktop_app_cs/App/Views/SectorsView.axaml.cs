@@ -4,10 +4,8 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.App.Views;
 
-/// <summary>The Sectors tab: the track editor beside the split table.</summary>
 public partial class SectorsView : UserControl
 {
-    /// <summary>Create the view.</summary>
     public SectorsView()
     {
         InitializeComponent();

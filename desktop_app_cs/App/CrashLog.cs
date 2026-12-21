@@ -7,21 +7,15 @@ using InfernoAnalyzer.App.Settings;
 
 namespace InfernoAnalyzer.App;
 
-/// <summary>
-/// Last-chance exception handling. The app is a windowed executable with no
-/// console, so an exception that escapes an event handler would otherwise end
-/// the process without a trace. Unhandled exceptions are appended to a log
-/// beside the settings file, and those on the UI thread are also shown, after
-/// which the app carries on: a failed analysis or a bad file should not cost
-/// the user the session they have open. A frozen UI thread is reported
-/// here as well (<see cref="HangWatch"/>).
-/// </summary>
+// Last-chance exception handling. The app is a windowed executable with no console, so an exception that escapes
+// an event handler would otherwise end the process without a trace. Unhandled exceptions are appended to a log
+// beside the settings file, and those on the UI thread are also shown, after which the app carries on: a failed
+// analysis or a bad file should not cost the user the session they have open. A frozen UI thread is reported here
+// as well (`HangWatch`).
 public static partial class CrashLog
 {
-    /// <summary>Where unhandled exceptions are logged.</summary>
     public static string LogPath => Path.Combine(Path.GetDirectoryName(SettingsStore.DefaultPath())!, "analyzer_crash.log");
 
-    /// <summary>Hook the process-wide handlers. Call once, before the app starts.</summary>
     public static void Install()
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>

@@ -29,10 +29,8 @@ public sealed class ScottPlotScatterGrid : ScottPlotGridSurface<ScatterGridSpec>
     private Coordinates? _pendingHover;
     private bool _hoverQueued;
 
-    /// <summary>Number of samples currently highlighted (for tests).</summary>
     public int HighlightedCount { get; private set; }
 
-    /// <inheritdoc />
     protected override void InstallInput(AvaPlot avaPlot, int index)
     {
         if (index == 0)
@@ -45,7 +43,6 @@ public sealed class ScottPlotScatterGrid : ScottPlotGridSurface<ScatterGridSpec>
         }
     }
 
-    /// <inheritdoc />
     protected override void Build(ScatterGridSpec spec, ScatterGridSpec? previous)
     {
         EnsurePlots(spec.Panels.Count + 1, spec.Columns);
@@ -191,7 +188,6 @@ public sealed class ScottPlotScatterGrid : ScottPlotGridSurface<ScatterGridSpec>
     private string HighlightFor(int seriesId) =>
         Spec?.Paths.FirstOrDefault(p => p.SeriesId == seriesId)?.HighlightColor ?? (seriesId == 0 ? ChartColors.HighlightA : ChartColors.HighlightB);
 
-    /// <summary>Highlight the samples within the hover radius of map point (<paramref name="sx"/>, <paramref name="sy"/>).</summary>
     public void HighlightNear(double sx, double sy)
     {
         var count = 0;
@@ -246,7 +242,6 @@ public sealed class ScottPlotScatterGrid : ScottPlotGridSurface<ScatterGridSpec>
         RefreshAll();
     }
 
-    /// <summary>Remove the highlight.</summary>
     public void ClearHighlights()
     {
         var had = HighlightedCount > 0 || _snapMarker is { IsVisible: true };
@@ -275,7 +270,6 @@ public sealed class ScottPlotScatterGrid : ScottPlotGridSurface<ScatterGridSpec>
         }
     }
 
-    /// <inheritdoc />
     protected override void OnPointerMoved(int index, Coordinates at, PointerEventArgs e)
     {
         if (index != 0)
@@ -336,7 +330,6 @@ public sealed class ScottPlotScatterGrid : ScottPlotGridSurface<ScatterGridSpec>
         }
     }
 
-    /// <inheritdoc />
     protected override void OnPointerExited(int index)
     {
         if (index != 0)
@@ -349,6 +342,5 @@ public sealed class ScottPlotScatterGrid : ScottPlotGridSurface<ScatterGridSpec>
         ClearHighlights();
     }
 
-    /// <summary>One series' highlight on one plot: the source samples, the buffers drawn, and the plottable.</summary>
     private sealed record Highlight(int PlotIndex, int SeriesId, double[] X, double[] Y, double[] BufferX, double[] BufferY, Scatter Points);
 }

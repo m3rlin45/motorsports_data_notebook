@@ -41,7 +41,6 @@ public class StripChartBuilderTests
         };
     }
 
-    /// <summary>Lap 2 of the two-lap fixture with lap 1 before it and a lap 3 after it.</summary>
     private static FixtureLap LapWithNeighbours()
     {
         var fixture = TwoLapFixture();

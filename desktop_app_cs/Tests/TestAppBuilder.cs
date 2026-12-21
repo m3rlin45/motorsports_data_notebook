@@ -3,10 +3,8 @@ using Avalonia.Headless;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// Headless Avalonia app for the UI tests (<see cref="Ui.Run(Action)"/>). Skia drawing is on
-/// (not the no-op headless renderer) so captured frames are real images.
-/// </summary>
+// Headless Avalonia app for the UI tests (`Ui.Run(Action)`). Skia drawing is on (not the no-op headless renderer)
+// so captured frames are real images.
 public class TestAppBuilder
 {
     public static AppBuilder BuildAvaloniaApp()

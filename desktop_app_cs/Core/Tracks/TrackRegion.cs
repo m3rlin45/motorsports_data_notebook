@@ -3,43 +3,22 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.Core.Tracks;
 
-/// <summary>What a <see cref="TrackRegion"/> was made from.</summary>
 public enum TrackRegionKind
 {
-    /// <summary>A detected corner, from where its braking starts to where its acceleration ends.</summary>
     Corner,
 
-    /// <summary>A sector of a saved track: the stretch between two of its gates.</summary>
     Sector,
 }
 
-/// <summary>
-/// A stretch of track an analysis can be restricted to: everything a lap
-/// drives between crossing <see cref="Start"/> and crossing <see cref="End"/>.
-/// The gates are geographic, so the same region cuts every lap of every
-/// session on that track where the car actually was, without relying on lap
-/// distances agreeing between laps.
-/// </summary>
-/// <param name="Id">Stable within one list of regions ("corner:3", "sector:1").</param>
-/// <param name="Name">Display name ("Turn 3", "S1").</param>
-/// <param name="Kind">Corner or sector.</param>
-/// <param name="Anchor">Origin of the local frame the gates are projected in.</param>
-/// <param name="Start">Gate that opens the region; null for the start of the lap.</param>
-/// <param name="End">Gate that closes it; null for the end of the lap.</param>
+// A stretch of track an analysis can be restricted to: everything a lap drives between crossing `Start` and
+// crossing `End`. The gates are geographic, so the same region cuts every lap of every session on that track where
+// the car actually was, without relying on lap distances agreeing between laps.
 public sealed record TrackRegion(string Id, string Name, TrackRegionKind Kind, GeoPoint Anchor, SectorGate? Start, SectorGate? End);
 
-/// <summary>Builds <see cref="TrackRegion"/>s and cuts laps with them.</summary>
 public static class TrackRegions
 {
-    /// <summary>Half the length of a corner's gate chords: enough to span the track, short enough not to reach a neighbouring stretch.</summary>
     public const double CornerGateHalfWidthM = 20;
 
-    /// <summary>
-    /// One region per detected corner, in corner order: from the start of the
-    /// earliest of its segments (braking, where there is any) to the end of
-    /// the latest (acceleration), with gates across the reference lap there.
-    /// A corner that runs up to an end of the reference lap is open at that end.
-    /// </summary>
     public static IReadOnlyList<TrackRegion> FromCorners(DriverConsistencyResult result)
     {
         var regions = new List<TrackRegion>();
@@ -75,7 +54,6 @@ public static class TrackRegions
         return regions;
     }
 
-    /// <summary>One region per sector of <paramref name="track"/> (gates + 1 of them, the first from the lap's start, the last to its end); none for a track without gates.</summary>
     public static IReadOnlyList<TrackRegion> FromSectors(TrackDefinition track)
     {
         var regions = new List<TrackRegion>();
@@ -115,17 +93,9 @@ public static class TrackRegions
         return (first, last);
     }
 
-    /// <summary>
-    /// When <paramref name="lap"/> was inside <paramref name="region"/>, on
-    /// the session clock in ms: from crossing the start gate (or the lap's
-    /// start) to the next crossing of the end gate (or the lap's end). Null
-    /// when the lap's GPS path does not cross them in that order.
-    /// </summary>
-    /// <param name="region">The region.</param>
-    /// <param name="lap">The lap.</param>
-    /// <param name="lat">The lap's latitude samples.</param>
-    /// <param name="lon">The lap's longitude samples.</param>
-    /// <param name="timecodes">Their timecodes (ms on the session clock).</param>
+    // When `lap` was inside `region`, on the session clock in ms: from crossing the start gate (or the lap's
+    // start) to the next crossing of the end gate (or the lap's end). Null when the lap's GPS path does not cross
+    // them in that order.
     public static (long Start, long End)? Window(TrackRegion region, Lap lap, ReadOnlySpan<double> lat, ReadOnlySpan<double> lon, ReadOnlySpan<long> timecodes)
     {
         var gates = new List<SectorGate>(2);
@@ -153,12 +123,6 @@ public static class TrackRegions
         return end > start ? (start, end) : null;
     }
 
-    /// <summary>
-    /// The windows of every region in <paramref name="regions"/> on one lap,
-    /// overlapping ones merged, in time order: the union a selection of
-    /// several regions stands for. Regions the lap does not drive through
-    /// contribute nothing.
-    /// </summary>
     public static IReadOnlyList<(long Start, long End)> Windows(IEnumerable<TrackRegion> regions, Lap lap, ReadOnlySpan<double> lat, ReadOnlySpan<double> lon, ReadOnlySpan<long> timecodes)
     {
         var windows = new List<(long Start, long End)>();
@@ -173,10 +137,8 @@ public static class TrackRegions
         return Merge(windows);
     }
 
-    /// <summary>
-    /// Per lap of <paramref name="log"/> in <paramref name="lapNumbers"/>, the merged windows of
-    /// <paramref name="regions"/> (see <see cref="Windows(IEnumerable{TrackRegion}, Lap, ReadOnlySpan{double}, ReadOnlySpan{double}, ReadOnlySpan{long})"/>).
-    /// </summary>
+    // Per lap of `log` in `lapNumbers`, the merged windows of `regions` (see `Windows(IEnumerable{TrackRegion},
+    // Lap, ReadOnlySpan{double}, ReadOnlySpan{double}, ReadOnlySpan{long})`).
     public static IReadOnlyDictionary<int, IReadOnlyList<(long Start, long End)>> WindowsByLap(
         LogFile log, IEnumerable<int> lapNumbers, IReadOnlyList<TrackRegion> regions, string latChannel, string lonChannel)
     {
@@ -196,7 +158,6 @@ public static class TrackRegions
         return result;
     }
 
-    /// <summary>Sort and merge overlapping or touching windows.</summary>
     public static IReadOnlyList<(long Start, long End)> Merge(IEnumerable<(long Start, long End)> windows)
     {
         var merged = new List<(long Start, long End)>();
@@ -234,7 +195,6 @@ public static class TrackRegions
         return false;
     }
 
-    /// <summary>Indices of the <paramref name="timecodes"/> that lie inside <paramref name="windows"/> (see <see cref="Contains"/>).</summary>
     public static int[] Keep(IReadOnlyList<(long Start, long End)> windows, ReadOnlySpan<long> timecodes)
     {
         var keep = new List<int>();
@@ -249,7 +209,6 @@ public static class TrackRegions
         return keep.ToArray();
     }
 
-    /// <summary>The elements of <paramref name="source"/> at <paramref name="indices"/>.</summary>
     public static T[] Take<T>(T[] source, int[] indices)
     {
         var result = new T[indices.Length];
@@ -261,6 +220,5 @@ public static class TrackRegions
         return result;
     }
 
-    /// <summary>Total length of <paramref name="windows"/> in seconds.</summary>
     public static double DurationS(IEnumerable<(long Start, long End)> windows) => windows.Sum(w => w.End - w.Start) / 1000.0;
 }

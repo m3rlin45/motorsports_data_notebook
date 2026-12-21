@@ -5,16 +5,8 @@ using InfernoAnalyzer.Charting;
 
 namespace InfernoAnalyzer.App.Views;
 
-/// <summary>
-/// The Driver tab: summary box plots, the corner detail overlay and the
-/// track map. Clicking a corner's column in the summary, its apex on the map
-/// or its row in the list opens the detail of that corner. A small map under
-/// the list shows where the corner under the pointer in the box plots (or
-/// else the selected one) is on the track.
-/// </summary>
 public partial class DriverView : UserControl
 {
-    /// <summary>Create the view.</summary>
     public DriverView()
     {
         InitializeComponent();

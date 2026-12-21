@@ -2,20 +2,15 @@ using System.Runtime.InteropServices;
 
 namespace InfernoAnalyzer.Core.Io;
 
-/// <summary>
-/// Finds the parser FFI libraries. They are copied to
-/// <c>runtimes/&lt;rid&gt;/native/</c> under the application directory at
-/// build time and sit next to the executable after a RID-specific publish;
-/// the default probing only knows about the latter. A single-file (JIT)
-/// publish carries them inside the executable, and the runtime unpacks them
-/// to a folder of its own at start-up, which is searched as well.
-/// </summary>
+// Finds the parser FFI libraries. They are copied to `runtimes/<rid>/native/` under the application directory at
+// build time and sit next to the executable after a RID-specific publish; the default probing only knows about the
+// latter. A single-file (JIT) publish carries them inside the executable, and the runtime unpacks them to a folder
+// of its own at start-up, which is searched as well.
 internal static class NativeLoader
 {
     private static readonly object Gate = new();
     private static bool _registered;
 
-    /// <summary>Register the resolver for <paramref name="assembly"/> once.</summary>
     public static void EnsureRegistered(System.Reflection.Assembly assembly)
     {
         lock (Gate)
@@ -30,7 +25,6 @@ internal static class NativeLoader
         }
     }
 
-    /// <summary>The portable runtime identifier, e.g. <c>linux-x64</c>.</summary>
     public static string RuntimeIdentifier
     {
         get
@@ -46,7 +40,6 @@ internal static class NativeLoader
         }
     }
 
-    /// <summary>Candidate file names for a library called <paramref name="name"/> on this OS.</summary>
     public static IEnumerable<string> FileNames(string name)
     {
         if (OperatingSystem.IsWindows())
@@ -65,7 +58,6 @@ internal static class NativeLoader
         }
     }
 
-    /// <summary>Directories searched, in order.</summary>
     public static IEnumerable<string> SearchDirectories()
     {
         var baseDir = AppContext.BaseDirectory;

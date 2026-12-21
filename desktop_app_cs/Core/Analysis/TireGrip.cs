@@ -2,7 +2,6 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.Core.Analysis;
 
-/// <summary>Tire grip data for one corner; port of <c>CornerTireGripData</c>.</summary>
 public sealed record CornerTireGripData(
     string CornerName,
     double[] TotalG,
@@ -16,7 +15,6 @@ public sealed record CornerTireGripData(
     long[] BucketCounts,
     double Percentile);
 
-/// <summary>All four corners; port of <c>TireGripResult</c>.</summary>
 public sealed record TireGripResult(
     CornerTireGripData FrontLeft,
     CornerTireGripData FrontRight,
@@ -26,18 +24,15 @@ public sealed record TireGripResult(
     string MetricUnit,
     string AccelUnit)
 {
-    /// <summary>FL, FR, RL, RR.</summary>
     public IEnumerable<CornerTireGripData> Corners => new[] { FrontLeft, FrontRight, RearLeft, RearRight };
 }
 
-/// <summary>Total G against tire pressure or temperature per corner; port of <c>tire_grip.py</c>.</summary>
 public static class TireGrip
 {
     private static readonly string[] PressureKeys = { "tpms_press_fl", "tpms_press_fr", "tpms_press_rl", "tpms_press_rr" };
     private static readonly string[] TemperatureKeys = { "tpms_temp_fl", "tpms_temp_fr", "tpms_temp_rl", "tpms_temp_rr" };
     private static readonly string[] CornerLabels = { "FL", "FR", "RL", "RR" };
 
-    /// <summary><c>_compute_corner</c>: moments plus the percentile of total G in equal-width tire-metric buckets.</summary>
     public static CornerTireGripData ComputeCorner(double[] totalG, double[] tireMetric, string cornerName, int numBuckets = 20, double percentile = 99.9, int minCount = 5)
     {
         var n = totalG.Length;
@@ -90,11 +85,9 @@ public static class TireGrip
         _ => throw new ArgumentException($"metric_mode must be 'pressure' or 'temperature', got '{metricMode}'", nameof(metricMode)),
     };
 
-    /// <summary>One lap's total G and per-corner tire metric, aligned on the lateral-G channel.</summary>
     private static (double[] TotalG, double[][] Metrics, string MetricUnit, string AccelUnit) Collect(LogFile lap, IReadOnlyDictionary<string, string> channelNames, string[] metricKeys) =>
         Collect(lap, channelNames, metricKeys, null);
 
-    /// <summary>As above, keeping only the samples inside <paramref name="windows"/> when given.</summary>
     private static (double[] TotalG, double[][] Metrics, string MetricUnit, string AccelUnit) Collect(
         LogFile lap, IReadOnlyDictionary<string, string> channelNames, string[] metricKeys, IReadOnlyList<(long Start, long End)>? windows)
     {
@@ -121,7 +114,6 @@ public static class TireGrip
         return (totalG, metrics, aligned[metricChannels[0]].Units, aligned[latCh].Units);
     }
 
-    /// <summary><c>analyze_tire_grip</c> on a lap-filtered session.</summary>
     public static TireGripResult AnalyzeTireGrip(LogFile lap, IReadOnlyDictionary<string, string> channelNames, string metricMode = "pressure", int numBuckets = 20, double percentile = 99.9)
     {
         var keys = MetricKeys(metricMode);
@@ -130,12 +122,9 @@ public static class TireGrip
         return new TireGripResult(corners[0], corners[1], corners[2], corners[3], metricMode, metricUnit, accelUnit);
     }
 
-    /// <summary>
-    /// <c>analyze_tire_grip_multi_lap</c>: laps concatenated; laps that fail are skipped.
-    /// <paramref name="cancellation"/> is checked between laps. With <paramref name="windowsByLap"/> (not in
-    /// Python) only the samples inside a lap's windows are kept: the part of each lap inside the selected
-    /// track regions (<see cref="Tracks.TrackRegions"/>).
-    /// </summary>
+    // `analyze_tire_grip_multi_lap`: laps concatenated; laps that fail are skipped. `cancellation` is checked
+    // between laps. With `windowsByLap` (not in Python) only the samples inside a lap's windows are kept: the part
+    // of each lap inside the selected track regions (`Tracks.TrackRegions`).
     public static TireGripResult AnalyzeTireGripMultiLap(
         LogFile log,
         IReadOnlyList<int> lapNumbers,

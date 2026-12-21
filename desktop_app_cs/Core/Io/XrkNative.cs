@@ -3,12 +3,9 @@ using Apache.Arrow.C;
 
 namespace InfernoAnalyzer.Core.Io;
 
-/// <summary>
-/// P/Invoke surface of <c>libxrk-ffi</c> (crate <c>crates/libxrk-ffi</c> in
-/// the libxrk repository, library name <c>xrk_ffi</c>). Strings returned as
-/// pointers are owned by the caller and released with <see cref="xrk_string_free"/>;
-/// the stream exports return a <see cref="NativeStatus"/> code.
-/// </summary>
+// P/Invoke surface of `libxrk-ffi` (crate `crates/libxrk-ffi` in the libxrk repository, library name `xrk_ffi`).
+// Strings returned as pointers are owned by the caller and released with `xrk_string_free`; the stream exports
+// return a `NativeStatus` code.
 internal static unsafe partial class XrkNative
 {
     private const string Library = "xrk_ffi";
@@ -48,7 +45,6 @@ internal static unsafe partial class XrkNative
     [LibraryImport(Library)]
     public static partial nint xrk_version();
 
-    /// <summary>Copy an owned UTF-8 string out of native memory and free it.</summary>
     public static string TakeString(nint s)
     {
         if (s == nint.Zero)
@@ -66,6 +62,5 @@ internal static unsafe partial class XrkNative
         }
     }
 
-    /// <summary>The FFI crate's version.</summary>
     public static string Version => Marshal.PtrToStringUTF8(xrk_version()) ?? string.Empty;
 }

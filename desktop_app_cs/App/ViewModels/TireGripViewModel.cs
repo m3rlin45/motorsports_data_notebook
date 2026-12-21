@@ -6,20 +6,15 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>What the tire grip is plotted against.</summary>
 public enum TireMetric
 {
-    /// <summary>TPMS pressure.</summary>
     Pressure,
 
-    /// <summary>TPMS temperature.</summary>
     Temperature,
 }
 
-/// <summary>Tire Grip tab config: acceleration and TPMS channels per session.</summary>
 public sealed class TireGripConfigViewModel : ChannelConfigViewModel
 {
-    /// <summary>Create the config.</summary>
     public TireGripConfigViewModel()
         : base(new[]
         {
@@ -31,19 +26,12 @@ public sealed class TireGripConfigViewModel : ChannelConfigViewModel
     }
 }
 
-/// <summary>Builds the tire-grip figure and tables.</summary>
 public static class TireGripChartBuilder
 {
     private static readonly string[] Titles = { "Front Left (FL)", "Front Right (FR)", "Rear Left (RL)", "Rear Right (RR)" };
 
     private static string F(double v, string fmt) => v.ToString(fmt, CultureInfo.InvariantCulture);
 
-    /// <summary>The 2×2 bucketed-percentile lines, one or two sessions per panel.</summary>
-    /// <remarks>
-    /// With <paramref name="scope"/> the lines are a region's and it names the region;
-    /// <paramref name="wholeA"/> is then the whole laps' curve, drawn in neutral behind for
-    /// reference. A comparison has no such reference: its two sessions are compared with each other.
-    /// </remarks>
     public static LineGridSpec Build(TireGripResult a, TireGripResult? b, string labelA, string labelB, TireGripResult? wholeA = null, string scope = "")
     {
         var metricLabel = a.MetricMode == "pressure" ? "Pressure" : "Temperature";
@@ -80,7 +68,6 @@ public static class TireGripChartBuilder
         return new LineGridSpec(title, panels, 2, xLabel, "Total G", hover);
     }
 
-    /// <summary><c>format_tire_grip_stats_table</c> plus the comparison and detail tables of the stats panel.</summary>
     public static List<StatsTable> Tables(TireGripResult a, TireGripResult? b, string labelA, string labelB)
     {
         var metricLabel = a.MetricMode == "pressure" ? "Pressure" : "Temperature";
@@ -112,13 +99,11 @@ public static class TireGripChartBuilder
     }
 }
 
-/// <summary>The Tire Grip tab: total G against tire pressure or temperature per corner.</summary>
 public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripViewModel.Parameters, TireGripViewModel.Result>
 {
     private readonly SessionViewModel _a;
     private readonly SessionViewModel _b;
 
-    /// <summary>Create the tab over the two session slots.</summary>
     public TireGripViewModel(SessionViewModel a, SessionViewModel b)
     {
         _a = a;
@@ -129,25 +114,19 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
         Percentile.Set(99.9);
     }
 
-    /// <inheritdoc />
     public override string Header => "Tire Grip";
 
-    /// <summary>Channel mapping.</summary>
     public TireGripConfigViewModel TireConfig { get; }
 
-    /// <inheritdoc />
     public override object? Config => TireConfig;
 
-    /// <inheritdoc />
     public override bool HasStats => true;
 
-    /// <summary>What the grip is plotted against.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPressure))]
     [NotifyPropertyChangedFor(nameof(IsTemperature))]
     private TireMetric _metric = TireMetric.Pressure;
 
-    /// <summary>Radio binding.</summary>
     public bool IsPressure
     {
         get => Metric == TireMetric.Pressure;
@@ -160,7 +139,6 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
         }
     }
 
-    /// <summary>Radio binding.</summary>
     public bool IsTemperature
     {
         get => Metric == TireMetric.Temperature;
@@ -175,18 +153,14 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
 
     partial void OnMetricChanged(TireMetric value) => OnSelectionChanged();
 
-    /// <summary>Percentile of total G per bucket.</summary>
     public NumericFieldViewModel Percentile { get; }
 
-    /// <summary>The figure.</summary>
     [ObservableProperty]
     private LineGridSpec? _spec;
 
-    /// <summary>Stats tables.</summary>
     [ObservableProperty]
     private IReadOnlyList<StatsTable> _stats = Array.Empty<StatsTable>();
 
-    /// <inheritdoc />
     public override void OnSessionLoaded()
     {
         TireConfig.OnSessionsChanged(_a, _b);
@@ -207,17 +181,10 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
         double Percentile,
         RegionSelection Regions);
 
-    /// <summary>
-    /// The grip curves of Session A and, in a comparison, Session B, over the ticked regions when
-    /// there are any; <paramref name="WholeA"/> is then Session A's whole-lap result, for reference
-    /// (a single session only).
-    /// </summary>
     public sealed record Result(TireGripResult A, TireGripResult? B, TireGripResult? WholeA = null);
 
-    /// <inheritdoc />
     public override RegionUse RegionUse => RegionUse.Filter;
 
-    /// <inheritdoc />
     protected override Parameters? GetParameters()
     {
         if (_a.Log is null)
@@ -253,7 +220,6 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
             RegionSnapshot());
     }
 
-    /// <inheritdoc />
     protected override Result Analyze(Parameters p, CancellationToken cancellation)
     {
         var mode = p.Metric == TireMetric.Pressure ? "pressure" : "temperature"; // the kernel keeps Python's mode names
@@ -269,7 +235,6 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
         return new Result(a, b, whole);
     }
 
-    /// <inheritdoc />
     protected override void Display(Parameters p, Result result)
     {
         RegionLabel = p.Regions.Label;
@@ -282,7 +247,6 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
         }
     }
 
-    /// <inheritdoc />
     protected override void ClearDisplay()
     {
         Spec = null;
@@ -291,7 +255,6 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
         CanShowWholeLap = false;
     }
 
-    /// <inheritdoc />
     public override void SaveState(IDictionary<string, string> state)
     {
         base.SaveState(state);
@@ -302,7 +265,6 @@ public sealed partial class TireGripViewModel : AnalysisTabViewModel<TireGripVie
         }
     }
 
-    /// <inheritdoc />
     public override void RestoreState(IReadOnlyDictionary<string, string> state)
     {
         base.RestoreState(state);

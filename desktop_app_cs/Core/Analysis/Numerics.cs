@@ -1,18 +1,9 @@
 namespace InfernoAnalyzer.Core.Analysis;
 
-/// <summary>
-/// The numpy / pandas primitives the kernels are written against, with the
-/// same edge semantics so parity fixtures match bit for bit where the
-/// arithmetic order allows.
-/// </summary>
+// The numpy / pandas primitives the kernels are written against, with the same edge semantics so parity fixtures
+// match bit for bit where the arithmetic order allows.
 public static class Numerics
 {
-    /// <summary>
-    /// <c>pandas.Series.rolling(window, center=True, min_periods=1).mean()</c>:
-    /// the window for index i spans <c>[i - (window - offset - 1), i + offset]</c>
-    /// with <c>offset = (window - 1) / 2</c> (so an even window has one more
-    /// sample before i than after), clipped to the array.
-    /// </summary>
     public static double[] RollingMeanCentered(ReadOnlySpan<double> values, int window)
     {
         var n = values.Length;
@@ -40,10 +31,8 @@ public static class Numerics
         return result;
     }
 
-    /// <summary>
-    /// <c>numpy.gradient(y)</c> with unit spacing: central differences inside,
-    /// one-sided differences at the ends. A single sample gives zero.
-    /// </summary>
+    // `numpy.gradient(y)` with unit spacing: central differences inside, one-sided differences at the ends. A
+    // single sample gives zero.
     public static double[] Gradient(ReadOnlySpan<double> y)
     {
         var n = y.Length;
@@ -63,11 +52,8 @@ public static class Numerics
         return g;
     }
 
-    /// <summary>
-    /// <c>numpy.gradient(f, x)</c> with a coordinate array: numpy's
-    /// second-order interior formula (used even when the spacing happens to
-    /// be uniform) and first-order one-sided ends.
-    /// </summary>
+    // `numpy.gradient(f, x)` with a coordinate array: numpy's second-order interior formula (used even when the
+    // spacing happens to be uniform) and first-order one-sided ends.
     public static double[] Gradient(ReadOnlySpan<double> f, ReadOnlySpan<double> x)
     {
         var n = f.Length;
@@ -124,11 +110,8 @@ public static class Numerics
         return result;
     }
 
-    /// <summary>
-    /// <c>numpy.histogram(values, bins=edges)</c> counts: bin i holds
-    /// <c>edges[i] &lt;= v &lt; edges[i+1]</c>, the last bin also its right
-    /// edge; values outside the edges are ignored.
-    /// </summary>
+    // `numpy.histogram(values, bins=edges)` counts: bin i holds `edges[i] <= v < edges[i+1]`, the last bin also
+    // its right edge; values outside the edges are ignored.
     public static long[] Histogram(ReadOnlySpan<double> values, ReadOnlySpan<double> edges)
     {
         var counts = new long[Math.Max(edges.Length - 1, 0)];
@@ -155,10 +138,8 @@ public static class Numerics
     /// <summary><c>numpy.digitize(x, bins)</c> for increasing bins: the number of bin edges ≤ x (searchsorted right).</summary>
     public static int Digitize(ReadOnlySpan<double> bins, double x) => SearchSortedRight(bins, x);
 
-    /// <summary>
-    /// Least-squares line <c>y = slope·x + intercept</c> (<c>numpy.polyfit(x, y, 1)</c>)
-    /// through centred normal equations with numpy's pairwise sums.
-    /// </summary>
+    // Least-squares line `y = slope·x + intercept` (`numpy.polyfit(x, y, 1)`) through centred normal equations
+    // with numpy's pairwise sums.
     public static (double Slope, double Intercept) FitLine(ReadOnlySpan<double> x, ReadOnlySpan<double> y)
     {
         var xMean = Mean(x);
@@ -250,11 +231,8 @@ public static class Numerics
     public static double Mean(ReadOnlySpan<double> values) =>
         values.Length == 0 ? double.NaN : Sum(values) / values.Length;
 
-    /// <summary>
-    /// <c>numpy.sum</c> of a contiguous 1-D array, reproducing numpy's pairwise
-    /// summation (blocks of 128 with eight partial sums, halved recursively
-    /// above that) so means and sums agree with Python to the last bit.
-    /// </summary>
+    // `numpy.sum` of a contiguous 1-D array, reproducing numpy's pairwise summation (blocks of 128 with eight
+    // partial sums, halved recursively above that) so means and sums agree with Python to the last bit.
     public static double Sum(ReadOnlySpan<double> values)
     {
         const int blockSize = 128;
@@ -301,7 +279,6 @@ public static class Numerics
         return Sum(values[..n2]) + Sum(values[n2..]);
     }
 
-    /// <summary><c>numpy.sign</c>.</summary>
     public static int Sign(double v) => v > 0 ? 1 : v < 0 ? -1 : 0;
 
     /// <summary><c>numpy.argmin</c>: index of the first minimum.</summary>
@@ -319,7 +296,6 @@ public static class Numerics
         return best;
     }
 
-    /// <summary><c>numpy.max</c> (NaN for an empty span).</summary>
     public static double Max(ReadOnlySpan<double> values)
     {
         if (values.Length == 0)
@@ -336,7 +312,6 @@ public static class Numerics
         return best;
     }
 
-    /// <summary><c>numpy.min</c> (NaN for an empty span).</summary>
     public static double Min(ReadOnlySpan<double> values)
     {
         if (values.Length == 0)
@@ -393,10 +368,7 @@ public static class Numerics
         return lo;
     }
 
-    /// <summary>
-    /// <c>numpy.convolve(a, kernel, mode="same")</c>: the central
-    /// <c>len(a)</c> samples of the full convolution, zero-padded.
-    /// </summary>
+    // `numpy.convolve(a, kernel, mode="same")`: the central `len(a)` samples of the full convolution, zero-padded.
     public static double[] ConvolveSame(ReadOnlySpan<double> a, ReadOnlySpan<double> kernel)
     {
         var n = a.Length;
@@ -426,10 +398,6 @@ public static class Numerics
         return result;
     }
 
-    /// <summary>
-    /// <c>infer_channel_scale</c>: 1.0 for 0–1 data, 100.0 for 0–100 data
-    /// (max |x| above 1.5).
-    /// </summary>
     public static double InferChannelScale(ReadOnlySpan<double> values)
     {
         var maxAbs = 0.0;

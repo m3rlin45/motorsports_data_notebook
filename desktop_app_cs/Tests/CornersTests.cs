@@ -5,7 +5,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Corner detection against Python on the Fuji 86 sample (Fixtures/corners_86.json).</summary>
 public class CornersParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -66,7 +65,6 @@ public class CornersParityTests
         AssertCorners(lap["corners"]!.AsArray(), corners);
     }
 
-    /// <summary>End to end: the C# session loader feeding the C# kernel.</summary>
     [Theory]
     [MemberData(nameof(LapNumbers))]
     public void Corners_from_the_loaded_session_match_python(string lapNum)
@@ -101,7 +99,6 @@ public class CornersParityTests
     }
 }
 
-/// <summary>Synthetic cases mirroring tests/test_corners.py.</summary>
 public class CornersTests
 {
     [Fact]

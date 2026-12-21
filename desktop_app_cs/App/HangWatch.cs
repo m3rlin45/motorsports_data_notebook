@@ -5,16 +5,11 @@ using Avalonia.Threading;
 
 namespace InfernoAnalyzer.App;
 
-/// <summary>
-/// Reports a frozen window. A hang leaves nothing behind: no exception, no
-/// log, and a NativeAOT executable has no managed debugger to attach. So a
-/// background thread posts a heartbeat to the UI thread every second, and
-/// when one has gone unanswered for <see cref="Threshold"/> it suspends the UI
-/// thread for a moment, walks its native call stack and appends it to the
-/// crash log as module names and offsets (the build's debug symbols turn
-/// those into function names). Once per hang; a recovery is logged too.
-/// Windows on x64 only: the stack walk uses the Windows unwinder.
-/// </summary>
+// Reports a frozen window. A hang leaves nothing behind: no exception, no log, and a NativeAOT executable has no
+// managed debugger to attach. So a background thread posts a heartbeat to the UI thread every second, and when one
+// has gone unanswered for `Threshold` it suspends the UI thread for a moment, walks its native call stack and
+// appends it to the crash log as module names and offsets (the build's debug symbols turn those into function
+// names). Once per hang; a recovery is logged too. Windows on x64 only: the stack walk uses the Windows unwinder.
 internal static unsafe partial class HangWatch
 {
     /// <summary>How long the UI thread may go without answering before it is reported.</summary>
@@ -31,10 +26,8 @@ internal static unsafe partial class HangWatch
     private static long _lastBeat;
     private static int _beatPending;
 
-    /// <summary>True where a stack can be captured.</summary>
     internal static bool IsSupported => OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
-    /// <summary>The calling thread's operating-system id.</summary>
     internal static uint CurrentThreadId() => GetCurrentThreadId();
 
     /// <summary>Start watching the calling thread, which must be the UI thread. Call once the app has started.</summary>
@@ -90,10 +83,6 @@ internal static unsafe partial class HangWatch
         }
     }
 
-    /// <summary>
-    /// The native call stack of thread <paramref name="threadId"/> (not the calling thread), innermost
-    /// frame first, one "module+0xoffset" line per frame. Every frame but the first is a return address.
-    /// </summary>
     internal static string CaptureStack(uint threadId)
     {
         if (!IsSupported)
@@ -164,7 +153,6 @@ internal static unsafe partial class HangWatch
         return count == 0 ? "(no frames)" : Describe(addresses, count);
     }
 
-    /// <summary>Unwind from <paramref name="context"/> with the Windows unwinder; no allocation, see <see cref="CaptureStack"/>.</summary>
     private static int Unwind(byte* context, ulong* addresses)
     {
         var count = 0;

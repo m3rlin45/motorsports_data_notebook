@@ -16,12 +16,6 @@ using InfernoAnalyzer.App.Views;
 
 namespace InfernoAnalyzer.App;
 
-/// <summary>
-/// The application window. Behaviour lives in <see cref="MainWindowViewModel"/>;
-/// this class is the shell around it that only a window can do: the menu and
-/// key bindings, file dialogs and drops, the secondary windows, and saving
-/// the window's own state.
-/// </summary>
 public partial class MainWindow : Window
 {
     private readonly TabViewLocator _views;
@@ -32,16 +26,13 @@ public partial class MainWindow : Window
     private bool _closeConfirmed;
     private bool _titleBarHooked;
 
-    /// <summary>Room kept clear at the right of the title row for the minimize, maximize and close buttons.</summary>
     private const double CaptionButtonsWidth = 144;
 
-    /// <summary>Create the window with a fresh view model.</summary>
     public MainWindow()
         : this(new MainWindowViewModel())
     {
     }
 
-    /// <summary>Create the window over <paramref name="viewModel"/>.</summary>
     public MainWindow(MainWindowViewModel viewModel)
     {
         InitializeComponent();
@@ -76,13 +67,9 @@ public partial class MainWindow : Window
         Closed += (_, _) => _views.DisposeViews();
     }
 
-    /// <summary>The view model.</summary>
     public MainWindowViewModel ViewModel => (MainWindowViewModel)DataContext!;
 
-    /// <summary>"Ctrl" or "⌘": the platform's command modifier as shown to the user.</summary>
     private string CmdText => _cmd.HasFlag(KeyModifiers.Meta) ? "⌘" : "Ctrl";
-
-    // ---------------------------------------------------------------- window state
 
     private void RestoreWindowState()
     {
@@ -141,10 +128,6 @@ public partial class MainWindow : Window
         SaveWindowState();
     }
 
-    /// <summary>
-    /// Mica on Windows 11: the page behind the cards takes the desktop tint.
-    /// Anywhere it is not available the window keeps its solid page colour.
-    /// </summary>
     private void EnableMica()
     {
         if (!OperatingSystem.IsWindows())
@@ -176,16 +159,8 @@ public partial class MainWindow : Window
         Apply();
     }
 
-    /// <summary>Whether this platform can host the menu in the title bar (Windows; elsewhere the system draws it).</summary>
     private static bool CanUseTitleBar => OperatingSystem.IsWindows();
 
-    /// <summary>
-    /// Windows: extend the client area into the title bar and make the menu
-    /// row the title bar: the row is the drag area, the menu inside it stays
-    /// interactive, and the right end is left clear for the caption buttons.
-    /// Everywhere else, and when the user turns it off, the row is a plain
-    /// menu bar under the system's title bar.
-    /// </summary>
     private void ApplyTitleBar()
     {
         var wanted = CanUseTitleBar && ViewModel.Settings.MenuInTitleBar;
@@ -223,24 +198,12 @@ public partial class MainWindow : Window
         BuildViewMenu();
     }
 
-    // ---------------------------------------------------------------- layout
-
-    /// <summary>A loaded session's panel is left at least this tall when the region card has to give way: its header and about six laps.</summary>
     private const double SessionMinHeight = 300;
 
-    /// <summary>The region card keeps at least this many of its rows in sight (with its header and its map) however short the sidebar is.</summary>
     private const int RegionMinRows = 3;
 
     private const double RegionRowHeight = 24;
 
-    /// <summary>
-    /// A loaded session's panel shares the sidebar's height; an empty one
-    /// shrinks to its "Open file" row, so a lone Session A gets the whole
-    /// column for its laps. The region card under them is as tall as its
-    /// rows need while that leaves every loaded session its header and about
-    /// six laps; when it does not, the card is what gives way (its rows
-    /// scroll), down to a few rows above its map.
-    /// </summary>
     private void ArrangeSidebar()
     {
         var a = ViewModel.SessionA.HasSession;
@@ -305,8 +268,6 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---------------------------------------------------------------- files
-
     private async Task<string?> PickFileAsync(string title)
     {
         var folder = ViewModel.Settings.LastFolder is { } last && Directory.Exists(last)
@@ -335,7 +296,6 @@ public partial class MainWindow : Window
             .Select(p => p!)
             .ToList();
 
-    /// <summary>A single file dropped on Session B's panel is the comparison; anywhere else it is Session A.</summary>
     private SessionSlot DropTarget(DragEventArgs e) =>
         e.Source is Visual source && SessionBPanel.IsVisualAncestorOf(source) ? SessionSlot.B : SessionSlot.A;
 
@@ -361,9 +321,6 @@ public partial class MainWindow : Window
         await ViewModel.OpenFilesAsync(files, DropTarget(e));
     }
 
-    // ---------------------------------------------------------------- commands on the visible charts
-
-    /// <summary>The active tab's charts on screen; not the small companion maps in its side column, which are not what "the chart" means.</summary>
     private IEnumerable<ChartHost> VisibleCharts() =>
         _views.ViewOf(ViewModel.ActiveTab)?.GetLogicalDescendants().OfType<ChartHost>()
             .Where(h => h.IsEffectivelyVisible && h.Spec is not null and not Charting.TrackMapSpec { Compact: true })
@@ -406,11 +363,8 @@ public partial class MainWindow : Window
         _profileWindow.Show(this);
     }
 
-    // ---------------------------------------------------------------- menu and keys
-
     private KeyGesture Gesture(Key key, bool shift = false) => new(key, shift ? _cmd | KeyModifiers.Shift : _cmd);
 
-    /// <summary>A gesture written with "Cmd" for the platform's command modifier ("Cmd+S", "F9", "Escape").</summary>
     private KeyGesture? ParseGesture(string? text)
     {
         if (string.IsNullOrEmpty(text))
@@ -499,7 +453,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>The View menu: the tabs, the active tab's own commands, then the window-level toggles.</summary>
     private void BuildViewMenu()
     {
         if (_viewMenu is null)
@@ -553,10 +506,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// The accelerators. A NativeMenu shows its gestures but only the macOS
-    /// global menu acts on them, so the window binds the same keys itself.
-    /// </summary>
     private void BuildKeyBindings()
     {
         var vm = ViewModel;
@@ -578,7 +527,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>The active tab's own shortcuts (F9, Ctrl+F, Ctrl+S, …): keys no focused control has used.</summary>
     private void OnTabCommandKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled)

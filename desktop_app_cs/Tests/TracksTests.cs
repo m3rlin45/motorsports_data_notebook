@@ -5,7 +5,6 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Track store, gate crossings and split times.</summary>
 public class TracksTests
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");

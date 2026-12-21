@@ -4,14 +4,8 @@ using Avalonia.Media;
 
 namespace InfernoAnalyzer.App.Controls;
 
-/// <summary>
-/// The legend key of a lap: a short stroke in the colour and dash pattern
-/// its trace is drawn with, resolved for the current theme. Draws nothing
-/// while the lap has no style, keeping the row's layout.
-/// </summary>
 public sealed class LapKey : Control
 {
-    /// <summary>The lap's trace style; null draws nothing.</summary>
     public static readonly StyledProperty<LapStyle?> LapStyleProperty =
         AvaloniaProperty.Register<LapKey, LapStyle?>(nameof(LapStyle));
 
@@ -20,7 +14,6 @@ public sealed class LapKey : Control
         AffectsRender<LapKey>(LapStyleProperty);
     }
 
-    /// <summary>Create the key.</summary>
     public LapKey()
     {
         Width = 18;
@@ -28,14 +21,12 @@ public sealed class LapKey : Control
         ActualThemeVariantChanged += (_, _) => InvalidateVisual();
     }
 
-    /// <summary>The lap's trace style; null draws nothing.</summary>
     public LapStyle? LapStyle
     {
         get => GetValue(LapStyleProperty);
         set => SetValue(LapStyleProperty, value);
     }
 
-    /// <inheritdoc />
     public override void Render(DrawingContext context)
     {
         if (LapStyle is not { } style)

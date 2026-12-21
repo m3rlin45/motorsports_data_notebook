@@ -2,27 +2,20 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.Core.Analysis;
 
-/// <summary>
-/// Remembers the last few <see cref="DriverConsistency.Analyze"/> results, so
-/// that everything that needs a session's corners (the Driver tab, the region
-/// list) runs the kernel once for the same session, laps, channels and
-/// thresholds, and so talks about the same corners. Safe to call from several
-/// threads: a second caller with the same inputs waits for the first one's
-/// result instead of computing it again.
-/// </summary>
+// Remembers the last few `DriverConsistency.Analyze` results, so that everything that needs a session's corners
+// (the Driver tab, the region list) runs the kernel once for the same session, laps, channels and thresholds, and
+// so talks about the same corners. Safe to call from several threads: a second caller with the same inputs waits
+// for the first one's result instead of computing it again.
 public sealed class DriverConsistencyCache
 {
-    /// <summary>Results kept: the Driver tab's laps and the region list's can differ, each for both sessions' worth of switching back and forth.</summary>
     private const int Capacity = 4;
 
     private readonly object _gate = new();
     private readonly List<(LogFile Log, string Inputs, Lazy<DriverConsistencyResult> Result)> _entries = new();
     private int _computations;
 
-    /// <summary>How many times the kernel has actually run.</summary>
     public int Computations => Volatile.Read(ref _computations);
 
-    /// <summary><see cref="DriverConsistency.Analyze"/>, computed once per distinct set of inputs.</summary>
     public DriverConsistencyResult Analyze(
         LogFile log,
         IReadOnlyList<int> selectedLaps,

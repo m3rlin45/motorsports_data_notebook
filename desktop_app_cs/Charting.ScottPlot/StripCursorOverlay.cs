@@ -48,20 +48,12 @@ internal sealed class StripCursorOverlay : Control
         ClipToBounds = true;
     }
 
-    /// <summary>One trace's value at the cursor.</summary>
-    /// <param name="Y">The value, in the panel's units.</param>
-    /// <param name="Color">The trace's colour (hex).</param>
-    /// <param name="Dashed">Whether the trace is drawn dashed.</param>
-    /// <param name="Text">The read-out text, e.g. "L14 154.1 km/h".</param>
     public readonly record struct Readout(double Y, string Color, bool Dashed, string Text);
 
-    /// <summary>The read-outs currently shown (for tests).</summary>
     public IReadOnlyList<Readout> Readouts => _readouts;
 
-    /// <summary>The cursor position label on the x-axis, or empty (for tests).</summary>
     public string XLabel => _xLabel;
 
-    /// <summary>Set the static parts: the title tag, the theme and the plot's fixed padding.</summary>
     public void Configure(string title, ChartTheme theme, PixelPadding padding)
     {
         _title = title;
@@ -70,7 +62,6 @@ internal sealed class StripCursorOverlay : Control
         InvalidateVisual();
     }
 
-    /// <summary>Move the cursor (null hides it) and replace the read-outs.</summary>
     public void SetCursor(double? x, bool pinned, string xLabel, IReadOnlyList<Readout> readouts)
     {
         _cursor = x;
@@ -80,7 +71,6 @@ internal sealed class StripCursorOverlay : Control
         InvalidateVisual();
     }
 
-    /// <summary>The data area in this control's coordinates.</summary>
     private Rect DataRect => new(
         _padding.Left,
         _padding.Top,
@@ -146,12 +136,9 @@ internal sealed class StripCursorOverlay : Control
         }
     }
 
-    /// <summary>
-    /// The read-outs stacked beside the crosshair from under the title tag,
-    /// wrapping into further columns when there are more than fit the panel
-    /// height, on the left of the crosshair once it is in the right quarter
-    /// of the view so they never run off the panel.
-    /// </summary>
+    // The read-outs stacked beside the crosshair from under the title tag, wrapping into further columns when
+    // there are more than fit the panel height, on the left of the crosshair once it is in the right quarter of
+    // the view so they never run off the panel.
     private void DrawReadouts(DrawingContext context, Rect data, double px, FontFamily family, Color ink, Color background)
     {
         if (_readouts.Count == 0)

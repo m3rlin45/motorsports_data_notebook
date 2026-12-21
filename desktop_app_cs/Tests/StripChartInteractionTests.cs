@@ -7,10 +7,6 @@ using InfernoAnalyzer.Charting.ScottPlot;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// What the strip chart keeps and does between renders: the user's zoom when
-/// the same thing is redrawn, the pinned cursor, and the keyboard.
-/// </summary>
 public class StripChartInteractionTests
 {
     private static string FixturePath =>

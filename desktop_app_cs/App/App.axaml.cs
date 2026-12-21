@@ -6,13 +6,10 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.App;
 
-/// <summary>Application root: Fluent theme following the OS, one main window.</summary>
 public partial class App : Application
 {
-    /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
-    /// <inheritdoc />
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -27,10 +24,6 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    /// <summary>
-    /// `cs-run path [path]`: a .json fixture goes to the Time/Distance tab as
-    /// a demo; one telemetry file loads as Session A, two as A and B.
-    /// </summary>
     private static void OpenStartupFiles(MainWindowViewModel viewModel, string[]? args)
     {
         var paths = (args ?? Array.Empty<string>()).Where(File.Exists).ToList();

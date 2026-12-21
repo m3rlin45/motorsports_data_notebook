@@ -7,31 +7,22 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.App.Views;
 
-/// <summary>
-/// The statistics pane of a tab: its tables one under another, each a
-/// compact read-only grid (header over a rule, numbers right-aligned in
-/// tabular figures) with a button that copies it as tab-separated text.
-/// </summary>
 public partial class StatsPaneView : UserControl
 {
-    /// <summary>The tables to show.</summary>
     public static readonly StyledProperty<IReadOnlyList<StatsTable>?> TablesProperty =
         AvaloniaProperty.Register<StatsPaneView, IReadOnlyList<StatsTable>?>(nameof(Tables));
 
-    /// <summary>Create the view.</summary>
     public StatsPaneView()
     {
         InitializeComponent();
     }
 
-    /// <summary>The tables to show.</summary>
     public IReadOnlyList<StatsTable>? Tables
     {
         get => GetValue(TablesProperty);
         set => SetValue(TablesProperty, value);
     }
 
-    /// <inheritdoc />
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);

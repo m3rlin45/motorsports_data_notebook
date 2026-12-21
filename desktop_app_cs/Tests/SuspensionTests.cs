@@ -5,12 +5,9 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// Suspension velocity analysis against Python on the Fuji 86 sample
-/// (Fixtures/suspension_86.json). The inputs come from the C# loader (the
-/// 500 Hz shock channels are too large to dump), so histogram shares are
-/// compared with a one-sample allowance per bin and moments to 1e-6.
-/// </summary>
+// Suspension velocity analysis against Python on the Fuji 86 sample (Fixtures/suspension_86.json). The inputs come
+// from the C# loader (the 500 Hz shock channels are too large to dump), so histogram shares are compared with a
+// one-sample allowance per bin and moments to 1e-6.
 public class SuspensionParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -122,7 +119,6 @@ public class SuspensionParityTests
     }
 }
 
-/// <summary>Exact-math unit tests for the suspension primitives.</summary>
 public class SuspensionTests
 {
     [Fact]

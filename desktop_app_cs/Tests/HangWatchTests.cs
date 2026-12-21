@@ -2,7 +2,6 @@ using InfernoAnalyzer.App;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The hang report's stack capture (Windows x64; elsewhere there is nothing to capture).</summary>
 public class HangWatchTests
 {
     [Fact]

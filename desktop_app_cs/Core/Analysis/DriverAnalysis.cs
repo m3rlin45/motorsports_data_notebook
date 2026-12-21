@@ -1,20 +1,12 @@
 namespace InfernoAnalyzer.Core.Analysis;
 
 /// <summary>Throttle acceptance for one corner exit; port of the <c>find_throttle_acceptance</c> result dict.</summary>
-/// <param name="ThrottleAcceptancePct">Lateral G at sustained full throttle as % of the corner's peak.</param>
-/// <param name="LateralGAtThrottle">Smoothed |lateral G| when full throttle was reached.</param>
-/// <param name="PeakLateralG">Peak smoothed |lateral G| in the corner.</param>
-/// <param name="FullThrottleDist">Distance where sustained full throttle began, metres.</param>
 public sealed record ThrottleAcceptance(double ThrottleAcceptancePct, double LateralGAtThrottle, double PeakLateralG, double FullThrottleDist);
 
-/// <summary>Driver behaviour metrics; port of <c>driver_analysis.py</c>.</summary>
 public static class DriverAnalysis
 {
-    /// <summary>
-    /// <c>prepare_throttle_acceptance</c>: smoothed |lateral G| (box convolution,
-    /// numpy "same") and the effective full-throttle threshold, scaled down for
-    /// sensors whose maximum sits between 90 and 100 %.
-    /// </summary>
+    // `prepare_throttle_acceptance`: smoothed |lateral G| (box convolution, numpy "same") and the effective
+    // full-throttle threshold, scaled down for sensors whose maximum sits between 90 and 100 %.
     public static (double[] SmoothedLateralG, double EffectiveThreshold) PrepareThrottleAcceptance(
         ReadOnlySpan<double> throttle, ReadOnlySpan<double> lateralG, double? throttleThreshold = null, int smoothingWindow = 25)
     {
@@ -34,12 +26,9 @@ public static class DriverAnalysis
         return (smoothed, effective);
     }
 
-    /// <summary>
-    /// <c>find_throttle_acceptance_from_arrays</c>: in the exit zone (apex to
-    /// corner end), the first sample at or above the threshold that stays
-    /// there for <paramref name="sustainTimeMs"/>; null when the corner has no
-    /// lateral load or full throttle is never sustained.
-    /// </summary>
+    // `find_throttle_acceptance_from_arrays`: in the exit zone (apex to corner end), the first sample at or above
+    // the threshold that stays there for `sustainTimeMs`; null when the corner has no lateral load or full
+    // throttle is never sustained.
     public static ThrottleAcceptance? FindThrottleAcceptance(
         ReadOnlySpan<double> distance,
         ReadOnlySpan<long> timecodes,

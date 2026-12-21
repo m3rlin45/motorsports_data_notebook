@@ -11,39 +11,21 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.App.Controls;
 
-/// <summary>
-/// The track editor: the reference lap drawn to fit, gates as chords with
-/// their names. Click the line to add a gate there, click a gate to select
-/// it, drag a gate to move it along the line. With the keyboard: Left/Right
-/// nudge the selected gate one sample (ten with Shift), Delete removes it,
-/// Esc deselects.
-/// </summary>
-/// <remarks>
-/// Colours are styled properties and text uses the inherited font, so the
-/// editor follows the theme; it repaints only for the view model changes
-/// that affect the drawing.
-/// </remarks>
 public sealed class TrackEditorControl : Control
 {
-    /// <summary>The Sectors view model whose track is edited.</summary>
     public static readonly StyledProperty<SectorsViewModel?> ViewModelProperty =
         AvaloniaProperty.Register<TrackEditorControl, SectorsViewModel?>(nameof(ViewModel));
 
-    /// <summary>Text colour (inherited).</summary>
     public static readonly StyledProperty<IBrush?> ForegroundProperty = TextElement.ForegroundProperty.AddOwner<TrackEditorControl>();
 
-    /// <summary>Font (inherited).</summary>
     public static readonly StyledProperty<FontFamily> FontFamilyProperty = TextElement.FontFamilyProperty.AddOwner<TrackEditorControl>();
 
-    /// <summary>Colour of the track outline.</summary>
     public static readonly StyledProperty<IBrush?> TrackBrushProperty =
         AvaloniaProperty.Register<TrackEditorControl, IBrush?>(nameof(TrackBrush), Brushes.Gray);
 
-    /// <summary>Colour of the gates.</summary>
     public static readonly StyledProperty<IBrush?> GateBrushProperty =
         AvaloniaProperty.Register<TrackEditorControl, IBrush?>(nameof(GateBrush), Brushes.DarkOrange);
 
-    /// <summary>Colour of the selected gate (the accent colour).</summary>
     public static readonly StyledProperty<IBrush?> SelectedGateBrushProperty =
         AvaloniaProperty.Register<TrackEditorControl, IBrush?>(nameof(SelectedGateBrush), Brushes.DodgerBlue);
 
@@ -64,35 +46,30 @@ public sealed class TrackEditorControl : Control
         FocusableProperty.OverrideDefaultValue<TrackEditorControl>(true);
     }
 
-    /// <summary>The Sectors view model whose track is edited.</summary>
     public SectorsViewModel? ViewModel
     {
         get => GetValue(ViewModelProperty);
         set => SetValue(ViewModelProperty, value);
     }
 
-    /// <summary>Colour of the track outline.</summary>
     public IBrush? TrackBrush
     {
         get => GetValue(TrackBrushProperty);
         set => SetValue(TrackBrushProperty, value);
     }
 
-    /// <summary>Colour of the gates.</summary>
     public IBrush? GateBrush
     {
         get => GetValue(GateBrushProperty);
         set => SetValue(GateBrushProperty, value);
     }
 
-    /// <summary>Colour of the selected gate.</summary>
     public IBrush? SelectedGateBrush
     {
         get => GetValue(SelectedGateBrushProperty);
         set => SetValue(SelectedGateBrushProperty, value);
     }
 
-    /// <inheritdoc />
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -153,7 +130,6 @@ public sealed class TrackEditorControl : Control
 
     private void OnGateChanged(object? sender, PropertyChangedEventArgs e) => InvalidateVisual();
 
-    /// <summary>Scale/offset mapping local metres to the control.</summary>
     private (double Scale, double OffsetX, double OffsetY)? Transform()
     {
         if (ViewModel?.ReferencePath is not { } path || path.X.Length == 0 || Bounds.Width <= 2 * EdgeMargin || Bounds.Height <= 2 * EdgeMargin)
@@ -174,7 +150,6 @@ public sealed class TrackEditorControl : Control
     private static Point ToScreen((double Scale, double OffsetX, double OffsetY) t, double x, double y) =>
         new(t.OffsetX + x * t.Scale, t.OffsetY - y * t.Scale);
 
-    /// <summary>Index of the path sample nearest to a screen point, and its distance in pixels.</summary>
     public (int Index, double DistancePx)? NearestSample(Point p)
     {
         if (ViewModel?.ReferencePath is not { } path || Transform() is not { } t)
@@ -237,7 +212,6 @@ public sealed class TrackEditorControl : Control
     private bool IsOnLine(Point p) =>
         ViewModel is { HasTrack: true } && NearestSample(p) is { } near && near.DistancePx <= HitRadius * 2;
 
-    /// <summary>Apply a press at <paramref name="p"/>: select a gate, or add one on the line.</summary>
     public void Press(Point p)
     {
         if (ViewModel is null)
@@ -266,7 +240,6 @@ public sealed class TrackEditorControl : Control
         }
     }
 
-    /// <inheritdoc />
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -275,7 +248,6 @@ public sealed class TrackEditorControl : Control
         e.Handled = true;
     }
 
-    /// <inheritdoc />
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
@@ -305,21 +277,18 @@ public sealed class TrackEditorControl : Control
         ViewModel.MoveSelectedGateTo(near.Index);
     }
 
-    /// <inheritdoc />
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
         _dragging = false;
     }
 
-    /// <inheritdoc />
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
         _dragging = false; // the release went elsewhere (another window took the pointer); do not keep dragging on hover
     }
 
-    /// <inheritdoc />
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -350,13 +319,11 @@ public sealed class TrackEditorControl : Control
         e.Handled = true;
     }
 
-    /// <inheritdoc />
     protected override AutomationPeer OnCreateAutomationPeer() =>
         new CustomDrawnPeer(this, AutomationControlType.Group, () => ViewModel is { HasTrack: true } vm
             ? $"Track editor: {vm.TrackName}, {vm.Gates.Count} gates" + (vm.SelectedGate is { } g ? $", {g.Name} selected" : string.Empty)
             : "Track editor: no track");
 
-    /// <inheritdoc />
     public override void Render(DrawingContext context)
     {
         // Fill the bounds so the whole area takes pointer input, not only the drawn pixels.

@@ -2,25 +2,20 @@ using System.Reflection;
 
 namespace InfernoAnalyzer.Core.Profiles;
 
-/// <summary>
-/// Resolves vehicle profiles for a session: user profiles (the same
-/// <c>profiles.yaml</c> the Python package writes) over the builtin ones
-/// embedded from <c>builtin_profiles.yaml</c>. Port of
-/// <c>get_profile_for_logger</c> / <c>get_profile_for_log</c> and friends.
-/// </summary>
+// Resolves vehicle profiles for a session: user profiles (the same `profiles.yaml` the Python package writes) over
+// the builtin ones embedded from `builtin_profiles.yaml`. Port of `get_profile_for_logger` / `get_profile_for_log`
+// and friends.
 public sealed class ProfileStore
 {
     private readonly Func<string?> _readUserYaml;
     private readonly Action<string> _writeUserYaml;
     private readonly Lazy<ProfilesYaml.Parsed> _builtin;
 
-    /// <summary>A store over the builtin profiles and the user's config file.</summary>
     public ProfileStore()
         : this(UserProfilesPath())
     {
     }
 
-    /// <summary>A store whose user profiles live at <paramref name="userProfilesPath"/>.</summary>
     public ProfileStore(string userProfilesPath)
         : this(
             () => File.Exists(userProfilesPath) ? File.ReadAllText(userProfilesPath) : null,
@@ -40,14 +35,8 @@ public sealed class ProfileStore
         _builtin = new Lazy<ProfilesYaml.Parsed>(() => ProfilesYaml.Parse(BuiltinYaml()));
     }
 
-    /// <summary>Where user profiles are read from and saved to.</summary>
     public string? UserProfilesFile { get; }
 
-    /// <summary>
-    /// The user profiles file, as the Python package locates it:
-    /// <c>$XDG_CONFIG_HOME/motorsports_data_notebook/profiles.yaml</c>
-    /// (default <c>~/.config</c>) or <c>%APPDATA%\motorsports_data_notebook\profiles.yaml</c>.
-    /// </summary>
     public static string UserProfilesPath()
     {
         string baseDir;
@@ -65,7 +54,6 @@ public sealed class ProfileStore
         return Path.Combine(baseDir, "motorsports_data_notebook", "profiles.yaml");
     }
 
-    /// <summary>The embedded <c>builtin_profiles.yaml</c> text.</summary>
     public static string BuiltinYaml()
     {
         using var stream = typeof(ProfileStore).Assembly.GetManifestResourceStream("builtin_profiles.yaml")
@@ -74,13 +62,10 @@ public sealed class ProfileStore
         return reader.ReadToEnd();
     }
 
-    /// <summary>Builtin profiles keyed by <see cref="ProfileKey"/>.</summary>
     public IReadOnlyDictionary<string, VehicleProfile> BuiltinProfiles => _builtin.Value.Resolved;
 
-    /// <summary>User profiles keyed by <see cref="ProfileKey"/>; empty when the file is missing or invalid.</summary>
     public IReadOnlyDictionary<string, VehicleProfile> LoadUserProfiles() => ParseUser().Resolved;
 
-    /// <summary>All profile definitions keyed by id; user definitions override builtin ones.</summary>
     public IReadOnlyDictionary<string, VehicleProfile> LoadProfileDefinitions()
     {
         var definitions = new Dictionary<string, VehicleProfile>(_builtin.Value.Definitions, StringComparer.Ordinal);
@@ -92,11 +77,9 @@ public sealed class ProfileStore
         return definitions;
     }
 
-    /// <summary>Overwrite the user profiles file with <paramref name="profiles"/>.</summary>
     public void SaveUserProfiles(IReadOnlyDictionary<string, VehicleProfile> profiles) =>
         _writeUserYaml(ProfilesYaml.Write(profiles));
 
-    /// <summary>Save one profile for a logger (and optional vehicle), merging with the existing user profiles.</summary>
     public void SaveProfileForLogger(string loggerId, VehicleProfile profile, string? vehicle = null)
     {
         var profiles = new Dictionary<string, VehicleProfile>(LoadUserProfiles(), StringComparer.Ordinal)
@@ -106,11 +89,6 @@ public sealed class ProfileStore
         SaveUserProfiles(profiles);
     }
 
-    /// <summary>
-    /// Look up a profile by logger ID and optional vehicle name. Order:
-    /// vehicle-specific user, vehicle-specific builtin, logger-default user,
-    /// logger-default builtin. Vehicle names match case-insensitively.
-    /// </summary>
     public VehicleProfile? GetProfileForLogger(string loggerId, string? vehicle = null)
     {
         var sources = new[] { LoadUserProfiles(), BuiltinProfiles };
@@ -141,7 +119,6 @@ public sealed class ProfileStore
         return null;
     }
 
-    /// <summary>Resolve the profile for a session from its metadata and file name.</summary>
     public VehicleProfile? GetProfileForLog(IReadOnlyDictionary<string, string> metadata, string? fileName = null)
     {
         var loggerId = LogIdentity.GetLoggerId(metadata);
