@@ -806,3 +806,10 @@ just cloud-test          # The services' tests
 just cloud-snapshot      # Regenerate schema and statements under cloud/Snapshot/
 just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
 ```
+
+## Independent production recovery vault
+
+The [vault configuration](envs/vault/README.md) defines the independent,
+owner-administered Osaka project, twice-daily managed database backups, and copies of the
+ledger and operator log (#435). Its OpenTofu root is applied manually under the dormant
+account and has no pipeline identity.
