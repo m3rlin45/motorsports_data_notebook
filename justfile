@@ -247,6 +247,21 @@ cloud-test:
     export INFERNO_TEST_POSTGRES
     (cd cloud && dotnet test InfernoCloud.slnx)
 
+# Rehearse loss of the primary on a private PostgreSQL instance and local Storage emulator.
+cloud-recovery-e2e:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scratch="$(mktemp -d)"
+    cp cloud/Tests/postgres.sh "$scratch/"
+    trap '"$scratch/postgres.sh" stop; rm -f "$scratch/postgres.sh"; rmdir "$scratch"' EXIT
+    unset INFERNO_ENVIRONMENT INFERNO_SECURITY_LEDGER INFERNO_VAULT_LEDGER
+    unset INFERNO_RECOVERY_SOURCE_DATABASE INFERNO_RECOVERY_TARGET_DATABASE INFERNO_RECOVERY_VAULT_TOKEN
+    unset DATABASE_INSTANCE DATABASE_HOST DATABASE_PORT DATABASE_NAME DATABASE_USER
+    export INFERNO_TEST_POSTGRES_PORT="${INFERNO_TEST_POSTGRES_PORT:-54528}"
+    INFERNO_TEST_POSTGRES="$("$scratch/postgres.sh" start)"
+    export INFERNO_TEST_POSTGRES
+    (cd cloud && dotnet test Tests --filter 'FullyQualifiedName~.RecoveryEndToEndTests.' -- RunConfiguration.TreatNoTestsAsError=true)
+
 # The committed snapshot of the schema and of the statements (cloud/Snapshot; #443 K10.4, K10.5), written
 # afresh: the schema of a database migrated from empty on a throwaway PostgreSQL (as cloud-test starts
 # one), and every statement of the build as that database describes it. SnapshotTests fails while either

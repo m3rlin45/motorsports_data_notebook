@@ -901,10 +901,17 @@ The throwaway PostgreSQL listens on `127.0.0.1:54518` by default. For parallel w
 choose an unused port, for example `INFERNO_TEST_POSTGRES_PORT=54519 just cloud-test`.
 
 ```bash
-just cloud-test          # The services' tests
-just cloud-snapshot      # Regenerate schema and statements under cloud/Snapshot/
-just cloud-infra-check   # OpenTofu plans, shell checks and deploy tests
+just cloud-test           # The services' tests
+just cloud-recovery-e2e   # Rehearse primary loss with the sign-in API and offline recovery tool
+just cloud-snapshot       # Regenerate schema and statements under cloud/Snapshot/
+just cloud-infra-check    # OpenTofu plans, shell checks and deploy tests
 ```
+
+The [local recovery rehearsal](../cloud/Recovery/README.md#local-rehearsal)
+uses a separate temporary PostgreSQL 18 instance on port 54528 by default.
+Set `INFERNO_TEST_POSTGRES_PORT` to choose a free port. No cloud credentials
+or staging resources are needed. The same test runs in Build Cloud Server on
+PRs and on master. The staging deploy waits for that workflow to pass.
 
 ## Independent production recovery vault
 

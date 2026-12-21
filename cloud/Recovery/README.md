@@ -241,6 +241,40 @@ reconciliation. Never replay an operator-log attempt as an authorization to run 
 
 ## Local rehearsal
 
+From the repository root, run the rehearsal before attempting a staging rollout.
+It requires `just`, the .NET 11 SDK and PostgreSQL 18 (`initdb` and `pg_ctl`).
+
+```bash
+just cloud-recovery-e2e
+```
+
+The command starts a disposable PostgreSQL cluster on loopback, using its own
+temporary data directory. It overrides any inherited test database connection.
+If port 54528 is busy, choose another with
+`INFERNO_TEST_POSTGRES_PORT=54529 just cloud-recovery-e2e`. The test deliberately
+drops its source database. Always use the recipe with a free port.
+
+`RecoveryEndToEndTests` runs the sign-in API against two teams. A test-only
+Storage emulator receives the actual uploads from `StorageSecurityLedger`.
+The rehearsal backfills the initial ledger, runs the compiled recovery
+executable for `cutover`, then copies the database. It exercises an
+unavailable intent write, a confirmed removal
+and a committed removal whose confirmation never arrives.
+
+After dropping the primary, the production inventory downloader reads the
+independent bucket through a separate client. It downloads the writer's
+original bytes. The test runs `replay-loss` twice to verify idempotence,
+then checks access through the restored sign-in and web APIs.
+The emulator and synthetic credentials exist only in the tests. The deployed
+services and recovery executable keep their normal Google endpoints.
+
+The same test is part of the cloud CI suite. A failure blocks the normal
+staging deploy. A passing run covers application behavior with emulated storage.
+Verify real cloud behavior separately with the
+[vault rehearsal](../../infra/envs/vault/README.md#6-recovery-rehearsals-and-recorded-results).
+
+### Additional recovery checks
+
 The PostgreSQL tests in `cloud/Tests/RecoveryReplayTests.cs` clone two-team databases
 before security changes using real capture triggers and the writer's version 2 wire
 format. They exercise both final-source reconciliation and actual loss of the source
