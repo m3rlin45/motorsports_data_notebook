@@ -16,7 +16,7 @@ const messages = {
   cancelled:
     "Passkey setup was canceled or timed out. Try again.",
   notSaved: "We couldn't save your new passkey. Try again.",
-  pressAgain: "Select Save a new passkey again.",
+  pressAgain: "Select Save passkey again.",
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 

@@ -13,13 +13,13 @@
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <p id="opening">Preparing sign-in…</p>
+      <p id="opening">Loading your account…</p>
       <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
 
       <section id="ready" hidden>
-        <p>Sign in to manage your email and passkeys and view your login history.</p>
-        <button id="sign-in" type="button">Sign in with a passkey</button>
-        <a id="recover-account" href="/recover">Recover account</a>
+        <button id="sign-in" type="button">Sign in</button>
+        <button id="sign-in-app" type="button" hidden>Sign in from the app</button>
+        <p class="aside"><a id="recover-account" href="/recover">Recover account</a></p>
       </section>
 
       <p id="reading" hidden>Loading your account…</p>
@@ -30,22 +30,24 @@
           <dd id="address"></dd>
         </dl>
 
-        <section id="asking" class="asking">
+        <button id="change-email" type="button" class="begin" aria-expanded="false" aria-controls="asking">Change email</button>
+
+        <section id="asking" class="asking" hidden>
           <p>
-            Open the link we send to your new email address and confirm with your passkey.
-            We’ll notify your old address once the change is complete.
+            We’ll send a verification link to your new address and notify your old address once
+            the change is complete.
           </p>
           <label for="new-address">New email address</label>
           <input id="new-address" type="email" autocomplete="email" maxlength="254" required>
           <button id="ask" type="button">Send verification email</button>
+          <button id="cancel-email" type="button" class="begin">Cancel</button>
         </section>
 
         <p id="sending" hidden>Sending…</p>
 
-        <p id="asked" hidden>
-          If we can use that address for your account, you’ll receive a link. It works once and
-          expires after 30 minutes. Check spam before trying again. You can request up to 3
-          links in 24 hours.
+        <p id="asked" role="status" hidden>
+          If we can use that address, we’ll send a one-time link valid for 30 minutes. Check spam
+          before trying again. Limit 3 requests per 24 hours.
         </p>
 
         <h2>Your passkeys</h2>
@@ -61,9 +63,8 @@
 
         <section id="removing" class="question" hidden>
           <p>
-            Remove <strong id="remove-what"></strong>? This disables the passkey and signs you out
-            on all devices. Confirm with your passkey, then sign in again with one of your
-            remaining passkeys.
+            Removing <strong id="remove-what"></strong> signs you out on all devices. You’ll need
+            a remaining passkey to sign in again.
           </p>
           <button id="remove-do" type="button">Remove this passkey</button>
           <button id="remove-keep" type="button" class="begin">Cancel</button>
@@ -71,18 +72,20 @@
         <p id="removing-wait" hidden>Removing…</p>
 
         <section id="adding" class="adding">
-          <button id="add" type="button" class="begin">Add a passkey…</button>
+          <button id="add" type="button" class="begin">Add additional passkey</button>
           <div id="add-question" hidden>
-            <p>
-              First verify with an existing passkey. Then choose where to save the new one.
-              If the first attempt doesn’t work, choose Try another device to use a phone or
-              security key.
-            </p>
-            <label for="add-name">Name (you can leave it empty)</label>
+            <label for="add-name">Name (optional)</label>
             <input id="add-name" type="text" autocomplete="off" maxlength="60">
-            <button id="add-confirm" type="button">Verify with existing passkey</button>
-            <button id="add-make" type="button" hidden>Create new passkey</button>
+            <button id="add-create" type="button" aria-haspopup="dialog" aria-controls="add-verification">Create passkey</button>
+            <button id="add-make" type="button" hidden>Save passkey</button>
+            <p id="add-retry" class="problem" role="alert" hidden></p>
             <button id="add-keep" type="button" class="begin">Cancel</button>
+            <dialog id="add-verification" aria-labelledby="add-verification-title">
+              <h2 id="add-verification-title">Verify it’s you</h2>
+              <p id="add-verification-problem" class="problem" role="alert" hidden></p>
+              <button id="add-confirm" type="button" disabled>Verify identity with existing key</button>
+              <button id="add-verification-cancel" type="button" class="begin" autofocus>Cancel</button>
+            </dialog>
           </div>
           <p id="adding-wait" hidden>Working…</p>
         </section>
@@ -92,7 +95,7 @@
           <ul id="deleting-list" class="people"></ul>
           <div id="team-question" class="leaving" hidden>
             <p id="team-question-text"></p>
-            <label id="team-name-label" for="team-name" hidden>Type the team's name, then confirm with your passkey.</label>
+            <label id="team-name-label" for="team-name" hidden>Type the team’s name to continue.</label>
             <input id="team-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" hidden>
             <button id="team-do" type="button" hidden></button>
             <button id="team-keep" type="button" class="begin">Cancel</button>
@@ -105,23 +108,21 @@
         <p id="no-events" hidden>No account activity yet.</p>
         <ol id="events" class="events"></ol>
 
-        <h2>Delete this account</h2>
         <section id="leaving" class="leaving">
           <button id="leave" type="button" class="begin">Delete this account…</button>
           <div id="leave-question" hidden>
             <p>
-              Deleting your account permanently removes your email address, passkeys, login history, and
-              team memberships. It signs you out on all devices and revokes the pending invitations you sent.
+              Deleting your account permanently removes your email address, passkeys, login history,
+              and team memberships. It signs you out everywhere and revokes pending invitations you sent.
             </p>
             <p>
-              Each team keeps its records, including your name and contributions. Transfer ownership
+              Teams keep their records, including your name and contributions. Transfer ownership
               of every team you own before deleting your account.
             </p>
             <p>
-              If you changed your email address, your teams' activity logs keep the old and new
-              addresses for up to 180 days from the change.
+              Team activity logs keep your old and new email addresses for up to 180 days after a change.
             </p>
-            <label for="leave-word">Type delete, then confirm with your passkey.</label>
+            <label for="leave-word">Type delete to continue.</label>
             <input id="leave-word" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20">
             <button id="leave-do" type="button" hidden>Delete my account</button>
             <button id="leave-keep" type="button" class="begin">Keep my account</button>
@@ -131,7 +132,7 @@
       </section>
 
       <p id="deleted" class="done" hidden>
-        Your account has been deleted. You can remove its passkeys from wherever you saved them.
+        Account deleted. You can remove its passkeys from where you saved them.
       </p>
 
       <p id="problem" class="problem" role="alert" hidden></p>

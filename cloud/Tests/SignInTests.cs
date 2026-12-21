@@ -164,7 +164,7 @@ public sealed class SignInTests(TestCluster cluster)
     /// <summary>
     /// The whole way, with an ES256 key and with an RS256 one (what Windows Hello commonly
     /// makes): the passkey on the sign-in host, the account's pass and its one team, the team's
-    /// pass, the code and the address to go back to, the token redeemed by the web app's server,
+    /// pass, the code, view secret and return address, the token redeemed by the web app's server,
     /// a request the guard admits to the team with its hash; then the sign-out, after which the
     /// guard refuses it. Exactly what each step leaves, and no cookie, every answer no-store.
     /// </summary>
@@ -196,10 +196,13 @@ public sealed class SignInTests(TestCluster cluster)
         Assert.True(!options.TryGetProperty("allowCredentials", out var allowed) || allowed.GetArrayLength() == 0);
         Assert.DoesNotContain(who.Account.ToString("D"), begun.Body, StringComparison.OrdinalIgnoreCase);
 
-        // Finish: the account's pass and its teams.
+        // Finish: the account's pass, identity and teams.
         var finished = await site.FinishAsync(begun.Ceremony, who.Key.Assert(options, SignInSite.Origin, count: 1));
         answers.Add(finished);
         Assert.Equal(HttpStatusCode.OK, finished.Status);
+        Assert.Equal(["pass", "teams", "deleting", "account"], finished.Json.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(who.Account, finished.Json.GetProperty("account").GetGuid());
+        Assert.Empty(finished.Json.GetProperty("deleting").EnumerateArray());
         var pass = finished.Json.GetProperty("pass").GetString()!;
         Assert.Equal(32, Base64Url.DecodeFromChars(pass).Length);
         Assert.Equal(
@@ -214,19 +217,25 @@ public sealed class SignInTests(TestCluster cluster)
         var teamPass = picked.Json.GetProperty("pass").GetString()!;
         Assert.NotEqual(pass, teamPass);
 
-        // Code: the code and the address it goes back to, compiled in.
+        // Code: the code, the compiled return address and the separate read-only secret.
         var (verifier, challenge) = NewPkce();
         var coded = await site.CodeAsync(teamPass, challenge);
         answers.Add(coded);
-        Assert.Equal(["code", "returnTo"], coded.Json.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(["code", "returnTo", "view"], coded.Json.EnumerateObject().Select(property => property.Name));
         Assert.Equal(ReturnTo, coded.Json.GetProperty("returnTo").GetString());
         var code = coded.Json.GetProperty("code").GetString()!;
+        var view = coded.Json.GetProperty("view").GetString()!;
+        var viewBytes = Base64Url.DecodeFromChars(view);
+        Assert.Equal((43, 32), (view.Length, viewBytes.Length));
+        Assert.DoesNotContain(view, new[] { pass, teamPass, code });
+        var viewHash = SHA256.HashData(viewBytes);
 
         // Token: the web app's server, with no Origin.
         var redeemed = await site.TokenAsync(code, verifier);
         answers.Add(redeemed);
         Assert.Equal(["token"], redeemed.Json.EnumerateObject().Select(property => property.Name));
         var token = redeemed.Json.GetProperty("token").GetString()!;
+        Assert.NotEqual(view, token);
         Assert.Equal(who.Team, await EnteredAsync(token));
 
         // Exactly what it leaves.
@@ -260,27 +269,33 @@ public sealed class SignInTests(TestCluster cluster)
             )
         );
         Assert.Equal(
-            $"{who.Account} team {who.Team}, web, used, 60 seconds, challenge {Convert.ToHexStringLower(Base64Url.DecodeFromChars(challenge))}",
+            $"{who.Account} team {who.Team}, web, used, 60 seconds, challenge {Convert.ToHexStringLower(Base64Url.DecodeFromChars(challenge))}, the view's hash",
             await Look<string>(
                 """
-                select format('%s team %s, %s, %s, %s seconds, challenge %s', user_id, team_id, client,
-                    case when used_at is not null then 'used' end, round(extract(epoch from expires_at - created_at)), encode(pkce_challenge, 'hex'))
+                select format('%s team %s, %s, %s, %s seconds, challenge %s, %s', user_id, team_id, client,
+                    case when used_at is not null then 'used' end, round(extract(epoch from expires_at - created_at)), encode(pkce_challenge, 'hex'),
+                    case when view_hash = @view then 'the view''s hash' end)
                 from account.auth_code
-                """
+                """,
+                ("view", viewHash)
             )
         );
         var signIn = await Look<Guid>("select id from account.sign_in");
         Assert.Equal(
-            $"{who.Account} team {who.Team}, browser, the token's hash, 90 days, not asserted, not revoked, last seen",
+            $"{who.Account} team {who.Team}, browser, the token's hash, 90 days, not asserted, not revoked, last seen, the view's hash, the binding's hash",
             await Look<string>(
                 """
-                select format('%s team %s, %s, %s, %s days, %s, %s, %s', s.user_id, s.team_id, s.kind,
+                select format('%s team %s, %s, %s, %s days, %s, %s, %s, %s, %s', s.user_id, s.team_id, s.kind,
                     case when s.credential_hash = @hash then 'the token''s hash' end, round(extract(epoch from s.expires_at - s.created_at) / 86400),
                     case when s.asserted_at is null then 'not asserted' end, case when s.revoked_at is null then 'not revoked' end,
-                    case when u.last_seen_at is not null then 'last seen' end)
+                    case when u.last_seen_at is not null then 'last seen' end,
+                    case when s.view_hash = @view then 'the view''s hash' end,
+                    case when s.view_binding_hash = @binding then 'the binding''s hash' end)
                 from account.sign_in s join account.sign_in_use u on u.sign_in_id = s.id
                 """,
-                ("hash", SHA256.HashData(Base64Url.DecodeFromChars(token)))
+                ("hash", SHA256.HashData(Base64Url.DecodeFromChars(token))),
+                ("view", viewHash),
+                ("binding", SessionSecrets.ViewBindingHashOf(token))
             )
         );
         var passkey = await Look<Guid>("select id from account.credential");

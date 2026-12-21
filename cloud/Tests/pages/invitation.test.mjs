@@ -361,11 +361,9 @@ test("an address that has an account: its passkey is asked for, and the person i
   await settle();
 
   assert.equal(page.shown("invited"), true);
-  assert.equal(page.shown("to-sign-in"), true);
-  assert.equal(page.shown("to-enrol"), false);
   // An account that exists is not asked (#433, ruling 94).
   assert.equal(page.shown("declare"), false);
-  assert.equal(page.text("save"), "Join with your passkey");
+  assert.equal(page.text("save"), "Join team");
 
   page.press();
   await settle();
@@ -430,10 +428,8 @@ test("the address taken by an account between two openings: the next ceremony as
   page.press();
   await settle();
 
-  assert.equal(page.shown("to-sign-in"), true);
-  assert.equal(page.shown("to-enrol"), false);
   assert.equal(page.shown("declare"), false);
-  assert.equal(page.text("save"), "Join with your passkey");
+  assert.equal(page.text("save"), "Join team");
 });
 
 // --- A new account's birth date and country (#434 B7; #433, rulings 16, 94 and 95) ------------

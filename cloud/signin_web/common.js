@@ -2,8 +2,8 @@
 // form, and the keeping of a ceremony that a press can use with nothing awaited before the
 // browser's passkey dialog. A page loads this file before its own script.
 //
-// Nothing is kept in storage and no request carries a credential: what a page holds is lost when
-// it is left. Every text a team wrote is put in as text.
+// Only the read-only view handle is stored on this origin. Its browser binding stays in the
+// page's memory, as do passes from passkey verification. No request sends cookies.
 "use strict";
 
 const roles = {
@@ -50,6 +50,118 @@ function appRequest(given) {
   return { challenge, state };
 }
 
+const viewKey = "inferno.session.view";
+let viewBinding;
+
+function storedView() {
+  try {
+    const view = localStorage.getItem(viewKey);
+    return /^[A-Za-z0-9_-]{43}$/.test(view) ? view : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberView(view) {
+  try {
+    if (/^[A-Za-z0-9_-]{43}$/.test(view)) {
+      localStorage.setItem(viewKey, view);
+    } else {
+      localStorage.removeItem(viewKey);
+    }
+  } catch {
+    // A browser that disallows storage can still sign in to the web app.
+  }
+}
+
+function hasStoredView() {
+  return storedView() !== null;
+}
+
+function viewStorageAvailable() {
+  try {
+    localStorage.getItem(viewKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Account and Team call this on entry, before any navigation or network request. Keep the
+// browser proof in memory and remove it from the address bar.
+function hasViewBinding() {
+  if (viewBinding === undefined) {
+    const given = new URLSearchParams(window.location.hash.slice(1));
+    const bindings = given.getAll("binding");
+    viewBinding = bindings.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(bindings[0]) ? bindings[0] : null;
+    if (bindings.length > 0) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }
+  return viewBinding !== null;
+}
+
+function currentView() {
+  const bound = hasViewBinding();
+  const view = storedView();
+  return bound && view !== null ? { view, binding: viewBinding } : null;
+}
+
+function sameView(view) {
+  const current = currentView();
+  return current !== null && current.view === view.view && current.binding === view.binding;
+}
+
+function forgetView(view) {
+  if (sameView(view)) {
+    rememberView(null);
+  }
+}
+
+function watchView(view, invalidate, refresh) {
+  const check = () => {
+    if (!sameView(view)) {
+      invalidate();
+    }
+  };
+  const shown = () => {
+    if (sameView(view)) {
+      refresh?.();
+    } else {
+      invalidate();
+    }
+  };
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === viewKey) {
+      check();
+    }
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      shown();
+    } else {
+      check();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      shown();
+    }
+  });
+}
+
+async function openViewFromApp(page, signInAgain = false) {
+  if (page !== "account" && page !== "team") {
+    return false;
+  }
+  const app = await webApp();
+  if (app === null) {
+    return false;
+  }
+  window.location.replace(`${app}/#${signInAgain ? "sign-in" : "open"}=${page}`);
+  return true;
+}
+
 // The steps after the passkey, for the app's request: the team's pass for the account's pass, the
 // code for the app's challenge, and the way back to the app with the code and the app's state in
 // the fragment of the address the service names. Neither pass goes anywhere but these two
@@ -65,6 +177,7 @@ async function backToApp(pass, team, request) {
     if (coded.status !== 200) {
       return coded.status;
     }
+    rememberView(coded.body.view);
     const back = new URLSearchParams({ code: coded.body.code, state: request.state });
     window.location.replace(coded.body.returnTo + "#" + back.toString());
     return 200;
@@ -250,6 +363,8 @@ function beginFailure(error, unavailable) {
 //   check(ceremony)  optional: why the browser is not to be called, which the page shows, or
 //               null; it is given the ceremony and awaits nothing
 //   ask(options, ceremony)  calls the browser's dialog for the ceremony and returns its promise
+//   busy(pressing)  optional: disables other controls while the dialog or answer is pending
+//   report(text)  optional: shows messages in the current form or dialog
 //   answer(used, credential)  sends the dialog's credential for the ceremony used; the
 //               ceremony is answered once, whatever comes of it, and the page renews one if it
 //               needs another
@@ -258,6 +373,7 @@ function beginFailure(error, unavailable) {
 function keepCeremony(page) {
   // The server answers a ceremony for five minutes; the page uses one for four.
   const usableMs = 4 * 60 * 1000;
+  const report = page.report ?? problem;
 
   let ceremony = null; // the ceremony a press uses, never yet sent to the server
   let opening = null; // the fresh ceremony being opened, if one is
@@ -311,19 +427,20 @@ function keepCeremony(page) {
       // None ready, which the timer and the disabled button should prevent (a page left in the
       // background can run its timer late): a fresh one is opened, and the person presses again
       // rather than the dialog opening after a wait.
-      problem(page.messages.pressAgain);
+      report(page.messages.pressAgain);
       renew();
       return;
     }
     const stop = page.check?.(ceremony) ?? null;
     if (stop !== null) {
-      problem(stop);
+      report(stop);
       return;
     }
     const used = ceremony;
     pressing = true;
     page.button.disabled = true;
-    problem(null);
+    page.busy?.(true);
+    report(null);
     let asking;
     try {
       asking = page.ask(used.options, used);
@@ -332,6 +449,7 @@ function keepCeremony(page) {
     }
     settle(used, asking).finally(() => {
       pressing = false;
+      page.busy?.(false);
     });
   }
 
@@ -347,7 +465,7 @@ function keepCeremony(page) {
     if (credential === null) {
       // Cancelled or failed: never sent, so the ceremony is kept for the next press, unless it
       // went stale while the dialog was open.
-      problem(failure?.name === "NotSupportedError" ? page.messages.noPasskeys : page.messages.cancelled);
+      report(failure?.name === "NotSupportedError" ? page.messages.noPasskeys : page.messages.cancelled);
       if (stale(used)) {
         return renew();
       }
@@ -362,7 +480,7 @@ function keepCeremony(page) {
   }
 
   page.button.addEventListener("click", press);
-  return { renew };
+  return { renew, press };
 }
 
 // Whether this browser can use a passkey at all.

@@ -726,6 +726,7 @@ expect "  and the page a sign-in returns to" said "https://inferno-racing-stagin
 expect "  and the page an invitation's link opens" said "https://inferno-racing-staging.web.app/invited shows the page (<title>Opening your invitation: Inferno Racing</title>)"
 expect "  and the sign-in host's" said "https://inferno-racing-staging-auth.web.app/ shows the page (<title>Sign in: Inferno Racing</title>)"
 expect "  and its invitation page, at its address without .html" said "https://inferno-racing-staging-auth.web.app/invitation shows the page (<title>Your invitation: Inferno Racing</title>)"
+expect "  and its Team page" said "https://inferno-racing-staging-auth.web.app/team shows the page (<title>Team: Inferno Racing</title>)"
 expect "  each site reaching its own service" said "https://inferno-racing-staging-auth.web.app reaches signin"
 
 fresh production

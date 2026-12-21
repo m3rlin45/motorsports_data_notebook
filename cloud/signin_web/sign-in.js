@@ -11,12 +11,12 @@
 
 const messages = {
   noPasskeys:
-    "Passkeys are unavailable in this browser. Try signing in with another browser or device.",
+    "Passkeys are unavailable here. Try another browser or device.",
   cancelled:
-    "Passkey verification was canceled or timed out. Try signing in again.",
-  notSignedIn: "We couldn't verify that passkey. Try signing in again.",
+    "Passkey verification was canceled or timed out. Try again.",
+  notSignedIn: "We couldn't verify that passkey. Try again.",
   notFinished: "We couldn't finish signing you in. Try again.",
-  pressAgain: "Select Sign in with a passkey again.",
+  pressAgain: "Select Sign in again.",
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 

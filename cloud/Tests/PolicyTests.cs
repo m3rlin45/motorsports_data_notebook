@@ -24,6 +24,9 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
+    private const string CurrentVersionReached = "The database is at version 13.";
+    private const string CurrentVersionUnchanged = "The database is at version 13, as the files are.";
+    private const string ApplyingSessionViews = "Applying 0013_session_views.";
 
     private static readonly IReadOnlyList<Rule> Script = Policies.Script();
 
@@ -782,12 +785,14 @@ public sealed class PolicyTests(TestCluster cluster)
         return rights.Replace(line, Table + "{" + string.Join(",", items.Where(item => item != read)) + "}", StringComparison.Ordinal);
     }
 
-    /// <summary>The columns of existing tables that 0008, 0009 and 0010 add, by table: none of a row's from before them.</summary>
+    /// <summary>The columns added to existing tables, omitted when comparing rows across an upgrade.</summary>
     private static readonly Dictionary<string, string[]> AddedByLaterFiles = new()
     {
         ["team.person"] = ["support_person_id"],
         ["account.credential"] = ["label"],
         ["account.webauthn_ceremony"] = ["user_id"],
+        ["account.auth_code"] = ["view_hash"],
+        ["account.sign_in"] = ["view_hash", "view_binding_hash"],
         ["operator.team"] = ["deleted_at", "purge_after", "deleted_by"],
     };
 
@@ -1146,6 +1151,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0009_passkey_labels.",
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
+                ApplyingSessionViews,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
                 "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
@@ -1175,7 +1181,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 ),
                 "The policy script made 92 change(s).",
                 "The catalog test passed.",
-                "The database is at version 12.",
+                CurrentVersionReached,
             ],
             lines
         );
@@ -1233,14 +1239,14 @@ public sealed class PolicyTests(TestCluster cluster)
         var six = MigrationFile.Shipped().Where(file => file.Version <= 6).ToList();
         Assert.Equal("The database is at version 6.", (await Migrate(six))[^1]);
 
-        // This release's statements read a passkey's name (0009), and its trigger on the registry
-        // (made by its policy script with the six files) reads a team's mark (0010): the columns
-        // are there while the rows are written, and taken away before the deploy, which finds them
-        // as 0006 left them.
+        // This release's statements use passkey names (0009) and view digests (0013), and its
+        // registry trigger reads a team's mark (0010). Provide those columns while seeding the
+        // rows, then remove them so the deployment starts with the schema from 0006.
         await using (var hand = cluster.AsSuperuser())
         {
             await hand.RunAsync("alter table account.credential add column label text", Cancel);
             await hand.RunAsync("alter table operator.team add column deleted_at timestamptz, add column purge_after timestamptz, add column deleted_by uuid", Cancel);
+            await hand.RunAsync(MigrationFile.Shipped().Single(file => file.Name == "session_views").Text, Cancel);
         }
 
         var alpha = await World.MakeTeamAsync(cluster, "alpha", Cancel);
@@ -1248,9 +1254,10 @@ public sealed class PolicyTests(TestCluster cluster)
         var (scoped, _) = await World.AddMemberAsync(cluster, alpha, "Made-up Driver", "driver", Cancel);
         await using var look = cluster.AsSuperuser();
         await look.RunAsync(
-            """
+            $"""
             alter table account.credential drop column label;
             alter table operator.team drop column deleted_at, drop column purge_after, drop column deleted_by;
+            {SessionViewsTakenAway}
             grant update (birth_date, country) on account.user_account to signin_role;
             update team.membership set role = 'admin' where id = @admin;
             update team.membership set scoped = true where id = @scoped;
@@ -1271,7 +1278,7 @@ public sealed class PolicyTests(TestCluster cluster)
 
     /// <summary>
     /// Every row of the team's, the accounts' and the operator's tables, as JSON, but for the
-    /// migration's own records, the columns of tables before them that 0008, 0009 and 0010 add, and the
+    /// migration's own records, the columns added to earlier tables, and the
     /// tables given (which a later file makes, so that the rows before a deploy can be held to the
     /// rows after it).
     /// </summary>
@@ -1369,6 +1376,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "Applying 0009_passkey_labels.",
         "Applying 0010_team_deletion.",
         .. OperatorAccountsTaken[..2],
+        ApplyingSessionViews,
         "team_role may update every column but a row's team on every table of team the web server writes: "
             + "grant update (support_person_id) on team.person to team_role",
         LabelGiven,
@@ -1380,7 +1388,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
         "The policy script made 69 change(s).",
         "The catalog test passed.",
-        "The database is at version 12.",
+        CurrentVersionReached,
     ];
 
     /// <summary>
@@ -1486,7 +1494,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", CurrentVersionUnchanged],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1663,7 +1671,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on operator.team: grant select (id) on operator.team to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", CurrentVersionUnchanged],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1743,7 +1751,7 @@ public sealed class PolicyTests(TestCluster cluster)
             .. OperatorAccountsTaken.Where(line => line.StartsWith("guard_owner may", StringComparison.Ordinal)),
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", CurrentVersionUnchanged],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1807,7 +1815,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may delete on team.audit_outbox: grant delete on team.audit_outbox to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", CurrentVersionUnchanged],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1876,7 +1884,7 @@ public sealed class PolicyTests(TestCluster cluster)
             GuardDeletesEntries,
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", CurrentVersionUnchanged],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -1942,7 +1950,7 @@ public sealed class PolicyTests(TestCluster cluster)
             "system_role may select the column id on team.audit_outbox: grant select (id) on team.audit_outbox to system_role",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", CurrentVersionUnchanged],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -2001,7 +2009,7 @@ public sealed class PolicyTests(TestCluster cluster)
             $"account.sign_in has the trigger sign_in_delete, as written: {trigger.Create}",
         ];
         Assert.Equal(
-            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", "The database is at version 12, as the files are."],
+            [.. given, $"The policy script made {given.Length} change(s).", "The catalog test passed.", CurrentVersionUnchanged],
             lines
         );
         Assert.Equal(rows, await EveryRowAsync(look));
@@ -2068,6 +2076,7 @@ public sealed class PolicyTests(TestCluster cluster)
             alter table account.webauthn_ceremony drop column user_id;
             {TeamMarksTakenAway}
             {OperatorAccountsTakenAway}
+            {SessionViewsTakenAway}
             revoke select on operator.support_person from {Roles.Master};
             delete from {Migrator.VersionTable} where version >= 9;
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
@@ -2100,12 +2109,13 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0009_passkey_labels.",
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
+                ApplyingSessionViews,
                 LabelGiven,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
                 "The policy script made 69 change(s).",
                 "The catalog test passed.",
-                "The database is at version 12.",
+                CurrentVersionReached,
             ],
             lines
         );
@@ -2169,6 +2179,11 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string OperatorAccountsTakenAway =
         "drop table operator.operator_action_address, operator.operator_action; "
         + "drop table operator.operator_ceremony, operator.operator_session, operator.operator_enrolment, operator.operator_credential, operator.operator_account;";
+
+    /// <summary>The columns and their dependent constraints and index added by 0013.</summary>
+    private const string SessionViewsTakenAway =
+        "alter table account.auth_code drop column view_hash; "
+        + "alter table account.sign_in drop column view_hash, drop column view_binding_hash;";
 
     /// <summary>
     /// What 0010 and this release's policy script add, taken away by hand: the columns of a team's
@@ -2263,6 +2278,7 @@ public sealed class PolicyTests(TestCluster cluster)
             values (@team, uuidv7(), 'invited@alpha.example', 'driver', @person, @by, sha256(@person::text::bytea), now() + interval '7 days');
             {TeamMarksTakenAway}
             {OperatorAccountsTakenAway}
+            {SessionViewsTakenAway}
             revoke select on operator.support_person from {Roles.Master};
             delete from {Migrator.VersionTable} where version >= 10;
             update {Migrator.PolicyTable} set hash = 'the policy script of the release before';
@@ -2302,11 +2318,12 @@ public sealed class PolicyTests(TestCluster cluster)
                 .. MarksHeld,
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
+                ApplyingSessionViews,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
                 "The policy script made 68 change(s).",
                 "The catalog test passed.",
-                "The database is at version 12.",
+                CurrentVersionReached,
             ],
             lines
         );
@@ -2456,7 +2473,7 @@ public sealed class PolicyTests(TestCluster cluster)
             first = connection.RunAsync(SignInSql.HoldTeam.Text, Cancel, ("team", alpha.Team));
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding!.RollbackAsync(Cancel);
-            Assert.Equal("The database is at version 12.", (await migrating)[^1]);
+            Assert.Equal(CurrentVersionReached, (await migrating)[^1]);
         }
 
         string ended;
@@ -2499,21 +2516,21 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (changeFirst)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 12.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, CurrentVersionReached) });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 12."), (ended, migrated));
+            Assert.Equal(("committed", CurrentVersionReached), (ended, migrated));
         }
 
         Assert.Equal(
             ended == "committed" ? "engineer" : "viewer",
             await look.ScalarAsync<string>("select role from team.membership where id = @id", Cancel, ("id", viewer))
         );
-        if (migrated != "The database is at version 12.")
+        if (migrated != CurrentVersionReached)
         {
             Assert.Equal(6, await look.ScalarAsync<int>($"select max(version) from {Migrator.VersionTable}", Cancel));
-            Assert.Equal("The database is at version 12.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal(CurrentVersionReached, (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -2591,6 +2608,7 @@ public sealed class PolicyTests(TestCluster cluster)
             alter table team.person drop column support_person_id;
             {TeamMarksTakenAway}
             {OperatorAccountsTakenAway}
+            {SessionViewsTakenAway}
             delete from {Migrator.VersionTable} where version >= 6;
             {(audit with { Body = MastersMembershipAudit }).Create};
             revoke update on account.user_account from {Roles.SignIn};
@@ -2742,11 +2760,11 @@ public sealed class PolicyTests(TestCluster cluster)
 
         if (deadlock)
         {
-            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, "The database is at version 12.") });
+            Assert.Contains((ended, migrated), new[] { ("committed", PostgresErrorCodes.DeadlockDetected), (PostgresErrorCodes.DeadlockDetected, CurrentVersionReached) });
         }
         else
         {
-            Assert.Equal(("committed", "The database is at version 12."), (ended, migrated));
+            Assert.Equal(("committed", CurrentVersionReached), (ended, migrated));
         }
 
         await using var look = cluster.AsSuperuser();
@@ -2758,7 +2776,7 @@ public sealed class PolicyTests(TestCluster cluster)
             );
         }
 
-        if (migrated != "The database is at version 12.")
+        if (migrated != CurrentVersionReached)
         {
             Assert.Equal(
                 "version 5, no birth date",
@@ -2771,7 +2789,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     Cancel
                 )
             );
-            Assert.Equal("The database is at version 12.", (await Migrate(MigrationFile.Shipped()))[^1]);
+            Assert.Equal(CurrentVersionReached, (await Migrate(MigrationFile.Shipped()))[^1]);
         }
 
         await NothingToChange();
@@ -2809,7 +2827,7 @@ public sealed class PolicyTests(TestCluster cluster)
             await RecoveryLockTests.WaitingAsync(cluster, 2);
             await holding.RollbackAsync(Cancel);
 
-            Assert.Equal("The database is at version 12.", (await migrating.WaitAsync(TimeSpan.FromMinutes(2), Cancel))[^1]);
+            Assert.Equal(CurrentVersionReached, (await migrating.WaitAsync(TimeSpan.FromMinutes(2), Cancel))[^1]);
             await first.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
             foreach (var statement in statements.Skip(1))
             {
@@ -2890,6 +2908,8 @@ public sealed class PolicyTests(TestCluster cluster)
     /// <summary>The columns 0006, 0008, 0009 and 0010 add, by table: null, or false, on every row they find.</summary>
     private static readonly Dictionary<string, string[]> ColumnsAdded = new()
     {
+        ["account.auth_code"] = ["view_hash"],
+        ["account.sign_in"] = ["view_hash", "view_binding_hash"],
         ["account.user_account"] = ["birth_date", "country"],
         ["team.invitation"] = ["invited_by", "revoked_at", "scoped", "guardian_consent_at"],
         ["team.membership"] = ["guardian_consent_at", "guardian_consent_by"],
@@ -2902,8 +2922,8 @@ public sealed class PolicyTests(TestCluster cluster)
     };
 
     /// <summary>
-    /// Every row of the tables given, but for the columns 0006, 0008, 0009 and 0010 add to that table, as one
-    /// line each: to see that a release changes no row it found.
+    /// Every row of the tables given, omitting columns added by the upgrade, to verify that an
+    /// upgrade preserves the rows it found.
     /// </summary>
     private async Task<string> RowsOf(NpgsqlDataSource source, string[] tables)
     {

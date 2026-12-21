@@ -10,7 +10,7 @@
 # remove takes the list's row ID off the list, and lets that person out of every team that let them
 # in, ending their sign-ins, passes and codes there. list prints every row, those taken off
 # included, with no address. Each runs in one transaction as the sign-in service's database login
-# (cloud/SignIn/SupportPersonCommand.cs); a team lets a person on the list in from its members page,
+# (cloud/SignIn/SupportPersonCommand.cs); a team lets a person on the list in from its Team page,
 # and nothing here mails anyone. A run that did what it was asked ends the log with a line that
 # begins "support-person: done:".
 #

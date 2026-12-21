@@ -39,10 +39,10 @@ const messages = {
 // Where an account has the invitation's address: the same steps, with that account's passkey.
 const withAccount = {
   cancelled:
-    "Passkey verification was canceled or timed out. Try accepting the invitation again.",
+    "Passkey verification was canceled or timed out. Try again.",
   notJoined:
-    "We couldn't accept this invitation. Use a passkey for the account at the invited email address. If your email address changed, ask for a new invitation. You must be at least 13 to join, have a parent or guardian's consent if you're under 16, and be at least 18 to own a team.",
-  pressAgain: "Select Join with your passkey again.",
+    "We couldn't accept this invitation. Use a passkey for the invited email address. If your email address changed, ask for a new invitation. You must be at least 13 to join and 18 to own a team. Under 16, you need parent or guardian consent.",
+  pressAgain: "Select Join team again.",
 };
 
 // Why a new account cannot join by the invitation, in plain words: the page's own check, before
@@ -54,7 +54,7 @@ const declaring = {
   underAccount: "You must be at least 13 to have an Inferno Racing account.",
   underOwner: "You must be at least 18 to accept an invitation to own a team.",
   underConsent:
-    "You need a parent or guardian's consent to join before age 16. Once you have consent, ask the person who invited you for a new invitation that confirms it.",
+    "Under 16, you need a parent or guardian's consent. Once you have it, ask for a new invitation confirming consent.",
 };
 
 // The ages that decide who may join (the service's Ages): 13 for an account, 16 to join without a
@@ -177,13 +177,11 @@ const forNewAccount = { cancelled: messages.cancelled, pressAgain: messages.pres
 
 function mode(hasAccount) {
   Object.assign(messages, hasAccount ? withAccount : forNewAccount);
-  show("to-enrol", !hasAccount);
   show("declare", !hasAccount);
-  show("to-sign-in", hasAccount);
   if (!hasAccount) {
     fillCountries();
   }
-  document.getElementById("save").textContent = hasAccount ? "Join with your passkey" : "Create passkey and join";
+  document.getElementById("save").textContent = hasAccount ? "Join team" : "Create passkey and join";
 }
 
 const link = readLink();

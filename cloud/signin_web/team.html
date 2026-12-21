@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="robots" content="noindex">
-    <title>Your team's members: Inferno Racing</title>
+    <title>Team: Inferno Racing</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/common.js" defer></script>
     <script src="/members.js" defer></script>
@@ -13,19 +13,11 @@
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <p id="opening">Preparing sign-in…</p>
-      <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
+      <noscript><p class="problem">Enable JavaScript to open the Team page.</p></noscript>
 
-      <section id="ready" hidden>
-        <p>
-          Sign in to manage your team or view the invitations you've sent.
-        </p>
-        <button id="sign-in" type="button">Sign in with a passkey</button>
-      </section>
-
-      <section id="teams" class="teams" hidden>
-        <p>Choose a team</p>
-        <ul id="team-list"></ul>
+      <section id="session-expired" hidden>
+        <p>Your session expired. Sign in to open Team.</p>
+        <button id="sign-in-again" type="button">Sign in</button>
       </section>
 
       <section id="no-team" hidden>
@@ -38,48 +30,48 @@
         <h2 id="team-name"></h2>
         <p>You are <strong id="role"></strong> on this team.</p>
         <p id="done" class="done" role="status" hidden></p>
+        <p id="invitation-status" class="visually-hidden" role="status"></p>
 
         <section id="members-part">
-          <h2>Members</h2>
+          <h3>Members</h3>
           <ul id="members" class="people"></ul>
         </section>
 
-        <h2 id="invitations-title">Pending invitations</h2>
-        <p id="no-invitations" hidden>No pending invitations.</p>
-        <ul id="invitations" class="people"></ul>
-
-        <section id="support-part" hidden>
-          <h2>Inferno Racing support</h2>
-          <p>
-            Grant a support staff member read-only access for up to 72 hours. The team owner and
-            admins can see and end this access here. Contact the support staff member where you
-            requested help to let them know.
-          </p>
-          <ul class="people"><li id="support-entry"></li></ul>
-        </section>
-
-        <section id="invite-part" hidden>
-          <h2>Invite someone</h2>
-          <ul class="people"><li id="invite-entry"></li></ul>
+        <section aria-labelledby="invitations-heading">
+          <h3 id="invitations-heading">Invitations</h3>
+          <h4 id="invitations-title">Pending</h4>
+          <p id="no-invitations" hidden>No pending invitations.</p>
+          <ul id="invitations" class="people"></ul>
+          <div id="invite-part" hidden>
+            <ul class="people"><li id="invite-entry"></li></ul>
+          </div>
         </section>
 
         <section id="audit-part" hidden>
-          <h2>Team activity log</h2>
+          <h3>Team activity log</h3>
           <p>
-            The team owner and admins can review the last 180 days of changes to members, invitations,
-            and support access.
+            Owners and admins can review 180 days of member, invitation, and support changes.
           </p>
           <button id="audit-show" type="button">Show activity</button>
           <p id="audit-none" hidden>No team activity yet.</p>
           <ul id="audit" class="people"></ul>
           <button id="audit-more" type="button" hidden>Show older activity</button>
         </section>
+
+        <section id="support-part" hidden>
+          <h3>Inferno Racing support</h3>
+          <p>
+            Grant support read-only access for up to 72 hours. Owners and admins can review or end
+            access here. Let the staff member know in your support conversation.
+          </p>
+          <ul class="people"><li id="support-entry"></li></ul>
+        </section>
       </section>
 
       <p id="problem" class="problem" role="alert" hidden></p>
       <button id="retry" type="button" hidden>Try again</button>
 
-      <p class="aside"><a href="/account">Your account</a></p>
+      <p class="aside"><a id="account-link" href="/account">Your account</a></p>
       <p class="aside"><a id="back-to-app" hidden>Back to app</a></p>
     </main>
   </body>

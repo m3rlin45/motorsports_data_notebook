@@ -287,8 +287,8 @@ internal static class SignInSql
     /// <summary>The one-time code of a redirect to the web app, with the PKCE challenge it is redeemed against.</summary>
     internal static readonly Statement<NewCode, None> MakeCode = Statement<NewCode, None>.Of(
         """
-        insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at)
-        values (@Id, @User, @Team, 'web', @CodeHash, @Challenge, @ExpiresAt)
+        insert into account.auth_code (id, user_id, team_id, client, code_hash, pkce_challenge, expires_at, view_hash)
+        values (@Id, @User, @Team, 'web', @CodeHash, @Challenge, @ExpiresAt, @ViewHash)
         """
     );
 
@@ -300,21 +300,34 @@ internal static class SignInSql
         """
         update account.auth_code set used_at = now()
         where code_hash = @CodeHash and client = 'web' and used_at is null and expires_at > now()
-        returning user_id, team_id, pkce_challenge
+        returning user_id, team_id, pkce_challenge, view_hash
         """
     );
 
     /// <summary>A sign-in of an account to a team in a browser, found by its token's hash.</summary>
     internal static readonly Statement<NewSignIn, None> MakeSignIn = Statement<NewSignIn, None>.Of(
         """
-        insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at)
-        values (@Id, @User, @Team, 'browser', @CredentialHash, @ExpiresAt)
+        insert into account.sign_in (id, user_id, team_id, kind, credential_hash, expires_at, view_hash, view_binding_hash)
+        values (@Id, @User, @Team, 'browser', @CredentialHash, @ExpiresAt, @ViewHash, @ViewBindingHash)
         """
     );
 
     /// <summary>A sign-in's last use, in its row of its own: now, when it is made.</summary>
     internal static readonly Statement<SignInId, None> MakeSignInUse = Statement<SignInId, None>.Of(
         "insert into account.sign_in_use (sign_in_id, last_seen_at) values (@SignIn, now())"
+    );
+
+    /// <summary>A redeemed browser view with its browser proof, while the sign-in remains live.</summary>
+    internal static readonly Statement<ViewAt, ViewSessionRow> ViewSession = Statement<ViewAt, ViewSessionRow>.Of(
+        """
+        select s.user_id, s.team_id, t.name as team_name
+        from account.sign_in s
+        join account.sign_in_use u on u.sign_in_id = s.id
+        join operator.team t on t.id = s.team_id and t.status = 'active'
+        where s.view_hash = @ViewHash and s.view_binding_hash = @BindingHash and s.kind = 'browser'
+          and s.revoked_at is null and s.expires_at > now()
+          and now() - u.last_seen_at < interval '30 days'
+        """
     );
 
     /// <summary>The account's security event for a sign-in made.</summary>
@@ -1855,16 +1868,22 @@ internal sealed record PassRow(Guid UserId, Guid? TeamId, bool IsOpen, DateTime 
 internal sealed record MemberAt(Guid Team, Guid User);
 
 /// <summary>A code to make.</summary>
-internal sealed record NewCode(Guid Id, Guid User, Guid Team, byte[] CodeHash, byte[] Challenge, DateTimeOffset ExpiresAt);
+internal sealed record NewCode(Guid Id, Guid User, Guid Team, byte[] CodeHash, byte[] Challenge, DateTimeOffset ExpiresAt, byte[]? ViewHash = null);
 
 /// <summary>A code, by its hash.</summary>
 internal sealed record CodeAt(byte[] CodeHash);
 
 /// <summary>A code as it was when it was used.</summary>
-internal sealed record SpentCode(Guid UserId, Guid TeamId, byte[] PkceChallenge);
+internal sealed record SpentCode(Guid UserId, Guid TeamId, byte[] PkceChallenge, byte[]? ViewHash);
 
 /// <summary>A sign-in to make.</summary>
-internal sealed record NewSignIn(Guid Id, Guid User, Guid Team, byte[] CredentialHash, DateTimeOffset ExpiresAt);
+internal sealed record NewSignIn(
+    Guid Id, Guid User, Guid Team, byte[] CredentialHash, DateTimeOffset ExpiresAt, byte[]? ViewHash = null, byte[]? ViewBindingHash = null
+);
+
+internal sealed record ViewAt(byte[] ViewHash, byte[] BindingHash);
+
+internal sealed record ViewSessionRow(Guid UserId, Guid TeamId, string TeamName);
 
 /// <summary>A sign-in, by its id.</summary>
 internal sealed record SignInId(Guid SignIn);

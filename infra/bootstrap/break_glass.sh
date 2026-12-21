@@ -7,7 +7,7 @@
 #
 # open lets the person on the support list SUPPORT-PERSON-ID (support_person.sh list) into the team
 # TEAM (its id) as a viewer for HOURS, 1 to 72, without the team's consent: the team's owner and
-# admins are mailed with the reason and the end, the members page shows it, and an entry goes into
+# admins are mailed with the reason and the end, the Team page shows it, and an entry goes into
 # the operator's log. end removes it, with the sign-ins, passes and codes it gave. Each runs in one
 # transaction as the sign-in service's database login (cloud/SignIn/BreakGlassCommand.cs), the log's
 # entry and the mail before the commit. A run that did what it was asked ends the log with a line

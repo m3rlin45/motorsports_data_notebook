@@ -447,7 +447,8 @@ public static partial class SignInApi
                                 new FinishAnswer(
                                     pass.Text,
                                     [.. signedIn.Teams.Select(team => new TeamAnswer(team.Id, team.Name, team.Role))],
-                                    [.. signedIn.Deleting.Select(team => new TeamDeletingAnswer(team.Name, team.Role == "owner"))]
+                                    [.. signedIn.Deleting.Select(team => new TeamDeletingAnswer(team.Name, team.Role == "owner"))],
+                                    signedIn.Account
                                 ),
                                 SignInJson.Strict.FinishAnswer
                             )
@@ -511,12 +512,13 @@ public static partial class SignInApi
                 try
                 {
                     var code = Secret.New();
-                    var made = await signIn.MakeCodeAsync(pass, new CodeToMake(code.Hash, challenge, clock.GetUtcNow() + CodeLifetime), cancel);
+                    var view = Secret.New();
+                    var made = await signIn.MakeCodeAsync(pass, new CodeToMake(code.Hash, challenge, clock.GetUtcNow() + CodeLifetime, view.Hash), cancel);
                     return Answered(
                         made,
                         "code",
                         logger,
-                        _ => Results.Json(new CodeAnswer(code.Text, deployment.WebOrigin + SignedInPath), SignInJson.Strict.CodeAnswer)
+                        _ => Results.Json(new CodeAnswer(code.Text, deployment.WebOrigin + SignedInPath, view.Text), SignInJson.Strict.CodeAnswer)
                     );
                 }
                 catch (DatabaseException failed)
@@ -1437,6 +1439,7 @@ public static partial class SignInApi
         );
         // The teams the account is deleting, restored or purged now on its page (#433, ruling 107).
         MapTeamDeletion(api, signIn, logger);
+        MapViews(api, signIn, logger);
 
         // The team handed over by its owner (#434 B4; #433, rulings 92 and 94; slice 6), given a
         // team's pass the owner's passkey made just before: the owner alone, as their role, read
@@ -1520,7 +1523,7 @@ public static partial class SignInApi
                     var redeemed = await signIn.RedeemCodeAsync(
                         code,
                         verifier,
-                        new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime),
+                        new SessionToMake(token.Hash, clock.GetUtcNow() + SessionLifetime, SessionSecrets.ViewBindingHashOf(token.Text)),
                         cancel
                     );
                     return Answered(redeemed, "token", logger, _ => Results.Json(new TokenAnswer(token.Text), ApiJson.Strict.TokenAnswer));
@@ -2193,7 +2196,7 @@ internal sealed record FinishRequest(Guid Ceremony, JsonElement Credential);
 
 /// <summary>The account's pass, and the teams it may pick.</summary>
 /// <param name="Deleting">The account's teams that are marked for deletion (#433, ruling 107), which cannot be picked.</param>
-internal sealed record FinishAnswer(string Pass, TeamAnswer[] Teams, TeamDeletingAnswer[] Deleting);
+internal sealed record FinishAnswer(string Pass, TeamAnswer[] Teams, TeamDeletingAnswer[] Deleting, Guid Account);
 
 /// <summary>A team the account may pick: its id, its name and the account's role there.</summary>
 internal sealed record TeamAnswer(Guid Id, string Name, string Role);
@@ -2207,8 +2210,8 @@ internal sealed record PassAnswer(string Pass);
 /// <summary>A team's pass and the web app's PKCE challenge.</summary>
 internal sealed record CodeRequest(string Pass, string Challenge);
 
-/// <summary>The one-time code, and the web app's address the page sends it to.</summary>
-internal sealed record CodeAnswer(string Code, string ReturnTo);
+/// <summary>The redirect code and destination, and the separate read-only secret kept at the sign-in origin.</summary>
+internal sealed record CodeAnswer(string Code, string ReturnTo, string View);
 
 /// <summary>The address a recovery's link is asked for, as it was typed.</summary>
 internal sealed record AskRecoveryRequest(string Address);

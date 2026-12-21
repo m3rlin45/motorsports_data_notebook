@@ -13,12 +13,12 @@ const messages = {
   noPasskeys:
     "This browser cannot use a passkey. Open the link in another browser or on another device.",
   cancelled:
-    "Passkey verification was canceled or timed out. Try confirming again.",
-  notSignedIn: "We couldn't verify that passkey. Try confirming again.",
+    "Passkey verification was canceled or timed out. Try again.",
+  notSignedIn: "We couldn't verify that passkey. Try again.",
   refused:
     "We couldn't change your email address. Request a new link and confirm " +
     "with a passkey for the account that requested it.",
-  pressAgain: "Select Confirm with a passkey again.",
+  pressAgain: "Select Confirm email again.",
   unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 

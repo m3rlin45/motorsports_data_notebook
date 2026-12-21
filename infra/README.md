@@ -219,13 +219,13 @@ execution's log, one line a kind.
   sign-out or an account's deletion that holds a sign-in makes the kind give up after its 200 ms;
   one that comes while the runner holds it waits for it, and finds it gone. The 30 days are one
   constant (`SystemDatabase.SignInKept`) that the statement and the trigger are written with. The
-  members page's "Last active" is read from the member's sign-ins to the team, so of a member none
+  Team page's "Last active" is read from the member's sign-ins to the team, so of a member none
   of whose is left it says "Not active in the last 30 days" (`members.js`, which
   `MembersPageRulesTests` holds to the constant): true of one whose sign-ins the runner deleted,
   each ended that long ago, and of one never signed in, which the page cannot tell apart without the
   rows.
   - **Built without a ruling**, the shorter choice, to be put to the owner: the 30 days, which are
-    the logs' (#442 J3); and with them, the members page's words above, which say less than a
+    the logs' (#442 J3); and with them, the Team page's words above, which say less than a
     date. The two other ways: keep each account's latest sign-in to each team and delete only the
     others, one dead row a membership, at a harder condition and trigger; or a column on the
     membership for its last activity, written when a sign-in is made, which is a migration.
@@ -236,7 +236,7 @@ execution's log, one line a kind.
   revoked or expired, and made over 25 hours ago, loses its address (#443 K3.3). Nothing reads the
   address of one that is not pending but the address's count, which is of the last 24 hours
   (`Invitations.cs`; the hour more allows for the sign-in service's clock against the database's);
-  the team's and the environment's days count rows whatever their address, the members page lists
+  the team's and the environment's days count rows whatever their address, the Team page lists
   pending ones alone, and an invitation's audit rows never held its address. The statement check
   holds a statement on a team table to its team, so the clearing goes through the registry's ids
   (the runner now learns the id of every team, and of the registry nothing else: no name or state,
@@ -496,7 +496,7 @@ what the guard reads to admit a request to a team, and what a way in rests on.
 | `team.team` | the anchor: one row per team, which every row of the team points at with cascade. Deleting it is the purge of the team's rows |
 | `team.person` | the team's record of someone, with the name the team wrote |
 | `team.membership` | the link from a person to an account, with the role. One owner per team by an index, exactly one while the team has members by a trigger at commit; a support membership has one shape (a viewer of the whole team, for a reason, for 72 hours at most) by a check. For a member under 16, the guardian's consent as the invitation carried it: when it was confirmed and the person who confirmed it, a plain id (`0006`; below), kept on the row because the audit log keeps 180 days; one that names who names when. An owner's carries none, so a hand-over to a member clears it. An admin's is never scoped (`0007`; #433, ruling 103) |
-| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It names the membership's account and its person by id, so that the members page's log names whom a removed membership was of (the person stays in the team; an entry written before the person was named reads "a former member"). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log. Kept 180 days: the job runner deletes an entry written before that (below), and nothing copies one anywhere yet |
+| `team.audit_outbox` | audit entries, written in the transaction of what they record. Every write to a membership leaves one, by a trigger, naming who acted (below). It names the membership's account and its person by id, so that the Team page's log names whom a removed membership was of (the person stays in the team; an entry written before the person was named reads "a former member"). It tells a guardian's consent, when and by whom, so that one given and one lost are both in the log. Kept 180 days: the job runner deletes an entry written before that (below), and nothing copies one anywhere yet |
 | `team.invitation` | a pending membership, addressed to an email address and found by the SHA-256 of its link's token. Single use; accepting it clears the address. Deleting the person it names leaves it naming none (`0003`). The person of the team who invited, a plain id (below); only an owner's names none, as `make-team`'s does, so one with none is the operator's. When it was revoked, never with when it was accepted: a revoked one is not pending, and is neither opened nor accepted nor counted as holding its address (no check asks it to lose its address, which, kept, still counts against the address's day, until the job runner clears it 25 hours after the invitation was made). Whether it makes a scoped member; when whoever invited confirmed a guardian's consent; both are carried to the membership ("Who may join" below). An owner's is never scoped and carries no consent, and an admin's is never scoped (`0007`). Counted by team and by address over a day, by an index on each with the time it was made (`0006`) |
 | `account.credential` | a passkey: what the passkey library reads back. At most ten a user, each in a place of its own from 1 to 10, so the cap is the database's. The name its user gave it, or none (`label`, `0009`): trimmed, 1 to 60 characters, no control or format character |
 | `account.webauthn_ceremony` | the passkey library's state between the options it hands a page and the answer the page brings back; single use; bound to an invitation where it enrols by one, or accepts one with an account that exists; bound to an account, and to nothing else, where it adds a passkey to it (`user_id`, `0009`) |
@@ -550,7 +550,7 @@ makes can be run by nobody until the script says who.
 | Role | May |
 |---|---|
 | `team_role` (the web server) | run `guard.enter`, `guard.team_id` and `guard.team_name`. Inside a team: read every team table, but never a token's hash (an invitation's is withheld by a column grant); add, change and delete rows of the ordinary ones, never a row's `team_id`; add to the audit outbox, every column but when an entry was written. It reads memberships, invitations and the anchor row and writes none of them. Nothing in `account` or `operator` |
-| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed), and of a sign-in one (when it was ended); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65), of one changing its role, its scope and a guardian's consent only (whose it is, its team, its person, and a support membership's reason, mark and end are written when it is made, so that no statement moves a membership to another account); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries, every column but when one was written, and read them, column by column, for the members page's log. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
+| `signin_role` (the sign-in service) | the accounts and their sign-ins, of an account changing two columns only (the address and when it was verified; the birth date and the country are written when the account is made, and never changed), and of a sign-in one (when it was ended); read and add to the registry. In every team: memberships, which are its alone to write (#433, ruling 65), of one changing its role, its scope and a guardian's consent only (whose it is, its team, its person, and a support membership's reason, mark and end are written when it is made, so that no statement moves a membership to another account); invitations, which are its alone too (it adds one, closes one by its two columns, and revokes one by a third), but for the address of one closed over 25 hours ago, which the job runner clears; read and add people; read and add anchor rows; add audit entries, every column but when one was written, and read them, column by column, for the Team page's log. In `account`, per step and no more: passkeys (add; move the counter and the last use; name), ceremonies and codes (add; mark used), passes (add, never change), security events (add; read, for the account's own page), recoveries and changes of address (add; mark used or ended). It deletes there in four steps only: a recovery, the account's passkeys and passes; a removal of one of the account's passkeys, that passkey and the account's passes; a member's removal, their passes for that team; an account's deletion, its sign-ins' last uses and then the account, its other rows going with it by cascade. It cannot enter a team |
 | `system_role` (the job runner) | in `account`: delete ceremonies, passes, codes, recoveries, changes of address and sign-ins' last uses, reading of each only the columns the sweep tests (its id and the times that make it due; a last use's sign-in id), and read a sign-in's id (to find a last use whose sign-in is gone). Delete a sign-in revoked or past its end over 30 days ago, reading of it its id, when it was revoked and when it ends; never its account, team, hash or last use. Of each it deletes only those the sweep takes: the right is on the whole table, and a trigger on each (`webauthn_ceremony_delete`, `page_pass_delete`, `auth_code_delete`, `recovery_delete`, `address_change_delete`, `sign_in_delete`, `sign_in_use_delete`) refuses the role any other, as the tables have no row-level security. In `team`: read and clear the address of an invitation, and see only those not accepted, revoked or expired, and made over 25 hours ago, by its own policies (`system_read`, and `system_clear`, which lets it write nothing but a null address); of those it reads the times that say so and the team, and never the address, the id, the token's hash, the role, the person or who invited: it clears an address it cannot read, its update's policy leaving out those cleared already. In `team` too: delete an audit entry written over 180 days ago, and see only those, by its own policies (`system_read`, `system_delete`), reading of each its team, its id and when it was written and nothing it says, who acted or on what. In `operator`: read the registry's ids, to go through the teams, so it learns the id of every team; no name, state or lock of the registry. In `guard`: run `guard.support_forget`, which deletes the support reader's entries whose hour ended over 180 days ago, and `guard.operator_forget`, which deletes the operator's records past their ages; nothing on the entries or the records themselves, not even to read one. No hash, address or owner of a row is read. Nothing is added; no account, passkey, security event, other team table, other record of the operator's or other function of the guard's |
 | `master_role` (the master tool) | in `operator` alone: its own five tables (`operator_account`, `operator_credential`, `operator_enrolment`, `operator_session`, `operator_ceremony`), adding rows; of an account, the update right on `removed_at` alone, which no statement uses yet but which a row lock asks for (a step holds the account first); of a key, moving its counter and last use, and deleting it (an enrolment that replaces the keys); of an enrolment, a session and a ceremony, marking it used or ended and nothing else. Reads the registry (`operator.team`). Nothing in `account` or `team`, no function of the guard's |
 | `guard_owner` | owns the guard's functions: reads sign-ins, their last use, memberships, their persons and the registry, moves a sign-in's last use (at most once a day, never waiting for a row); adds and reads the support reader's entries, and deletes those past their 180 days (`guard.support_forget`); adds a team's audit entry when the reader enters, every column but when it was written; reads the times of the operator's actions, ceremonies, enrolments and sessions (and an address's action) and deletes those past their ages (`guard.operator_forget`). These are the two functions of its own that delete, each on its own tables: the right is on the whole tables |
@@ -596,8 +596,8 @@ infra/bootstrap/make_team.sh staging "TEAM" "OWNER NAME" ADDRESS
   (#433, ruling 97): an account accepts with its own passkey ("Accepting with an account" below).
   Two runs at once for one address both invite it, and each invitation is accepted on its own.
   The owner's invitation counts towards the environment's day of invitations and the address's
-  three in 24 hours as a member's does ("The members page" below): at either, nothing is made.
-  A member's invitation from the members page can likewise be made while a member's change of
+  three in 24 hours as a member's does ("The Team page" below): at either, nothing is made.
+  A member's invitation from the Team page can likewise be made while a member's change of
   address to that address is confirmed: neither step locks the other, and no lock or test is
   kept for it. The invitation is then dead while that member has the address, since their
   account has a membership of the team, and does no harm: if it is ever accepted later, it makes
@@ -869,7 +869,7 @@ equal, so that it can say which rule before a passkey is made.
   first that does must refuse a scoped member (`guard.enter` answers `scoped`); no policy of the
   team tables holds it. The page that invites says no more than that: a scoped member sees nothing
   of the team's data until someone gives them something to see, which cannot be done yet. On the
-  members page a scoped engineer sees what any engineer sees, the invitations they made, and
+  Team page a scoped engineer sees what any engineer sees, the invitations they made, and
   every invitation they make is scoped. The scope editor (#438), which first lets someone scope a
   member, must settle the pending invitations with no scope that member made before.
 - One account's birth date was entered by hand, once, on staging (ruling 94); no page asks an
@@ -926,18 +926,21 @@ and links to the app.
 |---|---|---|
 | `POST /api/web-app` | the pages | the web app's origin, from the service's compiled table (a static page must not derive it from its own address) |
 | `POST /api/sign-in/begin` | the page | an assertion ceremony (five minutes, single use): any discoverable passkey, user verification required, nothing about any account; past the instance's bucket, "busy" (503) before anything is read (below) |
-| `POST /api/sign-in/finish` | the page | in one transaction: the ceremony used, the answer verified against the stored passkey, the passkey's counter and last use moved, the account's event `passkey used`, a pass (five minutes, no team); answers the pass and the account's teams with a live membership, and apart from them (`deleting`) the teams of a live membership that are being deleted, each with its name and whether the account is its owner: the page lists them under the teams it can pick, with no button, saying the team is being deleted by its owner, or to its owner, to restore it on the account page |
+| `POST /api/sign-in/finish` | the page | in one transaction: the ceremony used, the answer verified against the stored passkey, the passkey's counter and last use moved, the account's event `passkey used`, a pass (five minutes, no team); answers the pass, the verified account ID and that account's teams with a live membership, and apart from them (`deleting`) the teams of a live membership that are being deleted, each with its name and whether the account is its owner: the page lists them under the teams it can pick, with no button, saying the team is being deleted by its owner, or to its owner, to restore it on the account page |
 | `POST /api/sign-in/team` | the page | given the account's pass (`finish`'s, or `accept`'s on the invitation's page) and a team the account has a live membership of: a second pass, for that team, that ends when the first does |
-| `POST /api/sign-in/code` | the page | given a team pass and the PKCE challenge (exactly 32 bytes): a code good for 60 seconds, and the address to return to, which is the web app's origin and `/signed-in` from the compiled table, never the request's. The page adds the code and the app's state to that address's fragment; the service never sees the state |
-| `POST /server/token` | the web app's server | given the code and the verifier: the code is used by its one update, then the verifier's SHA-256 is compared with the stored challenge in constant time, the membership is checked again, and the sign-in is made (`browser`, 90 days at most) with the event `signed in`; answers the token, once |
+| `POST /api/sign-in/code` | the page | given a team pass and the PKCE challenge (exactly 32 bytes): a code good for 60 seconds, a read-only view secret, and the compiled return address at the web app's `/signed-in`. The sign-in origin keeps the view secret. The page adds only the code and the app's state to the callback fragment |
+| `POST /server/token` | the web app's server | given the code and the verifier: the code is used by its one update, then the verifier's SHA-256 is compared with the stored challenge in constant time, the membership is checked again, and the sign-in is made (`browser`, 90 days at most) with the event `signed in`. The sign-in stores the view digest from the code and a digest of the browser proof derived from the new session. The response carries the session token once |
 | `POST /server/revoke` | the web app's server | ends the sign-in a token names; the same answer whether or not it names one |
+| `POST /api/view/account` | Account | given `view` and `binding`, returns the account ID, address, security events, passkeys, live team memberships, and owned teams that can still be restored |
+| `POST /api/view/team` | Team | given the same proofs, returns the account ID, active team and current role, and the same role-filtered data as the Team page's pass-based read |
+| `POST /api/view/audit` | Team | given the same proofs and the nullable pagination cursor `before`, returns the active team's audit page for owners and admins |
 
 - **Two kinds of route, each with its own check on the route routing matched** (a test holds
   every route but the pipeline's two to exactly one): a page's route needs the sign-in host's
   `Origin` and `X-Inferno: 1`; a server's route needs **no `Origin` at all**, which a browser
   cannot leave out of a request to another origin, and what it is given is its own proof (the
   verifier; the token). No service holds a credential for another.
-- **A pass, a code and a token are each 256 random bits**, given out once in base64url; the
+- **A pass, a code, a token and a view secret are each 256 random bits**, given out once in base64url; the
   database keeps the SHA-256 of the 32 bytes and finds the row by it. A live membership is one
   not ended, of a person not removed, in an active team.
 - **The passkey's counter must rise when either the stored or the answered one is not zero**:
@@ -1079,12 +1082,15 @@ it is in, which is a stated limit.
   removed by the job runner's sweep 48 hours after it was made, once no count reads it (below).
 
 **The account's page, and a change of address** (#434, "The email address, and recovery"; slice 5).
-`/account` on the sign-in host asks for one key touch (the sign-in ceremony, which gives an
-account's pass and names no team) and shows the account's address, its passkeys and its last 50
-security events as text under **Login history**. The page uses team names from sign-in to label
-enrollment, sign-in and sign-out events. It leaves out technical details and uses a general label
-when it has no team name. The page offers **Send verification email** for changing the account's
-email address. The sign-in and members pages link to it as **Your account**.
+**Your account** opens `/account` on the sign-in host. A live app session opens the page
+without another passkey prompt. With no app session, a passkey opens Account directly, including
+for an account with no teams. Account shows the email address, passkeys and the last 50 security
+events as text under **Login history**. It uses team names to label enrollment, sign-in and
+sign-out events, with a general label when the team name is unavailable. Changes, including
+**Send verification email** and passkey renames, require fresh verification with a passkey for
+the account shown. **Change email** opens the address form. **Cancel** discards the unsent
+address. Submitting the form verifies the passkey and requests the email. An accepted request
+closes the form and displays the same message for every address.
 
 | | |
 |---|---|
@@ -1170,7 +1176,7 @@ while the 14 days run (below). Its rows stay until the purge.
   transaction's actor, and the account's event. The team's audit row is the registry's trigger's
   (below).
   Every step that takes the registry row and the team's lock takes the row first, so none waits
-  on another in a cycle; the members page's steps take the team's lock and never the row.
+  on another in a cycle; the Team page's steps take the team's lock and never the row.
 - **Every move of a mark is in the team's audit log**: a trigger on `operator.team`
   (`operator.team_mark_audit`, in the policy script, after the row is written) writes the team's
   audit row for the mark (`team marked for deletion`), the restore (`team restored`) and purge
@@ -1206,7 +1212,7 @@ while the 14 days run (below). Its rows stay until the purge.
   real concurrency in both orders, the restore against purge now, against the account's deletion
   and against its recovery, and a mark against an acceptance; and an instance of the release
   before, with its rows, taking `0010` in one deploy that changes none of them.
-- **Not built here**: the mark itself (the owner's, on the members page, and the operator's
+- **Not built here**: the mark itself (the owner's, on the Team page, and the operator's
   command for a team with no owner), the purge and its job, and the ledger's entry for a purged
   team.
 - **Proved over every table**: `DeleteAccountApiTests` reads every row of every table before and
@@ -1228,12 +1234,14 @@ while the 14 days run (below). Its rows stay until the purge.
   deletion of either (below).
 - **Several passkeys** (#434 B2). "Your passkeys" lists each by its name ("Unnamed passkey"
   where none), when it was added and when it was last used; "10 of 10" shows only at ten, and
-  adding is not offered then. Adding asks for an optional name and verifies with an existing
-  passkey through the usual browser or password manager flow. **Create new passkey** then offers
-  the usual save options. If the attempt ends without a credential, the button changes to
-  **Try another device**. Pressing it opens the browser's WebAuthn chooser using security-key
-  and phone hints. The browser controls which options appear. Both attempts use the same server
-  ceremony, including its verification requirements and the list of currently registered credentials.
+  **Add additional passkey** is unavailable then. It opens the optional name and **Create passkey**,
+  which opens a verification dialog. **Verify identity with existing key** uses the usual browser
+  or password manager flow. After verification, **Save passkey** offers the usual save options.
+  If the attempt ends without a credential, the button changes to
+  **Try another device**, with any retry error below it. Pressing the button opens the browser's
+  WebAuthn chooser using security-key and phone hints. The browser controls which options appear.
+  Both attempts use the same server ceremony, including its verification requirements and the list
+  of currently registered credentials.
   The passkey is asked for again just before the ceremony opens, so that its pass has nearly
   its five minutes for the browser's window. If anything fails after the browser made the key,
   the page explains that the key cannot sign in and can be deleted from the device.
@@ -1282,15 +1290,17 @@ while the 14 days run (below). Its rows stay until the purge.
   asked for, and its address with it (below). Not built: the web app's link to this page; the
   account's sign-ins on it (slice 8). Not yet run on staging by a person.
 
-**The members page** (#434 B1, B4, B9; #433, rulings 89, 93, 98, 101 and 102; slice 6). `/members`
-on the sign-in host asks for one key touch (the sign-in ceremony, as `/account`), then for a team
-among the account's teams where its role is owner, admin or engineer (straight on where there is
-one), takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes
-four things: someone, invited by mail; a member's role, changed; a member, removed; and a pending
-invitation, revoked (below).
-The web app offers "Members" to those three roles: it asks the web server for the
-sign-in host's origin and sends the browser to `/members#team=<the team's id>`. The id is a hint
-of which team to offer first and picks nothing; no token, pass or code is in the address.
+**The Team page** (#434 B1, B4, B9; #433, rulings 93, 98, 101 and 102; slice 6). The web
+app offers **Team** to owners, admins and engineers. It opens the active team's `/team` page on
+the sign-in host. Team and activity reads use the current web session, and the service verifies
+the role on every read. Returning to the page checks access again and keeps drafts when the
+account, team, role and scope still match.
+
+Inviting, revoking an invitation, removing a member, changing a role, granting or ending support
+access, and transferring ownership each verify a passkey on the existing confirmation. Team checks
+that the verified account matches the web session's account and that the view still has access
+to that team. It then requests a fresh pass for the team and sends the existing write. A session change returns the user to the app. If the
+session has expired, Team offers sign-in to reopen the page.
 
 | | |
 |---|---|
@@ -1316,11 +1326,11 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   (`mayRevoke`, which the service works out; the page shows the button only there). No statement of
   the page reads a birth date or a country, and of a guardian's consent only whether an invitation
   carries one.
-- **Every statement binds its team** (`SignInSql`, "The members page"); none crosses teams. The
+- **Every statement binds its team** (`SignInSql`); none crosses teams. The
   page puts every text in as text.
 - **The team's audit log** (#434 B9). **Built without a ruling: owner and admins.** They alone see
   it, as they alone see members' addresses, which a change of address writes into the log
-  (#433, ruling 100); the owner may rule otherwise. The members page shows it in a section of its
+  (#433, ruling 100); the owner may rule otherwise. The Team page shows it in a section of its
   own, closed until it is asked for and read again from its newest entry whenever the team is
   shown afresh: newest first, 50 entries at a time, **Show older activity** asking for the page after the
   last entry shown (by its id: an entry's id is a version 7 UUID, so the table's key reads the
@@ -1348,7 +1358,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   row. `signin_role` reads `team.audit_outbox` of every team by a policy of `true`, column by
   column, and the statements bind the team, as for memberships.
 - **A team that is not active has no log shown**: the read refuses a team whose status is not
-  `active` as the members page is refused, and shows the log again once the status is `active`.
+  `active` as the Team page is refused, and shows the log again once the status is `active`.
   A purge takes the log with the team's rows (its key cascades from the anchor row).
 - **The read takes no lock but the account's share**, so a role changed while it reads can be
   answered once as it was when the read began.
@@ -1508,7 +1518,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   width space or joiner) left out and letters by code point, so that `example.` and a zero width
   space before `com`, or `com` in mathematical letters, is refused as the plain one is; a joiner
   that some scripts need passes. `make-team`'s names and a name typed on the
-  members page (80 characters at most) are held to it; "J.R. Smith", "Team 2.0", "Racing: Blue"
+  Team page (80 characters at most) are held to it; "J.R. Smith", "Team 2.0", "Racing: Blue"
   and Japanese names pass. A team's, an inviter's or a person's name stored before the rule,
   which nothing renames, does not stop the invitation: the mail says "a team", "a member of the
   team" or "Hello," in its place, and the log says which was left out, never its value. Every
@@ -1536,7 +1546,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   shows the mark ticked and fixed for them, with why; an invitation with no scope to an address of
   their own would otherwise give them all of the team's data. An invitation that replaces another
   has the marks ticked for it, not the other's.
-- **The page** offers "Invite someone" below the invitations to the owner, an admin and an
+- **Invitations** puts the pending list above **Invite someone** for the owner, an admin and an
   engineer: the address, a role among those the reader's role invites, and someone new by name
   or, for an owner or an admin, one of the team's people; "Scoped: they see nothing of the team's
   data until someone gives them something to see, which cannot be done yet", not offered for an
@@ -1553,6 +1563,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   their own), that one the reader may not revoke keeps another from being sent, or that those
   they may are revoked when this one is sent. Not done now, the page says the invitation cannot be
   sent now, that the team's invitations for the day may be used up, and reads the team again.
+  A successful send refreshes Pending and announces the result to screen readers.
 - **Handing the team over** (`SignInDatabase.HandOverAsync`; rulings 92 and 94) is the owner's
   step alone, one step in one transaction: the new owner does not accept, and the former owner
   is an admin from then on. A plain read of the pass and of the membership names its account;
@@ -1661,7 +1672,7 @@ infra/bootstrap/support_person.sh staging list
   a replaced ended row writes its `membership removed` row just before. **Nobody is mailed** (ruling
   15): the team tells support where it asked for help.
 - **What ends it**: its end (the guard refuses from the next statement, and the team chooser drops
-  the team); **End access** on the members page, which is the removal (`/api/members/remove`: the owner
+  the team); **End access** on the Team page, which is the removal (`/api/members/remove`: the owner
   or an admin, a support membership being a viewer's; never a break-glass, below), ending its sign-ins, passes and codes there;
   the person taken off the list (`remove`: the account held where it exists, the list's row `for
   update`, the account's support memberships read across teams, each team's lock in team order,
@@ -1670,10 +1681,10 @@ infra/bootstrap/support_person.sh staging list
   active. A natural end writes nothing and revokes nothing (the guard refuses by `ends_at` alone): the "made" row says until when. So a grant, whatever it replaces, first ends every pass, code and sign-in the account still holds for the team, as a removal does and in the same order (after the membership, the account held), and a sign-in of an ended grant is never admitted again. An invitation cannot bring such an account back: its acceptance refuses an account with any membership of the team, ended ones included (`MembershipOfAccountOrPerson`). A team cannot extend a
   grant; it grants again after the end. **End access** on support that has ended or was ended by
   someone else is no error for whoever pressed it: the page reads the team again.
-- **The page** shows the **Inferno Racing support** section to owners and admins. The form asks
-  for a **Support staff member**, a **Reason for access**, and a **Duration (hours)**, with 24 hours
-  selected by default. The confirmation names the person, team
-  and end time before granting read-only access. The support membership shows the staff member's
+- **The page** shows **Inferno Racing support** below the activity log for owners and admins. The
+  form asks for a **Support staff member**, a **Reason for access**, and a **Duration (hours)**,
+  with 24 hours selected by default. The confirmation names the person, team and end time before
+  granting read-only access. The support membership shows the staff member's
   name, reason and end time, with **End access**, labelled from the membership's own columns
   (`support_reason`, and `by_operator`) and named by the list's latest row for the account, never
   by the person's name, which the web server can write; the account's address is shown as for any
@@ -1684,7 +1695,7 @@ infra/bootstrap/support_person.sh staging list
   a live membership of a person off the list); against the support account's deletion; against
   the actor demoted or removed; and against the support account picking the team, which waits and
   then finds the membership. Every one takes the support account first.
-- **A support person's team person is never invited**: the people the members page offers to
+- **A support person's team person is never invited**: the people the Team page offers to
   invite again, and the invitation step's own check of a person named by id
   (`InvitablePerson`), leave out any person with `support_person_id`, so no ordinary member
   carries that name. The person stays after its membership ends, for the next grant; an owner who
@@ -1805,18 +1816,36 @@ So a cookie planted in a browser from elsewhere signs nobody in to anything: the
 make that session and has no mark for it, and a request that carries two cookies is refused
 whatever its mark.
 
+**Reading Account and Team from an existing sign-in** (#433, rulings 67 and 89). The sign-in
+origin keeps the read-only view secret from the code response in its local storage. The web app
+derives a browser proof from the mark it already holds, base64url of
+`SHA-256("inferno-view-browser-v1\n" || the ASCII mark)`, and passes the proof when it opens
+Account or Team. The receiving page clears the fragment and holds the proof in memory. The view
+API receives both proofs in JSON and uses neither a cookie nor the original web mark.
+
+The view becomes usable when the PKCE code is redeemed and only with the proof for that same
+browser sign-in. Each read uses a read-only database snapshot of the current membership, role,
+and session. Revocation, expiry, 30 days of inactivity, or loss of the active team membership
+ends view access. The view checks do not extend the session. A failed proof or expired view
+returns `400`, and an ineligible Team or audit role returns `403`. Older sessions and codes
+without view digests still work for ordinary web sign-in and session use.
+
+Sensitive changes still require a pass from recent passkey verification. The pages compare the
+verified account ID with the account in the view. A Team change uses a pass for the same active
+team. The view endpoints issue no passes and have no write routes.
+
 The pages' entry and return paths are shown below (#765).
 
 | Page | How a person reaches it and continues |
 | --- | --- |
-| Web home `/` | Open the site, then use **Sign in**. After sign-in, **Your account** is available to every role. **Members** is available to owners, admins and engineers. |
+| Web home `/` | Open the site, then use **Sign in** or **Recover account**. After sign-in, **Your account** is available to every role. **Team** is available to owners, admins and engineers. |
 | Sign-in host `/` | The app opens it with its one-time sign-in request. The page also offers **Your account**, recovery and **Back to app**. |
-| Web `/signed-in` | The sign-in service returns the browser here. A successful callback returns to home. A callback that cannot finish offers a home link. |
-| Sign-in host `/account` | **Your account** opens it. It verifies the person's passkey. **Back to app** returns to home, and **Recover account** opens recovery before signing in. |
-| Sign-in host `/members` | **Members** opens it with a team hint. Passkey verification and the current membership determine access. **Back to app** returns to home. |
-| Web `/invited` and sign-in host `/invitation` | The team invitation email opens the first page, which takes the person to the second. Choose **Create passkey and join** or **Join with your passkey**. Accepting continues the sign-in, and an invalid invitation offers **Back to app**. |
+| Web `/signed-in` | The sign-in service returns the browser here. A successful callback returns to home, which opens Account or Team if sign-in started from that page. A callback that cannot finish offers a home link. |
+| Sign-in host `/account` | **Your account** opens the page from a live app session. A direct visit without an app session asks for a passkey. A change requires fresh passkey verification. **Back to app** returns to home, and **Recover account** opens recovery before signing in. |
+| Sign-in host `/team` | **Team** opens the active team from the current web session. Confirm a sensitive change with a passkey. **Back to app** returns to home. |
+| Web `/invited` and sign-in host `/invitation` | The team invitation email opens the first page, which takes the person to the second. Choose **Create passkey and join** or **Join team**. Accepting continues the sign-in, and an invalid invitation offers **Back to app**. |
 | Sign-in host `/recover` and `/recovery` | **Recover account** asks for an email. **Use a different email** opens a blank form. **Your account** opens the account page. The mailed link opens `/recovery`, where saving the replacement passkey offers a link to the app. |
-| Sign-in host `/address` | The new address's mail opens it after Account requests a change. **Back to your account** returns to Account. |
+| Sign-in host `/address` | The new address's mail opens it after Account requests a change. Use **Confirm email** to verify the change. **Back to your account** returns to Account. |
 | Operator tool `/` | The operator uses the separate IAP-protected origin documented under “The master tool”. |
 
 Ordinary navigation carries no invite token, recovery token, address-change token, sign-in code
@@ -1824,7 +1853,7 @@ or pass. The callback and mailed links keep their dedicated fragments and checks
 
 | Route | What it does |
 |---|---|
-| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table, for "Sign in", "Your account", and "Members" (`/invited` holds its own table). Reads no cookie |
+| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table, for "Sign in", "Your account", and "Team" (`/invited` holds its own table). Reads no cookie |
 | `POST /api/session/create` | given the code and the verifier: asks the sign-in service for the token, sets the cookie (`__session`, `Path=/`, 90 days, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`) and answers the mark. **Never reads a cookie**; `400` when the sign-in service refuses, `503` when it cannot be reached |
 | `POST /api/session/read` | the team (id and name), the person (id and name) and the role, in one request entered through the guard |
 | `POST /api/session/end` | ends the sign-in at the sign-in service and clears the cookie; `503` with nothing cleared when the sign-in service cannot be reached. The guard is not asked |
@@ -2425,7 +2454,7 @@ kinds.
   it holds on the support list and then let it into any active team with an owner, as a viewer,
   72 hours at a time and again after. Nothing in the tool or the job stops that; what holds is
   that it is seen: the team's owner and admins are mailed that it is open, until when and why (the
-  day's count of mail holding how many such mails go), the members page shows it, the team's audit
+  day's count of mail holding how many such mails go), the Team page shows it, the team's audit
   row says "by the operator", and the operator's log has an entry of each action and of each
   opening, which the service has no right to remove. The reason mailed to the team's owner and
   admins, team after team, is then text of its choosing sent from our own sender: a link and an
