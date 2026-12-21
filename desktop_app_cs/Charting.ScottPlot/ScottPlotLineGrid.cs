@@ -13,10 +13,8 @@ public sealed class ScottPlotLineGrid : ScottPlotGridSurface<LineGridSpec>
     private const double HoverRadiusPx = 8;
     private readonly List<Panel> _panels = new();
 
-    /// <inheritdoc />
     protected override void OnPlotCreated(AvaPlot avaPlot, int index) => _panels.Add(new Panel());
 
-    /// <inheritdoc />
     protected override void Build(LineGridSpec spec, LineGridSpec? previous)
     {
         EnsurePlots(spec.Panels.Count, spec.Columns);
@@ -65,7 +63,6 @@ public sealed class ScottPlotLineGrid : ScottPlotGridSurface<LineGridSpec>
         CommitView();
     }
 
-    /// <inheritdoc />
     protected override void OnPointerMoved(int index, Coordinates at, PointerEventArgs e)
     {
         base.OnPointerMoved(index, at, e);
@@ -110,7 +107,6 @@ public sealed class ScottPlotLineGrid : ScottPlotGridSurface<LineGridSpec>
         }
     }
 
-    /// <inheritdoc />
     protected override void OnPointerExited(int index)
     {
         base.OnPointerExited(index);

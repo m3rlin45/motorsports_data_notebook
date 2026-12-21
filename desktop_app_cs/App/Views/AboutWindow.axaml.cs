@@ -4,10 +4,8 @@ using InfernoAnalyzer.App.Settings;
 
 namespace InfernoAnalyzer.App.Views;
 
-/// <summary>Name, version and where the app keeps its files.</summary>
 public partial class AboutWindow : Window
 {
-    /// <summary>Create the window.</summary>
     public AboutWindow()
     {
         InitializeComponent();

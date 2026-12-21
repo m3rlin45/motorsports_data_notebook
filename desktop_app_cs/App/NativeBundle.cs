@@ -4,30 +4,23 @@ using System.Security.Cryptography;
 
 namespace InfernoAnalyzer.App;
 
-/// <summary>
-/// The graphics libraries of a self-extracting build. Avalonia's SkiaSharp, HarfBuzzSharp and (on
-/// Windows) ANGLE exist as shared libraries only, and the operating system loads a shared library
-/// from a file, so a build published with <c>InfernoSelfExtract</c> carries them as embedded
-/// resources (see the project file) and, before anything draws, writes them to a per-user cache
-/// folder, loads them from there and answers the importing assemblies' library lookups with them
-/// (SkiaSharp looks beside the executable only, so being loaded already is not enough). The cache
-/// folder is named after the libraries' hashes: a new version of the app with the same libraries
-/// reuses it, and every start checks the files against the hashes, so a damaged or altered file is
-/// replaced.
-/// </summary>
+// The graphics libraries of a self-extracting build. Avalonia's SkiaSharp, HarfBuzzSharp and (on Windows) ANGLE
+// exist as shared libraries only, and the operating system loads a shared library from a file, so a build
+// published with `InfernoSelfExtract` carries them as embedded resources (see the project file) and, before
+// anything draws, writes them to a per-user cache folder, loads them from there and answers the importing
+// assemblies' library lookups with them (SkiaSharp looks beside the executable only, so being loaded already is
+// not enough). The cache folder is named after the libraries' hashes: a new version of the app with the same
+// libraries reuses it, and every start checks the files against the hashes, so a damaged or altered file is
+// replaced.
 internal static class NativeBundle
 {
     private const string ResourcePrefix = "native/";
     private const string ManifestName = ResourcePrefix + "manifest";
 
-    /// <summary>One bundled library: its file name and the SHA-256 of its content, in hex.</summary>
     internal readonly record struct Entry(string FileName, string Sha256);
 
-    /// <summary>
-    /// Extract and load the bundled libraries, if this build carries any, and serve them to the
-    /// P/Invokes of <paramref name="importers"/> (the assemblies that import them). Call before
-    /// Avalonia starts.
-    /// </summary>
+    // Extract and load the bundled libraries, if this build carries any, and serve them to the P/Invokes of
+    // `importers` (the assemblies that import them). Call before Avalonia starts.
     public static void Load(params Assembly[] importers)
     {
         var assembly = typeof(NativeBundle).Assembly;
@@ -50,24 +43,17 @@ internal static class NativeBundle
         }
     }
 
-    /// <summary>A library name as imports and files agree on it: no extension, any case ("av_libGLESv2.dll" and "av_libglesv2").</summary>
     internal static string LibraryKey(string name) =>
         name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".so", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase)
             ? Path.GetFileNameWithoutExtension(name)
             : name;
 
-    /// <summary>The manifest: one "file-name sha256" line per library.</summary>
     internal static IReadOnlyList<Entry> ParseManifest(string text) => text
         .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         .Select(parts => new Entry(parts[0], parts[1].ToLowerInvariant()))
         .ToList();
 
-    /// <summary>
-    /// Make sure every library is in a folder under one of <paramref name="roots"/> with the content
-    /// the manifest names, writing the ones that are missing or differ, and return that folder. The
-    /// roots are tried in order; the first that can be written to is used.
-    /// </summary>
     internal static string Extract(IReadOnlyList<Entry> entries, Func<string, Stream> open, IEnumerable<string> roots)
     {
         var key = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', entries))))[..16];
@@ -99,7 +85,6 @@ internal static class NativeBundle
         throw new AggregateException("The graphics libraries could not be unpacked to any cache folder.", failures);
     }
 
-    /// <summary>Where the libraries may be unpacked, best first: the per-user application data folder, then the temporary folder.</summary>
     private static IEnumerable<string> CacheRoots()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -146,7 +131,6 @@ internal static class NativeBundle
         }
     }
 
-    /// <summary>Drop the folders of other library versions. Best effort: one in use by a running instance stays.</summary>
     private static void RemoveOtherVersions(string root, string key)
     {
         foreach (var other in Directory.EnumerateDirectories(root))

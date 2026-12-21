@@ -8,17 +8,9 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>
-/// What an analysis is restricted to, snapshotted for a worker thread: the
-/// ticked regions (their union; none means whole laps), the GPS channels to
-/// cut each session's laps with, and whether the whole-lap result is wanted
-/// alongside for reference.
-/// </summary>
-/// <param name="Regions">The ticked regions.</param>
-/// <param name="Label">Their names, for chart titles ("Turn 3 + S2").</param>
-/// <param name="ShowWholeLap">Draw the whole-lap result behind the regions' as a reference.</param>
-/// <param name="GpsA">Session A's latitude and longitude channels.</param>
-/// <param name="GpsB">Session B's.</param>
+// What an analysis is restricted to, snapshotted for a worker thread: the ticked regions (their union; none means
+// whole laps), the GPS channels to cut each session's laps with, and whether the whole-lap result is wanted
+// alongside for reference.
 public sealed record RegionSelection(
     IReadOnlyList<TrackRegion> Regions,
     string Label,
@@ -26,34 +18,20 @@ public sealed record RegionSelection(
     (string Lat, string Lon) GpsA,
     (string Lat, string Lon) GpsB)
 {
-    /// <summary>No restriction.</summary>
     public static RegionSelection WholeLap { get; } = new(Array.Empty<TrackRegion>(), string.Empty, false, ("GPS Latitude", "GPS Longitude"), ("GPS Latitude", "GPS Longitude"));
 
-    /// <summary>Nothing is ticked: analyses cover whole laps.</summary>
     public bool IsWholeLap => Regions.Count == 0;
 
-    /// <summary>The lap the regions were listed on, as latitudes (with <see cref="RefLon"/>), for <see cref="Covers"/>.</summary>
     public double[] RefLat { get; init; } = Array.Empty<double>();
 
-    /// <summary>Its longitudes.</summary>
     public double[] RefLon { get; init; } = Array.Empty<double>();
 
-    /// <summary>Where each ticked region lies on that lap: its first and last sample, and its marker (a corner's apex).</summary>
     public IReadOnlyList<(TrackRegionKind Kind, int First, int Last, int Marker)> Spans { get; init; } = Array.Empty<(TrackRegionKind, int, int, int)>();
 
-    /// <summary>A corner whose apex is within this of a ticked corner's is that corner.</summary>
     public const double SameCornerM = 30;
 
-    /// <summary>A point further than this from the reference lap is not on this track at all.</summary>
     private const double OffTrackM = 50;
 
-    /// <summary>
-    /// Whether a corner with its apex at <paramref name="apex"/> is one of the ticked regions'
-    /// corners: it is a ticked corner (its apex is where that one's is; a ticked corner's stretch
-    /// starts with its braking, which can reach back past the previous corner's apex, so being
-    /// inside the stretch is not the test) or it lies in a ticked sector. True for whole laps.
-    /// Matching by place holds for a corner list detected from other laps than the regions were.
-    /// </summary>
     public bool CoversCorner(GeoPoint apex)
     {
         if (IsWholeLap)
@@ -81,10 +59,8 @@ public sealed record RegionSelection(
         return distance <= OffTrackM && Spans.Any(s => s.Kind == TrackRegionKind.Sector && nearest >= s.First && nearest <= s.Last);
     }
 
-    /// <summary>
-    /// Per lap, when the car was inside the ticked regions (null for whole
-    /// laps: no cutting). Call on the worker thread.
-    /// </summary>
+    // Per lap, when the car was inside the ticked regions (null for whole laps: no cutting). Call on the worker
+    // thread.
     public IReadOnlyDictionary<int, IReadOnlyList<(long Start, long End)>>? Windows(LogFile log, IEnumerable<int> laps, SessionSlot slot)
     {
         if (IsWholeLap)
@@ -97,12 +73,10 @@ public sealed record RegionSelection(
     }
 }
 
-/// <summary>One row of the region list.</summary>
 public sealed partial class RegionItemViewModel : ObservableObject
 {
     private readonly Action _changed;
 
-    /// <summary>Create a row; <paramref name="changed"/> runs when its tick changes.</summary>
     public RegionItemViewModel(int index, TrackRegion region, int firstSample, int lastSample, int markerSample, string tip, Action changed, string direction = "", string speed = "")
     {
         Direction = direction;
@@ -116,55 +90,32 @@ public sealed partial class RegionItemViewModel : ObservableObject
         _changed = changed;
     }
 
-    /// <summary>A corner's direction for its row, "L" or "R"; empty for a sector.</summary>
     public string Direction { get; }
 
-    /// <summary>A corner's speed at its slowest point for its row ("138 km/h"); empty where unknown and for a sector.</summary>
     public string Speed { get; }
 
-    /// <summary>What the region is, in a line: "Turn 3 · right · 138 km/h at the slowest point".</summary>
     public string Tip { get; }
 
-    /// <summary>Position in the list; the id the map reports and highlights.</summary>
     public int Index { get; }
 
-    /// <summary>The region.</summary>
     public TrackRegion Region { get; }
 
-    /// <summary>Display name.</summary>
     public string Name => Region.Name;
 
-    /// <summary>The name in short: "T3" for "Turn 3", a sector's name as it is (the map numbers its corners with it).</summary>
     public string ShortName => Region.Kind == TrackRegionKind.Corner && Name.StartsWith("Turn ", StringComparison.Ordinal) ? "T" + Name["Turn ".Length..] : Name;
 
-    /// <summary>Where the region starts on the reference lap (sample index), for drawing.</summary>
     public int FirstSample { get; }
 
-    /// <summary>Where it ends.</summary>
     public int LastSample { get; }
 
-    /// <summary>Where its dot goes: the apex of a corner, the middle of a sector.</summary>
     public int MarkerSample { get; }
 
-    /// <summary>Ticked: analyses are restricted to the ticked regions.</summary>
     [ObservableProperty]
     private bool _isSelected;
 
     partial void OnIsSelectedChanged(bool value) => _changed();
 }
 
-/// <summary>
-/// The regions of the session's track and which are ticked: the selector in
-/// the sidebar, under the lap lists. One choice for every tab; what a tab
-/// does with it is the tab's <see cref="RegionUse"/> (the statistical tabs
-/// cover only the ticked regions; a tab that does not use them shows whole
-/// laps and the selector says so). The list is a property of the
-/// session and its track, not of the ticked laps: corners are those of the
-/// Driver tab's analysis (its channels and thresholds, through the same
-/// <see cref="DriverConsistencyCache"/>) over the laps the session starts
-/// with ticked (<see cref="SessionViewModel.DefaultAnalysisLaps"/>), and
-/// sectors come from the saved track at this circuit.
-/// </summary>
 public sealed partial class RegionsViewModel : ObservableObject
 {
     private readonly SessionViewModel _a;
@@ -181,12 +132,6 @@ public sealed partial class RegionsViewModel : ObservableObject
     private bool _batch;
     private LogFile? _listedFor;
 
-    /// <summary>
-    /// Create the list for Session A. <paramref name="channelNames"/> gives a session's
-    /// driver-analysis channel names (for the GPS channels laps are cut with);
-    /// <paramref name="detectionInputs"/> gives what the Driver tab's analysis of Session A would
-    /// read for some laps (<see cref="DriverViewModel.DetectionInputs"/>), run through <paramref name="cache"/>.
-    /// </summary>
     public RegionsViewModel(
         SessionViewModel a,
         TrackStore store,
@@ -201,23 +146,17 @@ public sealed partial class RegionsViewModel : ObservableObject
         _cache = cache;
     }
 
-    /// <summary>Detected corners.</summary>
     public ObservableCollection<RegionItemViewModel> Corners { get; } = new();
 
-    /// <summary>Sectors of the saved track here.</summary>
     public ObservableCollection<RegionItemViewModel> Sectors { get; } = new();
 
-    /// <summary>Every row, corners first; a row's <see cref="RegionItemViewModel.Index"/> is its position here.</summary>
     public IEnumerable<RegionItemViewModel> Items => Corners.Concat(Sectors);
 
-    /// <summary>Raised when what the analyses should cover changed (a tick, or the reference toggle).</summary>
     public event Action? Changed;
 
-    /// <summary>Draw the whole-lap result behind a region's, for reference (one setting for the tabs that can).</summary>
     [ObservableProperty]
     private bool _showWholeLap = true;
 
-    /// <summary>What the tab now showing does with the ticks.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsUsed))]
     [NotifyPropertyChangedFor(nameof(Caption))]
@@ -226,35 +165,21 @@ public sealed partial class RegionsViewModel : ObservableObject
     /// <summary>The tab now showing uses the ticks; otherwise the selector is dimmed and the ticks wait for a tab that does.</summary>
     public bool IsUsed => Use != RegionUse.None;
 
-    /// <summary>What the ticks do on the tab now showing, where that needs saying.</summary>
     public string Caption => Use == RegionUse.None ? "Not used on this tab: it shows whole laps" : string.Empty;
 
-    /// <summary>The small map: the reference lap with the ticked regions coloured.</summary>
     [ObservableProperty]
     private TrackMapSpec? _mapSpec;
 
-    /// <summary>
-    /// The map's position marker: its one member is the map, and <see cref="ShowPosition"/> moves
-    /// the marker round the lap.
-    /// </summary>
     public CursorLinkGroup Position { get; } = new();
 
-    /// <summary>
-    /// Show on the map where something on the active tab is on the track (the cursor on the
-    /// traces, a hovered corner): <paramref name="lapFraction"/> of the way round the lap from the
-    /// start/finish line, or null to take the marker away.
-    /// </summary>
     public void ShowPosition(double? lapFraction) => Position.SetCursor(lapFraction);
 
-    /// <summary>Index of the row under the pointer, or -1; the map emphasises it.</summary>
     [ObservableProperty]
     private int _hoveredRegion = -1;
 
-    /// <summary>What the list is waiting for or missing, or empty.</summary>
     [ObservableProperty]
     private string _hint = "Load a session to pick regions";
 
-    /// <summary>Why there are no sectors, or empty when there are.</summary>
     [ObservableProperty]
     private string _sectorsHint = string.Empty;
 
@@ -262,21 +187,16 @@ public sealed partial class RegionsViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasSession;
 
-    /// <summary>There are corners to list.</summary>
     public bool HasCorners => Corners.Count > 0;
 
-    /// <summary>There are sectors to list.</summary>
     public bool HasSectors => Sectors.Count > 0;
 
-    /// <summary>Something is ticked.</summary>
     public bool HasSelection => Items.Any(i => i.IsSelected);
 
-    /// <summary>"Whole lap", or the ticked regions' names.</summary>
     public string Summary => Label().Length == 0 ? "Whole lap" : Label();
 
     partial void OnShowWholeLapChanged(bool value) => Changed?.Invoke();
 
-    /// <summary>The current choice, for a worker thread.</summary>
     public RegionSelection Selection()
     {
         var a = _channelNames(SessionSlot.A);
@@ -301,7 +221,6 @@ public sealed partial class RegionsViewModel : ObservableObject
         return names.Count <= 3 ? string.Join(" + ", names) : $"{names.Count} regions";
     }
 
-    /// <summary>Untick everything: back to whole laps.</summary>
     [RelayCommand]
     public void Clear()
     {
@@ -315,7 +234,6 @@ public sealed partial class RegionsViewModel : ObservableObject
         OnTicksChanged();
     }
 
-    /// <summary>Tick the region at <paramref name="index"/> and nothing else (a double click on its row).</summary>
     public void Solo(int index)
     {
         _batch = true;
@@ -328,7 +246,6 @@ public sealed partial class RegionsViewModel : ObservableObject
         OnTicksChanged();
     }
 
-    /// <summary>Flip the tick of the row at <paramref name="index"/> (a click on its dot on the map).</summary>
     public void Toggle(int index)
     {
         if (Items.ElementAtOrDefault(index) is { } item)
@@ -350,34 +267,23 @@ public sealed partial class RegionsViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    /// <summary>One region as listed: where it lies on the reference lap (sample indices) and its tooltip.</summary>
     private sealed record Listed(TrackRegion Region, int First, int Last, int Marker, string Tip, string Direction = "", string Speed = "");
 
-    /// <summary>What <see cref="Detect"/> found.</summary>
     private sealed record Detected(double[] Lat, double[] Lon, IReadOnlyList<Listed> Corners, IReadOnlyList<Listed> Sectors, string Hint, string SectorsHint);
 
-    /// <summary>The refresh last started (completed when none has been): what a caller that did not start it can wait for.</summary>
     public Task LastRefresh { get; private set; } = Task.CompletedTask;
 
-    /// <summary>
-    /// Rebuild the list for the session now loaded: detect its corners (on a
-    /// worker thread) and look up its track's sectors. Ticks do not carry over
-    /// to another session. For the same session again (its track's gates or
-    /// the Driver tab's thresholds were edited) the list stays up until the
-    /// new one is known, nothing happens when that is the same list, and
-    /// otherwise a tick is kept where its region is unchanged or, for a
-    /// corner, where there is still a corner at the same place. A result for
-    /// a session that has since been replaced is dropped.
-    /// </summary>
+    // Rebuild the list for the session now loaded: detect its corners (on a worker thread) and look up its track's
+    // sectors. Ticks do not carry over to another session. For the same session again (its track's gates or the
+    // Driver tab's thresholds were edited) the list stays up until the new one is known, nothing happens when that
+    // is the same list, and otherwise a tick is kept where its region is unchanged or, for a corner, where there
+    // is still a corner at the same place. A result for a session that has since been replaced is dropped.
     public Task RefreshAsync() => LastRefresh = RefreshCoreAsync();
 
-    /// <summary>How long <see cref="RefreshSoonAsync"/> waits for further changes.</summary>
     public TimeSpan Debounce { get; set; } = TimeSpan.FromMilliseconds(300);
 
-    /// <summary>
-    /// <see cref="RefreshAsync"/> after <see cref="Debounce"/>, once for a burst of calls: for
-    /// changes that arrive a keystroke at a time (a threshold or a channel name being typed).
-    /// </summary>
+    // `RefreshAsync` after `Debounce`, once for a burst of calls: for changes that arrive a keystroke at a time (a
+    // threshold or a channel name being typed).
     public Task RefreshSoonAsync() => LastRefresh = RefreshSoonCoreAsync();
 
     private async Task RefreshSoonCoreAsync()
@@ -590,11 +496,6 @@ public sealed partial class RegionsViewModel : ObservableObject
         return best;
     }
 
-    /// <summary>
-    /// The reference lap as an outline, the ticked regions coloured over it,
-    /// a clickable dot per region, and a highlight per region for the row
-    /// under the pointer.
-    /// </summary>
     private void BuildMap()
     {
         if (_x.Length < 2)

@@ -9,28 +9,14 @@ using InfernoAnalyzer.Core.Tracks;
 namespace InfernoAnalyzer.App.ViewModels;
 
 /// <summary>A tab's channel configuration as a page of the vehicle profile window.</summary>
-/// <param name="Header">The tab's header.</param>
-/// <param name="Config">The tab's config view model.</param>
 public sealed record ConfigSection(string Header, ChannelConfigViewModel Config);
 
-/// <summary>
-/// The window: two session slots, the analysis tabs, and the routing of
-/// session/selection events to the tabs (port of <c>InfernoAnalyzerApp</c>),
-/// plus what the shell around them needs: opening files, recent files, the
-/// vehicle profile editor and the settings that persist between runs.
-/// </summary>
 public sealed partial class MainWindowViewModel : ObservableObject
 {
-    /// <summary>File extensions the app opens.</summary>
     public static readonly string[] TelemetryExtensions = { ".xrk", ".xrz", ".ibt" };
 
     private readonly SettingsStore _settingsStore;
 
-    /// <summary>
-    /// Create the window model over <paramref name="profiles"/> and
-    /// <paramref name="tracks"/>. Without <paramref name="settings"/> nothing
-    /// is read from or written to disk (tests).
-    /// </summary>
     public MainWindowViewModel(ProfileStore? profiles = null, TrackStore? tracks = null, SettingsStore? settings = null)
     {
         Profiles = profiles ?? new ProfileStore();
@@ -96,68 +82,48 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Activate(null, _activeTab);
     }
 
-    /// <summary>Profile store shared by the sessions and tabs.</summary>
     public ProfileStore Profiles { get; }
 
-    /// <summary>The track regions of the session and which are ticked: one choice for every tab that uses regions.</summary>
     public RegionsViewModel Regions { get; }
 
-    /// <summary>The driver-consistency results in memory: one corner detection for the Driver tab and the region list.</summary>
     public DriverConsistencyCache DriverAnalyses { get; } = new();
 
-    /// <summary>Track store for the Sectors tab.</summary>
     public TrackStore TrackStore { get; }
 
-    /// <summary>What is remembered between runs.</summary>
     public AppSettings Settings => _settingsStore.Settings;
 
-    /// <summary>Primary session.</summary>
     public SessionViewModel SessionA { get; }
 
-    /// <summary>Comparison session.</summary>
     public SessionViewModel SessionB { get; }
 
-    /// <summary>The Time/Distance tab.</summary>
     public TimeDistanceViewModel TimeDistance { get; }
 
-    /// <summary>The Suspension tab.</summary>
     public SuspensionViewModel Suspension { get; }
 
-    /// <summary>The Roll Gradient tab.</summary>
     public RollGradientViewModel RollGradient { get; }
 
-    /// <summary>The Driver Consistency tab.</summary>
     public DriverViewModel Driver { get; }
 
-    /// <summary>The Tire Grip tab.</summary>
     public TireGripViewModel TireGrip { get; }
 
-    /// <summary>The Sectors tab.</summary>
     public SectorsViewModel Sectors { get; }
 
-    /// <summary>Analysis tabs in display order.</summary>
     public ObservableCollection<AnalysisTabViewModel> Tabs { get; }
 
-    /// <summary>Recently opened session files, newest first.</summary>
     public ObservableCollection<string> RecentFiles { get; }
 
-    /// <summary>The visible tab.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy))]
     private AnalysisTabViewModel _activeTab;
 
-    /// <summary>Whether the session sidebar is hidden, giving the charts the full width.</summary>
     [ObservableProperty]
     private bool _isSidebarCollapsed;
 
-    /// <summary>"System", "Light" or "Dark".</summary>
     [ObservableProperty]
     private string _theme;
 
-    /// <summary>True while a file is being read or the visible tab is computing.</summary>
     public bool IsBusy => SessionA.IsLoading || SessionB.IsLoading || ActiveTab.IsAnalyzing;
 
-    /// <summary>"Inferno Analyzer", followed by the loaded file names.</summary>
     public string WindowTitle
     {
         get
@@ -188,7 +154,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>The lap lists show the selection the tab works on, with colour keys when it draws one trace per lap.</summary>
     private void ShowTabLapSelection(AnalysisTabViewModel tab)
     {
         foreach (var session in new[] { SessionA, SessionB })
@@ -211,27 +176,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Show or hide the session sidebar.</summary>
     [RelayCommand]
     public void ToggleSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
 
-    /// <summary>Open a file into Session A with the platform dialog.</summary>
     [RelayCommand]
     public Task OpenSessionA() => SessionA.BrowseAsync();
 
-    /// <summary>Open a file into Session B with the platform dialog.</summary>
     [RelayCommand]
     public Task OpenSessionB() => SessionB.BrowseAsync();
 
-    /// <summary>Whether <paramref name="path"/> has one of the <see cref="TelemetryExtensions"/>.</summary>
     public static bool IsTelemetryFile(string? path) =>
         path is not null && TelemetryExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
 
-    /// <summary>
-    /// Open dropped or command-line files: one goes to <paramref name="target"/>
-    /// (Session A unless the drop landed on Session B's panel), two fill A
-    /// and B. Files beyond the second and files of other types are ignored.
-    /// </summary>
     public async Task OpenFilesAsync(IEnumerable<string> paths, SessionSlot target = SessionSlot.A)
     {
         var files = paths.Where(IsTelemetryFile).Take(2).ToList();
@@ -246,13 +202,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Open a recent file into Session A.</summary>
     [RelayCommand]
     public Task OpenRecent(string path) => SessionA.LoadFileAsync(path);
 
     private bool BothLoaded => SessionA.HasSession && SessionB.HasSession;
 
-    /// <summary>Exchange the two sessions (the comparison becomes the primary).</summary>
     [RelayCommand(CanExecute = nameof(BothLoaded))]
     public void SwapSessions()
     {
@@ -265,14 +219,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SessionB.Apply(logA, pathA);
     }
 
-    /// <summary>The tabs' channel configurations, as the pages of the vehicle profile window.</summary>
     public IReadOnlyList<ConfigSection> ConfigSections { get; }
 
-    /// <summary>The page shown in the vehicle profile window; follows the active tab.</summary>
     [ObservableProperty]
     private ConfigSection? _selectedConfigSection;
 
-    /// <summary>The session the vehicle profile window edits; every page follows it.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsProfileSessionA))]
     [NotifyPropertyChangedFor(nameof(IsProfileSessionB))]
@@ -287,7 +238,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Radio binding.</summary>
     public bool IsProfileSessionA
     {
         get => ProfileSession == SessionSlot.A;
@@ -300,7 +250,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Radio binding.</summary>
     public bool IsProfileSessionB
     {
         get => ProfileSession == SessionSlot.B;
@@ -313,7 +262,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Keep every page's Session B entries equal to Session A's.</summary>
     public bool SyncProfileWithA
     {
         get => ConfigSections.All(s => s.Config.SyncWithA);
@@ -328,7 +276,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Which vehicle the profile window is editing, e.g. "Logger 6701209 · Inferno 86 (Profile: Toyota 86 ZN6)".</summary>
     public string ProfileTarget
     {
         get
@@ -338,23 +285,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Raised when the vehicle profile window should be shown.</summary>
     public event Action? ProfileEditorRequested;
 
-    /// <summary>Open the vehicle profile window on the active tab's page.</summary>
     [RelayCommand]
     public void EditProfile() => ProfileEditorRequested?.Invoke();
 
-    /// <summary>Restore the package defaults on the shown page.</summary>
     [RelayCommand]
     public void ResetConfigSection() => SelectedConfigSection?.Config.Reset();
 
-    /// <summary>
-    /// Save a vehicle profile for the session the profile window is editing
-    /// (A, or B when selected): every tab's channel names merged, the
-    /// Suspension tab's motion ratios and the Roll Gradient tab's track
-    /// widths, under the logger ID and vehicle name, as the Python app does.
-    /// </summary>
     [RelayCommand]
     public void SaveProfile()
     {
@@ -393,13 +331,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ActiveTab.SetStatus($"Profile saved for {ident}", StatusKind.Done);
     }
 
-    /// <summary>
-    /// Rebuild the region list for Session A. Not awaited by its callers (a session load does not
-    /// wait for corner detection), so a failure goes to the UI thread's exception handler from here.
-    /// </summary>
+    // Rebuild the region list for Session A. Not awaited by its callers (a session load does not wait for corner
+    // detection), so a failure goes to the UI thread's exception handler from here.
     private async void RefreshRegions() => await Regions.RefreshAsync();
 
-    /// <summary>As <see cref="RefreshRegions"/>, once for a burst of changes.</summary>
     private async void RefreshRegionsSoon() => await Regions.RefreshSoonAsync();
 
     private void OnSessionLoaded(SessionViewModel session)
@@ -452,7 +387,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Write what should survive a restart into <see cref="Settings"/> and save them.</summary>
     public void SaveSettings()
     {
         Settings.SidebarCollapsed = IsSidebarCollapsed;

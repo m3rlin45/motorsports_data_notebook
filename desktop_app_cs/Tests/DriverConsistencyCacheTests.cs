@@ -4,7 +4,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The shared driver-consistency results: one run of the kernel per distinct set of inputs.</summary>
 public class DriverConsistencyCacheTests
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");

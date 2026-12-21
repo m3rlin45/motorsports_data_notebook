@@ -5,19 +5,14 @@ using ScottPlot.Interactivity.UserActions;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// Input responses for a chart: dragging or wheeling over the data area
-/// only ever moves the x-axis; the y-axis is adjusted by dragging or wheeling
-/// over the axis itself. ScottPlot's own <c>LockY</c> flags would also lock
-/// the axis drag, so the lock is decided per gesture from where it starts.
-/// ScottPlot's other defaults are removed: the surfaces handle double-click
-/// (reset the view) and the keyboard themselves, and the app supplies the
-/// context menu, so a stray double-click never brings up ScottPlot's
-/// benchmark overlay and middle-click never autoscales onto the context laps.
-/// </summary>
+// Input responses for a chart: dragging or wheeling over the data area only ever moves the x-axis; the y-axis is
+// adjusted by dragging or wheeling over the axis itself. ScottPlot's own `LockY` flags would also lock the axis
+// drag, so the lock is decided per gesture from where it starts. ScottPlot's other defaults are removed: the
+// surfaces handle double-click (reset the view) and the keyboard themselves, and the app supplies the context
+// menu, so a stray double-click never brings up ScottPlot's benchmark overlay and middle-click never autoscales
+// onto the context laps.
 internal static class DataAreaInput
 {
-    /// <summary>Replace the default pan/zoom responses of <paramref name="processor"/>.</summary>
     public static void Install(UserInputProcessor processor)
     {
         processor.RemoveAll<MouseDragPan>();
@@ -32,10 +27,8 @@ internal static class DataAreaInput
         processor.UserActionResponses.Add(new XOnlyWheelZoom());
     }
 
-    /// <summary>
-    /// Gestures for a map: ScottPlot's own drag-pan, drag-zoom and wheel zoom
-    /// on both axes, without its other defaults.
-    /// </summary>
+    // Gestures for a map: ScottPlot's own drag-pan, drag-zoom and wheel zoom on both axes, without its other
+    // defaults.
     public static void InstallFree(UserInputProcessor processor) => RemoveExtras(processor);
 
     private static void RemoveExtras(UserInputProcessor processor)
@@ -47,17 +40,12 @@ internal static class DataAreaInput
         processor.RemoveAll<KeyboardAutoscale>();
     }
 
-    /// <summary>True when <paramref name="pixel"/> is over the data area rather than an axis.</summary>
     private static bool IsDataArea(IPlotControl control, Pixel pixel)
     {
         var plot = control.GetPlotAtPixel(pixel);
         return plot is not null && plot.GetAxis(pixel) is null;
     }
 
-    /// <summary>
-    /// Wraps a drag response and flips its y-lock on every button press
-    /// according to where the drag starts.
-    /// </summary>
     private sealed class LockYInDataArea : IUserActionResponse
     {
         private readonly IUserActionResponse _inner;
@@ -84,10 +72,6 @@ internal static class DataAreaInput
         public void ResetState(IPlotControl plotControl) => _inner.ResetState(plotControl);
     }
 
-    /// <summary>
-    /// Mouse wheel: over the data area zooms x only; over an axis zooms that
-    /// axis (ScottPlot's default behaviour, delegated).
-    /// </summary>
     private sealed class XOnlyWheelZoom : IUserActionResponse
     {
         private const double ZoomFraction = 0.15;

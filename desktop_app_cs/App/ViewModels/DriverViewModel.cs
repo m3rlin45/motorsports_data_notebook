@@ -12,12 +12,10 @@ namespace InfernoAnalyzer.App.ViewModels;
 /// <summary>Corner-detection and throttle-acceptance thresholds as validated text fields.</summary>
 public sealed partial class DriverThresholdsViewModel : ObservableObject
 {
-    /// <summary>Python defaults.</summary>
     public const double DefaultCornerThreshold = 0.006;
     public const double DefaultThrottleThreshold = 98.0;
     public const double DefaultSustainMs = 500.0;
 
-    /// <summary>Create with the defaults; <paramref name="onChanged"/> is called when the user edits a field.</summary>
     public DriverThresholdsViewModel(Action onChanged)
     {
         CornerThreshold = new NumericFieldViewModel("Corner detection threshold", "0.###", min: 0, minExclusive: true, onChanged: onChanged);
@@ -26,23 +24,17 @@ public sealed partial class DriverThresholdsViewModel : ObservableObject
         Reset();
     }
 
-    /// <summary>Corner curvature threshold, 1/m.</summary>
     public NumericFieldViewModel CornerThreshold { get; }
 
-    /// <summary>Full-throttle threshold, %.</summary>
     public NumericFieldViewModel ThrottleThreshold { get; }
 
-    /// <summary>Sustain time, ms.</summary>
     public NumericFieldViewModel SustainMs { get; }
 
-    /// <summary>The three fields.</summary>
     public IEnumerable<NumericFieldViewModel> Fields => new[] { CornerThreshold, ThrottleThreshold, SustainMs };
 
-    /// <summary>Whether the fields can be edited.</summary>
     [ObservableProperty]
     private bool _isEditable = true;
 
-    /// <summary>Restore the defaults silently.</summary>
     public void Reset()
     {
         CornerThreshold.Set(DefaultCornerThreshold);
@@ -50,7 +42,6 @@ public sealed partial class DriverThresholdsViewModel : ObservableObject
         SustainMs.Set(DefaultSustainMs);
     }
 
-    /// <summary>Copy from another instance silently.</summary>
     public void CopyFrom(DriverThresholdsViewModel other)
     {
         CornerThreshold.CopyFrom(other.CornerThreshold);
@@ -59,10 +50,8 @@ public sealed partial class DriverThresholdsViewModel : ObservableObject
     }
 }
 
-/// <summary>Driver tab config: throttle/brake/lateral/GPS channels and thresholds per session.</summary>
 public sealed class DriverConfigViewModel : ChannelConfigViewModel
 {
-    /// <summary>Create the config.</summary>
     public DriverConfigViewModel()
         : base(new[]
         {
@@ -74,19 +63,14 @@ public sealed class DriverConfigViewModel : ChannelConfigViewModel
         ThresholdsB = new DriverThresholdsViewModel(() => OnThresholdsChanged(SessionSlot.B)) { IsEditable = false };
     }
 
-    /// <summary>Session A thresholds.</summary>
     public DriverThresholdsViewModel ThresholdsA { get; }
 
-    /// <summary>Session B thresholds.</summary>
     public DriverThresholdsViewModel ThresholdsB { get; }
 
-    /// <summary>The thresholds being shown/edited.</summary>
     public DriverThresholdsViewModel Thresholds => ActiveSession == SessionSlot.B ? ThresholdsB : ThresholdsA;
 
-    /// <summary>Raised when thresholds change.</summary>
     public event Action? ThresholdsChanged;
 
-    /// <summary>Thresholds for a session (B follows A while synced).</summary>
     public DriverThresholdsViewModel GetThresholds(SessionSlot session) => session == SessionSlot.B && !SyncWithA ? ThresholdsB : ThresholdsA;
 
     private void OnThresholdsChanged(SessionSlot session)
@@ -99,17 +83,13 @@ public sealed class DriverConfigViewModel : ChannelConfigViewModel
         ThresholdsChanged?.Invoke();
     }
 
-    /// <inheritdoc />
     protected override IEnumerable<NumericFieldViewModel> NumericFields(SessionSlot session) =>
         (session == SessionSlot.B ? ThresholdsB : ThresholdsA).Fields;
 
-    /// <inheritdoc />
     protected override void CopyExtrasAToB() => ThresholdsB.CopyFrom(ThresholdsA);
 
-    /// <inheritdoc />
     protected override void OnSyncChanged(bool synced) => ThresholdsB.IsEditable = !synced;
 
-    /// <inheritdoc />
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
@@ -120,23 +100,17 @@ public sealed class DriverConfigViewModel : ChannelConfigViewModel
     }
 }
 
-/// <summary>A corner in the selector list.</summary>
 public sealed record CornerChoice(int Index, string Label);
 
-/// <summary>The three driver views.</summary>
 public enum DriverViewMode
 {
-    /// <summary>Per-corner box plots.</summary>
     Summary,
 
-    /// <summary>Multi-lap overlay of one corner.</summary>
     Detail,
 
-    /// <summary>Track map with segments.</summary>
     Map,
 }
 
-/// <summary>Builds the driver figures and tables from <see cref="DriverConsistencyResult"/>s.</summary>
 public static class DriverChartBuilder
 {
     private const string Blue = ChartColors.SessionA;
@@ -147,7 +121,6 @@ public static class DriverChartBuilder
 
     private static string CornerLabel(Corner c) => $"{c.Name} ({c.Direction})";
 
-    /// <summary>The <c>_box_stats_text</c> tooltip.</summary>
     public static string BoxStatsText(IReadOnlyList<double> values, string cornerName, string unit, string label = "")
     {
         var box = BoxSpec.From(0, values, Blue, string.Empty);
@@ -161,7 +134,6 @@ public static class DriverChartBuilder
         return values.Select(v => v - mean).ToArray();
     }
 
-    /// <summary><c>draw_summary</c>: BP offset, throttle acceptance and exit speed boxes per corner.</summary>
     public static BoxPlotSpec Summary(DriverConsistencyResult a, DriverConsistencyResult? b, string labelA, string labelB)
     {
         var corners = a.CornerData;
@@ -244,13 +216,6 @@ public static class DriverChartBuilder
         return new BoxPlotSpec(title, panels, positions, labels, bands, legend);
     }
 
-    /// <summary>
-    /// <c>draw_detail</c>: throttle, brake and lateral G of every lap through
-    /// one corner, with the brake/entry/apex/exit lines. Each lap is drawn in
-    /// the style its row of the lap list shows (<paramref name="styles"/>),
-    /// so the list is the legend; <paramref name="viewKey"/> keeps the zoom
-    /// while the same corner is re-analysed.
-    /// </summary>
     public static StripChartSpec Detail(CornerConsistency cd, IReadOnlyDictionary<int, LapStyle>? styles = null, string? viewKey = null)
     {
         var traces = cd.LapTraces;
@@ -286,12 +251,6 @@ public static class DriverChartBuilder
         return new StripChartSpec(panels, XAxisMode.Distance, markers, new XRange(start, end), Legend: false, ViewKey: viewKey);
     }
 
-    /// <summary>
-    /// <c>draw_track_map</c>: the reference lap as a neutral outline with the
-    /// braking and acceleration zones coloured over it, apex labels (clickable:
-    /// their id is the corner's index) and gold stars on the top-3
-    /// opportunity corners.
-    /// </summary>
     public static TrackMapSpec Map(DriverConsistencyResult r)
     {
         var (x, y) = Corners.GpsToLocalXy(r.RefLat, r.RefLon);
@@ -344,12 +303,6 @@ public static class DriverChartBuilder
         return new TrackMapSpec("Click a corner to see its laps", paths, points);
     }
 
-    /// <summary>
-    /// The small map under the corner list: the reference lap as an outline with a dot at every apex
-    /// (clickable, id = the corner's index) and, per corner, the stretch from where its braking starts
-    /// to where its acceleration ends, which the view shows for the corner under the pointer in the
-    /// box plots or selected in the list.
-    /// </summary>
     public static TrackMapSpec MiniMap(DriverConsistencyResult r)
     {
         var (x, y) = Corners.GpsToLocalXy(r.RefLat, r.RefLon);
@@ -384,7 +337,6 @@ public static class DriverChartBuilder
         return new TrackMapSpec(string.Empty, paths, points, highlights, Compact: true);
     }
 
-    /// <summary>The stats panel tables: entry consistency and corner speed / exit.</summary>
     public static List<StatsTable> Tables(DriverConsistencyResult a, DriverConsistencyResult? b)
     {
         static string Opt(bool has, double v) => has ? v.ToString("0.0", CultureInfo.InvariantCulture) : "N/A";
@@ -419,7 +371,6 @@ public static class DriverChartBuilder
     }
 }
 
-/// <summary>The Driver Consistency tab.</summary>
 public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewModel.Parameters, DriverViewModel.Result>
 {
     private readonly SessionViewModel _a;
@@ -433,7 +384,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
     private bool _autoThrottleB;
     private bool _keepViewMode;
 
-    /// <summary>Create the tab over the two session slots.</summary>
     public DriverViewModel(SessionViewModel a, SessionViewModel b, DriverConsistencyCache? cache = null)
     {
         _cache = cache ?? new DriverConsistencyCache();
@@ -449,28 +399,20 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         };
     }
 
-    /// <inheritdoc />
     public override string Header => "Driver Consistency";
 
-    /// <summary>Channels and thresholds.</summary>
     public DriverConfigViewModel DriverConfig { get; }
 
-    /// <inheritdoc />
     public override object? Config => DriverConfig;
 
-    /// <inheritdoc />
     public override bool HasStats => true;
 
-    /// <inheritdoc />
     public override bool UsesLapColors => ViewMode == DriverViewMode.Detail;
 
-    /// <inheritdoc />
     public override IReadOnlyList<TabCommand> Commands { get; }
 
-    /// <summary>Corners of the current result, for the selector.</summary>
     public ObservableCollection<CornerChoice> Corners { get; } = new();
 
-    /// <summary>Which figure is shown.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSummary))]
     [NotifyPropertyChangedFor(nameof(IsDetail))]
@@ -478,7 +420,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
     [NotifyPropertyChangedFor(nameof(UsesLapColors))]
     private DriverViewMode _viewMode = DriverViewMode.Summary;
 
-    /// <summary>Radio binding.</summary>
     public bool IsSummary
     {
         get => ViewMode == DriverViewMode.Summary;
@@ -491,7 +432,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         }
     }
 
-    /// <summary>Radio binding.</summary>
     public bool IsDetail
     {
         get => ViewMode == DriverViewMode.Detail;
@@ -504,7 +444,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         }
     }
 
-    /// <summary>Radio binding.</summary>
     public bool IsMap
     {
         get => ViewMode == DriverViewMode.Map;
@@ -517,11 +456,9 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         }
     }
 
-    /// <summary>Return to the summary (Esc).</summary>
     [RelayCommand]
     public void ShowSummary() => ViewMode = DriverViewMode.Summary;
 
-    /// <summary>The corner shown in the detail view.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HighlightedCorner))]
     private CornerChoice? _selectedCorner;
@@ -536,11 +473,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         UpdateDetail();
     }
 
-    /// <summary>
-    /// Show the laps through corner <paramref name="index"/>: what a click
-    /// on its box in the summary, its apex on the map or its row in the list
-    /// does. Works for the corner that is already selected too.
-    /// </summary>
     public void OpenCorner(int index)
     {
         // By the corner's own index, not its row: the list holds only the corners inside the ticked regions.
@@ -553,34 +485,24 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         ViewMode = DriverViewMode.Detail;
     }
 
-    /// <summary>
-    /// The corner drawn in column <paramref name="column"/> of the box plots (what the summary
-    /// chart reports for a hover or a click), or -1: the columns are the shown corners only.
-    /// </summary>
     public int CornerAtColumn(int column) => column >= 0 && column < _shownCorners.Count ? _shownCorners[column] : -1;
 
-    /// <summary>Box plots.</summary>
     [ObservableProperty]
     private BoxPlotSpec? _summarySpec;
 
-    /// <summary>Overlay for the selected corner.</summary>
     [ObservableProperty]
     private StripChartSpec? _detailSpec;
 
-    /// <summary>Track map.</summary>
     [ObservableProperty]
     private TrackMapSpec? _mapSpec;
 
-    /// <summary>The small map under the corner list.</summary>
     [ObservableProperty]
     private TrackMapSpec? _miniMapSpec;
 
-    /// <summary>Index of the corner under the pointer in the box plots, or -1 (set by the view).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HighlightedCorner))]
     private int _hoveredCorner = -1;
 
-    /// <summary>The detail view's cursor: where it is on the track goes to the sidebar's map.</summary>
     public CursorLinkGroup DetailCursor { get; } = new();
 
     /// <summary>How far round the reference lap <paramref name="distance"/> (metres along it) is, 0 to 1; null without a result.</summary>
@@ -598,17 +520,13 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
     partial void OnHoveredCornerChanged(int value) =>
         RaiseTrackPosition(value >= 0 && _result is { } r && value < r.A.Corners.Count ? LapFraction(r.A.Corners[value].ApexDist) : null);
 
-    /// <summary>
-    /// The corner the small map emphasises: the one under the pointer in the box plots, otherwise
-    /// the one selected in the list; -1 when there is none.
-    /// </summary>
+    // The corner the small map emphasises: the one under the pointer in the box plots, otherwise the one selected
+    // in the list; -1 when there is none.
     public int HighlightedCorner => HoveredCorner >= 0 ? HoveredCorner : SelectedCorner?.Index ?? -1;
 
-    /// <summary>Stats tables.</summary>
     [ObservableProperty]
     private IReadOnlyList<StatsTable> _stats = Array.Empty<StatsTable>();
 
-    /// <inheritdoc />
     public override void OnSessionLoaded()
     {
         DriverConfig.OnSessionsChanged(_a, _b);
@@ -632,11 +550,8 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         OnSelectionChanged();
     }
 
-    /// <summary>
-    /// Throttle threshold = 95 % of the channel's 95th percentile, rounded to
-    /// 0.1 (<c>_auto_set_throttle_threshold</c>); null when the channel is
-    /// missing or never opens.
-    /// </summary>
+    // Throttle threshold = 95 % of the channel's 95th percentile, rounded to 0.1 (`_auto_set_throttle_threshold`);
+    // null when the channel is missing or never opens.
     public static double? AutoThrottleThreshold(LogFile log, string throttleChannel)
     {
         if (!log.TryGetChannel(throttleChannel, out var channel) || channel.Length == 0)
@@ -648,7 +563,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         return peak <= 0 ? null : Math.Round(peak * 0.95, 1, MidpointRounding.ToEven);
     }
 
-    /// <summary>One session's inputs.</summary>
     public sealed record SessionInputs(
         LogFile Log,
         List<int> Laps,
@@ -661,21 +575,12 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         string? Path,
         IReadOnlyDictionary<int, LapStyle> Styles);
 
-    /// <summary>
-    /// Everything one analysis reads, snapshotted on the UI thread.
-    /// <paramref name="BFollowsA"/>: B shares A's thresholds, the derived
-    /// throttle threshold included.
-    /// </summary>
-    /// <param name="A">Session A's inputs.</param>
-    /// <param name="B">Session B's, in a comparison.</param>
-    /// <param name="BFollowsA">B shares A's thresholds.</param>
-    /// <param name="Regions">The ticked track regions: only the corners inside them are shown (none ticked: every corner).</param>
+    // Everything one analysis reads, snapshotted on the UI thread. `BFollowsA`: B shares A's thresholds, the
+    // derived throttle threshold included.
     public sealed record Parameters(SessionInputs A, SessionInputs? B, bool BFollowsA, RegionSelection Regions);
 
-    /// <inheritdoc />
     public override RegionUse RegionUse => RegionUse.Filter;
 
-    /// <summary>The results, and the throttle thresholds they were computed with (derived ones included).</summary>
     public sealed record Result(DriverConsistencyResult A, double ThrottleA, DriverConsistencyResult? B, double ThrottleB);
 
     private SessionInputs Inputs(SessionViewModel session, SessionSlot slot, List<int> laps, bool autoThrottle)
@@ -694,7 +599,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
             laps.Where(n => session.StyleOf(n) is not null).ToDictionary(n => n, n => session.StyleOf(n)!.Value));
     }
 
-    /// <inheritdoc />
     protected override Parameters? GetParameters()
     {
         if (_a.Log is null)
@@ -724,27 +628,20 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
             RegionSnapshot());
     }
 
-    /// <summary>
-    /// What this tab's analysis of Session A would read for <paramref name="laps"/> now: its
-    /// channel names and thresholds (UI thread). Null without a session or with an invalid
-    /// threshold. The region list detects its corners from this, so that a "Turn 3" there is the
-    /// tab's Turn 3.
-    /// </summary>
+    // What this tab's analysis of Session A would read for `laps` now: its channel names and thresholds (UI
+    // thread). Null without a session or with an invalid threshold. The region list detects its corners from this,
+    // so that a "Turn 3" there is the tab's Turn 3.
     public SessionInputs? DetectionInputs(List<int> laps) =>
         _a.Log is null || laps.Count == 0 || DriverConfig.FirstError(SessionSlot.A) is not null ? null : Inputs(_a, SessionSlot.A, laps, _autoThrottleA);
 
-    /// <summary>
-    /// The driver-consistency analysis of one session (worker thread), with the throttle
-    /// threshold derived from the session where <paramref name="s"/> asks for that; through
-    /// <paramref name="cache"/>, so the same inputs are computed once.
-    /// </summary>
+    // The driver-consistency analysis of one session (worker thread), with the throttle threshold derived from the
+    // session where `s` asks for that; through `cache`, so the same inputs are computed once.
     public static (DriverConsistencyResult Result, double Throttle) Run(SessionInputs s, DriverConsistencyCache cache, CancellationToken cancellation)
     {
         var throttle = s.AutoThrottle && AutoThrottleThreshold(s.Log, s.Names["throttle"]) is { } auto ? auto : s.ThrottleThreshold;
         return (cache.Analyze(s.Log, s.Laps, s.Names, s.CornerThreshold, throttle, s.SustainMs, cancellation), throttle);
     }
 
-    /// <inheritdoc />
     protected override Result Analyze(Parameters p, CancellationToken cancellation)
     {
         (DriverConsistencyResult Result, double Throttle) Run(SessionInputs s, CancellationToken cancellation) => DriverViewModel.Run(s, _cache, cancellation);
@@ -759,7 +656,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
         return new Result(a.Result, a.Throttle, b.Result, b.Throttle);
     }
 
-    /// <inheritdoc />
     protected override void Display(Parameters p, Result result)
     {
         _result = result;
@@ -833,7 +729,6 @@ public sealed partial class DriverViewModel : AnalysisTabViewModel<DriverViewMod
             totalTa > 0 ? StatusKind.Done : StatusKind.Hint);
     }
 
-    /// <inheritdoc />
     protected override void ClearDisplay()
     {
         _result = null;

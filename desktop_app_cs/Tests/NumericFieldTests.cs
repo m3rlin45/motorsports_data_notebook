@@ -3,7 +3,6 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Numeric inputs: what counts as a number, and that a bad one is reported instead of replaced.</summary>
 public class NumericFieldTests
 {
     [Fact]

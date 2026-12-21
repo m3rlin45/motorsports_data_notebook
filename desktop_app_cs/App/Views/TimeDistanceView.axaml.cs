@@ -5,18 +5,11 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.App.Views;
 
-/// <summary>
-/// The Time/Distance tab: the channel picker beside the strip chart. The
-/// code here is the keyboard and pointer handling that has no binding form:
-/// the search box's Enter and Esc, Space on the channel lists, and dragging a
-/// shown channel to another panel position.
-/// </summary>
 public partial class TimeDistanceView : UserControl
 {
     private TimeDistanceViewModel? _viewModel;
     private int _dragIndex = -1;
 
-    /// <summary>Create the view.</summary>
     public TimeDistanceView()
     {
         InitializeComponent();
@@ -70,7 +63,6 @@ public partial class TimeDistanceView : UserControl
         }
     }
 
-    /// <summary>Space ticks or unticks the highlighted channel.</summary>
     private static void OnListKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Space && e.Source is not CheckBox && sender is ListBox { SelectedItem: ChannelChoiceViewModel channel })

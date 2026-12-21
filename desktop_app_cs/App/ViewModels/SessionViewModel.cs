@@ -7,22 +7,17 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>The two session slots.</summary>
 public enum SessionSlot
 {
-    /// <summary>The primary session.</summary>
     A,
 
-    /// <summary>The comparison session.</summary>
     B,
 }
 
-/// <summary>One lap row with its checkbox.</summary>
 public sealed partial class LapItemViewModel : ObservableObject
 {
     private readonly Action<LapItemViewModel> _onToggled;
 
-    /// <summary>Create a row for <paramref name="lap"/>; <paramref name="gapS"/> is its time behind the session's best lap.</summary>
     public LapItemViewModel(Lap lap, double? gapS, Action<LapItemViewModel> onToggled)
     {
         Lap = lap;
@@ -36,35 +31,23 @@ public sealed partial class LapItemViewModel : ObservableObject
         };
     }
 
-    /// <summary>The lap.</summary>
     public Lap Lap { get; }
 
-    /// <summary>Lap number.</summary>
     public int Num => Lap.Num;
 
-    /// <summary>"Lap 14".</summary>
     public string Name => $"Lap {Lap.Num}";
 
-    /// <summary>"2:05.056".</summary>
     public string TimeText => FormatLapTime(Lap.LapTimeS);
 
-    /// <summary>"best" for the fastest lap, "+0.412" for the others, empty for a lap without a time.</summary>
     public string GapText { get; }
 
-    /// <summary>Whether this is the session's fastest lap.</summary>
     public bool IsBest { get; }
 
-    /// <summary>
-    /// How the lap's trace is drawn (colour and dash), shown as the key
-    /// beside the row so the lap list is the legend; null when the lap is
-    /// not selected or the active tab draws no per-lap traces.
-    /// </summary>
     [ObservableProperty]
     private LapStyle? _style;
 
     private bool _isSelected;
 
-    /// <summary>Checkbox state; toggling it raises the panel's selection callback.</summary>
     public bool IsSelected
     {
         get => _isSelected;
@@ -77,10 +60,8 @@ public sealed partial class LapItemViewModel : ObservableObject
         }
     }
 
-    /// <summary>Set the checkbox without raising the selection callback.</summary>
     public void SetSelectedSilently(bool value) => SetProperty(ref _isSelected, value, nameof(IsSelected));
 
-    /// <summary>m:ss.sss, as the Python app shows it.</summary>
     public static string FormatLapTime(double seconds)
     {
         var minutes = (int)(seconds / 60);
@@ -88,15 +69,6 @@ public sealed partial class LapItemViewModel : ObservableObject
     }
 }
 
-/// <summary>
-/// A session slot (A or B): loads a file, resolves its profile, lists laps
-/// with checkboxes and the Best / Top 103 % / All / None selectors; port of
-/// the Python <c>SessionPanel</c>. A session keeps one lap selection per
-/// <see cref="LapScope"/>: the laps overlaid as traces and the laps the
-/// statistical tabs aggregate are different questions, so switching tabs
-/// swaps which selection the checkboxes show instead of making the user
-/// re-pick.
-/// </summary>
 public sealed partial class SessionViewModel : ObservableObject
 {
     private readonly ProfileStore _profiles;
@@ -107,7 +79,6 @@ public sealed partial class SessionViewModel : ObservableObject
         [LapScope.Traces] = new HashSet<int>(),
     };
 
-    /// <summary>Create slot <paramref name="slot"/> titled <paramref name="title"/>.</summary>
     public SessionViewModel(string title, ProfileStore profiles, SessionSlot slot = SessionSlot.A, LapStyleAllocator? styles = null)
     {
         Title = title;
@@ -117,87 +88,61 @@ public sealed partial class SessionViewModel : ObservableObject
         _styles.Changed += ShowLapStyles; // the other session's selection can move this one's laps to other styles
     }
 
-    /// <summary>Panel title, e.g. "Session A".</summary>
     public string Title { get; }
 
-    /// <summary>Which slot this is.</summary>
     public SessionSlot Slot { get; }
 
-    /// <summary>Raised after a file loads successfully and after the session closes.</summary>
     public event Action? SessionLoaded;
 
-    /// <summary>Raised when the lap selection of a scope changes.</summary>
     public event Action<LapScope>? SelectionChanged;
 
-    /// <summary>
-    /// Opens the platform file picker and returns the chosen path (null:
-    /// cancelled). Supplied by the view; null in tests and headless use.
-    /// </summary>
     public Func<Task<string?>>? PickFile { get; set; }
 
-    /// <summary>The loaded session, or null.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSession))]
     [NotifyCanExecuteChangedFor(nameof(CloseCommand))]
     private LogFile? _log;
 
-    /// <summary>Path of the loaded file.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FileName))]
     private string? _filePath;
 
-    /// <summary>Logger, vehicle and driver of the loaded file, e.g. "Logger 6701209 · Inferno 86 · A Driver".</summary>
     [ObservableProperty]
     private string _details = string.Empty;
 
-    /// <summary>Why the last load failed, or empty.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
     private string _error = string.Empty;
 
-    /// <summary>True while a file is being parsed.</summary>
     [ObservableProperty]
     private bool _isLoading;
 
-    /// <summary>The vehicle profile resolved for the session, or null.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProfileName))]
     private VehicleProfile? _profile;
 
-    /// <summary>Whether the active tab draws per-lap traces, so selected laps show their colour key.</summary>
     [ObservableProperty]
     private bool _showLapColors;
 
     partial void OnShowLapColorsChanged(bool value) => Restyle();
 
-    /// <summary>Logger ID from the file metadata.</summary>
     public string? LoggerId { get; private set; }
 
     /// <summary>Vehicle name from the metadata or Race Studio file name.</summary>
     public string? VehicleName { get; private set; }
 
-    /// <summary>Whether a session is loaded.</summary>
     public bool HasSession => Log is not null;
 
-    /// <summary>Whether the last load failed.</summary>
     public bool HasError => Error.Length > 0;
 
-    /// <summary>Name of the loaded file, or empty.</summary>
     public string FileName => FilePath is null ? string.Empty : Path.GetFileName(FilePath);
 
-    /// <summary>"Profile: Toyota 86 ZN6", or a note that the defaults are in use.</summary>
     public string ProfileName => Profile is null ? "No vehicle profile (default channel names)" : $"Profile: {Profile.Name}";
 
-    /// <summary>Lap rows.</summary>
     public ObservableCollection<LapItemViewModel> Laps { get; } = new();
 
     private LapScope _scope = LapScope.Analysis;
 
-    /// <summary>
-    /// Which selection the checkboxes show and edit. Switching it swaps the
-    /// ticks; it does not raise <see cref="SelectionChanged"/>, since neither
-    /// selection changed.
-    /// </summary>
     public LapScope Scope
     {
         get => _scope;
@@ -210,19 +155,14 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    /// <summary>Selected lap numbers of the shown scope, in table order.</summary>
     public List<int> SelectedLaps => SelectedIn(Scope);
 
-    /// <summary>Selected lap numbers of <paramref name="scope"/>, in table order.</summary>
     public List<int> SelectedIn(LapScope scope) => Laps.Where(l => _selected[scope].Contains(l.Num)).Select(l => l.Num).ToList();
 
-    /// <summary>File name without extension, or "Session".</summary>
     public string SessionLabel => FilePath is null ? "Session" : Path.GetFileNameWithoutExtension(FilePath);
 
-    /// <summary>The style of lap <paramref name="num"/>'s trace, or null when it is not selected in any scope.</summary>
     public LapStyle? StyleOf(int num) => _styles.Get(Slot.ToString(), num);
 
-    /// <summary>Pick a file with the platform dialog and load it.</summary>
     [RelayCommand]
     public async Task BrowseAsync()
     {
@@ -255,7 +195,6 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    /// <summary>Unload the session.</summary>
     [RelayCommand(CanExecute = nameof(HasSession))]
     public void Close()
     {
@@ -264,11 +203,6 @@ public sealed partial class SessionViewModel : ObservableObject
         SessionLoaded?.Invoke();
     }
 
-    /// <summary>
-    /// The laps the statistical tabs start with, in lap order: every timed lap within 103 % of the
-    /// fastest. Also the laps a session's track regions are detected from, so that with the
-    /// default ticks the region list and the Driver tab read the same corners off the same laps.
-    /// </summary>
     public static List<int> DefaultAnalysisLaps(LogFile log) =>
         LapSelection.GetTopLaps(log.Laps).Select(l => l.Num).ToList();
 
@@ -289,7 +223,6 @@ public sealed partial class SessionViewModel : ObservableObject
         _styles.Assign(Slot.ToString(), Array.Empty<int>(), Array.Empty<int>());
     }
 
-    /// <summary>Use an already-loaded session (tests, demo mode).</summary>
     public void Apply(LogFile log, string path)
     {
         Error = string.Empty;
@@ -343,7 +276,6 @@ public sealed partial class SessionViewModel : ObservableObject
         SelectionChanged?.Invoke(LapScope.Traces);
     }
 
-    /// <summary>Tick the rows of the current scope and refresh the colour keys.</summary>
     private void ShowScope()
     {
         var selected = _selected[Scope];
@@ -355,10 +287,6 @@ public sealed partial class SessionViewModel : ObservableObject
         Restyle();
     }
 
-    /// <summary>
-    /// Re-allocate the lap styles (fastest first, so the best lap takes the
-    /// first hue) and show them on the selected rows.
-    /// </summary>
     private void Restyle()
     {
         var times = Laps.ToDictionary(l => l.Num, l => l.Lap.LapTimeS > 0 ? l.Lap.LapTimeS : double.MaxValue);
@@ -369,7 +297,6 @@ public sealed partial class SessionViewModel : ObservableObject
             _selected[LapScope.Analysis].OrderBy(Rank).ToList());
     }
 
-    /// <summary>Show each selected row's current style as its colour key.</summary>
     private void ShowLapStyles()
     {
         foreach (var lap in Laps)
@@ -400,15 +327,12 @@ public sealed partial class SessionViewModel : ObservableObject
         SelectionChanged?.Invoke(Scope);
     }
 
-    /// <summary>Select every lap.</summary>
     [RelayCommand]
     public void SelectAll() => SetAll(_ => true);
 
-    /// <summary>Deselect every lap.</summary>
     [RelayCommand]
     public void SelectNone() => SetAll(_ => false);
 
-    /// <summary>Select only the fastest lap.</summary>
     [RelayCommand]
     public void SelectBest()
     {
@@ -416,7 +340,6 @@ public sealed partial class SessionViewModel : ObservableObject
         SetAll(l => l.Num == best?.Num);
     }
 
-    /// <summary>Select the laps within 103 % of the fastest.</summary>
     [RelayCommand]
     public void SelectTop103()
     {

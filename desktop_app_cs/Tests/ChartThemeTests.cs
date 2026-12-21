@@ -2,7 +2,6 @@ using InfernoAnalyzer.Charting;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The chart theme: token resolution and the legibility of the lap palette on each surface.</summary>
 public class ChartThemeTests
 {
     private static double Luminance(string hex)
@@ -19,7 +18,6 @@ public class ChartThemeTests
         return 0.2126 * Channel(r) + 0.7152 * Channel(g) + 0.0722 * Channel(b);
     }
 
-    /// <summary>WCAG contrast ratio of two colours.</summary>
     private static double Contrast(string a, string b)
     {
         var (hi, lo) = (Math.Max(Luminance(a), Luminance(b)), Math.Min(Luminance(a), Luminance(b)));

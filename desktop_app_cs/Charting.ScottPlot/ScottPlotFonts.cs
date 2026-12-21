@@ -3,24 +3,15 @@ using SkiaSharp;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// Makes chart text use the UI font. A system family (Segoe UI on Windows)
-/// is found by name; a font the app bundles (Inter on Linux) is not installed,
-/// so the app hands its files over through <see cref="Register"/>.
-/// </summary>
+// Makes chart text use the UI font. A system family (Segoe UI on Windows) is found by name; a font the app bundles
+// (Inter on Linux) is not installed, so the app hands its files over through `Register`.
 public static class ScottPlotFonts
 {
     private static readonly BundledFontResolver Resolver = new();
     private static readonly object Gate = new();
     private static string _family = string.Empty;
 
-    /// <summary>
-    /// Offer a bundled font to ScottPlot under <paramref name="family"/>.
-    /// The streams are read once, on first use.
-    /// </summary>
-    /// <param name="family">Family name as used in <see cref="ChartTheme.FontFamily"/>.</param>
-    /// <param name="regular">Opens the regular-weight font file.</param>
-    /// <param name="bold">Opens the bold (or semibold) font file; null reuses the regular one.</param>
+    /// <summary>Offer a bundled font to ScottPlot under <paramref name="family"/>. The streams are read once, on first use.</summary>
     public static void Register(string family, Func<Stream> regular, Func<Stream>? bold = null)
     {
         lock (Gate)
@@ -33,11 +24,8 @@ public static class ScottPlotFonts
         }
     }
 
-    /// <summary>
-    /// Make <paramref name="family"/> the default chart font when it can be
-    /// resolved (registered or installed); otherwise ScottPlot's default
-    /// stays. Empty leaves things as they are.
-    /// </summary>
+    // Make `family` the default chart font when it can be resolved (registered or installed); otherwise
+    // ScottPlot's default stays. Empty leaves things as they are.
     internal static void UseFamily(string family)
     {
         if (family.Length == 0 || family == _family)

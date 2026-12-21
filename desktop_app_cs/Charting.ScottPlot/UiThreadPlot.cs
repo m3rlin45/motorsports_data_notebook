@@ -9,22 +9,15 @@ using SkiaSharp;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// ScottPlot's Avalonia control with its drawing moved to the UI thread.
-/// <see cref="AvaPlot"/> hands Avalonia a draw operation that runs the whole
-/// of ScottPlot's render (layout, auto-scaling, ticks, the plottables, and
-/// its events such as AxisLimitsChanged) when the frame is composed, which
-/// on Windows is the compositor's thread. Everything else that touches a
-/// plot runs on the UI thread, so that was two threads on one plot, events
-/// raised where no control may be touched, and exceptions thrown where
-/// Avalonia only logs them. Here ScottPlot renders in <see cref="Render"/>,
-/// on the UI thread, into a recorded picture, and the draw operation only
-/// replays that picture: the compositor's thread never runs ScottPlot, and a
-/// failure in a chart surfaces like any other UI-thread exception.
-/// </summary>
+// ScottPlot's Avalonia control with its drawing moved to the UI thread. `AvaPlot` hands Avalonia a draw operation
+// that runs the whole of ScottPlot's render (layout, auto-scaling, ticks, the plottables, and its events such as
+// AxisLimitsChanged) when the frame is composed, which on Windows is the compositor's thread. Everything else that
+// touches a plot runs on the UI thread, so that was two threads on one plot, events raised where no control may be
+// touched, and exceptions thrown where Avalonia only logs them. Here ScottPlot renders in `Render`, on the UI
+// thread, into a recorded picture, and the draw operation only replays that picture: the compositor's thread never
+// runs ScottPlot, and a failure in a chart surfaces like any other UI-thread exception.
 public sealed class UiThreadPlot : AvaPlot
 {
-    /// <inheritdoc />
     public override void Render(DrawingContext context)
     {
         var width = (float)Bounds.Width;

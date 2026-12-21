@@ -10,50 +10,29 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.App.Controls;
 
-/// <summary>
-/// A timing-screen style split table drawn directly: one row per lap, a
-/// column per sector plus the lap time, the best time in each column in
-/// purple and the second best in green (both also set apart by weight, so
-/// the ranking does not depend on colour), a theoretical-best row at the
-/// bottom. Click a row, or use Up/Down, to highlight a lap.
-/// </summary>
-/// <remarks>
-/// Text comes from the inherited font properties and the colours from styled
-/// properties (set from the app's theme resources in the Sectors view), so
-/// the table follows the theme like any templated control.
-/// </remarks>
 public sealed class SplitTableControl : Control
 {
-    /// <summary>The table to draw.</summary>
     public static readonly StyledProperty<SplitTable?> TableProperty =
         AvaloniaProperty.Register<SplitTableControl, SplitTable?>(nameof(Table));
 
-    /// <summary>Row to highlight.</summary>
     public static readonly StyledProperty<int?> HighlightedLapProperty =
         AvaloniaProperty.Register<SplitTableControl, int?>(nameof(HighlightedLap), defaultBindingMode: BindingMode.TwoWay);
 
-    /// <summary>Text colour (inherited).</summary>
     public static readonly StyledProperty<IBrush?> ForegroundProperty = TextElement.ForegroundProperty.AddOwner<SplitTableControl>();
 
-    /// <summary>Font (inherited).</summary>
     public static readonly StyledProperty<FontFamily> FontFamilyProperty = TextElement.FontFamilyProperty.AddOwner<SplitTableControl>();
 
-    /// <summary>Font size (inherited).</summary>
     public static readonly StyledProperty<double> FontSizeProperty = TextElement.FontSizeProperty.AddOwner<SplitTableControl>();
 
-    /// <summary>Colour of the best time in a column.</summary>
     public static readonly StyledProperty<IBrush?> BestBrushProperty =
         AvaloniaProperty.Register<SplitTableControl, IBrush?>(nameof(BestBrush), Brushes.MediumPurple);
 
-    /// <summary>Colour of the second-best time in a column.</summary>
     public static readonly StyledProperty<IBrush?> SecondBestBrushProperty =
         AvaloniaProperty.Register<SplitTableControl, IBrush?>(nameof(SecondBestBrush), Brushes.SeaGreen);
 
-    /// <summary>Colour of the highlighted row's bar and tint (the accent colour).</summary>
     public static readonly StyledProperty<IBrush?> HighlightBrushProperty =
         AvaloniaProperty.Register<SplitTableControl, IBrush?>(nameof(HighlightBrush), Brushes.DodgerBlue);
 
-    /// <summary>Colour of the header and footer rules.</summary>
     public static readonly StyledProperty<IBrush?> RuleBrushProperty =
         AvaloniaProperty.Register<SplitTableControl, IBrush?>(nameof(RuleBrush), Brushes.Gray);
 
@@ -81,49 +60,42 @@ public sealed class SplitTableControl : Control
         FocusableProperty.OverrideDefaultValue<SplitTableControl>(true);
     }
 
-    /// <summary>The table to draw.</summary>
     public SplitTable? Table
     {
         get => GetValue(TableProperty);
         set => SetValue(TableProperty, value);
     }
 
-    /// <summary>Row to highlight.</summary>
     public int? HighlightedLap
     {
         get => GetValue(HighlightedLapProperty);
         set => SetValue(HighlightedLapProperty, value);
     }
 
-    /// <summary>Colour of the best time in a column.</summary>
     public IBrush? BestBrush
     {
         get => GetValue(BestBrushProperty);
         set => SetValue(BestBrushProperty, value);
     }
 
-    /// <summary>Colour of the second-best time in a column.</summary>
     public IBrush? SecondBestBrush
     {
         get => GetValue(SecondBestBrushProperty);
         set => SetValue(SecondBestBrushProperty, value);
     }
 
-    /// <summary>Colour of the highlighted row's bar and tint.</summary>
     public IBrush? HighlightBrush
     {
         get => GetValue(HighlightBrushProperty);
         set => SetValue(HighlightBrushProperty, value);
     }
 
-    /// <summary>Colour of the header and footer rules.</summary>
     public IBrush? RuleBrush
     {
         get => GetValue(RuleBrushProperty);
         set => SetValue(RuleBrushProperty, value);
     }
 
-    /// <inheritdoc />
     protected override Size MeasureOverride(Size availableSize)
     {
         var table = Table;
@@ -147,7 +119,6 @@ public sealed class SplitTableControl : Control
         return row >= 0 && row < table.Laps.Count ? row : -1;
     }
 
-    /// <inheritdoc />
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -160,14 +131,12 @@ public sealed class SplitTableControl : Control
         }
     }
 
-    /// <inheritdoc />
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
         Cursor = RowAt(e.GetPosition(this)) >= 0 ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
     }
 
-    /// <inheritdoc />
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -195,7 +164,6 @@ public sealed class SplitTableControl : Control
         e.Handled = true;
     }
 
-    /// <inheritdoc />
     protected override AutomationPeer OnCreateAutomationPeer() =>
         new CustomDrawnPeer(this, AutomationControlType.Table, () => Table is { } t
             ? $"Split times: {t.Laps.Count} laps, {t.Track.SectorCount} sectors, theoretical best {Time(t.TheoreticalBestS)}"
@@ -203,7 +171,6 @@ public sealed class SplitTableControl : Control
 
     private static string Time(double s) => double.IsNaN(s) ? "—" : s >= 60 ? $"{(int)(s / 60)}:{s - (int)(s / 60) * 60:00.000}" : s.ToString("0.000", CultureInfo.InvariantCulture);
 
-    /// <inheritdoc />
     public override void Render(DrawingContext context)
     {
         var table = Table;
@@ -281,7 +248,6 @@ public sealed class SplitTableControl : Control
         Draw(context, Time(table.TheoreticalBestS), best, new Rect(x, y, LapTimeColumnWidth, RowHeight), right: true, FontWeight.SemiBold);
     }
 
-    /// <summary>Colour and weight of a time: best is bold purple, second best semibold green, incomplete laps dim.</summary>
     private (IBrush Brush, FontWeight Weight) Rank(double value, double best, double second, bool complete, IBrush foreground, IBrush dim)
     {
         if (!complete || double.IsNaN(value))

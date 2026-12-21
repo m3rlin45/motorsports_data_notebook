@@ -1,18 +1,13 @@
 namespace InfernoAnalyzer.Core.Profiles;
 
-/// <summary>
-/// Reads the logger ID and vehicle name a session is identified by. Port of
-/// <c>get_logger_id</c> / <c>get_vehicle_name</c>; metadata values are the
-/// string form of what the parser reports.
-/// </summary>
+// Reads the logger ID and vehicle name a session is identified by. Port of `get_logger_id` / `get_vehicle_name`;
+// metadata values are the string form of what the parser reports.
 public static class LogIdentity
 {
     private static readonly string[] VehicleKeys = { "Vehicle", "Vehicle Name", "vehicle_name", "vehicle" };
 
-    /// <summary>
-    /// The logger serial for AIM files, <c>"iracing"</c> for IBT files (all
-    /// iRacing cars share channel names), else null.
-    /// </summary>
+    // The logger serial for AIM files, `"iracing"` for IBT files (all iRacing cars share channel names), else
+    // null.
     public static string? GetLoggerId(IReadOnlyDictionary<string, string> metadata)
     {
         if (LoggerIdValue(metadata) is { } id)
@@ -23,15 +18,11 @@ public static class LogIdentity
         return metadata.ContainsKey("session_info_yaml") ? "iracing" : null;
     }
 
-    /// <summary>True when the metadata is from an iRacing IBT file.</summary>
     public static bool IsIracingSession(IReadOnlyDictionary<string, string> metadata) =>
         GetLoggerId(metadata) == "iracing";
 
-    /// <summary>
-    /// The vehicle name: the <c>Vehicle</c> metadata when set (Race Studio
-    /// writes it to .xrk files), else the vehicle token of the Race Studio
-    /// file name for AIM files (.xrz exports leave the field empty).
-    /// </summary>
+    // The vehicle name: the `Vehicle` metadata when set (Race Studio writes it to .xrk files), else the vehicle
+    // token of the Race Studio file name for AIM files (.xrz exports leave the field empty).
     public static string? GetVehicleName(IReadOnlyDictionary<string, string> metadata, string? fileName = null)
     {
         foreach (var key in VehicleKeys)
@@ -52,10 +43,7 @@ public static class LogIdentity
         return VehicleFromFileName(fileName);
     }
 
-    /// <summary>
-    /// The vehicle token of a Race Studio 3 file name
-    /// <c>&lt;Racer&gt;_&lt;Vehicle&gt;_&lt;Track&gt;_&lt;Session&gt;_a_&lt;NNNN&gt;</c>, or null.
-    /// </summary>
+    // The vehicle token of a Race Studio 3 file name `<Racer>_<Vehicle>_<Track>_<Session>_a_<NNNN>`, or null.
     public static string? VehicleFromFileName(string fileName)
     {
         var stem = Path.GetFileName(fileName);

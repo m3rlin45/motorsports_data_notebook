@@ -3,13 +3,10 @@ using YamlDotNet.RepresentationModel;
 
 namespace InfernoAnalyzer.Core.Profiles;
 
-/// <summary>
-/// Parses and writes the two-tier profiles YAML (<c>profiles</c> definitions
-/// plus a <c>logger_map</c>), following <c>_parse_profiles_yaml</c> /
-/// <c>_profile_from_dict</c> / <c>save_user_profiles</c> in the Python
-/// package. Invalid input yields empty results rather than exceptions, as in
-/// Python. Uses YamlDotNet's representation model only, so it is AOT-safe.
-/// </summary>
+// Parses and writes the two-tier profiles YAML (`profiles` definitions plus a `logger_map`), following
+// `_parse_profiles_yaml` / `_profile_from_dict` / `save_user_profiles` in the Python package. Invalid input yields
+// empty results rather than exceptions, as in Python. Uses YamlDotNet's representation model only, so it is
+// AOT-safe.
 public static class ProfilesYaml
 {
     /// <summary>Profile definitions keyed by id, and the logger map resolved to profiles.</summary>
@@ -17,13 +14,11 @@ public static class ProfilesYaml
         IReadOnlyDictionary<string, VehicleProfile> Definitions,
         IReadOnlyDictionary<string, VehicleProfile> Resolved)
     {
-        /// <summary>The result of unreadable input.</summary>
         public static Parsed Empty { get; } = new(
             new Dictionary<string, VehicleProfile>(),
             new Dictionary<string, VehicleProfile>());
     }
 
-    /// <summary>Parse YAML text. Unreadable or non-mapping input gives <see cref="Parsed.Empty"/>.</summary>
     public static Parsed Parse(string yamlText)
     {
         YamlMappingNode? root;
@@ -97,12 +92,6 @@ public static class ProfilesYaml
         return new Parsed(definitions, resolved);
     }
 
-    /// <summary>
-    /// Build a profile from its mapping, as <c>_profile_from_dict</c> does:
-    /// channel names on top of the defaults, motion ratios derived from the
-    /// shock calibration (else the Toyota 86 values) with explicit entries
-    /// overriding per corner, invalid calibration or track widths dropped.
-    /// </summary>
     public static VehicleProfile ProfileFromNode(YamlMappingNode data)
     {
         Dictionary<string, string>? channelNames = null;
@@ -154,7 +143,6 @@ public static class ProfilesYaml
             trackWidths);
     }
 
-    /// <summary>Serialise profiles keyed by <see cref="ProfileKey"/> to the two-tier YAML text.</summary>
     public static string Write(IReadOnlyDictionary<string, VehicleProfile> profiles)
     {
         var definitions = new YamlMappingNode();

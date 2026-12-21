@@ -11,7 +11,6 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The sidebar's region selector: one choice of corners and sectors for every tab.</summary>
 public class RegionSelectorTests
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");

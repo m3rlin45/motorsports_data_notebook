@@ -15,7 +15,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The Suspension tab over the Fuji 86 sample, plus the theme following.</summary>
 public class SuspensionTabTests
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");

@@ -6,12 +6,9 @@ using ScottPlot.Plottables;
 
 namespace InfernoAnalyzer.Charting.ScottPlot;
 
-/// <summary>
-/// ScottPlot 5 implementation of a <see cref="BoxPlotSpec"/>: stacked panels
-/// of boxes with whiskers, a dashed mean line and flier markers, shaded
-/// category bands, and a hover tooltip with the box statistics. A click
-/// reports the category under the pointer through <see cref="ChartPoint.ItemId"/>.
-/// </summary>
+// ScottPlot 5 implementation of a `BoxPlotSpec`: stacked panels of boxes with whiskers, a dashed mean line and
+// flier markers, shaded category bands, and a hover tooltip with the box statistics. A click reports the category
+// under the pointer through `ChartPoint.ItemId`.
 public sealed class ScottPlotBoxPlot : ScottPlotGridSurface<BoxPlotSpec>
 {
     private static readonly Avalonia.Input.Cursor HandCursor = new(StandardCursorType.Hand);
@@ -23,10 +20,8 @@ public sealed class ScottPlotBoxPlot : ScottPlotGridSurface<BoxPlotSpec>
 
     private readonly List<Panel> _panels = new();
 
-    /// <inheritdoc />
     protected override void OnPlotCreated(AvaPlot avaPlot, int index) => _panels.Add(new Panel());
 
-    /// <inheritdoc />
     protected override void Build(BoxPlotSpec spec, BoxPlotSpec? previous)
     {
         EnsurePlots(spec.Panels.Count, 1);
@@ -127,7 +122,6 @@ public sealed class ScottPlotBoxPlot : ScottPlotGridSurface<BoxPlotSpec>
         CommitView();
     }
 
-    /// <summary>Index of the category whose column contains <paramref name="x"/>, or -1 between or outside columns.</summary>
     internal int CategoryAt(double x)
     {
         if (Spec is null)
@@ -146,11 +140,9 @@ public sealed class ScottPlotBoxPlot : ScottPlotGridSurface<BoxPlotSpec>
         return -1;
     }
 
-    /// <inheritdoc />
     protected override void OnPointerPressed(int index, Coordinates at, PointerPressedEventArgs e) =>
         RaiseClicked(new ChartPoint(at.X, at.Y, index, CategoryAt(at.X)));
 
-    /// <inheritdoc />
     protected override void OnPointerMoved(int index, Coordinates at, PointerEventArgs e)
     {
         base.OnPointerMoved(index, at, e);
@@ -176,7 +168,6 @@ public sealed class ScottPlotBoxPlot : ScottPlotGridSurface<BoxPlotSpec>
         HideHover(index);
     }
 
-    /// <inheritdoc />
     protected override void OnPointerExited(int index)
     {
         base.OnPointerExited(index);

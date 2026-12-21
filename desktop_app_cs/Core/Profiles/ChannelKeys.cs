@@ -1,16 +1,11 @@
 namespace InfernoAnalyzer.Core.Profiles;
 
-/// <summary>
-/// The canonical channel keys and their default AIM names (Toyota 86 ZN6 /
-/// AiM MXP). Mirrors <c>DEFAULT_CHANNEL_NAMES</c> in the Python package's
-/// <c>profiles.py</c>; keep the two in sync.
-/// </summary>
+// The canonical channel keys and their default AIM names (Toyota 86 ZN6 / AiM MXP). Mirrors
+// `DEFAULT_CHANNEL_NAMES` in the Python package's `profiles.py`; keep the two in sync.
 public static class ChannelKeys
 {
-    /// <summary>Canonical key → default channel name, in canonical order.</summary>
     public static readonly IReadOnlyDictionary<string, string> DefaultChannelNames = BuildDefaults();
 
-    /// <summary>All canonical keys in definition order.</summary>
     public static readonly IReadOnlyList<string> All = DefaultChannelNames.Keys.ToList();
 
     private static Dictionary<string, string> BuildDefaults()

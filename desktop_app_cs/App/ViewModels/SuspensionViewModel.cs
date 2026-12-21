@@ -8,10 +8,8 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>Four pot/wheel motion ratios as validated text fields.</summary>
 public sealed partial class MotionRatiosViewModel : ObservableObject
 {
-    /// <summary>Create with the Toyota 86 defaults; <paramref name="onChanged"/> is called when the user edits a field.</summary>
     public MotionRatiosViewModel(Action onChanged)
     {
         NumericFieldViewModel Field(string corner) => new($"{corner} motion ratio", "0.###", min: 0, minExclusive: true, onChanged: onChanged);
@@ -22,26 +20,19 @@ public sealed partial class MotionRatiosViewModel : ObservableObject
         Set(MotionRatios.Toyota86Zn6);
     }
 
-    /// <summary>Front-left ratio.</summary>
     public NumericFieldViewModel FrontLeft { get; }
 
-    /// <summary>Front-right ratio.</summary>
     public NumericFieldViewModel FrontRight { get; }
 
-    /// <summary>Rear-left ratio.</summary>
     public NumericFieldViewModel RearLeft { get; }
 
-    /// <summary>Rear-right ratio.</summary>
     public NumericFieldViewModel RearRight { get; }
 
-    /// <summary>The four fields, FL, FR, RL, RR.</summary>
     public IEnumerable<NumericFieldViewModel> Fields => new[] { FrontLeft, FrontRight, RearLeft, RearRight };
 
-    /// <summary>Whether the fields can be edited.</summary>
     [ObservableProperty]
     private bool _isEditable = true;
 
-    /// <summary>Fill silently from <paramref name="ratios"/>.</summary>
     public void Set(MotionRatios ratios)
     {
         FrontLeft.Set(ratios.FrontLeft);
@@ -50,7 +41,6 @@ public sealed partial class MotionRatiosViewModel : ObservableObject
         RearRight.Set(ratios.RearRight);
     }
 
-    /// <summary>Copy another set's text silently.</summary>
     public void CopyFrom(MotionRatiosViewModel other)
     {
         FrontLeft.CopyFrom(other.FrontLeft);
@@ -59,17 +49,14 @@ public sealed partial class MotionRatiosViewModel : ObservableObject
         RearRight.CopyFrom(other.RearRight);
     }
 
-    /// <summary>The ratios, or null while a field does not hold a positive number.</summary>
     public MotionRatios? ToMotionRatios() =>
         FrontLeft.Value is { } fl && FrontRight.Value is { } fr && RearLeft.Value is { } rl && RearRight.Value is { } rr
             ? new MotionRatios(fl, fr, rl, rr)
             : null;
 }
 
-/// <summary>Suspension tab config: the four shock channels plus motion ratios, per session.</summary>
 public sealed class SuspensionConfigViewModel : ChannelConfigViewModel
 {
-    /// <summary>Create the config.</summary>
     public SuspensionConfigViewModel()
         : base(new[] { ("shock_fl", "FL Shock"), ("shock_fr", "FR Shock"), ("shock_rl", "RL Shock"), ("shock_rr", "RR Shock") })
     {
@@ -77,19 +64,14 @@ public sealed class SuspensionConfigViewModel : ChannelConfigViewModel
         RatiosB = new MotionRatiosViewModel(() => OnRatiosChanged(SessionSlot.B)) { IsEditable = false };
     }
 
-    /// <summary>Session A motion ratios.</summary>
     public MotionRatiosViewModel RatiosA { get; }
 
-    /// <summary>Session B motion ratios.</summary>
     public MotionRatiosViewModel RatiosB { get; }
 
-    /// <summary>The ratios being shown/edited.</summary>
     public MotionRatiosViewModel Ratios => ActiveSession == SessionSlot.B ? RatiosB : RatiosA;
 
-    /// <summary>Raised when a ratio value changes (not when the A/B switch only changes which set is shown).</summary>
     public event Action? RatiosChanged;
 
-    /// <summary>Ratios for a session (B follows A while synced); null while a field is invalid.</summary>
     public MotionRatios? GetMotionRatios(SessionSlot session) =>
         (session == SessionSlot.B && !SyncWithA ? RatiosB : RatiosA).ToMotionRatios();
 
@@ -103,21 +85,16 @@ public sealed class SuspensionConfigViewModel : ChannelConfigViewModel
         RatiosChanged?.Invoke();
     }
 
-    /// <inheritdoc />
     protected override IEnumerable<NumericFieldViewModel> NumericFields(SessionSlot session) =>
         (session == SessionSlot.B ? RatiosB : RatiosA).Fields;
 
-    /// <inheritdoc />
     protected override void CopyExtrasAToB() => RatiosB.CopyFrom(RatiosA);
 
-    /// <inheritdoc />
     protected override void OnSyncChanged(bool synced) => RatiosB.IsEditable = !synced;
 
-    /// <inheritdoc />
     protected override void SetExtrasFromProfile(VehicleProfile profile, SessionSlot session) =>
         (session == SessionSlot.B ? RatiosB : RatiosA).Set(profile.MotionRatios);
 
-    /// <inheritdoc />
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
@@ -128,27 +105,16 @@ public sealed class SuspensionConfigViewModel : ChannelConfigViewModel
     }
 }
 
-/// <summary>A small table for the stats pane.</summary>
 public sealed record StatsTable(string Title, IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyList<string>> Rows)
 {
-    /// <summary>The table as tab-separated text (title, header row, rows), ready to paste into a spreadsheet.</summary>
     public string ToTsv() =>
         string.Join("\n", new[] { Title, string.Join("\t", Columns) }.Concat(Rows.Select(r => string.Join("\t", r))));
 }
 
-/// <summary>Builds the chart spec and stats tables from suspension results.</summary>
 public static class SuspensionChartBuilder
 {
-    /// <summary>The hover label: which bar, its velocity bin and the share of the lap spent there.</summary>
     private const string HoverFormat = "{0}\nVelocity: {1:0} mm/s\nTime: {2:0.00}%";
 
-    /// <summary>
-    /// The 2×2 histogram grid for one session, or the side-by-side comparison of two. With
-    /// <paramref name="scope"/> the bars are a region's and it names them
-    /// ("Turn 3 + Turn 5"); <paramref name="wholeA"/> is then the whole laps' distribution, outlined
-    /// over the bars for reference. A comparison has no such reference: its two sessions are
-    /// compared with each other, not with their own whole laps.
-    /// </summary>
     public static HistogramGridSpec Build(
         VelocityHistogramResult a,
         VelocityHistogramResult? b,
@@ -205,7 +171,6 @@ public static class SuspensionChartBuilder
         return new HistogramGridSpec(title, panels, 2, new XRange(-300, 300), "Velocity (mm/s)", "Time (%)", bands, HoverFormat);
     }
 
-    /// <summary>The three stats tables of the Python stats panel for one session.</summary>
     public static List<StatsTable> StatsTables(VelocityHistogramResult result, string label)
     {
         static string F(double v, string fmt) => v.ToString(fmt, CultureInfo.InvariantCulture);
@@ -235,13 +200,11 @@ public static class SuspensionChartBuilder
     }
 }
 
-/// <summary>The Suspension tab: velocity histograms for Session A, or A vs B.</summary>
 public sealed partial class SuspensionViewModel : AnalysisTabViewModel<SuspensionViewModel.Parameters, SuspensionViewModel.Result>
 {
     private readonly SessionViewModel _a;
     private readonly SessionViewModel _b;
 
-    /// <summary>Create the tab over the two session slots.</summary>
     public SuspensionViewModel(SessionViewModel a, SessionViewModel b)
     {
         _a = a;
@@ -251,27 +214,20 @@ public sealed partial class SuspensionViewModel : AnalysisTabViewModel<Suspensio
         SuspensionConfig.RatiosChanged += OnSelectionChanged;
     }
 
-    /// <inheritdoc />
     public override string Header => "Suspension";
 
-    /// <summary>Channels and motion ratios.</summary>
     public SuspensionConfigViewModel SuspensionConfig { get; }
 
-    /// <inheritdoc />
     public override object? Config => SuspensionConfig;
 
-    /// <inheritdoc />
     public override bool HasStats => true;
 
-    /// <summary>The chart to draw.</summary>
     [ObservableProperty]
     private HistogramGridSpec? _spec;
 
-    /// <summary>Stats tables for the stats pane (A, then B when present).</summary>
     [ObservableProperty]
     private IReadOnlyList<StatsTable> _stats = Array.Empty<StatsTable>();
 
-    /// <inheritdoc />
     public override void OnSessionLoaded()
     {
         SuspensionConfig.OnSessionsChanged(_a, _b);
@@ -292,22 +248,14 @@ public sealed partial class SuspensionViewModel : AnalysisTabViewModel<Suspensio
         string LabelB,
         RegionSelection Regions);
 
-    /// <summary>
-    /// The histograms of Session A and, in a comparison, Session B, over the ticked regions when
-    /// there are any (<paramref name="RegionSecondsA"/> is how much of Session A's laps they cover).
-    /// <paramref name="WholeA"/> is then Session A's whole-lap result for reference: a single
-    /// session only, and only when the reference is wanted.
-    /// </summary>
     public sealed record Result(
         VelocityHistogramResult A,
         VelocityHistogramResult? B,
         VelocityHistogramResult? WholeA = null,
         double RegionSecondsA = 0);
 
-    /// <inheritdoc />
     public override RegionUse RegionUse => RegionUse.Filter;
 
-    /// <inheritdoc />
     protected override Parameters? GetParameters()
     {
         if (_a.Log is null)
@@ -349,7 +297,6 @@ public sealed partial class SuspensionViewModel : AnalysisTabViewModel<Suspensio
             RegionSnapshot());
     }
 
-    /// <inheritdoc />
     protected override Result Analyze(Parameters p, CancellationToken cancellation)
     {
         var windowsA = p.Regions.Windows(p.A, p.LapsA, SessionSlot.A);
@@ -365,7 +312,6 @@ public sealed partial class SuspensionViewModel : AnalysisTabViewModel<Suspensio
         return new Result(a, b, whole, windowsA?.Values.Sum(TrackRegions.DurationS) ?? 0);
     }
 
-    /// <inheritdoc />
     protected override void Display(Parameters p, Result result)
     {
         // Restricted to ticked regions, the bars and the tables are the regions'.
@@ -387,10 +333,8 @@ public sealed partial class SuspensionViewModel : AnalysisTabViewModel<Suspensio
         }
     }
 
-    /// <summary>Below this much time inside the ticked regions the histogram is flagged as thin.</summary>
     public const double LowDataSeconds = 10;
 
-    /// <inheritdoc />
     protected override void ClearDisplay()
     {
         Spec = null;

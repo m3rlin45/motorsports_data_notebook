@@ -2,22 +2,16 @@ using InfernoAnalyzer.Charting;
 
 namespace InfernoAnalyzer.App;
 
-/// <summary>
-/// Turns a <see cref="Fixture"/> into a <see cref="StripChartSpec"/>: one panel
-/// per channel with every lap overlaid, plus (in distance mode) a delta-time
-/// panel against the reference (first) lap. Pure data in, pure data out — no
-/// UI types — so it is unit-testable without a display.
-///
-/// Each lap's trace carries its neighbouring laps on either side so the view
-/// can scroll past the lap boundaries: the preceding lap sits at negative x,
-/// the following lap after the lap end, and lap boundaries become markers.
-/// </summary>
+// Turns a `Fixture` into a `StripChartSpec`: one panel per channel with every lap overlaid, plus (in distance
+// mode) a delta-time panel against the reference (first) lap. Pure data in, pure data out — no UI types — so it is
+// unit-testable without a display.  Each lap's trace carries its neighbouring laps on either side so the view can
+// scroll past the lap boundaries: the preceding lap sits at negative x, the following lap after the lap end, and
+// lap boundaries become markers.
 public static class StripChartBuilder
 {
     /// <summary>Grid spacing of the distance resample used for delta-time, metres.</summary>
     public const double DeltaGridStepM = 5.0;
 
-    /// <summary>Panels with more laps than this drop the per-lap boundary labels: they would overprint each other.</summary>
     public const int MaxLabelledLaps = 2;
 
     /// <summary>
@@ -103,23 +97,13 @@ public static class StripChartBuilder
         };
     }
 
-    /// <summary>How much of the focused span's width is shown on either side of it.</summary>
     public const double FocusMarginFraction = 0.08;
 
-    /// <summary>A track region as it lies on the reference lap, on both x-axes.</summary>
-    /// <param name="Name">The region's name.</param>
-    /// <param name="Time">From and to, in seconds from the lap's start.</param>
-    /// <param name="Distance">From and to, in metres from the lap's start.</param>
     public sealed record RegionSpan(string Name, XRange Time, XRange Distance);
 
-    /// <summary>
-    /// The style of lap <paramref name="i"/>: the one its session's lap list
-    /// shows, or its position's when the fixture carries none (a dumped file).
-    /// </summary>
     public static LapStyle StyleFor(Fixture fixture, int i) =>
         fixture.Laps[i].Style ?? new LapStyle(i % LapStyleAllocator.SlotCount);
 
-    /// <summary>Units of the derived channels, which carry none of their own.</summary>
     public static string DefaultUnits(string channel) => channel switch
     {
         "speed_kmh" => "km/h",
@@ -127,7 +111,6 @@ public static class StripChartBuilder
         _ => string.Empty,
     };
 
-    /// <summary>Panel name of a channel: the derived channels get a readable one, logged channels keep the logger's name.</summary>
     public static string DisplayName(string channel) => channel switch
     {
         "speed_kmh" => "Speed",
@@ -135,10 +118,6 @@ public static class StripChartBuilder
         _ => channel,
     };
 
-    /// <summary>
-    /// A lap with its neighbours concatenated into one x-sorted series:
-    /// [before (x shifted by −before length)] [lap] [after (x shifted by +lap length)].
-    /// </summary>
     public sealed class StitchedLap
     {
         internal StitchedLap(FixtureLap lap, XAxisMode xAxis)
@@ -163,20 +142,15 @@ public static class StripChartBuilder
 
         private readonly List<(FixtureLap Lap, double Offset)> _segments;
 
-        /// <summary>The lap itself.</summary>
         public FixtureLap Lap { get; }
 
-        /// <summary>X of every sample, neighbours included.</summary>
         public double[] X { get; }
 
-        /// <summary>The x range occupied by the lap itself.</summary>
         public XRange LapRange { get; }
 
-        /// <summary>Samples of <paramref name="channel"/> aligned with <see cref="X"/>.</summary>
         public double[] Series(string channel) =>
             Concat(_segments, (l, _) => l.Series.TryGetValue(channel, out var ys) ? ys : Enumerable.Repeat(double.NaN, l.TimeS.Length));
 
-        /// <summary>One marker per lap boundary, labelled with the lap that starts there.</summary>
         public IEnumerable<XMarkerSpec> Markers(string color, int row)
         {
             foreach (var (lap, offset) in _segments)
@@ -204,15 +178,8 @@ public static class StripChartBuilder
             segments.SelectMany(s => select(s.Lap, s.Offset)).ToArray();
     }
 
-    /// <summary>Stitch <paramref name="lap"/> to its neighbours on the given axis.</summary>
     public static StitchedLap Stitch(FixtureLap lap, XAxisMode xAxis) => new(lap, xAxis);
 
-    /// <summary>
-    /// Delta-time panel: for each non-reference lap, time gained (negative) or
-    /// lost (positive) relative to the reference lap as a function of
-    /// distance. Both laps are resampled onto a common distance grid; the
-    /// delta at distance d is t_lap(d) − t_ref(d).
-    /// </summary>
     public static SubplotSpec BuildDeltaTime(Fixture fixture)
     {
         var reference = fixture.Laps[0];
@@ -238,7 +205,6 @@ public static class StripChartBuilder
         return new SubplotSpec("Delta time vs reference", "s", traces, ZeroLine: true, Decimals: 2);
     }
 
-    /// <summary>Uniform grid from <paramref name="start"/> to <paramref name="end"/> inclusive.</summary>
     public static double[] Grid(double start, double end, double step)
     {
         var count = (int)Math.Floor((end - start) / step) + 1;
@@ -251,11 +217,8 @@ public static class StripChartBuilder
         return grid;
     }
 
-    /// <summary>
-    /// Linear interpolation of (<paramref name="xs"/>, <paramref name="ys"/>) at
-    /// <paramref name="at"/>, numpy.interp semantics: xs must be non-decreasing;
-    /// values outside the range clamp to the end values.
-    /// </summary>
+    // Linear interpolation of (`xs`, `ys`) at `at`, numpy.interp semantics: xs must be non-decreasing; values
+    // outside the range clamp to the end values.
     public static double[] Interpolate(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys, ReadOnlySpan<double> at)
     {
         var result = new double[at.Length];

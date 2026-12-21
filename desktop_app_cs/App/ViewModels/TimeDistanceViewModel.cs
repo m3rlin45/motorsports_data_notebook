@@ -10,12 +10,10 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>A channel the strip chart can show, with its checkbox.</summary>
 public sealed partial class ChannelChoiceViewModel : ObservableObject
 {
     private readonly Action<ChannelChoiceViewModel> _onToggled;
 
-    /// <summary>Create a choice for <paramref name="name"/>.</summary>
     public ChannelChoiceViewModel(string name, bool isSelected, Action<ChannelChoiceViewModel> onToggled)
     {
         Name = name;
@@ -23,7 +21,6 @@ public sealed partial class ChannelChoiceViewModel : ObservableObject
         _onToggled = onToggled;
     }
 
-    /// <summary>Channel name.</summary>
     public string Name { get; }
 
     [ObservableProperty]
@@ -31,17 +28,10 @@ public sealed partial class ChannelChoiceViewModel : ObservableObject
 
     partial void OnIsSelectedChanged(bool value) => _onToggled(this);
 
-    /// <summary>Whether the channel passes the current search filter (selection is kept while hidden).</summary>
     [ObservableProperty]
     private bool _isMatch = true;
 }
 
-/// <summary>
-/// The Time/Distance tab: the selected laps of Session A (and of Session B
-/// when one is loaded) overlaid as a strip chart (one panel per chosen
-/// channel plus delta time), with the linked crosshair. Also hosts the demo
-/// fixtures (`cs-run path.json`).
-/// </summary>
 public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDistanceViewModel.Parameters, TimeDistanceViewModel.Result>
 {
     private readonly SessionViewModel _sessionA;
@@ -52,11 +42,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
     private string? _viewKey;
     private bool _suppressChannelEvents;
 
-    /// <summary>
-    /// Create the tab over <paramref name="sessionA"/> and the optional
-    /// comparison <paramref name="sessionB"/>. With <paramref name="settings"/>
-    /// the ticked channels are remembered per vehicle.
-    /// </summary>
     public TimeDistanceViewModel(SessionViewModel sessionA, SessionViewModel? sessionB = null, AppSettings? settings = null)
     {
         _sessionA = sessionA;
@@ -70,61 +55,42 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         };
     }
 
-    /// <inheritdoc />
     public override string Header => "Time / Distance";
 
-    /// <inheritdoc />
     public override LapScope Scope => LapScope.Traces;
 
-    /// <inheritdoc />
     public override bool UsesLapColors => true;
 
-    /// <inheritdoc />
     public override IReadOnlyList<TabCommand> Commands { get; }
 
-    /// <summary>The linked crosshair group the chart joins.</summary>
     public CursorLinkGroup Cursors { get; } = new();
 
-    /// <summary>Channels available in Session A, alphabetically, with the plotted ones checked.</summary>
     public ObservableCollection<ChannelChoiceViewModel> Channels { get; } = new();
 
-    /// <summary>The plotted channels in panel order (top to bottom); reorder with <see cref="MoveShown"/>.</summary>
     public ObservableCollection<ChannelChoiceViewModel> ShownChannels { get; } = new();
 
-    /// <summary>The channels passing the search filter, for the list.</summary>
     public ObservableCollection<ChannelChoiceViewModel> FilteredChannels { get; } = new();
 
-    /// <summary>Whether a session's channels are listed.</summary>
     public bool HasChannels => Channels.Count > 0;
 
-    /// <summary>Whether any channel is plotted.</summary>
     public bool HasShownChannels => ShownChannels.Count > 0;
 
-    /// <summary>Search text; channels whose name does not contain it (case-insensitive) are hidden.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasChannelFilter))]
     private string _channelFilter = string.Empty;
 
-    /// <summary>Whether a search is in effect.</summary>
     public bool HasChannelFilter => ChannelFilter.Length > 0;
 
     partial void OnChannelFilterChanged(string value) => ApplyChannelFilter();
 
-    /// <summary>Raised when the search box should take the keyboard focus.</summary>
     public event Action? SearchRequested;
 
-    /// <summary>Put the caret in the channel search box.</summary>
     [RelayCommand]
     public void FindChannel() => SearchRequested?.Invoke();
 
-    /// <summary>Empty the search box (the clear button, Esc).</summary>
     [RelayCommand]
     public void ClearChannelFilter() => ChannelFilter = string.Empty;
 
-    /// <summary>
-    /// Enter in the search box: tick or untick the first match, so adding a
-    /// channel is "type a few letters, Enter" without reaching for the mouse.
-    /// </summary>
     [RelayCommand]
     public void ToggleFirstMatch()
     {
@@ -148,25 +114,20 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         }
     }
 
-    /// <summary>Channel whose timecodes every series is resampled onto.</summary>
     [ObservableProperty]
     private string _timebase = ChannelKeys.DefaultChannelNames["gps_speed"];
 
-    /// <summary>The chart to draw; the view renders it when it changes.</summary>
     [ObservableProperty]
     private StripChartSpec? _spec;
 
-    /// <summary>"N laps" (diagnostics for the demo fixture and tests; not shown in the view).</summary>
     [ObservableProperty]
     private string _summary = "Load a session and select laps";
 
-    /// <summary>X axis mode.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDistance))]
     [NotifyPropertyChangedFor(nameof(IsTime))]
     private XAxisMode _xAxis = XAxisMode.Distance;
 
-    /// <summary>Radio binding for distance mode.</summary>
     public bool IsDistance
     {
         get => XAxis == XAxisMode.Distance;
@@ -179,7 +140,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         }
     }
 
-    /// <summary>Radio binding for time mode.</summary>
     public bool IsTime
     {
         get => XAxis == XAxisMode.Time;
@@ -192,7 +152,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         }
     }
 
-    /// <summary>Switch between distance and time on the x-axis.</summary>
     [RelayCommand]
     public void ToggleXAxis() => XAxis = XAxis == XAxisMode.Distance ? XAxisMode.Time : XAxisMode.Distance;
 
@@ -205,7 +164,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         }
     }
 
-    /// <summary>Show a dumped fixture instead of a session (demo mode).</summary>
     public void ShowFixture(Fixture fixture)
     {
         _viewKey = fixture.Source;
@@ -214,11 +172,9 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         SetStatus("Fixture loaded", StatusKind.Done);
     }
 
-    /// <summary>Settings key of a session's vehicle: the logger and vehicle that pick its profile.</summary>
     private static string? VehicleKey(SessionViewModel session) =>
         session.LoggerId is null ? null : $"{session.LoggerId}|{session.VehicleName}";
 
-    /// <inheritdoc />
     public override void OnSessionLoaded()
     {
         var log = _sessionA.Log;
@@ -283,7 +239,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         OnShownChanged();
     }
 
-    /// <summary>Move a plotted channel from one panel position to another.</summary>
     public void MoveShown(int from, int to)
     {
         if (from == to || from < 0 || to < 0 || from >= ShownChannels.Count || to >= ShownChannels.Count)
@@ -319,15 +274,8 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         string ViewKey,
         RegionSelection Regions);
 
-    /// <summary>The laps' series, and where the ticked track regions lie on the reference lap (the fastest of Session A's).</summary>
     public sealed record Result(Fixture Fixture, IReadOnlyList<StripChartBuilder.RegionSpan> Focus);
 
-    /// <summary>
-    /// Where the chart's cursor is on the track, for the sidebar's map: how far round the
-    /// reference lap (the first, Session A's fastest ticked) the cursor's x is. Against distance,
-    /// a cursor on the stitched lap before or after is the same place one lap earlier or later;
-    /// against time, only the reference lap's own seconds are a place.
-    /// </summary>
     internal static double? LapFraction(Fixture? fixture, XAxisMode axis, double? cursor)
     {
         if (cursor is not { } x || fixture is null || fixture.Laps.Count == 0)
@@ -361,11 +309,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
     /// <summary>The traces are never cut to the ticked regions: they are shaded and brought into view.</summary>
     public override RegionUse RegionUse => RegionUse.Focus;
 
-    /// <summary>
-    /// Session A channel name → Session B channel name through the vehicle
-    /// profiles (the same key on both), so e.g. A's <c>PPS</c> panel shows B's
-    /// <c>Throttle_PCT</c>. Names without a profile key map to themselves.
-    /// </summary>
     public Dictionary<string, string> ChannelMapToB()
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -387,7 +330,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         return map;
     }
 
-    /// <inheritdoc />
     protected override Parameters? GetParameters()
     {
         if (_sessionA.Log is null)
@@ -433,20 +375,12 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         return new Parameters(_sessionA.Log, laps, channels, Timebase, logB, lapsB, ChannelMapToB(), styles, viewKey, RegionSnapshot());
     }
 
-    /// <inheritdoc />
     protected override Result Analyze(Parameters p, CancellationToken cancellation)
     {
         var fixture = BuildFixture(p, cancellation);
         return new Result(fixture, fixture.Laps.Count == 0 ? Array.Empty<StripChartBuilder.RegionSpan>() : FocusSpans(p, fixture.Laps[0]));
     }
 
-    /// <summary>
-    /// Where each ticked region lies on the reference lap, in seconds and in metres from its
-    /// start: the lap is cut where its own GPS path crosses the region's gates, as the
-    /// statistical tabs cut theirs, and the crossings are read off the lap's own clock and
-    /// distance channel on the chart's timebase (so they sit on the traces, not beside them).
-    /// A region this lap does not drive through gives none.
-    /// </summary>
     private static IReadOnlyList<StripChartBuilder.RegionSpan> FocusSpans(Parameters p, FixtureLap reference)
     {
         var spans = new List<StripChartBuilder.RegionSpan>();
@@ -512,7 +446,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         return fixture;
     }
 
-    /// <inheritdoc />
     protected override void Display(Parameters p, Result result)
     {
         _viewKey = p.ViewKey;
@@ -530,7 +463,6 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         }
     }
 
-    /// <inheritdoc />
     protected override void ClearDisplay()
     {
         _fixture = null;
@@ -546,14 +478,12 @@ public sealed partial class TimeDistanceViewModel : AnalysisTabViewModel<TimeDis
         Spec = StripChartBuilder.Build(fixture, XAxis, _viewKey, _focus);
     }
 
-    /// <inheritdoc />
     public override void SaveState(IDictionary<string, string> state)
     {
         base.SaveState(state);
         state["x_axis"] = XAxis.ToString();
     }
 
-    /// <inheritdoc />
     public override void RestoreState(IReadOnlyDictionary<string, string> state)
     {
         base.RestoreState(state);

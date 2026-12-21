@@ -2,18 +2,12 @@ using InfernoAnalyzer.Charting;
 
 namespace InfernoAnalyzer.App;
 
-/// <summary>
-/// How one lap is drawn wherever it appears as a trace: one of the
-/// <see cref="ChartColors.LapSlots"/> lap hues, solid for the first round of
-/// slots and dashed for the second, so sixteen laps stay distinguishable.
-/// </summary>
-/// <param name="Slot">Style slot, 0 … <see cref="LapStyleAllocator.SlotCount"/> − 1.</param>
+// How one lap is drawn wherever it appears as a trace: one of the `ChartColors.LapSlots` lap hues, solid for the
+// first round of slots and dashed for the second, so sixteen laps stay distinguishable.
 public readonly record struct LapStyle(int Slot)
 {
-    /// <summary>The lap's colour token.</summary>
     public string Color => ChartColors.Lap(Slot);
 
-    /// <summary>Whether the lap's line is dashed (the second round through the hues).</summary>
     public bool Dashed => Slot / ChartColors.LapSlots % 2 == 1;
 }
 
@@ -33,22 +27,13 @@ public readonly record struct LapStyle(int Slot)
 /// </remarks>
 public sealed class LapStyleAllocator
 {
-    /// <summary>Distinct styles before they repeat: every hue solid, then every hue dashed.</summary>
     public const int SlotCount = ChartColors.LapSlots * 2;
 
     private readonly Dictionary<(string Session, int Lap), int> _slots = new();
     private readonly Dictionary<string, (List<int> Traces, List<int> Others)> _sessions = new();
 
-    /// <summary>Raised after any assignment: a lap of either session may have changed style.</summary>
     public event Action? Changed;
 
-    /// <summary>
-    /// Set the styled laps of <paramref name="session"/>: its
-    /// <paramref name="traces"/> (the overlaid laps, in priority order) and
-    /// the <paramref name="others"/> that are selected elsewhere. Laps that
-    /// already have a style keep it where the tiers allow; laps no longer
-    /// listed release theirs.
-    /// </summary>
     public void Assign(string session, IReadOnlyList<int> traces, IReadOnlyList<int> others)
     {
         _sessions[session] = (traces.ToList(), others.Except(traces).ToList());
@@ -101,7 +86,6 @@ public sealed class LapStyleAllocator
         return null;
     }
 
-    /// <summary>The style of a lap, or null when it is not selected anywhere.</summary>
     public LapStyle? Get(string session, int lap) =>
         _slots.TryGetValue((session, lap), out var slot) ? new LapStyle(slot) : null;
 }

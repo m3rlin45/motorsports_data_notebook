@@ -51,7 +51,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
     private double? _cursor;
     private bool _pinned;
 
-    /// <summary>Create the surface.</summary>
     public ScottPlotStripChart()
     {
         // Keys arrive here from whichever panel has the focus (a click on a plot focuses it). The grid
@@ -59,22 +58,16 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         _grid.KeyDown += OnKeyDown;
     }
 
-    /// <inheritdoc />
     public override Control Control => _grid;
 
-    /// <summary>The underlying plots, top to bottom (for tests).</summary>
     internal IReadOnlyList<Plot> Plots => _panels.Select(p => p.AvaPlot.Plot).ToList();
 
-    /// <summary>The cursor overlays, top to bottom (for tests).</summary>
     internal IReadOnlyList<StripCursorOverlay> Overlays => _panels.Select(p => p.Overlay).ToList();
 
-    /// <summary>The cursor position, or null when hidden.</summary>
     public double? Cursor => _cursor;
 
-    /// <summary>Whether the cursor is pinned (it stays where it was put instead of following the pointer).</summary>
     public bool IsCursorPinned => _pinned;
 
-    /// <inheritdoc />
     protected override void Build(StripChartSpec spec, StripChartSpec? previous)
     {
         // A spec that shows the same thing (a theme change, a lap or channel ticked) keeps the user's
@@ -189,14 +182,12 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         UpdateOverlays();
     }
 
-    /// <summary>Fit the data, leaving headroom above it for the title tag that sits inside the data area.</summary>
     private static void Fit(Plot plot)
     {
         plot.Axes.Margins(left: 0, right: 0, bottom: 0.06, top: 0.2);
         plot.Axes.AutoScale();
     }
 
-    /// <summary>"Speed · km/h": the panel's name and unit as one tag inside the data area.</summary>
     private static string TitleTag(SubplotSpec subplot) =>
         subplot.Units.Length > 0 ? $"{subplot.Title} · {subplot.Units}" : subplot.Title;
 
@@ -212,13 +203,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         plot.Axes.SetLimitsX(v.Min - pad, v.Max + pad);
     }
 
-    /// <summary>
-    /// Add a trace as up to three SignalXY plottables (the fast path for
-    /// large, x-sorted series) over the same two arrays: the emphasised range
-    /// at full strength with the legend entry, the context on either side
-    /// faded and unlabelled. Each draws its own index range, so nothing is
-    /// copied when the spec's memory is a whole array.
-    /// </summary>
     private void AddTrace(Plot plot, TraceSpec trace)
     {
         var xs = AsArray(trace.X);
@@ -255,13 +239,11 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         Add(Math.Max(end - 1, 0), xs.Length, ContextAlpha, string.Empty);
     }
 
-    /// <summary>The array behind <paramref name="memory"/> when it spans one exactly, else a copy.</summary>
     private static double[] AsArray(ReadOnlyMemory<double> memory) =>
         MemoryMarshal.TryGetArray(memory, out var segment) && segment.Array is { } array && segment.Offset == 0 && segment.Count == array.Length
             ? array
             : memory.ToArray();
 
-    /// <summary>Index of the first element ≥ <paramref name="value"/>.</summary>
     private static int LowerBound(double[] xs, double value)
     {
         var i = Array.BinarySearch(xs, value);
@@ -278,7 +260,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         return ~i;
     }
 
-    /// <summary>Index one past the last element ≤ <paramref name="value"/>.</summary>
     private static int UpperBound(double[] xs, double value)
     {
         var i = Array.BinarySearch(xs, value);
@@ -295,11 +276,8 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         return ~i;
     }
 
-    /// <summary>
-    /// Pin the lap-boundary labels to the bottom of the data area at their x.
-    /// Text positions are data coordinates, so the y must follow the visible
-    /// range; rows stack upward in pixels.
-    /// </summary>
+    // Pin the lap-boundary labels to the bottom of the data area at their x. Text positions are data coordinates,
+    // so the y must follow the visible range; rows stack upward in pixels.
     private static void AnchorMarkerLabels(Panel panel)
     {
         var yBottom = panel.AvaPlot.Plot.Axes.Left.Range.Min;
@@ -310,7 +288,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         }
     }
 
-    /// <inheritdoc />
     public override void SetCursor(double? x)
     {
         _cursor = x;
@@ -322,7 +299,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         UpdateOverlays();
     }
 
-    /// <inheritdoc />
     public override void ResetView()
     {
         if (Spec is not { } spec)
@@ -342,7 +318,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         UpdateOverlays();
     }
 
-    /// <inheritdoc />
     public override void Dispose()
     {
         _grid.KeyDown -= OnKeyDown;
@@ -357,7 +332,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         base.Dispose();
     }
 
-    /// <summary>Recompute every panel's read-outs for the current cursor and repaint the overlays (not the plots).</summary>
     private void UpdateOverlays()
     {
         foreach (var panel in _panels)
@@ -520,7 +494,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         ResetView();
     }
 
-    /// <summary>Put the cursor at <paramref name="x"/> and keep it there until <see cref="UnpinCursor"/>.</summary>
     public void PinCursor(double x)
     {
         _cursor = x;
@@ -529,7 +502,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         RaiseCursorMoved(x);
     }
 
-    /// <summary>Let the cursor follow the pointer again (hidden until the pointer next moves over the chart).</summary>
     public void UnpinCursor()
     {
         if (!_pinned)
@@ -578,12 +550,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         e.Handled = true;
     }
 
-    /// <summary>
-    /// Move the cursor <paramref name="samples"/> samples along the reference
-    /// trace (the first trace of the first panel that has one), pinning it;
-    /// from no cursor it starts at the middle of the view. The view scrolls
-    /// to keep the cursor visible.
-    /// </summary>
     public void StepCursor(int samples)
     {
         var reference = _panels.Select(p => p.Subplot).Where(s => s is not null).SelectMany(s => s!.Traces).FirstOrDefault(t => t.X.Length > 0);
@@ -616,7 +582,6 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         PinCursor(x);
     }
 
-    /// <summary>Scale the visible x span by <paramref name="factor"/> about the cursor (the view centre without one).</summary>
     public void ZoomAboutCursor(double factor)
     {
         var range = _panels[0].AvaPlot.Plot.Axes.Bottom.Range;
@@ -635,13 +600,11 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         UpdateOverlays();
     }
 
-    /// <summary>
-    /// ScottPlot raises AxisLimitsChanged from inside its render, and Avalonia runs that render on
-    /// its render thread (the Windows compositor's; headless and software rendering use the UI
-    /// thread). Nothing here may touch a control from there: Avalonia throws, the frame is lost
-    /// and, on Windows, the window can stop drawing altogether. So the reaction is posted to the UI
-    /// thread, once however many renders report a change before it runs.
-    /// </summary>
+    // ScottPlot raises AxisLimitsChanged from inside its render, and Avalonia runs that render on its render
+    // thread (the Windows compositor's; headless and software rendering use the UI thread). Nothing here may touch
+    // a control from there: Avalonia throws, the frame is lost and, on Windows, the window can stop drawing
+    // altogether. So the reaction is posted to the UI thread, once however many renders report a change before it
+    // runs.
     private void QueueLimitsChanged(Panel source)
     {
         if (Interlocked.Exchange(ref source.LimitsChangePending, 1) != 0)
@@ -707,10 +670,8 @@ public sealed class ScottPlotStripChart : ScottPlotSurface<StripChartSpec>
         }
     }
 
-    /// <summary>A label pinned to the data-area edge at a fixed x.</summary>
     private sealed record AnchoredLabel(Text Label, double X, int Row);
 
-    /// <summary>Per-subplot state: the plot control, its overlay and the handlers to detach.</summary>
     private sealed class Panel
     {
         public Panel(AvaPlot avaPlot, StripCursorOverlay overlay, int index)

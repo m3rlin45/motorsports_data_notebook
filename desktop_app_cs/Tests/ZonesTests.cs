@@ -5,7 +5,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Zone detection, segments and stats against Python on the Fuji 86 sample (Fixtures/zones_86.json).</summary>
 public class ZonesParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -189,7 +188,6 @@ public class ZonesParityTests
         }
     }
 
-    /// <summary>End to end from the C# loader: the lap arrays must reproduce the fixture inputs.</summary>
     [Fact]
     public void Lap_arrays_from_the_loaded_session_match_python()
     {
@@ -213,7 +211,6 @@ public class ZonesParityTests
     }
 }
 
-/// <summary>Synthetic cases for zone logic and lap selection.</summary>
 public class ZonesTests
 {
     [Fact]

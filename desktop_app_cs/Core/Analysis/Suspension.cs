@@ -25,7 +25,6 @@ public sealed record CornerVelocityData(
     double PctCurb,
     double PctZeroBin)
 {
-    /// <summary>Bump share of all slow+fast motion, percent (50 when there is none); the symmetry table's "Bump/Total %".</summary>
     public double BumpOfTotalPct
     {
         get
@@ -37,7 +36,6 @@ public sealed record CornerVelocityData(
     }
 }
 
-/// <summary>All four corners; port of <c>VelocityHistogramResult</c>.</summary>
 public sealed record VelocityHistogramResult(
     CornerVelocityData FrontLeft,
     CornerVelocityData FrontRight,
@@ -45,14 +43,8 @@ public sealed record VelocityHistogramResult(
     CornerVelocityData RearRight,
     VelocityRanges VelocityRanges)
 {
-    /// <summary>FL, FR, RL, RR.</summary>
     public IEnumerable<CornerVelocityData> Corners => new[] { FrontLeft, FrontRight, RearLeft, RearRight };
 
-    /// <summary>
-    /// <c>format_comparison_table</c>: the per-range percentage differences
-    /// between the left (FL+RL) and right (FR+RR) halves and between the
-    /// front (FL+FR) and rear (RL+RR), each as group averages.
-    /// </summary>
     public (GroupDifference LeftVsRight, GroupDifference FrontVsRear) GroupDifferences()
     {
         static GroupDifference Diff(CornerVelocityData a1, CornerVelocityData a2, CornerVelocityData b1, CornerVelocityData b2) => new(
@@ -68,22 +60,14 @@ public sealed record VelocityHistogramResult(
     }
 }
 
-/// <summary>Percentage-point differences between two wheel groups per velocity range.</summary>
 public sealed record GroupDifference(double ZeroBin, double Friction, double SlowBump, double SlowRebound, double FastBump, double FastRebound, double Curb);
 
-/// <summary>Suspension velocity histogram analysis; port of <c>suspension.py</c>.</summary>
 public static class Suspension
 {
-    /// <summary>Canonical keys of the four shock channels, FL FR RL RR.</summary>
     public static readonly string[] ShockKeys = { "shock_fl", "shock_fr", "shock_rl", "shock_rr" };
 
     private static readonly string[] CornerLabels = { "FL", "FR", "RL", "RR" };
 
-    /// <summary>
-    /// <c>compute_shock_velocity</c>: d(displacement)/dt in mm/s from
-    /// millisecond timecodes (numpy.gradient with coordinates), then an
-    /// edge-padded moving average of <paramref name="smoothingWindow"/> samples.
-    /// </summary>
     public static double[] ComputeShockVelocity(ReadOnlySpan<double> displacement, ReadOnlySpan<long> timecodes, int smoothingWindow = 5)
     {
         var seconds = new double[timecodes.Length];
@@ -101,7 +85,6 @@ public static class Suspension
         return velocity;
     }
 
-    /// <summary><c>np.pad(mode="edge")</c> by window/2 each side, then <c>np.convolve(mode="valid")</c> with a box kernel.</summary>
     private static double[] EdgePaddedMovingAverage(double[] values, int window)
     {
         var pad = window / 2;
@@ -129,7 +112,6 @@ public static class Suspension
         return result;
     }
 
-    /// <summary><c>compute_wheel_velocity</c>: pot velocity / pot-per-wheel ratio.</summary>
     public static double[] ComputeWheelVelocity(ReadOnlySpan<double> shockVelocity, double motionRatio)
     {
         var result = new double[shockVelocity.Length];
@@ -141,11 +123,6 @@ public static class Suspension
         return result;
     }
 
-    /// <summary>
-    /// <c>compute_velocity_histogram</c>: zero-centred bins of
-    /// <paramref name="binSize"/> out to ±<paramref name="maxVelocity"/>,
-    /// as percentages of all samples (velocities clipped into range).
-    /// </summary>
     public static (double[] Histogram, double[] BinEdges, double[] BinCenters) ComputeVelocityHistogram(
         ReadOnlySpan<double> velocity, double binSize = 5.0, double maxVelocity = 300.0)
     {
@@ -180,7 +157,6 @@ public static class Suspension
         return (histogram, edges, centers);
     }
 
-    /// <summary><c>compute_velocity_stats</c>: moments and time shares per velocity range.</summary>
     public static (double Skew, double Kurtosis, double Mean, double Std, double PctFriction, double PctSlowBump, double PctSlowRebound, double PctFastBump, double PctFastRebound, double PctCurb)
         ComputeVelocityStats(ReadOnlySpan<double> velocity, VelocityRanges ranges)
     {
@@ -236,7 +212,6 @@ public static class Suspension
         return (skew, kurtosis, mean, std, Pct(friction, n), Pct(slowBump, n), Pct(slowRebound, n), Pct(fastBump, n), Pct(fastRebound, n), Pct(curb, n));
     }
 
-    /// <summary><c>_build_corner_data</c>: histogram, zero-bin share and stats for one corner's wheel velocity (mm/s).</summary>
     public static CornerVelocityData BuildCornerData(double[] velocityMms, string cornerName, double binSize, double maxVelocity, VelocityRanges ranges)
     {
         var (histogram, edges, centers) = ComputeVelocityHistogram(velocityMms, binSize, maxVelocity);
@@ -247,16 +222,9 @@ public static class Suspension
         return new CornerVelocityData(cornerName, velocityMms, edges, centers, histogram, s.Skew, s.Kurtosis, s.Mean, s.Std, s.PctFriction, s.PctSlowBump, s.PctSlowRebound, s.PctFastBump, s.PctFastRebound, s.PctCurb, pctZeroBin);
     }
 
-    /// <summary>Whether a shock channel already holds velocity (unit containing "/s", as iRacing's do) rather than displacement.</summary>
     public static bool ChannelIsVelocity(LogFile log, string channelName) =>
         log.TryGetChannel(channelName, out var channel) && channel.Units.Contains("/s");
 
-    /// <summary>
-    /// <c>analyze_suspension_velocity</c> on a lap-filtered session: the four
-    /// shock channels resampled onto the FL channel, pot velocity derived
-    /// and divided by each corner's pot/wheel ratio (or taken as-is × 1000
-    /// for velocity channels).
-    /// </summary>
     public static VelocityHistogramResult AnalyzeSuspensionVelocity(
         LogFile lap,
         IReadOnlyDictionary<string, string> channelNames,
@@ -271,20 +239,12 @@ public static class Suspension
         return Build(velocities, binSize, maxVelocity, ranges);
     }
 
-    /// <summary>
-    /// <c>analyze_suspension_velocity_multi_lap</c>: wheel velocities of every
-    /// lap concatenated before the histogram, so longer laps weigh more.
-    /// Laps that cannot be processed are skipped, as in Python.
-    /// <paramref name="cancellation"/> is checked between laps.
-    /// <para>
-    /// With <paramref name="windowsByLap"/> (not in Python) only the samples
-    /// inside a lap's windows are kept: the part of each lap inside the
-    /// selected track regions (<see cref="Tracks.TrackRegions"/>). The
-    /// velocities are derived over the whole lap first and cut afterwards, so
-    /// the smoothing and the differentiation see no edge at a region's ends.
-    /// A lap without an entry, or with no windows, contributes nothing.
-    /// </para>
-    /// </summary>
+    // `analyze_suspension_velocity_multi_lap`: wheel velocities of every lap concatenated before the histogram, so
+    // longer laps weigh more. Laps that cannot be processed are skipped, as in Python. `cancellation` is checked
+    // between laps.  With `windowsByLap` (not in Python) only the samples inside a lap's windows are kept: the
+    // part of each lap inside the selected track regions (`Tracks.TrackRegions`). The velocities are derived over
+    // the whole lap first and cut afterwards, so the smoothing and the differentiation see no edge at a region's
+    // ends. A lap without an entry, or with no windows, contributes nothing.
     public static VelocityHistogramResult AnalyzeSuspensionVelocityMultiLap(
         LogFile log,
         IReadOnlyList<int> lapNumbers,
@@ -350,7 +310,6 @@ public static class Suspension
         return new VelocityHistogramResult(corners[0], corners[1], corners[2], corners[3], ranges);
     }
 
-    /// <summary>Wheel velocities (mm/s) of FL, FR, RL, RR for one lap-filtered session.</summary>
     private static (double[][] Velocities, long[] Timecodes) LapWheelVelocities(LogFile lap, IReadOnlyDictionary<string, string> channelNames, MotionRatios ratios, int smoothingWindow, bool isVelocity)
     {
         var names = ShockKeys.Select(k => channelNames[k]).ToArray();

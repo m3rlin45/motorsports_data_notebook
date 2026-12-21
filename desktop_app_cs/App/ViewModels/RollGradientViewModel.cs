@@ -7,49 +7,39 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>Front/rear track widths as validated text fields (empty until a profile or the user supplies them).</summary>
 public sealed partial class TrackWidthsViewModel : ObservableObject
 {
-    /// <summary>Create empty fields; <paramref name="onChanged"/> is called when the user edits one.</summary>
     public TrackWidthsViewModel(Action onChanged)
     {
         Front = new NumericFieldViewModel("Front track width", "0.#", min: 0, minExclusive: true, allowEmpty: true, onChanged: onChanged);
         Rear = new NumericFieldViewModel("Rear track width", "0.#", min: 0, minExclusive: true, allowEmpty: true, onChanged: onChanged);
     }
 
-    /// <summary>Front track width, mm.</summary>
     public NumericFieldViewModel Front { get; }
 
-    /// <summary>Rear track width, mm.</summary>
     public NumericFieldViewModel Rear { get; }
 
-    /// <summary>Whether the fields can be edited.</summary>
     [ObservableProperty]
     private bool _isEditable = true;
 
-    /// <summary>Fill silently (empty when null).</summary>
     public void Set(TrackWidths? widths)
     {
         Front.Set(widths?.FrontMm);
         Rear.Set(widths?.RearMm);
     }
 
-    /// <summary>Copy another pair's text silently.</summary>
     public void CopyFrom(TrackWidthsViewModel other)
     {
         Front.CopyFrom(other.Front);
         Rear.CopyFrom(other.Rear);
     }
 
-    /// <summary>The widths, or null while a field is empty or invalid.</summary>
     public TrackWidths? ToTrackWidths() =>
         Front.Value is { } f && Rear.Value is { } r ? new TrackWidths(f, r) : null;
 }
 
-/// <summary>Roll Gradient tab config: shock, lateral-G and GPS channels plus track widths per session.</summary>
 public sealed class RollGradientConfigViewModel : ChannelConfigViewModel
 {
-    /// <summary>Create the config.</summary>
     public RollGradientConfigViewModel()
         : base(new[]
         {
@@ -61,19 +51,14 @@ public sealed class RollGradientConfigViewModel : ChannelConfigViewModel
         WidthsB = new TrackWidthsViewModel(() => OnWidthsChanged(SessionSlot.B)) { IsEditable = false };
     }
 
-    /// <summary>Session A track widths (mm).</summary>
     public TrackWidthsViewModel WidthsA { get; }
 
-    /// <summary>Session B track widths (mm).</summary>
     public TrackWidthsViewModel WidthsB { get; }
 
-    /// <summary>The widths being shown/edited.</summary>
     public TrackWidthsViewModel Widths => ActiveSession == SessionSlot.B ? WidthsB : WidthsA;
 
-    /// <summary>Raised when the widths change.</summary>
     public event Action? WidthsChanged;
 
-    /// <summary>Widths for a session (B follows A while synced).</summary>
     public TrackWidths? GetTrackWidths(SessionSlot session) => (session == SessionSlot.B && !SyncWithA ? WidthsB : WidthsA).ToTrackWidths();
 
     private void OnWidthsChanged(SessionSlot session)
@@ -86,24 +71,19 @@ public sealed class RollGradientConfigViewModel : ChannelConfigViewModel
         WidthsChanged?.Invoke();
     }
 
-    /// <inheritdoc />
     protected override IEnumerable<NumericFieldViewModel> NumericFields(SessionSlot session)
     {
         var widths = session == SessionSlot.B ? WidthsB : WidthsA;
         return new[] { widths.Front, widths.Rear };
     }
 
-    /// <inheritdoc />
     protected override void CopyExtrasAToB() => WidthsB.CopyFrom(WidthsA);
 
-    /// <inheritdoc />
     protected override void OnSyncChanged(bool synced) => WidthsB.IsEditable = !synced;
 
-    /// <inheritdoc />
     protected override void SetExtrasFromProfile(VehicleProfile profile, SessionSlot session) =>
         (session == SessionSlot.B ? WidthsB : WidthsA).Set(profile.TrackWidths);
 
-    /// <inheritdoc />
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
@@ -114,7 +94,6 @@ public sealed class RollGradientConfigViewModel : ChannelConfigViewModel
     }
 }
 
-/// <summary>Builds the roll-gradient figure (map + three scatters) and its table.</summary>
 public static class RollGradientChartBuilder
 {
     private const int MaxScatterPoints = 12000;
@@ -147,13 +126,6 @@ public static class RollGradientChartBuilder
 
     private static string F(double v, string fmt) => v.ToString(fmt, CultureInfo.InvariantCulture);
 
-    /// <summary>The figure for one session or an A/B overlay.</summary>
-    /// <remarks>
-    /// With <paramref name="scope"/> the clouds are a region's and it names the region;
-    /// <paramref name="wholeA"/> is then the whole laps' result, its fits drawn as neutral lines for
-    /// reference and quoted in the notes. A comparison has no such reference: its two sessions are
-    /// compared with each other.
-    /// </remarks>
     public static ScatterGridSpec Build(
         RollGradientResult a, RollGradientResult? b, string labelA, string labelB, RollGradientResult? wholeA = null, string scope = "")
     {
@@ -242,7 +214,6 @@ public static class RollGradientChartBuilder
         return new ScatterGridSpec(title, paths, panels, 2, MapTitle);
     }
 
-    /// <summary><c>format_roll_gradient_table</c>.</summary>
     public static StatsTable Table(RollGradientResult r, string label)
     {
         IReadOnlyList<string> Row(string axle, double gradient, double intercept, double r2, int n) =>
@@ -259,14 +230,12 @@ public static class RollGradientChartBuilder
     }
 }
 
-/// <summary>The Roll Gradient tab.</summary>
 public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGradientViewModel.Parameters, RollGradientViewModel.Result>
 {
     private readonly SessionViewModel _a;
     private readonly SessionViewModel _b;
     private readonly SuspensionConfigViewModel _suspension;
 
-    /// <summary>Create the tab; motion ratios come from the Suspension tab's config, as in the Python app.</summary>
     public RollGradientViewModel(SessionViewModel a, SessionViewModel b, SuspensionConfigViewModel suspension)
     {
         _a = a;
@@ -280,30 +249,22 @@ public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGra
         MinLateralG.Set(0);
     }
 
-    /// <inheritdoc />
     public override string Header => "Roll Gradient";
 
-    /// <summary>Channels and track widths.</summary>
     public RollGradientConfigViewModel RollConfig { get; }
 
-    /// <inheritdoc />
     public override object? Config => RollConfig;
 
-    /// <inheritdoc />
     public override bool HasStats => true;
 
-    /// <summary>Minimum |lateral G| for the fits.</summary>
     public NumericFieldViewModel MinLateralG { get; }
 
-    /// <summary>The figure.</summary>
     [ObservableProperty]
     private ScatterGridSpec? _spec;
 
-    /// <summary>Stats tables.</summary>
     [ObservableProperty]
     private IReadOnlyList<StatsTable> _stats = Array.Empty<StatsTable>();
 
-    /// <inheritdoc />
     public override void OnSessionLoaded()
     {
         RollConfig.OnSessionsChanged(_a, _b);
@@ -327,17 +288,10 @@ public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGra
         double MinLateralG,
         RegionSelection Regions);
 
-    /// <summary>
-    /// The roll gradients of Session A and, in a comparison, Session B, over the ticked regions when
-    /// there are any; <paramref name="WholeA"/> is then Session A's whole-lap result, for reference
-    /// (a single session only).
-    /// </summary>
     public sealed record Result(RollGradientResult A, RollGradientResult? B, RollGradientResult? WholeA = null);
 
-    /// <inheritdoc />
     public override RegionUse RegionUse => RegionUse.Filter;
 
-    /// <inheritdoc />
     protected override Parameters? GetParameters()
     {
         if (_a.Log is null)
@@ -387,7 +341,6 @@ public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGra
             RegionSnapshot());
     }
 
-    /// <inheritdoc />
     protected override Result Analyze(Parameters p, CancellationToken cancellation)
     {
         var windowsA = p.Regions.Windows(p.A, p.LapsA, SessionSlot.A);
@@ -402,7 +355,6 @@ public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGra
         return new Result(a, b, whole);
     }
 
-    /// <inheritdoc />
     protected override void Display(Parameters p, Result result)
     {
         RegionLabel = p.Regions.Label;
@@ -417,7 +369,6 @@ public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGra
         Stats = tables;
     }
 
-    /// <inheritdoc />
     protected override void ClearDisplay()
     {
         Spec = null;
@@ -426,7 +377,6 @@ public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGra
         CanShowWholeLap = false;
     }
 
-    /// <inheritdoc />
     public override void SaveState(IDictionary<string, string> state)
     {
         base.SaveState(state);
@@ -436,7 +386,6 @@ public sealed partial class RollGradientViewModel : AnalysisTabViewModel<RollGra
         }
     }
 
-    /// <inheritdoc />
     public override void RestoreState(IReadOnlyDictionary<string, string> state)
     {
         base.RestoreState(state);

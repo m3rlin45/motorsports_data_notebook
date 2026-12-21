@@ -5,12 +5,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>
-/// A number typed into a text box. The text is always what the user typed;
-/// <see cref="Value"/> is the number it parses to, or null while it does not
-/// parse or is out of range, in which case the box shows the validation
-/// error instead of the analysis quietly running on a default.
-/// </summary>
+// A number typed into a text box. The text is always what the user typed; `Value` is the number it parses to, or
+// null while it does not parse or is out of range, in which case the box shows the validation error instead of the
+// analysis quietly running on a default.
 public sealed class NumericFieldViewModel : ObservableObject, INotifyDataErrorInfo
 {
     private readonly string _format;
@@ -23,14 +20,6 @@ public sealed class NumericFieldViewModel : ObservableObject, INotifyDataErrorIn
     private string? _error;
     private bool _suppress;
 
-    /// <summary>Create a field.</summary>
-    /// <param name="name">What the number is, for the error text ("Front-left motion ratio").</param>
-    /// <param name="format">Numeric format used when the field is set from a value.</param>
-    /// <param name="min">Smallest accepted value.</param>
-    /// <param name="max">Largest accepted value.</param>
-    /// <param name="minExclusive">Whether <paramref name="min"/> itself is rejected.</param>
-    /// <param name="allowEmpty">Whether an empty box is valid (its value is then null).</param>
-    /// <param name="onChanged">Called when the user changes the text.</param>
     public NumericFieldViewModel(
         string name,
         string format = "0.###",
@@ -50,10 +39,8 @@ public sealed class NumericFieldViewModel : ObservableObject, INotifyDataErrorIn
         Validate();
     }
 
-    /// <summary>What the number is.</summary>
     public string Name { get; }
 
-    /// <summary>The text in the box.</summary>
     public string Text
     {
         get => _text;
@@ -71,13 +58,10 @@ public sealed class NumericFieldViewModel : ObservableObject, INotifyDataErrorIn
         }
     }
 
-    /// <summary>The number, or null while the text is empty or invalid.</summary>
     public double? Value { get; private set; }
 
-    /// <summary>Whether the text is acceptable (a number in range, or empty where that is allowed).</summary>
     public bool IsValid => _error is null;
 
-    /// <summary>Why the text is not acceptable, or null.</summary>
     public string? Error => _error;
 
     /// <summary>Set the field from a number without raising the change callback (null empties it).</summary>
@@ -88,7 +72,6 @@ public sealed class NumericFieldViewModel : ObservableObject, INotifyDataErrorIn
         _suppress = false;
     }
 
-    /// <summary>Copy another field's text without raising the change callback.</summary>
     public void CopyFrom(NumericFieldViewModel other)
     {
         _suppress = true;
@@ -137,13 +120,10 @@ public sealed class NumericFieldViewModel : ObservableObject, INotifyDataErrorIn
         return string.Join(" and ", new[] { low, high }.Where(p => p is not null));
     }
 
-    /// <inheritdoc />
     public bool HasErrors => _error is not null;
 
-    /// <inheritdoc />
     public event EventHandler<DataErrorsChangedEventArgs>? ErrorsChanged;
 
-    /// <inheritdoc />
     public IEnumerable GetErrors(string? propertyName) =>
         _error is not null && (propertyName is null or nameof(Text)) ? new[] { _error } : Array.Empty<string>();
 }

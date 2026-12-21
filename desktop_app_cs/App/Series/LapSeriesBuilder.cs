@@ -2,30 +2,18 @@ using InfernoAnalyzer.Core.Io;
 
 namespace InfernoAnalyzer.App.Series;
 
-/// <summary>
-/// Builds the per-lap series the strip chart draws from a loaded session:
-/// the chosen channels resampled onto one timebase for each lap, with the
-/// neighbouring laps attached so the view can scroll past the lap. The
-/// result reuses the <see cref="Fixture"/> shape that
-/// <c>tools/extract_fixture.py</c> dumps, so the chart code has one input.
-/// </summary>
+// Builds the per-lap series the strip chart draws from a loaded session: the chosen channels resampled onto one
+// timebase for each lap, with the neighbouring laps attached so the view can scroll past the lap. The result
+// reuses the `Fixture` shape that `tools/extract_fixture.py` dumps, so the chart code has one input.
 public static class LapSeriesBuilder
 {
-    /// <summary>
-    /// Extract <paramref name="channels"/> for <paramref name="lapNums"/> (draw
-    /// order; the first is the delta-time reference) on the timecodes of
-    /// <paramref name="timebase"/>. Channels missing from the session are skipped.
-    /// </summary>
     public static Fixture Build(LogFile log, IEnumerable<int> lapNums, IReadOnlyList<string> channels, string timebase) =>
         Build(log, lapNums, channels, timebase, string.Empty, null);
 
-    /// <summary>
-    /// As <see cref="Build(LogFile, IEnumerable{int}, IReadOnlyList{string}, string)"/>, tagging
-    /// every lap with <paramref name="session"/>. <paramref name="channelMap"/> translates the
-    /// display channel names (and the timebase) to this session's own names, so a comparison
-    /// session from another vehicle lines up with Session A's panels; unmapped names are
-    /// used as they are. <paramref name="cancellation"/> is checked between laps.
-    /// </summary>
+    // As `Build(LogFile, IEnumerable{int}, IReadOnlyList{string}, string)`, tagging every lap with `session`.
+    // `channelMap` translates the display channel names (and the timebase) to this session's own names, so a
+    // comparison session from another vehicle lines up with Session A's panels; unmapped names are used as they
+    // are. `cancellation` is checked between laps.
     public static Fixture Build(LogFile log, IEnumerable<int> lapNums, IReadOnlyList<string> channels, string timebase, string session, IReadOnlyDictionary<string, string>? channelMap, CancellationToken cancellation = default)
     {
         string Local(string name) => channelMap is not null && channelMap.TryGetValue(name, out var mapped) ? mapped : name;
@@ -60,11 +48,6 @@ public static class LapSeriesBuilder
         return fixture;
     }
 
-    /// <summary>
-    /// Session A's laps and Session B's in one fixture, fastest lap first (the
-    /// delta-time reference). Panels are the display channels of A; a channel B
-    /// lacks is simply absent from B's traces.
-    /// </summary>
     public static Fixture Merge(Fixture a, Fixture b)
     {
         var merged = new Fixture

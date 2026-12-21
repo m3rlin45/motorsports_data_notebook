@@ -6,29 +6,21 @@ namespace InfernoAnalyzer.Core.Tracks;
 /// <summary>A WGS-84 position.</summary>
 public readonly record struct GeoPoint(double Lat, double Lon);
 
-/// <summary>
-/// A sector gate: a chord across the track between two GPS points. A lap
-/// crosses it when the GPS path intersects the chord.
-/// </summary>
+// A sector gate: a chord across the track between two GPS points. A lap crosses it when the GPS path intersects
+// the chord.
 public sealed record SectorGate(string Name, GeoPoint A, GeoPoint B);
 
-/// <summary>
-/// A track: an id, a display name, an anchor position for matching sessions
-/// to it, and the sector gates in lap order. Start/finish is implicit (the
-/// logger's lap boundaries); sector 1 runs from the lap start to gate 1,
-/// the last sector from the last gate to the lap end.
-/// </summary>
+// A track: an id, a display name, an anchor position for matching sessions to it, and the sector gates in lap
+// order. Start/finish is implicit (the logger's lap boundaries); sector 1 runs from the lap start to gate 1, the
+// last sector from the last gate to the lap end.
 public sealed record TrackDefinition(string Id, string Name, GeoPoint Anchor, IReadOnlyList<SectorGate> Gates)
 {
-    /// <summary>Number of sectors: gates + 1.</summary>
     public int SectorCount => Gates.Count + 1;
 
-    /// <summary>"S1", "S2", … or the gate names when they are set.</summary>
     public IReadOnlyList<string> SectorNames =>
         Enumerable.Range(1, SectorCount).Select(i => $"S{i}").ToList();
 }
 
-/// <summary>Local tangent-plane projection shared by gates and GPS paths.</summary>
 public static class GeoProjection
 {
     private const double EarthRadius = 6371000;
@@ -42,7 +34,6 @@ public static class GeoProjection
         return (x, y);
     }
 
-    /// <summary>Inverse of <see cref="ToLocal"/>.</summary>
     public static GeoPoint FromLocal(double x, double y, GeoPoint origin)
     {
         var lat = origin.Lat + y / EarthRadius / DegToRad;
@@ -50,7 +41,6 @@ public static class GeoProjection
         return new GeoPoint(lat, lon);
     }
 
-    /// <summary>Great-circle distance in metres (haversine).</summary>
     public static double DistanceM(GeoPoint a, GeoPoint b)
     {
         var dLat = (b.Lat - a.Lat) * DegToRad;
@@ -60,10 +50,8 @@ public static class GeoProjection
     }
 }
 
-/// <summary>Reads and writes the tracks YAML (<c>tracks:</c> list with id, name, anchor and gates).</summary>
 public static class TrackYaml
 {
-    /// <summary>Parse YAML text; unreadable input gives an empty list.</summary>
     public static List<TrackDefinition> Parse(string yamlText)
     {
         var tracks = new List<TrackDefinition>();
@@ -110,7 +98,6 @@ public static class TrackYaml
         return tracks;
     }
 
-    /// <summary>Serialise tracks to YAML text.</summary>
     public static string Write(IEnumerable<TrackDefinition> tracks)
     {
         var list = new YamlSequenceNode();
@@ -167,31 +154,22 @@ public static class TrackYaml
         Scalar(node, key) is { } text && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
 }
 
-/// <summary>
-/// Tracks shipped with the app (embedded <c>builtin_tracks.yaml</c>) plus the
-/// user's <c>tracks.yaml</c> next to their profiles. User tracks override
-/// builtin ones with the same id.
-/// </summary>
 public sealed class TrackStore
 {
     private readonly string _userPath;
 
-    /// <summary>A store over the user's tracks file in the app's config directory.</summary>
     public TrackStore()
         : this(Path.Combine(Path.GetDirectoryName(Profiles.ProfileStore.UserProfilesPath())!, "tracks.yaml"))
     {
     }
 
-    /// <summary>A store whose user tracks live at <paramref name="userPath"/>.</summary>
     public TrackStore(string userPath)
     {
         _userPath = userPath;
     }
 
-    /// <summary>Where user tracks are saved.</summary>
     public string UserTracksFile => _userPath;
 
-    /// <summary>Builtin tracks from the embedded YAML (empty when none are embedded).</summary>
     public static IReadOnlyList<TrackDefinition> Builtin()
     {
         using var stream = typeof(TrackStore).Assembly.GetManifestResourceStream("builtin_tracks.yaml");
@@ -204,7 +182,6 @@ public sealed class TrackStore
         return TrackYaml.Parse(reader.ReadToEnd());
     }
 
-    /// <summary>User tracks; empty when the file is missing or unreadable.</summary>
     public List<TrackDefinition> LoadUser()
     {
         try
@@ -217,7 +194,6 @@ public sealed class TrackStore
         }
     }
 
-    /// <summary>All tracks, user definitions overriding builtin ids.</summary>
     public List<TrackDefinition> LoadAll()
     {
         var byId = Builtin().ToDictionary(t => t.Id, StringComparer.Ordinal);
@@ -229,7 +205,6 @@ public sealed class TrackStore
         return byId.Values.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    /// <summary>Add or replace a user track.</summary>
     public void Save(TrackDefinition track)
     {
         var tracks = LoadUser().Where(t => t.Id != track.Id).Append(track).ToList();
@@ -256,7 +231,6 @@ public sealed class TrackStore
             .FirstOrDefault();
     }
 
-    /// <summary>A stable id from a name: lower case, runs of non-alphanumerics collapsed to one underscore.</summary>
     public static string IdFor(string name)
     {
         var sb = new System.Text.StringBuilder();

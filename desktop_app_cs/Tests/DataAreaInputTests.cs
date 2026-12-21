@@ -8,12 +8,9 @@ using InfernoAnalyzer.Charting.ScottPlot;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// Drives mouse gestures through Avalonia's headless input into the ScottPlot
-/// control and checks which axes moved. The window holds only the chart, so
-/// window points are chart points; the top panel's data area begins 72 px
-/// from the left (the y-axis strip) and 36 px from the top.
-/// </summary>
+// Drives mouse gestures through Avalonia's headless input into the ScottPlot control and checks which axes moved.
+// The window holds only the chart, so window points are chart points; the top panel's data area begins 72 px from
+// the left (the y-axis strip) and 36 px from the top.
 public class DataAreaInputTests
 {
     private static string FixturePath =>
@@ -29,7 +26,6 @@ public class DataAreaInputTests
         return (window, chart);
     }
 
-    /// <summary>Snapshot of an axis range; ScottPlot's <c>Range</c> is a live mutable object.</summary>
     private static (double Min, double Max, double Span) Snapshot(global::ScottPlot.IAxis axis) =>
         (axis.Range.Min, axis.Range.Max, axis.Range.Span);
 

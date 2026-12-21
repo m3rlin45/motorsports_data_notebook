@@ -11,7 +11,6 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>The Sectors tab: track creation, gate editing, split table.</summary>
 public class SectorsTabTests
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");

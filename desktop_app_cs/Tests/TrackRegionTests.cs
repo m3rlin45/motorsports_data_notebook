@@ -5,7 +5,6 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Track regions (corners and sectors as gate pairs) and the analyses cut down to them.</summary>
 public class TrackRegionTests
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");

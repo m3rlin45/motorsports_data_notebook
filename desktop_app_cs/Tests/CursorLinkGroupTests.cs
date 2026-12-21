@@ -5,7 +5,6 @@ namespace InfernoAnalyzer.Tests;
 
 public class CursorLinkGroupTests
 {
-    /// <summary>A surface that records SetCursor calls and can raise CursorMoved.</summary>
     private sealed class FakeSurface : IChartSurface
     {
         public List<double?> Received { get; } = new();

@@ -5,7 +5,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Roll gradient against Python on the Fuji 86 sample (Fixtures/roll_gradient_86.json), inputs from the C# loader.</summary>
 public class RollGradientParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -142,7 +141,6 @@ public class RollGradientParityTests
     }
 }
 
-/// <summary>Unit tests for the roll primitives.</summary>
 public class RollGradientTests
 {
     [Fact]

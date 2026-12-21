@@ -3,7 +3,6 @@ using InfernoAnalyzer.Charting;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Lap styles: who gets which colour, and that nobody loses theirs to a newcomer.</summary>
 public class LapStyleTests
 {
     [Fact]

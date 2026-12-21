@@ -4,10 +4,8 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// Parity of the C# profile loader with the Python package, checked against
-/// <c>Fixtures/profiles.json</c> (written by <c>tools/extract_profiles_fixture.py</c>).
-/// </summary>
+// Parity of the C# profile loader with the Python package, checked against `Fixtures/profiles.json` (written by
+// `tools/extract_profiles_fixture.py`).
 public class ProfilesParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -126,7 +124,6 @@ public class ProfilesParityTests
     }
 }
 
-/// <summary>Behaviour of the YAML layer itself, mirroring tests/test_profiles.py.</summary>
 public class ProfilesYamlTests
 {
     private const string TwoCars = """

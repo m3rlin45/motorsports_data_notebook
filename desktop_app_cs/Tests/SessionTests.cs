@@ -8,19 +8,13 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>
-/// The data layer against the Python stack on the Fuji 86 sample:
-/// <c>Fixtures/session_86.json</c> is what <c>libxrk.aim_xrk</c> (Rust backend)
-/// and <c>load_session</c> produce (<c>tools/extract_session_fixture.py</c>);
-/// <c>App/fixtures/laps.json</c> is the Python lap pipeline's output
-/// (<c>tools/extract_fixture.py</c>).
-/// </summary>
+// Regenerate the session fixture with `tools/extract_session_fixture.py` and the lap fixture with
+// `tools/extract_fixture.py`.
 public class SessionParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "session_86.json")))!;
 
-    /// <summary>The repo's sample session; found by walking up from the test directory.</summary>
     public static string SamplePath()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -45,7 +39,6 @@ public class SessionParityTests
         Assert.Matches(@"^\d+\.\d+\.\d+", XrkReader.NativeVersion);
     }
 
-    /// <summary>libxrk parses arbitrary bytes as an empty session; the loader refuses it.</summary>
     [Fact]
     public void Load_session_rejects_a_file_with_no_channels()
     {
@@ -53,7 +46,6 @@ public class SessionParityTests
         Assert.Contains("No channels found in junk.xrz", e.Message);
     }
 
-    /// <summary>Same channels in the same order as Python (both sort by channel index).</summary>
     [Fact]
     public void Channel_order_matches_python()
     {
@@ -114,11 +106,7 @@ public class SessionParityTests
         }
     }
 
-    /// <summary>
-    /// The Python lap pipeline used by the spike fixture, replayed in C#:
-    /// filter_by_lap → select_channels → resample_to_channel(GPS Speed).
-    /// laps.json holds values rounded to 3 decimals (time 4, distance 2).
-    /// </summary>
+    // Match Python's lap pipeline order: filter by lap, select channels, then resample to GPS Speed.
     [Fact]
     public void Lap_pipeline_matches_the_spike_fixture()
     {
@@ -163,23 +151,10 @@ public class SessionParityTests
     }
 }
 
-/// <summary>
-/// Comparisons against a <c>tools/extract_session_fixture.py</c> dump. Each
-/// fixture comes from the parser's Python package at the version the FFI
-/// library is built from, so the samples are bit-identical.
-/// </summary>
 internal static class ParityAssert
 {
-    /// <summary>
-    /// How far a channel's values may be from the fixture, which was written on Linux. Zero for every
-    /// channel but GPS Altitude: the parser derives it from ECEF coordinates through the C runtime's
-    /// trigonometry, as a difference of Earth-radius-sized terms, so a last-bit difference between C
-    /// runtimes shows up around 1e-9 m (one ulp at 6.4e6 m is 9e-10 m). Seen on Windows (MSVC):
-    /// 1.4e-9 m. Latitude and longitude come out of the same conversion bit for bit.
-    /// </summary>
     public static double ValueTolerance(string channelName) => channelName == "GPS Altitude" ? 1e-8 : 0;
 
-    /// <summary>Units, decimals, interpolation flag, and the timecode and value summaries of one channel.</summary>
     public static void ChannelMatches(JsonNode expected, Channel channel, double valueTolerance = 0)
     {
         Assert.Equal(expected["units"]!.GetValue<string>(), channel.Units);
@@ -189,10 +164,8 @@ internal static class ParityAssert
         SummaryMatches(expected["values"]!, channel.Values, valueTolerance);
     }
 
-    /// <summary>
-    /// Length, first, last, min and max exactly (or within <paramref name="tolerance"/> when one is given);
-    /// the sum to 1e-9 relative (numpy sums pairwise, LINQ left to right).
-    /// </summary>
+    // Length, first, last, min and max exactly (or within `tolerance` when one is given); the sum to 1e-9 relative
+    // (numpy sums pairwise, LINQ left to right).
     public static void SummaryMatches(JsonNode expected, double[] values, double tolerance = 0)
     {
         Assert.Equal(expected["length"]!.GetValue<int>(), values.Length);
@@ -209,7 +182,6 @@ internal static class ParityAssert
         Assert.Equal(sum, values.Sum(), Math.Max(1e-9, Math.Abs(sum) * 1e-9));
     }
 
-    /// <summary>The laps table as the parser returns it, before cleaning.</summary>
     public static void RawLapsMatch(JsonNode fixture, LogFile log)
     {
         var expected = fixture["laps_raw"]!.AsArray()
@@ -218,11 +190,6 @@ internal static class ParityAssert
         Assert.Equal(expected, log.Laps);
     }
 
-    /// <summary>
-    /// The metadata document: Python's keys in Python's order, scalar
-    /// entries as the text Python's <c>str()</c> gives, nested entries
-    /// (lists and mappings) equal as JSON.
-    /// </summary>
     public static void MetadataMatches(JsonNode fixture, LogFile log)
     {
         var keys = fixture["metadata_keys"]!.AsArray().Select(k => k!.GetValue<string>()).ToList();
@@ -242,7 +209,6 @@ internal static class ParityAssert
     }
 }
 
-/// <summary>LogFile operations on synthetic data, mirroring libxrk's Python tests.</summary>
 public class LogFileTests
 {
     private static LogFile Session()
@@ -318,15 +284,6 @@ public class LogFileTests
     }
 }
 
-/// <summary>
-/// The libibt path on an iRacing sample. The 70 MB sample is not in this
-/// repository (it is libibt's tests/test_data/test.ibt), so the tests that
-/// read it run only when INFERNO_IBT_SAMPLE points at it (CI uses the copy
-/// in the libibt source fetched by tools/build_native.py);
-/// Fixtures/session_ibt.json is its dump by the libibt release the project
-/// depends on, which is the release the FFI library is built from
-/// (tools/extract_session_fixture.py sample.ibt --out ...).
-/// </summary>
 public class IbtParityTests
 {
     private static readonly JsonNode Fixture = JsonNode.Parse(
@@ -336,7 +293,6 @@ public class IbtParityTests
 
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");
 
-    /// <summary>The parsed sample, or a skip when it is not available.</summary>
     private static LogFile Raw()
     {
         var path = Environment.GetEnvironmentVariable("INFERNO_IBT_SAMPLE");
@@ -351,7 +307,6 @@ public class IbtParityTests
         Assert.Matches(@"^\d+\.\d+\.\d+", IbtReader.NativeVersion);
     }
 
-    /// <summary>The parser's own message comes back, for a pointer-less empty buffer too.</summary>
     [Theory]
     [InlineData(0)]
     [InlineData(3)]
@@ -375,10 +330,6 @@ public class IbtParityTests
         }
     }
 
-    /// <summary>
-    /// A time-subsample array variable is one channel at its own rate: six
-    /// samples per 60 Hz tick, on timecodes of its own.
-    /// </summary>
     [Fact]
     public void Time_subsample_channel_is_read_at_360_hz()
     {
@@ -398,10 +349,6 @@ public class IbtParityTests
         ParityAssert.RawLapsMatch(Fixture, Raw());
     }
 
-    /// <summary>
-    /// The whole <c>LogFile.metadata</c> dict crosses the boundary: header
-    /// fields, the session-info YAML, its parse and the entries derived from it.
-    /// </summary>
     [Fact]
     public void Metadata_matches_python()
     {
@@ -432,10 +379,8 @@ public class IbtParityTests
     }
 }
 
-/// <summary>Arrow batches → channels, on batches built by hand.</summary>
 public class ArrowConvertTests
 {
-    /// <summary>A fresh column per batch: disposing a batch releases its arrays.</summary>
     private static Int64Array Timecodes() => new Int64Array.Builder().AppendRange(new long[] { 0, 16, 33 }).Build();
 
     [Fact]
@@ -458,7 +403,6 @@ public class ArrowConvertTests
         Assert.True(channel.Interpolate);
     }
 
-    /// <summary>libxrk 0.14.1 hands a channel over at the logger's width: accelerations and shock pots as float16.</summary>
     [Fact]
     public void Half_float_column_widens_exactly_and_resamples_as_single_precision()
     {
@@ -481,7 +425,6 @@ public class ArrowConvertTests
         Assert.Equal(new[] { 0.25, (double)(float)(0.25 + 1.25 / 16 * 5), 1.5 }, resampled.Values);
     }
 
-    /// <summary>libibt's per-car array variables: one FixedSizeList per tick.</summary>
     [Fact]
     public void Vector_column_is_not_a_channel()
     {

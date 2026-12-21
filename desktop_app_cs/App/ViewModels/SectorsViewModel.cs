@@ -8,12 +8,10 @@ using InfernoAnalyzer.Core.Tracks;
 
 namespace InfernoAnalyzer.App.ViewModels;
 
-/// <summary>A gate being edited.</summary>
 public sealed partial class GateViewModel : ObservableObject
 {
     private readonly Action? _onRenamed;
 
-    /// <summary>Create from a gate; <paramref name="onRenamed"/> is called when the user edits the name.</summary>
     public GateViewModel(SectorGate gate, Action? onRenamed = null)
     {
         _name = gate.Name;
@@ -27,33 +25,22 @@ public sealed partial class GateViewModel : ObservableObject
 
     partial void OnNameChanged(string value) => _onRenamed?.Invoke();
 
-    /// <summary>One end of the chord.</summary>
     public GeoPoint A { get; set; }
 
-    /// <summary>The other end.</summary>
     public GeoPoint B { get; set; }
 
-    /// <summary>The gate.</summary>
     public SectorGate ToGate() => new(Name, A, B);
 }
 
-/// <summary>What to do with unsaved track edits before they would be lost.</summary>
 public enum UnsavedChoice
 {
-    /// <summary>Save them, then carry on.</summary>
     Save,
 
-    /// <summary>Carry on and lose them.</summary>
     Discard,
 
-    /// <summary>Stay where we are.</summary>
     Cancel,
 }
 
-/// <summary>
-/// The Sectors tab: pick or create a track for the session, place sector
-/// gates on the map, and see the split times of the selected laps.
-/// </summary>
 public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewModel.Parameters, SplitTable>
 {
     private const int MaxUndo = 50;
@@ -65,7 +52,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
     private bool _suppressDirty;
     private TrackDefinition? _loadedTrack;
 
-    /// <summary>Create the tab.</summary>
     public SectorsViewModel(SessionViewModel a, TrackStore store)
     {
         _a = a;
@@ -78,35 +64,23 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         };
     }
 
-    /// <inheritdoc />
     public override string Header => "Sectors";
 
-    /// <inheritdoc />
     public override IReadOnlyList<TabCommand> Commands { get; }
 
-    /// <summary>
-    /// Asks what to do with unsaved edits to the named track (supplied by the
-    /// view). Without it, as in tests, unsaved edits are discarded.
-    /// </summary>
     public Func<string, Task<UnsavedChoice>>? ConfirmUnsaved { get; set; }
 
-    /// <summary>Known tracks.</summary>
     public ObservableCollection<TrackDefinition> Tracks { get; }
 
-    /// <summary>The track being used/edited, as stored (its edited name and gates are <see cref="TrackName"/> and <see cref="Gates"/>).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasTrack))]
     [NotifyCanExecuteChangedFor(nameof(SaveTrackCommand))]
     private TrackDefinition? _selectedTrack;
 
-    /// <summary>Whether a track is selected.</summary>
     public bool HasTrack => SelectedTrack is not null;
 
-    /// <summary>
-    /// Editable name of the selected track. It is its own field: the stored
-    /// track only takes it on save, so typing never touches the gates being
-    /// placed.
-    /// </summary>
+    // Editable name of the selected track. It is its own field: the stored track only takes it on save, so typing
+    // never touches the gates being placed.
     [ObservableProperty]
     private string _trackName = string.Empty;
 
@@ -118,35 +92,27 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         }
     }
 
-    /// <summary>Gates of the selected track, editable.</summary>
     public ObservableCollection<GateViewModel> Gates { get; } = new();
 
-    /// <summary>The gate selected in the editor.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedGate))]
     [NotifyCanExecuteChangedFor(nameof(DeleteGateCommand))]
     private GateViewModel? _selectedGate;
 
-    /// <summary>Whether a gate is selected.</summary>
     public bool HasSelectedGate => SelectedGate is not null;
 
-    /// <summary>Reference lap path for the editor (local metres around the track anchor).</summary>
     [ObservableProperty]
     private (double[] X, double[] Y)? _referencePath;
 
-    /// <summary>Reference lap GPS samples, index-aligned with <see cref="ReferencePath"/>.</summary>
     private double[] _refLat = Array.Empty<double>();
     private double[] _refLon = Array.Empty<double>();
 
-    /// <summary>The split table.</summary>
     [ObservableProperty]
     private SplitTable? _table;
 
-    /// <summary>Lap highlighted in the table.</summary>
     [ObservableProperty]
     private int? _highlightedLap;
 
-    /// <summary>Whether the track differs from what is stored.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveTrackCommand))]
     private bool _isDirty;
@@ -167,7 +133,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         LoadTrack(newValue);
     }
 
-    /// <summary>The user picked another track while this one has unsaved edits: ask before they are lost.</summary>
     private async Task SwitchTrackAsync(TrackDefinition from, TrackDefinition? to, Func<string, Task<UnsavedChoice>> confirm)
     {
         // Until the answer is in, the edited track stays the one on screen.
@@ -197,7 +162,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         LoadTrack(to);
     }
 
-    /// <summary>Show <paramref name="track"/>'s stored name and gates, dropping any edits.</summary>
     private void LoadTrack(TrackDefinition? track)
     {
         _loadedTrack = track;
@@ -240,7 +204,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         return _a.Log is not null && _a.Log.HasChannel(lat) && _a.Log.HasChannel(lon) ? (lat, lon) : null;
     }
 
-    /// <inheritdoc />
     public override void OnSessionLoaded()
     {
         if (_a.Log is not null && GpsChannels() is { } gps && SelectedTrack is null)
@@ -302,7 +265,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         ReferencePath = (x, y);
     }
 
-    /// <summary>Local coordinates of a gate against the current anchor.</summary>
     public ((double X, double Y) A, (double X, double Y) B)? GateLocal(GateViewModel gate)
     {
         if (SelectedTrack is null)
@@ -313,10 +275,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         return (GeoProjection.ToLocal(gate.A, SelectedTrack.Anchor), GeoProjection.ToLocal(gate.B, SelectedTrack.Anchor));
     }
 
-    /// <summary>
-    /// The name a new track takes from a session: the venue of an AIM file,
-    /// the track's display name of an iRacing one, else "New track".
-    /// </summary>
     public static string TrackNameFor(IReadOnlyDictionary<string, string> metadata)
     {
         foreach (var key in new[] { "Venue", "track_display_name" })
@@ -330,7 +288,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         return "New track";
     }
 
-    /// <summary>Create a new track anchored at the session's first GPS fix and select it.</summary>
     [RelayCommand]
     public void NewTrack()
     {
@@ -354,7 +311,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         SetStatus($"New track '{name}' — click the line to add gates, then Save", StatusKind.Hint);
     }
 
-    /// <summary>Add a gate across the reference path at sample <paramref name="index"/>.</summary>
     public void AddGateAt(int index)
     {
         if (SelectedTrack is null || _refLat.Length == 0)
@@ -373,13 +329,8 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         TouchTrack();
     }
 
-    /// <summary>
-    /// Call once before a drag starts moving a gate, so the whole drag is one
-    /// undo step rather than one per pointer event.
-    /// </summary>
     public void BeginGateMove() => PushUndo();
 
-    /// <summary>Move the selected gate to the path sample at <paramref name="index"/>.</summary>
     public void MoveSelectedGateTo(int index)
     {
         if (SelectedGate is null || SelectedTrack is null || _refLat.Length == 0)
@@ -407,7 +358,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         TouchTrack();
     }
 
-    /// <summary>Move the selected gate <paramref name="samples"/> samples along the reference lap (arrow keys).</summary>
     public void NudgeSelectedGate(int samples)
     {
         if (SelectedGate is null)
@@ -421,7 +371,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
 
     private IEnumerable<int> GateOrder() => Gates.Select(NearestIndex);
 
-    /// <summary>Index of the reference-path sample nearest to a gate's midpoint.</summary>
     public int NearestIndex(GateViewModel gate)
     {
         if (ReferencePath is not { } path || GateLocal(gate) is not { } local)
@@ -448,7 +397,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         return best;
     }
 
-    /// <summary>Remove the selected gate.</summary>
     [RelayCommand(CanExecute = nameof(HasSelectedGate))]
     public void DeleteGate()
     {
@@ -480,10 +428,8 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         UndoCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>Whether there is a gate edit to undo.</summary>
     public bool CanUndo => _undo.Count > 0;
 
-    /// <summary>Take back the last gate edit (add, move or delete).</summary>
     [RelayCommand(CanExecute = nameof(CanUndo))]
     public void Undo()
     {
@@ -508,10 +454,8 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
 
     private bool CanSaveTrack => SelectedTrack is not null && IsDirty;
 
-    /// <summary>Raised when a track has been written to the store: its sectors may have changed for everything that reads them.</summary>
     public event Action? TrackSaved;
 
-    /// <summary>Store the track (user tracks file).</summary>
     [RelayCommand(CanExecute = nameof(CanSaveTrack))]
     public void SaveTrack()
     {
@@ -542,7 +486,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         SetStatus($"Track '{track.Name}' saved with {track.Gates.Count} gates", StatusKind.Done);
     }
 
-    /// <summary>The selected track with the edited name and gates.</summary>
     public TrackDefinition CurrentTrack()
     {
         var name = TrackName.Trim();
@@ -558,7 +501,6 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
     /// <summary>Everything one analysis reads, snapshotted on the UI thread.</summary>
     public sealed record Parameters(LogFile Log, List<int> Laps, TrackDefinition Track, string Lat, string Lon);
 
-    /// <inheritdoc />
     protected override Parameters? GetParameters()
     {
         if (_a.Log is null)
@@ -585,11 +527,9 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
         return new Parameters(_a.Log, laps, CurrentTrack(), gps.Lat, gps.Lon);
     }
 
-    /// <inheritdoc />
     protected override SplitTable Analyze(Parameters p, CancellationToken cancellation) =>
         SectorTimes.Build(p.Log, p.Laps, p.Track, p.Lat, p.Lon, cancellation);
 
-    /// <inheritdoc />
     protected override void Display(Parameters p, SplitTable table)
     {
         Table = table;
@@ -601,13 +541,8 @@ public sealed partial class SectorsViewModel : AnalysisTabViewModel<SectorsViewM
             incomplete == 0 ? StatusKind.Done : StatusKind.Hint);
     }
 
-    /// <inheritdoc />
     protected override void ClearDisplay() => Table = null;
 
-    /// <summary>
-    /// The split table as tab-separated text: a header row, one row per lap
-    /// and the theoretical best, ready to paste into a spreadsheet.
-    /// </summary>
     public string TableAsTsv()
     {
         if (Table is not { } t)

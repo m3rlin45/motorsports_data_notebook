@@ -3,16 +3,13 @@ using Avalonia.Controls;
 
 namespace InfernoAnalyzer.App.Views;
 
-/// <summary>The keyboard and mouse reference (Help > Keyboard shortcuts, F1).</summary>
 public partial class ShortcutsWindow : Window
 {
-    /// <summary>Create the window (designer).</summary>
     public ShortcutsWindow()
         : this("Ctrl")
     {
     }
 
-    /// <summary>Create the window; <paramref name="cmd"/> is the platform's command modifier as shown to the user ("Ctrl" or "⌘").</summary>
     public ShortcutsWindow(string cmd)
     {
         InitializeComponent();

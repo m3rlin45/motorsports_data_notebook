@@ -4,14 +4,8 @@ using InfernoAnalyzer.App.ViewModels;
 
 namespace InfernoAnalyzer.App.Views;
 
-/// <summary>
-/// The sidebar's region selector. The row under the pointer is shown on the
-/// map; a double click on a row ticks it alone; a click on a corner's dot on
-/// the map ticks or unticks its row.
-/// </summary>
 public partial class RegionPanelView : UserControl
 {
-    /// <summary>Create the view.</summary>
     public RegionPanelView()
     {
         InitializeComponent();
@@ -41,17 +35,8 @@ public partial class RegionPanelView : UserControl
         }
     }
 
-    /// <summary>
-    /// How tall the card has to be to show every row without scrolling: what it is now, with the
-    /// rows' own height in place of the room they have. 0 before the card has been laid out.
-    /// </summary>
-    /// <remarks>
-    /// The rows' own height is what their panel asks for, not what it is given: inside the scroll
-    /// viewer it is stretched to the room there is, so its bounds would say "as tall as the card".
-    /// </remarks>
     public double NaturalHeight => Bounds.Height <= 0 ? 0 : Bounds.Height - Rows.Bounds.Height + RowsContent.DesiredSize.Height;
 
-    /// <summary>Raised when <see cref="NaturalHeight"/> may have changed (rows listed or removed, a hint shown or hidden).</summary>
     public event Action? NaturalHeightChanged;
 
     private bool _naturalHeightQueued;

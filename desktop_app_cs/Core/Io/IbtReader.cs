@@ -2,27 +2,18 @@ using Apache.Arrow.C;
 
 namespace InfernoAnalyzer.Core.Io;
 
-/// <summary>
-/// Reads iRacing .ibt files through <c>libibt-ffi</c>, the same way
-/// <see cref="XrkReader"/> reads AIM files. The metadata is the document
-/// Python's <c>LogFile.metadata</c> holds: the header fields, the raw
-/// session-info YAML, its parse (<c>session_info</c>, <c>car_setup</c>,
-/// <c>sectors</c>, nested, so JSON text in <see cref="LogFile.Metadata"/>)
-/// and the entries derived from it (<c>driver_name</c>, <c>car_name</c>,
-/// <c>track_display_name</c>, weather, …).
-/// </summary>
+// Reads iRacing .ibt files through `libibt-ffi`, the same way `XrkReader` reads AIM files. The metadata is the
+// document Python's `LogFile.metadata` holds: the header fields, the raw session-info YAML, its parse
+// (`session_info`, `car_setup`, `sectors`, nested, so JSON text in `LogFile.Metadata`) and the entries derived
+// from it (`driver_name`, `car_name`, `track_display_name`, weather, …).
 public static class IbtReader
 {
-    /// <summary>Parse the file at <paramref name="path"/>.</summary>
-    /// <exception cref="InvalidDataException">libibt rejected the file.</exception>
     public static LogFile Read(string path)
     {
         var handle = IbtNative.ibt_open_path(path, out var error);
         return Build(handle, error, path);
     }
 
-    /// <summary>Parse in-memory file bytes.</summary>
-    /// <exception cref="InvalidDataException">libibt rejected the data.</exception>
     public static unsafe LogFile Read(ReadOnlySpan<byte> data, string fileName = "<bytes>")
     {
         nint handle;
@@ -35,7 +26,6 @@ public static class IbtReader
         return Build(handle, error, fileName);
     }
 
-    /// <summary>The libibt-ffi crate version, as a smoke test of the native library.</summary>
     public static string NativeVersion => IbtNative.Version;
 
     private static LogFile Build(nint handle, nint error, string fileName)

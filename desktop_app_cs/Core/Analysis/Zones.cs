@@ -5,7 +5,6 @@ namespace InfernoAnalyzer.Core.Analysis;
 /// <summary>A distance range on the track, metres.</summary>
 public readonly record struct Zone(double Start, double End);
 
-/// <summary>A braking, corner or acceleration segment; port of <c>TrackSegment</c>.</summary>
 public sealed record TrackSegment(
     int Id,
     string SegmentType,
@@ -15,7 +14,6 @@ public sealed record TrackSegment(
     int CornerId,
     double? ApexDist = null)
 {
-    /// <summary>Segment length in metres.</summary>
     public double Length => EndDist - StartDist;
 }
 
@@ -43,7 +41,6 @@ public sealed record SegmentStat(
     public double? ThrottleOffset { get; init; }
 }
 
-/// <summary>One row of <c>compute_g_utilization</c>.</summary>
 public sealed record GUtilization(
     int CornerId,
     string CornerName,
@@ -60,19 +57,13 @@ public sealed record GUtilization(
     double? MidGMean,
     double? ExitGMean);
 
-/// <summary>
-/// Braking/acceleration zone detection, track segments and per-segment
-/// statistics; port of <c>zones.py</c>. Array inputs are per-lap channels
-/// resampled onto the lap's <c>distance_m</c> timecodes.
-/// </summary>
+// Braking/acceleration zone detection, track segments and per-segment statistics; port of `zones.py`. Array inputs
+// are per-lap channels resampled onto the lap's `distance_m` timecodes.
 public static class Zones
 {
-    /// <summary>
-    /// <c>identify_zones_single_lap</c>: runs of brake pressure above the
-    /// threshold, and of throttle above its threshold with brake below,
-    /// with accel runs bridged across gear-change gaps shorter than
-    /// <paramref name="gearChangeTime"/> seconds (gap distance / mean speed).
-    /// </summary>
+    // `identify_zones_single_lap`: runs of brake pressure above the threshold, and of throttle above its threshold
+    // with brake below, with accel runs bridged across gear-change gaps shorter than `gearChangeTime` seconds (gap
+    // distance / mean speed).
     public static (List<Zone> Braking, List<Zone> Accel) IdentifyZonesSingleLap(
         ReadOnlySpan<double> distance,
         ReadOnlySpan<double> brake,
@@ -158,10 +149,7 @@ public static class Zones
         return (braking, merged.Select(z => new Zone(z.Start, z.End)).ToList());
     }
 
-    /// <summary>
-    /// <c>average_zones_across_laps</c>: grid vote, a point is in a zone when
-    /// at least <paramref name="threshold"/> of the laps agree.
-    /// </summary>
+    // `average_zones_across_laps`: grid vote, a point is in a zone when at least `threshold` of the laps agree.
     public static (List<Zone> Braking, List<Zone> Accel) AverageZonesAcrossLaps(
         IReadOnlyList<IReadOnlyList<Zone>> allBraking,
         IReadOnlyList<IReadOnlyList<Zone>> allAccel,
@@ -222,11 +210,6 @@ public static class Zones
         return zones;
     }
 
-    /// <summary>
-    /// <c>merge_accel_zones_by_time</c>: join accel zones whose gap takes
-    /// under <paramref name="maxGapTime"/> seconds at the reference lap's
-    /// mean positive speed and contains no braking zone.
-    /// </summary>
     public static List<Zone> MergeAccelZonesByTime(
         IReadOnlyList<Zone> accelZones,
         IReadOnlyList<Zone> brakingZones,
@@ -278,10 +261,6 @@ public static class Zones
         return merged;
     }
 
-    /// <summary>
-    /// <c>create_track_segments</c>: braking, corner and acceleration segments
-    /// per corner, sorted by start distance.
-    /// </summary>
     public static List<TrackSegment> CreateTrackSegments(
         IReadOnlyList<Corner> corners,
         IReadOnlyList<Zone> brakingZones,
@@ -336,10 +315,6 @@ public static class Zones
     /// <summary>Per-lap zone-detection inputs resampled onto the lap's distance channel.</summary>
     public sealed record LapArrays(int LapNum, double LapTimeS, double[] Distance, double[] Brake, double[] Throttle, double[] SpeedMs, double[] SpeedKmh);
 
-    /// <summary>
-    /// The per-lap arrays <c>detect_zones_averaged</c> / <c>compute_segment_stats</c>
-    /// extract: filter by lap, select the channels, resample onto <c>distance_m</c>.
-    /// </summary>
     public static LapArrays ExtractLap(LogFile log, int lapNum, string throttleChannel, string brakeChannel, string speedChannel)
     {
         var lap = log.Laps.First(l => l.Num == lapNum);
@@ -393,7 +368,6 @@ public static class Zones
         return (brakingZones, accelZones);
     }
 
-    /// <summary><c>detect_zones_averaged</c> over the given laps of a session.</summary>
     public static (List<Zone> Braking, List<Zone> Accel) DetectZonesAveraged(
         LogFile log,
         IEnumerable<int> lapNums,
@@ -410,7 +384,6 @@ public static class Zones
         return DetectZonesFromArrays(laps, resolution, threshold, maxGapTime, brakeThreshold, throttleThreshold);
     }
 
-    /// <summary><c>compute_segment_stats_from_arrays</c>; speeds are km/h.</summary>
     public static List<SegmentStat> ComputeSegmentStats(
         IReadOnlyList<LapArrays> laps,
         IReadOnlyList<TrackSegment> segments,
@@ -512,11 +485,9 @@ public static class Zones
         return stats;
     }
 
-    /// <summary>Segment [start, end] as index range [si, ei) on a sorted distance array (searchsorted left / right).</summary>
     private static (int Si, int Ei) Range(ReadOnlySpan<double> distance, double startDist, double endDist) =>
         (Numerics.SearchSortedLeft(distance, startDist), Numerics.SearchSortedRight(distance, endDist));
 
-    /// <summary><c>_find_braking_point_np</c>.</summary>
     public static double? FindBrakingPoint(ReadOnlySpan<double> distance, ReadOnlySpan<double> brake, double startDist, double endDist, double brakeThreshold)
     {
         var (si, ei) = Range(distance, startDist, endDist);
@@ -531,7 +502,6 @@ public static class Zones
         return null;
     }
 
-    /// <summary><c>_find_peak_brake_np</c>.</summary>
     public static (double Value, double Dist)? FindPeakBrake(ReadOnlySpan<double> brake, ReadOnlySpan<double> distance, double startDist, double endDist)
     {
         var (si, ei) = Range(distance, startDist, endDist);
@@ -544,7 +514,6 @@ public static class Zones
         return (brake[peak], distance[peak]);
     }
 
-    /// <summary><c>_find_brake_release_np</c>: first sample after the peak below <paramref name="thresholdPct"/> of it.</summary>
     public static double? FindBrakeRelease(ReadOnlySpan<double> brake, ReadOnlySpan<double> distance, double startDist, double endDist, double thresholdPct = 0.10)
     {
         var (si, ei) = Range(distance, startDist, endDist);
@@ -572,7 +541,6 @@ public static class Zones
         return null;
     }
 
-    /// <summary><c>_compute_deceleration</c>: mean deceleration in g from v² = v0² − 2ad; speeds in km/h.</summary>
     public static double? ComputeDeceleration(ReadOnlySpan<double> speedKmh, ReadOnlySpan<double> distance, double startDist, double endDist)
     {
         var (si, ei) = Range(distance, startDist, endDist);
@@ -593,7 +561,6 @@ public static class Zones
         return decel > 0 ? decel : null;
     }
 
-    /// <summary><c>_find_throttle_point_np</c>.</summary>
     public static double? FindThrottlePoint(ReadOnlySpan<double> distance, ReadOnlySpan<double> throttle, ReadOnlySpan<double> brake, double startDist, double endDist, double throttleThreshold, double brakeThreshold)
     {
         var (si, ei) = Range(distance, startDist, endDist);
@@ -608,29 +575,20 @@ public static class Zones
         return null;
     }
 
-    /// <summary><c>_find_min_speed_np</c>.</summary>
     public static double? FindMinSpeed(ReadOnlySpan<double> distance, ReadOnlySpan<double> speed, double startDist, double endDist)
     {
         var (si, ei) = Range(distance, startDist, endDist);
         return si < ei ? Numerics.Min(speed[si..ei]) : null;
     }
 
-    /// <summary><c>_find_exit_speed_np</c>.</summary>
     public static double? FindExitSpeed(ReadOnlySpan<double> distance, ReadOnlySpan<double> speed, double startDist, double endDist)
     {
         var (si, ei) = Range(distance, startDist, endDist);
         return si < ei ? speed[ei - 1] : null;
     }
 
-    /// <summary>Per-lap G-utilization inputs: distance, speed (km/h), lateral G and optional inline G.</summary>
     public sealed record LapGArrays(int LapNum, double[] Distance, double[] SpeedKmh, double[] LateralG, double[]? InlineG);
 
-    /// <summary>
-    /// <c>compute_g_utilization</c>: total G = √(lat² + inline²) through each
-    /// corner complex (braking start → accel end); the "G hole" between the
-    /// braking and cornering peaks, its phase, and phase means. Inline G is
-    /// derived from speed when a lap has none.
-    /// </summary>
     public static List<GUtilization> ComputeGUtilization(
         IReadOnlyList<LapGArrays> laps,
         IReadOnlyList<TrackSegment> segments,
@@ -785,7 +743,6 @@ public static class Zones
         return rows;
     }
 
-    /// <summary>Longitudinal G estimated from speed over distance, smoothed with a 5-sample box (numpy order of operations).</summary>
     public static double[] InlineGFromSpeed(ReadOnlySpan<double> distance, ReadOnlySpan<double> speedKmh)
     {
         var n = distance.Length;

@@ -8,7 +8,6 @@ using InfernoAnalyzer.Core.Profiles;
 
 namespace InfernoAnalyzer.Tests;
 
-/// <summary>Renders the Time/Distance view with Session A and B overlaid.</summary>
 public class TimeDistanceCompareRenderTest
 {
     private static readonly ProfileStore BuiltinOnly = new("/nonexistent/profiles.yaml");
