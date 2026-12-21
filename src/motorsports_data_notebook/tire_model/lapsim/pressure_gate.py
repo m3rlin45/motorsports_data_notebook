@@ -610,47 +610,6 @@ class SimCell:
                 self._sources[key] = pr.SimSource.of(table.laps_export(warm_up=warm), self.share)
         return self._sources[key]
 
-    def direct_entry(
-        self,
-        raw_car: str,
-        date: str,
-        session_id: str,
-        lap_time_s: float,
-        factor: np.ndarray,
-        *,
-        setup: bool = False,
-    ) -> pr.Entry | None:
-        from . import solver as sv
-        from .heat import bin_1s, lap_heat, sim_series
-
-        drive = self.drives.get("sim")
-        if drive is None or not np.isfinite(factor).all():
-            return None
-        asked = drive.but(use_cap=True) if setup else drive.but(use_cap=True, shifts={}, gears={})
-        car = asked.car(raw_car, date, session_id)
-        track = self.track(date)
-        profile = cg.profile_of(asked, track)
-        got = sv.solve_laps(profile, [car], [float(lap_time_s)], guess=cg.typical_use(drive))
-        if not bool(got.ok[0]):
-            return None
-        knob = float(got.u[0])
-
-        def _heat(lap: sv.SimLap) -> np.ndarray:
-            return np.asarray(lap_heat(bin_1s(*sim_series(lap), 0.0, lap.lap_time_s), self.share))
-
-        q = _heat(sv.lap_from_nodes(profile, car, got.v_node_ms[0], knob)) * factor
-        out_s = out_q = None
-        pit = dict(track.meta.get("pit") or {})
-        v_out = pace.out_laps(profile, car, np.array([knob]), pit)
-        if v_out is not None:
-            part = pace._out_profile(profile, pace._join_node(profile, pit), whole=False)
-            out_lap = sv.lap_from_nodes(part, car, v_out[0], knob)
-            out_s = float(pit.get("rolling_s") or 0.0) + out_lap.lap_time_s
-            out_q = _heat(out_lap) * factor * out_lap.lap_time_s / out_s
-        return pr.Entry(
-            lap_time_s=float(lap_time_s), q=q, out_s=out_s, out_q=out_q, source="direct"
-        )
-
     def use(self, arm: str, raw_car: str, condition: str = "dry") -> float:
         """The fed use of ``raw_car`` as ``arm``'s car reads it (NaN
         where the raw car has no dry session at another layout); with
@@ -2044,19 +2003,19 @@ def report_current(
     sources = [
         ("the simulation, at a cell without logged laps", main, "sim", _mae(tpms, "sim")),
         (
-            "the calculator today, at a cell without logged laps (the fallback as coded)",
+            "the logged-entry fallback at a cell without logged laps",
             main,
             "fallback",
             _mae(tpms, "fallback"),
         ),
         (
-            "the calculator today, at a cell with logged laps, the day's date left out",
+            "the logged entry, the day's date left out",
             _five(seen),
             "entry",
             _mae(seen_t, "entry"),
         ),
         (
-            "the calculator as shipped, the day in its fit",
+            "the shipped artifact's pooled entries, the day in its fit",
             _five(shipped),
             "entry",
             _mae(shipped_t, "entry"),
@@ -2093,14 +2052,13 @@ def report_current(
         "(`chain`: the calculator's own prefilled lap time and out-lap); `_cells`: cells (a raw "
         "car at a track on one tyre) no further from the day than another day is; `_mbar`: the "
         "distance in the median scored cell. `tpms_mae`: hot-pressure MAE against the TPMS at "
-        "flying lap 5 in the median cell, which does not rank a heat source. *The calculator "
-        "today* reads one entry per pooled car and track. Where it has no logged laps for the "
-        "cell it falls back on other cells (the cell folds: every constant fitted without the "
-        "cell). Where it has them, the entry is scored on days whose date was left out of the "
-        f"fit ({DATE_FOLDS} folds), and as shipped (`tire_model.json`, which has seen the day: "
-        "that row is in sample). The simulation's row is at a cell the constants, the car "
-        "model and (at Tsukuba and Fuji) the track have not seen.\n\n"
-        + md_table(table, floats="{:.3g}")
+        "flying lap 5 in the median cell, which does not rank a heat source. The logged entries "
+        "read pooled-car rows. Their fallback at a cell without logged laps uses the cell folds; "
+        f"their own entry is scored on dates left out ({DATE_FOLDS} folds). The shipped artifact's "
+        "pooled entries are scored in sample by the same research chain. This covers only cars "
+        "with simulated pooled rows; the standing holdout uses the calculator's exact raw-car "
+        "lookup. The simulation's row is at a cell the constants, car and (at Tsukuba and Fuji) "
+        "track have not seen.\n\n" + md_table(table, floats="{:.3g}")
     )
     if cells:
         both = pd.concat(cells, ignore_index=True)
@@ -2116,7 +2074,7 @@ def report_current(
         )
     rep.items.append(
         GateItem(
-            "The calculator as it is today, by the same measure",
+            "The research entry comparisons, by the same measure",
             None,
             "; ".join(
                 f"{r['what']}: {r['heat_mbar']:.1f} mbar at a given lap time "
@@ -2987,15 +2945,8 @@ def report_simulation(
 # ------------------------------------- the standing holdout, on simulated heat
 
 
-#: The standing holdout scores what ships and nothing else (#547): one arm,
-#: ``served``, the fold's cell placed by the shipping rules
-#: (``served.SHIPPING``) and read through the calculators' one lookup
-#: (``validate.shipped_lap_inputs``). The rows keep an ``arm`` column, always
-#: ``served``, so that they pair row for row with an older run's served arm.
-HOLDOUT_ARMS = ("served",)
-ARM_NAMES = {
-    "served": "the shipped model (the simulated row of the cell, as served)",
-}
+# Kept in saved rows and metadata so older runs can be paired.
+HOLDOUT_ARM = "served"
 
 
 def heats_in_tyres_frame() -> bool:
@@ -3074,9 +3025,9 @@ def holdout_rows(
     """One fold of production's holdout scored on one fit by what ships:
     ``(rows, sessions)``. ``rows`` are ``validate._score_fold_laps``'s (every
     scored lap and tyre, calculator inputs) with ``arm`` (always
-    ``served``, :data:`HOLDOUT_ARMS`): the fold's fit with the session's cell
+    ``served``): the fold's fit with the session's cell
     served by the shipping rules (:func:`.served.serve_cell`,
-    ``served.SHIPPING``, from the simulated stack **in which the fold's
+    from the simulated stack **in which the fold's
     held-out sessions are out of every model**, :func:`seen_cell`) and read
     through the calculators' one lookup (``validate.shipped_lap_inputs``: the
     simulated row of the exact cell, no logged row, no fallback, #547). A wet
@@ -3280,7 +3231,6 @@ def holdout_rows(
                             raw_car,
                             use,
                             ("dry", cond),
-                            srv.SHIPPING,
                             wet_use=wet_use if np.isfinite(wet_use) else None,
                         )
                     if how.get(cond) != srv.SIM:
@@ -3321,7 +3271,7 @@ def holdout_rows(
                     scored = _score_fold_laps(
                         prep, served_model, session_ids=[sid], lap_inputs_fn=shipped_lap_inputs
                     )
-                parts.append(scored.assign(arm="served"))
+                parts.append(scored.assign(arm=HOLDOUT_ARM))
         notes.append(note)
     rows = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     return with_known(rows), as_notes(notes)
@@ -3344,37 +3294,29 @@ def _row_keys(rows: pd.DataFrame) -> list[str]:
     return ["session_id", "lap_num", "corner", "fold"] + (["draw"] if "draw" in rows else [])
 
 
-def _common(rows: pd.DataFrame, arms: tuple[str, ...]) -> pd.DataFrame:
-    keys = _row_keys(rows)
-    ok = rows[rows["resid_bar"].notna() & rows["arm"].isin(arms)]
-    have = None
-    for arm in arms:
-        mine = ok.loc[ok["arm"] == arm, keys].drop_duplicates()
-        have = mine if have is None else have.merge(mine, on=keys)
-    return ok.merge(have, on=keys) if have is not None else ok
+def _served_rows(rows: pd.DataFrame) -> pd.DataFrame:
+    return rows[(rows["arm"] == HOLDOUT_ARM) & rows["resid_bar"].notna()]
 
 
-def mae_table(
-    rows: pd.DataFrame, by: list[str], arms: tuple[str, ...] = HOLDOUT_ARMS
-) -> pd.DataFrame:
-    """Hot-pressure MAE and bias (bar) per tyre for each of ``arms``
-    (:func:`holdout_rows`), grouped by ``by``, on the lap × tyre rows
-    every one of them has: ``<arm>_mae`` and ``<arm>_bias``."""
-    ok = _common(rows, arms)
+def mae_table(rows: pd.DataFrame, by: list[str]) -> pd.DataFrame:
+    """Hot-pressure MAE and bias (bar) per tyre, grouped by ``by``."""
+    ok = _served_rows(rows)
     out = []
     for key, grp in ok.groupby(by, sort=True) if by else [((), ok)]:
         key = key if isinstance(key, tuple) else (key,)
+        if grp.empty:
+            continue
         for corner, tyre in list(grp.groupby("corner", sort=False)) + [("all", grp)]:
-            stat = tyre.groupby("arm")["resid_bar"].agg(
-                mae=lambda x: float(x.abs().mean()), bias="mean", rows="size"
+            residuals = tyre["resid_bar"]
+            out.append(
+                {
+                    **dict(zip(by, key)),
+                    "tyre": corner,
+                    "rows": len(tyre),
+                    "served_mae": float(residuals.abs().mean()),
+                    "served_bias": float(residuals.mean()),
+                }
             )
-            if not set(arms) <= set(stat.index):
-                continue
-            row: dict[str, Any] = {**dict(zip(by, key)), "tyre": corner}
-            row["rows"] = int(stat.loc[arms[0], "rows"])
-            row.update({f"{arm}_mae": float(stat.loc[arm, "mae"]) for arm in arms})
-            row.update({f"{arm}_bias": float(stat.loc[arm, "bias"]) for arm in arms})
-            out.append(row)
     return pd.DataFrame(out)
 
 
@@ -3403,112 +3345,87 @@ def _by_draw(grp: pd.DataFrame) -> dict[str, Any]:
     return out
 
 
-def noise_floor(
-    rows: pd.DataFrame,
-    arms: tuple[str, ...] = HOLDOUT_ARMS,
-) -> dict[str, pd.DataFrame]:
-    """The noise floor of the holdout from several draws of its folds
-    (``check_pressure_holdout``'s ``draws``: rows with ``draw``, ``seed``
-    and ``n_per_bucket``), per arm of ``arms``. The draws of a scheme (one
-    ``n_per_bucket``) are meant to hold out the same sessions in other
-    company, so that what moves between two draws is only the company:
-    this is checked, and an arm's floor is on its own rows of the sessions
-    it scores in every draw of the scheme (``coverage`` says how many it
-    scores in some draw only, which are left out). All in mbar, the
-    absolute residual of a lap × tyre row (``1000 · |resid_bar|``)
-    averaged.
+def noise_floor(rows: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """The MAE's variation over draws of the folds, in mbar.
 
-    ``draws``: per arm and draw its folds, sessions, rows and the MAE over
-    every row (``total``) and over the dry and the wet sessions' rows, with
-    the bias. ``schemes``: per arm, scheme and measure the mean, the
-    standard deviation (ddof 1), the minimum and the maximum over its
-    draws. ``null``: every pair of draws of a scheme, a configuration set
-    against itself on another draw: per pair the difference between the
-    two draws' session-weighted MAE (the mean over the sessions of a
-    session's MAE, where the floors above weigh every row alike), and its
-    standard deviation over the pairs, over every session and over the dry
-    and the wet ones. The pairs share their draws (16 draws make 120 pairs
-    of 16 draws), so they are not independent: this is the floors' spread
-    seen another way, not a second check. ``sessions``: per scheme the
-    standard deviation over the draws of one session's MAE, its median,
-    90th percentile and maximum over the sessions of each condition.
-    ``coverage``: per arm and scheme the sessions scored in some draw, in
-    every draw, and those left out of the floor."""
+    Each scheme uses the sessions scored in every draw of its bucket size.
+    Report row-weighted MAE and bias per draw, MAE spread over draws, the
+    differences between pairs of session-weighted MAEs of draws, the spread
+    of individual sessions' MAEs, and coverage.
+    """
     from itertools import combinations
 
-    ok = rows[rows["resid_bar"].notna() & rows["arm"].isin(arms)]
+    ok = _served_rows(rows)
     ok = ok.assign(ae=1000.0 * ok["resid_bar"].abs())
     draws, schemes, null, sessions, coverage = [], [], [], [], []
     key: Any
     size: Any
-    for arm in arms:
-        mine = ok[ok["arm"] == arm]
-        for size, scheme in mine.groupby("n_per_bucket", sort=True):
-            per = [set(g["session_id"]) for _, g in scheme.groupby("draw", sort=True)]
-            every = set.intersection(*per) if per else set()
-            some = set.union(*per) if per else set()
-            coverage.append(
+    for size, scheme in ok.groupby("n_per_bucket", sort=True):
+        per = [set(g["session_id"]) for _, g in scheme.groupby("draw", sort=True)]
+        every = set.intersection(*per) if per else set()
+        some = set.union(*per) if per else set()
+        coverage.append(
+            {
+                "arm": HOLDOUT_ARM,
+                "n_per_bucket": int(size),
+                "draws": len(per),
+                "sessions_some_draw": len(some),
+                "sessions_every_draw": len(every),
+                "left_out": len(some - every),
+            }
+        )
+        own = scheme[scheme["session_id"].isin(every)]
+        table = []
+        for key, grp in own.groupby(["draw", "seed"], sort=True):
+            row: dict[str, Any] = {"arm": HOLDOUT_ARM, "draw": int(key[0]), "seed": int(key[1])}
+            row["n_per_bucket"] = int(size)
+            row.update(_by_draw(grp))
+            table.append(row)
+        per_draw = pd.DataFrame(table)
+        draws.append(per_draw)
+        for what in ("total", *NOISE_CONDITIONS):
+            stat = _stats(per_draw[what]) if len(per_draw) else _stats(pd.Series(dtype=float))
+            schemes.append({"arm": HOLDOUT_ARM, "n_per_bucket": int(size), "measure": what, **stat})
+        by_session = own.groupby(["session_id", "draw"])["ae"].mean().unstack()
+        of_session = own.groupby("session_id")["condition"].first()
+        spread = by_session.std(axis=1, ddof=1)
+        for what in ("every session", *NOISE_CONDITIONS):
+            keep: Any = (
+                of_session.index
+                if what == "every session"
+                else of_session.index[of_session == what]
+            )
+            diffs = [
+                float((by_session[j] - by_session[i]).loc[keep].dropna().mean())
+                for i, j in combinations(sorted(by_session.columns), 2)
+            ]
+            d = pd.Series(diffs, dtype=float)
+            null.append(
                 {
-                    "arm": arm,
+                    "arm": HOLDOUT_ARM,
                     "n_per_bucket": int(size),
-                    "draws": len(per),
-                    "sessions_some_draw": len(some),
-                    "sessions_every_draw": len(every),
-                    "left_out": len(some - every),
+                    "sessions_of": what,
+                    "sessions": int(len(keep)),
+                    "pairs": int(len(d)),
+                    "sd": float(d.std(ddof=1)) if len(d) > 1 else float("nan"),
                 }
             )
-            own = scheme[scheme["session_id"].isin(every)]
-            table = []
-            for key, grp in own.groupby(["draw", "seed"], sort=True):
-                row: dict[str, Any] = {"arm": arm, "draw": int(key[0]), "seed": int(key[1])}
-                row["n_per_bucket"] = int(size)
-                row.update(_by_draw(grp))
-                table.append(row)
-            per_draw = pd.DataFrame(table)
-            draws.append(per_draw)
-            for what in ("total", *NOISE_CONDITIONS):
-                stat = _stats(per_draw[what]) if len(per_draw) else _stats(pd.Series(dtype=float))
-                schemes.append({"arm": arm, "n_per_bucket": int(size), "measure": what, **stat})
-            by_session = own.groupby(["session_id", "draw"])["ae"].mean().unstack()
-            of_session = own.groupby("session_id")["condition"].first()
-            spread = by_session.std(axis=1, ddof=1)
-            for what in ("every session", *NOISE_CONDITIONS):
-                keep: Any = (
-                    of_session.index
-                    if what == "every session"
-                    else of_session.index[of_session == what]
-                )
-                diffs = [
-                    float((by_session[j] - by_session[i]).loc[keep].dropna().mean())
-                    for i, j in combinations(sorted(by_session.columns), 2)
-                ]
-                d = pd.Series(diffs, dtype=float)
-                null.append(
-                    {
-                        "arm": arm,
-                        "n_per_bucket": int(size),
-                        "sessions_of": what,
-                        "sessions": int(len(keep)),
-                        "pairs": int(len(d)),
-                        "sd": float(d.std(ddof=1)) if len(d) > 1 else float("nan"),
-                    }
-                )
-                if what == "every session":
-                    continue
-                sd = spread.loc[keep]
-                sessions.append(
-                    {
-                        "arm": arm,
-                        "n_per_bucket": int(size),
-                        "condition": what,
-                        "sessions": int(len(sd)),
-                        "draws": int(by_session.shape[1]),
-                        "sd_median": float(sd.median()),
-                        "sd_p90": float(sd.quantile(0.9)),
-                        "sd_max": float(sd.max()),
-                        "mae_median": float(by_session.loc[keep].mean(axis=1).median()),
-                    }
-                )
+            if what == "every session":
+                continue
+            sd = spread.loc[keep]
+            sessions.append(
+                {
+                    "arm": HOLDOUT_ARM,
+                    "n_per_bucket": int(size),
+                    "condition": what,
+                    "sessions": int(len(sd)),
+                    "draws": int(by_session.shape[1]),
+                    "sd_median": float(sd.median()),
+                    "sd_p90": float(sd.quantile(0.9)),
+                    "sd_max": float(sd.max()),
+                    "mae_median": float(by_session.loc[keep].mean(axis=1).median()),
+                }
+            )
     return {
         "draws": pd.concat(draws, ignore_index=True) if draws else pd.DataFrame(),
         "schemes": pd.DataFrame(schemes),
@@ -3518,29 +3435,23 @@ def noise_floor(
     }
 
 
-def report_noise_floor(
-    rep: GateReport,
-    rows: pd.DataFrame,
-    arms: tuple[str, ...] = HOLDOUT_ARMS,
-) -> None:
-    """The noise floor of a run on several draws of the folds
-    (:func:`noise_floor`) as an item of ``rep``."""
-    floor = noise_floor(rows, arms)
+def report_noise_floor(rep: GateReport, rows: pd.DataFrame) -> None:
+    """Report the noise floor of a run on several draws of the folds."""
+    floor = noise_floor(rows)
     schemes, null, sessions = floor["schemes"], floor["null"], floor["sessions"]
     if schemes.empty:
         return
     said = []
-    for arm in arms:
-        for size in sorted(schemes.loc[schemes["arm"] == arm, "n_per_bucket"].unique()):
-            mine = schemes[(schemes["arm"] == arm) & (schemes["n_per_bucket"] == size)]
-            mine = mine.set_index("measure")
-            said.append(
-                f"{arm}, {size} per bucket, {int(mine.loc['total', 'draws'])} draws: MAE "
-                f"{mine.loc['total', 'mean']:.2f} ± {mine.loc['total', 'sd']:.2f} mbar (sd over "
-                f"the draws; {mine.loc['total', 'min']:.2f} to {mine.loc['total', 'max']:.2f}), "
-                f"dry {mine.loc['dry', 'mean']:.2f} ± {mine.loc['dry', 'sd']:.2f}, wet "
-                f"{mine.loc['wet', 'mean']:.2f} ± {mine.loc['wet', 'sd']:.2f}"
-            )
+    for size in sorted(schemes["n_per_bucket"].unique()):
+        mine = schemes[schemes["n_per_bucket"] == size]
+        mine = mine.set_index("measure")
+        said.append(
+            f"{HOLDOUT_ARM}, {size} per bucket, {int(mine.loc['total', 'draws'])} draws: MAE "
+            f"{mine.loc['total', 'mean']:.2f} ± {mine.loc['total', 'sd']:.2f} mbar (sd over "
+            f"the draws; {mine.loc['total', 'min']:.2f} to {mine.loc['total', 'max']:.2f}), "
+            f"dry {mine.loc['dry', 'mean']:.2f} ± {mine.loc['dry', 'sd']:.2f}, wet "
+            f"{mine.loc['wet', 'mean']:.2f} ± {mine.loc['wet', 'sd']:.2f}"
+        )
     coverage = floor["coverage"]
     left = coverage[coverage["left_out"] > 0]
     if len(left):
@@ -3563,7 +3474,7 @@ def report_noise_floor(
             "Each draw of a scheme holds out the sessions of the others in other company "
             "(seed 0: the folds sliced from each bucket in time order; another seed: each "
             "bucket shuffled first), so the spread over the draws is what the choice of folds "
-            "alone does to the figure. That is checked: an arm's floor is on its own rows of "
+            "alone does to the figure. That is checked: the floor is on the rows of "
             "the sessions it scores in every draw of the scheme, and a session scored in some "
             "draws only is left out of it and counted here. mbar, the mean of 1000 · "
             "|resid_bar| over a set's lap × tyre rows.\n\n**Sessions per scheme** (scored in "
@@ -3593,11 +3504,10 @@ def report_noise_floor(
 
 def mae_by_pace(
     rows: pd.DataFrame,
-    arms: tuple[str, ...] = HOLDOUT_ARMS,
     levels: tuple[float, ...] = (0.0, *ch.PACE_LEVELS),
     by: tuple[str, ...] = (),
 ) -> pd.DataFrame:
-    ok = _common(rows, arms)
+    ok = _served_rows(rows)
     ok = ok[np.isfinite(ok["lap_time_s"])]
     laps = ok.drop_duplicates(["session_id", "lap_num"])
     out = []
@@ -3610,26 +3520,24 @@ def mae_by_pace(
         own = ok.merge(chosen, on=["session_id", "lap_num"])
         for key, grp in own.groupby(list(by), sort=True) if by else [((), own)]:
             key = key if isinstance(key, tuple) else (key,)
-            stat = grp.groupby("arm")["resid_bar"].agg(
-                mae=lambda x: float(x.abs().mean()), bias="mean"
-            )
-            if not set(arms) <= set(stat.index):
+            if grp.empty:
                 continue
+            residuals = grp["resid_bar"]
             row: dict[str, Any] = {**dict(zip(by, key)), "level": f"P{level:g}" if level else "all"}
             row["laps"] = int(grp.drop_duplicates(["session_id", "lap_num"]).shape[0])
-            row["rows"] = int(len(grp) // len(arms))
-            row.update({f"{arm}_mae": float(stat.loc[arm, "mae"]) for arm in arms})
-            row.update({f"{arm}_bias": float(stat.loc[arm, "bias"]) for arm in arms})
+            row["rows"] = len(grp)
+            row["served_mae"] = float(residuals.abs().mean())
+            row["served_bias"] = float(residuals.mean())
             out.append(row)
     return pd.DataFrame(out)
 
 
-def by_margin(rows: pd.DataFrame, arms: tuple[str, ...] = HOLDOUT_ARMS) -> pd.DataFrame:
+def by_margin(rows: pd.DataFrame) -> pd.DataFrame:
     """A holdout by pace by how far under the training pace a session's
     lap time is (``rows`` with ``under_typed`` and ``under_lap``,
     :func:`fastest_sessions`): for every session, those under every lap
     left in training, and those more than 2 % and 3 % under the fastest
-    typed lap time left, each over every cell and per cell, the arms' MAE
+    typed lap time left, each over every cell and per cell, the MAE
     and bias (bar)."""
     picks = (
         ("every held-out session", rows["under_typed"].notna()),
@@ -3644,15 +3552,15 @@ def by_margin(rows: pd.DataFrame, arms: tuple[str, ...] = HOLDOUT_ARMS) -> pd.Da
         if label == picks[0][0]:
             groups += [(f"{c} at {t}", g) for (c, t), g in own.groupby(["raw_car", "track"])]
         for cell, grp in groups:
-            table = mae_table(grp, [], arms)
+            table = mae_table(grp, [])
             if table.empty:
                 continue
             top = table[table["tyre"] == "all"].iloc[0]
             row: dict[str, Any] = {"sessions_of": label, "cell": cell}
-            row["sessions"] = int(_common(grp, arms)["session_id"].nunique())
+            row["sessions"] = int(_served_rows(grp)["session_id"].nunique())
             row["rows"] = int(top["rows"])
-            row.update({f"{a}_mae": float(top[f"{a}_mae"]) for a in arms})
-            row.update({f"{a}_bias": float(top[f"{a}_bias"]) for a in arms})
+            row["served_mae"] = float(top["served_mae"])
+            row["served_bias"] = float(top["served_bias"])
             out.append(row)
     return pd.DataFrame(out)
 
@@ -3732,7 +3640,7 @@ def compare_holdouts(a: pd.DataFrame, b: pd.DataFrame, names: tuple[str, str]) -
             "with another standing run."
         )
     rep = GateReport("FHC", f"two holdouts on the same rows: {names[0]} against {names[1]}")
-    a, b = (x[x["arm"].isin(HOLDOUT_ARMS)] for x in (a, b))
+    a, b = (x[x["arm"] == HOLDOUT_ARM] for x in (a, b))
     keys = _row_keys(a) + ["arm"]
     extra = [c for c in ("raw_car", "condition") if c in a.columns]
     both = a[keys + extra + ["resid_bar"]].merge(
@@ -3827,7 +3735,7 @@ def paired_by_session(
     dates: Mapping[str, str] | None = None,
 ) -> dict:
     """``arm``'s mean absolute residual less ``base``'s (two arms of
-    ``rows``: the holdout itself scores one, :data:`HOLDOUT_ARMS`, so
+    ``rows``: the holdout itself scores one, so
     :func:`compare_holdouts` sets two runs' rows as two arms), per held-out
     session on the rows both have (over the draws, where the rows are of
     several: a session's rows of every draw averaged): its mean over
@@ -3836,7 +3744,8 @@ def paired_by_session(
     session -> date, None: the date a session id starts with), and the
     sessions on which ``arm`` is nearer the TPMS (bar)."""
     keys = _row_keys(rows)
-    ok = _common(rows, (arm, base)).assign(size=lambda d: d["resid_bar"].abs())
+    ok = rows[rows["resid_bar"].notna() & rows["arm"].isin((arm, base))]
+    ok = ok.assign(size=ok["resid_bar"].abs())
     wide = ok.pivot_table(index=keys, columns="arm", values="size", aggfunc="first").dropna()
     if wide.empty or not {arm, base} <= set(wide.columns):
         return {
@@ -4204,7 +4113,7 @@ def holdout_options(
         "split": list(split),
         "fastest": float(fastest),
         "heat_frame": heat_frame,
-        "arms": list(HOLDOUT_ARMS),
+        "arms": [HOLDOUT_ARM],
         "draws": [[int(seed), int(size)] for seed, size in draws],
         "leaks": sorted(set(leaks)),
     }
@@ -4527,14 +4436,14 @@ def report_strictness(
     own_track = notes[notes["fold_track"] == "own"]
     lines: list[str] = []
     table: list[dict[str, Any]] = []
-    for arm in [a for a in HOLDOUT_ARMS if (rows["arm"] == a).any()]:
-        mine = rows[(rows["arm"] == arm) & rows["resid_bar"].notna()]
+    if (rows["arm"] == HOLDOUT_ARM).any():
+        mine = _served_rows(rows)
         sure = mine[mine["compound_known"].astype(bool)]
         pit = mine[mine["anchor_kind"] == "pit_exit"]
         first = mine[mine["anchor_kind"] != "pit_exit"]
         table.append(
             {
-                "arm": arm,
+                "arm": HOLDOUT_ARM,
                 "rows": int(len(mine)),
                 "mae_mbar": 1000.0 * float(mine["resid_bar"].abs().mean()),
                 "rows_known": int(len(sure)),
@@ -4582,7 +4491,7 @@ def report_strictness(
             None,
             "; ".join(lines),
             "reported: " + ("strict" if not leaks else "leaks " + ", ".join(leaks)),
-            "Per arm the MAE over every row and over the rows of sessions whose compound is "
+            "The MAE over every row and over the rows of sessions whose compound is "
             "known (a human label or a condition seed), and over the rows of stints started "
             "at the pit exit and from the first finite reading, mbar, over the rows with a "
             "residual (a row is a lap's corner). A session and its rows count once per draw. "
@@ -4895,7 +4804,7 @@ def check_pressure_holdout(
         out.mkdir(parents=True, exist_ok=True)
         _save_with_options(rows, out / f"holdout_rows{tag}.parquet", options)
         _save_with_options(notes, out / f"holdout_sessions{tag}.parquet", options)
-    own = rows[rows["arm"] == "served"]
+    own = rows[rows["arm"] == HOLDOUT_ARM]
     if not standing:
         schemes = sorted({per for _, per in draws})
         kinds = ", ".join(
@@ -4962,11 +4871,10 @@ def check_pressure_holdout(
         )
     if several:
         report_noise_floor(rep, rows)
-    arms = HOLDOUT_ARMS
-    pooled = mae_table(rows, [], arms)
-    by_car = mae_table(rows, ["car"], arms)
-    by_cond = mae_table(rows, ["condition"], arms)
-    by_cell = mae_table(rows, ["car", "track", "condition"], arms)
+    pooled = mae_table(rows, [])
+    by_car = mae_table(rows, ["car"])
+    by_cond = mae_table(rows, ["condition"])
+    by_cell = mae_table(rows, ["car", "track", "condition"])
     by_cell = by_cell[by_cell["tyre"] == "all"] if len(by_cell) else by_cell
     if pooled.empty:
         return rep
@@ -4976,10 +4884,8 @@ def check_pressure_holdout(
             "Hot-pressure MAE over the held-out folds: the shipped model",
             None,
             f"pooled over {int(top['rows'])} lap × tyre rows: "
-            + "; ".join(
-                f"{ARM_NAMES[a]} {top[f'{a}_mae']:.4f} bar, bias {top[f'{a}_bias']:+.4f}"
-                for a in arms
-            )
+            f"the shipped model (the simulated row of the cell, as served) "
+            f"{top['served_mae']:.4f} bar, bias {top['served_bias']:+.4f}"
             + ("" if standing else f" over {len(draws)} draw{'s' if several else ''}"),
             "reported: the calculator's own measure of accuracy",
             "Lap-end hot-pressure residual (predicted less the TPMS reading), bar.\n\n"
@@ -4993,16 +4899,15 @@ def check_pressure_holdout(
             + md_table(by_cell, floats="{:.4f}"),
         )
     )
-    paced = mae_by_pace(rows, arms)
+    paced = mae_by_pace(rows)
     if len(paced):
-        dry = mae_by_pace(rows[rows["condition"] == "dry"], arms, by=("car",))
+        dry = mae_by_pace(rows[rows["condition"] == "dry"], by=("car",))
         rep.items.append(
             GateItem(
                 "The same holdout at levels of pace",
                 None,
                 "; ".join(
-                    f"{r['level']} ({r['laps']} laps): "
-                    + ", ".join(f"{a} {r[f'{a}_mae']:.4f}" for a in arms)
+                    f"{r['level']} ({r['laps']} laps): served {r['served_mae']:.4f}"
                     for r in paced.to_dict("records")
                 ),
                 "reported: gate C3's levels (the laps above a percentile of pace)",
@@ -5018,7 +4923,7 @@ def check_pressure_holdout(
             )
         )
     if "under_lap" in rows.columns:
-        under = by_margin(rows, arms)
+        under = by_margin(rows)
         if len(under):
             rep.items.append(
                 GateItem(
@@ -5026,7 +4931,7 @@ def check_pressure_holdout(
                     None,
                     "; ".join(
                         f"{r['sessions_of']} ({r['sessions']} sessions): "
-                        + ", ".join(f"{a} {r[f'{a}_mae']:.4f}" for a in arms)
+                        f"served {r['served_mae']:.4f}"
                         for r in under[under["cell"] == "every cell"].to_dict("records")
                     ),
                     "reported: a lap time the models were not trained on at the track",
@@ -5132,6 +5037,5 @@ __all__ = [
     "track_without",
     "without_sessions",
     "held_out_drive",
-    "HOLDOUT_ARMS",
     "wet_arms",
 ]

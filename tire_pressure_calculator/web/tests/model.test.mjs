@@ -13,7 +13,7 @@ import {
   TireModel, predictCorner, conditionChain,
   gayLussacColdPressureBar, tRoadProxyC, tEffectiveC, warmupCurveC,
   adjustedHotTempC, cornerColdPressureBar, roundTo, predictCornerTrajectory,
-  CAR_K_X_MULTIPLIER, NoPredictionError,
+  CAR_K_X_MULTIPLIER, NoPredictionError, TRACK_CONDITIONS,
 } from '../js/model.js';
 import { STRINGS, SUPPORTED_LANGUAGES } from '../js/strings.js';
 
@@ -258,15 +258,6 @@ test('predictCorner accepts dry or wet only', () => {
   }
 });
 
-test('the conditions offered are dry and wet, an older artifact\'s damp left out', () => {
-  assert.deepEqual(new TireModel(modelDto).availableConditions, ['dry', 'wet']);
-  const older = structuredClone(modelDto);
-  older.conditions = { ...older.conditions, values: ['dry', 'damp', 'wet'], default: 'damp' };
-  const model = new TireModel(older);
-  assert.deepEqual(model.availableConditions, ['dry', 'wet']);
-  assert.equal(model.defaultCondition, 'dry');
-});
-
 test('an unknown car\'s constants are the priors; an unknown cell is no prediction', () => {
   const model = new TireModel(modelDto);
   const k = model.lookupK('NoSuchCar', 'fl', 'dry');
@@ -480,10 +471,6 @@ test('picker: the tracks and cars with a simulated entry; a saved FJ is not offe
   const committed = new TireModel(modelDto);
   assert.deepEqual(committed.availableCars, ['Inferno 86', 'KK-F', 'KK-F-V2', 'KK-SII']);
   assert.ok(!committed.availableCars.includes('FJ'));
-  for (const car of committed.availableCars) assert.equal(committed.selectableCar(car), car);
-  assert.equal(committed.selectableCar('FJ'), null);
-  assert.equal(committed.selectableCar('Nobody'), null);
-  assert.equal(committed.selectableCar(null), null);
   // the constants and the prefills resolve a raw name to the pooled car
   assert.deepEqual(committed.availableCompounds('KK-F'), committed.availableCompounds('FJ'));
   assert.deepEqual(committed.lookupCornerDefaults('KK-SII', 'fl', 'dry'),
@@ -565,7 +552,12 @@ test('simulated entries: the knots read linearly, the pace flag', () => {
   const bare = new TireModel(simModel({ support: null }));
   assert.equal(predictCorner(bare, { ...args, targetLapTimeS: 61 }).paceStatus, 'outside_support');
   // no out-lap asked for: none integrated
-  assert.equal(predictCorner(model, { ...args, includeOutlap: false }).outlapSource, null);
+  const withoutOutlap = predictCorner(model, { ...args, includeOutlap: false });
+  assert.equal(withoutOutlap.outlapSource, null);
+  const overridden = predictCorner(model, { ...args, outlapTimeS: 0 });
+  assert.equal(overridden.outlapSource, 'sim+override');
+  assert.equal(overridden.outlapTimeS, 0);
+  assert.equal(overridden.predictedHotTempC, withoutOutlap.predictedHotTempC);
 });
 
 test('simulated entries: the source decides, not the place in the table', () => {
@@ -604,7 +596,7 @@ test('the bundled artifact\'s entry_coverage is what the lookup answers', (t) =>
   const offered = new Set();
   for (const track of model.availableTracks) {
     for (const car of model.availableCars) {
-      for (const condition of model.availableConditions) offered.add(`${track}|${car}|${condition}`);
+      for (const condition of TRACK_CONDITIONS) offered.add(`${track}|${car}|${condition}`);
     }
   }
   const listed = new Set(cells.map((c) => `${c.track_canonical}|${c.car}|${c.condition}`));

@@ -860,7 +860,10 @@ def run_holdout_validation(
     inputs: str = "calculator",
     heat_frame: str | None = None,
 ) -> int:
-    """Train on all-minus-held-out, predict per-lap T_hot for held-out sessions."""
+    """Held-out diagnostic of the logged entries or the measured thermal inputs.
+
+    The standing holdout of the shipped simulated model is check-pressure-holdout.
+    """
     root = Path(dataset_root) if dataset_root else default_dataset_root()
     df, total_holdouts = _collect_holdout_frame(
         root,
@@ -878,7 +881,7 @@ def run_holdout_validation(
     print(
         f"inputs: {inputs}"
         + (
-            " (bucket g² at the session's pace, N × lap time, typed-in start temperature)"
+            " (logged-entry diagnostic: bucket g² at the session's pace, N × lap time, typed-in start temperature)"
             if inputs == "calculator"
             else " (measured g², clock, anchor)"
         )

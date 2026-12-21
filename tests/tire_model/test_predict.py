@@ -932,6 +932,7 @@ def test_predict_integrates_the_outlap_first_when_the_artifact_has_one() -> None
         outlap_time_s=0.0,
     )["fl"]
     assert overridden.predicted_hot_temp_c == pytest.approx(base.predicted_hot_temp_c)
+    assert overridden.outlap_source == "sim+override" and overridden.outlap_time_s == 0.0
 
 
 def test_schema_v5_per_corner_intensity_is_used_with_fallback() -> None:

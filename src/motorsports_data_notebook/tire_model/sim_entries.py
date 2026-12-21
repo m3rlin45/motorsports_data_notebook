@@ -6,7 +6,7 @@ export of simulated laps (``data/lapsim/exports``,
 :mod:`.lapsim.sim_export`): per raw car and committed track, the pace
 table's laps split through this fit's own shares, read at the raw car's
 fed use, placed by the shipping rules of :mod:`.lapsim.served`, the same
-code the standing holdout's ``served`` arm is scored with.
+code the standing holdout reads.
 
 - **Only the shipped artifact.** :func:`place_simulated` runs where
   ``tire_model.json`` is written (``build_warmup_table(write_artifacts=
@@ -17,7 +17,7 @@ code the standing holdout's ``served`` arm is scored with.
   (``simulation.placed`` false, with the reason).
 - **The cells.** A raw car's export at a layout serves the track the
   layout is the main layout of (its venue's ``default_layout``), in each of
-  :data:`SIM_CONDITIONS`: the dry at the export's fed use, the wet at its
+  :data:`CONDITIONS`: the dry at the export's fed use, the wet at its
   wet fed use (``fed.wet``), the wet car run on the same track. Every cell
   with a committed track and a car model so has a dry and a wet row, and
   its out-lap is the simulated one, driven at the export's out-lap use of
@@ -35,8 +35,6 @@ code the standing holdout's ``served`` arm is scored with.
 
 from __future__ import annotations
 
-import logging
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -44,9 +42,6 @@ import numpy as np
 
 from .wetness import CONDITION_LABELS
 
-logger = logging.getLogger(__name__)
-
-SIM_CONDITIONS: tuple[str, ...] = ("dry", "wet")
 CONDITIONS = CONDITION_LABELS
 LOOKUPS = ("heat", "lap_time", "outlap", "curve")
 _TABLE_OF = {
@@ -66,16 +61,6 @@ def track_of(layout_id: str) -> str | None:
         if venue.default_layout == layout_id:
             return str(venue.venue_id)
     return None
-
-
-def offered_cells(model: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """Every (track, car, condition) the calculators offer: each track and
-    each car with a simulated entry (:func:`.predict.offered`), each
-    condition."""
-    from .predict import offered
-
-    tracks, cars = offered(model)
-    return [(t, c, k) for t in tracks for c in cars for k in CONDITIONS]
 
 
 def answer(model: dict[str, Any], lookup: str, track: str, car: str, condition: str) -> str:
@@ -113,7 +98,6 @@ def _fitted_cars(model: dict[str, Any]) -> list[str]:
 def coverage(
     model: dict[str, Any],
     notes: dict[tuple, str],
-    conditions: tuple[str, ...] = SIM_CONDITIONS,
 ) -> list[dict[str, Any]]:
     """``entry_coverage``: the cells the simulation answers and those it
     does not. The cells are every track with a simulated row or a note,
@@ -148,8 +132,6 @@ def coverage(
                             "a pooled car: the simulation answers its raw cars "
                             f"({', '.join(pooled[car])})"
                         )
-                    elif cond not in conditions:
-                        why = f"{cond}: not simulated by the policy (SIM_CONDITIONS)"
                     else:
                         why = (
                             notes.get((track, car, cond))
@@ -165,8 +147,6 @@ def coverage(
 def place_simulated(
     model: dict[str, Any],
     exports_dir: Path | None = None,
-    *,
-    conditions: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """``model`` as it ships: the simulated entries of the committed export
     placed (module docstring), the logged entries taken out
@@ -179,7 +159,6 @@ def place_simulated(
     from .lapsim.holdout import shares_of
     from .lapsim.pressure import SimSource
 
-    conditions = SIM_CONDITIONS if conditions is None else tuple(conditions)
     out = dict(model)
     if frame_of(model) != TYRES:
         out = ship_entries(model)
@@ -222,8 +201,7 @@ def place_simulated(
             track,
             raw,
             use,
-            conditions,
-            srv.SHIPPING,
+            CONDITIONS,
             wet_use=None if wet is None else float(wet),
         )
         for cond, how in why.items():
@@ -240,12 +218,12 @@ def place_simulated(
             }
         )
     out = ship_entries(out)
-    rows = coverage(out, notes, conditions)
+    rows = coverage(out, notes)
     out["simulation"] = {
         "placed": True,
         "export": index.get("made") or {},
-        "conditions": list(conditions),
-        "rules": asdict(srv.SHIPPING),
+        "conditions": list(CONDITIONS),
+        "rules": dict(srv.SHIPPING_RULES),
         "cells": served_cells,
         "attribution": sx.ATTRIBUTION,
     }

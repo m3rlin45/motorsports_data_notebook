@@ -12,6 +12,8 @@ import numpy as np
 from ..heat_input import ShareParams
 from .heat import CORNERS, LapBins, lap_heat
 
+DIGITS = 7
+
 _BIN_FIELDS = ("dur_s", "v_ms", "lat_pos", "lat_neg", "long_pos", "long_neg")
 
 
