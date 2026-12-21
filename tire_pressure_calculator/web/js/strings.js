@@ -1,6 +1,4 @@
-// UI strings for the web app. Kept byte-for-byte in sync with the .NET
-// heads' Core/Localization/strings.json — web/tests/strings.test.mjs fails
-// if the two ever drift.
+// English and Japanese UI strings for the web calculator.
 
 export const STRINGS = {
   en: {

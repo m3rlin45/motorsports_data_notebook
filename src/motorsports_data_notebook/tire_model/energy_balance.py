@@ -38,8 +38,7 @@ import math
 
 import numpy as np
 
-# Atmospheric assumption — matches the C# calculator
-# (tire_pressure_calculator/Core/ViewModels/TireCornerViewModel.cs:77-89)
+# Atmospheric pressure offset shared with the web calculator.
 P_ATM_BAR = 1.0
 T_ZERO_C_TO_K = 273.15
 
@@ -207,10 +206,6 @@ def gay_lussac_cold_pressure_bar(
     At constant volume, P/T = const using **absolute** pressure and temperature.
     We convert gauge ↔ absolute by adding/subtracting ``p_atm_bar`` and °C ↔ K
     by adding/subtracting ``T_ZERO_C_TO_K``.
-
-    Matches the C# calculator's convention exactly so round-trip is
-    bit-identical (within float rounding):
-    ``tire_pressure_calculator/Core/ViewModels/TireCornerViewModel.cs:77-89``.
 
     Parameters
     ----------

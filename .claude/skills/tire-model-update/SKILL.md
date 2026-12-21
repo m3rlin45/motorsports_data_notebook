@@ -446,7 +446,7 @@ in the commit message. Expect single-file groups to lose one lap and multi-file
 groups one per file after the lap-typing harmonization; a group of one-lap
 fragments can lose everything (four such 2025 groups exist).
 
-## 6. Keep the calculator ports in sync
+## 6. Check Python and web prediction parity
 
 ```bash
 cd "$repo" && uv run scripts/regen_tire_predict_fixture.py
@@ -458,17 +458,14 @@ cd "$repo" && just lint && just typecheck
 `just lint` (black) and `just typecheck` (mypy) must pass; if you edited anything
 under `src/` in step 2 or step 5, run `just format` first.
 
-The fixture pins the C# and JS predictors to the Python model; it must be
-regenerated every time `tire_model.json` changes. Parity tests compare against
-the fixture and must pass unchanged. A few web/.NET tests assert *model facts*
+The fixture pins the JavaScript predictor to Python. Regenerate it whenever
+predictions or `tire_model.json` change. Parity tests compare against the fixture
+and must pass unchanged. A few web tests assert *model facts*
 (which compound runs cooler, whether a car's wet bucket is fitted or falls
 back); when one of those fails, verify the new fact in
 `data/tire_dataset/tire_model.json`, relax the assertion only to the invariant
 that still holds, and call the behavior change out explicitly in the commit
 message — it is a model change the reviewer must see, not a test bug.
-If `dotnet` is available, also run
-`cd "$repo/tire_pressure_calculator" && dotnet test Tests 2>&1 | tail -5`;
-if it is not installed or takes more than a few minutes, skip it and say so.
 
 ## 7. Review the diff and commit
 

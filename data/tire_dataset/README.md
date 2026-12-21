@@ -235,6 +235,7 @@ just tire-refresh              # runs extract + notes + weather + AMeDAS
 just tire-track-audit          # sessions whose track/laps were reconciled from GPS
 just tire-build-warmup-table   # retrain
 uv run scripts/regen_tire_predict_fixture.py
+just tire-web-test             # check Python/web prediction parity
 sl status                      # inspect diff
 sl commit -m "tire dataset: extend through YYYY-MM-DD"
 ```

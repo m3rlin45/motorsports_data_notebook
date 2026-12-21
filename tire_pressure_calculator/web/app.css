@@ -1,8 +1,5 @@
-/* Dark Fluent-like theme matching the previous Avalonia build. */
-
 /* Last-resort Japanese glyph coverage for hosts without a JP system font.
-   The subset is generated from Core/Localization/strings.json (see
-   Core/Assets/Fonts/regen_subset.py) and covers exactly the UI strings. */
+   scripts/regen_tire_web_font.py builds this subset from js/strings.js. */
 @font-face {
   font-family: "Noto Sans JP Subset";
   src: url("fonts/NotoSansJP-Subset.ttf") format("truetype");

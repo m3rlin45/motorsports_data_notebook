@@ -1,13 +1,11 @@
 // Pure model logic for the tire pressure calculator web app.
 //
-// JS port of the C# Core modeling layer, which is itself a port of the
-// Python source of truth:
+// JavaScript port of the Python reference model:
 //   - EnergyBalance:    src/motorsports_data_notebook/tire_model/energy_balance.py
 //   - TireModel/lookups + predictCorner: src/motorsports_data_notebook/tire_model/predict.py
 //
-// Any change here MUST be mirrored in the Python module and the C# Core
-// (Core/Services/Modeling/*), and is pinned against the shared fixture at
-// Tests/Fixtures/python_predictions.json by web/tests/model.test.mjs.
+// web/tests/model.test.mjs checks parity against the Python-generated fixture
+// in web/tests/fixtures/python_predictions.json.
 
 export const P_ATM_BAR = 1.0;
 export const T_ZERO_C_TO_K = 273.15;
@@ -61,8 +59,7 @@ export function rowProvenance(rows) {
   return rows.some(isSim) ? SIM : LOGGED;
 }
 
-// C# Math.Round uses banker's rounding (half to even); mirror it so the
-// web app displays the exact same values as the desktop/Android heads.
+// Round exact halves to even for displayed pressures and temperatures.
 export function roundTo(value, digits) {
   const factor = 10 ** digits;
   const x = value * factor;
@@ -126,7 +123,7 @@ export function tRoadProxyC(tAirC, cloudCoverPct, sunFactor = 1.0, deltaSunMaxC 
   return tAirC + deltaSunMaxC * (1 - clamped / 100) * sunFactor;
 }
 
-// ---- Manual-mode helpers (port of TireCornerViewModel math) ----
+// ---- Manual-mode helpers ----
 
 // Percent adjustment applied in Kelvin space, rounded to 0.1 degC.
 export function adjustedHotTempC(targetHotTempC, adjustPercent) {
@@ -135,8 +132,8 @@ export function adjustedHotTempC(targetHotTempC, adjustPercent) {
   return roundTo(adjustedK - T_ZERO_C_TO_K, 1);
 }
 
-// Displayed "Set Cold" value: Gay-Lussac inversion rounded to 3 decimals,
-// with the same non-physical-temperature guard as the corner view model.
+// Displayed "Set Cold" value: Gay-Lussac inversion rounded to 3 decimals.
+// Return zero for temperatures at or below absolute zero.
 export function cornerColdPressureBar(targetHotPressureBar, effectiveHotTempC, currentTempC) {
   if (effectiveHotTempC + T_ZERO_C_TO_K <= 0) return 0;
   if (currentTempC + T_ZERO_C_TO_K <= 0) return 0;
@@ -177,8 +174,7 @@ const perCornerOr = (byCorner, corner, mean) => {
 };
 
 // Piecewise-linear interpolation clamped to the endpoints. Must stay in
-// lockstep with the Python and C# implementations (pinned by the parity
-// fixture).
+// lockstep with Python (pinned by the parity fixture).
 export function interpClamped(x, xs, ys) {
   if (x <= xs[0]) return ys[0];
   if (x >= xs[xs.length - 1]) return ys[ys.length - 1];

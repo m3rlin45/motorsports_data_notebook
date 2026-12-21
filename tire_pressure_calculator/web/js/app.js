@@ -9,9 +9,7 @@ import { renderPressureChart } from './chart.js';
 import { migrateSettings } from './settings.js';
 import { STRINGS, resolveLanguage } from './strings.js';
 
-// Same key AND JSON shape as the .NET heads (C# AppSettings serialized with
-// PascalCase properties, Mode as 0/1) so settings saved by the old WASM
-// build carry over, and stay portable with Desktop/Android exports.
+// Key used for the browser's persisted calculator settings.
 const STORAGE_KEY = 'tire-pressure-calculator/settings';
 
 // Stamped by the deploy workflow (.github/workflows/build-tire-pressure-web.yml)

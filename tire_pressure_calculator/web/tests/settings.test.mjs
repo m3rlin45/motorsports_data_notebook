@@ -1,5 +1,5 @@
 // Settings migration (js/settings.js), applied by app.js to what it loads
-// from localStorage. Mirrors the C# AppSettingsTests.
+// from localStorage.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

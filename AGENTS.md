@@ -7,7 +7,7 @@ Before editing files in `desktop_app_cs/`, `tire_pressure_calculator/` or `works
 ## Ports
 
 - The Python kernels in `src/` are ported to C# in `desktop_app_cs/`: a change to what one computes regenerates its parity fixture (`just cs-kernel-fixture MODULE`) and changes the C# kernel, in the same commit. A libxrk or libibt version change in `uv.lock` rebuilds the parser libraries (`just cs-native`).
-- `tire_model/predict.py` is ported in `tire_pressure_calculator/` (`Core/Services/Modeling` and `web/js/model.js`): a change to what it computes is made in both, and the fixture is regenerated (`uv run scripts/regen_tire_predict_fixture.py`, also after a retrain).
+- `tire_model/predict.py` is the reference for `tire_pressure_calculator/web/js/model.js`: mirror prediction changes in JavaScript, regenerate the fixture (`uv run scripts/regen_tire_predict_fixture.py`, also after a retrain), and run `just tire-web-test`.
 
 ## Cloud (cloud/, infra/)
 

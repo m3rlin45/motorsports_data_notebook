@@ -1,6 +1,4 @@
-// Settings migration for the web app: kept apart from app.js (which owns
-// the DOM and localStorage) so node --test can exercise it. Mirrors the
-// .NET heads' AppSettings.Migrate (Core/Settings.cs).
+// Normalize saved browser settings when the calculator loads them.
 
 import { isTrackCondition } from './model.js';
 

@@ -406,7 +406,7 @@ def _interp_clamped(x: float, xs: list[float], ys: list[float]) -> float:
     Endpoint clamping is deliberate: beyond the fastest lap ever driven the
     curve has no support, so the prediction saturates at the fastest
     observed energy level rather than extrapolating. Must stay in lockstep
-    with the C# and web-app implementations (pinned by the parity fixture).
+    with the web implementation (pinned by the parity fixture).
     """
     if x <= xs[0]:
         return ys[0]

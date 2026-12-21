@@ -208,9 +208,7 @@ def test_discretized_recurrence_matches_closed_form() -> None:
         assert t_iter == pytest.approx(t_closed, abs=1e-9)
 
 
-def test_p_atm_constant_matches_csharp() -> None:
-    # tire_pressure_calculator/Core/ViewModels/TireCornerViewModel.cs:79
-    # uses a +1.0 / -1.0 bar atmospheric offset.
+def test_atmospheric_pressure_offset_is_one_bar() -> None:
     assert P_ATM_BAR == 1.0
 
 
