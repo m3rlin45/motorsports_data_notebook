@@ -74,6 +74,7 @@ _FIT_SOURCES = (
     "heat_frame.py",
     "validate.py",
     "predict.py",
+    "entry_chain.py",
 )
 _TYRES_SOURCES = (
     "lapsim/tyres_frame.py",

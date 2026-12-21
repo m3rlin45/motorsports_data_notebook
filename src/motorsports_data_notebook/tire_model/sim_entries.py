@@ -66,57 +66,61 @@ def track_of(layout_id: str) -> str | None:
 
 
 def offered_cells(model: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """Every (track, car, condition) the calculators offer: each track with
-    an entry, each car (a pooled car's raw cars in its place, #383), each
+    """Every (track, car, condition) the calculators offer: each track and
+    each car with a simulated entry (:func:`.predict.offered`), each
     condition."""
-    from .predict import RAW_CAR_TABLES
+    from .predict import offered
 
-    aliases = dict(model.get("car_aliases") or {})
-    pooled = {v for k, v in aliases.items() if k != v}
-    tracks: set[str] = set()
-    cars: set[str] = set()
-    for name, raw_name in RAW_CAR_TABLES.items():
-        for r in model.get(name) or []:
-            tracks.add(str(r["track_canonical"]))
-            if r["car"] not in pooled:
-                cars.add(str(r["car"]))
-        for r in model.get(raw_name) or []:
-            tracks.add(str(r["track_canonical"]))
-    cars |= {k for k, v in aliases.items() if k != v}
-    return [(t, c, k) for t in sorted(tracks) for c in sorted(cars) for k in CONDITIONS]
+    tracks, cars = offered(model)
+    return [(t, c, k) for t in tracks for c in cars for k in CONDITIONS]
 
 
 def answer(model: dict[str, Any], lookup: str, track: str, car: str, condition: str) -> str:
-    from .predict import _AVERAGED_STEPS, _answering_rows, row_provenance
+    """The kind of row a lookup answers (track, car, condition) with, by
+    the calculators' one lookup (:func:`~.predict.cell_row`): ``sim``, or
+    ``none`` (no simulated row at the cell, or for the curve a row without
+    one: the exponent)."""
+    from .predict import cell_row
 
-    rows, step = _answering_rows(
+    row = cell_row(model, _TABLE_OF[lookup], track, car, condition)
+    if row is None or (lookup == "curve" and not isinstance(row.get("g2_vs_lap_time"), dict)):
+        return "none"
+    return "sim"
+
+
+def _logged_answer(
+    model: dict[str, Any], lookup: str, track: str, car: str, condition: str
+) -> bool:
+    """Did the chain the calculators read before #547 (:mod:`.entry_chain`)
+    answer the cell from a logged row of the car's own?"""
+    from .entry_chain import AVERAGED_STEPS, answering_rows, row_provenance
+    from .predict import LOGGED
+
+    rows, step = answering_rows(
         model, _TABLE_OF[lookup], track, car, condition, global_step=lookup in ("heat", "curve")
     )
-    if not rows:
-        return "none"
-    if step in _AVERAGED_STEPS:
-        return "averaged"
-    if lookup == "curve" and not isinstance(rows[0].get("g2_vs_lap_time"), dict):
-        return "none"
-    return str(row_provenance(rows))
+    return bool(rows) and step not in AVERAGED_STEPS and row_provenance(rows) == LOGGED
 
 
 def _reading(model: dict[str, Any], track: str, car: str, condition: str) -> tuple:
-    from .predict import _lookup_g2, _lookup_g2_pace_curve, _lookup_lap_time, _lookup_outlap
+    """What a prediction reads of a cell: the heat per tyre, the lap time,
+    the out-lap per tyre and the pace curve."""
+    from .predict import _lookup_g2, _lookup_lap_time, _lookup_outlap, cell_row
 
     corners = ("fl", "fr", "rl", "rr")
 
     def _try(fn, *a):  # type: ignore[no-untyped-def]
         try:
             return fn(*a)
-        except (KeyError, ValueError, ZeroDivisionError):
+        except (LookupError, ValueError, ZeroDivisionError):
             return None
 
+    heat = cell_row(model, "g2_typ_by_track_car_cond", track, car, condition)
     return (
         tuple(_try(_lookup_g2, model, track, car, condition, c) for c in corners),
         _try(_lookup_lap_time, model, track, car, condition),
         tuple(_try(_lookup_outlap, model, track, car, condition, c) for c in corners),
-        repr(_try(_lookup_g2_pace_curve, model, track, car, condition)),
+        repr(None if heat is None else heat.get("g2_vs_lap_time")),
     )
 
 
@@ -142,7 +146,7 @@ def coverage(
             "condition": cond,
             **got,
             "sim_only": sim
-            and all(answer(before, k, track, car, cond) != "logged" for k in ("heat", "lap_time")),
+            and not any(_logged_answer(before, k, track, car, cond) for k in ("heat", "lap_time")),
         }
         if not sim:
             row["reason"] = (

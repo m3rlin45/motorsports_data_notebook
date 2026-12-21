@@ -1,4 +1,4 @@
-import { isTrackCondition } from './model.js';
+import { isTrackCondition, adjustedHotTempC, cornerColdPressureBar, roundTo } from './model.js';
 
 export function restorePredictionSettings(settings, saved) {
   const prediction = Object.assign(settings.Prediction, saved.Prediction ?? {});
@@ -9,4 +9,23 @@ export function restorePredictionSettings(settings, saved) {
     settings.TargetMemory = memory;
   }
   return settings;
+}
+
+// Retain unsupported saved selections so a user sees which cell cannot
+// be predicted and can explicitly choose a supported track or car.
+export function modelSelection(values, saved) {
+  const value = saved || values[0] || null;
+  const options = values.map((v) => ({ value: v, label: v }));
+  if (value && !values.includes(value)) {
+    options.push({ value, label: value, disabled: true });
+  }
+  return { value, options };
+}
+
+export function cornerPressureForMode(predictionMode, prediction, corner, adjustPercent) {
+  if (predictionMode) {
+    return prediction ? roundTo(prediction.coldPressureBar, 3) : null;
+  }
+  return cornerColdPressureBar(corner.TargetHotPressure,
+    adjustedHotTempC(corner.TargetHotTemp, adjustPercent), corner.CurrentTemp);
 }

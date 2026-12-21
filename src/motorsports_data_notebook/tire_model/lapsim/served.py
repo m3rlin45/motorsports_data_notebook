@@ -203,12 +203,17 @@ def _key(row: dict, track: str, car: str, condition: str) -> bool:
 
 
 def logged_outlap(model: dict[str, Any], track: str, raw_car: str, condition: str) -> bool:
-    from ..predict import _AVERAGED_STEPS, LOGGED, _answering_rows, row_provenance
+    """Does the model's chain answer the cell's out-lap with a logged row
+    of the car's own (the raw car's or the car it is pooled as, at this
+    condition or the next on the condition chain), rather than a track or
+    global average, a simulated row or nothing?"""
+    from ..entry_chain import AVERAGED_STEPS, answering_rows, row_provenance
+    from ..predict import LOGGED
 
-    rows, step = _answering_rows(
+    rows, step = answering_rows(
         model, "outlap_typ_by_track_car_cond", track, raw_car, condition, global_step=False
     )
-    return bool(rows) and step not in _AVERAGED_STEPS and row_provenance(rows) == LOGGED
+    return bool(rows) and step not in AVERAGED_STEPS and row_provenance(rows) == LOGGED
 
 
 def _marked(row: dict[str, Any], support: dict[str, float] | None) -> dict[str, Any]:

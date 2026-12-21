@@ -1,10 +1,10 @@
 
 import {
-  TireModel, predictCorner, predictCornerTrajectory, adjustedHotTempC, cornerColdPressureBar,
+  TireModel, predictCorner, predictCornerTrajectory, adjustedHotTempC,
   PACE_NO_SOLUTION, PACE_OUTSIDE_SUPPORT,
 } from './model.js';
 import { renderPressureChart } from './chart.js';
-import { restorePredictionSettings } from './settings.js';
+import { restorePredictionSettings, modelSelection, cornerPressureForMode } from './settings.js';
 import { STRINGS, resolveLanguage } from './strings.js';
 
 const STORAGE_KEY = 'tire-pressure-calculator/settings';
@@ -87,7 +87,7 @@ const settings = loadSettings();
 let model = null; // TireModel | null
 let modelLoadSettled = false; // suppress the "unavailable" warning while fetching
 let lang = resolveLanguage(settings.UiLanguage, navigator.language);
-const predictions = { fl: null, fr: null, rl: null, rr: null }; // predicted hot °C
+const predictions = { fl: null, fr: null, rl: null, rr: null }; // per-corner model result
 let preview = false;
 
 const t = (key) => STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
@@ -115,7 +115,7 @@ const els = {
   compoundLabel: $('compoundLabel'), compoundSelect: $('compoundSelect'),
   lastUpdated: $('lastUpdated'),
   gsiAttribution: $('gsiAttribution'),
-  conditionHint: $('conditionHint'), carHint: $('carHint'),
+  conditionHint: $('conditionHint'), noPrediction: $('noPrediction'),
   paceFlag: $('paceFlag'),
 };
 
@@ -244,18 +244,18 @@ function cornerInputs(c) {
   };
 }
 
-let entryNotes = { usesSimulation: false, paceStatus: null };
+let entryNotes = { predicted: false, paceStatus: null };
 
 function refreshPredictions() {
-  entryNotes = { usesSimulation: false, paceStatus: null };
+  entryNotes = { predicted: false, paceStatus: null };
   for (const c of CORNERS) {
     predictions[c.id] = null;
     const inputs = cornerInputs(c);
     if (!inputs) continue;
     try {
       const result = predictCorner(model, inputs);
-      predictions[c.id] = result.predictedHotTempC;
-      entryNotes.usesSimulation ||= result.usesSimulation;
+      predictions[c.id] = result;
+      entryNotes.predicted = true;
       entryNotes.paceStatus ??= result.paceStatus;
     } catch {
       predictions[c.id] = null;
@@ -325,7 +325,7 @@ function applyStrings() {
   els.compoundLabel.textContent = t('Compound');
   els.gsiAttribution.textContent = t('GsiAttribution');
   els.conditionHint.textContent = t('ConditionHint');
-  els.carHint.textContent = t('PickRawCarHint');
+  els.noPrediction.textContent = t('NoPrediction');
   fillCompoundSelects();
   renderLastUpdated();
 
@@ -363,7 +363,7 @@ function snapTargetLap() {
   const p = settings.Prediction;
   if (!model || !p.Track || !p.Car) return;
   const typ = model.lookupLapTime(p.Track, p.Car, p.Condition).valueSeconds;
-  if (Number.isFinite(typ) && typ > 0) p.TargetLapTimeS = Math.round(typ * 10) / 10;
+  p.TargetLapTimeS = Number.isFinite(typ) && typ > 0 ? Math.round(typ * 10) / 10 : null;
 }
 
 
@@ -438,6 +438,7 @@ function fillSelect(select, options, selectedValue) {
     const opt = document.createElement('option');
     opt.value = o.value;
     opt.textContent = o.label;
+    opt.disabled = o.disabled ?? false;
     select.appendChild(opt);
   }
   select.value = selectedValue ?? '';
@@ -455,9 +456,10 @@ function render() {
   els.modeContent.textContent = prediction ? t('ModePrediction') : t('ModeManual');
   els.modelUnavailable.hidden = model !== null || !modelLoadSettled;
 
+  if (!entryNotes.predicted) preview = false;
   const inPreview = isPreview();
   document.body.classList.toggle('preview', inPreview);
-  els.previewBtn.hidden = !prediction;
+  els.previewBtn.hidden = !prediction || !entryNotes.predicted;
   els.previewBtn.textContent = inPreview ? t('SetupButton') : t('PreviewButton');
   els.previewBtn.setAttribute('aria-pressed', String(inPreview));
 
@@ -480,27 +482,23 @@ function render() {
     els.targetLapInput.value = formatLapTime(p.TargetLapTimeS);
   }
   els.compoundSelect.value = p.Compound ?? '';
-  els.carHint.hidden = !(prediction && model?.isPooledSelection(p.Car));
+  els.noPrediction.hidden = !(prediction && !model.hasPrediction(p.Track, p.Car, p.Condition));
   const flag = prediction ? paceFlagKey(entryNotes.paceStatus) : null;
   els.paceFlag.hidden = flag === null;
   els.paceFlag.textContent = flag === null ? '' : t(flag);
-  els.gsiAttribution.hidden = !(prediction && entryNotes.usesSimulation);
+  els.gsiAttribution.hidden = !(prediction && entryNotes.predicted);
 
   for (const c of CORNERS) {
     const cs = settings[c.settingsKey];
     const card = els.cornerGrid.querySelector(`[data-corner="${c.id}"]`);
     for (const input of card.querySelectorAll('input')) input._refresh?.();
 
-    const predictedHot = predictions[c.id];
+    const result = predictions[c.id];
     card.querySelector('.out-pred').textContent =
-      predictedHot === null ? '—' : predictedHot.toFixed(1);
+      result === null ? '—' : result.predictedHotTempC.toFixed(1);
 
-    const effectiveHot = predictedHot ?? adjustedHotTempC(cs.TargetHotTemp, settings.TempAdjustPercent);
-    let cold = 0;
-    try {
-      cold = cornerColdPressureBar(cs.TargetHotPressure, effectiveHot, cs.CurrentTemp);
-    } catch { /* out-of-range temps -> show 0 */ }
-    card.querySelector('.setcold-value').textContent = `${cold.toFixed(3)} bar`;
+    const cold = cornerPressureForMode(prediction, result, cs, settings.TempAdjustPercent);
+    card.querySelector('.setcold-value').textContent = cold === null ? '—' : `${cold.toFixed(3)} bar`;
   }
 
   if (inPreview) renderCharts();
@@ -658,13 +656,12 @@ async function init() {
 
   if (model !== null) {
     const p = settings.Prediction;
-    if (!p.Track || !model.availableTracks.includes(p.Track)) p.Track = model.availableTracks[0] ?? null;
-    p.Car = model.selectableCar(p.Car) ?? model.availableCars[0] ?? null;
-    const cars = p.Car && !model.availableCars.includes(p.Car)
-      ? [...model.availableCars, p.Car] : model.availableCars;
-    fillSelect(els.trackSelect,
-      model.availableTracks.map((v) => ({ value: v, label: v })), p.Track);
-    fillSelect(els.carSelect, cars.map((v) => ({ value: v, label: v })), p.Car);
+    const tracks = modelSelection(model.availableTracks, p.Track);
+    const cars = modelSelection(model.availableCars, p.Car);
+    p.Track = tracks.value;
+    p.Car = cars.value;
+    fillSelect(els.trackSelect, tracks.options, p.Track);
+    fillSelect(els.carSelect, cars.options, p.Car);
     fillCompoundSelects();
     if (p.TargetLapTimeS === null) snapTargetLap();
     if (p.CloudCoverPct === null) p.CloudCoverPct = 50;

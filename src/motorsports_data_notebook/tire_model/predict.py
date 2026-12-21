@@ -6,7 +6,7 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from ..tire_etl.paths import default_dataset_root
 from .energy_balance import (
@@ -66,10 +66,6 @@ class Prediction:
     outlap_g2: float = 0.0
     outlap_source: str | None = None
     t_after_outlap_c: float | None = None
-    heat_provenance: str = LOGGED
-    lap_time_provenance: str = LOGGED
-    outlap_provenance: str | None = None  # None: no out-lap row read
-    uses_simulation: bool = False  # any of the three is "sim": show GSI's attribution
     pace_status: str | None = None  # a simulated curve's status at the lap time; else None
 
 
@@ -114,86 +110,88 @@ def fitted_car(model: dict[str, Any], car: str) -> str:
     return str(model.get("car_aliases", {}).get(car, car))
 
 
-def _entry_row(
-    model: dict[str, Any],
-    table: str,
-    track: str,
-    car: str,
-    condition: str,
-    *,
-    exact: bool = True,
-) -> dict[str, Any] | None:
-    fit = fitted_car(model, car)
-    names = [(RAW_CAR_TABLES[table], car)] if fit != car else []
-    kinds = (SIM, LOGGED) if exact else (LOGGED,)
-    for name, who in names + [(table, fit)]:
-        rows: list[dict[str, Any]] = [
-            r
-            for r in model.get(name) or []
-            if r["track_canonical"] == track and r["car"] == who and r["condition"] == condition
-        ]
-        for kind in kinds:
-            for r in rows:
-                if (SIM if _is_sim(r) else LOGGED) == kind:
-                    return r
-    return None
+class NoPrediction(LookupError):
+    """No simulated entry answers the cell (track, car, condition): the
+    calculators make no prediction there (#547). Every prediction reads
+    the simulated rows of its exact cell and nothing else; a cell the
+    simulation does not cover (a layout with no committed track, a car
+    with no car model) is refused, not answered from logged laps."""
 
-
-def _entry_rows_at_track(
-    model: dict[str, Any], table: str, track: str, car: str
-) -> list[dict[str, Any]]:
-    """Every condition's logged row of ``table`` at ``track`` for the car
-    whose entries answer there: the raw car's own where it has any, else
-    the fitted car's (the ``track_car_pooled`` fallback; an average, so a
-    simulated row is not counted, :func:`_logged`)."""
-    fit = fitted_car(model, car)
-    if fit != car:
-        own = _logged(
-            r
-            for r in model.get(RAW_CAR_TABLES[table]) or []
-            if r["track_canonical"] == track and r["car"] == car
+    def __init__(self, track: str, car: str, condition: str) -> None:
+        self.track, self.car, self.condition = track, car, condition
+        super().__init__(
+            f"no prediction for {car} at {track} ({condition}). "
+            "The simulation has no entry for this selection."
         )
-        if own:
-            return own
-    return _logged(
-        r for r in model.get(table) or [] if r["track_canonical"] == track and r["car"] == fit
-    )
+
+
+def entry_table(model: dict[str, Any], table: str, car: str) -> str:
+    """The table ``car``'s entries are in: its own raw-car table
+    (:data:`RAW_CAR_TABLES`) for a car ``car_aliases`` pools under another
+    name, else ``table``."""
+    return RAW_CAR_TABLES[table] if fitted_car(model, car) != car else table
 
 
 def _is_sim(row: dict[str, Any]) -> bool:
     return str(row.get("source") or LOGGED) == SIM
 
 
-def _logged(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The logged rows of ``rows``: what an averaged fallback step reads
-    (the lead's ruling of 2026-11-27), so that a car with no simulated
-    entry of its own reads what it read before the simulated rows came."""
-    return [r for r in rows if not _is_sim(r)]
+def cell_row(
+    model: dict[str, Any], table: str, track: str, car: str, condition: str
+) -> dict[str, Any] | None:
+    """The simulated row of entry table ``table`` at the exact cell (track,
+    ``car``, condition), in the car's own table (:func:`entry_table`); None
+    where the simulation wrote none. The one lookup of every entry: no
+    condition fallback, no average, no logged row."""
+    rows: list[dict[str, Any]] = model.get(entry_table(model, table, car)) or []
+    for r in rows:
+        if (
+            r["track_canonical"] == track
+            and r["car"] == car
+            and r["condition"] == condition
+            and _is_sim(r)
+        ):
+            return r
+    return None
 
 
-def _answering_rows(
-    model: dict[str, Any], table: str, track: str, car: str, condition: str, *, global_step: bool
-) -> tuple[list[dict[str, Any]], str]:
-    for cond in _condition_chain(condition):
-        r = _entry_row(model, table, track, car, cond, exact=cond == condition)
-        if r is not None:
-            return [r], "exact" if cond == condition else f"fallback({cond})"
-    same_tc = _entry_rows_at_track(model, table, track, car)
-    if same_tc:
-        return same_tc, "track_car_pooled"
-    rows = _logged(model.get(table) or [])
-    same_t = [r for r in rows if r["track_canonical"] == track]
-    if same_t:
-        return same_t, "track_pooled"
-    return (rows if global_step else []), "global"
+def offered(model: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """What the calculators offer to pick: ``(tracks, cars)``, each track
+    and each car with a simulated heat row (a raw car pooled under another
+    name by its own name, #383; a pooled car such as the FJ has none)."""
+    rows = [
+        r
+        for name in ("g2_typ_by_track_car_cond", RAW_CAR_TABLES["g2_typ_by_track_car_cond"])
+        for r in model.get(name) or []
+        if _is_sim(r)
+    ]
+    return (
+        sorted({str(r["track_canonical"]) for r in rows}),
+        sorted({str(r["car"]) for r in rows}),
+    )
 
 
-_AVERAGED_STEPS = ("track_car_pooled", "track_pooled", "global")
+#: The entry tables a prediction reads: the heat (with its pace curve),
+#: the lap time and the out-lap.
+ENTRY_TABLES = (
+    "g2_typ_by_track_car_cond",
+    "lap_time_typ_by_track_car_cond",
+    "outlap_typ_by_track_car_cond",
+)
 
 
-def row_provenance(rows: Iterable[dict[str, Any]]) -> str:
-    """``sim`` if any of ``rows`` is simulated (``source``), else ``logged``."""
-    return SIM if any(_is_sim(r) for r in rows) else LOGGED
+def has_prediction(model: dict[str, Any], track: str, car: str, condition: str) -> bool:
+    """Does the simulation answer the cell: a simulated heat, lap time and
+    out-lap row there?"""
+    return all(cell_row(model, t, track, car, condition) is not None for t in ENTRY_TABLES)
+
+
+def _row(model: dict[str, Any], table: str, track: str, car: str, condition: str) -> dict[str, Any]:
+    """:func:`cell_row`, or :class:`NoPrediction`."""
+    row = cell_row(model, table, track, car, condition)
+    if row is None:
+        raise NoPrediction(track, car, condition)
+    return row
 
 
 def _lookup_tau(
@@ -259,20 +257,12 @@ def _corner_value(entry: dict[str, Any], key: str, fallback_key: str, corner: st
 
 def _lookup_g2(
     model: dict[str, Any], track: str, car: str, condition: str, corner: str | None = None
-) -> tuple[float, int, str]:
-    """Return (g2_typ, n_laps_used, source) — the corner's ``q_typ_by_corner`` value on a schema-v5
-    artifact when ``corner`` is given.
-    """
-    rows, tag = _answering_rows(
-        model, "g2_typ_by_track_car_cond", track, car, condition, global_step=True
-    )
-    if not rows:
-        return 0.7, 0, "global"
-    vals = [_corner_value(r, "q_typ_by_corner", "g2_typ", corner) for r in rows]
-    if tag not in _AVERAGED_STEPS:
-        return vals[0], int(rows[0]["n_laps_used"]), tag
-    n = 0 if tag == "global" else sum(int(r["n_laps_used"]) for r in rows)
-    return float(sum(vals) / len(vals)), n, tag
+) -> float:
+    """The typical heat input of the cell's simulated row: the corner's
+    ``q_typ_by_corner`` when ``corner`` is given, else ``g2_typ``
+    (:class:`NoPrediction` without a row)."""
+    row = _row(model, "g2_typ_by_track_car_cond", track, car, condition)
+    return _corner_value(row, "q_typ_by_corner", "g2_typ", corner)
 
 
 CAR_K_X_MULTIPLIER = "car_k_x_multiplier"
@@ -339,34 +329,28 @@ def _interp_clamped(x: float, xs: list[float], ys: list[float]) -> float:
     return ys[-1]
 
 
-def _lookup_g2_pace_curve(
-    model: dict[str, Any], track: str, car: str, condition: str
-) -> dict[str, Any] | None:
-    for cond in _condition_chain(condition):
-        r = _entry_row(model, "g2_typ_by_track_car_cond", track, car, cond, exact=cond == condition)
-        if r is not None:
-            curve = r.get("g2_vs_lap_time")
-            return curve if isinstance(curve, dict) else None
-    return None
-
-
-def _g2_pace_scale(
+def pace_scale(
     model: dict[str, Any],
-    track: str,
-    car: str,
-    condition: str,
+    curve: dict[str, Any] | None,
     lap_time_typ_s: float,
     target_lap_time_s: float,
     corner: str | None = None,
 ) -> tuple[float, str]:
-    """Multiplier on the typical heat input for a target lap time. Returns (scale, source)."""
+    """Multiplier on the typical heat input for a target lap time, along
+    ``curve`` (a row's ``g2_vs_lap_time``). Returns (scale, source).
+
+    Preferred: ratio along the simulated-lap curve (``curve``), the
+    corner's own series when ``corner`` is given and the curve carries
+    ``g2_by_corner``, else the corner-mean ``g2``; anchored at
+    lap_time_typ_s so no-target and target==typical agree exactly.
+    Without a curve: the physics exponent. Clamped either way.
+    """
     pace_cfg = model.get("g2_lap_time_model", {})
     clamp = pace_cfg.get("multiplier_clamp", {})
     lo = float(clamp.get("min", 0.4))
     hi = float(clamp.get("max", 2.5))
 
-    curve = _lookup_g2_pace_curve(model, track, car, condition)
-    if curve is not None:
+    if isinstance(curve, dict):
         xs = [float(v) for v in curve["lap_time_s"]]
         series = curve["g2"]
         by_corner = curve.get("g2_by_corner")
@@ -383,65 +367,51 @@ def _g2_pace_scale(
     return min(hi, max(lo, scale)), "exponent"
 
 
+def _g2_pace_scale(
+    model: dict[str, Any],
+    track: str,
+    car: str,
+    condition: str,
+    lap_time_typ_s: float,
+    target_lap_time_s: float,
+    corner: str | None = None,
+) -> tuple[float, str]:
+    """:func:`pace_scale` along the pace curve of the cell's simulated row."""
+    row = _row(model, "g2_typ_by_track_car_cond", track, car, condition)
+    return pace_scale(model, row.get("g2_vs_lap_time"), lap_time_typ_s, target_lap_time_s, corner)
+
+
 def _lookup_outlap(
     model: dict[str, Any], track: str, car: str, condition: str, corner: str | None = None
-) -> tuple[float, float, int, str] | None:
-    """Typical out-lap ``(moving_s, g2, n, source)`` for the bucket, walking the condition chain, then
-    (track, car) pooled, then (track) pooled. ``None`` when the artifact has no out-lap table or no
-    data for the track (the out-lap is then treated as zero-length).
-    """
-    rows, tag = _answering_rows(
-        model, "outlap_typ_by_track_car_cond", track, car, condition, global_step=False
-    )
-    if not rows:
-        return None
-    if tag not in _AVERAGED_STEPS:
-        r = rows[0]
-        return (
-            float(r["outlap_moving_s"]),
-            _corner_value(r, "outlap_q_by_corner", "outlap_g2", corner),
-            int(r["n_laps_used"]),
-            tag,
-        )
-    n = sum(int(r["n_laps_used"]) for r in rows)
+) -> tuple[float, float]:
+    """The cell's simulated out-lap: ``(moving_s, q)``, the corner's own
+    heat when ``corner`` is given (:class:`NoPrediction` without a row)."""
+    row = _row(model, "outlap_typ_by_track_car_cond", track, car, condition)
     return (
-        float(sum(r["outlap_moving_s"] for r in rows) / len(rows)),
-        float(
-            sum(_corner_value(r, "outlap_q_by_corner", "outlap_g2", corner) for r in rows)
-            / len(rows)
-        ),
-        n,
-        tag,
+        float(row["outlap_moving_s"]),
+        _corner_value(row, "outlap_q_by_corner", "outlap_g2", corner),
     )
 
 
-def _lookup_lap_time(
-    model: dict[str, Any], track: str, car: str, condition: str
-) -> tuple[float, int, str]:
-    """Typical lap time ``(seconds, n, source)``, by the chain of
-    :func:`_lookup_g2` (a raw car's own entry first); 90 s where nothing
-    answers."""
-    rows, tag = _answering_rows(
-        model, "lap_time_typ_by_track_car_cond", track, car, condition, global_step=False
-    )
-    if not rows:
-        return 90.0, 0, "global"
-    if tag not in _AVERAGED_STEPS:
-        return float(rows[0]["lap_time_typ_s"]), int(rows[0]["n_laps_used"]), tag
-    vals = [r["lap_time_typ_s"] for r in rows]
-    n = sum(int(r["n_laps_used"]) for r in rows)
-    return float(sum(vals) / len(vals)), n, tag
+def _lookup_lap_time(model: dict[str, Any], track: str, car: str, condition: str) -> float:
+    """The cell's simulated typical lap time, in seconds (:class:`NoPrediction`
+    without a row)."""
+    row = _row(model, "lap_time_typ_by_track_car_cond", track, car, condition)
+    return float(row["lap_time_typ_s"])
 
 
 def pace_status(
     model: dict[str, Any], track: str, car: str, condition: str, lap_time_s: float
 ) -> str | None:
-    rows, tag = _answering_rows(
-        model, "g2_typ_by_track_car_cond", track, car, condition, global_step=True
-    )
-    if tag in _AVERAGED_STEPS or row_provenance(rows) != SIM:
-        return None
-    curve = rows[0].get("g2_vs_lap_time")
+    """How the cell's simulated pace curve answers ``lap_time_s`` (the
+    target, else the typical lap time): ``no_solution`` under its fastest
+    knot (answered there, the clamp), ``outside_support`` outside its
+    ``support`` (the lap times of the car's logged range of use at the
+    layout) or past its slowest knot, else ``ok``; ``None`` for a row
+    without a curve. The lap simulation's ``SimSource.status`` in lap-time
+    terms. Display only: no number depends on it."""
+    row = _row(model, "g2_typ_by_track_car_cond", track, car, condition)
+    curve = row.get("g2_vs_lap_time")
     if not isinstance(curve, dict):
         return None
     xs = [float(v) for v in curve["lap_time_s"]]
@@ -475,16 +445,57 @@ def predict_cold_pressure(
     dataset_root: Path | None = None,
     _model: dict[str, Any] | None = None,
 ) -> dict[str, Prediction]:
-    """Predict cold gauge pressure in bar for one corner. Flying lap 1 starts after the out-lap. A
-    target lap time sets flying duration and selects heat along the pace curve. Use the cold tire
-    temperature for both the warmup's initial state and the gas-law inversion. See
-    docs/tire_model.md §2.7–2.11.
+    """Predict per-corner cold pressure for a target lap.
+
+    ``lap_within_stint`` counts flying laps: N = 1 is the first full lap
+    after the out-lap. The out-lap (pit exit to the first start/finish
+    crossing) is integrated first, from ``cold_tire_temp_c``, using the
+    cell's simulated out-lap rolling time and heat (``include_outlap``;
+    ``outlap_time_s`` overrides the duration).
+
+    The entries are the simulated rows of the exact cell (track, ``car``,
+    condition); a cell without them raises :class:`NoPrediction`.
+
+    Parameters
+    ----------
+    ambient_temp_c
+        Air temperature for the upcoming session. Drives the T_road sun-proxy
+        and the T_eff baseline used in the warmup curve.
+    target_lap_time_s
+        Optional pace target for the stint. When given, time-on-track uses
+        it directly (``t = N * target_lap_time_s``) and ⟨g²⟩ is scaled by
+        ``(lap_time_typ_s / target_lap_time_s) ** g2_lap_time_exponent``
+        (clamped per the artifact's ``g2_lap_time_model.multiplier_clamp``)
+        — running faster than the historical typical pace puts more energy
+        into the tires, and vice versa. Omitted: v2 behavior.
+    compound
+        The tire on the car (canonical name, e.g. "A052", "RE-71RS") —
+        every run has one compound on all four corners. When the artifact
+        carries a fitted compound K for (car, compound, corner, condition)
+        it replaces the pooled K; unknown compounds fall back to pooled.
+    cold_tire_temp_c
+        Optional temperature the tire is at right *now*, when you set the
+        cold pressure and roll out. Defaults to ``ambient_temp_c`` when
+        omitted. It is used twice, consistently: as the cold side of the
+        Gay-Lussac inversion and as the initial condition of the warmup
+        curve (``T(0) = T_start``). Tires still warm from the previous run
+        reach their hot temperature sooner and end hotter; enter the TPMS
+        reading from the pit lane to capture that.
+    track_condition
+        ``"dry"`` (default) or ``"wet"``: the track state the model is
+        trained on (:mod:`.wetness`; wet is a film of water on the track,
+        raining or just stopped). Picks the condition's own entries (no
+        fallback) and its K and τ_sec (which fall back to ``"dry"`` per
+        bucket when the condition has no fit). Anything else (``"damp"``,
+        the third state of models before 2026-12-12, included) raises
+        ``ValueError``.
     """
     model = _model if _model is not None else _load_model(dataset_root)
 
     # Alias-pooled cars (e.g. KK-F / KK-SII -> FJ): the constants are the
     # label the model was fitted with; the entries (heat, pace curve, lap
-    # time, out-lap) are the raw car's own where the artifact has them.
+    # time, out-lap) are the simulated rows of the car asked for, at the
+    # exact cell, and nothing else (#547).
     entry_car = car
     car = fitted_car(model, car)
 
@@ -492,13 +503,16 @@ def predict_cold_pressure(
     if cond not in TRACK_CONDITIONS:
         raise ValueError(f"track_condition must be dry or wet; got {track_condition!r}")
 
-    lap_time_typ_s, lt_n, _lt_source = _lookup_lap_time(model, track, entry_car, cond)
+    if not has_prediction(model, track, entry_car, cond):
+        raise NoPrediction(track, entry_car, cond)
+    lap_time_typ_s = _lookup_lap_time(model, track, entry_car, cond)
     if lap_time_typ_override_s is not None:
         lap_time_typ_s = float(lap_time_typ_override_s)
     w_road = float(model["energy_balance"]["w_road"])
     sun_factor = float(model["energy_balance"]["t_road_proxy"].get("sun_factor_default", 1.0))
     delta_sun_max_c = float(model["energy_balance"]["t_road_proxy"].get("delta_sun_max_c", 10.0))
 
+    # T_road sourcing
     if track_temp_c is not None:
         t_road_c = float(track_temp_c)
     else:
@@ -528,27 +542,12 @@ def predict_cold_pressure(
             raise ValueError(f"target_lap_time_s must be > 0; got {target_lap_time_s!r}")
         lap_time_for_clock_s = target
 
+    # Time at end of flying lap N (the out-lap is a separate segment)
     t_at_lap_n_s = float(lap_within_stint) * lap_time_for_clock_s
 
     if outlap_time_s is not None and float(outlap_time_s) < 0:
         raise ValueError(f"outlap_time_s must be >= 0; got {outlap_time_s!r}")
 
-    heat_rows, _ = _answering_rows(
-        model, "g2_typ_by_track_car_cond", track, entry_car, cond, global_step=True
-    )
-    lap_rows, _ = _answering_rows(
-        model, "lap_time_typ_by_track_car_cond", track, entry_car, cond, global_step=False
-    )
-    out_rows = (
-        _answering_rows(
-            model, "outlap_typ_by_track_car_cond", track, entry_car, cond, global_step=False
-        )[0]
-        if include_outlap
-        else []
-    )
-    heat_prov, lap_prov = row_provenance(heat_rows), row_provenance(lap_rows)
-    out_prov = row_provenance(out_rows) if out_rows else None
-    uses_sim = SIM in (heat_prov, lap_prov, out_prov)
     status = pace_status(model, track, entry_car, cond, lap_time_for_clock_s)
 
     out: dict[str, Prediction] = {}
@@ -556,7 +555,9 @@ def predict_cold_pressure(
         if corner not in target_hot_pressure_bar:
             raise KeyError(f"target_hot_pressure_bar missing corner {corner!r}")
         target_hot = float(target_hot_pressure_bar[corner])
-        g2_typ, g2_n, _g2_source = _lookup_g2(model, track, entry_car, cond, corner)
+        # Driving intensity for this corner (schema v5: per corner; older
+        # artifacts carry one value for all four), scaled by the pace target.
+        g2_typ = _lookup_g2(model, track, entry_car, cond, corner)
         if g2_typ_override is not None:
             g2_typ = float(g2_typ_override)
         g2_scale = 1.0
@@ -569,12 +570,11 @@ def predict_cold_pressure(
         out_g2 = 0.0
         out_src: str | None = None
         if include_outlap:
-            hit_out = _lookup_outlap(model, track, entry_car, cond, corner)
-            if hit_out is not None:
-                out_time_s, out_g2, _out_n, out_src = hit_out
+            out_time_s, out_g2 = _lookup_outlap(model, track, entry_car, cond, corner)
+            out_src = SIM
             if outlap_time_s is not None:
                 out_time_s = float(outlap_time_s)
-                out_src = (out_src or "none") + "+override"
+                out_src = SIM + "+override"
         K, K_stderr, K_n, K_from_prior, K_src = _lookup_k(model, car, corner, cond)
         if compound is not None:
             hit = _lookup_compound_k(model, car, compound, corner, cond)
@@ -631,10 +631,6 @@ def predict_cold_pressure(
             outlap_g2=out_g2,
             outlap_source=out_src,
             t_after_outlap_c=t_after_out_c,
-            heat_provenance=heat_prov,
-            lap_time_provenance=lap_prov,
-            outlap_provenance=out_prov,
-            uses_simulation=uses_sim,
             pace_status=status,
         )
     return out

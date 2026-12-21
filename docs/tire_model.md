@@ -291,7 +291,8 @@ car mean and finally the artifact prior.
 
 The owner enabled raw-car entries with rule (b). Require two training
 sessions and a pace curve. Write heat, lap time and out-lap together.
-Otherwise use pooled entries. A saved FJ selection still uses the pool.
+This guard applies to the research tables. The calculator uses only
+the simulated entries in §2.7.
 
 The [paired test][raw] required no pooled or exposed-session regression,
 ≤2 mbar loss on the KK-F's then-damp Tsukuba cell and ≤3 mbar in any
@@ -388,26 +389,11 @@ Fitted tables:
     the wet laps'.
   - **Wet:** the simulation provides lap time, heat and pace curve from
     the wet car at its representative wet use (§2.12).
-  - **How they are read** (schema §9 of the cutover; `predict._entry_row`,
-    `_answering_rows`, mirrored in both ports):
-    - A simulated row answers only its own exact condition, chosen by its
-      `source`, never by its place in the table. The order at the exact
-      step is raw sim, raw logged, pooled sim, pooled logged.
-    - A condition fallback (wet → dry) reads logged rows only, the
-      raw car's before the pooled car's.
-    - The averaged steps (`track_car_pooled`, `track_pooled`, `global`)
-      average logged rows only, and a step with none is skipped. So a car
-      with no simulated entry of its own reads what it read before.
-  - **What a prediction reports:** `predict_cold_pressure` (and both ports)
-    reports `heat_provenance`, `lap_time_provenance`, `outlap_provenance`
-    (`sim` / `logged`) and `uses_simulation`. It also reports
-    `pace_status` for the lap time, read from a simulated curve only:
-    - `no_solution` under its fastest knot (answered there, by the clamp);
-    - `outside_support` outside `support`, or past the slowest knot;
-    - `ok` otherwise.
-
-    Both are display only: the calculators show the GSI line and a short
-    flag. No number depends on them.
+  - **Lookup** (#547). Python and JavaScript require simulated heat,
+    lap time and out-lap for the exact track, car and condition. Use
+    the raw table for each aliased car and the pooled table otherwise.
+    A missing row means no prediction. The pace flag describes support
+    for the requested lap time. Every prediction displays GSI attribution.
 - `entry_coverage` — one row per cell the calculators offer (every track
   with a row × every car the picker lists × dry, wet), with
   `layout_id`. For each of `heat`, `lap_time`, `outlap` and `curve` it gives
@@ -428,10 +414,7 @@ Config + provenance:
   / `KK-SII` → `FJ`: near-identical FJ-series machines on the same tires
   train one car; the KK-F-V2 is the KK-F with a new intake). Every
   constant is looked up by the pooled label, so raw names keep working;
-  the entries (heat, pace curve, lap time, out-lap) are read for a raw car
-  from its own rows first, at each step of the condition chain, then from
-  the pooled car's (§2.5a). The track and global fallbacks average the
-  pooled tables' logged rows only.
+  only the raw car's own simulated entries can answer for its laps.
 - `g2_lap_time_model` — pace-scaling method (`uniform_scaled_lap_shares`), physics fallback exponent, multiplier clamp
 - `energy_balance` — the `w_road` config + T_road proxy formula
 - `gay_lussac`, `conditions`, `corners`, `priors_when_no_fit`,
@@ -1007,8 +990,8 @@ Check the shipping arm against `lapsim/served.py` and §2.7.
    out-laps. Prefer the raw car's layout and condition, then its other
    layouts and then the other cars sharing its model. If there is no
    estimate use the flying setting. No measured out-lap replaces the run.
-4. Retain logged entries alongside simulated ones. Keep the pooled FJ
-   logged. Select by provenance and key. Mirror the order in all ports.
+4. Read the exact simulated cell (§2.7). Pooled FJ and layouts without
+   a simulation have no prediction.
 
 The [cutover test][cutover] on 5,651 common rows (2026-11-27) gave
 36.15 logged and 36.08 shipped mbar versus 42.40 before the fix series.

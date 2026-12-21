@@ -17,7 +17,8 @@ cold gauge pressure.
 
 For [simulated entries](../docs/tire_model.md) (§2.7), the footer credits GSI.
 Pace warnings beyond logged times or the limit still allow predictions.
-A saved pooled FJ uses pooled logs and suggests choosing the raw car.
+If a saved car or track has no simulation, the calculator keeps the selection
+visible and shows no prediction. Choose a supported combination to see pressures.
 
 The Python predictor is the reference for the JavaScript model. The web build
 packages the committed `tire_model.json`. From the repository root, regenerate the
