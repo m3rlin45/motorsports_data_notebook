@@ -383,26 +383,13 @@ public sealed class OperatorActionTests(TestCluster cluster)
         Assert.Equal(0L, await ScalarAsync<long>("select count(*) from operator.operator_action"));
     }
 
-    /// <summary>The hours and reasons break-glass open refuses: out of 1 to 72, too short or too long once trimmed, a link, an address.</summary>
-    public static TheoryData<int, string> BreakGlassesRefused =>
-        new()
-        {
-            { 0, "Looking into a report of abuse" },
-            { 73, "Looking into a report of abuse" },
-            { 4, "  Too short  " },
-            { 4, string.Concat(Enumerable.Repeat("Looking into a report of abuse. ", 16)) + "Still looking." },
-            { 4, "A report of abuse, see www.example.com" },
-            { 4, "A report of abuse from someone@example.com" },
-        };
-
     /// <summary>
-    /// A break-glass's reason and hours are held to break-glass open's rules (BreakGlassReason)
-    /// before anything is written, for a team in the registry and a person on the list, which the
-    /// route would otherwise take: the hours 1 to 72, the reason 10 to 500 characters once trimmed,
-    /// and nothing in it a mail program could read as an address or a link.
+    /// The route applies the command's duration and reason checks before writing an action.
+    /// BreakGlassTests exercises the command's remaining input boundaries.
     /// </summary>
     [Theory]
-    [MemberData(nameof(BreakGlassesRefused))]
+    [InlineData(73, "Looking into a report of abuse")]
+    [InlineData(4, "A report of abuse, see www.example.com")]
     public async Task ABreakGlassReasonOrHoursTheCommandWouldRefuseIsNotAskedFor(int hours, string reason)
     {
         var (alpha, _, sam) = await BreakGlassTests.SetUpAsync(cluster, Cancel);
@@ -1067,34 +1054,34 @@ public sealed class OperatorActionTests(TestCluster cluster)
     /// nothing else: not what the sentence was made of, not how it ended, not a row written
     /// approved; and an address it may add, never change or delete.
     /// </summary>
-    [Theory]
-    [InlineData("update operator.operator_action set name = 'Other Team'")]
-    [InlineData("update operator.operator_action set kind = 'support person add'")]
-    [InlineData("update operator.operator_action set state = state")]
-    [InlineData("update operator.operator_action set asked_at = asked_at")]
-    [InlineData("update operator.operator_action set outcome = 'done'")]
-    [InlineData("update operator.operator_action set started_at = now()")]
-    [InlineData("update operator.operator_action_address set email = 'other@example.com'")]
-    [InlineData("delete from operator.operator_action_address")]
-    [InlineData("delete from operator.operator_action")]
-    [InlineData("update operator.support_person set name = 'Someone Else'")]
-    [InlineData("update operator.team set name = 'Other Team'")]
-    [InlineData(
-        "insert into operator.operator_action (operator_id, session_id, kind, name, state, asked_at) "
-            + "select operator_id, session_id, kind, name, state, now() - interval '1 hour' from operator.operator_action"
-    )]
-    [InlineData(
-        "insert into operator.operator_action (operator_id, session_id, kind, name, state, approved_at, approved_with) "
-            + "select operator_id, session_id, kind, name, state, now(), uuidv7() from operator.operator_action"
-    )]
-    public async Task OfAnActionTheToolMayWriteItsAskingAndItsApprovalAlone(string statement)
+    [Fact]
+    public async Task OfAnActionTheToolMayWriteItsAskingAndItsApprovalAlone()
     {
+        string[] statements =
+        [
+            "update operator.operator_action set name = 'Other Team'",
+            "update operator.operator_action set kind = 'support person add'",
+            "update operator.operator_action set state = state",
+            "update operator.operator_action set asked_at = asked_at",
+            "update operator.operator_action set outcome = 'done'",
+            "update operator.operator_action set started_at = now()",
+            "update operator.operator_action_address set email = 'other@example.com'",
+            "delete from operator.operator_action_address",
+            "delete from operator.operator_action",
+            "update operator.support_person set name = 'Someone Else'",
+            "update operator.team set name = 'Other Team'",
+            "insert into operator.operator_action (operator_id, session_id, kind, name, state, asked_at) "
+                + "select operator_id, session_id, kind, name, state, now() - interval '1 hour' from operator.operator_action",
+            "insert into operator.operator_action (operator_id, session_id, kind, name, state, approved_at, approved_with) "
+                + "select operator_id, session_id, kind, name, state, now(), uuidv7() from operator.operator_action",
+        ];
+
         await World.DeployAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster, new InProcessActionJob(cluster));
         var ada = await OperatorAsync(site);
         Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session)).Status);
 
-        await RefusedAsync(TestCluster.Logins.Master, Roles.Master, statement);
+        await Assert.AllAsync(statements, statement => RefusedAsync(TestCluster.Logins.Master, Roles.Master, statement));
     }
 
     /// <summary>
@@ -1102,33 +1089,37 @@ public sealed class OperatorActionTests(TestCluster cluster)
     /// made of: it may delete an address and never change one, and it approves nothing. Of the
     /// operator's accounts and keys it reads whether one is live, nothing more.
     /// </summary>
-    [Theory]
-    [InlineData("update operator.operator_action set name = 'Other Team'")]
-    [InlineData("update operator.operator_action set kind = 'support person add'")]
-    [InlineData("update operator.operator_action set support_person_id = uuidv7()")]
-    [InlineData("update operator.operator_action set team_id = uuidv7()")]
-    [InlineData("update operator.operator_action set reason = 'Another reason'")]
-    [InlineData("update operator.operator_action set hours = 72")]
-    [InlineData("update operator.operator_action set state = state")]
-    [InlineData("update operator.operator_action set approved_at = now()")]
-    [InlineData("update operator.operator_action set approved_with = uuidv7()")]
-    [InlineData("update operator.operator_action_address set email = 'other@example.com'")]
-    [InlineData("update operator.operator_action_address set owner_name = 'Someone Else'")]
-    [InlineData("insert into operator.operator_action_address (action_id, email) select id, 'other@example.com' from operator.operator_action")]
-    [InlineData("delete from operator.operator_action")]
-    [InlineData("update operator.operator_account set removed_at = now()")]
-    [InlineData("update operator.support_person set name = 'Someone Else'")]
-    [InlineData("update operator.team set name = 'Other Team'")]
-    [InlineData("select public_key from operator.operator_credential")]
-    [InlineData("select name from operator.operator_account")]
-    public async Task OfAnActionTheCommandMayWriteHowItEndedAlone(string statement)
+    [Fact]
+    public async Task OfAnActionTheCommandMayWriteHowItEndedAlone()
     {
+        string[] statements =
+        [
+            "update operator.operator_action set name = 'Other Team'",
+            "update operator.operator_action set kind = 'support person add'",
+            "update operator.operator_action set support_person_id = uuidv7()",
+            "update operator.operator_action set team_id = uuidv7()",
+            "update operator.operator_action set reason = 'Another reason'",
+            "update operator.operator_action set hours = 72",
+            "update operator.operator_action set state = state",
+            "update operator.operator_action set approved_at = now()",
+            "update operator.operator_action set approved_with = uuidv7()",
+            "update operator.operator_action_address set email = 'other@example.com'",
+            "update operator.operator_action_address set owner_name = 'Someone Else'",
+            "insert into operator.operator_action_address (action_id, email) select id, 'other@example.com' from operator.operator_action",
+            "delete from operator.operator_action",
+            "update operator.operator_account set removed_at = now()",
+            "update operator.support_person set name = 'Someone Else'",
+            "update operator.team set name = 'Other Team'",
+            "select public_key from operator.operator_credential",
+            "select name from operator.operator_account",
+        ];
+
         await World.DeployAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster, new InProcessActionJob(cluster));
         var ada = await OperatorAsync(site);
         Assert.Equal(HttpStatusCode.OK, (await site.PostAsync(MasterApi.MakeTeamRoute, MakeTeamBody(), ada.Session)).Status);
 
-        await RefusedAsync(TestCluster.Logins.SignIn, Roles.SignIn, statement);
+        await Assert.AllAsync(statements, statement => RefusedAsync(TestCluster.Logins.SignIn, Roles.SignIn, statement));
     }
 
     /// <summary>The statement, sent as the role, is refused for want of a right.</summary>

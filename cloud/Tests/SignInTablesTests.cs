@@ -264,56 +264,67 @@ public sealed class SignInTablesTests(TestCluster cluster)
     /// of them but a passkey and a pass, which a recovery deletes (only an
     /// account's deletion deletes the rest, by its keys), or emptying a table.
     /// </summary>
-    [Theory]
-    [InlineData("update account.credential set public_key = public_key")]
-    [InlineData("update account.credential set credential_id = credential_id")]
-    [InlineData("update account.credential set user_id = user_id")]
-    [InlineData("update account.credential set place = place")]
-    [InlineData("update account.credential set is_backup_eligible = is_backup_eligible")]
-    [InlineData("truncate account.credential")]
-    [InlineData("update account.webauthn_ceremony set state = state")]
-    [InlineData("update account.webauthn_ceremony set expires_at = expires_at")]
-    [InlineData("update account.webauthn_ceremony set invitation_id = invitation_id")]
-    [InlineData("update account.webauthn_ceremony set recovery_id = recovery_id")]
-    [InlineData("delete from account.webauthn_ceremony")]
-    // A pass is never changed: the team picked is a second pass.
-    [InlineData("update account.page_pass set team_id = team_id")]
-    [InlineData("update account.page_pass set user_id = user_id")]
-    [InlineData("update account.page_pass set expires_at = expires_at")]
-    [InlineData("truncate account.page_pass")]
-    [InlineData("update account.auth_code set pkce_challenge = pkce_challenge")]
-    [InlineData("update account.auth_code set expires_at = expires_at")]
-    [InlineData("update account.auth_code set team_id = team_id")]
-    [InlineData("delete from account.auth_code")]
-    [InlineData("update account.user_security_event set kind = kind")]
-    [InlineData("delete from account.user_security_event")]
-    [InlineData("update team.invitation set token_hash = token_hash")]
-    [InlineData("update team.invitation set role = role")]
-    [InlineData("update team.invitation set person_id = person_id")]
-    [InlineData("update team.invitation set expires_at = expires_at")]
-    [InlineData("update team.invitation set team_id = team_id")]
-    [InlineData("delete from team.invitation")]
-    // A recovery is made, used or ended, and nothing else.
-    [InlineData("update account.recovery set user_id = user_id")]
-    [InlineData("update account.recovery set token_hash = token_hash")]
-    [InlineData("update account.recovery set created_at = created_at")]
-    [InlineData("update account.recovery set expires_at = expires_at")]
-    [InlineData("delete from account.recovery")]
-    [InlineData("truncate account.recovery")]
-    // A change of address is asked for, made or ended, and nothing else.
-    [InlineData("update account.address_change set user_id = user_id")]
-    [InlineData("update account.address_change set new_email = new_email")]
-    [InlineData("update account.address_change set token_hash = token_hash")]
-    [InlineData("update account.address_change set created_at = created_at")]
-    [InlineData("update account.address_change set expires_at = expires_at")]
-    [InlineData("delete from account.address_change")]
-    [InlineData("truncate account.address_change")]
-    public async Task TheSignInServicesRoleIsRefusedWhatNoFlowAsksOf(string statement)
+    [Fact]
+    public async Task TheSignInServicesRoleIsRefusedWhatNoFlowAsksOf()
     {
+        string[] statements =
+        [
+            "update account.credential set public_key = public_key",
+            "update account.credential set credential_id = credential_id",
+            "update account.credential set user_id = user_id",
+            "update account.credential set place = place",
+            "update account.credential set is_backup_eligible = is_backup_eligible",
+            "truncate account.credential",
+            "update account.webauthn_ceremony set state = state",
+            "update account.webauthn_ceremony set expires_at = expires_at",
+            "update account.webauthn_ceremony set invitation_id = invitation_id",
+            "update account.webauthn_ceremony set recovery_id = recovery_id",
+            "delete from account.webauthn_ceremony",
+            // A pass is never changed: the team picked is a second pass.
+            "update account.page_pass set team_id = team_id",
+            "update account.page_pass set user_id = user_id",
+            "update account.page_pass set expires_at = expires_at",
+            "truncate account.page_pass",
+            "update account.auth_code set pkce_challenge = pkce_challenge",
+            "update account.auth_code set expires_at = expires_at",
+            "update account.auth_code set team_id = team_id",
+            "delete from account.auth_code",
+            "update account.user_security_event set kind = kind",
+            "delete from account.user_security_event",
+            "update team.invitation set token_hash = token_hash",
+            "update team.invitation set role = role",
+            "update team.invitation set person_id = person_id",
+            "update team.invitation set expires_at = expires_at",
+            "update team.invitation set team_id = team_id",
+            "delete from team.invitation",
+            // A recovery is made, used or ended, and nothing else.
+            "update account.recovery set user_id = user_id",
+            "update account.recovery set token_hash = token_hash",
+            "update account.recovery set created_at = created_at",
+            "update account.recovery set expires_at = expires_at",
+            "delete from account.recovery",
+            "truncate account.recovery",
+            // A change of address is asked for, made or ended, and nothing else.
+            "update account.address_change set user_id = user_id",
+            "update account.address_change set new_email = new_email",
+            "update account.address_change set token_hash = token_hash",
+            "update account.address_change set created_at = created_at",
+            "update account.address_change set expires_at = expires_at",
+            "delete from account.address_change",
+            "truncate account.address_change",
+        ];
+
         await OneTeam();
 
-        var refused = await Assert.ThrowsAsync<PostgresException>(() => SignIn(connection => connection.RunAsync(statement, Cancel)));
+        await using var database = cluster.As(TestCluster.Logins.SignIn, errorDetail: true);
+        await using var connection = await database.OpenConnectionAsync(Cancel);
 
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        await Assert.AllAsync(statements, async statement =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(Cancel);
+            await connection.RunAsync($"set local role {Roles.SignIn}", Cancel);
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => connection.RunAsync(statement, Cancel));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        });
     }
 }

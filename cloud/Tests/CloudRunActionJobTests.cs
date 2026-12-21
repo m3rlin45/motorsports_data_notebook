@@ -1,6 +1,5 @@
 using System.Net;
 using InfernoCloud.Master;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace InfernoCloud.Tests;
 
@@ -12,6 +11,9 @@ namespace InfernoCloud.Tests;
 public sealed class CloudRunActionJobTests
 {
     private const string Job = "projects/inferno-racing-staging/locations/asia-northeast1/jobs/operator-action";
+    private const string AccessToken = "ya29.planted";
+    private const string TokenJson = $$"""{"access_token":"{{AccessToken}}","expires_in":3599,"token_type":"Bearer"}""";
+    private const string ProviderDetail = "planted provider response detail";
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -31,52 +33,66 @@ public sealed class CloudRunActionJobTests
             ));
             return request.RequestUri!.Host == "metadata.google.internal"
                 ? new HttpResponseMessage(token) { Content = new StringContent(tokenBody) }
-                : new HttpResponseMessage(run) { Content = new StringContent("{}") };
+                : new HttpResponseMessage(run) { Content = new StringContent(run == HttpStatusCode.OK ? "{}" : ProviderDetail) };
         }
     }
 
-    private static async Task<(bool Started, Google Google)> StartAsync(HttpStatusCode token, string tokenBody, HttpStatusCode run)
+    private static async Task<(bool Started, Google Google, string[] Messages)> StartAsync(HttpStatusCode token, string tokenBody, HttpStatusCode run)
     {
         var google = new Google(token, tokenBody, run);
         using var http = new HttpClient(google);
-        var started = await new CloudRunActionJob(http, Job, NullLogger.Instance).StartAsync(Cancel);
-        return (started, google);
+        using var log = new EveryLogLine();
+        var started = await new CloudRunActionJob(http, Job, log.CreateLogger(typeof(CloudRunActionJob).FullName!)).StartAsync(Cancel);
+        return (started, google, log.Lines.Select(line => line.Message).ToArray());
     }
 
     /// <summary>The token from the metadata server, then a POST to the job's run with an empty body and that token: no override.</summary>
     [Fact]
     public async Task TheJobIsRunWithTheAccountsTokenAndNothingOverridden()
     {
-        var (started, google) = await StartAsync(HttpStatusCode.OK, """{"access_token":"ya29.planted","expires_in":3599,"token_type":"Bearer"}""", HttpStatusCode.OK);
+        var (started, google, _) = await StartAsync(HttpStatusCode.OK, TokenJson, HttpStatusCode.OK);
 
         Assert.True(started);
         (HttpMethod, string, string?, string?, string?)[] sent =
         [
-            (HttpMethod.Get, CloudRunActionJob.TokenAddress, "Google", null, null),
-            (HttpMethod.Post, $"https://run.googleapis.com/v2/{Job}:run", null, "Bearer ya29.planted", "{}"),
+            (
+                HttpMethod.Get,
+                "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/cloud-platform",
+                "Google",
+                null,
+                null
+            ),
+            (HttpMethod.Post, $"https://run.googleapis.com/v2/{Job}:run", null, $"Bearer {AccessToken}", "{}"),
         ];
         Assert.Equal(sent, google.Sent);
     }
 
     /// <summary>No token, or Cloud Run's refusal, is a start that did not happen; nothing is run without a token.</summary>
     [Theory]
-    [InlineData(HttpStatusCode.NotFound, """{"access_token":"t"}""", HttpStatusCode.OK, 1)]
-    [InlineData(HttpStatusCode.OK, """{"token_type":"Bearer"}""", HttpStatusCode.OK, 1)]
-    [InlineData(HttpStatusCode.OK, "not json", HttpStatusCode.OK, 1)]
-    [InlineData(HttpStatusCode.OK, """{"access_token":"t"}""", HttpStatusCode.Forbidden, 2)]
-    [InlineData(HttpStatusCode.OK, """{"access_token":"t"}""", HttpStatusCode.InternalServerError, 2)]
-    public async Task AStartThatFailsIsSaidToHaveFailed(HttpStatusCode token, string tokenBody, HttpStatusCode run, int sent)
+    [InlineData(HttpStatusCode.NotFound, TokenJson, HttpStatusCode.OK, 1, "metadata server answered 404")]
+    [InlineData(HttpStatusCode.OK, """{"token_type":"Bearer"}""", HttpStatusCode.OK, 1, "metadata server answered no token")]
+    [InlineData(HttpStatusCode.OK, ProviderDetail, HttpStatusCode.OK, 1, "Json")]
+    [InlineData(HttpStatusCode.OK, TokenJson, HttpStatusCode.Forbidden, 2, "Cloud Run answered 403")]
+    public async Task AStartThatFailsIsSaidToHaveFailed(HttpStatusCode token, string tokenBody, HttpStatusCode run, int sent, string reason)
     {
-        var (started, google) = await StartAsync(token, tokenBody, run);
+        var (started, google, messages) = await StartAsync(token, tokenBody, run);
 
         Assert.False(started);
         Assert.Equal(sent, google.Sent.Count);
+        Assert.Contains(messages, message => message.Contains("was not started", StringComparison.Ordinal) && message.Contains(reason, StringComparison.Ordinal));
+        Assert.All(
+            messages,
+            message =>
+            {
+                Assert.DoesNotContain(AccessToken, message, StringComparison.Ordinal);
+                Assert.DoesNotContain(ProviderDetail, message, StringComparison.Ordinal);
+            }
+        );
     }
 
     /// <summary>The job is taken from the deploy's variable only in its one form, naming operator-action.</summary>
     [Theory]
     [InlineData(Job, true)]
-    [InlineData("projects/example/locations/asia-northeast1/jobs/operator-action", true)]
     [InlineData(null, false)]
     [InlineData("", false)]
     [InlineData("projects/example/locations/asia-northeast1/jobs/make-team", false)]

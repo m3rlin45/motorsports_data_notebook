@@ -191,6 +191,12 @@ run "the_job_runner_runs_hourly_as_itself" {
     error_message = "Cloud Scheduler's API is not turned on, or its identity is not asked for, or the API would be turned off with the switch."
   }
 
+  # The instance cap and hourly schedule bound ceremony intake in cloud/Tests/SweepLimitTests.cs.
+  assert {
+    condition     = google_cloud_run_v2_service.sign_in[0].template[0].scaling[0].max_instance_count == 2
+    error_message = "The sign-in instance cap changed. Recheck how many ceremonies a sweep needs to delete between runs."
+  }
+
   assert {
     condition = (
       google_cloud_scheduler_job.jobs_hourly[0].schedule == "7 * * * *"

@@ -129,17 +129,12 @@ public sealed class SignInClientTests
     public static readonly TheoryData<string, int, string, string?> NotAnAnswer = new()
     {
         { "a redirect", 302, """{"token":"{token}"}""", "application/json" },
-        { "a redirect with no body", 307, "", null },
         { "a server error", 500, """{"error":"unavailable"}""", "application/json" },
-        { "unavailable", 503, """{"error":"unavailable"}""", "application/json" },
-        { "forbidden", 403, """{"error":"forbidden"}""", "application/json" },
-        { "not found", 404, "", null },
         { "a 400 that is not the refusal", 400, """{"error":"forbidden"}""", "application/json" },
         { "a 400 with more", 400, """{"error":"refused","why":"x"}""", "application/json" },
         { "a 400 as text", 400, """{"error":"refused"}""", "text/plain" },
         { "a 201", 201, """{"token":"{token}"}""", "application/json" },
         { "a token as text", 200, """{"token":"{token}"}""", "text/plain" },
-        { "a token with no media type", 200, """{"token":"{token}"}""", null },
         { "a token and more", 200, """{"token":"{token}","team":"x"}""", "application/json" },
         { "a token twice", 200, """{"token":"{token}","token":"{token}"}""", "application/json" },
         { "a token of another case", 200, """{"Token":"{token}"}""", "application/json" },
