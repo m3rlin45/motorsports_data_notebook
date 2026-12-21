@@ -445,9 +445,13 @@ The pinned record holds the browser and Hosting measurements.
 
 ## The ledger
 
-`<project>-ledger` in Tokyo holds deletion IDs and times for replay after restoring a
-database backup. The replay writer and separate vault replica are still pending (#435).
-OpenTofu provisions the bucket behind the switch with IAM-only access and no writer.
+`<project>-ledger` in Tokyo records committed security changes for replay (#435 C3).
+Migration 0015 captures account deletion, credential removal (including recovery), address
+changes, membership removal, role and ownership changes, support list changes and team
+status transitions. Grants, invitation changes and ended operator outcome rows are also
+captured. Triggers write the immutable event fields to `operator.security_ledger` in the
+same transaction as the change, independently of whether storage can be reached. An action
+attempt in the operator log and its committed security changes are separate records.
 
 Objects are retained for 365 days, deleted by lifecycle at age 366 days and recoverable
 during the seven-day soft-delete window. Retention must outlast every restorable database
