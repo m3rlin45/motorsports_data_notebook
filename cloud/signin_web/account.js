@@ -443,6 +443,9 @@ Object.assign(messages, {
   alreadyThere:
     "That phone, computer or key already holds a passkey of this account. Choose another in the window, or cancel.",
   notMade: "The new passkey was not made: the window was closed, or took too long. Press the button to try again.",
+  noSecurityKey: "This browser cannot open the security key prompt. Choose Create new passkey or try another browser.",
+  securityKeyUnsupported: "This browser or security key could not create a passkey. Try another key or choose Create new passkey.",
+  securityKeyNotMade: "The browser did not create a passkey. Try again and select your security key in the browser prompt.",
   addAgain: "That took too long. Start again with Add a passkey.",
   removed:
     "The passkey is removed, and this account is signed out on every phone and computer. Sign in again with a passkey you keep.",
@@ -714,6 +717,7 @@ removeKeep.addEventListener("click", closeRemove);
 const addName = document.getElementById("add-name");
 const addConfirm = document.getElementById("add-confirm");
 const addMake = document.getElementById("add-make");
+const addSecurityKey = document.getElementById("add-security-key");
 const addKeep = document.getElementById("add-keep");
 let adding = null; // { shown }: the question is open, and the address it was opened under
 let making = null; // { ceremony, options, pass, name, at }: the new passkey's ceremony, once opened
@@ -750,6 +754,7 @@ document.getElementById("add").addEventListener("click", () => {
   show("add", false);
   show("add-confirm", true);
   show("add-make", false);
+  show("add-security-key", false);
   show("add-question", true);
   addName.focus?.();
   adder.renew();
@@ -798,7 +803,9 @@ async function beginAdding(used, credential) {
     making = { ceremony: begun.body.ceremony, options: begun.body.options, pass: fresh.pass, name, at: Date.now() };
     show("add-confirm", false);
     addMake.disabled = false;
+    addSecurityKey.disabled = false;
     show("add-make", true);
+    show("add-security-key", true);
     addMake.focus?.();
     return;
   }
@@ -810,9 +817,17 @@ async function beginAdding(used, credential) {
   problem(messages.unavailable);
 }
 
-// The second press: the browser's window that makes the new passkey, called before anything is
-// awaited.
-addMake.addEventListener("click", () => {
+// Both choices use the same ceremony and open their prompt within the click.
+addMake.addEventListener("click", () => makePasskey(false));
+addSecurityKey.addEventListener("click", () => makePasskey(true));
+
+function setPasskeyCreationBusy(busy) {
+  addMake.disabled = busy;
+  addSecurityKey.disabled = busy;
+  addKeep.disabled = busy;
+}
+
+function makePasskey(securityKey) {
   const used = making;
   if (used === null || addMake.disabled) {
     return;
@@ -822,19 +837,32 @@ addMake.addEventListener("click", () => {
     problem(messages.addAgain);
     return;
   }
-  addMake.disabled = true;
-  addKeep.disabled = true;
+  const browserCreate = securityKey ? window.CredentialsContainer?.prototype?.create : undefined;
+  if (securityKey && typeof browserCreate !== "function") {
+    problem(messages.noSecurityKey);
+    return;
+  }
+  setPasskeyCreationBusy(true);
   problem(null);
   let creating;
   try {
-    creating = navigator.credentials.create({ publicKey: creationOptions(used.options) });
+    const publicKey = creationOptions(used.options);
+    if (securityKey) {
+      // A password manager may override the instance method. The explicit security key choice
+      // goes through the browser with the server's registration options and a security key hint.
+      publicKey.authenticatorSelection = { ...publicKey.authenticatorSelection, authenticatorAttachment: "cross-platform" };
+      publicKey.hints = ["security-key"];
+      creating = browserCreate.call(navigator.credentials, { publicKey });
+    } else {
+      creating = navigator.credentials.create({ publicKey });
+    }
   } catch (error) {
     creating = Promise.reject(error);
   }
-  made(used, creating);
-});
+  made(used, creating, securityKey);
+}
 
-async function made(used, creating) {
+async function made(used, creating, securityKey) {
   let credential = null;
   let failure = null;
   try {
@@ -842,17 +870,16 @@ async function made(used, creating) {
   } catch (error) {
     failure = error;
   }
-  addKeep.disabled = false;
   if (credential === null) {
     // Not sent: the ceremony is kept for another press while it lasts.
-    problem(
-      failure?.name === "InvalidStateError"
-        ? messages.alreadyThere
-        : failure?.name === "NotSupportedError"
-          ? messages.noPasskeys
-          : messages.notMade,
-    );
-    addMake.disabled = false;
+    let message = securityKey ? messages.securityKeyNotMade : messages.notMade;
+    if (failure?.name === "InvalidStateError") {
+      message = messages.alreadyThere;
+    } else if (failure?.name === "NotSupportedError") {
+      message = securityKey ? messages.securityKeyUnsupported : messages.noPasskeys;
+    }
+    problem(message);
+    setPasskeyCreationBusy(false);
     return;
   }
   making = null;

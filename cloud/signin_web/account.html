@@ -73,13 +73,15 @@
           <button id="add" type="button" class="begin">Add a passkey…</button>
           <div id="add-question" hidden>
             <p>
-              First verify with an existing passkey. Then choose a different device or passkey
-              provider in your browser to create the new one. You can name it to tell it apart.
+              First verify with an existing passkey. Then choose where to save the new one.
+              For a physical key such as a YubiKey, choose Use a security key here and select
+              your key in the browser prompt.
             </p>
             <label for="add-name">Name (you can leave it empty)</label>
             <input id="add-name" type="text" autocomplete="off" maxlength="60">
             <button id="add-confirm" type="button">Verify with existing passkey</button>
             <button id="add-make" type="button" hidden>Create new passkey</button>
+            <button id="add-security-key" type="button" hidden>Use a security key</button>
             <button id="add-keep" type="button" class="begin">Cancel</button>
           </div>
           <p id="adding-wait" hidden>Working…</p>
