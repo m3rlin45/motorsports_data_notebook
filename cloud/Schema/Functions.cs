@@ -314,8 +314,8 @@ public sealed record Function(
                 with gone as (
                     delete from operator.operator_action a
                      where case
-                         when a.approved_at is null then now() - a.asked_at > interval '180 days 5 minutes'
-                         else now() - greatest(a.approved_at, a.started_at, a.ended_at) > interval '180 days'
+                         when a.approved_at is null and a.iap_approved_at is null then now() - a.asked_at > interval '180 days 5 minutes'
+                         else now() - greatest(a.approved_at, a.iap_approved_at, a.started_at, a.ended_at) > interval '180 days'
                      end
                     returning a.id)
                 select count(*) + (select count(*) from operator.operator_action_address d where d.action_id in (select id from gone))
@@ -324,8 +324,8 @@ public sealed record Function(
                 delete from operator.operator_action_address d
                  using operator.operator_action a
                  where a.id = d.action_id and case
-                     when a.approved_at is null then now() - a.asked_at > interval '1 day 5 minutes'
-                     else now() - a.approved_at > interval '1 day'
+                     when a.approved_at is null and a.iap_approved_at is null then now() - a.asked_at > interval '1 day 5 minutes'
+                     else now() - coalesce(a.iap_approved_at, a.approved_at) > interval '1 day'
                  end;
                 get diagnostics counted = row_count;
                 deleted := deleted + counted;

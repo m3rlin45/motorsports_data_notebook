@@ -71,8 +71,8 @@ run "staging_has_the_sign_in_host" {
   }
 
   assert {
-    condition     = output.commands == "break-glass make-team operator-action prove-mail support-person master-enrol"
-    error_message = "Staging's run would not give the operator's commands break-glass, make-team, operator-action, support-person, prove-mail (TEMPORARY) and master-enrol their image."
+    condition     = output.commands == "break-glass make-team operator-action prove-mail support-person"
+    error_message = "Staging must configure the break-glass, make-team, operator-action, temporary prove-mail and support-person jobs."
   }
 
   assert {
@@ -756,7 +756,7 @@ run "the_desks_environment_is_refused" {
 # Each line is a rule that a later change could drop without any plan complaining: IAP on and the
 # invoker check on, so that only IAP's agent reaches the service; one instance at most; an account
 # of its own with a database login's two roles and no other, told the database, its login and the
-# environment, and its command, master-enrol; IAP's agent the only invoker; the pipeline's two grants, for its check,
+# environment; IAP's agent the only invoker; the pipeline's two grants, for its check,
 # and no person's grant, which the owner makes by hand (infra/bootstrap/master_access.sh).
 run "the_master_tool_is_behind_iap" {
   command = plan
@@ -894,19 +894,5 @@ run "the_master_tool_is_behind_iap" {
       && length([for rule in google_project_iam_member.database_access : rule if strcontains(rule.member, "master@") && startswith(rule.role, "roles/run.")]) == 0
     )
     error_message = "The master tool's account may not start operator-action alone, or holds another Cloud Run right."
-  }
-
-  assert {
-    condition = (
-      length(google_cloud_run_v2_job.master_enrol) == 1
-      && google_cloud_run_v2_job.master_enrol[0].name == "master-enrol"
-      && google_cloud_run_v2_job.master_enrol[0].template[0].template[0].service_account == "master@example.iam.gserviceaccount.com"
-      && google_cloud_run_v2_job.master_enrol[0].template[0].template[0].max_retries == 0
-      && {
-        for variable in google_cloud_run_v2_job.master_enrol[0].template[0].template[0].containers[0].env : variable.name => variable.value
-      } == local.program_settings["master"]
-      && one(google_cloud_run_v2_job.master_enrol[0].template[0].template[0].volumes[*].cloud_sql_instance[0].instances[0]) == google_sql_database_instance.main[0].connection_name
-    )
-    error_message = "master-enrol is not one job under the master tool's account and login, told the database, its login and the environment, on the database's socket, run once."
   }
 }

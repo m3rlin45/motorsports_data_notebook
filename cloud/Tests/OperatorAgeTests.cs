@@ -22,17 +22,20 @@ public sealed class OperatorAgeTests(TestCluster cluster)
         return (await new SystemDatabase(database).DeleteAgedOperatorRecordsAsync(Cancel)).ToString();
     }
 
-    internal static async Task<Guid> OperatorAsync(NpgsqlConnection hand, string name = "Test operator")
+    internal static async Task<Guid> OperatorAsync(NpgsqlConnection hand, string name = "Test operator", string? subject = null)
     {
         var id = Guid.CreateVersion7();
-        await hand.RunAsync("insert into operator.operator_account (id, name) values (@id, @name)", Cancel, ("id", id), ("name", name));
+        await hand.RunAsync(
+            "insert into operator.operator_account (id, name, iap_subject) values (@id, @name, nullif(@subject, ''))",
+            Cancel, ("id", id), ("name", name), ("subject", subject ?? "")
+        );
         return id;
     }
 
     // A record of the operator's, of the kind named, as the master tool and the command leave it, whose time that
     // its age is counted from was the given time ago, a day being 24 hours whatever the session's time zone (as
     // the function counts it): a session or an enrolment that expired then, a sign-in ceremony that expired then;
-    // an action asked and never approved, its touch expired then; an action approved then and never started, or
+    // an action asked and never approved, its confirmation window ended then; an action approved then and never started, or
     // started then and never ended, each with its address; an action ended then, its address gone. Its id; an
     // action's address has the action's.
     internal static async Task<Guid> PlantAsync(NpgsqlConnection hand, Guid operatorId, string kind, string ago)
@@ -41,8 +44,8 @@ public sealed class OperatorAgeTests(TestCluster cluster)
         var insert = kind switch
         {
             "session" => """
-                insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at)
-                select @id, @operator, @hash, at - interval '10 minutes', at from ended
+                insert into operator.operator_session (id, operator_id, token_hash, created_at, expires_at, is_iap)
+                select @id, @operator, @hash, at - interval '10 minutes', at, true from ended
                 """,
             "enrolment" => """
                 insert into operator.operator_enrolment (id, operator_id, token_hash, replaces_keys, created_at, expires_at)
@@ -54,34 +57,34 @@ public sealed class OperatorAgeTests(TestCluster cluster)
                 """,
             "asked" => """
                 , action as (
-                    insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at)
-                    select @id, @operator, uuidv7(), 'make team', 'Example Team', '{}', at - interval '5 minutes' from ended
+                    insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at, confirmation_hash)
+                    select @id, @operator, uuidv7(), 'make team', 'Example Team', '', at - interval '5 minutes', @hash from ended
                     returning id)
                 insert into operator.operator_action_address (action_id, email, owner_name) select id, 'owner@example.com', 'Example Owner' from action
                 """,
             "approved" => """
                 , action as (
                     insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at,
-                        approved_at, approved_with)
+                        iap_approved_at, confirmation_hash)
                     select @id, @operator, uuidv7(), 'make team', 'Example Team', '{}', at - interval '1 minute',
-                        at, uuidv7() from ended
+                        at, @hash from ended
                     returning id)
                 insert into operator.operator_action_address (action_id, email, owner_name) select id, 'owner@example.com', 'Example Owner' from action
                 """,
             "started" => """
                 , action as (
                     insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at,
-                        approved_at, approved_with, execution, started_at)
+                        iap_approved_at, confirmation_hash, execution, started_at)
                     select @id, @operator, uuidv7(), 'support person add', 'Example Support', '{}', at - interval '1 minute',
-                        at, uuidv7(), 'operator-action-example', at from ended
+                        at, @hash, 'operator-action-example', at from ended
                     returning id)
                 insert into operator.operator_action_address (action_id, email) select id, 'support@example.com' from action
                 """,
             "ended" => """
                 insert into operator.operator_action (id, operator_id, session_id, kind, name, state, asked_at,
-                    approved_at, approved_with, execution, started_at, ended_at, outcome)
+                    iap_approved_at, confirmation_hash, execution, started_at, ended_at, outcome)
                 select @id, @operator, uuidv7(), 'make team', 'Example Team', '{}', at - interval '3 minutes',
-                    at - interval '2 minutes', uuidv7(), 'operator-action-example', at - interval '1 minute', at, 'make-team: made team.' from ended
+                    at - interval '2 minutes', @hash, 'operator-action-example', at - interval '1 minute', at, 'make-team: made team.' from ended
                 """,
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "no such record"),
         };
@@ -93,10 +96,12 @@ public sealed class OperatorAgeTests(TestCluster cluster)
             Cancel,
             ("id", id),
             ("operator", operatorId),
-            ("hash", System.Security.Cryptography.SHA256.HashData(id.ToByteArray()))
+            ("hash", HashOf(id))
         );
         return id;
     }
+
+    internal static byte[] HashOf(Guid id) => System.Security.Cryptography.SHA256.HashData(id.ToByteArray());
 
     [Fact]
     public async Task EachRecordGoesAtItsAgeAndNoOther()

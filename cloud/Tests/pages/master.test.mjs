@@ -4,112 +4,251 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../../Master/pages/master.js", import.meta.url), "utf8");
-const page = vm.createContext({ atob, btoa });
+const html = readFileSync(new URL("../../Master/pages/index.html", import.meta.url), "utf8");
+const page = vm.createContext();
 vm.runInContext(source, page, { filename: "master.js" });
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-test("the break-glass's form sends the hours as a number to open, and the team and the person alone to end", () => {
-  const fields = { team: "t", supportPerson: "p", hours: "4", reason: "Looking into a report of abuse" };
-  assert.deepEqual(plain(page.breakGlassBody(fields, false)), { team: "t", supportPerson: "p", hours: 4, reason: "Looking into a report of abuse" });
-  assert.deepEqual(plain(page.breakGlassBody(fields, true)), { team: "t", supportPerson: "p" });
-});
+class Element {
+  hidden = false;
+  textContent = "";
+  value = "";
+  open = false;
+  children = [];
+  listeners = new Map();
 
-test("a select's choices are each item's id, and its name, status and id as text", () => {
-  assert.deepEqual(plain(page.choicesOf([{ id: "a", name: "<b>alpha</b>", status: "active" }, { id: "b", name: "Sam" }])), [
-    { value: "a", text: "<b>alpha</b> (active) a" },
-    { value: "b", text: "Sam b" },
-  ]);
-});
+  addEventListener(event, listener) { this.listeners.set(event, listener); }
+  setAttribute() {}
+  replaceChildren(...children) { this.children = children; }
+  append(...children) { this.children.push(...children); }
+  reset() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
 
-test("every write sends the page's own cookies, the write header and JSON, and follows no redirect", () => {
-  const request = plain(page.requestOf({ token: "x" }));
-  assert.equal(request.method, "POST");
-  assert.equal(request.credentials, "same-origin");
-  assert.deepEqual(request.headers, { "Content-Type": "application/json", "X-Inferno": "1" });
-  assert.equal(request.body, '{"token":"x"}');
-  assert.equal(request.cache, "no-store");
-  assert.equal(request.redirect, "error");
-});
-
-test("the enrolment's token is read from the fragment, and nothing else is", () => {
-  const token = "A".repeat(42) + "w";
-  assert.equal(page.enrolmentToken("#enrol=" + token), token);
-  for (const hash of ["", "#", "#enrol=", "#enrol=" + token + "x", "#enrol=" + token.slice(1), "#token=" + token, "#enrol=" + "+".repeat(43)]) {
-    assert.equal(page.enrolmentToken(hash), null, hash);
+  trigger(event, extra = {}) {
+    this.listeners.get(event)({ target: this, preventDefault() {}, ...extra });
   }
+}
+
+const home = { name: "operator@example.test", teams: [{ id: "team-1", name: "Team One", status: "active" }] };
+const staff = { id: "staff-1", name: "<b>Staff Member</b>" };
+const recent = { actions: [], supportList: [staff] };
+const activeSession = [
+  ["/api/home", 200, home],
+  ["/api/actions", 200, recent],
+];
+
+function consoleWith(...responses) {
+  const elements = new Map(Array.from(html.matchAll(/id="([^"]+)"/g), ([, id]) => [id, new Element()]));
+  const get = (id) => {
+    assert.ok(elements.has(id), "missing element #" + id);
+    return elements.get(id);
+  };
+  for (const id of ["identity", "sign-in", "home", "not-started"]) get(id).hidden = true;
+  const calls = [];
+  const failures = [];
+  let clock = 0;
+  const context = vm.createContext({
+    document: { getElementById: get, createElement: () => new Element() },
+    window: new Element(),
+    FormData: function (form) { return Object.entries(form.fields); },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    Date: class extends Date { static now() { return clock; } },
+    fetch: async (path, request) => {
+      calls.push({ path, body: JSON.parse(request.body) });
+      const next = responses.shift();
+      if (next?.[0] !== path) {
+        failures.push("Unexpected request " + path);
+        throw new Error("Unexpected request " + path);
+      }
+      const [, status, body] = next;
+      if (status === 0) throw new Error("Connection lost");
+      return { status, ok: status === 200, json: async () => body };
+    },
+  });
+  vm.runInContext(source, context, { filename: "master.js" });
+  return {
+    calls,
+    get,
+    advance: (milliseconds) => { clock += milliseconds; },
+    click: (id) => get(id).trigger("click"),
+    submit: (id, fields, submitter) => {
+      const form = get(id);
+      form.fields = fields;
+      form.trigger("submit", { submitter: { id: submitter } });
+    },
+    settle: async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(failures, []);
+    },
+    assertDone: () => assert.deepEqual(responses, []),
+  };
+}
+
+test("POST requests send only same-origin credentials and do not follow redirects", () => {
+  assert.deepEqual(plain(page.requestOf({ action: "test" })), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-Inferno": "1" },
+    body: '{"action":"test"}',
+    cache: "no-store",
+    redirect: "error",
+  });
 });
 
-test("base64url goes both ways", () => {
-  const bytes = Uint8Array.from([0, 1, 250, 251, 252, 253, 254, 255]);
-  assert.equal(page.toBase64Url(bytes.buffer), "AAH6-_z9_v8");
-  assert.deepEqual([...page.fromBase64Url("AAH6-_z9_v8")], [...bytes]);
-});
-
-test("the options in JSON become what the browser takes, where it cannot read them itself", () => {
-  const created = page.creationOptions({ challenge: "AAE", user: { id: "Ag", name: "n", displayName: "n" }, excludeCredentials: [{ type: "public-key", id: "Aw" }] });
-  assert.deepEqual([...created.challenge], [0, 1]);
-  assert.deepEqual([...created.user.id], [2]);
-  assert.deepEqual([...created.excludeCredentials[0].id], [3]);
-  const asked = page.requestOptions({ challenge: "AAE", allowCredentials: [{ type: "public-key", id: "BA" }] });
-  assert.deepEqual([...asked.challenge], [0, 1]);
-  assert.deepEqual([...asked.allowCredentials[0].id], [4]);
-  assert.deepEqual([...page.requestOptions({ challenge: "AAE" }).allowCredentials], []);
-});
-
-test("a credential is written as toJSON() writes it, or from its members", () => {
-  assert.deepEqual(page.credentialJson({ toJSON: () => ({ id: "made" }) }), { id: "made" });
-  const bytes = (n) => Uint8Array.from([n]).buffer;
-  const registered = plain(
-    page.credentialJson({
-      id: "AQ",
-      rawId: bytes(1),
-      type: "public-key",
-      authenticatorAttachment: "cross-platform",
-      getClientExtensionResults: () => ({}),
-      response: { clientDataJSON: bytes(2), attestationObject: bytes(3), getTransports: () => ["usb"] },
-    }),
+test("an authorized IAP operator enters automatically and sees their signed-in Google address", async () => {
+  const ui = consoleWith(
+    ["/api/home", 401],
+    ["/api/sign-in", 200, { signedIn: true }],
+    ...activeSession,
+    ["/api/sign-out", 200, { signedOut: true }],
   );
-  assert.deepEqual(registered.response, { clientDataJSON: "Ag", attestationObject: "Aw", transports: ["usb"] });
-  const asserted = plain(
-    page.credentialJson({
-      id: "AQ",
-      rawId: bytes(1),
-      type: "public-key",
-      response: { clientDataJSON: bytes(2), authenticatorData: bytes(4), signature: bytes(5), userHandle: bytes(6) },
-    }),
+  await ui.settle();
+  assert.deepEqual(ui.calls.map(({ path }) => path), ["/api/home", "/api/sign-in", "/api/home", "/api/actions"]);
+  assert.equal(ui.get("name").textContent, home.name);
+  assert.equal(ui.get("identity").hidden, false);
+  assert.equal(ui.get("home").hidden, false);
+
+  ui.click("sign-out");
+  await ui.settle();
+  assert.equal(ui.get("identity").hidden, true);
+  assert.equal(ui.get("home").hidden, true);
+  assert.equal(ui.get("name").textContent, "");
+  assert.equal(ui.get("sign-in").hidden, false);
+  assert.equal(ui.calls.at(-1).path, "/api/sign-out");
+  ui.assertDone();
+});
+
+test("refused IAP access stays closed and never calls the sign-in or actions APIs", async () => {
+  const ui = consoleWith(["/api/home", 403]);
+  await ui.settle();
+  assert.equal(ui.get("home").hidden, true);
+  assert.equal(ui.get("identity").hidden, true);
+  assert.match(ui.get("said").textContent, /access was denied/i);
+  ui.assertDone();
+});
+
+const fields = { team: "team-1", supportPerson: "staff-1", hours: "4", reason: "Investigating a report of abuse" };
+
+for (const example of [
+  {
+    id: "break-glass-open",
+    verb: "grant",
+    route: "/api/actions/break-glass/open",
+    body: { ...fields, hours: 4 },
+    sentence: "Open emergency access for Staff Member on Team One for 4 hours. Reason: Investigating a report of abuse.",
+  },
+  {
+    id: "break-glass-end",
+    verb: "end of access",
+    route: "/api/actions/break-glass/end",
+    body: { team: fields.team, supportPerson: fields.supportPerson },
+    sentence: "End emergency access for Staff Member on Team One.",
+  },
+]) {
+  test("the emergency " + example.verb + " requires review and a dedicated approval click", async () => {
+    const approval = { action: "pending-action", confirmation: "opaque-confirmation" };
+    const ui = consoleWith(
+      ...activeSession,
+      [example.route, 200, { ...approval, sentence: example.sentence }],
+      ["/api/actions/approve", 200, { approved: true, started: true }],
+    );
+    await ui.settle();
+    ui.submit("break-glass", fields, example.id);
+    await ui.settle();
+
+    assert.equal(ui.get("confirm").open, true);
+    assert.equal(ui.get("sentence").textContent, example.sentence);
+    assert.deepEqual(ui.calls.at(-1), { path: example.route, body: example.body });
+
+    ui.click("approve-action");
+    ui.click("approve-action");
+    await ui.settle();
+    assert.deepEqual(ui.calls.at(-1), { path: "/api/actions/approve", body: approval });
+    assert.equal(ui.get("confirm").open, false);
+    assert.equal(ui.get("sentence").textContent, "");
+    assert.match(ui.get("said").textContent, /approved/i);
+    ui.assertDone();
+  });
+}
+
+test("canceling a review discards its approval, including an Escape press", async () => {
+  const ui = consoleWith(...activeSession, [
+    "/api/actions/break-glass/end", 200, { action: "a", sentence: "End access.", confirmation: "one" },
+  ]);
+  await ui.settle();
+  ui.submit("break-glass", fields, "break-glass-end");
+  await ui.settle();
+  ui.get("confirm").trigger("cancel");
+  ui.click("approve-action");
+  await ui.settle();
+  assert.equal(ui.get("confirm").open, false);
+  assert.equal(ui.get("sentence").textContent, "");
+  assert.match(ui.get("said").textContent, /canceled/);
+  ui.assertDone();
+});
+
+test("an expired review cannot be approved even if the expiry timer has not run", async () => {
+  const ui = consoleWith(...activeSession, [
+    "/api/actions/break-glass/end", 200, { action: "a", sentence: "End access.", confirmation: "one" },
+  ]);
+  await ui.settle();
+  ui.submit("break-glass", fields, "break-glass-end");
+  await ui.settle();
+  ui.advance(5 * 60 * 1000);
+  ui.click("approve-action");
+  await ui.settle();
+  assert.equal(ui.get("confirm").open, false);
+  assert.match(ui.get("said").textContent, /expired/);
+  ui.assertDone();
+});
+
+for (const status of [0, 401]) {
+  test("interrupted approval clears identity, forms, and confirmation (status " + status + ")", async () => {
+    const ui = consoleWith(
+      ...activeSession,
+      ["/api/actions/break-glass/end", 200, { action: "a", sentence: "End access.", confirmation: "one" }],
+      ["/api/actions/approve", status],
+    );
+    await ui.settle();
+    ui.submit("break-glass", fields, "break-glass-end");
+    await ui.settle();
+    ui.click("approve-action");
+    await ui.settle();
+    ui.click("approve-action");
+    assert.equal(ui.get("confirm").open, false);
+    assert.equal(ui.get("home").hidden, true);
+    assert.equal(ui.get("identity").hidden, true);
+    assert.equal(ui.get("name").textContent, "");
+    assert.equal(ui.get("sentence").textContent, "");
+    assert.equal(ui.get("support-list").children.length, 0);
+    ui.assertDone();
+  });
+}
+
+test("a failed automatic session setup leaves the tool closed", async () => {
+  const ui = consoleWith(["/api/home", 401], ["/api/sign-in", 200, { signedIn: false }]);
+  await ui.settle();
+  assert.equal(ui.get("home").hidden, true);
+  assert.equal(ui.get("identity").hidden, true);
+  ui.assertDone();
+});
+
+test("lists treat names and action outcomes as text", async () => {
+  const action = { what: "Make the team <i>New</i>", operator: "Operator", askedAt: "2026-12-17T01:02:03Z", stands: "running", outcome: null };
+  const ui = consoleWith(
+    ["/api/home", 200, home],
+    ["/api/actions", 200, { ...recent, actions: [action] }],
   );
-  assert.deepEqual(asserted.response, { clientDataJSON: "Ag", authenticatorData: "BA", signature: "BQ", userHandle: "Bg" });
+  await ui.settle();
+  assert.equal(ui.get("support-list").children[0].children[0].textContent, staff.name);
+  assert.match(ui.get("actions-list").children[0].textContent, /^Make the team <i>New<\/i> · Operator · .+ \(running\)$/);
+  ui.assertDone();
 });
 
-const key = (place) => ({ place, createdAt: "2026-12-17T01:02:03Z", lastUsedAt: null });
-
-test("with one key the home page asks for the second before anything else, and shows no team", () => {
-  const view = plain(page.homeView({ name: "Operator", keys: [key(1)], secondKeyNeeded: true, teams: [{ name: "alpha", status: "active" }] }));
-  assert.equal(view.notice, "Add a second key to continue. Store it separately.");
-  assert.equal(view.teams, null);
-  assert.equal(view.canAddKey, true);
-  assert.match(view.keys[0], /^Key 1: registered .+, last used never$/);
-});
-
-test("with two keys the home page shows the teams, as text, and four keys are the most", () => {
-  const view = plain(page.homeView({ name: "Operator", keys: [key(1), key(2)], secondKeyNeeded: false, teams: [{ name: "<b>alpha</b>", status: "active" }] }));
-  assert.equal(view.notice, null);
-  assert.deepEqual(view.teams, ["<b>alpha</b> (active)"]);
-  assert.equal(page.homeView({ name: "O", keys: [key(1), key(2), key(3), key(4)], secondKeyNeeded: false, teams: [] }).canAddKey, false);
-});
-
-test("an action's line says what it was for, who asked, how it stands and how it ended, as text", () => {
-  const action = { what: "Make the team <i>New</i>", operator: "Ada Operator", askedAt: "2026-12-17T01:02:03Z", stands: "running", outcome: null };
-  assert.match(page.actionLine(action), /^Make the team <i>New<\/i> · Ada Operator · .+ \(running\)$/);
-  assert.match(page.actionLine({ ...action, stands: "ended", outcome: "make-team: made team 1." }), /\(ended\)\. make-team: made team 1\.$/);
-});
-
-test("a form sends its fields by name, as typed", () => {
-  assert.deepEqual(plain(page.fieldsOf([["name", "New Team"], ["email", "Owner@Example.com"]])), { name: "New Team", email: "Owner@Example.com" });
-});
-
-test("the script names no storage, no markup and no other request", () => {
-  for (const word of ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "innerHTML", "outerHTML", "insertAdjacentHTML", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", 'credentials: "omit"']) {
+test("the operator page has no client storage, markup injection, or passkey APIs", () => {
+  for (const word of ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "innerHTML", "outerHTML", "insertAdjacentHTML", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", 'credentials: "omit"', "navigator.credentials", "/api/enrol", "/api/keys"]) {
     assert.ok(!source.includes(word), "master.js names " + word);
   }
   assert.equal(source.split("fetch(").length - 1, 1);

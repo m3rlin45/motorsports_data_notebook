@@ -18,9 +18,10 @@ public sealed class PolicyTests(TestCluster cluster)
     private const string PoliciesChanged = "The policy script has changed since the last run: the migrate step applies it.";
     private const string PutBack = "The grants and policies were not as the last run left them, and the policy script has not changed: ";
     private const string DisableTeamRowSecurity = "alter table team.person disable row level security";
-    private const string CurrentVersionReached = "The database is at version 13.";
-    private const string CurrentVersionUnchanged = "The database is at version 13, as the files are.";
+    private const string CurrentVersionReached = "The database is at version 14.";
+    private const string CurrentVersionUnchanged = "The database is at version 14, as the files are.";
     private const string ApplyingSessionViews = "Applying 0013_session_views.";
+    private const string ApplyingOperatorIap = "Applying 0014_operator_iap.";
 
     private static readonly IReadOnlyList<Rule> Script = Policies.Script();
 
@@ -185,6 +186,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ("master_role", "select", "operator_action"),
         ("master_role", "update (approved_at)", "operator_action"),
         ("master_role", "update (approved_with)", "operator_action"),
+        ("master_role", "update (iap_approved_at)", "operator_action"),
         ("master_role", "select", "operator_action_address"),
         ("master_role", "insert", "operator_action_address"),
         ("master_role", "select", "support_person"),
@@ -197,6 +199,7 @@ public sealed class PolicyTests(TestCluster cluster)
         ("signin_role", "delete", "operator_action_address"),
         ("signin_role", "select (id)", "operator_account"),
         ("signin_role", "select (removed_at)", "operator_account"),
+        ("signin_role", "select (iap_subject)", "operator_account"),
         ("signin_role", "select (id)", "operator_credential"),
         ("signin_role", "select (operator_id)", "operator_credential"),
         .. Policies.ForgetsBy.Select(column => ("guard_owner", $"select ({column})", "operator_action")),
@@ -1014,6 +1017,7 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
                 ApplyingSessionViews,
+                ApplyingOperatorIap,
                 "team.invitation has the policy system_read, as written: create policy system_read on team.invitation for select to system_role "
                     + "using (accepted_at is null and (revoked_at is not null or expires_at < now()) and now() - created_at > interval '25 hours')",
                 "team.invitation has the policy system_clear, as written: create policy system_clear on team.invitation for update to system_role "
@@ -1041,7 +1045,7 @@ public sealed class PolicyTests(TestCluster cluster)
                     ("membership", "guardian_consent_at"), ("membership", "guardian_consent_by"), ("person", "support_person_id") }.Select(column =>
                     $"no statistics are gathered on a column of a team table: alter table team.{column.Item1} alter column {column.Item2} set statistics 0"
                 ),
-                "The policy script made 92 change(s).",
+                "The policy script made 96 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -1212,6 +1216,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "Applying 0010_team_deletion.",
         .. OperatorAccountsTaken[..2],
         ApplyingSessionViews,
+        ApplyingOperatorIap,
         "team_role may update every column but a row's team on every table of team the web server writes: "
             + "grant update (support_person_id) on team.person to team_role",
         LabelGiven,
@@ -1221,7 +1226,7 @@ public sealed class PolicyTests(TestCluster cluster)
         "signin_role may update the column removed_at on operator.support_person: grant update (removed_at) on operator.support_person to signin_role",
         .. OperatorAccountsTaken[2..],
         "no statistics are gathered on a column of a team table: alter table team.person alter column support_person_id set statistics 0",
-        "The policy script made 69 change(s).",
+        "The policy script made 73 change(s).",
         "The catalog test passed.",
         CurrentVersionReached,
     ];
@@ -1549,7 +1554,7 @@ public sealed class PolicyTests(TestCluster cluster)
         );
         Assert.Equal(rows, await EveryRowAsync(look));
         Assert.Equal(rights, await RightsOfOthersOn(look, found, Roles.GuardOwner));
-        Assert.Equal(14L, await look.ScalarAsync<long>(GuardOnRecords, Cancel));
+        Assert.Equal(15L, await look.ScalarAsync<long>(GuardOnRecords, Cancel));
         await NothingToChange();
     }
 
@@ -1857,10 +1862,11 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
                 ApplyingSessionViews,
+                ApplyingOperatorIap,
                 LabelGiven,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 69 change(s).",
+                "The policy script made 73 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],
@@ -2031,9 +2037,10 @@ public sealed class PolicyTests(TestCluster cluster)
                 "Applying 0010_team_deletion.",
                 .. OperatorAccountsTaken[..2],
                 ApplyingSessionViews,
+                ApplyingOperatorIap,
                 .. MarkColumnsGiven,
                 .. OperatorAccountsTaken[2..].Where(line => line != MasterReadsSupportList),
-                "The policy script made 68 change(s).",
+                "The policy script made 72 change(s).",
                 "The catalog test passed.",
                 CurrentVersionReached,
             ],

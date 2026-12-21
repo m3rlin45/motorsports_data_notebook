@@ -1,5 +1,4 @@
 using System.Buffers.Text;
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,7 +8,20 @@ namespace InfernoCloud.Master;
 
 public sealed record IapCaller(string Email, string Subject)
 {
-    public bool IsServiceAccount => Email.EndsWith(".gserviceaccount.com", StringComparison.OrdinalIgnoreCase);
+    private const string GoogleSubjectPrefix = "accounts.google.com:";
+
+    public bool IsServiceAccount =>
+        Email.EndsWith(".gserviceaccount.com", StringComparison.OrdinalIgnoreCase)
+        || Email.EndsWith("@gserviceaccount.com", StringComparison.OrdinalIgnoreCase);
+
+    // The managed IAP client admits Google accounts. Other signed subject realms, such as
+    // Workforce Identity Federation and Identity Platform, must not acquire operator access.
+    public bool IsHuman =>
+        !IsServiceAccount
+        && Subject.StartsWith(GoogleSubjectPrefix, StringComparison.Ordinal)
+        && Subject.Length > GoogleSubjectPrefix.Length
+        && Subject.AsSpan(GoogleSubjectPrefix.Length).IndexOfAnyExceptInRange('0', '9') < 0
+        && MailAddresses.IsPlain(Email);
 }
 
 // The check of IAP's signed assertion (#434 B9; slice 8, piece B2), the condition before the master tool has any
@@ -115,9 +127,9 @@ public static class IapAssertion
             return (null, "issued later than now");
         }
 
-        if (expires - issued > Longest)
+        if (expires <= issued || expires - issued > Longest)
         {
-            return (null, "longer than IAP's assertions last");
+            return (null, "outside the lifetime of IAP's assertions");
         }
 
         if (Text(claims, "email") is not { Length: > 0 } email || Text(claims, "sub") is not { Length: > 0 } subject)
@@ -155,9 +167,12 @@ public static class IapAssertion
                     return;
                 }
 
-                if (caller.IsServiceAccount && !(HttpMethods.IsGet(http.Request.Method) && PipelineRoutes.Contains(http.Request.Path.Value ?? "", StringComparer.Ordinal)))
+                var pipelineProbe = caller.IsServiceAccount
+                    && HttpMethods.IsGet(http.Request.Method)
+                    && PipelineRoutes.Contains(http.Request.Path.Value ?? "", StringComparer.Ordinal);
+                if (!caller.IsHuman && !pipelineProbe)
                 {
-                    logger.LogWarning("A service account's request was refused: it may ask the pipeline's two routes alone.");
+                    logger.LogWarning("An IAP request without a human Google identity was refused.");
                     Refuse(http, StatusCodes.Status403Forbidden);
                     return;
                 }

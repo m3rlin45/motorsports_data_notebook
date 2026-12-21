@@ -358,7 +358,6 @@ cloud-infra-check:
     infra/bootstrap/support_reader_test.sh
     infra/bootstrap/owner_alerts_test.sh
     infra/bootstrap/master_access_test.sh
-    infra/bootstrap/master_enrol_test.sh
     infra/bootstrap/make_team_test.sh
     infra/bootstrap/support_person_test.sh
     infra/bootstrap/break_glass_test.sh

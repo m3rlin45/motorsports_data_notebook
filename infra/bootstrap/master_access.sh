@@ -16,7 +16,8 @@
 # this script never prints it, and what gcloud answers (the whole policy, the address in it) is
 # shown only when gcloud fails, and then without it. The pipeline's own grant, for its check, is
 # OpenTofu's (infra/modules/platform/master.tf). With Google's managed OAuth client, IAP admits
-# only an identity of the project's organization.
+# only an identity of the project's organization. This service's IAP grant gives a
+# person full operator access to the master tool.
 
 set -euo pipefail
 

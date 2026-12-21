@@ -63,8 +63,8 @@ output "ledger_bucket" {
 }
 
 output "commands" {
-  description = "The operator's commands (#434 B9), each a Cloud Run job that a run gives its image once the services serve it: the sign-in service's, then the master tool's; empty where the switch is off."
-  value       = join(" ", concat(keys(google_cloud_run_v2_job.command), [for job in google_cloud_run_v2_job.master_enrol : job.name]))
+  description = "The operator's commands (#434 B9), each a Cloud Run job updated after the services serve the new image. Empty where the switch is off."
+  value       = join(" ", keys(google_cloud_run_v2_job.command))
 }
 
 output "scheduled" {

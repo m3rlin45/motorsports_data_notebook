@@ -15,10 +15,9 @@ namespace InfernoCloud.Data;
 /// or one takes the only one and the other finds none.
 /// </para>
 /// <para>
-/// An action is ended without its step where its approval is over an hour old
-/// (<see cref="OperatorActions.StartWithin"/>), where the key that approved it is no longer a live
-/// key of a live operator (its keys replaced, or the operator removed, since), and where its kind
-/// is one the command does not do. Its address is deleted as it ends, however it ends.
+/// An action is ended without its step if its approval is over an hour old
+/// (<see cref="OperatorActions.StartWithin"/>), if it has no IAP confirmation from a live
+/// operator, or if its kind is unsupported. Its address is deleted as it ends.
 /// </para>
 /// </remarks>
 public sealed partial class SignInDatabase
@@ -41,7 +40,8 @@ public sealed partial class SignInDatabase
                 var refusal =
                     !OperatorActions.Built.Contains(waiting.Kind) ? "refused: the command does not do this kind of action"
                     : !waiting.IsFresh ? "refused: not started within an hour of its approval, which is over"
-                    : !waiting.IsLive ? "refused: the key that approved it is no longer a live key of a live operator"
+                    : !waiting.IsIapApproval ? "refused: the action was approved before IAP confirmation"
+                    : !waiting.IsLive ? "refused: the IAP operator who approved it is no longer active"
                     : OperatorActions.HasAddress(waiting.Kind) && waiting.Email is null ? "refused: its address is gone"
                     : null;
                 if (refusal is not null)
@@ -61,6 +61,7 @@ public sealed partial class SignInDatabase
                     refusal is null ? waiting.OwnerName : null,
                     refusal,
                     waiting.OperatorId,
+                    waiting.SessionId,
                     waiting.ApprovedWith,
                     new DateTimeOffset(waiting.AskedAt, TimeSpan.Zero),
                     new DateTimeOffset(waiting.ApprovedAt, TimeSpan.Zero)
@@ -92,7 +93,8 @@ public sealed record ActionTaken(
     string? OwnerName,
     string? Refused,
     Guid Operator,
-    Guid ApprovedWith,
+    Guid Session,
+    Guid? ApprovedWith,
     DateTimeOffset AskedAt,
     DateTimeOffset ApprovedAt
 );

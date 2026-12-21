@@ -248,7 +248,6 @@ fresh() {
 readonly SETTINGS_MASTER="DATABASE_INSTANCE=inferno-racing-staging:asia-northeast1:main,DATABASE_NAME=inferno,DATABASE_USER=master@inferno-racing-staging.iam,INFERNO_ENVIRONMENT=staging"
 with_master() {
   echo -n "server signin master" > "$work/workspace/run/services"
-  echo -n "make-team prove-mail master-enrol" > "$work/workspace/run/commands"
   echo -n "server=$SETTINGS_SERVER signin=$SETTINGS_SIGNIN master=$SETTINGS_MASTER" > "$work/workspace/run/settings"
   echo -n "master" > "$work/workspace/run/iap"
   echo "master-00007 https://candidate.master.example https://master.example" > "$work/workspace/run/revision.master"
@@ -610,12 +609,6 @@ expect "  and break-glass the same, with its own command" called "run jobs updat
 expect "  and operator-action the same, with its own command" called "run jobs update operator-action --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,operator-action"
 expect_not "  and starting nothing" called "run jobs execute"
 
-fresh staging
-with_master
-expect "commands runs in staging with the master tool's command" step commands
-expect "  giving master-enrol this run's image and its command, from the master tool's program" called "run jobs update master-enrol --project=inferno-racing-staging --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll,enrol"
-expect_not "  and starting nothing" called "run jobs execute"
-
 fresh production
 expect "commands passes in production, which has none" step commands
 expect "  saying that there was nothing to do" said "this environment has no operator's commands; nothing to do"
@@ -787,7 +780,7 @@ production_with_the_switch_on() {
     echo -n "server=$settings_server signin=$settings_signin master=$settings_master" > "$work/workspace/run/settings"
     echo -n "server signin master" > "$work/workspace/run/services"
     echo -n "server=inferno-racing-prod signin=inferno-racing-prod-auth" > "$work/workspace/run/sites"
-    echo -n "$signin_commands master-enrol" > "$work/workspace/run/commands"
+    echo -n "$signin_commands" > "$work/workspace/run/commands"
     echo -n "jobs" > "$work/workspace/run/scheduled"
     echo -n "master" > "$work/workspace/run/iap"
     export SERVING="$COMMIT_A" SIGNED_IN=',"database":"ok"' ACCOUNT="pipeline@inferno-racing-prod.iam.gserviceaccount.com"
@@ -827,8 +820,6 @@ production_with_the_switch_on() {
     expect "  giving $command this run's image, in production's project" called "run jobs update $command --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=signin/InfernoCloud.SignIn.dll,$command"
     expect_not "  and leaving $command for the operator to start" called "run jobs execute $command"
   done
-  expect "  giving master-enrol this run's image and the master tool's enrol command" called "run jobs update master-enrol --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=master/InfernoCloud.Master.dll,enrol"
-  expect_not "  and leaving master-enrol for the operator to start" called "run jobs execute master-enrol"
 
   expect "switch on: scheduled runs in production" step scheduled
   expect "  giving the job runner this run's image and its command, in production's project" called "run jobs update jobs --project=inferno-racing-prod --region=asia-northeast1 --quiet --image=$IMAGE_REF --args=jobs/InfernoCloud.Jobs.dll,run"

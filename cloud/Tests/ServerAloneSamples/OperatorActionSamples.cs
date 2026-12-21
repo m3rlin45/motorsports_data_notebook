@@ -25,7 +25,9 @@ internal sealed class OperatorActionSamples : SampleFile
                     true,
                     true,
                     one.Account,
-                    one.Key,
+                    one.Session,
+                    null,
+                    true,
                     world.When.AddMinutes(-1),
                     world.When
                 )

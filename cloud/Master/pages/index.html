@@ -8,85 +8,90 @@
   </head>
   <body>
     <main>
-      <h1>Inferno Racing operator console</h1>
-      <p id="said" aria-live="polite" hidden></p>
+      <header>
+        <div>
+          <p class="brand">Inferno Racing</p>
+          <h1>Operator console</h1>
+        </div>
+        <div id="identity" class="identity" hidden>
+          <span class="identity-label">Signed in with Google</span>
+          <span id="name"></span>
+          <button type="button" id="sign-out">Sign out</button>
+        </div>
+      </header>
 
-      <section id="enrolment" hidden>
-        <h2>Register a security key</h2>
-        <p>You'll need a second key after signing in.</p>
-        <p><button type="button" id="enrol-key" disabled>Register key</button></p>
-      </section>
-
-      <section id="sign-in" hidden>
-        <p><button type="button" id="sign-in-key" disabled>Sign in with a security key</button></p>
+      <p id="said" role="status">Opening the console…</p>
+      <section id="sign-in" class="card" hidden>
+        <h2>Open the console</h2>
+        <p>Use a Google account authorized for this console.</p>
+        <button type="button" id="google-sign-in" class="primary">Continue with Google</button>
       </section>
 
       <section id="home" hidden>
-        <p>Signed in as <span id="name"></span>. <button type="button" id="sign-out">Sign out</button></p>
-        <p id="notice" hidden></p>
-        <h2>Security keys</h2>
-        <ul id="keys"></ul>
-        <p>
-          <button type="button" id="add-key" disabled>Add key</button>
-          <button type="button" id="approve-key" disabled>Verify existing key</button>
-          <button type="button" id="new-key" disabled>Register new key</button>
-        </p>
-        <section id="registry" hidden>
+        <section class="card registry">
           <h2>Teams</h2>
           <ul id="teams"></ul>
         </section>
-        <section id="actions" hidden>
-          <section id="confirm" hidden>
-            <h2>Approve action</h2>
-            <p id="sentence"></p>
-            <p>
-              <button type="button" id="touch-action" disabled>Approve with key</button>
-              <button type="button" id="cancel-action">Cancel</button>
-            </p>
+
+        <div class="work-grid" id="actions">
+          <section class="card">
+            <h2>Create a team</h2>
+            <p>The owner receives an invitation by email.</p>
+            <form id="make-team">
+              <label>Team name <input name="name" maxlength="100" required autocomplete="off" /></label>
+              <label>Owner name <input name="ownerName" maxlength="100" required autocomplete="off" /></label>
+              <label>Owner email <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
+              <button type="submit">Review team creation</button>
+            </form>
           </section>
-          <p id="not-started" hidden>
-            Retry within one hour of approval.
-            <button type="button" id="run-again">Retry job</button>
-          </p>
 
-          <h2>Create a team</h2>
-          <p>The owner receives an email invitation to accept with a passkey.</p>
-          <form id="make-team">
-            <label>Team name <input name="name" maxlength="100" required autocomplete="off" /></label>
-            <label>Owner name <input name="ownerName" maxlength="100" required autocomplete="off" /></label>
-            <label>Owner email <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
-            <p><button type="submit">Review</button></p>
-          </form>
+          <section class="card">
+            <h2>Support list</h2>
+            <p>Team owners and admins can grant listed staff read-only access for up to 72 hours. Removing someone ends their support access across all teams.</p>
+            <ul id="support-list"></ul>
+            <form id="support-add">
+              <label>Account email <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
+              <label>Name shown to teams <input name="name" maxlength="100" required autocomplete="off" /></label>
+              <button type="submit">Review addition</button>
+            </form>
+          </section>
 
-          <h2>Support list</h2>
-          <p>Team owners and admins can grant listed staff read-only access for up to 72 hours. Removal immediately ends their support access across all teams.</p>
-          <ul id="support-list"></ul>
-          <form id="support-add">
-            <label>Account email <input name="email" type="email" maxlength="254" required autocomplete="off" /></label>
-            <label>Name shown to teams <input name="name" maxlength="100" required autocomplete="off" /></label>
-            <p><button type="submit">Review</button></p>
-          </form>
+          <section class="card wide">
+            <h2>Emergency support access</h2>
+            <p>For abuse, security, or legal requests, grant read-only access without team consent. The owner and admins receive the reason and expiry by email.</p>
+            <form id="break-glass">
+              <div class="form-row">
+                <label>Team <select name="team" id="break-glass-team" required></select></label>
+                <label>Support staff member <select name="supportPerson" id="break-glass-person" required></select></label>
+              </div>
+              <label>Duration (1–72 hours) <input name="hours" type="number" min="1" max="72" value="24" required /></label>
+              <label>Reason (sent by email) <textarea name="reason" minlength="10" maxlength="500" rows="3" required></textarea></label>
+              <div class="buttons">
+                <button type="submit" id="break-glass-open">Review grant</button>
+                <button type="submit" id="break-glass-end" formnovalidate>Review end of access</button>
+              </div>
+            </form>
+          </section>
 
-          <h2>Emergency support access</h2>
-          <p>
-            For abuse, security, or legal requests, grant read-only access without team consent.
-            The owner and admins receive the reason and expiry by email.
-          </p>
-          <form id="break-glass">
-            <label>Team <select name="team" id="break-glass-team" required></select></label>
-            <label>Support staff member <select name="supportPerson" id="break-glass-person" required></select></label>
-            <label>Duration (1–72 hours) <input name="hours" type="number" min="1" max="72" value="24" required /></label>
-            <label>Reason (sent by email) <textarea name="reason" minlength="10" maxlength="500" rows="3" required></textarea></label>
-            <p>
-              <button type="submit" id="break-glass-open">Review grant</button>
-              <button type="submit" id="break-glass-end" formnovalidate>Review removal</button>
+          <section class="card wide">
+            <h2>Recent actions</h2>
+            <p id="not-started" hidden>
+              Retry within one hour of approval.
+              <button type="button" id="run-again">Retry job</button>
             </p>
-          </form>
-
-          <h2>Last 50 actions</h2>
-          <ul id="actions-list"></ul>
-        </section>
+            <ul id="actions-list"></ul>
+          </section>
+        </div>
       </section>
+
+      <dialog id="confirm" aria-labelledby="review-title" aria-describedby="sentence">
+        <h2 id="review-title">Review action</h2>
+        <p id="sentence"></p>
+        <div class="buttons">
+          <button type="button" id="cancel-action" autofocus>Cancel</button>
+          <button type="button" id="approve-action" class="primary">Approve action</button>
+        </div>
+      </dialog>
     </main>
     <script src="/master.js"></script>
   </body>

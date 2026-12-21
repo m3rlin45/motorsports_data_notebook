@@ -21,7 +21,7 @@ public sealed class IapAssertionTests
         var (caller, _) = await Verify(Iap.Assertion());
 
         Assert.Equal(new IapCaller(IapSigner.Operator, "accounts.google.com:1234567890"), caller);
-        Assert.False(caller!.IsServiceAccount);
+        Assert.True(caller!.IsHuman);
     }
 
     [Fact]
@@ -30,6 +30,7 @@ public sealed class IapAssertionTests
         var (caller, _) = await Verify(Iap.Assertion(email: IapSigner.Pipeline));
 
         Assert.True(caller!.IsServiceAccount);
+        Assert.False(caller.IsHuman);
     }
 
     [Fact]
@@ -56,7 +57,8 @@ public sealed class IapAssertionTests
         { "a load balancer's audience", "another audience's" },
         { "expired", "expired" },
         { "issued later than now", "issued later than now" },
-        { "an hour long", "longer than IAP's assertions last" },
+        { "an hour long", "outside the lifetime of IAP's assertions" },
+        { "expires before issue", "outside the lifetime of IAP's assertions" },
         { "no address", "no identity" },
     };
 
@@ -82,6 +84,7 @@ public sealed class IapAssertionTests
             "expired" => Iap.Assertion(issued: DateTimeOffset.UtcNow.AddMinutes(-11)),
             "issued later than now" => Iap.Assertion(issued: DateTimeOffset.UtcNow.AddMinutes(2)),
             "an hour long" => Iap.Assertion(lasts: TimeSpan.FromHours(1)),
+            "expires before issue" => Iap.Assertion(lasts: TimeSpan.FromSeconds(-5)),
             "no address" => Iap.Assertion(email: null),
             _ => throw new ArgumentException(what, nameof(what)),
         };
@@ -226,7 +229,8 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
         { "GET", "/master.js" },
         { "GET", "/health" },
         { "GET", "/version" },
-        { "POST", ApiRoutes.PagesPrefix + MasterApi.SignInBeginRoute },
+        { "POST", ApiRoutes.PagesPrefix + MasterApi.SignInRoute },
+        { "POST", ApiRoutes.PagesPrefix + MasterApi.ActionApproveRoute },
         { "GET", "/nowhere" },
     };
 
@@ -234,7 +238,7 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
     [MemberData(nameof(Everything))]
     public async Task ARequestThatCameRoundIapIsAnsweredNothing(string method, string path)
     {
-        await using var site = new MasterSite(cluster);
+        await using var site = new MasterSite(cluster, signedIn: false);
 
         var (status, body, noStore) = await AskAsync(site, new HttpMethod(method), path, around: true);
 
@@ -246,7 +250,7 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
     [MemberData(nameof(Everything))]
     public async Task AForgedAssertionOrAnotherServicesIsRefused(string method, string path)
     {
-        await using var site = new MasterSite(cluster);
+        await using var site = new MasterSite(cluster, signedIn: false);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, new HttpMethod(method), path, new IapSigner().Assertion())).Status);
         Assert.Equal(
@@ -258,24 +262,60 @@ public sealed class IapAssertionSiteTests(TestCluster cluster)
     [Fact]
     public async Task ThePipelinesAssertionReachesHealthAndVersionAlone()
     {
+        await World.DeployAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster);
         var pipeline = IapSigner.Shared.Assertion(email: IapSigner.Pipeline);
 
         Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Get, "/health", pipeline)).Status);
         Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Get, "/version", pipeline)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Get, "/", pipeline)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + MasterApi.SignInBeginRoute, pipeline)).Status);
+        foreach (var route in MasterApi.Routes)
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + route, pipeline)).Status);
+        }
+
         Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, "/health", pipeline)).Status);
-        Assert.Contains(site.Log.Lines, line => line.Contains("A service account's request was refused", StringComparison.Ordinal));
+        Assert.Contains(site.Log.Lines, line => line.Contains("An IAP request without a human Google identity was refused", StringComparison.Ordinal));
         Assert.DoesNotContain(site.Log.Lines, line => line.Contains(IapSigner.Pipeline, StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task APersonsAssertionReachesThePageAndTheApi()
     {
+        await World.DeployAsync(cluster, Cancel);
         await using var site = new MasterSite(cluster);
 
         Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Get, "/")).Status);
-        Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + MasterApi.SignInBeginRoute)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + MasterApi.SignInRoute)).Status);
+    }
+
+    [Fact]
+    public async Task CompatibilityHeadersWithoutAnAssertionCannotSignIn()
+    {
+        await using var site = new MasterSite(cluster, signedIn: false);
+        using var request = new HttpRequestMessage(HttpMethod.Post, ApiRoutes.PagesPrefix + MasterApi.SignInRoute);
+        request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+        request.Headers.TryAddWithoutValidation("Origin", MasterSite.Origin);
+        request.Headers.TryAddWithoutValidation(ApiRoutes.WriteHeader, ApiRoutes.WriteHeaderValue);
+        request.Headers.TryAddWithoutValidation("X-Goog-Authenticated-User-Email", "accounts.google.com:" + IapSigner.Operator);
+        request.Headers.TryAddWithoutValidation("X-Goog-Authenticated-User-Id", IapSigner.Subject);
+        request.Options.Set(ThroughIap.Around, true);
+
+        using var response = await site.Client.SendAsync(request, Cancel);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.False(response.Headers.Contains("Set-Cookie"));
+    }
+
+    [Theory]
+    [InlineData("sts.google.com:workforce-identity")]
+    [InlineData("securetoken.google.com/project/tenant:1234567890")]
+    [InlineData("accounts.google.com:unrecognized")]
+    public async Task AVerifiedAssertionForAnUnrecognizedIdentityDoesNotReachTheOperatorTool(string subject)
+    {
+        await using var site = new MasterSite(cluster, signedIn: false);
+        var assertion = IapSigner.Shared.Assertion(subject: subject);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Get, "/", assertion)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await AskAsync(site, HttpMethod.Post, ApiRoutes.PagesPrefix + MasterApi.SignInRoute, assertion)).Status);
     }
 }

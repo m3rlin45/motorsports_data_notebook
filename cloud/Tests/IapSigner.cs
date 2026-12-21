@@ -15,6 +15,8 @@ internal sealed class IapSigner
 
     public const string Operator = "operator@example.com";
 
+    public const string Subject = "accounts.google.com:1234567890";
+
     public const string Pipeline = "pipeline@inferno-racing-staging.iam.gserviceaccount.com";
 
     public static IapSigner Shared { get; } = new();
@@ -53,7 +55,8 @@ internal sealed class IapSigner
         string kid = Kid,
         string issuer = IapAssertion.Issuer,
         IapSigner? signedBy = null,
-        bool derSignature = false
+        bool derSignature = false,
+        string subject = Subject
     )
     {
         var at = issued ?? DateTimeOffset.UtcNow;
@@ -64,7 +67,7 @@ internal sealed class IapSigner
             ["aud"] = audience ?? Deployment.Staging.MasterIapAudience,
             ["iat"] = at.ToUnixTimeSeconds(),
             ["exp"] = (at + (lasts ?? TimeSpan.FromMinutes(10))).ToUnixTimeSeconds(),
-            ["sub"] = "accounts.google.com:1234567890",
+            ["sub"] = subject,
         };
         if (email is not null)
         {
