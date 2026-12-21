@@ -31,10 +31,8 @@ namespace InfernoCloud.Master;
 /// </remarks>
 public static partial class MasterApi
 {
-    /// <summary>The session's cookie.</summary>
     public const string SessionCookie = "__Host-operator";
 
-    /// <summary>How long a session lasts, as the database holds it (0011): the cookie says the same.</summary>
     public static readonly TimeSpan SessionLifetime = MasterDatabase.SessionLifetime;
 
     public const string EnrolBeginRoute = "/enrol/begin";
@@ -55,7 +53,6 @@ public static partial class MasterApi
     public const string ActionApproveRoute = "/actions/approve";
     public const string ActionRunRoute = "/actions/run";
 
-    /// <summary>Every route of the API, under <see cref="ApiRoutes.PagesPrefix"/>.</summary>
     public static IReadOnlyList<string> Routes { get; } =
         [
             EnrolBeginRoute,
@@ -77,10 +74,6 @@ public static partial class MasterApi
             ActionRunRoute,
         ];
 
-    /// <summary>Adds the API. Call it after <c>MapPipelineRoutes</c>.</summary>
-    /// <param name="app">The service's application.</param>
-    /// <param name="deployment">The environment it was told it runs in.</param>
-    /// <param name="database">Its database.</param>
     internal static void MapMasterApi(this WebApplication app, Deployment deployment, MainDatabase database)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("InfernoCloud.Master.Api");
@@ -91,7 +84,6 @@ public static partial class MasterApi
         app.UseApiChecks(deployment.MasterOrigin);
         var api = app.MapPagesGroup();
 
-        // The enrolment's page, opened from the link the master-enrol script printed.
         api.MapPost(
             EnrolBeginRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -115,7 +107,6 @@ public static partial class MasterApi
             }
         );
 
-        // The key's answer: the key saved, the enrolment used, and a session.
         api.MapPost(
             EnrolFinishRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -142,7 +133,6 @@ public static partial class MasterApi
             }
         );
 
-        // The sign-in page: an assertion for a discoverable key, for nobody.
         api.MapPost(
             SignInBeginRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -163,7 +153,6 @@ public static partial class MasterApi
             }
         );
 
-        // The key's answer: a session.
         api.MapPost(
             SignInFinishRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -217,7 +206,6 @@ public static partial class MasterApi
             }
         );
 
-        // The home page: the operator, their keys and, once they have two, the registry.
         api.MapPost(
             HomeRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -250,7 +238,6 @@ public static partial class MasterApi
             }
         );
 
-        // A further key, first approved by a touch of a key the operator has.
         api.MapPost(
             KeyBeginRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -274,7 +261,6 @@ public static partial class MasterApi
             }
         );
 
-        // The approval's answer: the new key's registration.
         api.MapPost(
             KeyApproveRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -306,7 +292,6 @@ public static partial class MasterApi
             }
         );
 
-        // The new key's answer: the key saved in the first free place.
         api.MapPost(
             KeyFinishRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -340,7 +325,6 @@ public static partial class MasterApi
         MapActions(api, logger, keys, master, job);
     }
 
-    /// <summary>The cookie's settings: this host alone, every path, sent by no other site's page and read by no script.</summary>
     private static CookieOptions CookieOptions(TimeSpan lasts) =>
         new()
         {
@@ -351,18 +335,15 @@ public static partial class MasterApi
             MaxAge = lasts,
         };
 
-    /// <summary>A session started: its cookie set, and nothing of it in the answer's body.</summary>
     private static IResult SignedIn(HttpContext http, Secret session)
     {
         http.Response.Cookies.Append(SessionCookie, session.Text, CookieOptions(SessionLifetime));
         return Results.Json(new SignedInAnswer(true), MasterJson.Strict.SignedInAnswer);
     }
 
-    /// <summary>The SHA-256 of the request's session token; null where it sends none, or one that is not a token.</summary>
     private static byte[]? SessionOf(HttpContext http) =>
         http.Request.Cookies.TryGetValue(SessionCookie, out var token) && token is not null ? Secret.HashOf(token) : null;
 
-    /// <summary>A ceremony's answer: its id and the credential, as the browser's <c>toJSON()</c> writes it.</summary>
     private static async Task<AnswerRequest?> AnswerOf(HttpContext http, CancellationToken cancel) =>
         await StrictJson.ReadAsync(http.Request, MasterJson.Strict.AnswerRequest, cancel) is { Credential.ValueKind: JsonValueKind.Object } request
             ? request
@@ -374,7 +355,6 @@ public static partial class MasterApi
         return Results.Json(new OpenedAnswer(opened.Ceremony, options.RootElement.Clone()), MasterJson.Strict.OpenedAnswer);
     }
 
-    /// <summary>A step's answer: what it made, or the plain refusal with its reason in the log.</summary>
     private static async Task<IResult> Answer<T>(ILogger logger, string at, Func<Task<MasterStep<T>>> step, Func<T, IResult> done)
     {
         try
@@ -393,10 +373,6 @@ public static partial class MasterApi
         }
     }
 
-    /// <summary>
-    /// A session begun, and in the log the account and the Google identity IAP let through for it,
-    /// by IAP's subject (<c>sub</c>), never the address; at a desk there is no IAP.
-    /// </summary>
     private static IResult SignedIn(ILogger logger, string step, Guid account, HttpContext http, Secret session)
     {
         logger.LogInformation(
@@ -427,32 +403,24 @@ public static partial class MasterApi
     }
 }
 
-/// <summary>What the enrolment's page sends from its link: the token, as the fragment holds it.</summary>
 internal sealed record EnrolRequest(string Token);
 
-/// <summary>The browser's answer to a ceremony.</summary>
-/// <param name="Credential">The credential, as the browser's <c>PublicKeyCredential.toJSON()</c> writes it.</param>
 internal sealed record AnswerRequest(Guid Ceremony, JsonElement Credential);
 
-/// <summary>A ceremony opened: its id and the options for <c>navigator.credentials</c>.</summary>
 internal sealed record OpenedAnswer(Guid Ceremony, JsonElement Options);
 
 internal sealed record SignedInAnswer(bool SignedIn);
 
 internal sealed record SignedOutAnswer(bool SignedOut);
 
-/// <summary>A key as the page shows it.</summary>
 internal sealed record KeyAnswer(int Place, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt);
 
-/// <summary>A team of the registry.</summary>
 internal sealed record TeamAnswer(Guid Id, string Name, string Status);
 
-/// <summary>The home page: <paramref name="Teams"/> is null until the operator has enough keys (<paramref name="SecondKeyNeeded"/> is then true).</summary>
 internal sealed record HomeAnswer(string Name, IReadOnlyList<KeyAnswer> Keys, bool SecondKeyNeeded, IReadOnlyList<TeamAnswer>? Teams);
 
 internal sealed record KeyAddedAnswer(int Place);
 
-/// <summary>The master tool's own records, read and written strictly (<see cref="StrictJson.Options"/>).</summary>
 [JsonSerializable(typeof(EnrolRequest))]
 [JsonSerializable(typeof(AnswerRequest))]
 [JsonSerializable(typeof(OpenedAnswer))]
@@ -462,6 +430,5 @@ internal sealed record KeyAddedAnswer(int Place);
 [JsonSerializable(typeof(KeyAddedAnswer))]
 internal sealed partial class MasterJson : JsonSerializerContext
 {
-    /// <summary>The context, with the strict options.</summary>
     public static MasterJson Strict { get; } = new(StrictJson.Options());
 }

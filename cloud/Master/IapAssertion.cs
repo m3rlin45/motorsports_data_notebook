@@ -7,56 +7,36 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.Master;
 
-/// <summary>
-/// Who Identity-Aware Proxy let through: the identity of a request's assertion, and nothing the
-/// request says of itself.
-/// </summary>
-/// <param name="Email">The Google identity's address, as IAP signed it.</param>
-/// <param name="Subject">IAP's stable id of the identity.</param>
 public sealed record IapCaller(string Email, string Subject)
 {
-    /// <summary>A service account's identity (the pipeline's, for its check), not a person's.</summary>
     public bool IsServiceAccount => Email.EndsWith(".gserviceaccount.com", StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>
-/// The check of IAP's signed assertion (#434 B9; slice 8, piece B2), the condition before the master
-/// tool has any power: every request carries the JWT IAP signs for it, in
-/// <c>x-goog-iap-jwt-assertion</c>, and the tool takes the caller from it alone. IAP holds the
-/// service's every ingress; the assertion is what a request that came round IAP (IAP turned off by
-/// mistake, a grant that lets a caller reach the service directly) cannot make. Checked as
-/// Google's page on signed headers says (<c>iap/docs/signed-headers-howto</c>): the header names
-/// ES256 and a key of IAP's published set; the signature is that key's; the issuer is IAP; the
-/// audience is the service's own (<see cref="Deployment.MasterIapAudience"/>); it was issued no
-/// later than now and has not expired, 30 seconds of skew allowed either way; and it lasts no longer
-/// than IAP's ten minutes and the skew. A service account (the pipeline's, which passes IAP for the
-/// deploy's check) is let through to <c>/health</c> and <c>/version</c> alone.
-/// </summary>
+// The check of IAP's signed assertion (#434 B9; slice 8, piece B2), the condition before the master tool has any
+// power: every request carries the JWT IAP signs for it, in `x-goog-iap-jwt-assertion`, and the tool takes the
+// caller from it alone. IAP holds the service's every ingress; the assertion is what a request that came round IAP
+// (IAP turned off by mistake, a grant that lets a caller reach the service directly) cannot make. Checked as
+// Google's page on signed headers says (`iap/docs/signed-headers-howto`): the header names ES256 and a key of
+// IAP's published set; the signature is that key's; the issuer is IAP; the audience is the service's own
+// (`Deployment.MasterIapAudience`); it was issued no later than now and has not expired, 30 seconds of skew
+// allowed either way; and it lasts no longer than IAP's ten minutes and the skew. A service account (the
+// pipeline's, which passes IAP for the deploy's check) is let through to `/health` and `/version` alone.
 public static class IapAssertion
 {
-    /// <summary>The header IAP puts its assertion in, which it strips from what a client sends.</summary>
     public const string Header = "x-goog-iap-jwt-assertion";
 
-    /// <summary>IAP's issuer.</summary>
     public const string Issuer = "https://cloud.google.com/iap";
 
-    /// <summary>The skew allowed between IAP's clock and the service's, either way.</summary>
     public static readonly TimeSpan Skew = TimeSpan.FromSeconds(30);
 
-    /// <summary>The longest an assertion of IAP's lasts: ten minutes, and the skew at each end.</summary>
     public static readonly TimeSpan Longest = TimeSpan.FromMinutes(10) + Skew + Skew;
 
-    /// <summary>The longest header taken: an assertion is under a kilobyte.</summary>
     private const int LongestToken = 8192;
 
-    /// <summary>The routes a service account may ask: the pipeline's two.</summary>
     private static readonly string[] PipelineRoutes = ["/health", "/version"];
 
-    /// <summary>
-    /// The caller of a request's assertion, or null and why it is refused. The reason goes to the
-    /// log and never to the caller; it names no address.
-    /// </summary>
-    /// <exception cref="HttpRequestException">IAP's keys could not be fetched.</exception>
+    // The caller of a request's assertion, or null and why it is refused. The reason goes to the log and never to
+    // the caller; it names no address. HttpRequestException: IAP's keys could not be fetched.
     public static async Task<(IapCaller? Caller, string Why)> VerifyAsync(
         string? token,
         string audience,
@@ -148,11 +128,6 @@ public static class IapAssertion
         return (new IapCaller(email, subject), "");
     }
 
-    /// <summary>
-    /// Every request of the service goes through the check, before its route: one refused, or a
-    /// service account's anywhere but the pipeline's two routes, is answered 403 with nothing
-    /// more, and the caller of one taken is in <see cref="CallerOf"/>.
-    /// </summary>
     public static void UseIapAssertion(this WebApplication app, string audience)
     {
         var keys = app.Services.GetRequiredService<IIapKeys>();
@@ -193,7 +168,6 @@ public static class IapAssertion
         );
     }
 
-    /// <summary>The caller IAP let through to this request; null where the check is off (a desk).</summary>
     public static IapCaller? CallerOf(HttpContext http) => http.Items.TryGetValue(typeof(IapCaller), out var caller) ? caller as IapCaller : null;
 
     private static void Refuse(HttpContext http, int status)
@@ -248,18 +222,13 @@ public static class IapAssertion
             : null;
 }
 
-/// <summary>IAP's public keys, by their ids.</summary>
 public interface IIapKeys
 {
-    /// <summary>The key of the id, or null where IAP publishes none by it.</summary>
-    /// <exception cref="HttpRequestException">The keys could not be fetched.</exception>
     ValueTask<ECDsa?> KeyAsync(string kid, CancellationToken cancel);
 }
 
-/// <summary>A set of IAP's keys in the JWK form Google publishes them in, as parsed.</summary>
 public static class IapKeySet
 {
-    /// <summary>The P-256 keys of a JWK set, by id; a key of any other kind is left out, and a document that is not a set has none.</summary>
     public static Dictionary<string, ECDsa> Parse(string json)
     {
         var keys = new Dictionary<string, ECDsa>(StringComparer.Ordinal);
@@ -287,7 +256,6 @@ public static class IapKeySet
             }
             catch (CryptographicException)
             {
-                // Not a point of the curve: left out.
             }
         }
 
@@ -310,14 +278,8 @@ public static class IapKeySet
     }
 }
 
-/// <summary>
-/// IAP's keys as Google publishes them (<see cref="Address"/>), fetched when first asked for and
-/// again after an hour, or when an assertion names an id the set has not got (IAP turns its keys
-/// over), at most once a minute.
-/// </summary>
 public sealed class GoogleIapKeys(HttpClient http, TimeProvider? clock = null) : IIapKeys
 {
-    /// <summary>Where Google publishes IAP's keys in JWK form.</summary>
     public const string Address = "https://www.gstatic.com/iap/verify/public_key-jwk";
 
     private static readonly TimeSpan Kept = TimeSpan.FromHours(1);
@@ -329,10 +291,6 @@ public sealed class GoogleIapKeys(HttpClient http, TimeProvider? clock = null) :
     private DateTimeOffset fetchedAt = DateTimeOffset.MinValue;
     private DateTimeOffset triedAt = DateTimeOffset.MinValue;
 
-    /// <remarks>
-    /// Google is asked at most once a minute, whether the set is stale, lacks the id, or failed the
-    /// last time; in between, a stale set throws and an id it lacks is null.
-    /// </remarks>
     public async ValueTask<ECDsa?> KeyAsync(string kid, CancellationToken cancel)
     {
         var now = time.GetUtcNow();
@@ -365,10 +323,6 @@ public sealed class GoogleIapKeys(HttpClient http, TimeProvider? clock = null) :
         }
     }
 
-    /// <summary>
-    /// The set as Google publishes it now; any failure, the client's timeout and a set with no key
-    /// included, as <see cref="HttpRequestException"/>, so the set kept is not replaced.
-    /// </summary>
     private async Task<IReadOnlyDictionary<string, ECDsa>> FetchAsync(CancellationToken cancel)
     {
         try

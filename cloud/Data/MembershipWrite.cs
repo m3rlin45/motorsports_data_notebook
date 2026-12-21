@@ -22,14 +22,10 @@ internal sealed class MembershipWrite<TArguments>
 
     internal MembershipWrite(Statement<TArguments, None> statement) => this.statement = statement;
 
-    /// <summary>Sends the statement, as any other, once the transaction has named who acts.</summary>
-    /// <returns>How many rows it wrote.</returns>
-    /// <exception cref="InvalidOperationException">The transaction has named no actor; nothing is sent.</exception>
     internal Task<int> RunAsync(Transaction transaction, TArguments arguments) =>
         transaction.Actor is null
             ? throw new InvalidOperationException("A membership is written only in a transaction that has named who acts (Transaction.ActAsAsync).")
             : transaction.RunAsync(statement, arguments);
 
-    /// <inheritdoc/>
     public override string ToString() => statement.Text;
 }

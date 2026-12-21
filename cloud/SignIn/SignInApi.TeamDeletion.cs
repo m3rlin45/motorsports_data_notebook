@@ -10,28 +10,20 @@ namespace InfernoCloud.SignIn;
 // made within the last two minutes. Every refusal is the one answer, its reason in the log.
 public static partial class SignInApi
 {
-    /// <summary>The teams the account owns that are marked for deletion.</summary>
     private const string TeamsDeletingRoute = "/account/teams-deleting";
 
-    /// <inheritdoc cref="TeamsDeletingRoute"/>
     public const string TeamsDeletingPath = ApiRoutes.PagesPrefix + TeamsDeletingRoute;
 
-    /// <summary>A marked team restored by its owner.</summary>
     private const string RestoreTeamRoute = "/account/restore-team";
 
-    /// <inheritdoc cref="RestoreTeamRoute"/>
     public const string RestoreTeamPath = ApiRoutes.PagesPrefix + RestoreTeamRoute;
 
-    /// <summary>A marked team's purge brought to now by its owner, its name typed.</summary>
     private const string PurgeTeamNowRoute = "/account/purge-team-now";
 
-    /// <inheritdoc cref="PurgeTeamNowRoute"/>
     public const string PurgeTeamNowPath = ApiRoutes.PagesPrefix + PurgeTeamNowRoute;
 
     private static void MapTeamDeletion(RouteGroupBuilder api, SignInDatabase signIn, ILogger logger)
     {
-        // The list, given the account's pass: each team the account owns that is deleted or being
-        // purged, with when it was marked and when its 14 days end.
         api.MapPost(
             TeamsDeletingRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -137,19 +129,12 @@ public static partial class SignInApi
     }
 }
 
-/// <summary>A team of the account's that is marked for deletion, as the sign-in page shows it: its name, and whether the account is its owner.</summary>
 internal sealed record TeamDeletingAnswer(string Name, bool Own);
 
-/// <summary>What an invitation's link opens where its team is marked for deletion: it cannot be joined now.</summary>
 internal sealed record TeamClosedAnswer(bool TeamDeleting);
 
-/// <summary>The teams the account owns that are marked for deletion.</summary>
 internal sealed record TeamsDeletingAnswer(TeamBeingDeletedAnswer[] Teams);
 
-/// <summary>A team the account owns that is marked for deletion.</summary>
-/// <param name="Status">deleted, or purging once the job runner has taken it.</param>
-/// <param name="DeletedAt">When it was marked.</param>
-/// <param name="PurgeAfter">When its 14 days end: it can be restored until then.</param>
 internal sealed record TeamBeingDeletedAnswer(Guid Team, string Name, string Status, DateTimeOffset DeletedAt, DateTimeOffset PurgeAfter)
 {
     public static TeamBeingDeletedAnswer Of(MarkedTeamOfAccount team) =>
@@ -162,13 +147,10 @@ internal sealed record TeamBeingDeletedAnswer(Guid Team, string Name, string Sta
         );
 }
 
-/// <summary>An account's pass, made by its passkey just before, and the team to restore.</summary>
 internal sealed record RestoreTeamRequest(string Pass, Guid Team);
 
-/// <summary>An account's pass, made by its passkey just before, the team to purge now, and its name as typed.</summary>
 internal sealed record PurgeTeamNowRequest(string Pass, Guid Team, string Name);
 
-/// <summary>The restore or purge now, done.</summary>
 internal sealed record TeamMarkAnswer(bool Done);
 
 [JsonSerializable(typeof(TeamClosedAnswer))]

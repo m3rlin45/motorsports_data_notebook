@@ -1,17 +1,7 @@
 namespace InfernoCloud.Data;
 
-/// <summary>
-/// The country of residence an account declares when it accepts an invitation (#434 B7): the two
-/// letters of ISO 3166-1, and where the service is not offered. The service holds this list; the
-/// invitation's page has a copy (<c>signin_web/invitation.js</c>), which a test holds equal.
-/// </summary>
 public static class Countries
 {
-    /// <summary>
-    /// Every code ISO 3166-1 assigns, as of ISO/TC 46 N1127 (2024-02-29), from the time zone
-    /// database's public-domain table (<c>iso3166.tab</c>). A code that is only reserved (UK, EU,
-    /// EL, IC, EA, XK and the like) is not a country here.
-    /// </summary>
     public static readonly IReadOnlySet<string> Assigned = new HashSet<string>(StringComparer.Ordinal)
     {
         "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX",
@@ -33,14 +23,6 @@ public static class Countries
         "VN", "VU", "WF", "WS", "YE", "YT", "ZA", "ZM", "ZW",
     };
 
-    /// <summary>
-    /// Where the service is not offered (#434 B7: the EEA, the United Kingdom and Switzerland),
-    /// each code with why. The EEA is the European Union's 27 with Iceland, Liechtenstein and
-    /// Norway. A country that is refused is refused with every territory of its own that has a
-    /// code of its own, whatever law applies there and however few live there. Andorra, Monaco,
-    /// San Marino and the Vatican are states of their own outside the EEA, and Antarctica (AQ) is
-    /// nobody's: each is taken as any other code.
-    /// </summary>
     public static readonly IReadOnlyDictionary<string, string> NotOffered = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["AT"] = "the European Union",

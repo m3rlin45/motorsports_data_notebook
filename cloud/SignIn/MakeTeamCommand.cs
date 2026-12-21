@@ -28,31 +28,16 @@ namespace InfernoCloud.SignIn;
 /// </summary>
 public static class MakeTeamCommand
 {
-    /// <summary>The command's name, the first argument the image is started with after the program.</summary>
     public const string Name = "make-team";
 
-    /// <summary>What the last line of a run that made the team begins with, which the script waits for.</summary>
     public const string Mailed = $"{Name}: mailed the owner's invitation to the owner's address";
 
-    /// <summary>How long the owner's invitation can be accepted.</summary>
     public static readonly TimeSpan InvitationLifetime = TimeSpan.FromDays(7);
 
-    /// <summary>The longest name a team or a person is given here.</summary>
     public const int NameLength = MailText.NameLength;
 
-    /// <summary>The longest address there is (RFC 5321: a path of 256 octets, less its brackets).</summary>
     public const int AddressLength = MailAddresses.Length;
 
-    /// <summary>Runs the command.</summary>
-    /// <param name="arguments">What follows the command's name: the team's name, the owner's name, the owner's address.</param>
-    /// <param name="deployment">The environment the job was told it runs in, or null when it was told none.</param>
-    /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
-    /// <param name="mail">What mails the owner's invitation (<see cref="MailSenders.For"/>), or null where the environment keeps no mail key.</param>
-    /// <param name="output">Where it says what it did: the job's log.</param>
-    /// <param name="clock">The time, for the invitation's end.</param>
-    /// <param name="newToken">Makes the invitation's token: <see cref="InvitationLink.NewToken"/>, or a test's.</param>
-    /// <param name="cancel">Cancels the run.</param>
-    /// <returns>The program's exit code.</returns>
     public static async Task<int> RunAsync(
         IReadOnlyList<string> arguments,
         Deployment? deployment,
@@ -70,7 +55,6 @@ public static class MakeTeamCommand
             return 2;
         }
 
-        // What an environment that mails has, said before anything else: its name, then its key.
         if (deployment is not { } here)
         {
             output.WriteLine(
@@ -102,7 +86,6 @@ public static class MakeTeamCommand
             return 1;
         }
 
-        // As an account keeps it, so that a recovery finds the account by any case of it.
         var address =
             MailAddresses.AsKept(given) ?? throw new InvalidOperationException("The owner's address was not refused, but is not one an account keeps.");
         var token = newToken();
@@ -128,7 +111,6 @@ public static class MakeTeamCommand
                 ),
                 async made =>
                 {
-                    // Before the commit (the class's remarks): what this throws rolls the team back.
                     var invitation = InvitationMail.Compose(here, address, team, owner, new InvitationLink(made.Team, token));
                     id = await mail.SendAsync(invitation, cancel);
                     mailed = true;
@@ -188,14 +170,9 @@ public static class MakeTeamCommand
         }
     }
 
-    /// <summary>
-    /// What follows a failure after the send: nothing is made, and the link mailed cannot be made
-    /// to work or sent again, since the database keeps only its token's hash.
-    /// </summary>
     private const string DeadLink =
         "Nothing is made, and the link the owner was mailed opens nothing; it cannot be sent again, since only its token's hash was kept. Run make-team again.";
 
-    /// <summary>The mail service's id of the message, where it gave one, to find the message in its log.</summary>
     private static string Of(string? id) => id is null ? "" : $" (the mail service's id of the message: {id})";
 
     /// <summary>Why the arguments are refused, or null when they are not; never a value of them.</summary>
@@ -211,14 +188,11 @@ public static class MakeTeamCommand
             return $"the owner's name {ownerRefused}";
         }
 
-        // A plain address (MailAddresses.IsPlain), which a message's header can hold as it is.
-        // Lower-cased before it is stored (MailAddresses.AsKept); anything beyond ASCII is refused
-        // rather than lower-cased two ways (here and by the database's check).
+        // Accept plain ASCII addresses so application and database lowercasing agree.
         return MailAddresses.AsKept(address) is not null
             ? null
             : $"the owner's address is not one that is mailed: ASCII letters, digits and . _ + - before one @, a domain of two or more labels after it, at most {AddressLength} characters";
     }
 
-    /// <summary>A name's own limits and what keeps it out of mail (<see cref="MailText.NameRefusal"/>).</summary>
     internal static string? NameRefusal(string name) => MailText.NameRefusal(name);
 }

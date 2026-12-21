@@ -5,22 +5,12 @@ using Microsoft.AspNetCore.Http;
 
 namespace InfernoCloud.Server;
 
-/// <summary>
-/// The web app's session (#434 B2; #433, ruling 83): the sign-in's token in the <c>__session</c>
-/// cookie and nothing else in it, and a mark made from the token that the page keeps and sends
-/// with every request. A cookie that does not answer to the request's mark is refused: a host
-/// beside ours under <c>inferno.racing</c> can write <c>__session</c>, and its cookie is then not
-/// followed. Nothing in the cookie is signed or encrypted, so no key ring is needed.
-/// </summary>
 public static class Session
 {
-    /// <summary>The cookie's name: the one cookie Hosting passes on to a service.</summary>
     public const string CookieName = "__session";
 
-    /// <summary>The header the page sends the mark in.</summary>
     public const string MarkHeader = "X-Inferno-Session";
 
-    /// <summary>How long the browser keeps the cookie, in seconds: 90 days, a sign-in's longest life.</summary>
     public const int MaxAge = 90 * 24 * 60 * 60;
 
     /// <summary>
@@ -30,7 +20,6 @@ public static class Session
     /// </summary>
     public static string Cookie(string token) => $"{CookieName}={token}; Path=/; Max-Age={MaxAge}; HttpOnly; Secure; SameSite=Lax";
 
-    /// <summary>The <c>Set-Cookie</c> value that clears the cookie.</summary>
     public const string Cleared = CookieName + "=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
 
     /// <summary>
@@ -88,22 +77,12 @@ public static class Session
             : new Held.None("the mark is not the cookie's");
     }
 
-    /// <summary>What a request holds of a session.</summary>
     public abstract record Held
     {
         private Held() { }
 
-        /// <summary>A token, its cookie answering to the request's mark.</summary>
-        /// <param name="Text">The token as the cookie holds it.</param>
-        /// <param name="Bytes">Its 32 bytes.</param>
         public sealed record Token(string Text, byte[] Bytes) : Held;
 
-        /// <summary>No session, and why, for the log.</summary>
-        /// <param name="Why">Why, for the log (never a value).</param>
-        /// <param name="Several">
-        /// More than one <c>__session</c> arrived: one at least was written by another host under the
-        /// domain, since this server writes one, for <c>Path=/</c> alone.
-        /// </param>
         public sealed record None(string Why, bool Several = false) : Held;
     }
 }

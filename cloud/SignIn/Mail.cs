@@ -2,54 +2,20 @@ using InfernoCloud.Service;
 
 namespace InfernoCloud.SignIn;
 
-/// <summary>
-/// Where the sign-in service's mail goes (#434, slice 5; #433, ruling 84: a mail service's free plan
-/// with a key that can only send): the one seam between what is sent and how. In an
-/// environment it is the mail service's sender (<see cref="MailSenders.For"/>); a test records what
-/// would be sent, and a run at a desk prints it (<c>DeskMail</c>, a Debug build's only).
-/// </summary>
 public interface IMailSender
 {
-    /// <summary>Sends <paramref name="mail"/> to its one recipient (<see cref="OutgoingMail.Recipient"/>).</summary>
-    /// <returns>
-    /// The mail service's id of the message, which finds it in the service's own log (ASCII
-    /// letters, digits and hyphens, so that it may be printed); null where the sender has no mail
-    /// service (a run at a desk prints the message).
-    /// </returns>
-    /// <exception cref="MailFailed">
-    /// It cannot be said to be sent: why, and nothing of the mail, its address, a key, a token or
-    /// what the far end wrote in words. A send that timed out may still have arrived.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancel"/> was cancelled.</exception>
+    // Sends `mail` to its one recipient (`OutgoingMail.Recipient`). The mail service's id of the message, which
+    // finds it in the service's own log (ASCII letters, digits and hyphens, so that it may be printed); null where
+    // the sender has no mail service (a run at a desk prints the message). MailFailed: It cannot be said to be
+    // sent: why, and nothing of the mail, its address, a key, a token or what the far end wrote in words. A send
+    // that timed out may still have arrived. OperationCanceledException: `cancel` was cancelled.
     Task<string?> SendAsync(OutgoingMail mail, CancellationToken cancel);
 }
 
-/// <summary>
-/// One message to one recipient, as its fields: the sender's name and address, the recipient, the
-/// subject, the plain text and one fixed header (<see cref="Headers"/>). No HTML, no image, no
-/// <c>Reply-To</c>, nothing that tracks. It is made only by a composer of this project
-/// (<see cref="InvitationMail"/>; the proof's test message, <see cref="ProveMailCommand"/>), each
-/// handing <see cref="Write"/> a subject and a text of its own; a sender hands the fields on as
-/// they are.
-/// </summary>
-/// <remarks>
-/// What a team or the operator wrote (a team's name, a person's name) goes into the text and never
-/// into a header, so no value from outside can reach one: a header is our own constant, the
-/// compiled table's sender, or the recipient's address held to <see cref="MailAddresses.IsPlain"/>.
-/// The sender's name and the subject are printable ASCII, and each makes a header line of at most
-/// <see cref="HeaderLineLength"/> characters (<c>From: "name" &lt;address&gt;</c>,
-/// <c>Subject: subject</c>), so that whoever writes the message never has to fold or encode it.
-/// Anything else is refused here.
-/// </remarks>
 public sealed class OutgoingMail
 {
-    /// <summary>The longest header line the sender's name and the subject make (RFC 5322 §2.1.1's "should").</summary>
     public const int HeaderLineLength = 78;
 
-    /// <summary>
-    /// The one header every message has besides those its fields make: RFC 3834's mark of a message
-    /// a machine sent, to which an out-of-office answer is not to be sent.
-    /// </summary>
     public static IReadOnlyDictionary<string, string> Headers { get; } =
         new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(new Dictionary<string, string> { ["Auto-Submitted"] = "auto-generated" });
 
@@ -62,30 +28,16 @@ public sealed class OutgoingMail
         Text = text;
     }
 
-    /// <summary>The name the environment sends under (<see cref="Deployment.SenderName"/>): printable ASCII, no quote or backslash.</summary>
     public string SenderName { get; }
 
-    /// <summary>The environment's sender (<see cref="Deployment.SenderAddress"/>), plain (<see cref="MailAddresses.IsPlain"/>).</summary>
     public string SenderAddress { get; }
 
-    /// <summary>The one address it is sent to, plain (<see cref="MailAddresses.IsPlain"/>).</summary>
     public string Recipient { get; }
 
-    /// <summary>The composer's own subject: printable ASCII.</summary>
     public string Subject { get; }
 
-    /// <summary>The text, in Unicode, its lines ended by LF and the last one too.</summary>
     public string Text { get; }
 
-    /// <summary>
-    /// Writes a message from the environment's sender to <paramref name="recipient"/>. For the
-    /// composers alone, which give it their own subject and text.
-    /// </summary>
-    /// <param name="from">The environment, whose sender (<see cref="Deployment.SenderAddress"/>, <see cref="Deployment.SenderName"/>) it is from.</param>
-    /// <param name="recipient">The address, plain (<see cref="MailAddresses.IsPlain"/>).</param>
-    /// <param name="subject">The composer's own subject: printable ASCII, a constant.</param>
-    /// <param name="text">The text, its lines ended by LF or CRLF; no other control character but a tab.</param>
-    /// <exception cref="ArgumentException">A value is refused: the message says which, never the value.</exception>
     internal static OutgoingMail Write(Deployment from, string recipient, string subject, string text)
     {
         if (!MailAddresses.IsPlain(recipient))
@@ -98,9 +50,6 @@ public sealed class OutgoingMail
             throw new ArgumentException("The environment's sender address is not a plain one (MailAddresses.IsPlain).", nameof(from));
         }
 
-        // The name is written as a quoted string wherever it is written: in a bare phrase
-        // "(staging)" would be a comment (RFC 5322 §3.2.2), and a quoted string holds no quote or
-        // backslash unescaped.
         if (!IsHeaderText(from.SenderName) || from.SenderName.Contains('"', StringComparison.Ordinal) || from.SenderName.Contains('\\', StringComparison.Ordinal))
         {
             throw new ArgumentException("The environment's sender name is not printable ASCII without a quote or a backslash.", nameof(from));
@@ -130,35 +79,18 @@ public sealed class OutgoingMail
         return new OutgoingMail(from.SenderName, from.SenderAddress, recipient, subject, lines.EndsWith('\n') ? lines : lines + "\n");
     }
 
-    /// <summary>Printable ASCII, a space included: what a header's value may hold here.</summary>
     private static bool IsHeaderText(string value) => value.Length > 0 && value.All(c => c is >= ' ' and <= '~');
 }
 
-/// <summary>The steps of sending a message, each of which can fail.</summary>
 public enum MailStep
 {
-    /// <summary>Reading the key the mail service is asked with, from where the environment keeps it.</summary>
     Key,
 
-    /// <summary>Asking the mail service to send the message.</summary>
     Send,
 }
 
-/// <summary>
-/// A message that cannot be said to be sent: the step that failed, the HTTP status and the error
-/// code of whoever answered, or why nobody did, and whether the mail service refused the key for
-/// the sender's domain (<see cref="KeyNotForSendersDomain"/>). Its message is made of those alone
-/// and it holds no inner exception, so that what reaches a log never holds the address, the link,
-/// the message, a key, a token or what the far end wrote in words (an error's message or
-/// description).
-/// </summary>
 public sealed class MailFailed : Exception
 {
-    /// <param name="step">The step that failed.</param>
-    /// <param name="status">The HTTP status answered, or null where there was no answer.</param>
-    /// <param name="code">The error code answered, held to its form, or null.</param>
-    /// <param name="detail">Who answered what, or why nobody did: made of those alone, never of what was written.</param>
-    /// <param name="keyNotForSendersDomain">Whether the mail service refused the key for the sender's domain.</param>
     internal MailFailed(MailStep step, int? status, string? code, string detail, bool keyNotForSendersDomain = false)
         : base($"mail: {Of(step)}: {detail}")
     {
@@ -168,24 +100,14 @@ public sealed class MailFailed : Exception
         KeyNotForSendersDomain = keyNotForSendersDomain;
     }
 
-    /// <summary>The step that failed.</summary>
     public MailStep Step { get; }
 
-    /// <summary>The HTTP status answered, or null where there was no answer (unreachable, too slow, broken off).</summary>
     public int? Status { get; }
 
-    /// <summary>The error code answered (the mail service's error name, a Google API's error status), or null where there was none in the form such a code has.</summary>
     public string? Code { get; }
 
-    /// <summary>
-    /// Whether the mail service refused to send because its key is not for the sender's domain: a
-    /// key tied to one domain asked to send from another. A fact of our own, read from an answer of
-    /// one measured shape (<see cref="ResendMail.KeyNotAuthorizedFor"/>), which has no error code;
-    /// the far end's words are compared and not kept.
-    /// </summary>
     public bool KeyNotForSendersDomain { get; }
 
-    /// <summary>Whether the message may have been sent though this was thrown: no answer, the far end's own failure, or a success not of the form documented.</summary>
     public bool MayHaveBeenSent => Step == MailStep.Send && Status is null or >= 500 or (>= 200 and < 300);
 
     private static string Of(MailStep step) =>

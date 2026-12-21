@@ -9,15 +9,6 @@ using Microsoft.Extensions.Logging;
 
 namespace InfernoCloud.Master;
 
-/// <summary>
-/// The operator's actions (#434 B9; slice 8, part C): each asked for by a route of its kind, which
-/// holds what it is given to the rules of the operator's command that will do it and answers the
-/// sentence the operator approves with the assertion's options; then the touch's answer, which
-/// approves the action and starts the job operator-action (<see cref="IOperatorActionJob"/>); and
-/// the record, which the page reads until the action has ended. A start that fails leaves the action
-/// approved, waiting: the page offers to start the job again (<see cref="ActionRunRoute"/>), which
-/// needs no touch, since the job does only what was approved.
-/// </summary>
 public static partial class MasterApi
 {
     private static void MapActions(RouteGroupBuilder api, ILogger logger, OperatorKeys keys, MasterDatabase master, IOperatorActionJob? job)
@@ -53,7 +44,6 @@ public static partial class MasterApi
             }
         );
 
-        // An account put on the support list, by support-person add.
         api.MapPost(
             SupportAddRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -80,7 +70,6 @@ public static partial class MasterApi
             }
         );
 
-        // A person taken off the support list, and out of every team, by support-person remove.
         api.MapPost(
             SupportRemoveRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -102,7 +91,6 @@ public static partial class MasterApi
             }
         );
 
-        // A person of the support list let into a team without its consent, by break-glass open.
         api.MapPost(
             BreakGlassOpenRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -112,7 +100,6 @@ public static partial class MasterApi
                     return RefusedFor(logger, "actions/break-glass/open", "not the route's request");
                 }
 
-                // Kept as the command reads it, trimmed, so that the sentence says what is mailed.
                 var reason = request.Reason.Trim();
                 if (BreakGlassReason.Refusal(reason, request.Hours) is { } refused)
                 {
@@ -131,7 +118,6 @@ public static partial class MasterApi
             }
         );
 
-        // A break-glass ended, with every way in it gave, by break-glass end.
         api.MapPost(
             BreakGlassEndRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -153,7 +139,6 @@ public static partial class MasterApi
             }
         );
 
-        // The touch's answer: the action approved, and the job started.
         api.MapPost(
             ActionApproveRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -206,7 +191,6 @@ public static partial class MasterApi
             }
         );
 
-        // The job started again, for actions approved and waiting: no touch, since it does only those.
         api.MapPost(
             ActionRunRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -221,7 +205,6 @@ public static partial class MasterApi
                     return SignedOut;
                 }
 
-                // The record's read holds the session to a live one of an operator with two keys.
                 MasterStep<ActionRecord> step;
                 try
                 {
@@ -241,7 +224,6 @@ public static partial class MasterApi
             }
         );
 
-        // The record: the latest actions, and the support list now.
         api.MapPost(
             ActionsRoute,
             async (HttpContext http, CancellationToken cancel) =>
@@ -273,7 +255,6 @@ public static partial class MasterApi
         );
     }
 
-    /// <summary>An action asked for: its sentence and the assertion's options, or the refusal.</summary>
     private static async Task<IResult> AskAsync(
         HttpContext http,
         ILogger logger,
@@ -301,7 +282,6 @@ public static partial class MasterApi
         );
     }
 
-    /// <summary>The job started, where there is one to start (none at a desk); false where it could not be.</summary>
     private static async Task<bool> StartAsync(IOperatorActionJob? job, ILogger logger, CancellationToken cancel)
     {
         if (job is null)
@@ -313,7 +293,6 @@ public static partial class MasterApi
         return await job.StartAsync(cancel);
     }
 
-    /// <summary>An action as the page shows it, with where it stands.</summary>
     private static ActionAnswer ActionAnswerOf(ActionRow row) =>
         new(
             row.Id,
@@ -336,34 +315,24 @@ public static partial class MasterApi
         );
 }
 
-/// <summary>A team to make: its name, its owner's name and address.</summary>
 internal sealed record MakeTeamRequest(string Name, string OwnerName, string Email);
 
-/// <summary>An account to put on the support list: its address and the name teams are shown.</summary>
 internal sealed record SupportAddRequest(string Email, string Name);
 
-/// <summary>A person to take off the support list, by the list's id.</summary>
 internal sealed record SupportRemoveRequest(Guid SupportPerson);
 
-/// <summary>A break-glass to open: the team, the person of the support list, its hours and its reason.</summary>
 internal sealed record BreakGlassOpenRequest(Guid Team, Guid SupportPerson, int Hours, string Reason);
 
-/// <summary>A break-glass to end: the team and the person of the support list.</summary>
 internal sealed record BreakGlassEndRequest(Guid Team, Guid SupportPerson);
 
-/// <summary>The touch's answer to an action's assertion.</summary>
 internal sealed record ActionAnswerRequest(Guid Action, JsonElement Credential);
 
-/// <summary>An action asked for: the sentence to show before the touch, and the assertion's options.</summary>
 internal sealed record AskedAnswer(Guid Action, string Sentence, JsonElement Options);
 
-/// <summary>An action approved, and whether its job was started.</summary>
 internal sealed record ApprovedAnswer(bool Approved, bool Started);
 
-/// <summary>Whether the job was started.</summary>
 internal sealed record StartedAnswer(bool Started);
 
-/// <summary>An action as the record shows it.</summary>
 internal sealed record ActionAnswer(
     Guid Id,
     string Kind,
@@ -377,13 +346,10 @@ internal sealed record ActionAnswer(
     string Stands
 );
 
-/// <summary>A person on the support list.</summary>
 internal sealed record SupportPersonAnswer(Guid Id, string Name);
 
-/// <summary>The record: the latest actions, and the support list now.</summary>
 internal sealed record ActionsAnswer(IReadOnlyList<ActionAnswer> Actions, IReadOnlyList<SupportPersonAnswer> SupportList);
 
-/// <summary>The actions' records, read and written strictly (<see cref="StrictJson.Options"/>).</summary>
 [JsonSerializable(typeof(MakeTeamRequest))]
 [JsonSerializable(typeof(SupportAddRequest))]
 [JsonSerializable(typeof(SupportRemoveRequest))]

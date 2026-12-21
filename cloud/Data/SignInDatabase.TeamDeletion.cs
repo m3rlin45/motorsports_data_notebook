@@ -5,14 +5,6 @@ namespace InfernoCloud.Data;
 // with the owner's passkey taken again.
 public sealed partial class SignInDatabase
 {
-    /// <summary>
-    /// The teams the pass's account owns that are marked for deletion, deleted or being purged, by
-    /// name: what the account's page lists. The account's row is shared first and the pass read
-    /// again after, as <see cref="ReadAccountAsync"/> reads them.
-    /// </summary>
-    /// <param name="pass">The SHA-256 of an account's pass (no team), unexpired.</param>
-    /// <returns>The teams, or a refusal with its reason for the log.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<SignInStep<IReadOnlyList<MarkedTeamOfAccount>>> ReadTeamsDeletingAsync(byte[] pass, CancellationToken cancel) =>
         database.InTransactionAsync(
             Role,
@@ -29,30 +21,14 @@ public sealed partial class SignInDatabase
             cancel
         );
 
-    /// <summary>
-    /// A team marked for deletion restored by its owner (#433, ruling 107), in one transaction:
-    /// active again, its mark emptied, with the team's audit row and the account's event. See
-    /// <see cref="MoveMarkAsync"/> for what it takes, and in which order.
-    /// </summary>
-    /// <param name="pass">The SHA-256 of the owner's account's pass, made by its passkey within the last two minutes.</param>
-    /// <param name="team">The team.</param>
-    /// <returns>The team restored, or a refusal with its reason for the log; nothing is written then.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<SignInStep<MarkMoved>> RestoreTeamAsync(byte[] pass, Guid team, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => MoveMarkAsync(transaction, pass, team, null), cancel);
 
-    /// <summary>
-    /// A team marked for deletion purged now by its owner (#433, ruling 107; #434 B8: purge at once
-    /// is the owner's alone for a whole team), in one transaction: its 14 days brought to an end now,
-    /// so that the job runner's next run purges it, with the team's audit row and the account's
-    /// event. The team's name, typed on the page, must be the registry's. See
-    /// <see cref="MoveMarkAsync"/>.
-    /// </summary>
-    /// <param name="pass">The SHA-256 of the owner's account's pass, made by its passkey within the last two minutes.</param>
-    /// <param name="team">The team.</param>
-    /// <param name="name">The team's name, as typed.</param>
-    /// <returns>The team's purge brought to now, or a refusal with its reason for the log; nothing is written then.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
+    // A team marked for deletion purged now by its owner (#433, ruling 107; #434 B8: purge at once is the owner's
+    // alone for a whole team), in one transaction: its 14 days brought to an end now, so that the job runner's
+    // next run purges it, with the team's audit row and the account's event. The team's name, typed on the page,
+    // must be the registry's. See `MoveMarkAsync`. The team's purge brought to now, or a refusal with its reason
+    // for the log; nothing is written then. DatabaseException: The database refused or could not be reached.
     public Task<SignInStep<MarkMoved>> PurgeTeamNowAsync(byte[] pass, Guid team, string name, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => MoveMarkAsync(transaction, pass, team, name), cancel);
 
@@ -140,7 +116,4 @@ public sealed partial class SignInDatabase
     }
 }
 
-/// <summary>A team's mark moved by its owner: the restore, or purge now.</summary>
-/// <param name="Account">The owner's account.</param>
-/// <param name="Team">The team.</param>
 public sealed record MarkMoved(Guid Account, Guid Team);

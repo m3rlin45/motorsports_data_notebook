@@ -16,14 +16,12 @@ namespace InfernoCloud.Data;
 /// </remarks>
 public sealed class MetadataToken : IDisposable
 {
-    /// <summary>The metadata server, as every container on Google Cloud reaches it.</summary>
     public static readonly Uri MetadataServer = new("http://metadata.google.internal/");
 
     private const string Path =
         "computeMetadata/v1/instance/service-accounts/default/token"
         + "?scopes=https://www.googleapis.com/auth/sqlservice.login";
 
-    /// <summary>A token is not handed out in its last minutes: a sign-in started then could outlast it.</summary>
     private static readonly TimeSpan Margin = TimeSpan.FromMinutes(5);
 
     private readonly HttpClient http;
@@ -32,8 +30,6 @@ public sealed class MetadataToken : IDisposable
     private string? token;
     private DateTimeOffset goodUntil;
 
-    /// <param name="server">The metadata server; a stand-in in the tests.</param>
-    /// <param name="clock">The clock; a stand-in in the tests.</param>
     public MetadataToken(Uri? server = null, TimeProvider? clock = null)
     {
         http = new HttpClient { BaseAddress = server ?? MetadataServer, Timeout = TimeSpan.FromSeconds(10) };
@@ -41,7 +37,6 @@ public sealed class MetadataToken : IDisposable
         this.clock = clock ?? TimeProvider.System;
     }
 
-    /// <summary>The token to sign in with now.</summary>
     public async ValueTask<string> GetAsync(CancellationToken cancel)
     {
         await gate.WaitAsync(cancel);

@@ -33,26 +33,12 @@ namespace InfernoCloud.SignIn;
 /// </summary>
 public static class BreakGlassCommand
 {
-    /// <summary>The command's name, the first argument the image is started with after the program.</summary>
     public const string Name = "break-glass";
 
-    /// <summary>What the last line of a run that did what it was asked begins with, which the script waits for.</summary>
     public const string Done = $"{Name}: done:";
 
-    /// <summary>What Cloud Run tells a job's task its execution's name by.</summary>
     public const string ExecutionVariable = "CLOUD_RUN_EXECUTION";
 
-    /// <summary>Runs the command.</summary>
-    /// <param name="arguments">What follows the command's name.</param>
-    /// <param name="deployment">The environment the job was told it runs in, or null when it was told none.</param>
-    /// <param name="open">Opens the main database as the program's login, or answers null where there is none.</param>
-    /// <param name="mail">What mails the team's owner and admins (<see cref="MailSenders.For"/>), or null where the environment keeps no mail key.</param>
-    /// <param name="log">The operator's log, or null where the environment names none.</param>
-    /// <param name="execution">The job's execution, written in the log's entry, or null.</param>
-    /// <param name="output">Where it says what it did: the job's log.</param>
-    /// <param name="clock">The time, for the day's count of mail and the entry.</param>
-    /// <param name="cancel">Cancels the run.</param>
-    /// <returns>The program's exit code.</returns>
     public static async Task<int> RunAsync(
         IReadOnlyList<string> arguments,
         Deployment? deployment,
@@ -80,7 +66,6 @@ public static class BreakGlassCommand
                     return 1;
                 }
 
-                // Said without the reason: what is refused may be anything.
                 if (BreakGlassReason.Refusal(reason, length) is { } refused)
                 {
                     output.WriteLine($"{Name}: refused: {refused}. Nothing is made.");
@@ -114,11 +99,9 @@ public static class BreakGlassCommand
         }
     }
 
-    /// <summary>The two ids, as the registry and the list give them, or null.</summary>
     private static (Guid Team, Guid Person)? Ids(string team, string person) =>
         Guid.TryParseExact(team, "D", out var teamId) && Guid.TryParseExact(person, "D", out var personId) ? (teamId, personId) : null;
 
-    /// <summary>What an environment that opens a break-glass lacks, or null: its name, its mail key, its log.</summary>
     private static string? Missing(Deployment? deployment, IMailSender? mail, IOperatorLog? log) =>
         deployment is null ? $"this environment is not named ({Deployment.Variable}), so the team cannot be mailed"
         : mail is null ? $"this environment keeps no mail key ({MailKeySecret.Variable}), so the team cannot be mailed"
@@ -162,9 +145,8 @@ public static class BreakGlassCommand
                 MailDay.Of(here).Invitations,
                 async opened =>
                 {
-                    // Before the commit (the class's remarks): what this throws rolls it all back.
-                    // Every message is made first, so that a name the mail refuses stops the
-                    // opening before the log is written.
+                    // Build messages before writing the log so a rejected name aborts the opening before that
+                    // write.
                     var messages = opened
                         .Recipients.Select(address => BreakGlassMail.Compose(here, address, opened.TeamName, opened.SupportName, reason, opened.EndsAt))
                         .ToList();

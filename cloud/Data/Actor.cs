@@ -25,19 +25,14 @@ namespace InfernoCloud.Data;
 /// </remarks>
 internal sealed record Actor
 {
-    /// <summary>A member acting in a team, by their person there.</summary>
     internal const string PersonKind = "person";
 
-    /// <summary>An account acting for itself, by its id.</summary>
     internal const string UserKind = "user";
 
-    /// <summary>The operator of the service, with no id.</summary>
     internal const string OperatorKind = "operator";
 
-    /// <summary>Every kind the data layer names, in one place.</summary>
     internal static readonly IReadOnlyList<string> Kinds = [PersonKind, UserKind, OperatorKind];
 
-    /// <summary>The operator, for its commands.</summary>
     internal static readonly Actor Operator = new(OperatorKind, null);
 
     private Actor(string kind, Guid? id)
@@ -46,17 +41,11 @@ internal sealed record Actor
         Id = id;
     }
 
-    /// <summary>One of <see cref="Kinds"/>.</summary>
     internal string Kind { get; }
 
-    /// <summary>The person or the account; null for the operator.</summary>
     internal Guid? Id { get; }
 
-    /// <summary>A member acting in a team.</summary>
-    /// <param name="person">The acting member's person in the team acted in.</param>
     internal static Actor Person(Guid person) => new(PersonKind, person);
 
-    /// <summary>An account acting for itself.</summary>
-    /// <param name="account">The account's id.</param>
     internal static Actor User(Guid account) => new(UserKind, account);
 }

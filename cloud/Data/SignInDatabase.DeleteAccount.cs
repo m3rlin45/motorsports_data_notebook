@@ -61,7 +61,6 @@ public sealed partial class SignInDatabase
     public Task<SignInStep<AccountDeletion>> DeleteAccountAsync(byte[] pass, string address, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => DeleteAsync(transaction, pass, address), cancel);
 
-    /// <summary>The deletion, in a transaction of the sign-in service's (<see cref="DeleteAccountAsync"/>).</summary>
     internal static async Task<SignInStep<AccountDeletion>> DeleteAsync(Transaction transaction, byte[] pass, string address)
     {
         if (await HoldAccountOfPassAsync(transaction, pass, SignInSql.HoldAccount) is not { UserId: var user })
@@ -126,10 +125,4 @@ public sealed partial class SignInDatabase
     }
 }
 
-/// <summary>What came of an account's deletion.</summary>
-/// <param name="Account">The account.</param>
-/// <param name="Deleted">Whether it was deleted; false only where it owns a team.</param>
-/// <param name="OwnsTeam">Whether it owns a team, and so was not deleted: nothing was written.</param>
-/// <param name="Memberships">Its memberships deleted, in every team.</param>
-/// <param name="Invitations">The pending invitations its people made, revoked.</param>
 public sealed record AccountDeletion(Guid Account, bool Deleted, bool OwnsTeam, int Memberships, int Invitations);

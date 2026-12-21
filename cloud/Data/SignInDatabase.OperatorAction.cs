@@ -23,13 +23,6 @@ namespace InfernoCloud.Data;
 /// </remarks>
 public sealed partial class SignInDatabase
 {
-    /// <summary>
-    /// Takes the oldest approved action no execution has started, and starts it under
-    /// <paramref name="execution"/>'s name. One that may not be done is ended here, with why.
-    /// </summary>
-    /// <param name="execution">The job's execution, as Cloud Run names it, or a run's name at a desk.</param>
-    /// <returns>The action taken; null where none waits.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<ActionTaken?> TakeActionAsync(string execution, CancellationToken cancel) =>
         database.InTransactionAsync<ActionTaken?>(
             Role,
@@ -76,11 +69,6 @@ public sealed partial class SignInDatabase
             cancel
         );
 
-    /// <summary>A started action, ended with how it ended, and its address deleted.</summary>
-    /// <param name="action">The action, started and not yet ended.</param>
-    /// <param name="outcome">How it ended, with no address; cut to 1,000 characters.</param>
-    /// <returns>Whether it was ended here; false where it had ended already.</returns>
-    /// <exception cref="DatabaseException">The database refused or could not be reached.</exception>
     public Task<bool> EndActionAsync(Guid action, string outcome, CancellationToken cancel) =>
         database.InTransactionAsync(Role, transaction => EndAsync(transaction, action, outcome), cancel);
 
@@ -92,11 +80,6 @@ public sealed partial class SignInDatabase
     }
 }
 
-/// <summary>
-/// An action the command took and started: its kind's columns, its address where it has one, and,
-/// where it was ended without its step, why (<see cref="Refused"/>; its address is then gone); and
-/// who asked for it, the key that approved it and when each was (UTC), for the operator's log.
-/// </summary>
 public sealed record ActionTaken(
     Guid Id,
     string Kind,

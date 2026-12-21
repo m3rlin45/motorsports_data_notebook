@@ -1,9 +1,5 @@
 using InfernoCloud.Check;
 
-// The reference check, over the programs as published (References.cs):
-//   InfernoCloud.Check LIST FOLDER...
-// LIST is the committed list of assemblies that may be shipped, one name a line ("#" starts a
-// comment). It ends with a code that is not 0 when anything is found.
 if (args.Length < 2)
 {
     Console.Error.WriteLine("usage: InfernoCloud.Check LIST FOLDER...");
