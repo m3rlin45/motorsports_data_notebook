@@ -14,15 +14,15 @@
 
 const messages = {
   noPasskeys:
-    "This browser cannot use a passkey. Sign in on a recent phone or computer, in its usual browser.",
+    "Passkeys are unavailable in this browser. Try signing in with another browser or device.",
   cancelled:
-    "You were not signed in: the passkey was cancelled, or took too long. Press the button to try again.",
-  notSignedIn: "That passkey could not sign you in. Press the button to try again.",
-  pressAgain: "Press the button again to sign in.",
-  notShown: "This team's members cannot be shown. Sign in again to go on.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
-  notDone: "That was not done. Sign in again to see the team as it is now and go on.",
-  notNow: "That invitation cannot be sent now, and nothing was sent. The team's invitations for today may be used up: try again tomorrow.",
+    "Passkey verification was canceled or timed out. Try signing in again.",
+  notSignedIn: "We couldn't verify that passkey. Try signing in again.",
+  pressAgain: "Select Sign in with a passkey again.",
+  notShown: "We couldn't open the team. Sign in again to continue.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
+  notDone: "We couldn't make that change. Sign in again to see the latest team information.",
+  notNow: "We couldn't send the invitation. Check the team's pending invitations and try again later.",
 };
 
 // The roles this page opens for; the service holds them too.
@@ -211,7 +211,7 @@ function ask(entry, words, doIt, act) {
     closeQuestion = null;
     await act();
   });
-  const no = stepButton("Leave it", close, true);
+  const no = stepButton("Cancel", close, true);
   question.append(text, yes, no);
   entry.append(question);
   closeQuestion = close;
@@ -321,7 +321,7 @@ function memberItem(member, role) {
   const item = document.createElement("li");
   item.append(name, ", ", roles[member.role] ?? member.role);
   if (member.scoped) {
-    item.append(", scoped");
+    item.append(", limited access");
   }
   if (member.address !== null) {
     item.append(line(member.address));
@@ -352,10 +352,10 @@ function invitationItem(invitation) {
   item.append(address, " as " + (roles[invitation.role] ?? invitation.role));
   // Its two marks, so that whoever replaces or revokes it sees what it carried.
   if (invitation.scoped) {
-    item.append(", scoped");
+    item.append(", limited access");
   }
   if (invitation.guardianConsent === true) {
-    item.append(", under 16 with a parent or guardian agreeing");
+    item.append(", under 16 with parent or guardian consent");
   }
   if (invitation.person !== null) {
     item.append(line("For " + invitation.person));
@@ -379,19 +379,19 @@ const supportRules = { reasonLeast: 10, reasonMost: 500, hoursMost: 72, hoursUsu
 // A support membership, labelled from the membership itself (its reason, and whether the operator
 // opened it), never from its person's name, which the web server can write; and named by the
 // support list, or by that person's name only where the list has no row for the account:
-// "Inferno Racing support: <name>. Why: <reason>. Ends <time>." The button ends it now, as a
+// "Inferno Racing support: <name>. Reason: <reason>. Ends <time>." The button ends it now, as a
 // removal. A break-glass, which the operator opened without the team's consent, says so, and has
 // no button: only Inferno Racing ends it, and the service refuses its removal.
 function supportItem(member, role) {
   const who = member.supportName ?? member.name;
   const label = document.createElement("strong");
   label.textContent = member.byOperator
-    ? "Inferno Racing support: " + who + ", let in by Inferno Racing without your team's consent."
+    ? "Inferno Racing support: " + who + ", granted emergency access without your team's consent."
     : "Inferno Racing support: " + who + ".";
   const item = document.createElement("li");
   item.className = "support";
   // The reason as the team wrote it, with a full stop unless it ends in one of its own.
-  item.append(label, " Why: " + member.supportReason + (/[.!?]$/.test(member.supportReason) ? "" : "."));
+  item.append(label, " Reason: " + member.supportReason + (/[.!?]$/.test(member.supportReason) ? "" : "."));
   if (member.endsAt !== null) {
     item.append(" Ends ", time(member.endsAt), ".");
   }
@@ -400,7 +400,7 @@ function supportItem(member, role) {
   }
   item.append(member.lastActive === null ? line(notActive) : line("Last active ", time(member.lastActive)));
   if (member.byOperator) {
-    item.append(line("Only Inferno Racing can end it."));
+    item.append(line("Only Inferno Racing can end emergency access."));
   } else if (mayRemove(role, member)) {
     item.append(endSupportButton(item, member, who));
   }
@@ -412,13 +412,13 @@ function supportItem(member, role) {
 // read again and shown as it is.
 function endSupportButton(item, member, who) {
   const team = opened?.team.name ?? "the team";
-  const words = "End " + who + "'s access to " + team + " now? Their sign-ins to the team end at once.";
+  const words = "End " + who + "'s access to " + team + " now? This signs them out of the team immediately.";
   const actions = document.createElement("span");
   actions.className = "actions";
   actions.append(
-    stepButton("End now", () =>
-      ask(item, words, "End it now", () =>
-        change("/api/members/remove", { membership: member.membership }, who + " can no longer see " + team + ".", {}, true)
+    stepButton("End access", () =>
+      ask(item, words, "End access", () =>
+        change("/api/members/remove", { membership: member.membership }, who + " no longer has access to " + team + ".", {}, true)
       )
     )
   );
@@ -439,13 +439,13 @@ function showSupport(page) {
   const begin = () => {
     if (listed.length === 0) {
       const none = document.createElement("p");
-      none.textContent = "Nobody from Inferno Racing can be let in now.";
+      none.textContent = "No support staff can be granted access right now.";
       entry.replaceChildren(none);
       return;
     }
     const actions = document.createElement("span");
     actions.className = "actions";
-    actions.append(stepButton("Let Inferno Racing support in", form));
+    actions.append(stepButton("Grant support access", form));
     entry.replaceChildren(actions);
   };
   const field = (label, control) => {
@@ -482,15 +482,15 @@ function showSupport(page) {
     const asking = document.createElement("div");
     asking.className = "asking";
     asking.append(
-      field("Who", who),
-      field("What they are to look at", reason),
-      field("For how long (hours)", hours),
+      field("Support staff member", who),
+      field("Reason for access", reason),
+      field("Duration (hours)", hours),
       missing
     );
     const actions = document.createElement("span");
     actions.className = "actions";
     actions.append(
-      stepButton("Go on", () => {
+      stepButton("Continue", () => {
         const said = reason.value.trim();
         const given = Number(hours.value);
         // Counted in characters, as the service and the table count them (a UTF-16 length counts
@@ -498,17 +498,17 @@ function showSupport(page) {
         const length = [...said].length;
         if (length < supportRules.reasonLeast || length > supportRules.reasonMost) {
           missing.textContent =
-            "Say what they are to look at, in " + supportRules.reasonLeast + " to " + supportRules.reasonMost + " characters.";
+            "Describe what support should review in " + supportRules.reasonLeast + " to " + supportRules.reasonMost + " characters.";
           missing.hidden = false;
           return;
         }
         if (/[\p{Cc}\p{Cf}]/u.test(said)) {
-          missing.textContent = "Write it in plain words: it holds a character that cannot be seen.";
+          missing.textContent = "Remove any hidden characters from the reason.";
           missing.hidden = false;
           return;
         }
         if (!Number.isInteger(given) || given < 1 || given > supportRules.hoursMost) {
-          missing.textContent = "Give a whole number of hours, from 1 to " + supportRules.hoursMost + ".";
+          missing.textContent = "Enter a whole number of hours from 1 to " + supportRules.hoursMost + ".";
           missing.hidden = false;
           return;
         }
@@ -516,15 +516,15 @@ function showSupport(page) {
         const person = listed.find((each) => each.id === who.value);
         const team = opened?.team.name ?? "the team";
         const until = new Date(Date.now() + given * 60 * 60 * 1000).toLocaleString();
-        ask(entry, "Let " + person.name + " see " + team + " until " + until + "?", "Let them in", () =>
+        ask(entry, "Give " + person.name + " read-only access to " + team + " until " + until + "?", "Grant access", () =>
           change(
             "/api/members/support/grant",
             { supportPerson: person.id, reason: said, hours: given },
-            person.name + " can see " + team + " until the time shown below. Nobody was mailed: tell them yourself."
+            person.name + " has access to " + team + " until the time shown below. Contact them where you requested support."
           )
         );
       }),
-      stepButton("Leave it", begin, true)
+      stepButton("Cancel", begin, true)
     );
     entry.replaceChildren(asking, actions);
     who.focus();
@@ -540,17 +540,17 @@ function revokeButton(item, invitation) {
   const role = roles[invitation.role] ?? invitation.role;
   const person = invitation.person === null ? "" : ", for " + invitation.person;
   const words =
-    "Revoke the invitation to " + invitation.address + " as " + role + person + "? " +
-    "The link in its email will no longer open anything, and nobody can join this team with it.";
+    "Revoke the invitation for " + invitation.address + " to join as " + role + person + "? " +
+    "The invitation link will stop working.";
   const actions = document.createElement("span");
   actions.className = "actions";
   actions.append(
     stepButton("Revoke", () =>
-      ask(item, words, "Revoke the invitation", () =>
+      ask(item, words, "Revoke invitation", () =>
         change(
           "/api/members/invitation/revoke",
           { invitation: invitation.invitation },
-          "The invitation to " + invitation.address + " is revoked."
+          "Invitation revoked for " + invitation.address + "."
         )
       )
     )
@@ -575,15 +575,14 @@ function removeButton(item, member) {
   const whom = member.address === null ? member.name : member.name + " (" + member.address + ")";
   const team = opened?.team.name ?? "the team";
   const words =
-    "Remove " + whom + " from " + team + "? Their sign-ins to the team end at once, and the team's pending " +
-    "invitations to them, and those they sent to others, are revoked. Their account stays theirs, and they can " +
-    "be invited again.";
+    "Remove " + whom + " from " + team + "? This signs them out of the team immediately and revokes any pending invitations " +
+    "they sent or received for this team. You can invite them again later.";
   const actions = document.createElement("span");
   actions.className = "actions";
   actions.append(
     stepButton("Remove", () =>
       ask(item, words, "Remove " + member.name, () =>
-        change("/api/members/remove", { membership: member.membership }, member.name + " is removed.")
+        change("/api/members/remove", { membership: member.membership }, member.name + " was removed from " + team + ".")
       )
     )
   );
@@ -600,9 +599,9 @@ const rolesToGive = ["admin", "engineer", "driver", "viewer"];
 // the new role could not have made.
 const rolesInvitedBy = { owner: rolesToGive, admin: rolesToGive, engineer: ["driver", "viewer"] };
 const invitesInWords = {
-  engineer: "an engineer invites drivers and viewers alone",
-  driver: "a driver invites nobody",
-  viewer: "a viewer invites nobody",
+  engineer: "engineers can invite only drivers and viewers",
+  driver: "drivers can't invite anyone",
+  viewer: "viewers can't invite anyone",
 };
 const invitedBy = (role) => rolesInvitedBy[role] ?? [];
 
@@ -635,29 +634,29 @@ function roleButton(item, member, reader) {
         .map((role) =>
           stepButton("Make them " + roles[role], () => {
             offer();
-            ask(item, words(role), "Yes, make them " + roles[role], () =>
-              change("/api/members/role", { membership: member.membership, role }, member.name + " is " + roles[role] + " now.")
+            ask(item, words(role), "Confirm role change", () =>
+              change("/api/members/role", { membership: member.membership, role }, member.name + " is now " + roles[role] + ".")
             );
           })
         ),
-      stepButton("Leave it", offer, true)
+      stepButton("Cancel", offer, true)
     );
   const unscoped = (role) =>
-    member.scoped && role === "admin" ? " They will see all of the team's data: the limit on what they see is taken away." : "";
+    member.scoped && role === "admin" ? " Their access restrictions will be removed and they will be able to see all team data." : "";
   const uninvited = (role) => {
     const lost = invitedBy(member.role).filter((each) => !invitedBy(role).includes(each));
     if (lost.length === 0) {
       return "";
     }
     const which = invitedBy(role).length === 0 ? "" : " to be " + lost.map((each) => roles[each]).join(" or ");
-    return " Any pending invitations they made" + which + " are revoked: " + invitesInWords[role] + ".";
+    return " Any pending invitations they sent" + which + " will be revoked because " + invitesInWords[role] + ".";
   };
   const words = (role) =>
-    member.name + " (" + member.address + ") will be " + roles[role] + " of this team instead of " + was + ". " +
-    "They stay signed in, and their next step in the app is taken as " + roles[role] + "." +
+    "Change " + member.name + " (" + member.address + ") from " + was + " to " + roles[role] + "? " +
+    "They will stay signed in. The new role applies to their next action." +
     unscoped(role) +
     uninvited(role) +
-    (reader === "admin" && role === "admin" ? " You cannot take this back: only the owner can change an admin's role." : "");
+    (reader === "admin" && role === "admin" ? " Only the team owner can change an admin's role." : "");
   offer();
   return actions;
 }
@@ -723,8 +722,8 @@ function showInvite(page) {
     name.id = "invite-name";
     name.autocomplete = "off";
     name.maxLength = nameLength;
-    const nameField = field("Their name, as the team will see it", name);
-    const parts = [field("Their email address", address), field("Their role", role)];
+    const nameField = field("Name shown to the team", name);
+    const parts = [field("Email address", address), field("Team role", role)];
     let person = null;
     if (people.length > 0) {
       person = document.createElement("select");
@@ -734,13 +733,13 @@ function showInvite(page) {
       person.addEventListener("change", () => {
         nameField.hidden = person.value !== "";
       });
-      parts.push(field("Who", person));
+      parts.push(field("Person", person));
     }
     parts.push(nameField);
     const scoped = document.createElement("input");
     scoped.type = "checkbox";
     scoped.id = "invite-scoped";
-    const scopedField = check(scoped, "Scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet");
+    const scopedField = check(scoped, "Limit access (the member cannot view team data while this is enabled)");
     // An admin is never scoped (ruling 103): the mark is not offered for one, nor sent.
     const scopable = () => role.value !== "admin";
     scopedField.hidden = !scopable();
@@ -756,13 +755,13 @@ function showInvite(page) {
       scoped.disabled = true;
       const why = document.createElement("p");
       why.className = "why";
-      why.textContent = "You are scoped yourself, so everyone you invite is scoped too.";
+      why.textContent = "Your access is limited, so everyone you invite will also have limited access.";
       parts.push(why);
     }
     const consent = document.createElement("input");
     consent.type = "checkbox";
     consent.id = "invite-consent";
-    parts.push(check(consent, "They are under 16 and a parent or guardian agrees that they join"));
+    parts.push(check(consent, "A parent or guardian has agreed that this person can join before age 16"));
     const missing = document.createElement("p");
     missing.className = "problem";
     missing.hidden = true;
@@ -772,7 +771,7 @@ function showInvite(page) {
     const actions = document.createElement("span");
     actions.className = "actions";
     actions.append(
-      stepButton("Go on", () => {
+      stepButton("Continue", () => {
         const given = {
           address: address.value.trim(),
           role: role.value,
@@ -783,7 +782,7 @@ function showInvite(page) {
         };
         const who = given.person === null ? given.name : people.find((each) => each.person === given.person).name;
         if (given.address === "" || who === "") {
-          missing.textContent = "Give their email address and their name.";
+          missing.textContent = "Enter their email address and name.";
           missing.hidden = false;
           return;
         }
@@ -795,11 +794,11 @@ function showInvite(page) {
           return;
         }
         missing.hidden = true;
-        ask(entry, inviteWords(page.role, who, given) + known.more, "Send the invitation", () =>
-          change("/api/members/invite", given, "An invitation is on its way to " + given.address + ".", { 429: messages.notNow })
+        ask(entry, inviteWords(page.role, who, given) + known.more, "Send invitation", () =>
+          change("/api/members/invite", given, "Invitation sent to " + given.address + ".", { 429: messages.notNow })
         );
       }),
-      stepButton("Leave it", begin, true)
+      stepButton("Cancel", begin, true)
     );
     entry.replaceChildren(asking, actions);
     address.focus();
@@ -815,10 +814,10 @@ const nameLength = 80;
 // such a name too, with the one answer every refused step has.
 function nameProblem(name) {
   if (name.length > nameLength) {
-    return "Their name can be at most " + nameLength + " characters long.";
+    return "Enter a name with up to " + nameLength + " characters.";
   }
   if (/[\p{Cc}\p{Cs}\u{2028}\u{2029}\u{202A}-\u{202E}\u{2066}-\u{2069}]/u.test(name)) {
-    return "Their name holds a character that an email cannot show as it is written.";
+    return "Remove any unsupported characters from the name.";
   }
   // Read as the service reads it: format characters (a soft hyphen, a zero width space or joiner)
   // left out, and letters by code point.
@@ -826,10 +825,10 @@ function nameProblem(name) {
     .filter((each) => !/\p{Cf}/u.test(each))
     .join("");
   if (plain.includes("@") || plain.includes("://")) {
-    return "Their name cannot hold @ or ://: an email program would make it an address or a link.";
+    return "Remove @ or :// from the name so email apps don't turn it into a link.";
   }
   if (/[\p{L}\p{Nd}][.\u{3002}\u{FF0E}\u{FF61}]\p{L}{2}/u.test(plain)) {
-    return "Their name cannot have a full stop followed straight away by two letters, as in example.com: an email program would make it a link. J.R. or J. R. is fine.";
+    return "Avoid periods followed by two letters, such as in example.com, because email apps turn them into links. Initials like J.R. or J. R. are fine.";
   }
   return null;
 }
@@ -843,17 +842,17 @@ function knownOf(page, address) {
   const kept = address.toLowerCase();
   const member = (Array.isArray(page.members) ? page.members : []).find((each) => typeof each.address === "string" && each.address.toLowerCase() === kept);
   if (member !== undefined) {
-    return { stop: member.name + " has that address and is a member of this team already: no invitation is sent to it.", more: "" };
+    return { stop: member.name + " is already on this team with that email address.", more: "" };
   }
   const pending = page.invitations.filter((each) => each.address.toLowerCase() === kept);
   if (pending.some((each) => each.mayRevoke !== true)) {
-    return { stop: "An invitation to that address is pending that you may not revoke, so no other can be sent to it now.", more: "" };
+    return { stop: "This address already has a pending invitation that you don't have permission to replace.", more: "" };
   }
   if (pending.length === 1) {
-    return { stop: null, more: " The invitation to that address pending as " + (roles[pending[0].role] ?? pending[0].role) + " is revoked when this one is sent." };
+    return { stop: null, more: " This replaces the pending invitation for " + (roles[pending[0].role] ?? pending[0].role) + "." };
   }
   if (pending.length > 1) {
-    return { stop: null, more: " The " + pending.length + " invitations to that address pending are revoked when this one is sent." };
+    return { stop: null, more: " This replaces the " + pending.length + " pending invitations for this address." };
   }
   return { stop: null, more: "" };
 }
@@ -866,19 +865,19 @@ function inviteWords(reader, who, given) {
   const role = roles[given.role] ?? given.role;
   return (
     "Invite " + who + " (" + given.address + ") to " + team + " as " + role + "? " +
-    "An email with a link goes to that address now. The link works once, within 7 days: they open it, then use a passkey to join the team." +
-    (given.scoped ? " They will be scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet." : "") +
-    (given.guardianConsent ? " You say that they are under 16 and that a parent or guardian agrees that they join." : "") +
-    (reader === "admin" && given.role === "admin" ? " You cannot take this back once they join: only the owner can change an admin's role." : "")
+    "They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join." +
+    (given.scoped ? " Their access will be limited. They won't be able to view team data." : "") +
+    (given.guardianConsent ? " You are confirming that they are under 16 and have a parent or guardian's consent." : "") +
+    (reader === "admin" && given.role === "admin" ? " Once they join, only the team owner can change their role." : "")
   );
 }
 
 // --- Handing the team over ---
 
 const handOverSays = {
-  cancelled: "The team was not handed over: the passkey was cancelled, or took too long. Nothing changed.",
-  cannotOwnYet: (name) => name + " cannot own a team yet. Nothing changed: you are still the owner.",
-  done: (name) => name + " owns the team now, and you are an admin.",
+  cancelled: "Passkey verification was canceled or timed out. You are still the team owner.",
+  cannotOwnYet: (name) => name + " isn't eligible to own a team yet. You are still the owner.",
+  done: (name) => name + " is now the team owner. You are an admin.",
 };
 
 // Whether the reader may hand the team to the member, as the service holds it (#433, ruling 92):
@@ -900,7 +899,7 @@ function mayHandOver(reader, member) {
 function handOverButton(item, member) {
   const actions = document.createElement("span");
   actions.className = "actions hand-over";
-  const begin = stepButton("Hand over the team", async () => {
+  const begin = stepButton("Transfer ownership", async () => {
     begin.disabled = true;
     problem(null);
     let ceremony;
@@ -914,11 +913,11 @@ function handOverButton(item, member) {
     begin.disabled = false;
     const openedAt = Date.now();
     const words =
-      member.name + " (" + member.address + ") will be the owner of this team at once, and you will be an admin. " +
-      "Only they can give it back to you." +
-      (member.scoped ? " They will see all of the team's data: the limit on what they see is taken away." : "") +
-      " Your passkey is asked for again.";
-    ask(item, words, "Hand over the team", () => {
+      member.name + " (" + member.address + ") will become the team owner immediately. You will become an admin. " +
+      "Only the new owner can transfer ownership back to you." +
+      (member.scoped ? " Their access restrictions will be removed and they will be able to see all team data." : "") +
+      " Confirm with your passkey.";
+    ask(item, words, "Transfer ownership", () => {
       // Four minutes, as the page holds a sign-in's ceremony: past them it is not used.
       if (Date.now() - openedAt >= 4 * 60 * 1000) {
         problem(messages.pressAgain);
@@ -997,7 +996,7 @@ async function handOver(member, ceremony, asking) {
 // What each action the log is written with is called here. An action not in the table is shown
 // as it was written, never left out.
 const auditWords = {
-  "team made": "The team was made",
+  "team made": "Team created",
   "membership made": "Member added",
   "membership changed": "Membership changed",
   "membership removed": "Member removed",
@@ -1005,11 +1004,11 @@ const auditWords = {
   "invitation revoked": "Invitation revoked",
   "account recovered": "Account recovered by email",
   "address changed": "Email address changed",
-  "support reader entered": "Support read the team's data",
+  "support reader entered": "Support accessed team data",
   "team deleted": "Team deleted",
   "team marked for deletion": "Team marked for deletion",
   "team restored": "Team restored",
-  "team to be purged now": "Team to be deleted for good now",
+  "team to be purged now": "Team scheduled for permanent deletion",
   "team mark changed": "Team's deletion changed",
 };
 
@@ -1018,7 +1017,7 @@ const auditWords = {
 // outside the services) as the service. A kind not known is shown as it was written.
 function auditWho(entry) {
   if (entry.actorKind === "person" || entry.actorKind === "user") {
-    return entry.actorName ?? "someone no longer in the team";
+    return entry.actorName ?? "a former member";
   }
   if (entry.actorKind === "operator" || entry.actorKind === "support reader") {
     return "Inferno Racing support";
@@ -1049,21 +1048,21 @@ function auditPart(part, entry) {
     case "role":
       return ["as ", roles[part.text] ?? part.text];
     case "scoped":
-      return ["scoped"];
+      return ["limited access"];
     case "until":
       return ["until ", time(part.at)];
     case "support":
-      return ["why: ", part.text];
+      return ["reason: ", part.text];
     case "by the operator":
-      return ["let in by Inferno Racing"];
+      return ["granted access by Inferno Racing"];
     case "guardian's consent":
-      return part.at === null ? ["with a guardian's consent"] : ["a guardian's consent confirmed ", time(part.at)];
+      return part.at === null ? ["with parent or guardian consent"] : ["parent or guardian consent confirmed ", time(part.at)];
     case "confirmed by":
       return ["confirmed by ", who];
     case "text":
       return [part.text];
     case "why":
-      return ["why: ", part.text];
+      return ["reason: ", part.text];
     case "other":
       return ["also recorded: ", part.text];
     default:
@@ -1208,3 +1207,4 @@ function start() {
 
 document.getElementById("retry").addEventListener("click", start);
 start();
+showAppLink("back-to-app");

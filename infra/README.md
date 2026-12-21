@@ -721,20 +721,17 @@ to the web app, in three steps:
 
 | | |
 |---|---|
-| The web app's `/invited` | Hosting serves it with `/app`'s and `/signed-in`'s five headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
-| The sign-in host's `/invitation` | reads the team and the token from the fragment, takes the fragment out of the address bar, and keeps it in the page alone (a reload asks for the link again); the same for the web app's challenge and state, carried on only where the challenge is 32 bytes in base64url and the state is not empty. A fragment of the invitation alone (`<team id>.<token>`, a link that names this page directly) enrols as well. Hosting serves it with a content policy that allows the host's own script, stylesheet and requests and nothing else (no service worker), and with `Cache-Control: no-store`, on every path of the site: a rule of `firebase.json` can also land on what the service answers, which is `no-store` itself, so no other value is safe there |
-| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s. An invitation of a team being deleted opens nothing and answers `{"teamDeleting":true}`, which the page shows as "This team cannot be joined now." (#433, ruling 107) |
+| The web app's `/invited` | Hosting serves it with the same five page headers (its policy keeps `frame-ancestors 'none'`; `no-store`). Of a fragment it takes only a team's id, a dot and a token of 43 characters. It makes no request |
+| The sign-in host's `/invitation` | removes the fragment from the address bar and opens the invitation only when it contains the team and token, the web app's 32-byte PKCE challenge and its 16-byte state. The page holds the fragment's values in memory. Reloading asks for the link again. Hosting serves the page with a content policy that allows the host's own scripts, stylesheets and requests and with `Cache-Control: no-store` |
+| `POST /api/invitation/open` | given the team and the token: a ceremony bound to that invitation (five minutes, single use) with the passkey options, and what the page shows (the team's name, the role, the person's name, the address, `guardianConsent` and `hasAccount`). Where no account has the address, a registration's; where one has, an assertion's, whose options name no account and list no passkey, as `begin`'s. An invitation of a team being deleted opens nothing and answers `{"teamDeleting":true}`, which the page shows as "This team is unavailable." (#433, ruling 107) |
 | `POST /api/invitation/accept` | given the browser's answer to the ceremony, and to a registration's the birth date and the country the person declared ("Who may join" below): in one transaction the ceremony is used, the invitation closed and its address cleared, and, to a registration's, the account (its address the invitation's, verified by the link, with what it declared), its first passkey, the membership (its audit row is the trigger's, naming the account as `user`), the account's security event `enrolled` and the account's pass (five minutes, no team, as `finish` makes one) are written; to an assertion's, what "Accepting with an account" says. Answers the pass and the team. A refusal makes no pass |
 
 - **What the person sees where it does not sign in.** Enrolling stands whatever comes after it:
   - the sign-in host's `team` or `code` refused or not answered after `accept`: the page says the
     passkey is saved, to sign in with it from the app, and links to the web app's origin;
-  - a link that reaches the sign-in host without a challenge (one that names the sign-in host's page
-    directly, or one the web app sent on without one) or with one that cannot be: the same, after
-    enrolling;
-  - `/invited` where the browser cannot start a sign-in (no `crypto.subtle`, the site's storage
-    refused, a digest that fails): it sends the browser on with the invitation alone, and the
-    person enrols and then signs in;
+  - an incomplete handoff to the sign-in host asks the person to reopen the invitation email;
+  - when `/invited` cannot start a sign-in, it asks the person to allow site storage or switch
+    browsers, then reopen the link in the invitation email;
   - `/invited` on an origin its table does not hold (Hosting's own addresses of the site, `www`,
     another port or scheme): it says an invitation cannot be accepted at that address and sends
     nothing anywhere. The web server plays no part, so `/invited` sends a person on to enrol
@@ -787,14 +784,14 @@ team only by an invitation to its own address.
   the passkey again under the hold, since a recovery deletes passkeys; the account named as who
   acts; the invitation closed by the one update that finds it pending; the membership with the invitation's role and person, scoped where it is
   and with the consent it carries (its audit row the trigger's, naming the account as `user`); the account's events `passkey used` and `joined`
-  (naming the team, the invitation and the passkey; "Joined a team by an invitation" on the
+  (naming the team, the invitation and the passkey; "Joined a team by invitation" on the
   account's page); the account's pass. Nothing of its other teams, its sign-ins or its other
   passkeys is touched. A refusal commits what came before it and nothing more (above). A
   membership that is ended counts: its account and person
   are not made members of the team again by an invitation while it is there.
 - **Then the page goes on as after enrolling**: `team` and `code` with the pass, back to the web
   app's `/signed-in`, signed in to the new team (ruling 101). Where they fail, the page says the
-  person is a member and to sign in from the app. **A tab of `/app` signed in to another team**
+  person is a member and to sign in from the app. **A home-page tab signed in to another team**
   (#564): `/signed-in` replaces the cookie and the mark, and that tab, which keeps the mark it
   loaded with, reloads into the new session before its next request, when it is shown again, or
   when the other tab writes the mark; it is then in the new team. The old sign-in is not ended,
@@ -1084,8 +1081,10 @@ it is in, which is a stated limit.
 **The account's page, and a change of address** (#434, "The email address, and recovery"; slice 5).
 `/account` on the sign-in host asks for one key touch (the sign-in ceremony, which gives an
 account's pass and names no team) and shows the account's address, its passkeys and its last 50
-security events, as text; a detail holds ids only (a sign-in's names its team by id). Below
-them, a new address can be asked for.
+security events as text under **Login history**. The page uses team names from sign-in to label
+enrollment, sign-in and sign-out events. It leaves out technical details and uses a general label
+when it has no team name. The page offers **Send verification email** for changing the account's
+email address. The sign-in and members pages link to it as **Your account**.
 
 | | |
 |---|---|
@@ -1229,14 +1228,16 @@ while the 14 days run (below). Its rows stay until the purge.
   deletion of either (below).
 - **Several passkeys** (#434 B2). "Your passkeys" lists each by its name ("Unnamed passkey"
   where none), when it was added and when it was last used; "10 of 10" shows only at ten, and
-  adding is not offered then. Adding asks for an optional name, then the account's passkey once
-  more, then the browser's own window; no link is mailed and no code is made. The page says how
-  to add one elsewhere: for a phone, choose the phone in that window and scan the code; for
-  another computer, sign in there with the phone first and add one there. The passkey is asked
-  for again just before the ceremony opens, so that its pass has nearly its five minutes for the
-  browser's window; where anything fails after the browser made the new passkey, the page says it
-  was not added, that the one just saved on that device does not sign in and can be deleted
-  there, and to try again. Renaming takes the
+  adding is not offered then. Adding asks for an optional name and verifies with an existing
+  passkey through the usual browser or password manager flow. **Create new passkey** then offers
+  the usual save options. If the attempt ends without a credential, the button changes to
+  **Try another device**. Pressing it opens the browser's WebAuthn chooser using security-key
+  and phone hints. The browser controls which options appear. Both attempts use the same server
+  ceremony, including its verification requirements and the list of currently registered credentials.
+  The passkey is asked for again just before the ceremony opens, so that its pass has nearly
+  its five minutes for the browser's window. If anything fails after the browser made the key,
+  the page explains that the key cannot sign in and can be deleted from the device.
+  Renaming takes the
   name alone. Removing asks once more, naming the passkey, and says that it signs the account
   out on every device; the last passkey is not offered for removal, and the page says to add
   another first (`cloud/Data/SignInDatabase.Passkeys.cs`).
@@ -1287,7 +1288,7 @@ among the account's teams where its role is owner, admin or engineer (straight o
 one), takes that team's pass from `/api/sign-in/team`, and reads the team with it. It changes
 four things: someone, invited by mail; a member's role, changed; a member, removed; and a pending
 invitation, revoked (below).
-The web app's `/app` offers "Members" to those three roles: it asks the web server for the
+The web app offers "Members" to those three roles: it asks the web server for the
 sign-in host's origin and sends the browser to `/members#team=<the team's id>`. The id is a hint
 of which team to offer first and picks nothing; no token, pass or code is in the address.
 
@@ -1321,7 +1322,7 @@ of which team to offer first and picks nothing; no token, pass or code is in the
   it, as they alone see members' addresses, which a change of address writes into the log
   (#433, ruling 100); the owner may rule otherwise. The members page shows it in a section of its
   own, closed until it is asked for and read again from its newest entry whenever the team is
-  shown afresh: newest first, 50 entries at a time, "Show older" asking for the page after the
+  shown afresh: newest first, 50 entries at a time, **Show older activity** asking for the page after the
   last entry shown (by its id: an entry's id is a version 7 UUID, so the table's key reads the
   entries in the order they were written, and no index is added); no search. The page puts words
   to each action from a fixed table and shows an action it has none for as written, never leaving
@@ -1660,24 +1661,24 @@ infra/bootstrap/support_person.sh staging list
   a replaced ended row writes its `membership removed` row just before. **Nobody is mailed** (ruling
   15): the team tells support where it asked for help.
 - **What ends it**: its end (the guard refuses from the next statement, and the team chooser drops
-  the team); "End now" on the members page, which is the removal (`/api/members/remove`: the owner
+  the team); **End access** on the members page, which is the removal (`/api/members/remove`: the owner
   or an admin, a support membership being a viewer's; never a break-glass, below), ending its sign-ins, passes and codes there;
   the person taken off the list (`remove`: the account held where it exists, the list's row `for
   update`, the account's support memberships read across teams, each team's lock in team order,
   then, as the operator, every one removed with the account's passes, codes and sign-ins in that
   team and an event `support ended` for each team); the account's deletion; the team no longer
   active. A natural end writes nothing and revokes nothing (the guard refuses by `ends_at` alone): the "made" row says until when. So a grant, whatever it replaces, first ends every pass, code and sign-in the account still holds for the team, as a removal does and in the same order (after the membership, the account held), and a sign-in of an ended grant is never admitted again. An invitation cannot bring such an account back: its acceptance refuses an account with any membership of the team, ended ones included (`MembershipOfAccountOrPerson`). A team cannot extend a
-  grant; it grants again after the end. "End now" on support that has ended or was ended by
+  grant; it grants again after the end. **End access** on support that has ended or was ended by
   someone else is no error for whoever pressed it: the page reads the team again.
-- **The page** (the block "Inferno Racing support", to an owner and an admin): Who (the list),
-  What they are to look at, For how long (hours, 24 first), then the question "Let NAME see TEAM
-  until TIME?" before anything is sent. A support membership is shown as "Inferno Racing support:
-  NAME. Why: REASON. Ends TIME." with "End now", labelled from the membership's own columns
+- **The page** shows the **Inferno Racing support** section to owners and admins. The form asks
+  for a **Support staff member**, a **Reason for access**, and a **Duration (hours)**, with 24 hours
+  selected by default. The confirmation names the person, team
+  and end time before granting read-only access. The support membership shows the staff member's
+  name, reason and end time, with **End access**, labelled from the membership's own columns
   (`support_reason`, and `by_operator`) and named by the list's latest row for the account, never
   by the person's name, which the web server can write; the account's address is shown as for any
-  member. A break-glass (`by_operator`, below) reads "Inferno Racing support: NAME, let in by
-  Inferno Racing without your team's consent." and "Only Inferno Racing can end it.", with no
-  "End now".
+  member. A break-glass (`by_operator`, below) says Inferno Racing granted emergency access without
+  the team's consent and that only Inferno Racing can end it.
 - **Races, tested with real concurrency** (`SupportLockTests`): two grants of one account (one
   grants, one is refused); a grant against the person's removal from the list, both orders (never
   a live membership of a person off the list); against the support account's deletion; against
@@ -1795,18 +1796,35 @@ infra/bootstrap/break_glass.sh staging end TEAM SUPPORT-PERSON-ID
   page takes that row, so there is no circle.
 
 **The web app's session** (#434 B2 as amended by #433, ruling 83; slice 4). The main site serves
-three pages beside its public page: `/app`; `/signed-in`, where a sign-in returns; and `/invited`,
-which an invitation's link opens and which starts a sign-in as "Sign in" does ("Enrolling by
-invitation" above). The token of
+the app at its home address (`/`), `/signed-in` for the sign-in callback, and `/invited` for
+mailed invitations. While identity is off, the home page shows the public logo and name. The
+identity API is absent in that environment, so the home page has no sign-in controls. The token of
 a sign-in lives in the `__session` cookie, which only the server reads; the page holds a mark made
 from the token and sends it with every request, and the server answers only when the two agree.
 So a cookie planted in a browser from elsewhere signs nobody in to anything: the page did not
 make that session and has no mark for it, and a request that carries two cookies is refused
 whatever its mark.
 
+The pages' entry and return paths are shown below (#765).
+
+| Page | How a person reaches it and continues |
+| --- | --- |
+| Web home `/` | Open the site, then use **Sign in**. After sign-in, **Your account** is available to every role. **Members** is available to owners, admins and engineers. |
+| Sign-in host `/` | The app opens it with its one-time sign-in request. The page also offers **Your account**, recovery and **Back to app**. |
+| Web `/signed-in` | The sign-in service returns the browser here. A successful callback returns to home. A callback that cannot finish offers a home link. |
+| Sign-in host `/account` | **Your account** opens it. It verifies the person's passkey. **Back to app** returns to home, and **Recover account** opens recovery before signing in. |
+| Sign-in host `/members` | **Members** opens it with a team hint. Passkey verification and the current membership determine access. **Back to app** returns to home. |
+| Web `/invited` and sign-in host `/invitation` | The team invitation email opens the first page, which takes the person to the second. Choose **Create passkey and join** or **Join with your passkey**. Accepting continues the sign-in, and an invalid invitation offers **Back to app**. |
+| Sign-in host `/recover` and `/recovery` | **Recover account** asks for an email. **Use a different email** opens a blank form. **Your account** opens the account page. The mailed link opens `/recovery`, where saving the replacement passkey offers a link to the app. |
+| Sign-in host `/address` | The new address's mail opens it after Account requests a change. **Back to your account** returns to Account. |
+| Operator tool `/` | The operator uses the separate IAP-protected origin documented under “The master tool”. |
+
+Ordinary navigation carries no invite token, recovery token, address-change token, sign-in code
+or pass. The callback and mailed links keep their dedicated fragments and checks.
+
 | Route | What it does |
 |---|---|
-| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table, for "Sign in" and "Members" (`/invited` holds its own table). Reads no cookie |
+| `POST /api/sign-in-host` | the sign-in host's origin, from the compiled table, for "Sign in", "Your account", and "Members" (`/invited` holds its own table). Reads no cookie |
 | `POST /api/session/create` | given the code and the verifier: asks the sign-in service for the token, sets the cookie (`__session`, `Path=/`, 90 days, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`) and answers the mark. **Never reads a cookie**; `400` when the sign-in service refuses, `503` when it cannot be reached |
 | `POST /api/session/read` | the team (id and name), the person (id and name) and the role, in one request entered through the guard |
 | `POST /api/session/end` | ends the sign-in at the sign-in service and clears the cookie; `503` with nothing cleared when the sign-in service cannot be reached. The guard is not asked |
@@ -1815,8 +1833,7 @@ whatever its mark.
   read**: exactly one `Origin`, the web origin of the compiled table, and `X-Inferno: 1`
   (`Service/ApiRoutes.cs`, the one implementation both services use). Every answer is `private,
   no-store`; none carries an `Access-Control-*` header. The routes exist only where the service
-  was told its environment and its database: production's web server has none, and its `/app`
-  says the app is not open there yet.
+  was told its environment and its database: production's web server has none while identity is off.
 - **The mark** is base64url of `SHA-256("inferno-session-mark-v1\n" || the token's 32 bytes)`;
   only `create`'s answer carries it, and it is not the hash the database keeps (the SHA-256 of the
   32 bytes alone). The page keeps it in `localStorage`; the PKCE verifier and the state are in
@@ -1824,7 +1841,7 @@ whatever its mark.
   has read them.
 - **A tab sends the mark it loaded with** (`web/session.js`). Every tab of the site shares the
   cookie and the kept mark, and another tab can sign out and in as a second team at any moment.
-  `/app` sends the mark it loaded with, never the one kept at that moment, and reloads when the
+  The home page sends the mark it loaded with, never the one kept at that moment, and reloads when the
   kept mark is no longer that one, signed out included: told at once by the browser's `storage`
   event; a tab that was asleep (frozen, or in the back-forward cache) is told nothing, so the
   page looks again whenever it is shown and before every request, which it then does not send.
@@ -1848,20 +1865,18 @@ whatever its mark.
   table's; in staging through Hosting): `/server/token` and `/server/revoke`, with no `Origin`,
   no cookie, no redirect followed, 10 seconds at most, the answer read strictly. A token, a code,
   a verifier and a mark never reach a log.
-- **The main site's page headers are on `/app`, `/signed-in`, `/invited` and the scripts and styles only**
-  (`firebase.json`): the public page `/` has an inline style and is served as before, with
-  `logo.png`, given only the first rule's two headers below.
+- **The main site's page headers are on `/`, `/signed-in`, `/invited` and the scripts and styles**
+  (`firebase.json`). The logo gets the first rule's two headers below.
 - **No service worker, on either site.** Every path of the main site that is not one of its files
   goes to the web server, so a web server that was taken over could answer a page of its own that
   registers a service worker for the whole site. In a browser that opened it, that worker would
   answer the site's pages, read what they are given (an invitation's token at `/invited`, the code
-  and the state at `/signed-in`, the session's requests from `/app`), and outlast the server's
+  and the state at `/signed-in`, the session's requests from home), and outlast the server's
   recovery until the site's data is cleared in that browser.
   - **What Hosting sends** (read on staging on 2026-12-16): a rule's headers on a file and on a service's answer
     with `200` (`/version`, `/health`); **on an error answer of either service** (`404`, `403`)
-    **none at all**; and where two rules match a page, the later rule's header, once (`/app`,
-    `/signed-in`, `/invited` and `/app.js` carry the pages' whole policy, `/` `worker-src 'none'`
-    alone). So a policy cannot stop the registration: a server that was taken over answers an
+    **none at all**; and where two rules match a page, the later rule's header, once (`/`,
+    `/signed-in`, `/invited` and `/app.js` have the full page policy in the current configuration). So a policy cannot stop the registration: a server that was taken over answers an
     error status with a page whose script registers the worker, and that page carries nothing of
     ours.
   - **What stops it**: a worker's script must come with a `2xx` status, and its
@@ -1892,7 +1907,7 @@ whatever its mark.
   What Hosting sends is read on staging after a deploy:
 
   ```sh
-  for path in / /app /signed-in /invited /app.js /version /no-such-page; do
+  for path in / /signed-in /invited /app.js /version /no-such-page; do
     echo "== $path"
     curl -sS -o /dev/null -D - "https://staging.inferno.racing$path" | grep -iE '^(HTTP/|content-security-policy|service-worker-allowed|cache-control)'
   done
@@ -1912,9 +1927,9 @@ yet):
 
 | Asked | Found |
 |---|---|
-| The main site's header rules | on `/app`, `/signed-in`, the scripts and the stylesheet: all four headers. On `/` and `/logo.png`: none of them (Hosting's own `cache-control: max-age=3600`), and `/` is the file byte for byte. A rule's source matches the clean address. `/index.html` and `/app.html` answer `301` to `/` and `/app` |
+| The main site's header rules | Hosting matched the clean address and redirected `/index.html` to `/`. Its public logo used Hosting's own `cache-control: max-age=3600`. The current configuration also gives the home page the full page policy |
 | `Set-Cookie` through Hosting | arrives: `create`'s cookie is in the browser's jar as written (host-only, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`, 90 days), and `document.cookie` is empty. A 401's clearing arrives too |
-| The whole path | `/app` signed out; "Sign in"; the sign-in page; one press there; `/signed-in`; `/app` showing the team's name, the person and "the owner". `create` `200`, `read` `200`; a reload asks `read` alone. The page keeps the mark and nothing else; no content-policy violation; every API answer `private, no-store` with no `Access-Control-*` header |
+| The whole path | App signed out; "Sign in"; the sign-in page; one press there; `/signed-in`; the app showing the team's name, the person and "the owner". `create` `200`, `read` `200`; a reload asks `read` alone. The page keeps the mark and nothing else; no content-policy violation; every API answer `private, no-store` with no `Access-Control-*` header |
 | The web server's call to the sign-in service | through Hosting, as built: `create` redeemed the code, `end` revoked the token |
 | Signing out | `end` `200`, the cookie gone, the page signed out; `read` with the old cookie and the old mark is `401` |
 | A request from another origin | the sign-in page's own content policy stops it in the browser. With that policy lifted, a request from the sign-in host's page reaches the server with the session's cookie (the two hosts are one site to a browser) and is answered `403`; the session is unharmed and still reads. From a program with no `Origin`, `403` |
@@ -1935,7 +1950,7 @@ one cause found); telling the person so is owed.
 |---|---|
 | Enrolling in Firefox 162 on Windows, the passkey kept by LastPass's extension | **refused twice**, after LastPass had saved the passkey each time: `accept` `400`, the page saying the passkey could not be saved. The passkey library refused the answer because it came without `clientExtensionResults`: the page sent the credential's own `toJSON()`, and the object an extension hands back in the browser's place writes it with that member left out. The headless walks could not see it (Chromium's own answer is whole). Each refused try left a passkey in LastPass that the server does not know, since every opening of an invitation makes a new user handle |
 | The same, with the page filling what `toJSON()` leaves out (`credentialJson` in `common.js`; `just cloud-pages-test`) | enrolled at the first press, with the same link: a refusal by the library leaves the invitation open |
-| Signing in at `/app` in that browser | twice: `create` `200`, `read` `200`, the team, "CMD" and "the owner" shown; a reload stayed signed in; signing out ended it (`end` `200`, the token revoked) |
+| Signing in from the app in that browser | twice: `create` `200`, `read` `200`, the team, "CMD" and "the owner" shown; a reload stayed signed in; signing out ended it (`end` `200`, the token revoked) |
 | Signing in on an Android phone, Firefox 161, with the one passkey enrolled | signed in and out the same way, the passkey handed over by LastPass's Android app (synced there; nothing was enrolled on the phone) |
 | An invitation's page left open for an hour | asked for a new ceremony every four minutes, a row each time: the sweep owed before production's switch is what clears them |
 | The old tab, after the invitation was accepted | `open` `400`: used |

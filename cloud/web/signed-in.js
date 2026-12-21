@@ -15,10 +15,10 @@
 "use strict";
 
 const messages = {
-  notHere: "This sign-in could not be finished here: it was started in another tab, or it has already been used.",
-  notFinished: "Your sign-in did not finish. Sign in again from the app.",
+  notHere: "Finish signing in in the tab where you started, or sign in again from the app.",
+  notFinished: "We couldn't finish signing you in. Sign in again from the app.",
   unavailable:
-    "Something went wrong on our side, so your sign-in did not finish. Wait a minute, then sign in again from the app.",
+    "The service is temporarily unavailable. In a minute, sign in again from the app.",
 };
 
 const returned = readReturn();
@@ -75,7 +75,7 @@ async function finish() {
   }
   if (answer.status === 200 && isMark(answer.body.mark)) {
     keepMark(answer.body.mark);
-    window.location.replace("/app");
+    window.location.replace("/");
     return;
   }
   stop(answer.status === 400 ? messages.notFinished : messages.unavailable);

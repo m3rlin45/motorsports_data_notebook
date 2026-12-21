@@ -73,14 +73,32 @@ async function backToApp(pass, team, request) {
   }
 }
 
-// The web app's address, where sign-in starts; null when the service does not answer.
+// The app at the origin named by the service. Navigation carries no state from this page.
 async function webApp() {
   try {
     const answer = await post("/api/web-app", {});
-    return answer.status === 200 ? answer.body.webApp : null;
+    if (answer.status !== 200) {
+      return null;
+    }
+    const origin = new URL(answer.body.webApp);
+    if (origin.origin !== answer.body.webApp || (origin.protocol !== "https:" && origin.origin !== "http://localhost:8080")) {
+      return null;
+    }
+    return origin.origin;
   } catch {
     return null;
   }
+}
+
+async function showAppLink(id) {
+  const app = await webApp();
+  if (app === null) {
+    return false;
+  }
+  const link = document.getElementById(id);
+  link.href = app;
+  link.hidden = false;
+  return true;
 }
 
 function fromBase64Url(text) {
@@ -211,7 +229,7 @@ async function openSignIn() {
 // service that did not answer.
 function beginFailure(error, unavailable) {
   return error instanceof BeginBusy
-    ? "Too many people are signing in right now. Wait a minute, then try again."
+    ? "Too many sign-in attempts. Try again in a minute."
     : unavailable;
 }
 

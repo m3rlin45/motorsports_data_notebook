@@ -12,10 +12,8 @@
 // invitation, its own PKCE challenge and its state in the fragment
 // ("invitation=<team>.<token>&challenge=…&state=…"). Enrolled, the person is then signed in as
 // sign-in.js does it: accept's answer holds the account's pass, and the team's pass, the code and
-// the way back to the web app's /signed-in follow (backToApp). A link mailed before, opened here
-// directly ("<team>.<token>"), and one that came without a usable challenge, accept only, as does
-// an acceptance whose later steps fail: the page then says the passkey is saved, or the team
-// joined, and links to the app, where the person signs in. Nothing undoes the acceptance.
+// the way back to the web app's /signed-in follow (backToApp). When those later steps fail, the
+// page says the passkey is saved or the team joined and links to the app to finish signing in.
 //
 // The fragment is never sent to a server by the browser; it is read here, taken out of the
 // address bar at once, kept in this page alone (no storage: a reload asks for the link again),
@@ -25,26 +23,26 @@
 
 const messages = {
   noLink:
-    "This page opens from the link in your invitation. Open the link from your invitation again.",
+    "Open the link from your invitation email.",
   noPasskeys:
-    "This browser cannot save a passkey. Open the link on a recent phone or computer, in its usual browser.",
+    "This browser cannot save a passkey. Open the link in another browser or on another device.",
   unusable:
-    "This invitation link has already been used or has expired. Ask your team for a new invitation.",
-  teamDeleting: "This team cannot be joined now.",
+    "This invitation link is no longer valid. Ask your team for a new invitation.",
+  teamDeleting: "This team is unavailable.",
   cancelled:
-    "The passkey was not saved: it was cancelled, or took too long. Press the button to try again.",
-  notSaved: "The passkey could not be saved. Press the button to try again.",
-  pressAgain: "Press the button again to save your passkey.",
-  unavailable: "Something went wrong on our side. Wait a minute, then try again.",
+    "Passkey setup was canceled or timed out. Try again.",
+  notSaved: "We couldn't save your passkey. Try again.",
+  pressAgain: "Select Create passkey and join again.",
+  unavailable: "The service is temporarily unavailable. Try again in a minute.",
 };
 
 // Where an account has the invitation's address: the same steps, with that account's passkey.
 const withAccount = {
   cancelled:
-    "The invitation was not accepted: the passkey was cancelled, or took too long. Press the button to try again.",
+    "Passkey verification was canceled or timed out. Try accepting the invitation again.",
   notJoined:
-    "That passkey could not accept the invitation. Use the passkey of your account at this address, then try again. If your address has changed since you were invited, ask for a new invitation to it. An account must also be old enough for the invitation: 13 for any team, 16 unless a parent or guardian has agreed, 18 to own a team.",
-  pressAgain: "Press the button again to use your passkey.",
+    "We couldn't accept this invitation. Use a passkey for the account at the invited email address. If your email address changed, ask for a new invitation. You must be at least 13 to join, have a parent or guardian's consent if you're under 16, and be at least 18 to own a team.",
+  pressAgain: "Select Join with your passkey again.",
 };
 
 // Why a new account cannot join by the invitation, in plain words: the page's own check, before
@@ -52,11 +50,11 @@ const withAccount = {
 const declaring = {
   noBirthDate: "Enter your date of birth.",
   noCountry: "Choose the country where you live.",
-  notOffered: "Inferno Racing is not offered where you live, so this invitation cannot be accepted.",
-  underAccount: "You must be 13 or older to have an account on Inferno Racing, so this invitation cannot be accepted.",
-  underOwner: "You must be 18 or older to own a team, and this invitation is to own one, so it cannot be accepted.",
+  notOffered: "Inferno Racing is unavailable in your country.",
+  underAccount: "You must be at least 13 to have an Inferno Racing account.",
+  underOwner: "You must be at least 18 to accept an invitation to own a team.",
   underConsent:
-    "If you are under 16, you can join only when whoever invited you has said that a parent or guardian agrees, and this invitation does not say so. Ask them for a new invitation once a parent or guardian has agreed.",
+    "You need a parent or guardian's consent to join before age 16. Once you have consent, ask the person who invited you for a new invitation that confirms it.",
 };
 
 // The ages that decide who may join (the service's Ages): 13 for an account, 16 to join without a
@@ -185,30 +183,30 @@ function mode(hasAccount) {
   if (!hasAccount) {
     fillCountries();
   }
-  document.getElementById("save").textContent = hasAccount ? "Use your passkey" : "Save a passkey";
+  document.getElementById("save").textContent = hasAccount ? "Join with your passkey" : "Create passkey and join";
 }
 
 const link = readLink();
 
-// The team and the token, and the app's request (appRequest) where the web app sent one; null
-// where the fragment holds no invitation. A fragment with parameters is the web app's; one
-// without is a link mailed before, the invitation alone.
+// The team and token together with the web app's challenge and state. A fragment without a
+// complete handoff does not open an invitation.
 function readLink() {
   const fragment = window.location.hash.slice(1);
   if (fragment !== "") {
     window.history.replaceState(null, "", window.location.pathname);
   }
-  const given = fragment.includes("=") ? new URLSearchParams(fragment) : null;
-  const invitation = given === null ? fragment : (given.get("invitation") ?? "");
-  const dot = invitation.indexOf(".");
-  if (dot <= 0 || dot === invitation.length - 1) {
+  const given = new URLSearchParams(fragment);
+  const invitation = given.get("invitation") ?? "";
+  const request = appRequest(given);
+  const parts = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/i.exec(invitation);
+  if (given.size !== 3 || parts === null || request === null) {
     return null;
   }
-  return {
-    team: invitation.slice(0, dot),
-    token: invitation.slice(dot + 1),
-    request: given === null ? null : appRequest(given),
-  };
+  // The app generates unpadded base64url for a 32-byte challenge and a 16-byte state.
+  if (!/[AEIMQUYcgkosw048]$/.test(request.challenge) || !/^[A-Za-z0-9_-]{21}[AQgw]$/.test(request.state)) {
+    return null;
+  }
+  return { team: parts[1], token: parts[2], request };
 }
 
 // Whether the service said the invitation's team is being deleted (#433, ruling 107): it cannot be
@@ -257,12 +255,14 @@ const keeper = keepCeremony({
   open,
   ready() {
     show("opening", false);
+    show("back-to-app", false);
     show("invited", true);
   },
   refused() {
     show("opening", false);
     show("invited", false);
     problem(teamDeleting ? messages.teamDeleting : messages.unusable);
+    showAppLink("back-to-app");
   },
   failed() {
     show("opening", false);
@@ -305,13 +305,11 @@ async function accept(used, credential) {
   }
   if (answered.status === 200) {
     show("invited", false);
-    if (link.request !== null) {
-      show("going", true);
-      if ((await backToApp(answered.body.pass, answered.body.team, link.request)) === 200) {
-        return undefined;
-      }
-      show("going", false);
+    show("going", true);
+    if ((await backToApp(answered.body.pass, answered.body.team, link.request)) === 200) {
+      return undefined;
     }
+    show("going", false);
     return saved(used.hasAccount);
   }
   if (answered.status !== 400) {
@@ -346,11 +344,13 @@ function start() {
   if (link === null) {
     show("opening", false);
     problem(messages.noLink);
+    showAppLink("back-to-app");
     return;
   }
   if (!passkeysAvailable()) {
     show("opening", false);
     problem(messages.noPasskeys);
+    showAppLink("back-to-app");
     return;
   }
   keeper.renew();

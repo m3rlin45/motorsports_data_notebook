@@ -13,43 +13,39 @@
   <body>
     <main>
       <h1>Inferno Racing</h1>
-      <p id="opening">Getting sign-in ready…</p>
+      <p id="opening">Preparing sign-in…</p>
       <noscript><p class="problem">This page needs JavaScript to sign in with a passkey.</p></noscript>
 
       <section id="ready" hidden>
-        <p>
-          Sign in with your passkey to see your account: its email address, its passkeys, and what
-          has happened to it. Your phone or computer will ask for your fingerprint, your face or its screen
-          lock.
-        </p>
+        <p>Sign in to manage your email and passkeys and view your login history.</p>
         <button id="sign-in" type="button">Sign in with a passkey</button>
+        <a id="recover-account" href="/recover">Recover account</a>
       </section>
 
-      <p id="reading" hidden>Opening your account…</p>
+      <p id="reading" hidden>Loading your account…</p>
 
       <section id="account" class="account" hidden>
         <dl>
-          <dt>Email</dt>
+          <dt>Email address</dt>
           <dd id="address"></dd>
         </dl>
 
         <section id="asking" class="asking">
           <p>
-            To change it, give the new address. A link is mailed to it, and the address changes
-            only when the link is opened and this account's passkey confirms it. The old address is
-            then told.
+            Open the link we send to your new email address and confirm with your passkey.
+            We’ll notify your old address once the change is complete.
           </p>
-          <label for="new-address">New email</label>
+          <label for="new-address">New email address</label>
           <input id="new-address" type="email" autocomplete="email" maxlength="254" required>
-          <button id="ask" type="button">Mail a link to the new address</button>
+          <button id="ask" type="button">Send verification email</button>
         </section>
 
         <p id="sending" hidden>Sending…</p>
 
         <p id="asked" hidden>
-          If the address can be given to this account, a link is on its way to it. It works once,
-          within 30 minutes. If nothing arrives in a few minutes, look in spam, then ask again (at
-          most 3 links a day).
+          If we can use that address for your account, you’ll receive a link. It works once and
+          expires after 30 minutes. Check spam before trying again. You can request up to 3
+          links in 24 hours.
         </p>
 
         <h2>Your passkeys</h2>
@@ -59,18 +55,18 @@
         <section id="renaming" class="question" hidden>
           <label for="rename-name">New name for <span id="rename-what"></span></label>
           <input id="rename-name" type="text" autocomplete="off" maxlength="60">
-          <button id="rename-do" type="button">Save the name</button>
+          <button id="rename-do" type="button">Save name</button>
           <button id="rename-keep" type="button" class="begin">Cancel</button>
         </section>
 
         <section id="removing" class="question" hidden>
           <p>
-            Remove <strong id="remove-what"></strong>? It will no longer sign in. Removing it also
-            signs this account out on every phone and computer, so that a lost one is signed out
-            too; sign in again with a passkey you keep. Your passkey is asked for once more.
+            Remove <strong id="remove-what"></strong>? This disables the passkey and signs you out
+            on all devices. Confirm with your passkey, then sign in again with one of your
+            remaining passkeys.
           </p>
           <button id="remove-do" type="button">Remove this passkey</button>
-          <button id="remove-keep" type="button" class="begin">Keep it</button>
+          <button id="remove-keep" type="button" class="begin">Cancel</button>
         </section>
         <p id="removing-wait" hidden>Removing…</p>
 
@@ -78,41 +74,35 @@
           <button id="add" type="button" class="begin">Add a passkey…</button>
           <div id="add-question" hidden>
             <p>
-              Another passkey lets you sign in when this phone or computer is lost: on another phone,
-              another computer, or a security key. You can give it a name, so that you know it
-              later.
-            </p>
-            <p>
-              Your passkey is asked for once more; then your browser opens its own window to make
-              the new one. For a phone, choose the phone in that window and scan the code it shows
-              with the phone's camera. For another computer, sign in there with your phone first,
-              then add one there.
+              First verify with an existing passkey. Then choose where to save the new one.
+              If the first attempt doesn’t work, choose Try another device to use a phone or
+              security key.
             </p>
             <label for="add-name">Name (you can leave it empty)</label>
             <input id="add-name" type="text" autocomplete="off" maxlength="60">
-            <button id="add-confirm" type="button">Go on with my passkey</button>
-            <button id="add-make" type="button" hidden>Make the new passkey</button>
+            <button id="add-confirm" type="button">Verify with existing passkey</button>
+            <button id="add-make" type="button" hidden>Create new passkey</button>
             <button id="add-keep" type="button" class="begin">Cancel</button>
           </div>
           <p id="adding-wait" hidden>Working…</p>
         </section>
         <p id="passkey-done" class="done" hidden></p>
         <section id="teams-deleting" class="deleting-teams" hidden>
-          <h2>Teams you are deleting</h2>
+          <h2>Teams scheduled for deletion</h2>
           <ul id="deleting-list" class="people"></ul>
           <div id="team-question" class="leaving" hidden>
             <p id="team-question-text"></p>
-            <label id="team-name-label" for="team-name" hidden>Type the team's name to purge it within the hour.</label>
+            <label id="team-name-label" for="team-name" hidden>Type the team's name, then confirm with your passkey.</label>
             <input id="team-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" hidden>
             <button id="team-do" type="button" hidden></button>
-            <button id="team-keep" type="button" class="begin">Leave it as it is</button>
+            <button id="team-keep" type="button" class="begin">Cancel</button>
           </div>
           <p id="team-moving" hidden>Working…</p>
           <p id="team-moved" class="done" hidden></p>
         </section>
 
-        <h2>What has happened to your account</h2>
-        <p id="no-events" hidden>Nothing yet.</p>
+        <h2>Login history</h2>
+        <p id="no-events" hidden>No account activity yet.</p>
         <ol id="events" class="events"></ol>
 
         <h2>Delete this account</h2>
@@ -120,19 +110,18 @@
           <button id="leave" type="button" class="begin">Delete this account…</button>
           <div id="leave-question" hidden>
             <p>
-              This cannot be undone. What goes, at once: this account, its email address, its
-              passkeys and its sign-ins on every phone and computer; its place in every team it is
-              in; and the invitations it sent that nobody has taken up yet.
+              Deleting your account permanently removes your email address, passkeys, login history, and
+              team memberships. It signs you out on all devices and revokes the pending invitations you sent.
             </p>
             <p>
-              What stays is each team's: your name in its records, and what you did in the team. An
-              account that owns a team is not deleted: hand the team over to another member first.
+              Each team keeps its records, including your name and contributions. Transfer ownership
+              of every team you own before deleting your account.
             </p>
             <p>
-              Where you changed your email address, each team's log keeps the old and the new one
-              for up to 180 days after the change.
+              If you changed your email address, your teams' activity logs keep the old and new
+              addresses for up to 180 days from the change.
             </p>
-            <label for="leave-word">Type delete to go on. Your passkey is asked for once more.</label>
+            <label for="leave-word">Type delete, then confirm with your passkey.</label>
             <input id="leave-word" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20">
             <button id="leave-do" type="button" hidden>Delete my account</button>
             <button id="leave-keep" type="button" class="begin">Keep my account</button>
@@ -142,12 +131,12 @@
       </section>
 
       <p id="deleted" class="done" hidden>
-        Your account is deleted. Its passkeys no longer sign in: you can remove them from your phone
-        or computer.
+        Your account has been deleted. You can remove its passkeys from wherever you saved them.
       </p>
 
       <p id="problem" class="problem" role="alert" hidden></p>
       <button id="retry" type="button" hidden>Try again</button>
+      <p class="aside"><a id="back-to-app" hidden>Back to app</a></p>
     </main>
   </body>
 </html>

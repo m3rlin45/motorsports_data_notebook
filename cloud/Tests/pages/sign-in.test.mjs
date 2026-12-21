@@ -97,6 +97,7 @@ async function signedIn(finished, more = {}) {
   const context = {
     atob,
     btoa,
+    URL,
     URLSearchParams,
     console,
     setTimeout: () => 0,
@@ -145,15 +146,15 @@ test("a team being deleted is listed under the teams to pick, with no button, an
   assert.equal(page.shown("teams"), true);
   assert.equal(page.shown("teams-question"), true);
   assert.equal(page.shown("no-team"), false);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
   const items = page.found.get("team-list").children;
   assert.equal(items.length, 3);
   assert.equal(items[0].children[0].tag, "button");
   assert.equal(items[1].className, "deleting");
-  assert.equal(textOf(items[1]), "<b>Bravo</b>: you are deleting it. Restore it on your account page.");
+  assert.equal(textOf(items[1]), "<b>Bravo</b> is scheduled for deletion. Restore team");
   assert.equal(items[1].children[0].textContent, "<b>Bravo</b>");
   assert.equal(items[1].children[2].href, "/account");
-  assert.equal(textOf(items[2]), "Charlie Racing: being deleted by its owner.");
+  assert.equal(textOf(items[2]), "Charlie Racing is scheduled for deletion by its owner.");
   assert.equal(page.found.get("team-list").querySelectorAll("button").length, 1);
 });
 
@@ -163,15 +164,15 @@ test("an account whose one team is being deleted is shown it, not told it has no
   assert.equal(page.shown("no-team"), false);
   assert.equal(page.shown("teams"), true);
   assert.equal(page.shown("teams-question"), false);
-  assert.equal(page.text("team-list"), "Alpha Racing: you are deleting it. Restore it on your account page.");
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+  assert.equal(page.text("team-list"), "Alpha Racing is scheduled for deletion. Restore team");
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
 });
 
 test("one team to pick and one being deleted: the list is shown and nothing is picked for the account", async () => {
   const page = await signedIn({ teams: [{ id: alpha, name: "Alpha Racing", role: "owner" }], deleting: [{ name: "Bravo Racing", own: false }] });
 
   assert.equal(page.shown("teams"), true);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
 });
 
 test("one team and none being deleted is picked at once; none at all is no team", async () => {
@@ -179,7 +180,7 @@ test("one team and none being deleted is picked at once; none at all is no team"
     { teams: [{ id: alpha, name: "Alpha Racing", role: "owner" }], deleting: [] },
     { "/api/sign-in/team": answer(400) },
   );
-  assert.deepEqual(one.paths(), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/sign-in/team", "/api/sign-in/begin"]);
+  assert.deepEqual(one.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish", "/api/sign-in/team", "/api/sign-in/begin"]);
 
   const none = await signedIn({ teams: [], deleting: [] });
   assert.equal(none.shown("no-team"), true);

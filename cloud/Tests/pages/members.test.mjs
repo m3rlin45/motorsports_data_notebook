@@ -85,6 +85,7 @@ function load(page, { hash = "", answers = {}, get, now = () => 0 } = {}) {
   const context = {
     atob,
     btoa,
+    URL,
     URLSearchParams,
     console,
     Date: class extends Date {
@@ -261,12 +262,12 @@ async function signedIn(teams, answers = {}, hash = "") {
 
 test("a begin the service turned away as busy says so, and one that failed says it went wrong; each offers the retry", async () => {
   for (const [status, said] of [
-    [503, /Too many people are signing in right now/],
-    [500, /Something went wrong on our side/],
+    [503, /Too many sign-in attempts/],
+    [500, /The service is temporarily unavailable/],
   ]) {
     const page = load("members", { answers: { "/api/sign-in/begin": answer(status, { error: "busy" }) } });
     await settle();
-    assert.deepEqual(page.paths(), ["/api/sign-in/begin"]);
+    assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app"]);
     assert.match(page.text("problem"), said);
     assert.equal(page.shown("retry"), true);
   }
@@ -278,9 +279,9 @@ test("an owner's one team is read with its pass, and every member and invitation
     { id: bravo, name: "Bravo Racing", role: "driver" },
   ]);
 
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish", "/api/sign-in/team", "/api/members/read"]);
-  assert.deepEqual(page.sent[2].body, { pass, team: alpha });
-  assert.deepEqual(page.sent[3].body, { pass: teamPass });
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish", "/api/sign-in/team", "/api/members/read"]);
+  assert.deepEqual(page.sent[3].body, { pass, team: alpha });
+  assert.deepEqual(page.sent[4].body, { pass: teamPass });
   assert.equal(page.shown("ready"), false);
   assert.equal(page.shown("teams"), false);
   assert.equal(page.shown("team"), true);
@@ -298,12 +299,12 @@ test("an owner's one team is read with its pass, and every member and invitation
   // The team's words are a text node's text, never markup.
   assert.equal(members[1].children[0].tag, "strong");
   assert.equal(members[1].children[0].textContent, markup);
-  assert.match(textOf(members[1]), /, scoped/);
+  assert.match(textOf(members[1]), /, limited access/);
   assert.match(textOf(members[1]), /Not active in the last 30 days/);
   assert.match(textOf(members[1]), /Account recovered by email /);
   // A support membership is labelled from the membership and named by the support list.
   assert.equal(members[2].children[0].textContent, "Inferno Racing support: Sam.");
-  assert.match(textOf(members[2]), /^Inferno Racing support: Sam\. Why: <b>Looking<\/b> into a report\. Ends .+\.sam@example\.com/);
+  assert.match(textOf(members[2]), /^Inferno Racing support: Sam\. Reason: <b>Looking<\/b> into a report\. Ends .+\.sam@example\.com/);
   assert.doesNotMatch(textOf(members[2]), /Inferno Racing support \(Sam\)/);
   assert.match(textOf(members[2]), /Not active in the last 30 days/);
 
@@ -312,8 +313,8 @@ test("an owner's one team is read with its pass, and every member and invitation
   assert.match(textOf(invitations[0]), /^pat@example\.com as an engineer/);
   assert.match(textOf(invitations[0]), /For <img src=x onerror=alert\(1\)>/);
   assert.match(textOf(invitations[0]), /Invited by Ada Owner/);
-  assert.doesNotMatch(textOf(invitations[0]), /scoped|under 16/);
-  assert.match(textOf(invitations[1]), /^kim@example\.com as a viewer, scoped, under 16 with a parent or guardian agreeing/);
+  assert.doesNotMatch(textOf(invitations[0]), /limited access|under 16/);
+  assert.match(textOf(invitations[1]), /^kim@example\.com as a viewer, limited access, under 16 with parent or guardian consent/);
   assert.doesNotMatch(textOf(invitations[1]), /For |Invited by /);
   const expires = invitations[1].children.at(-1).children.find((each) => each.tag === "time");
   assert.equal(expires.dateTime, "2026-12-20T12:00:00+00:00");
@@ -343,7 +344,7 @@ test("a team's id in the fragment is offered first and picks nothing; the teams 
   );
 
   assert.deepEqual(page.replaced, ["/members"]);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
   assert.equal(page.shown("teams"), true);
   const buttons = page.found.get("team-list").children.map((item) => item.children[0]);
   assert.deepEqual(
@@ -355,7 +356,7 @@ test("a team's id in the fragment is offered first and picks nothing; the teams 
   await settle();
 
   assert.ok(buttons.every((button) => button.disabled));
-  assert.deepEqual(page.sent[2].body, { pass, team: alpha });
+  assert.deepEqual(page.sent.at(-2).body, { pass, team: alpha });
   assert.equal(page.text("team-name"), "Alpha Racing");
 });
 
@@ -380,7 +381,21 @@ test("an account that is no owner, admin or engineer of any team is told so and 
   const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "driver" }]);
 
   assert.equal(page.shown("no-team"), true);
-  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/sign-in/finish"]);
+  assert.deepEqual(page.paths(), ["/api/sign-in/begin", "/api/web-app", "/api/sign-in/finish"]);
+});
+
+test("members offers a safe return to the canonical app before verification", async () => {
+  const page = load("members", {
+    answers: {
+      "/api/sign-in/begin": answer(200, { ceremony: "c-1", options }),
+      "/api/web-app": answer(200, { webApp: "https://staging.inferno.racing" }),
+    },
+  });
+  await settle();
+  assert.equal(page.shown("ready"), true);
+  assert.equal(page.shown("back-to-app"), true);
+  assert.equal(page.found.get("back-to-app").href, "https://staging.inferno.racing");
+  assert.deepEqual(page.sent.at(-1).body, {});
 });
 
 test("a read refused says this team's members cannot be shown and asks for the press again", async () => {
@@ -389,7 +404,7 @@ test("a read refused says this team's members cannot be shown and asks for the p
 
     assert.equal(page.shown("team"), false);
     assert.equal(page.shown("reading"), false);
-    assert.equal(page.text("problem"), "This team's members cannot be shown. Sign in again to go on.");
+    assert.equal(page.text("problem"), "We couldn't open the team. Sign in again to continue.");
     assert.equal(page.shown("ready"), true);
     assert.equal(page.paths().at(-1), "/api/sign-in/begin");
   }
@@ -399,7 +414,7 @@ test("a read the service could not answer says so", async () => {
   const page = await signedIn([{ id: alpha, name: "Alpha Racing", role: "owner" }], { "/api/members/read": answer(503, { error: "unavailable" }) });
 
   assert.equal(page.shown("team"), false);
-  assert.match(page.text("problem"), /Something went wrong on our side/);
+  assert.match(page.text("problem"), /The service is temporarily unavailable/);
 });
 
 
@@ -440,7 +455,7 @@ test("ask puts the words, as text, and two buttons into the entry, the focus on 
   assert.equal(words.textContent, "Remove " + markup + "?");
   assert.equal(words.children.length, 0);
   assert.deepEqual([yes.tag, yes.textContent, yes.className], ["button", "Remove", ""]);
-  assert.deepEqual([no.tag, no.textContent, no.className], ["button", "Leave it", "second"]);
+  assert.deepEqual([no.tag, no.textContent, no.className], ["button", "Cancel", "second"]);
   assert.equal(focused, no);
 });
 
@@ -505,7 +520,7 @@ test("a step refused and a pass at its end are told alike, with the way to sign 
     assert.equal(page.paths().filter((path) => path === "/api/members/step").length, clock === 0 ? 1 : 0);
     told.push(page.text("problem"));
   }
-  assert.equal(told[0], "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(told[0], "We couldn't make that change. Sign in again to see the latest team information.");
   assert.equal(told[1], told[0]);
 });
 
@@ -520,7 +535,7 @@ test("a step done whose reading again is refused takes the team off the page and
   await settle();
 
   assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "This team's members cannot be shown. Sign in again to go on.");
+  assert.equal(page.text("problem"), "We couldn't open the team. Sign in again to continue.");
   assert.equal(page.shown("ready"), true);
 });
 
@@ -530,7 +545,7 @@ test("a step the service could not answer says so, and the team is read again", 
   await page.context.change("/api/members/step", {}, "Removed.");
   await settle();
 
-  assert.match(page.text("problem"), /Something went wrong on our side/);
+  assert.match(page.text("problem"), /The service is temporarily unavailable/);
   assert.equal(page.paths().at(-1), "/api/members/read");
   assert.equal(page.shown("team"), true);
   assert.equal(page.shown("done"), false);
@@ -560,17 +575,17 @@ test("Revoke asks in the entry, naming the address, the role and the person, and
   const [words, yes, no] = question(entry).children;
   assert.equal(
     words.textContent,
-    "Revoke the invitation to pat@example.com as an engineer, for " + markup + "? " +
-      "The link in its email will no longer open anything, and nobody can join this team with it."
+    "Revoke the invitation for pat@example.com to join as an engineer, for " + markup + "? " +
+      "The invitation link will stop working."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Revoke the invitation", "Leave it"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Revoke invitation", "Cancel"]);
 
   yes.fire("click");
   await settle();
 
   assert.deepEqual(page.paths().slice(-2), ["/api/members/invitation/revoke", "/api/members/read"]);
   assert.deepEqual(page.sent.at(-2).body, { invitation: "i-1", pass: teamPass });
-  assert.equal(page.text("done"), "The invitation to pat@example.com is revoked.");
+  assert.equal(page.text("done"), "Invitation revoked for pat@example.com.");
 });
 
 // --- Removing a member ---
@@ -581,7 +596,7 @@ test("the owner may remove every member but the owner; an admin an engineer, a d
   const owner = await opened();
   assert.deepEqual(
     owner.found.get("members").children.map((entry) => removeOf(entry)?.textContent ?? null),
-    [null, "Remove", "End now"]
+    [null, "Remove", "End access"]
   );
 
   const plain = { supportReason: null, endsAt: null, supportName: null };
@@ -611,18 +626,17 @@ test("Remove asks in the entry, naming the person, the address and the team, and
   const [words, yes, no] = question(entry).children;
   assert.equal(
     words.textContent,
-    "Remove Sam Support (sam@example.com) from Alpha Racing? Their sign-ins to the team end at once, and the team's pending " +
-      "invitations to them, and those they sent to others, are revoked. Their account stays theirs, and they can " +
-      "be invited again."
+    "Remove Sam Support (sam@example.com) from Alpha Racing? This signs them out of the team immediately and revokes any pending invitations " +
+      "they sent or received for this team. You can invite them again later."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Remove Sam Support", "Leave it"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Remove Sam Support", "Cancel"]);
 
   yes.fire("click");
   await settle();
 
   assert.deepEqual(page.paths().slice(-2), ["/api/members/remove", "/api/members/read"]);
   assert.deepEqual(page.sent.at(-2).body, { membership: "m-3", pass: teamPass });
-  assert.equal(page.text("done"), "Sam Support is removed.");
+  assert.equal(page.text("done"), "Sam Support was removed from Alpha Racing.");
 });
 
 test("a member with no address is named alone, put in as text", async () => {
@@ -720,17 +734,17 @@ test("Change role offers the other roles; a role pressed asks in the entry, nami
       ["Make them an admin", ""],
       ["Make them an engineer", ""],
       ["Make them a viewer", ""],
-      ["Leave it", "second"],
+      ["Cancel", "second"],
     ]
   );
   await pressIn(actions, "Make them a viewer");
   const [words, yes, no] = question(entry).children;
   assert.equal(
     words.textContent,
-    markup + " (dan@example.com) will be a viewer of this team instead of a driver. " +
-      "They stay signed in, and their next step in the app is taken as a viewer."
+    "Change " + markup + " (dan@example.com) from a driver to a viewer? " +
+      "They will stay signed in. The new role applies to their next action."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Yes, make them a viewer", "Leave it"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Confirm role change", "Cancel"]);
   assert.deepEqual(
     actions.children.map((each) => each.textContent),
     ["Change role"]
@@ -743,17 +757,17 @@ test("Change role offers the other roles; a role pressed asks in the entry, nami
   assert.deepEqual(page.paths().slice(-2), ["/api/members/role", "/api/members/read"]);
   assert.deepEqual(page.sent.at(-2).body, { membership: "m-d", role: "viewer", pass: teamPass });
   assert.match(textOf(roleEntry(page, markup)), /, a viewer/);
-  assert.equal(page.text("done"), markup + " is a viewer now.");
+  assert.equal(page.text("done"), markup + " is now a viewer.");
 });
 
-test("an admin who would make someone an admin is told first that they cannot take it back; Leave it offers Change role again and sends nothing", async () => {
+test("an admin who would make someone an admin is told first that they cannot take it back; Cancel offers Change role again and sends nothing", async () => {
   const page = await openedAsRole("admin");
   const entry = roleEntry(page, "Eve Engineer");
   const actions = roleActionsOf(entry);
 
   await pressIn(actions, "Change role");
   await pressIn(actions, "Make them an admin");
-  assert.match(question(entry).children[0].textContent, / You cannot take this back: only the owner can change an admin's role\.$/);
+  assert.match(question(entry).children[0].textContent, / Only the team owner can change an admin's role\.$/);
 
   await pressIn(actions, "Change role");
   await pressIn(actions, "Make them a driver");
@@ -761,7 +775,7 @@ test("an admin who would make someone an admin is told first that they cannot ta
   question(entry).children[2].fire("click");
   assert.equal(question(entry), undefined);
   await pressIn(actions, "Change role");
-  await pressIn(actions, "Leave it");
+  await pressIn(actions, "Cancel");
   assert.deepEqual(
     actions.children.map((each) => each.textContent),
     ["Change role"]
@@ -778,7 +792,7 @@ test("a change of role refused is told as every refused step is, with the way to
   await settle();
 
   assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(page.text("problem"), "We couldn't make that change. Sign in again to see the latest team information.");
   assert.equal(page.paths().at(-1), "/api/sign-in/begin");
 });
 
@@ -789,17 +803,18 @@ test("the question says what else a change takes away: the limit of a scoped mem
     await pressIn(roleActionsOf(entry), "Change role");
     await pressIn(roleActionsOf(entry), "Make them " + role);
     const words = question(entry).children[0].textContent;
-    return words.slice(words.indexOf(" taken as ") + " taken as ".length + role.length + 1);
+    const applies = "The new role applies to their next action.";
+    return words.slice(words.indexOf(applies) + applies.length);
   };
-  const unscoped = " They will see all of the team's data: the limit on what they see is taken away.";
+  const unscoped = " Their access restrictions will be removed and they will be able to see all team data.";
 
   assert.equal(await asked("Eve Engineer", "an admin"), unscoped);
-  assert.equal(await asked("Eve Engineer", "a driver"), " Any pending invitations they made are revoked: a driver invites nobody.");
+  assert.equal(await asked("Eve Engineer", "a driver"), " Any pending invitations they sent will be revoked because drivers can't invite anyone.");
   assert.equal(
     await asked("Abe Admin", "an engineer"),
-    " Any pending invitations they made to be an admin or an engineer are revoked: an engineer invites drivers and viewers alone."
+    " Any pending invitations they sent to be an admin or an engineer will be revoked because engineers can invite only drivers and viewers."
   );
-  assert.equal(await asked("Abe Admin", "a viewer"), " Any pending invitations they made are revoked: a viewer invites nobody.");
+  assert.equal(await asked("Abe Admin", "a viewer"), " Any pending invitations they sent will be revoked because viewers can't invite anyone.");
   assert.equal(await asked(markup, "an admin"), "");
   assert.equal(await asked(markup, "a viewer"), "");
   assert.equal(await asked("Val Viewer", "an engineer"), "");
@@ -839,7 +854,7 @@ const openedToInvite = (role, answers = {}) =>
     ...answers,
   });
 
-// The invite block's form opened, its fields filled, and Go on pressed.
+// The invite block's form opened, its fields filled, and Continue pressed.
 const inviteGoOn = async (page, { address = "", role = null, person = null, name = "", scoped = false, consent = false }) => {
   const entry = page.found.get("invite-entry");
   if (findIn(entry, (each) => each.id === "invite-address") === undefined) {
@@ -856,7 +871,7 @@ const inviteGoOn = async (page, { address = "", role = null, person = null, name
   byId(page, "invite-name").value = name;
   byId(page, "invite-scoped").checked = scoped;
   byId(page, "invite-consent").checked = consent;
-  await pressIn(entry.children[1], "Go on");
+  await pressIn(entry.children[1], "Continue");
   return entry;
 };
 
@@ -887,7 +902,7 @@ test("the invite block is offered as each role invites: the roles it may give, a
   assert.equal(page.shown("invite-part"), false);
 });
 
-test("Go on asks in the block, naming the person, the address, the team and the role, and sends nothing until Send the invitation; then the invitation is sent with the kept pass and the team read again", async () => {
+test("Continue asks in the block, naming the person, the address, the team and the role, and sends nothing until Send invitation; then the invitation is sent with the kept pass and the team read again", async () => {
   const page = await openedToInvite("owner", { "/api/members/invite": answer(200, { invited: true }) });
 
   const entry = await inviteGoOn(page, { address: " dee@example.com ", role: "driver", name: markup });
@@ -895,10 +910,9 @@ test("Go on asks in the block, naming the person, the address, the team and the 
   const [words, yes, no] = question(entry).children;
   assert.equal(
     words.textContent,
-    "Invite " + markup + " (dee@example.com) to Alpha Racing as a driver? An email with a link goes to that address now. " +
-      "The link works once, within 7 days: they open it, then use a passkey to join the team."
+    "Invite " + markup + " (dee@example.com) to Alpha Racing as a driver? They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join."
   );
-  assert.deepEqual([yes.textContent, no.textContent], ["Send the invitation", "Leave it"]);
+  assert.deepEqual([yes.textContent, no.textContent], ["Send invitation", "Cancel"]);
   assert.equal(focused, no);
   assert.equal(page.paths().includes("/api/members/invite"), false);
 
@@ -907,14 +921,14 @@ test("Go on asks in the block, naming the person, the address, the team and the 
 
   assert.deepEqual(page.paths().slice(-2), ["/api/members/invite", "/api/members/read"]);
   assert.deepEqual(page.sent.at(-2).body, { address: "dee@example.com", role: "driver", person: null, name: markup, scoped: false, guardianConsent: false, pass: teamPass });
-  assert.equal(page.text("done"), "An invitation is on its way to dee@example.com.");
+  assert.equal(page.text("done"), "Invitation sent to dee@example.com.");
   assert.deepEqual(page.found.get("invite-entry").children.map((each) => textOf(each)), ["Invite someone"]);
   // What it said goes when the form is opened again.
   await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
   assert.equal(page.shown("done"), false);
 });
 
-test("one of the team's people picked hides the name, and is sent by id with no name; Leave it in the form puts the button back and sends nothing", async () => {
+test("one of the team's people picked hides the name, and is sent by id with no name; Cancel in the form puts the button back and sends nothing", async () => {
   const page = await openedToInvite("admin", { "/api/members/invite": answer(200, { invited: true }) });
 
   const entry = await inviteGoOn(page, { address: "fay@example.com", role: "viewer", person: "p-f", name: "typed then hidden" });
@@ -925,7 +939,7 @@ test("one of the team's people picked hides the name, and is sent by id with no 
   assert.deepEqual(page.sent.at(-2).body, { address: "fay@example.com", role: "viewer", person: "p-f", name: null, scoped: false, guardianConsent: false, pass: teamPass });
 
   await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
-  await pressIn(page.found.get("invite-entry").children[1], "Leave it");
+  await pressIn(page.found.get("invite-entry").children[1], "Cancel");
   assert.deepEqual(page.found.get("invite-entry").children.map((each) => textOf(each)), ["Invite someone"]);
   assert.equal(page.paths().filter((path) => path === "/api/members/invite").length, 1);
 });
@@ -937,8 +951,8 @@ test("the two marks: scoped, offered for every role but an admin's, and a guardi
   assert.deepEqual(
     ["invite-scoped", "invite-consent"].map((id) => [byId(page, id).type, label(id).className, textOf(label(id)), label(id).hidden]),
     [
-      ["checkbox", "check", " Scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet", false],
-      ["checkbox", "check", " They are under 16 and a parent or guardian agrees that they join", false],
+      ["checkbox", "check", " Limit access (the member cannot view team data while this is enabled)", false],
+      ["checkbox", "check", " A parent or guardian has agreed that this person can join before age 16", false],
     ]
   );
   const role = byId(page, "invite-role");
@@ -952,10 +966,9 @@ test("the two marks: scoped, offered for every role but an admin's, and a guardi
   const entry = await inviteGoOn(page, { address: "kit@example.com", role: "driver", name: "Kit Junior", scoped: true, consent: true });
   assert.equal(
     question(entry).children[0].textContent,
-    "Invite Kit Junior (kit@example.com) to Alpha Racing as a driver? An email with a link goes to that address now. " +
-      "The link works once, within 7 days: they open it, then use a passkey to join the team. " +
-      "They will be scoped: they see nothing of the team's data until someone gives them something to see, which cannot be done yet. " +
-      "You say that they are under 16 and that a parent or guardian agrees that they join."
+    "Invite Kit Junior (kit@example.com) to Alpha Racing as a driver? They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join. " +
+      "Their access will be limited. They won't be able to view team data. " +
+      "You are confirming that they are under 16 and have a parent or guardian's consent."
   );
   question(entry).children[1].fire("click");
   await settle();
@@ -972,9 +985,9 @@ test("a scoped engineer's every invitation is scoped: the mark is ticked and fix
   await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
   const box = byId(page, "invite-scoped");
   const why = findIn(page.found.get("invite-entry"), (each) => each.className === "why");
-  assert.deepEqual([box.checked, box.disabled, why?.textContent], [true, true, "You are scoped yourself, so everyone you invite is scoped too."]);
+  assert.deepEqual([box.checked, box.disabled, why?.textContent], [true, true, "Your access is limited, so everyone you invite will also have limited access."]);
   const entry = await inviteGoOn(page, { address: "kit@example.com", role: "driver", name: "Kit Junior" });
-  assert.match(question(entry).children[0].textContent, / They will be scoped: /);
+  assert.match(question(entry).children[0].textContent, / Their access will be limited\. /);
   question(entry).children[1].fire("click");
   await settle();
   assert.deepEqual(page.sent.at(-2).body, { address: "kit@example.com", role: "driver", person: null, name: "Kit Junior", scoped: true, guardianConsent: false, pass: teamPass });
@@ -988,18 +1001,18 @@ test("a scoped engineer's every invitation is scoped: the mark is ticked and fix
 test("an admin is never sent scoped, though the mark was ticked before the role was changed", async () => {
   const page = await openedToInvite("owner", { "/api/members/invite": answer(200, { invited: true }) });
   const entry = await inviteGoOn(page, { address: "abe@example.com", role: "admin", name: "Abe", scoped: true });
-  assert.doesNotMatch(question(entry).children[0].textContent, /scoped/);
+  assert.doesNotMatch(question(entry).children[0].textContent, /limited access/);
   question(entry).children[1].fire("click");
   await settle();
   assert.deepEqual(page.sent.at(-2).body, { address: "abe@example.com", role: "admin", person: null, name: "Abe", scoped: false, guardianConsent: false, pass: teamPass });
 });
 
-test("Go on with no address or no name asks for them and sends nothing", async () => {
+test("Continue with no address or no name asks for them and sends nothing", async () => {
   const page = await openedToInvite("owner");
 
   const entry = await inviteGoOn(page, { address: "dee@example.com", name: "  " });
   const missing = findIn(entry, (each) => each.className === "problem");
-  assert.deepEqual([missing.hidden, missing.textContent], [false, "Give their email address and their name."]);
+  assert.deepEqual([missing.hidden, missing.textContent], [false, "Enter their email address and name."]);
   assert.equal(question(entry), undefined);
 
   await inviteGoOn(page, { address: "", name: "Dee" });
@@ -1014,7 +1027,7 @@ test("an admin who would invite an admin is told first that they cannot take it 
   const told = async (reader, role) => {
     const page = await openedToInvite(reader);
     const entry = await inviteGoOn(page, { address: "abe@example.com", role, name: "Abe" });
-    return / You cannot take this back once they join: only the owner can change an admin's role\.$/.test(question(entry).children[0].textContent);
+    return / Once they join, only the team owner can change their role\.$/.test(question(entry).children[0].textContent);
   };
 
   assert.equal(await told("admin", "admin"), true);
@@ -1031,7 +1044,7 @@ test("an invitation that cannot be sent now is said so, and the team read again;
     return [page.shown("team"), page.text("problem"), page.paths().at(-1)];
   };
 
-  assert.deepEqual(await sent(429), [true, "That invitation cannot be sent now, and nothing was sent. The team's invitations for today may be used up: try again tomorrow.", "/api/members/read"]);
+  assert.deepEqual(await sent(429), [true, "We couldn't send the invitation. Check the team's pending invitations and try again later.", "/api/members/read"]);
 
   // What it said is not the answer to the next invitation, and goes when its form is opened.
   const page = await openedToInvite("owner", { "/api/members/invite": answer(429, { error: "not-now" }) });
@@ -1041,8 +1054,8 @@ test("an invitation that cannot be sent now is said so, and the team read again;
   assert.equal(page.shown("problem"), true);
   await pressIn(page.found.get("invite-entry").children[0], "Invite someone");
   assert.equal(page.shown("problem"), false);
-  assert.deepEqual(await sent(503), [true, "Something went wrong on our side. Wait a minute, then try again.", "/api/members/read"]);
-  assert.deepEqual(await sent(400), [false, "That was not done. Sign in again to see the team as it is now and go on.", "/api/sign-in/begin"]);
+  assert.deepEqual(await sent(503), [true, "The service is temporarily unavailable. Try again in a minute.", "/api/members/read"]);
+  assert.deepEqual(await sent(400), [false, "We couldn't make that change. Sign in again to see the latest team information.", "/api/sign-in/begin"]);
 });
 
 test("the page says first what it holds of the address: to an owner or an admin, that it is a member's, and nothing is sent; to every reader, that a pending invitation they may not revoke keeps another from being sent, or that those they may are replaced", async () => {
@@ -1062,7 +1075,7 @@ test("the page says first what it holds of the address: to an owner or an admin,
     pendingTo("i-q", "quinn@example.com", "driver", true),
     pendingTo("i-r", "quinn@example.com", "viewer", true),
   ];
-  // What the reader is told after Go on: the words added to the question, or what stopped it.
+  // What the reader is told after Continue: the words added to the question, or what stopped it.
   const told = async (reader, address) => {
     const read = reader === "engineer" ? { role: reader, invitations: pending } : { ...roleCrew(reader), invitations: pending, people };
     const page = await openedToInvite(reader, { "/api/members/read": answer(200, read) });
@@ -1073,20 +1086,20 @@ test("the page says first what it holds of the address: to an owner or an admin,
       assert.equal(question(entry), undefined);
       return "stopped: " + missing.textContent;
     }
-    return question(entry).children[0].textContent.replace(/^.* to join the team\./, "");
+    return question(entry).children[0].textContent.replace(/^.* They'll use a passkey to join\./, "");
   };
 
   for (const reader of ["owner", "admin"]) {
-    assert.equal(await told(reader, "DAN@Example.com"), "stopped: " + markup + " has that address and is a member of this team already: no invitation is sent to it.");
-    assert.equal(await told(reader, "Kim@example.com"), "stopped: An invitation to that address is pending that you may not revoke, so no other can be sent to it now.");
-    assert.equal(await told(reader, "pat@example.com"), " The invitation to that address pending as an engineer is revoked when this one is sent.");
-    assert.equal(await told(reader, "quinn@example.com"), " The 2 invitations to that address pending are revoked when this one is sent.");
+    assert.equal(await told(reader, "DAN@Example.com"), "stopped: " + markup + " is already on this team with that email address.");
+    assert.equal(await told(reader, "Kim@example.com"), "stopped: This address already has a pending invitation that you don't have permission to replace.");
+    assert.equal(await told(reader, "pat@example.com"), " This replaces the pending invitation for an engineer.");
+    assert.equal(await told(reader, "quinn@example.com"), " This replaces the 2 pending invitations for this address.");
     assert.equal(await told(reader, "dee@example.com"), "");
   }
   // An engineer's page holds no members, and only the invitations they made.
   assert.equal(await told("engineer", "dan@example.com"), "");
-  assert.equal(await told("engineer", "kim@example.com"), "stopped: An invitation to that address is pending that you may not revoke, so no other can be sent to it now.");
-  assert.equal(await told("engineer", "pat@example.com"), " The invitation to that address pending as an engineer is revoked when this one is sent.");
+  assert.equal(await told("engineer", "kim@example.com"), "stopped: This address already has a pending invitation that you don't have permission to replace.");
+  assert.equal(await told("engineer", "pat@example.com"), " This replaces the pending invitation for an engineer.");
 
   // Stopped, another address goes on to the question.
   const page = await openedToInvite("owner", { "/api/members/read": answer(200, { ...roleCrew("owner"), invitations: pending, people }) });
@@ -1106,9 +1119,9 @@ test("a name typed for someone new is held to the service's rules before anythin
     const missing = findIn(entry, (each) => each.className === "problem");
     return missing.hidden ? null : missing.textContent;
   };
-  const link = "Their name cannot have a full stop followed straight away by two letters, as in example.com: an email program would make it a link. J.R. or J. R. is fine.";
-  const at = "Their name cannot hold @ or ://: an email program would make it an address or a link.";
-  const shown = "Their name holds a character that an email cannot show as it is written.";
+  const link = "Avoid periods followed by two letters, such as in example.com, because email apps turn them into links. Initials like J.R. or J. R. are fine.";
+  const at = "Remove @ or :// from the name so email apps don't turn it into a link.";
+  const shown = "Remove any unsupported characters from the name.";
 
   for (const name of ["J.R. Smith", "J. R. Smith", "J.R.", "Team 2.0", "Racing: Blue", "Team A/B", "山田 太郎", "やまだ・たろう", "Inferno レーシング", "10.0.0.1", "Ana\u{200C}Lee", "क्\u{200D}ष", "a".repeat(80)]) {
     assert.equal(await told(name), null, name);
@@ -1122,7 +1135,7 @@ test("a name typed for someone new is held to the service's rules before anythin
   for (const name of ["Dee" + String.fromCharCode(9) + "Driver", "Dee" + String.fromCharCode(0x2028) + "Driver", "Dee" + String.fromCharCode(0x202e) + "Driver", "Dee" + String.fromCharCode(0xd800)]) {
     assert.equal(await told(name), shown, JSON.stringify(name));
   }
-  assert.equal(await told("a".repeat(81)), "Their name can be at most 80 characters long.");
+  assert.equal(await told("a".repeat(81)), "Enter a name with up to 80 characters.");
 });
 
 // --- Handing the team over ---
@@ -1166,7 +1179,7 @@ test("the owner alone is offered a hand-over, on every member but the owner, a s
   assert.deepEqual(await offered("admin"), []);
 });
 
-test("Hand over the team asks in the entry, naming the person and the address and what will happen; the second press asks for the passkey again, makes the team's pass afresh, hands the team over with it and shows the team as an admin", async () => {
+test("Transfer ownership asks in the entry, naming the person and the address and what will happen; the second press asks for the passkey again, makes the team's pass afresh, hands the team over with it and shows the team as an admin", async () => {
   let reads = 0;
   const after = roleCrew("admin");
   after.members[0] = { ...after.members[0], role: "admin" };
@@ -1178,15 +1191,15 @@ test("Hand over the team asks in the entry, naming the person and the address an
   const entry = roleEntry(page, markup);
   const begins = page.paths().filter((path) => path === "/api/sign-in/begin").length;
 
-  await pressIn(handOverOf(entry), "Hand over the team");
+  await pressIn(handOverOf(entry), "Transfer ownership");
   assert.equal(page.paths().filter((path) => path === "/api/sign-in/begin").length, begins + 1);
   const [words, yes, no] = question(entry).children;
   assert.equal(
     words.textContent,
-    markup + " (dan@example.com) will be the owner of this team at once, and you will be an admin. " +
-      "Only they can give it back to you. Your passkey is asked for again."
+    markup + " (dan@example.com) will become the team owner immediately. You will become an admin. " +
+      "Only the new owner can transfer ownership back to you. Confirm with your passkey."
   );
-  assert.deepEqual([yes.textContent, yes.className, no.textContent, no.className], ["Hand over the team", "", "Leave it", "second"]);
+  assert.deepEqual([yes.textContent, yes.className, no.textContent, no.className], ["Transfer ownership", "", "Cancel", "second"]);
   assert.equal(page.asked.length, 1);
   assert.equal(page.paths().includes("/api/members/hand-over"), false);
 
@@ -1199,7 +1212,7 @@ test("Hand over the team asks in the entry, naming the person and the address an
   assert.deepEqual(page.sent.at(-2).body, { pass: newTeamPass, membership: "m-d" });
   assert.deepEqual(page.sent.at(-1).body, { pass: newTeamPass });
   assert.equal(page.text("role"), "an admin");
-  assert.equal(page.text("done"), markup + " owns the team now, and you are an admin.");
+  assert.equal(page.text("done"), markup + " is now the team owner. You are an admin.");
   assert.equal(handOverOf(roleEntry(page, "Ada Owner")), undefined);
 });
 
@@ -1213,11 +1226,11 @@ test("after a hand-over the team is read as an admin's, and the invite block off
     "/api/members/hand-over": answer(200, { handedOver: true, cannotOwnYet: false }),
   });
   const asOwner = await inviteGoOn(page, { address: "dee@example.com", role: "admin", name: "Dee New" });
-  assert.equal(question(asOwner).children[0].textContent.includes("You cannot take this back"), false);
+  assert.equal(question(asOwner).children[0].textContent.includes("Once they join, only the team owner can change their role."), false);
   question(asOwner).children[2].fire("click");
   await settle();
 
-  await pressIn(handOverOf(roleEntry(page, markup)), "Hand over the team");
+  await pressIn(handOverOf(roleEntry(page, markup)), "Transfer ownership");
   question(roleEntry(page, markup)).children[1].fire("click");
   await settle();
 
@@ -1237,32 +1250,31 @@ test("after a hand-over the team is read as an admin's, and the invite block off
   const asked = await inviteGoOn(page, { address: "dee@example.com", role: "admin", name: "Dee New" });
   assert.equal(
     question(asked).children[0].textContent,
-    "Invite Dee New (dee@example.com) to Alpha Racing as an admin? An email with a link goes to that address now. " +
-      "The link works once, within 7 days: they open it, then use a passkey to join the team. " +
-      "You cannot take this back once they join: only the owner can change an admin's role."
+    "Invite Dee New (dee@example.com) to Alpha Racing as an admin? They'll receive a one-time link by email that expires in 7 days. They'll use a passkey to join. " +
+      "Once they join, only the team owner can change their role."
   );
 });
 
 test("the question says a scoped member loses the limit on what they see", async () => {
   const page = await handOverPage("owner");
   const entry = roleEntry(page, "Eve Engineer");
-  await pressIn(handOverOf(entry), "Hand over the team");
+  await pressIn(handOverOf(entry), "Transfer ownership");
   assert.equal(
     question(entry).children[0].textContent,
-    "Eve Engineer (eve.engineer@example.com) will be the owner of this team at once, and you will be an admin. " +
-      "Only they can give it back to you. They will see all of the team's data: the limit on what they see is taken away. " +
-      "Your passkey is asked for again."
+    "Eve Engineer (eve.engineer@example.com) will become the team owner immediately. You will become an admin. " +
+      "Only the new owner can transfer ownership back to you. Their access restrictions will be removed and they will be able to see all team data. " +
+      "Confirm with your passkey."
   );
 });
 
 test("a member who cannot own a team yet is said so, and not why; the reader is still the owner", async () => {
   const page = await handOverPage("owner", { "/api/members/hand-over": answer(200, { handedOver: false, cannotOwnYet: true }) });
   const entry = roleEntry(page, "Val Viewer");
-  await pressIn(handOverOf(entry), "Hand over the team");
+  await pressIn(handOverOf(entry), "Transfer ownership");
   question(entry).children[1].fire("click");
   await settle();
 
-  assert.equal(page.text("problem"), "Val Viewer cannot own a team yet. Nothing changed: you are still the owner.");
+  assert.equal(page.text("problem"), "Val Viewer isn't eligible to own a team yet. You are still the owner.");
   assert.equal(page.shown("problem"), true);
   assert.equal(page.shown("done"), false);
   assert.equal(page.shown("team"), true);
@@ -1272,19 +1284,19 @@ test("a member who cannot own a team yet is said so, and not why; the reader is 
 test("a hand-over refused is told as every refused step is, with the way to sign in again", async () => {
   const page = await handOverPage("owner", { "/api/members/hand-over": answer(400) });
   const entry = roleEntry(page, "Abe Admin");
-  await pressIn(handOverOf(entry), "Hand over the team");
+  await pressIn(handOverOf(entry), "Transfer ownership");
   question(entry).children[1].fire("click");
   await settle();
 
   assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(page.text("problem"), "We couldn't make that change. Sign in again to see the latest team information.");
   assert.equal(page.paths().at(-1), "/api/sign-in/begin");
 });
 
 test("a passkey cancelled sends nothing and leaves the team shown, saying nothing changed", async () => {
   const page = await handOverPage("owner", {}, { get: () => Promise.reject(Object.assign(new Error("no"), { name: "NotAllowedError" })) });
   const entry = roleEntry(page, "Abe Admin");
-  await pressIn(handOverOf(entry), "Hand over the team");
+  await pressIn(handOverOf(entry), "Transfer ownership");
   const finishes = page.paths().filter((path) => path === "/api/sign-in/finish").length;
   question(entry).children[1].fire("click");
   await settle();
@@ -1292,21 +1304,21 @@ test("a passkey cancelled sends nothing and leaves the team shown, saying nothin
   assert.equal(page.paths().filter((path) => path === "/api/sign-in/finish").length, finishes);
   assert.equal(page.paths().includes("/api/members/hand-over"), false);
   assert.equal(page.shown("team"), true);
-  assert.equal(page.text("problem"), "The team was not handed over: the passkey was cancelled, or took too long. Nothing changed.");
+  assert.equal(page.text("problem"), "Passkey verification was canceled or timed out. You are still the team owner.");
 });
 
 test("a ceremony four minutes old is not used: the dialog is not opened and the person presses again", async () => {
   let clock = 0;
   const page = await handOverPage("owner", {}, { now: () => clock });
   const entry = roleEntry(page, "Abe Admin");
-  await pressIn(handOverOf(entry), "Hand over the team");
+  await pressIn(handOverOf(entry), "Transfer ownership");
   clock = 4 * 60 * 1000;
   question(entry).children[1].fire("click");
   await settle();
 
   assert.equal(page.asked.length, 1);
   assert.equal(page.paths().includes("/api/members/hand-over"), false);
-  assert.equal(page.text("problem"), "Press the button again to sign in.");
+  assert.equal(page.text("problem"), "Select Sign in with a passkey again.");
 });
 
 // --- Inferno Racing support (#434 B9) ---
@@ -1326,16 +1338,16 @@ const openedForSupport = (role, answers = {}, listed = supportPeople) =>
     ...answers,
   });
 
-// The support form opened, its fields filled, and Go on pressed.
+// The support form opened, its fields filled, and Continue pressed.
 const supportGoOn = async (page, { who = "s-1", reason = "", hours = "24" }) => {
   const entry = page.found.get("support-entry");
   if (bySupportId(page, "support-who") === undefined) {
-    await pressIn(entry.children[0], "Let Inferno Racing support in");
+    await pressIn(entry.children[0], "Grant support access");
   }
   bySupportId(page, "support-who").value = who;
   bySupportId(page, "support-reason").value = reason;
   bySupportId(page, "support-hours").value = hours;
-  await pressIn(entry.children[1], "Go on");
+  await pressIn(entry.children[1], "Continue");
   return entry;
 };
 
@@ -1344,8 +1356,8 @@ test("the support block is offered to an owner and an admin, whose page has the 
     const page = await openedForSupport(role);
     assert.equal(page.shown("support-part"), true, role);
     const entry = page.found.get("support-entry");
-    assert.deepEqual(entry.children.map((each) => [each.className, textOf(each)]), [["actions", "Let Inferno Racing support in"]]);
-    await pressIn(entry.children[0], "Let Inferno Racing support in");
+    assert.deepEqual(entry.children.map((each) => [each.className, textOf(each)]), [["actions", "Grant support access"]]);
+    await pressIn(entry.children[0], "Grant support access");
     assert.equal(focused, bySupportId(page, "support-who"));
     // The list's names are put in as text.
     assert.deepEqual(
@@ -1363,7 +1375,7 @@ test("the support block is offered to an owner and an admin, whose page has the 
   assert.equal(engineer.shown("support-part"), false);
   const empty = await openedForSupport("owner", {}, []);
   assert.equal(empty.shown("support-part"), true);
-  assert.equal(textOf(empty.found.get("support-entry")), "Nobody from Inferno Racing can be let in now.");
+  assert.equal(textOf(empty.found.get("support-entry")), "No support staff can be granted access right now.");
 });
 
 test("the support form refuses a reason of fewer than 10 or more than 500 characters, and hours that are not 1 to 72, sending nothing", async () => {
@@ -1371,20 +1383,20 @@ test("the support form refuses a reason of fewer than 10 or more than 500 charac
   const said = (entry) => findIn(entry, (each) => each.className === "problem" && !each.hidden)?.textContent ?? null;
 
   let entry = await supportGoOn(page, { reason: " too short " });
-  assert.equal(said(entry), "Say what they are to look at, in 10 to 500 characters.");
+  assert.equal(said(entry), "Describe what support should review in 10 to 500 characters.");
   entry = await supportGoOn(page, { reason: "x".repeat(501) });
-  assert.equal(said(entry), "Say what they are to look at, in 10 to 500 characters.");
+  assert.equal(said(entry), "Describe what support should review in 10 to 500 characters.");
   // Characters, not UTF-16 units: five race cars are ten units and five characters.
   const car = String.fromCodePoint(0x1f3ce);
   entry = await supportGoOn(page, { reason: car.repeat(5) });
-  assert.equal(said(entry), "Say what they are to look at, in 10 to 500 characters.");
+  assert.equal(said(entry), "Describe what support should review in 10 to 500 characters.");
   for (const unseen of [0x200b, 0x202e, 0x7]) {
     entry = await supportGoOn(page, { reason: "The lap times" + String.fromCodePoint(unseen) + " of Sunday" });
-    assert.equal(said(entry), "Write it in plain words: it holds a character that cannot be seen.", unseen.toString(16));
+    assert.equal(said(entry), "Remove any hidden characters from the reason.", unseen.toString(16));
   }
   for (const hours of ["0", "73", "2.5", ""]) {
     entry = await supportGoOn(page, { reason: "The lap times of Sunday", hours });
-    assert.equal(said(entry), "Give a whole number of hours, from 1 to 72.", hours);
+    assert.equal(said(entry), "Enter a whole number of hours from 1 to 72.", hours);
   }
   assert.equal(question(entry), undefined);
   assert.deepEqual(page.paths().filter((path) => path.includes("support")), []);
@@ -1395,7 +1407,7 @@ test("the support form refuses a reason of fewer than 10 or more than 500 charac
   assert.deepEqual(page.paths().filter((path) => path.includes("support")), []);
 });
 
-test("Go on asks who, which team and until when; the second press lets them in with the list's id, the reason and the hours, and the team is read again", async () => {
+test("Continue asks who, which team and until when; the second press lets them in with the list's id, the reason and the hours, and the team is read again", async () => {
   let reads = 0;
   const after = roleCrew("owner");
   after.members.push(
@@ -1415,18 +1427,18 @@ test("Go on asks who, which team and until when; the second press lets them in w
   const entry = await supportGoOn(page, { who: "s-1", reason: "  The lap times of Sunday  ", hours: "36" });
   assert.deepEqual(page.paths().filter((path) => path.includes("support")), []);
   const [words, yes, no] = question(entry).children;
-  assert.equal(words.textContent, "Let Sam see Alpha Racing until " + new Date(36 * 60 * 60 * 1000).toLocaleString() + "?");
-  assert.deepEqual([yes.textContent, no.textContent], ["Let them in", "Leave it"]);
+  assert.equal(words.textContent, "Give Sam read-only access to Alpha Racing until " + new Date(36 * 60 * 60 * 1000).toLocaleString() + "?");
+  assert.deepEqual([yes.textContent, no.textContent], ["Grant access", "Cancel"]);
 
   yes.fire("click");
   await settle();
 
   assert.deepEqual(page.paths().slice(-2), ["/api/members/support/grant", "/api/members/read"]);
   assert.deepEqual(page.sent.at(-2).body, { supportPerson: "s-1", reason: "The lap times of Sunday", hours: 36, pass: teamPass });
-  assert.equal(page.text("done"), "Sam can see Alpha Racing until the time shown below. Nobody was mailed: tell them yourself.");
+  assert.equal(page.text("done"), "Sam has access to Alpha Racing until the time shown below. Contact them where you requested support.");
   const line = roleEntry(page, "Sam");
-  assert.match(textOf(line), /^Inferno Racing support: Sam\. Why: The lap times of Sunday\. Ends /);
-  assert.deepEqual(actionsOf(line).children.map((each) => each.textContent), ["End now"]);
+  assert.match(textOf(line), /^Inferno Racing support: Sam\. Reason: The lap times of Sunday\. Ends /);
+  assert.deepEqual(actionsOf(line).children.map((each) => each.textContent), ["End access"]);
 });
 
 test("a grant the service refuses takes the team off the page, as any step's refusal does", async () => {
@@ -1436,27 +1448,27 @@ test("a grant the service refuses takes the team off the page, as any step's ref
   await settle();
 
   assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "That was not done. Sign in again to see the team as it is now and go on.");
+  assert.equal(page.text("problem"), "We couldn't make that change. Sign in again to see the latest team information.");
 });
 
 for (const role of ["owner", "admin"]) {
-  test(`a break-glass says the operator let support in without the team's consent, and offers the ${role} no End now`, async () => {
+  test(`a break-glass says the operator let support in without the team's consent, and offers the ${role} no End access`, async () => {
     const crew = roleCrew(role);
     crew.members.push(roleMember("m-b", "Inferno Racing support (Bo)", "viewer", { supportReason: "An outage", endsAt: "2026-12-14T12:00:00+00:00", supportName: "Bo", byOperator: true }));
     const page = await openedAsRole(role, { "/api/members/read": answer(200, crew) });
     const entry = page.found.get("members").children.at(-1);
 
-    assert.equal(entry.children[0].textContent, "Inferno Racing support: Bo, let in by Inferno Racing without your team's consent.");
-    assert.ok(textOf(entry).includes("Only Inferno Racing can end it."));
-    assert.ok(!textOf(entry).includes("End now"));
+    assert.equal(entry.children[0].textContent, "Inferno Racing support: Bo, granted emergency access without your team's consent.");
+    assert.ok(textOf(entry).includes("Only Inferno Racing can end emergency access."));
+    assert.ok(!textOf(entry).includes("End access"));
     assert.equal(entry.children.filter((each) => each.className === "actions").length, 0);
     const team = page.found.get("members").children.find((each) => each.children[0].textContent === "Inferno Racing support: Sam Support.");
     assert.ok(team);
-    assert.ok(textOf(team).includes("End now"));
+    assert.ok(textOf(team).includes("End access"));
   });
 }
 
-test("End now asks in the entry and ends support with the removal; a refusal (it had ended, or someone ended it) reads the team again and says nothing done", async () => {
+test("End access asks in the entry and ends support with the removal; a refusal (it had ended, or someone ended it) reads the team again and says nothing done", async () => {
   let reads = 0;
   const after = roleCrew("owner");
   after.members = after.members.filter((each) => each.membership !== "m-s");
@@ -1466,10 +1478,10 @@ test("End now asks in the entry and ends support with the removal; a refusal (it
   });
   const entry = roleEntry(page, "Sam Support");
 
-  await pressIn(actionsOf(entry), "End now");
+  await pressIn(actionsOf(entry), "End access");
   const [words, yes, no] = question(entry).children;
-  assert.equal(words.textContent, "End Sam Support's access to Alpha Racing now? Their sign-ins to the team end at once.");
-  assert.deepEqual([yes.textContent, no.textContent], ["End it now", "Leave it"]);
+  assert.equal(words.textContent, "End Sam Support's access to Alpha Racing now? This signs them out of the team immediately.");
+  assert.deepEqual([yes.textContent, no.textContent], ["End access", "Cancel"]);
   yes.fire("click");
   await settle();
 
@@ -1481,29 +1493,29 @@ test("End now asks in the entry and ends support with the removal; a refusal (it
   assert.equal(roleEntry(page, "Sam Support"), undefined);
 });
 
-test("End now that is refused, where the team cannot be read again either, takes the team off the page", async () => {
+test("End access that is refused, where the team cannot be read again either, takes the team off the page", async () => {
   let reads = 0;
   const page = await openedAsRole("owner", {
     "/api/members/read": () => (reads++ === 0 ? answer(200, roleCrew("owner")) : answer(400, { error: "refused" })),
     "/api/members/remove": answer(400, { error: "refused" }),
   });
   const entry = roleEntry(page, "Sam Support");
-  await pressIn(actionsOf(entry), "End now");
+  await pressIn(actionsOf(entry), "End access");
   question(entry).children[1].fire("click");
   await settle();
 
   assert.equal(page.shown("team"), false);
-  assert.equal(page.text("problem"), "This team's members cannot be shown. Sign in again to go on.");
+  assert.equal(page.text("problem"), "We couldn't open the team. Sign in again to continue.");
 });
 
-test("End now that is done says the support person can no longer see the team", async () => {
+test("End access that is done says the support person can no longer see the team", async () => {
   const page = await openedAsRole("owner", { "/api/members/remove": answer(200, { removed: true }) });
   const entry = roleEntry(page, "Sam Support");
-  await pressIn(actionsOf(entry), "End now");
+  await pressIn(actionsOf(entry), "End access");
   question(entry).children[1].fire("click");
   await settle();
 
-  assert.equal(page.text("done"), "Sam Support can no longer see Alpha Racing.");
+  assert.equal(page.text("done"), "Sam Support no longer has access to Alpha Racing.");
 });
 
 // --- The team's audit log ---
@@ -1593,7 +1605,7 @@ test("the log is offered to an owner and an admin, closed, and read only when as
   assert.equal(engineer.shown("audit-part"), false);
 });
 
-test("Show what was done reads the newest page with the team's pass, newest first, every entry put in as text in the page's words; an action or a kind it has no words for is shown as written; support is never named but as Inferno Racing support; what an entry says besides is put part by part in the page's words, a role as the members list says it, a time in the reader's clock, a person the team has no more as a former member, the person the entry names not said twice, and a part it has no words for labelled", async () => {
+test("Show activity reads the newest page with the team's pass, newest first, every entry put in as text in the page's words; an action or a kind it has no words for is shown as written; support is never named but as Inferno Racing support; what an entry says besides is put part by part in the page's words, a role as the members list says it, a time in the reader's clock, a person the team has no more as a former member, the person the entry names not said twice, and a part it has no words for labelled", async () => {
   const page = await openedAsRole("owner", { "/api/members/audit": answer(200, { entries: auditEntries, more: false }) });
   page.found.get("audit-show").fire("click");
   await settle();
@@ -1601,21 +1613,21 @@ test("Show what was done reads the newest page with the team's pass, newest firs
   assert.equal(page.paths().at(-1), "/api/members/audit");
   assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: null });
   assert.deepEqual(auditShown(page), [
-    ["Support read the team's data", "By Inferno Racing support", "Why: " + markup],
+    ["Support accessed team data", "By Inferno Racing support", "Reason: " + markup],
     ["Email address changed: Dan Driver", "By Dan Driver", "From dan@example.com to dan@example.org"],
     [
       "Member added: Inferno Racing support (Bo)",
       "By Inferno Racing support",
-      "As a viewer; until <2026-12-19T14:51:34.432419+00:00>; why: An outage, again; let in by Inferno Racing",
+      "As a viewer; until <2026-12-19T14:51:34.432419+00:00>; reason: An outage, again; granted access by Inferno Racing",
     ],
-    ["Invitation sent: Pat Engineer", "By " + markup, "As an engineer; scoped; with a guardian's consent"],
-    ["Member removed", "By someone no longer in the team", "Member: a former member; as a driver"],
+    ["Invitation sent: Pat Engineer", "By " + markup, "As an engineer; limited access; with parent or guardian consent"],
+    ["Member removed", "By a former member", "Member: a former member; as a driver"],
     ["something new", "By the service", "Also recorded: a thing, an id"],
-    ["The team was made", "By a kind not known", "Owner: Hana Mori; invited by email"],
+    ["Team created", "By a kind not known", "Owner: Hana Mori; invited by email"],
     [
       "Membership changed: Kid Driver",
       "By Hana Mori",
-      "As a driver; a guardian's consent confirmed <2026-12-01T10:00:00+00:00>; confirmed by a former member; also recorded: a kind the page does not know what it says",
+      "As a driver; parent or guardian consent confirmed <2026-12-01T10:00:00+00:00>; confirmed by a former member; also recorded: a kind the page does not know what it says",
     ],
     ["Account recovered by email: " + markup, "By " + markup, null],
     ["Member removed: Kenji Sato", "By Hana Mori", "As a driver"],
@@ -1626,7 +1638,7 @@ test("Show what was done reads the newest page with the team's pass, newest firs
   assert.equal(page.shown("team"), true);
 });
 
-test("Show older asks for the page after the last entry shown and adds it below, and is offered only while there are older ones", async () => {
+test("Show older activity asks for the page after the last entry shown and adds it below, and is offered only while there are older ones", async () => {
   let reads = 0;
   const page = await openedAsRole("admin", {
     "/api/members/audit": () =>
@@ -1644,7 +1656,7 @@ test("Show older asks for the page after the last entry shown and adds it below,
   assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: "a-8" });
   assert.deepEqual(
     auditShown(page).map((each) => each[0]),
-    ["Support read the team's data", "Email address changed: Dan Driver", "Member added: Inferno Racing support (Bo)"],
+    ["Support accessed team data", "Email address changed: Dan Driver", "Member added: Inferno Racing support (Bo)"],
   );
   assert.equal(page.shown("audit-more"), false);
 });
@@ -1663,13 +1675,13 @@ test("a read of the log refused takes the team off the page and asks to sign in 
   refused.found.get("audit-show").fire("click");
   await settle();
   assert.equal(refused.shown("team"), false);
-  assert.equal(refused.text("problem"), "This team's members cannot be shown. Sign in again to go on.");
+  assert.equal(refused.text("problem"), "We couldn't open the team. Sign in again to continue.");
 
   const failed = await openedAsRole("owner", { "/api/members/audit": answer(503, { error: "unavailable" }) });
   failed.found.get("audit-show").fire("click");
   await settle();
   assert.equal(failed.shown("team"), true);
-  assert.equal(failed.text("problem"), "Something went wrong on our side. Wait a minute, then try again.");
+  assert.equal(failed.text("problem"), "The service is temporarily unavailable. Try again in a minute.");
   assert.equal(failed.shown("audit-show"), true);
 });
 
@@ -1691,7 +1703,7 @@ test("an open log is read again from its newest entry when the team is shown afr
   });
   const end = async () => {
     const entry = roleEntry(page, "Sam Support");
-    await pressIn(actionsOf(entry), "End now");
+    await pressIn(actionsOf(entry), "End access");
     question(entry).children[1].fire("click");
     await settle();
   };
@@ -1704,5 +1716,5 @@ test("an open log is read again from its newest entry when the team is shown afr
 
   assert.deepEqual(page.paths().slice(-3), ["/api/members/remove", "/api/members/read", "/api/members/audit"]);
   assert.deepEqual(page.sent.at(-1).body, { pass: teamPass, before: null });
-  assert.equal(page.text("done"), "Sam Support can no longer see Alpha Racing.");
+  assert.equal(page.text("done"), "Sam Support no longer has access to Alpha Racing.");
 });
